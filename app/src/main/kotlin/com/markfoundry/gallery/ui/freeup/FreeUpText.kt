@@ -13,6 +13,7 @@ import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveResult
+import com.markfoundry.gallery.freeup.PutBackResult
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanCondition
 import com.markfoundry.gallery.perf.ScanStatusText
@@ -176,6 +177,8 @@ object FreeUpText {
             FreeUpRefusal.NO_PHOTO_ACCESS -> "${AppInfo.NAME} cannot read your photos and videos. Allow it to see photos and videos in the phone's settings."
             FreeUpRefusal.VAULT_IMPORT_OPEN -> "Finish adding to the Vault first."
             FreeUpRefusal.BACKUP_RUNNING -> BACKUP_WAIT
+            FreeUpRefusal.IN_ANDROID_FOLDER -> "This backup folder is inside Android/ on the drive, which Android empties with the app it belongs to. Choose another folder for the backup."
+            FreeUpRefusal.CLOUD_DESTINATION -> "Free up space works with a drive backup for now, not with the cloud. Back up to a USB drive or a memory card to use it."
         }
     }
 
@@ -184,7 +187,9 @@ object FreeUpText {
 
     /** The button under a refusal, or null when there is nothing to do but wait. */
     fun refusalAction(r: FreeUpRefusal, locationAsked: Boolean = false): FreeUpAction? = when (r) {
-        FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.ON_THIS_PHONE, FreeUpRefusal.UNKNOWN_STORAGE, FreeUpRefusal.NO_GRANT -> FreeUpAction.BACK_UP_PHOTOS
+        FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.ON_THIS_PHONE, FreeUpRefusal.UNKNOWN_STORAGE, FreeUpRefusal.NO_GRANT,
+        FreeUpRefusal.IN_ANDROID_FOLDER, FreeUpRefusal.CLOUD_DESTINATION,
+        -> FreeUpAction.BACK_UP_PHOTOS
         FreeUpRefusal.NOT_CONNECTED -> FreeUpAction.TRY_AGAIN
         // Photo locations are asked for here, once; when Android is not asking any more, the phone's settings page is the way.
         FreeUpRefusal.LOCATION_ACCESS_OFF -> if (locationAsked) FreeUpAction.SETTINGS_PAGE else FreeUpAction.ALLOW_LOCATION
@@ -369,7 +374,13 @@ object FreeUpText {
         val d = drive(drive)
         return buildList {
             if (r.changed > 0) add("${n(r.changed, locale)} changed since the check and ${stays(r.changed)} on this phone.")
-            if (r.notOffered > 0) add("${n(r.notOffered, locale)} ${if (r.notOffered == 1) "is" else "are"} not offered any more (put in an album, tagged or given a date since the check) and ${stays(r.notOffered)} on this phone.")
+            if (r.notOffered > 0) {
+                val one = r.notOffered == 1
+                add(
+                    "${n(r.notOffered, locale)} ${if (one) "is" else "are"} not offered any more, so ${if (one) "it was" else "they were"} not moved: since the check " +
+                        "${if (one) "it was" else "they were"} put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
+                )
+            }
             if (r.inUse > 0) add("${n(r.inUse, locale)} ${if (r.inUse == 1) "is" else "are"} in use by another change and ${stays(r.inUse)} on this phone.")
             if (r.copyMissing > 0) add("${n(r.copyMissing, locale)} did not match ${if (r.copyMissing == 1) "its" else "their"} copy on $d at the last look and ${stays(r.copyMissing)} on this phone.")
             if (r.alreadyInTrash > 0) add("Left alone: ${n(r.alreadyInTrash, locale)} ${if (r.alreadyInTrash == 1) "was" else "were"} already in Trash or gone.")
@@ -392,11 +403,19 @@ object FreeUpText {
     fun backingUpAgain(count: Int, locale: Locale = Locale.getDefault()): String =
         if (count <= 0) "Nothing to back up again." else "Backing up again: ${copies(count, locale)} will be made beside the old ${if (count == 1) "one" else "ones"}."
 
-    /** [of] is how many the move put in Trash: a smaller [count] is said as it is, never as "all". */
-    fun putBackDone(count: Int, of: Int = 0, locale: Locale = Locale.getDefault()): String = when {
-        count <= 0 -> "Nothing was put back." + if (of > 0) " They are still in Trash." else ""
-        of > count -> "Put back ${n(count, locale)} of ${items(of, locale)}. The rest are still in Trash."
-        else -> "Put back ${items(count, locale)}."
+    /**
+     * What "Put them back" did: [PutBackResult.back] of [PutBackResult.total] came out of Trash. Some still there (a request was declined,
+     * and Android takes 200 at a time): said as it is, never as "all", with how to put back the rest.
+     */
+    fun putBackDone(r: PutBackResult, locale: Locale = Locale.getDefault()): String = when {
+        r.busy -> "Free up space is busy. Try again in a moment."
+        r.stillInTrash > 0 && r.back > 0 ->
+            "Put back ${n(r.back, locale)} of ${items(r.total, locale)}. The rest are still in Trash. Tap Put them back again for them."
+        r.stillInTrash > 0 ->
+            "Nothing was put back yet. ${items(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back to try again."
+        r.back <= 0 -> "Nothing was put back."
+        r.back < r.total -> "Put back ${n(r.back, locale)} of ${items(r.total, locale)}."
+        else -> "Put back ${items(r.back, locale)}."
     }
 
     // ---- What is in Trash, what was freed (Choose, card, Freed up) ----

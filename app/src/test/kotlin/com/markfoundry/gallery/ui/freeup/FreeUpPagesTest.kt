@@ -558,7 +558,7 @@ class FreeUpPagesTest {
         val late = MoveResult(MoveEnd.DONE, moved = 0, landedEarlier = 200, notOffered = 4, batch = "")
         val p = page(loaded(summary = aSummary(inTrash = 200, inTrashBytes = 1_000_000_000L, trashEndsSec = 1_800_000_000L)).copy(result = late))
         assertEquals(FreeUpStep.RESULT, p.step)
-        assertTrue(p.texts().contains("4 are not offered any more (put in an album, tagged or given a date since the check) and stay on this phone."))
+        assertTrue(p.texts().contains("4 are not offered any more, so they were not moved: since the check they were put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same."))
         assertTrue(p.texts().contains("200 were moved by an earlier request and are in Trash too."))
         assertTrue(p.texts().contains(FreeUpText.emptyTrashNow()))
         assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)

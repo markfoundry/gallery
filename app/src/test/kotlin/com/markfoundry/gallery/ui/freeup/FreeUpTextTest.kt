@@ -10,6 +10,7 @@ import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveResult
+import com.markfoundry.gallery.freeup.PutBackResult
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanCondition
 import org.junit.Assert.assertEquals
@@ -57,7 +58,7 @@ class FreeUpTextTest {
         add(FreeUpText.emptyTrashNow())
         add(FreeUpText.movedHeadline(9_790, US))
         add(FreeUpText.nothingMoved())
-        add(FreeUpText.putBackDone(5, 8, US))
+        add(FreeUpText.putBackDone(PutBackResult(5, 8, 3), US))
         add(FreeUpText.backingUpAgain(5, US))
         add(FreeUpText.inTrash(41_000_000_000L, 1_800_000_000L, UTC, US))
         add(FreeUpText.freedLine(9_790, 41_000_000_000L, US))
@@ -198,6 +199,16 @@ class FreeUpTextTest {
         )
         assertEquals("Finish adding to the Vault first.", FreeUpText.refusal(FreeUpRefusal.VAULT_IMPORT_OPEN, drive))
         assertEquals("Waiting for the backup to finish.", FreeUpText.refusal(FreeUpRefusal.BACKUP_RUNNING, drive))
+        assertEquals(
+            "This backup folder is inside Android/ on the drive, which Android empties with the app it belongs to. Choose another folder for the backup.",
+            FreeUpText.refusal(FreeUpRefusal.IN_ANDROID_FOLDER, drive),
+        )
+        assertEquals(
+            "Free up space works with a drive backup for now, not with the cloud. Back up to a USB drive or a memory card to use it.",
+            FreeUpText.refusal(FreeUpRefusal.CLOUD_DESTINATION, drive),
+        )
+        assertEquals(FreeUpAction.BACK_UP_PHOTOS, FreeUpText.refusalAction(FreeUpRefusal.IN_ANDROID_FOLDER))
+        assertEquals(FreeUpAction.BACK_UP_PHOTOS, FreeUpText.refusalAction(FreeUpRefusal.CLOUD_DESTINATION))
         // The only refusal with nothing to tap is the one that passes by itself.
         assertEquals(listOf(FreeUpRefusal.BACKUP_RUNNING), FreeUpRefusal.entries.filter { FreeUpText.refusalAction(it) == null })
         assertEquals(FreeUpAction.TRY_AGAIN, FreeUpText.refusalAction(FreeUpRefusal.NOT_CONNECTED))
@@ -317,7 +328,7 @@ class FreeUpTextTest {
         assertEquals(
             listOf(
                 "18 changed since the check and stay on this phone.",
-                "5 are not offered any more (put in an album, tagged or given a date since the check) and stay on this phone.",
+                "5 are not offered any more, so they were not moved: since the check they were put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
                 "2 are in use by another change and stay on this phone.",
                 "3 did not match their copy on Backup SSD at the last look and stay on this phone.",
                 "Left alone: 3 were already in Trash or gone.",
@@ -329,7 +340,7 @@ class FreeUpTextTest {
         )
         assertEquals(emptyList<String>(), FreeUpText.leftLines(MoveResult(MoveEnd.DONE, moved = 10), drive, US))
         assertEquals(10 + 18 + 2 + 3 + 3 + 1 + 4 + 5 + 6, FreeUpText.total(r))
-        assertEquals("1 is not offered any more (put in an album, tagged or given a date since the check) and stays on this phone.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, notOffered = 1), drive, US).single())
+        assertEquals("1 is not offered any more, so it was not moved: since the check it was put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, notOffered = 1), drive, US).single())
         assertEquals("1 was moved by an earlier request and is in Trash too.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, landedEarlier = 1), drive, US).single())
     }
 
@@ -387,7 +398,7 @@ class FreeUpTextTest {
         assertEquals(
             listOf(
                 "1 changed since the check and stays on this phone.",
-                "1 is not offered any more (put in an album, tagged or given a date since the check) and stays on this phone.",
+                "1 is not offered any more, so it was not moved: since the check it was put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
                 "1 is in use by another change and stays on this phone.",
                 "1 did not match its copy on $drive at the last look and stays on this phone.",
             ),
@@ -418,11 +429,16 @@ class FreeUpTextTest {
 
     @Test
     fun aPutBackSaysHowManyOfHowManyAndNeverAll() {
-        assertEquals("Put back 5 items.", FreeUpText.putBackDone(5, 5, US))
-        assertEquals("Put back 5 items.", FreeUpText.putBackDone(5, 0, US))
-        assertEquals("Put back 5 of 8 items. The rest are still in Trash.", FreeUpText.putBackDone(5, 8, US))
-        assertEquals("Nothing was put back. They are still in Trash.", FreeUpText.putBackDone(0, 8, US))
-        assertEquals("Nothing was put back.", FreeUpText.putBackDone(0, 0, US))
+        assertEquals("Put back 5 items.", FreeUpText.putBackDone(PutBackResult(5, 5, 0), US))
+        assertEquals("Put back 1 item.", FreeUpText.putBackDone(PutBackResult(1, 1, 0), US))
+        // Some are still in Trash (a request was declined, or Android takes 200 a time): said so, with the way to the rest.
+        assertEquals("Put back 200 of 500 items. The rest are still in Trash. Tap Put them back again for them.", FreeUpText.putBackDone(PutBackResult(200, 500, 300), US))
+        assertEquals("Nothing was put back yet. 500 items are still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 500, 500), US))
+        assertEquals("Nothing was put back yet. 1 item is still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 1, 1), US))
+        // Fewer came out than were moved and none is left to put back (changed, gone): "of", never all.
+        assertEquals("Put back 5 of 8 items.", FreeUpText.putBackDone(PutBackResult(5, 8, 0), US))
+        assertEquals("Nothing was put back.", FreeUpText.putBackDone(PutBackResult(0, 0, 0), US))
+        assertEquals("Free up space is busy. Try again in a moment.", FreeUpText.putBackDone(PutBackResult(0, 0, 0, busy = true), US))
     }
 
     @Test
