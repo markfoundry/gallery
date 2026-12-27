@@ -81,9 +81,9 @@ class FreeUpGuardsTest {
         )
         val bad = sources().flatMap { (rel, text) -> forbidden.filter { it in text }.map { "$rel: $it" } }
         assertEquals("Free up space moves to Trash through MediaActions only, and only reads the drive:", emptyList<String>(), bad)
-        // The only files it removes are its own journal and snapshot temp.
+        // The only files it removes are its own: the journal, and an earlier check's choices before the new ones are written.
         val deletes = sources().flatMap { (rel, text) -> Regex("""\b(\w+)\.delete\(""").findAll(text).map { "$rel: ${it.groupValues[1]}" }.toList() }
-        assertEquals(listOf("freeup/FreeUpStore.kt: journal"), deletes)
+        assertEquals(listOf("freeup/FreeUpStore.kt: journal", "freeup/FreeUpStore.kt: optionsFile"), deletes)
     }
 
     @Test
@@ -141,12 +141,15 @@ class FreeUpGuardsTest {
         assertTrue(!local.contains("openFileDescriptor"))
         // The service will not start without location access, and takes its destination from the rules (never one on this phone).
         val service = source("freeup/FreeUp.kt")
-        assertTrue(service.contains("if (!local.canReadOriginals) return FreeUpRefusal.LOCATION_ACCESS_OFF"))
         assertTrue(service.contains("FreeUpRules.destinationOf(BackupStores.config(app).flow.value)"))
-        // Every check and move asks Android which volumes are mounted: only a mounted volume that is not the phone's own lets it go on.
-        val refusal = service.substring(service.indexOf("fun refusalNow"))
-        assertTrue(refusal.contains("val volume = FreeUpRules.volumeRefusal(dest, volumes())"))
-        assertTrue(refusal.contains("if (volume != null) return volume"))
+        // The refusal is the rules' (FreeUpRulesTest holds its order), fed with what the phone says now.
+        val refusal = service.substring(service.indexOf("fun refusalNow"), service.indexOf("private fun volumeNow"))
+        for (fact in listOf("volume = ::volumeNow", "locationAccess = { local.canReadOriginals }", "photoAccess = { MediaAccess.current(app) != Access.NONE }", "grant = { SafGrants.canWrite(app, it.treeUri) }", "backupRunning = ::backupRunning")) {
+            assertTrue(fact, refusal.contains(fact))
+        }
+        val volume = service.substring(service.indexOf("private fun volumeNow"))
+        assertTrue(volume.contains("val refusal = FreeUpRules.volumeRefusal(dest, volumes)"))
+        assertTrue(volume.contains("if (FreeUpRules.unplugSeen(volumes, refusal)) noteAway(dest)"))
     }
 
     @Test
@@ -158,11 +161,14 @@ class FreeUpGuardsTest {
     }
 
     @Test
-    fun theShellTakesOutOfTrashAtStartWhatChangedWhileMovedOnceAProcess() {
+    fun theShellOffersAtStartToPutBackWhatChangedWhileMovedOnceAProcess() {
         val actions = source("actions/MediaActions.kt")
-        assertTrue(actions.contains("LaunchedEffect(actions) { FreeUp.service(context).recoverAtStart(actions.freeUpRequests()) }"))
+        assertTrue(actions.contains("freeUp.recoverAtStart { n ->"))
+        assertTrue(actions.contains("status.message(FreeUpTrashText.changedAtStart(n), FreeUpTrashText.PUT_BACK) {"))
+        assertTrue(actions.contains("startScope.launch { freeUp.putBackChanged(actions.freeUpRequests()) }"))
         val service = source("freeup/FreeUp.kt")
-        assertTrue(service.contains("recover(requests.takeIf { !FreeUpRunning.global.busy && restoredAtStart.compareAndSet(false, true) })"))
+        assertTrue(service.contains("startUp.run(offer)"))
+        assertTrue(service.contains("StartUp(settle = { settle(destination().first) }, changedInTrash = { restorer().changedInTrash().size })"))
         // Taking out of Trash needs no drive: with the destination forgotten it still works.
         val recover = service.substring(service.indexOf("override suspend fun recover("))
         assertTrue(recover.substring(0, recover.indexOf("\n    }")).contains("if (requests != null) restorer().putBackChanged(requests)"))
@@ -193,16 +199,26 @@ class FreeUpGuardsTest {
 
     @Test
     fun everyPermanentDeleteOfAnItemItMovedAsksWithWhenItsCopyWasChecked() {
+        // The decision is DeleteNote's (FreeUpCountsTest); both screens ask it, show the confirm first and fill the look in later.
         val viewer = source("ui/viewer/ViewerScreen.kt")
         val tap = viewer.substring(viewer.indexOf("ToolbarAction(\"Delete permanently\""))
-        assertTrue(Regex("""val note = freeUp\.trashNote\(listOf\(item\.id\)\)\s*if \(note != null \|\| settings\.confirmPermanentDelete\)""").containsMatchIn(tap))
-        assertTrue(viewer.contains("freedUp = confirmNote?.let { FreeUpTrashText.confirmLine(it) }"))
+        assertTrue(Regex("""DeleteNote\.of\(freeUp, listOf\(item\.id\)\)[\s\S]{0,400}if \(DeleteNote\.ask\(note, settings\.confirmPermanentDelete\)\)""").containsMatchIn(tap))
+        assertTrue(tap.contains("val looked = DeleteNote.of(freeUp, listOf(item.id), look = true)"))
+        assertTrue(viewer.contains("freedUp = confirmNote?.line(ofOne = true)"))
         val trash = source("ui/albums/TrashScreen.kt")
-        assertTrue(Regex("""val note = freeUp\.trashNote\(items\.map \{ it\.id \}\)\s*if \(note != null \|\|""").containsMatchIn(trash))
-        // The drive is looked at only when it is mounted now.
+        assertTrue(trash.contains("if (!always && !DeleteNote.ask(note, settings.confirmPermanentDelete && canManage)) {"))
+        assertTrue(trash.contains("val looked = DeleteNote.of(freeUp, ids, look = true)"))
+        assertTrue(trash.contains("fun askToDelete(items: List<MediaItem>) = confirmDelete(items, always = true)"))
+        assertTrue(trash.contains("fun deleteSelection(items: List<MediaItem>) = confirmDelete(items, always = false)"))
+        for (screen in listOf(viewer, trash)) {
+            assertTrue(!screen.contains("freeUp.trashNote(") && !screen.contains("freeUp.trashLook("))
+            assertTrue(screen.contains("confirmNote = note.copy(looking = looks)"))
+            assertTrue(screen.contains("confirmNote = DeleteNote.after(note, looked)"))
+        }
+        // The drive is looked at only for the look, and only when it is mounted now.
         val service = source("freeup/FreeUp.kt")
-        val note = service.substring(service.indexOf("override suspend fun trashNote("))
-        assertTrue(note.contains("current().first?.let { dest -> FreeUpCounts.trashCopies(records, ids, dest)"))
+        val note = service.substring(service.indexOf("private fun note("))
+        assertTrue(note.contains("val looks = if (!look) null else current().first?.let { dest ->"))
     }
 
     @Test
@@ -213,8 +229,9 @@ class FreeUpGuardsTest {
         assertTrue(rows.contains("for (id in chunk) if (id !in out && id !in unreadable) out[id] = null"))
         // Gone only with full access and the item's volume mounted.
         val gone = local.substring(local.indexOf("override fun absenceIsGone("))
-        assertTrue(gone.contains("if (volume.isBlank() || MediaAccess.current(app) != Access.FULL) return false"))
+        assertTrue(gone.contains("val full = MediaAccess.current(app) == Access.FULL"))
         assertTrue(gone.contains("MediaStore.getExternalVolumeNames(app)"))
+        assertTrue(gone.contains("return Absence.isGone(volume, full, mounted)"))
     }
 
     @Test
@@ -239,5 +256,15 @@ class FreeUpGuardsTest {
         // A store that holds less than its file did names nothing for sure: every photo stays.
         val reader = source("freeup/FreeUpFactsReader.kt")
         assertTrue(reader.contains("if (!readWhole(healthy, File(app.filesDir, name))) idUnknown = true"))
+    }
+
+    @Test
+    fun aCheckThatFindsTheEngineHeldRunsAgainAndTheChoicesAreSavedOffTheMainThread() {
+        val worker = source("freeup/FreeUpWorker.kt")
+        assertTrue(worker.contains("if (result.busy) return@withContext Result.retry()"))
+        val service = source("freeup/FreeUp.kt")
+        val start = service.substring(service.indexOf("override fun startCheck("), service.indexOf("override fun stopCheck("))
+        assertTrue(Regex("""work\.launch \{\s*if \(!store\.saveOptions\(options\)\)[^\n]*\n\s*FreeUpScheduler\.start\(app, options\)""").containsMatchIn(start))
+        assertTrue(service.contains("SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler"))
     }
 }

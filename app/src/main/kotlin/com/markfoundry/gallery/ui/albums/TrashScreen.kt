@@ -77,9 +77,8 @@ import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Trash
+import com.markfoundry.gallery.freeup.DeleteNote
 import com.markfoundry.gallery.freeup.FreeUp
-import com.markfoundry.gallery.freeup.FreeUpTrashNote
-import com.markfoundry.gallery.freeup.FreeUpTrashText
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerTone
@@ -149,18 +148,12 @@ internal fun TrashScreen(
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
     var confirm by remember { mutableStateOf<List<MediaItem>?>(null) }
-    // Items Free up space moved here have their only copy on the backup drive: the confirm says so (design 4.4).
+    // Items Free up space moved here: the confirm says when their copies were checked (design 4.4).
     val context = LocalContext.current
     val freeUp = remember(context) { FreeUp.engine(context) }
-    var confirmNote by remember { mutableStateOf<FreeUpTrashNote?>(null) }
+    var confirmNote by remember { mutableStateOf<DeleteNote?>(null) }
+    var noting by remember { mutableStateOf(false) }
 
-    /** Asks before a permanent delete of [items], with the Free up space line when some of them were freed up. */
-    fun askToDelete(items: List<MediaItem>) {
-        scope.launch {
-            confirmNote = freeUp.trashNote(items.map { it.id })
-            confirm = items
-        }
-    }
     val selecting by remember(selection) { derivedStateOf { selection.active } }
     val key = remember { Any() }
 
@@ -203,18 +196,39 @@ internal fun TrashScreen(
         }
     }
 
-    fun deleteSelection(items: List<MediaItem>) {
+    /**
+     * Asks before a permanent delete of [items] (Empty trash always asks: [always]), with Free up space's line. The confirm opens as
+     * soon as MediaStore and the store answered; the drive's listing fills the line in later, so a sleeping drive never holds it.
+     * A tap while a note is being made does nothing.
+     */
+    fun confirmDelete(items: List<MediaItem>, always: Boolean) {
+        if (noting) return
+        noting = true
         scope.launch {
-            // Freed-up items always get the confirm, so their only copy is named before they go.
-            val note = freeUp.trashNote(items.map { it.id })
-            if (note != null || (settings.confirmPermanentDelete && canManage)) {
-                confirmNote = note
-                confirm = items
-            } else {
+            val ids = items.map { it.id }
+            val note = try {
+                DeleteNote.of(freeUp, ids)
+            } finally {
+                noting = false
+            }
+            if (!always && !DeleteNote.ask(note, settings.confirmPermanentDelete && canManage)) {
                 deleteNow(items)
+                return@launch
+            }
+            val looks = DeleteNote.looks(note)
+            confirmNote = note.copy(looking = looks)
+            confirm = items
+            if (looks) {
+                val looked = DeleteNote.of(freeUp, ids, look = true)
+                if (confirm === items) confirmNote = DeleteNote.after(note, looked)
             }
         }
     }
+
+    fun askToDelete(items: List<MediaItem>) = confirmDelete(items, always = true)
+
+    // Items Free up space moved (or cannot tell about) always get the confirm, with when their copies were checked.
+    fun deleteSelection(items: List<MediaItem>) = confirmDelete(items, always = false)
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
@@ -303,7 +317,7 @@ internal fun TrashScreen(
             text = {
                 Column {
                     Text("This cannot be undone. They will be removed from this phone.")
-                    confirmNote?.let { Text(FreeUpTrashText.confirmLine(it), Modifier.padding(top = Spacing.s)) }
+                    confirmNote?.line()?.let { Text(it, Modifier.padding(top = Spacing.s)) }
                 }
             },
             confirmButton = {
