@@ -37,8 +37,8 @@ The app asks Android for these. You can see and change each one in Android Setti
 | Music and audio | Only for Library > Audio | The first time you open Audio |
 | Media management (optional) | To move, delete and edit photos without Android asking each time. Deleted items still go to Trash first | Offered once. You allow it in Android settings, or not |
 | Fingerprint or face unlock | To open the Vault. The app never sees your fingerprint or face. Android does the check and tells the app yes or no | When you set up the Vault |
-| Notifications | To show progress of a scan, a conversion or a download that you start | When you start one of those |
-| Run in the background | To finish a scan, a conversion, a backup or a download that you start, with a notification | No prompt |
+| Notifications | To show progress of a scan, a conversion, a Free up space check or a download that you start | When you start one of those |
+| Run in the background | To finish a scan, a conversion, a backup, a Free up space check or a download that you start, with a notification | No prompt |
 | Internet | To download the model files described below, and, only if you set it up, for a cloud backup to a bucket of your own | Nothing connects until you allow a download or a bucket |
 
 ## What the app keeps on your phone

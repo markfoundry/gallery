@@ -314,4 +314,17 @@ class PrivacyClaimsTest {
         assertTrue(hits("x", sentence).isEmpty())
         assertTrue(hits("x", "${AppInfo.NAME} goes online only to download model files you choose.").isEmpty())
     }
+
+    @Test
+    fun everyPageThatListsWhatNotificationsAndBackgroundWorkAreForNamesTheFreeUpSpaceCheck() {
+        // The Free up space check is a foreground service with notifications (4126, 4127), started by the user's tap on Check.
+        val pages = listOf("PRIVACY.md", "README.md", "docs/play/PRIVACY-POLICY.md", "site/privacy.html", "site/index.html", "docs/play/PERMISSIONS.md")
+        for (page in pages) {
+            val body = text(page).replace("&gt;", ">")
+            assertTrue("$page lists the notifications and does not name the Free up space check", Regex("""(?i)notifications?[^\n]{0,400}Free up space check""").containsMatchIn(body))
+        }
+        for (page in listOf("PRIVACY.md", "README.md", "docs/play/PRIVACY-POLICY.md", "site/privacy.html")) {
+            assertTrue("$page lists the background work and does not name the Free up space check", Regex("""(?i)in the background[^\n]{0,400}Free up space check""").containsMatchIn(text(page)))
+        }
+    }
 }
