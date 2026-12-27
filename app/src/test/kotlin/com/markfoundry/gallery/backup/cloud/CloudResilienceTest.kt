@@ -381,6 +381,15 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun theRepositoryIsLookedAtOnceARunEvenWhenTheIndexCheckAndTheUploadsBothNeedIt() {
+        // A first run reads the index (due) and then uploads: both need the repository to be this phone's, and it is asked once.
+        val r = engine().run(listOf(phone.add(1, size = 400)))
+        assertEquals(1, r.copied)
+        assertEquals(1, rig.server.requests("GET", "repo.json").size)
+        assertEquals(1, rig.server.requests("GET", "k").size)
+    }
+
+    @Test
     fun aRefusedRepositoryIsNotWrittenToEvenByTheIndexThatWaitsInTheJournal() {
         // An entry is waiting in the journal for this very bucket (an earlier run was cut short), and the bucket is now of a newer format.
         rig.index().add(CloudEntry(CloudKeys.hex(rig.keys.id("k1", 1, 1)), "IMG_1.jpg", "DCIM/", "image/jpeg", 100, 1, 1, 10, 10, false, null, true, 1))
