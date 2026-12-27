@@ -205,11 +205,17 @@ class FreeUpRecovery(
 
     /**
      * A photo that changed while it was moved: back in the library (put back by hand) is [FreeUpState.PUT_BACK]; in a trash that is
-     * not the one it was found in (taken out and trashed again, by the Vault or the user) is never ours again: no put-back.
+     * not the one it was found in (taken out and trashed again, by the Vault or the user) is never ours again: no put-back. Gone
+     * (deleted from Trash) is [FreeUpWhy.GONE], so it is not looked up again; out of view stays as it is.
      */
     private fun changedLeft(r: FreeUpRecord, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
-        val row = rowOf(r).getOrElse { return out.copy(unread = out.unread + 1) } ?: return out
+        val row = rowOf(r).getOrElse { return out.copy(unread = out.unread + 1) }
         return when {
+            row == null && !local.absenceIsGone(r.volume) -> out.notThere()
+            row == null -> {
+                changes += r.copy(why = FreeUpWhy.GONE)
+                out
+            }
             !row.trashed -> {
                 changes += r.copy(state = FreeUpState.PUT_BACK)
                 out.copy(takenBack = out.takenBack + 1)

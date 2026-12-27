@@ -4,6 +4,7 @@ import com.markfoundry.gallery.actions.Fingerprint
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -390,6 +391,17 @@ class FreeUpRecoveryTest {
         ))
         recovery().recover(dest)
         assertEquals(listOf(listOf(4L, 5L, 6L)), lib.rowsAsked)
+        // A changed one deleted from Trash can no longer change: it is not looked up again.
+        lib.add(7)
+        lib.trash(7)
+        store.put(recordOf(7, FreeUpState.LEFT).copy(why = FreeUpWhy.CHANGED_WHILE_MOVED, expiresSec = lib.entries.getValue(7).row.expiresSec))
+        lib.delete(7)
+        recovery().recover(dest)
+        assertTrue(7L in lib.rowsAsked.last())
+        assertEquals(FreeUpWhy.GONE, store.get(dest.target, 7)!!.why)
+        assertEquals(FreeUpState.LEFT, stateOf(7))
+        recovery().recover(dest)
+        assertFalse(7L in lib.rowsAsked.last())
     }
 
     @Test
