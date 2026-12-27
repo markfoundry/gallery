@@ -238,7 +238,8 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
     otherwise good run) until a later check finds it put right;
   - an object **no entry names** (a kill between the last byte and the entry, or an index segment that is gone) gets its entry
     rebuilt from its own metadata block, with one ranged read of its first 2088 bytes (an object that does not open, or that is
-    not the length its block says, is left alone; at most 500 per run);
+    not the length its block says, is left alone; at most 500 per run, and when more are left the check is **not marked done**, so the next
+    run reads again and adopts the next 500: the weekly pause starts only once every object is named or left alone);
   - a segment that does not open, or a number no segment carries, is counted as damage (the larger of the two counts, since an
     unreadable segment also leaves a gap) and said the same way. The objects it listed are rebuilt from their blocks; the
     warning stays until a compaction (phase 2) writes a segment that replaces it. Nothing is lost beyond the list.
@@ -272,14 +273,20 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
    nothing). It carries on without writing either file. The consent, the keys and
    the folder choice are as for a new one. A cloud code or a Vault code pasted in the wrong place is named as such.
 6. A setup that is left before the last four characters are typed leaves **nothing** in the bucket and nothing on the phone
-   (the pending code and key are held in memory only).
-7. **Every run first reads `repo.json` only to refuse a newer format, and checks that `k` still opens to this phone's `M`**: this is done
+   (the pending code and key are held in memory only). **Back ends the step that is running** (Test connection, Create, Continue): the setup's own client is
+   stopped (it looks at its stop before every request, every wait and every 64 KiB of a body) and **the connection that is open is closed**, so a bucket that is slow
+   to answer is not waited for (a create is up to six requests of five tries each). Nothing more is written to the bucket and nothing is kept on the phone. The one
+   exception is a setup that has already begun to keep its secrets (a few milliseconds of local work): Back waits for it, so what is kept is never half kept; a step
+   whose keeping failed (a phone with no room) can be left again. A step that was ended this way answers as left, never as a problem nobody asked about.
+7. **A run that has something to copy first reads `repo.json` only to refuse a newer format, and checks that `k` still opens to this phone's `M`**: this is done
    **once a run and before the index is read or `o/` is listed** (a bucket of someone else's costs a listing of one key and two reads, not hundreds
    of reads that cannot open), and a refused repository is **left exactly as found**: not even the index entries waiting in the journal are written.
    A `repo.json` that is missing, damaged or whose check differs does not stop a run, and **once `k` opens it is written again and read back** (so a new
    phone's look at the folder still sees a repository, not "files that are not ours"). A `k` that does not open (another backup, a changed
    object) ends the run before anything is written ("This bucket holds a different backup"); one that is **gone** is written
    again from the phone's own `M` and read back, since nothing else can open the files without it.
+   **A run with nothing to copy makes none of these requests** (it asks the bucket nothing, so a phone with nothing new costs nothing); the same two
+   reads are part of the check that is made at most once in seven days (section 5), which a run with nothing to copy also makes when it is due.
 8. "Show the code again" is answered from the phone: the code is kept sealed by an Android Keystore key in
    `no_backup/` (section 8) and shown only after the phone's screen-lock check.
 9. **New phone** = endpoint, bucket, key id, application key and the recovery code (and the prefix, if one was used).
@@ -300,7 +307,8 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
   with its real SHA-256 in `x-amz-content-sha256` (never `UNSIGNED-PAYLOAD`), which the server is expected to check (not
   confirmed for B2: section 12). An object that fits one part is one `PUT`; a bigger one is `CreateMultipartUpload`,
   `UploadPart` ..., `CompleteMultipartUpload`. A file whose parts would pass 64 MiB each (over about 500 GB) is refused for
-  its size.
+  its size, in the words of a bucket ("1 file is too big for a bucket"; the drive's words about FAT32 are for a drive only). **The page's count of files that
+  are not backed up includes the files the last check found missing in the bucket** (kept on the phone, with no request) while they are still on the phone.
 - **`commit()` is, in this order:** the thumbnail `PUT` (`t/<id>`), the object (`CompleteMultipartUpload`, or the single
   `PUT`), a `HEAD` that must give exactly the expected length, and **then** the journal entry (section 5). `discard()` is
   `AbortMultipartUpload`. S3's multipart is atomic: the object does not exist until Complete.
@@ -340,6 +348,11 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
   save one when Back was pressed during Create): a run refuses it before any request, and a run also refuses a key object that opens to
   zeros (in the check of `k`, so a stored zero key and a key object wrapping zeros are never "the same key"). Setting up against such a
   backup says "This backup cannot be used" and asks for another, empty folder; nothing is kept and no marker is written.
+- **A bucket that answers with something that is not ours has its own words, and is not tried again.** A key object `k` over 4 KiB (a real one is about a hundred
+  bytes) ends the run, and a setup against it, as "This folder holds something else" (nothing is read or changed); a `repo.json` over 4 KiB is a damaged marker
+  (repaired once `k` opens, as any damaged marker). **A secure connection that fails on a certificate's dates** (not yet valid, or expired: what a phone whose
+  date is days out gets from every bucket) ends the run at once as "The phone's date and time are off", with one request and no retry and no wait for a connection:
+  asking again cannot help until the clock is set. A certificate that is not trusted, or a connection that drops, stays "could not reach the bucket".
 - **Errors:** `401`, or `403` with `InvalidAccessKeyId`, `SignatureDoesNotMatch` or `AccessDenied`: the run ends
   (`TargetUnavailable`), worded as "the key, the endpoint **or the phone's date and time** is wrong" (a signature fails for
   all three); `RequestTimeTooSkewed` and `RequestExpired`: the phone's clock is off, the bucket's own `Date` header is used to
@@ -349,7 +362,8 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
   full or over its limit (`TargetFull`); `404` `NoSuchBucket` on a bucket call: no such bucket (a `404` on an object is "not
   there", never "no bucket"); `429` and `503` `SlowDown`: wait (`Retry-After` when given, else 1, 2, 4 ... up to 64 seconds,
   in slices that look for Stop) and retry; other `5xx` and dropped connections: the same back-off, five tries, then this file
-  fails and the run goes on; three requests in a row that kept failing end the run as "could not reach the bucket" (**the app then
+  fails and the run goes on (**a Stop is a Stop wherever it lands**: one that lands in the middle of a body on the last try ends the run as stopped, and is neither
+  counted against the bucket nor turned into a dropped connection; a read that times out stays a dropped connection); three requests in a row that kept failing end the run as "could not reach the bucket" (**the app then
   runs it again, up to six times, after 2, 4, 8, 15, 15 and 15 minutes (59 minutes in all), and the page says "Could not reach the bucket" only once the last try fails**:
   a short drop of the connection must not end a first backup of many hours). Each wait is **a fresh request with its own initial delay** under a
   name of its own, not `Result.retry()`: WorkManager's back-off is its base times the number of starts of the one piece of work, which grows with every
@@ -373,8 +387,11 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
 
 - **The journal.** A record is a 4-byte big-endian length and then an AES-256-GCM seal (a random 12-byte nonce first, the tag
   last) of one entry's JSON line under `journalKey = HKDF(M, salt = 32 zero bytes, info = "gcb1/journal", 32)`, with the
-  authenticated data `"gcb1/journal/" || stamp`. A record that does not open (another bucket's, another key's, a changed
-  byte) is skipped and the ones after it are still read; a record cut short by a kill ends the file.
+  authenticated data `"gcb1/journal/" || stamp`. The file is read from its start, **one position at a
+  time: a position is a record only when its seal opens**, and where none does the reading moves on one byte. So a record that does
+  not open (another bucket's, another key's, a changed byte), bytes that are no record at all, and a record cut short by a kill (whose
+  length would swallow the records written after it) are all passed over, and **every record after them is still read**. A journal
+  that was appended to after a kill loses only the cut record.
 - **The stamp** is the first 16 bytes, in hex (32 characters), of `HMAC-SHA256(stampKey, "gcb1/stamp" || target id)`, with
   `stampKey = HKDF(M, salt = 32 zero bytes, info = "gcb1/stamp", 32)` and the target id made from endpoint, bucket and
   prefix. It is in `cloud-state.json` and in every journal record's authentication, so a state or a journal written for
