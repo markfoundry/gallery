@@ -14,7 +14,8 @@ drive, a memory card or a Samsung phone (section 11). Round 2 (27 Dec, after the
 interface changes in section 8.2; round 4 (27 Dec, after the third review: 1 P2, 7 P3) likewise, its additions in section 8.3;
 round 5 (27 Dec, after the fourth review: 2 P2, 10 P3) likewise, its additions in section 8.4 and what is left in section 12; round
 6 (27 Dec, after the fifth review: 1 P2, 8 P3), its additions in section 8.5; round 7, the last (27 Dec, after the sixth review: 1 P2,
-7 P3), its changes in section 8.6.
+7 P3), its changes in section 8.6. The screens' own round 6 (28 Dec, after the review of b0e930fd: 6 P2 and P3s) and the merge of that
+last engine round are in section 13.
 
 ## 1. Owner decisions this is built to
 
@@ -803,7 +804,8 @@ Built: **Free up space** (route `freeup`: Choose, Checking, Ready, Moving and th
 failure state of design 2.4), **Freed up** (route `freed`), the **Cleanup card** (`FreeUpToolCard`, above the other tools in
 `OverviewScreen`), and the Settings search words (the existing "Free up space" entry, which opens Cleanup where the card is,
 now also matches backed up, backup, drive, remove and trash; no second entry with the same title) and, since round 5, a row on the
-Back up page (shown for a drive backup only, where Free up space works). Not built: the "Stop using" warnings.
+Back up page (shown for a drive backup only, and since screens round 6 not for a folder on the phone itself or in Android's own
+folders either, where Free up space refuses: `FreeUpRow.shown`). Not built: the "Stop using" warnings.
 
 **Layers.** `FreeUpText` has every word. `FreeUpPages.of(ui)` is a pure function from what the engine says to the blocks of a
 page (so each state and each refusal is a plain test). `FreeUpController` holds the state (`StateFlow<FreeUpUi>`), takes the
@@ -1046,12 +1048,61 @@ the conditional delete, "X of Y" after the dialog, a `MOVING` record making the 
 and the viewer's confirm and are not drawn by these screens. The merge conflicted once, in this file's header paragraph (both sides
 kept: section 12 is the engine's list of what is left, section 13 is this one).
 
-**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 239 after round 6): `FreeUpTextTest` (28, every sentence and
-plural), `FreeUpPagesTest` (68, every step, refusal and failure state), `FreeUpControllerTest` (99, on `FakeFreeUpEngine` which records
-every call), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (17), `ProgressSpeechTest` (6), plus the new routes in
-`RouteTest`, `AppLaunchTest` (3) and `BannerActionTest`. Whole suite at round 4: 466 result files, 4,808 tests, 0 failures, 10 skipped; at
+**Screens round 6** (28 Dec, after the Opus review of b0e930fd: no P1, six P2 and P3s; the launch flags and the round 5 claims held).
+Every fix has a test that fails without it and a mutation.
+- *P2-1, the shell's requests.* The host let go of the requests by the `MediaActions` object they came from. A screen composes
+  before the one it replaces is disposed, so Ready, Freed up, Back, Move left the Move with no requests and the move ended "Could not
+  ask Android". Each composition now has a token (`remember(host, actions)`), `RequestHolder.release(token)` lets go only of what
+  that token handed over, and a later take replaces it. `RequestHolderTest` walks Ready, Freed up, Back, Move through the controller;
+  the old guard that pinned the `requestsFrom === from` line is now a guard on the token, the keep flag and the main dispatcher.
+- *P2-2, a configuration change.* `releaseRequests` does nothing while the activity is being made again (`isChangingConfigurations`:
+  font scale, locale, density; not rotation or dark mode, which `MainActivity` declares in `configChanges`) or while a move runs, so a
+  move is never left with no requests in the gap. `NoRequests`, what the holder holds when it holds nothing, reports the process's own
+  `ProcessDialogs` counts and counts each call as unasked, so the engine sees that no dialog was shown and ends `COULD_NOT_ASK` with
+  every photo untouched (`RequestHolderTest` runs the real mover over it). The host's scope is cancelled with the activity
+  (`onCleared`), so a move never outlives its activity except across a configuration change. Residual: the unasked count is
+  process-wide, so a shell dialog asked in the same instant sees its counter move; the engine compares counts only around its own call.
+- *P2-3, a move that throws.* The result stays until Done (`FreeUpUi.moveFailed`; the next read does not drop it) and reads "N more
+  items in Trash now." (what the journal holds beyond before the move, never "Moved N"; "Waiting for Android" or "Nothing new was seen
+  in Trash." when there is nothing more), with the warning "That did not work. Try again.", Open Trash and Done. No Put them back: a
+  move that threw has no batch to put back (the Trash screen has Restore).
+- *P2-4, Put them back and photos still being settled.* The result stays while the journal still holds a photo of the move as
+  `MOVING` (`summary.moving > 0`), and the note adds "Some photos of this move are still being settled. Tap Put them back again for
+  them." with no count (the engine's settle decides, and round 7 settles `MOVING` records at the start of a put back, so the second
+  tap finds them). The button count alone is not relied on.
+- *P2-5, the privacy pages.* The notifications and background-work rows of the in-app privacy page, `PRIVACY.md`, `README.md`,
+  `docs/play/PRIVACY-POLICY.md`, `site/privacy.html`, `site/index.html` and `docs/play/PERMISSIONS.md` (POST_NOTIFICATIONS row, the
+  `FOREGROUND_SERVICE_DATA_SYNC` use cases, a new use case 6, Free up space: Check) now name the Free up space check (`FreeUpWorker`,
+  a `dataSync` foreground service, notifications 4126 and 4127). Pinned by `PrivacyReportTest` and a new `PrivacyClaimsTest` test
+  that reads every one of those files. `docs/models.md` quotes the old words as history and is left alone.
+- *P2-6, an unreadable journal.* `freed()` and `noMatches()` catch in the controller (the class only is logged) and return null;
+  Freed up and the no-match sheet say "Could not read the list of backed-up photos. Try again." instead of ending the app.
+- *P3s, all done.* The host's scope runs on `Dispatchers.Main.immediate` (its Android-settings read moved to `Dispatchers.IO`); the
+  journal is read first and the result, its mark and the journal arrive in one change with the figure's baseline; `move` is reset in a
+  `finally` (an `Error` no longer leaves the page on Moving with Back blocked); "STILL_MOVING" now says "Some photos are still being
+  settled. Android has not answered yet. Free up space settles them when it opens."; the left-alone line says "already in Trash or
+  are no longer on this phone"; the Back up page row is hidden for `ON_THIS_PHONE` and `IN_ANDROID_FOLDER`; `AppLaunchTest`'s second assert was deleted rather than replaced (W3 is killed by the first assert and
+  `LauncherGlueTest`); the stale KDocs in `ProgressSpeech.kt` and `FreeUpText.putBackDone` are fixed. Skipped: none.
+- *Shared files touched:* `BackupEntry.kt` (the row condition), `PrivacyReport.kt` and its tests, the privacy and permission pages
+  above, `AppLaunchTest.kt`, and the debug harness.
+
+**Round 7 merge** (28 Dec, `feat/freeup` at 73293d95, section 8.6). The merge conflicted once, in this file's header paragraph (both
+sides kept). `LibraryPort.deleteIfTrashed` has no default now: nothing in `ui/freeup` or `src/debug` implements `LibraryPort`, so
+nothing changed. A full disk at batch 2 or later ends `NO_ROOM` with the earlier counts and the move id, which the Result page already
+draws (round 6 merge). `putBack` settles `MOVING` records first: P2-4 keeps the result until the journal says none are left. A changed
+`MOVING` photo is now a `NO_MATCH` with `PHOTO_CHANGED`, which the no-match sheet lists as "Changed while it was checked" (a loose
+word for a photo that changed between the check and the move; left as it is). The Viewer's two Delete permanently calls pass
+`onlyStillTrashed = true` (`ViewerScreen.kt`, checked after the merge; the third delete there is the separate "remove a missing
+file" one and is unchanged by design).
+
+**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 257 after screens round 6): `FreeUpTextTest` (29, every sentence and
+plural), `FreeUpPagesTest` (70, every step, refusal and failure state), `FreeUpControllerTest` (106, on `FakeFreeUpEngine` which records
+every call and can run a hook at each read of the journal), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (17),
+`ProgressSpeechTest` (6), `RequestHolderTest` (5, new) and `FreeUpRowTest` (3, new), plus the new routes in `RouteTest`, `AppLaunchTest`
+(3), `BannerActionTest`, and `PrivacyReportTest` and `PrivacyClaimsTest` (17) for the privacy pages. Whole suite at round 4: 466 result files, 4,808 tests, 0 failures, 10 skipped; at
 round 5 (with `main`'s cloud backup and the engine's 9e47a831): 493 result files, 5,275 tests, 0 failures, 10 skipped; at
-round 6 (the final engine head 03a51c67): 493 result files, 5,285 tests, 0 failures, 10 skipped.
+round 6 (the engine head 03a51c67): 493 result files, 5,285 tests, 0 failures, 10 skipped; at screens round 6 (the final engine head
+73293d95): 495 result files, 5,307 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine).
 **Mutation pass** (`tools/freeup/mutate_ui.py`, 246 edits after round 5 in the controller, pages, words, folders, freed list, guards,
 the launch route and the wiring, same method as `mutate.py`; 110 of them were the first pass): the first pass (94 edits) left 11 loose (an old stop stopping the next move, the move's starting
 total, `Done` not closing the confirm, the Move button live while busy, Put back after a move that moved nothing, the "always
@@ -1062,11 +1113,37 @@ test and a mutation (P31 to P33). Round 2 added P34 and X21 to X27; the review o
 own move; R21, `0 B is in Trash now`; R8, a late read of the saved choices replacing a check's own) and all are killed. Round 5 reworked 18 entries whose code moved (C4, C5, C17, C23, C27, C33, C47, X19, X38, P29, P38, R4, R19, S25, S26, S28, S29, S35) and added 34 (T1 to T7 words and the way to Trash, L1 to L3 the put back note tied to its result and journal, H1 and H2 the headline figure, C48b the no-answer result, O1 to O8 reads, failures and cancellation, N1 to N13 the P3s; B2 to B4, the Back up page, came with the merge of `main`); the first run of the 52 changed or new left six alive (O5, O7, O8, N2, N8, T7), each got a test and all are killed; W3 (the launch flags, run on `AppLaunchTest` and `LauncherGlueTest`) and T8 to T10 (the disabled buttons) came after and are killed too. The whole pass (246 edits, one at a time, alone) was then run on the final merged tree: 241 killed, 5 alive. C49, R6 and R8 (what the check was started with and the last choices, which the confirm now also reads from the engine at the ask, so the tests passed through the fake engine alone) got tests of the fallback when the engine cannot say them (the fake's slow read now answers with what it held when it began) and are killed. Alive, by reading: C9 (`requestStop` with no move sets a
 flag that `confirmMove` resets before the next move), P8 (`MoveEnd.DONE -> r.notMoved > 0` against `true` in `canMoveAgain`: equivalent, not unasked. The DONE ending has a line only when
 `notMoved > 0`, and `endActions` is reached only through that line, so whenever `canMoveAgain` is asked for DONE both versions return true), and C2 (`move != null` inside the confirm: the confirm cannot be up while a move runs; the guard test pins the line).
+**Screens round 6 mutation pass.** `mutate_ui.py` has 281 entries after screens round 6: 35 new (H3 to H11 the requests holder and the
+host, K1 to K10 the thrown move, the put back with photos still being settled and the unreadable journal, G1 to G9 the words and pages
+for them, B5 to B7 the Back up row, W4 to W7 the privacy pages) and 13 rewritten because their code moved (C22, C23, C27, C33, C41, C47,
+P5, P6, S28, S35, B2, N11, N12). The whole pass, one edit at a time and alone, was run on the final tree: 279 killed, 2 alive and
+equivalent (C9 and P8, as above; C2 is killed now). Two of the new edits (K4, K5: the journal beside the result, the figure's
+baseline) survived the first run, because a flow collector on an unconfined scope is handed only the last of two quick changes; the test
+now records the page at each read of the journal (`FakeFreeUpEngine.onSummary`) and both are killed. K1 to K10 and H11 were first
+named F1 to F10 and H1 and collided with older ids, so they were renamed.
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,
 which answers a named scenario and never opens MediaStore, a drive or a backup file; its scenario names are in the activity's
-header. A guard test checks that neither file is in `src/main` and that the manifest entry is the debug one.
+header. Screens round 6 added the scenarios `result-threw` and `result-noroom`, the probe `host` (`--es scenario host-ready`: the real
+`rememberFreeUpHost` and `FreedEntry` over one `rememberMediaActions`, swapped as navigation does, whose Move asks the real requests for
+one request on an item no library has and logs only whether it found requests) and the probe `backupcfg --es tree <uri>|clear` (sets or
+clears the emulator app's own backup destination, logging booleans only; used to see the Back up row). A guard test checks that neither file is in `src/main` and that the manifest entry is the debug one.
+
+**Seen on the emulator in screens round 6** (28 Dec, emulator-5556 under the lock, the debug build; font scale, night mode, stay-awake and
+the app's own backup destination were changed and put back, and the screenshots were deleted): `moving` with `then ask,confirm` in light,
+dark and at 1.3x font ("Moving 2,000 of 9,790 to Trash", the bar, Stop, and "Each photo is checked once more before it moves, so the
+number can drop. Android may ask you to allow it. Leave these photos as they are until this is done."; read from screenshots, since
+uiautomator returns no tree while the bar animates); `result-threw` at 1.3x ("120 more items in Trash now.", the warning "That did not work.
+Try again.", Open Trash and Done, no Put them back); `result-noroom` in dark ("Moved 400 items to Trash.", "800 MB is in Trash now.", "Not
+enough room on this phone to keep the list.", Open Trash, Put them back, Done), and with `putback` the note "Put back 200 items. Some
+photos of this move are still being settled. Tap Put them back again for them." with the result and Put them back still there. P2-1: the
+probe `host` (Ready, tap the Freed up note, Back, Move 9,790 to Trash, confirm) logged "the move found requests=true" and the page said
+"Moved 1 item to Trash."; the same again after a font scale change had made the activity again (the page and its state were kept, the
+requests were found). The Back up row in the real app (Settings, Back up photos) with `backupcfg`: shown for a card tree in light and dark;
+absent for a folder on the phone (the existing "on the phone itself" note is there instead) and for an Android folder on a card. Not seen:
+TalkBack, a real notification tap, a configuration change while Android's own dialog was up (the harness's request is cancelled at once),
+Freed up with a list that cannot be read (JVM tests only), a real drive, and the owner's phone or any real phone.
 
 **Seen on the emulator in round 5** (emulator-5556, the debug build, harness, light, normal font): `result-putbackgone` with `then
 ask,confirm,putback`: "Put back 9,000 of 9,790 items. 200 are no longer in Trash as Free up space left them (deleted, or moved there
