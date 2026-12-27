@@ -26,8 +26,14 @@ enum class CloudWhy {
     /** The endpoint or region is wrong: a redirect, a refused address, a signature for another region. */
     WRONG_ENDPOINT,
 
-    /** The bucket holds a backup this phone's recovery code does not open, or the backup's marker is gone. */
+    /** The bucket holds a backup this phone's recovery code does not open, the key object does not open to this phone's master key, or the backup's marker is gone. */
     WRONG_CODE,
+
+    /** The bucket's repository was made by a newer version of the app than this one: nothing is read or written. */
+    NEWER_FORMAT,
+
+    /** The phone's clock is off: the bucket refuses a signature made with it, and told the right time too late to use. */
+    CLOCK,
 }
 
 /** A [TargetUnavailable] or [TargetFull] that says why: the run ends, and the page names it. */
@@ -63,6 +69,7 @@ object CloudErrors {
         val code = e.code
         if (e.status == 507 || code in FULL_CODES || (e.status == 403 && looksFull(e.detail))) return CloudFull(e)
         if (e.status == 404 && code == "NoSuchBucket") return CloudUnavailable(CloudWhy.NO_BUCKET, e)
+        if (code == "RequestTimeTooSkewed" || code == "RequestExpired") return CloudUnavailable(CloudWhy.CLOCK, e)
         if (code in ENDPOINT_CODES || e.status in 300..399) return CloudUnavailable(CloudWhy.WRONG_ENDPOINT, e)
         if (e.status == 401 || (e.status == 403 && (code == null || code in KEY_CODES))) return CloudUnavailable(CloudWhy.WRONG_KEY, e)
         return e

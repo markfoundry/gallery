@@ -79,6 +79,8 @@ data class BackupResult(
     val remaining: Int,
     /** Files the drive refuses for their size (over 4 GiB on FAT32): left alone until they change. */
     val skipped: Int = 0,
+    /** Files a bucket's index lists that the bucket no longer holds (or index segments that cannot be read), not put right by this run: a loss. */
+    val lost: Int = 0,
 )
 
 /**
@@ -159,7 +161,7 @@ class BackupEngine(
                     // The run's own ending is what counts; the line "Last backup" waits for room.
                 }
             }
-            return BackupResult(end, copied, already, failed, bytes, remaining, skipped)
+            return BackupResult(end, copied, already, failed, bytes, remaining, skipped, keyed?.lostCount() ?: 0)
         }
 
         try {
@@ -167,8 +169,10 @@ class BackupEngine(
             if (control.stop()) return result(BackupEnd.Stopped)
             if (!ledger.hasRoom()) return result(BackupEnd.PhoneFull)
             val records = ledger.records(target.id)
-            // A bucket is believed, not listed: one request per file to look for the copy would cost more than the copy.
-            val isThere: (BackupRecord) -> Boolean = if (keyed != null) { _ -> true } else DrivePresence(target)::isThere
+            // A bucket is believed, not listed (a request per file to look for the copy would cost more than the copy), except for what
+            // it found missing when it checked its own index against its objects, a few days apart.
+            keyed?.prepare(records.size)
+            val isThere: (BackupRecord) -> Boolean = if (keyed != null) keyed::isThere else DrivePresence(target)::isThere
             val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), isThere)
             jobs = if (keyed != null) plan.pending.map { Job(it, Dir(emptyList()), it.name, check = false) } else resolve(plan.pending, records)
             // Listing the drive's folders can take long: a stop asked meanwhile ends the run before anything is written.
@@ -267,6 +271,9 @@ class BackupEngine(
             return result((e as? CloudFailure)?.let { BackupEnd.Cloud(it.why) } ?: BackupEnd.Unavailable)
         } catch (e: TargetFull) {
             return result((e as? CloudFailure)?.let { BackupEnd.Cloud(it.why) } ?: BackupEnd.DriveFull)
+        } catch (e: java.io.InterruptedIOException) {
+            // A bucket asked to stop while it was looking at itself (before the first file): nothing is half written.
+            return result(if (control.hold()) BackupEnd.VaultImportOpen else BackupEnd.Stopped)
         } catch (e: TargetReadOnly) {
             return result(BackupEnd.ReadOnly)
         } catch (e: LedgerFull) {

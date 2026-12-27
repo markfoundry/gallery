@@ -1,0 +1,82 @@
+package com.markfoundry.gallery.domain
+
+import org.json.JSONObject
+
+/**
+ * The providers offered in the cloud form. A preset fills in what is typical (an example host, the region, path style): all of it
+ * stays editable, and any S3-compatible service works under [CUSTOM]. Addresses are always path style (`host/bucket/key`), which
+ * every one of them accepts. The hosts here are bare names, never web addresses.
+ */
+enum class CloudProvider(val label: String, val exampleHost: String, val exampleRegion: String, private val regionPattern: Regex?) {
+    B2("Backblaze B2", "s3.us-west-004.backblazeb2.com", "us-west-004", Regex("""^s3\.([a-z0-9-]+)\.backblazeb2\.com$""")),
+    R2("Cloudflare R2", "youraccountid.r2.cloudflarestorage.com", "auto", null),
+    S3("Amazon S3", "s3.eu-central-1.amazonaws.com", "eu-central-1", Regex("""^s3[.-]([a-z0-9-]+)\.amazonaws\.com$""")),
+    CUSTOM("Other", "", "us-east-1", null),
+    ;
+
+    /** The region a host name carries (`s3.us-west-004.backblazeb2.com`), or this preset's default when the host does not say. */
+    fun regionFor(host: String): String = regionPattern?.find(host.trim().lowercase())?.groupValues?.get(1) ?: exampleRegion
+
+    companion object {
+        fun of(name: String?): CloudProvider = entries.firstOrNull { it.name == name } ?: B2
+    }
+}
+
+/**
+ * What Back up photos remembers for a cloud destination (`files/cloud.json`): where it is, and the consent the user gave. No key,
+ * no secret and no code is here: those are in [com.markfoundry.gallery.backup.cloud.CloudSecrets], sealed. [consentHost] and
+ * [consentBucket] are the host and bucket the user allowed; a request to anything else is refused, and changing either asks again.
+ */
+data class CloudConfig(
+    val provider: CloudProvider = CloudProvider.B2,
+    val host: String = "",
+    val region: String = "",
+    val bucket: String = "",
+    val prefix: String = "",
+    val consentHost: String = "",
+    val consentBucket: String = "",
+    /** Only while the phone is charging (on by default; Wi-Fi is always required). */
+    val chargingOnly: Boolean = true,
+) {
+    val configured: Boolean get() = host.isNotEmpty() && bucket.isNotEmpty() && region.isNotEmpty()
+
+    /** The user allowed exactly this host and bucket. */
+    fun consents(host: String, bucket: String): Boolean = host.isNotEmpty() && host == consentHost && bucket == consentBucket
+
+    val allowed: Boolean get() = configured && consents(host, bucket)
+
+    /** The page's name for the destination: `bucket on host`, and the folder when there is one. */
+    val displayName: String get() = if (prefix.isEmpty()) "$bucket on $host" else "$bucket/${prefix.trimEnd('/')} on $host"
+
+    fun withConsent(on: Boolean): CloudConfig = if (on) copy(consentHost = host, consentBucket = bucket) else copy(consentHost = "", consentBucket = "")
+
+    fun toJson(): String = JSONObject()
+        .put("version", VERSION)
+        .put("provider", provider.name)
+        .put("host", host)
+        .put("region", region)
+        .put("bucket", bucket)
+        .put("prefix", prefix)
+        .put("consentHost", consentHost)
+        .put("consentBucket", consentBucket)
+        .put("chargingOnly", chargingOnly)
+        .toString()
+
+    companion object {
+        const val VERSION = 1
+
+        fun fromJsonObject(o: JSONObject?): CloudConfig {
+            if (o == null) return CloudConfig()
+            return CloudConfig(
+                provider = CloudProvider.of(o.optString("provider")),
+                host = o.optString("host"),
+                region = o.optString("region"),
+                bucket = o.optString("bucket"),
+                prefix = o.optString("prefix"),
+                consentHost = o.optString("consentHost"),
+                consentBucket = o.optString("consentBucket"),
+                chargingOnly = o.optBoolean("chargingOnly", true),
+            )
+        }
+    }
+}

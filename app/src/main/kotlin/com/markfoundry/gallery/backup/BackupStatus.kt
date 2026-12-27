@@ -52,8 +52,9 @@ object BackupStatus {
      * ledger alone, since it must not wake a drive. Null when the ledger cannot be read (a full phone, a damaged file).
      */
     fun read(context: Context, config: BackupConfig, items: List<MediaItem>, checkDrive: Boolean = false): BackupOverview? {
-        val tree = config.treeUri ?: return BackupOverview(configured = false)
-        val presence = if (checkDrive) drivePresence(context, tree) else null
+        if (!config.hasDestination) return BackupOverview(configured = false)
+        // A bucket is counted by the ledger alone: listing it on every visit of the page would be a request per file.
+        val presence = if (checkDrive && !config.isCloud) config.treeUri?.let { drivePresence(context, it) } else null
         return readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence)
     }
 
@@ -65,9 +66,8 @@ object BackupStatus {
         held: Boolean,
         isOnDrive: ((BackupRecord) -> Boolean)? = null,
     ): BackupOverview? {
-        val tree = config.treeUri ?: return BackupOverview(configured = false)
+        val id = BackupTargetIds.of(config) ?: return BackupOverview(configured = false)
         return try {
-            val id = BackupTargetIds.saf(tree)
             val records = ledger.records(id)
             val lastRun = ledger.lastRun(id)
             val skipped = ledger.skipped(id)
@@ -102,9 +102,9 @@ object BackupStatus {
     fun readLastRun(context: Context, config: BackupConfig): BackupRun? = lastRunFrom(BackupStores.ledger(context), config)
 
     fun lastRunFrom(ledger: BackupLedger, config: BackupConfig): BackupRun? {
-        val tree = config.treeUri ?: return null
+        val id = BackupTargetIds.of(config) ?: return null
         return try {
-            ledger.lastRun(BackupTargetIds.saf(tree))
+            ledger.lastRun(id)
         } catch (e: LedgerFull) {
             null
         } catch (e: SQLiteException) {
@@ -150,6 +150,19 @@ object BackupMessages {
 
     /** What to tell the user about how [r] ended, or null when it went as hoped. [dest] is the drive's name. */
     fun finish(r: BackupResult, dest: String, locale: Locale = Locale.getDefault()): BackupMessage? {
+        val base = finishWithoutLoss(r, dest, locale)
+        if (r.lost <= 0) return base
+        // What the bucket's own list names and the bucket no longer holds is never left out of the words, whatever else the run did.
+        val title = "${r.lost} ${if (r.lost == 1) "item" else "items"} in the bucket ${if (r.lost == 1) "is" else "are"} missing or unreadable"
+        val body = "A file that is still on this phone is copied again by the next backup. Check the bucket in your provider's account: it may still hold older versions of what is missing."
+        return if (base == null) {
+            BackupMessage(BackupMessage.Tone.WARNING, title, body)
+        } else {
+            BackupMessage(base.tone, base.title, base.body + " Also: $title. $body")
+        }
+    }
+
+    private fun finishWithoutLoss(r: BackupResult, dest: String, locale: Locale): BackupMessage? {
         val name = dest.ifBlank { "the drive" }
         fun files(n: Int) = BackupText.files(n, locale)
         fun were(n: Int) = if (n == 1) "was" else "were"
@@ -223,7 +236,15 @@ object BackupMessages {
         return when (why) {
             com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The bucket refused the key",
-                before + "Check the key ID and the application key, and that the key may use this bucket. Then back up again.",
+                before + "Check the key ID and the application key, that the key may use this bucket, and that the endpoint and the phone's date and time are right. Then back up again.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK -> BackupMessage(
+                BackupMessage.Tone.ERROR, "The phone's date and time are off",
+                before + "The bucket refuses requests from a clock that is minutes out. Set the phone's date and time to automatic, then back up again.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.NEWER_FORMAT -> BackupMessage(
+                BackupMessage.Tone.ERROR, "This backup was made by a newer ${AppInfo.NAME}",
+                "Update ${AppInfo.NAME} to read or add to it. Nothing was changed in the bucket.",
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.NO_BUCKET -> BackupMessage(
                 BackupMessage.Tone.ERROR, "There is no bucket with that name",

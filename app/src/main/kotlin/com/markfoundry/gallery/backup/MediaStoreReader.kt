@@ -19,15 +19,19 @@ class MediaStoreReader(context: Context) : SourceReader {
     private val original = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
 
     override fun open(source: BackupSource): InputStream? {
-        val collection = collectionOf(source)
-        val uri = ContentUris.withAppendedId(collection, source.mediaId)
+        val uri = uriOf(source)
         return app.contentResolver.openInputStream(if (original) MediaStore.setRequireOriginal(uri) else uri)
     }
 
-    private fun collectionOf(source: BackupSource) = when {
-        // MediaStore left the row untyped: its id is only in the Files table (the library reads it from there too).
-        source.untyped -> MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        source.mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    companion object {
+        /** The library address of [source] (also what its thumbnail is asked for by). */
+        fun uriOf(source: BackupSource): android.net.Uri = ContentUris.withAppendedId(collectionOf(source), source.mediaId)
+
+        private fun collectionOf(source: BackupSource) = when {
+            // MediaStore left the row untyped: its id is only in the Files table (the library reads it from there too).
+            source.untyped -> MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            source.mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
     }
 }

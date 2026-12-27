@@ -119,8 +119,24 @@ interface KeyedTarget : BackupTarget {
     /** What the ledger keeps as the place of [source] (never shown). */
     fun pathFor(source: BackupSource): String
 
+    /**
+     * Asked at the start of a run, before the plan is made, with the number of rows the ledger holds for this destination: the target
+     * may check its own records of the destination against what is really there (a bucket looks at its index every few days) and so
+     * learn which ledger rows are no longer true ([isThere]). Throws [TargetUnavailable] and [TargetFull] like any other call.
+     */
+    fun prepare(ledgerRows: Int) {}
+
+    /** A ledger row is still true: the file is at the destination. A drive is asked by listing its folders ([DrivePresence]); a bucket by what [prepare] found. */
+    fun isThere(record: BackupRecord): Boolean = true
+
     /** Told once the plan is made: [pending] files to write, and how many rows the ledger holds for this destination (none: a first run or a lost ledger). */
     fun planned(pending: Int, ledgerRows: Int) {}
+
+    /**
+     * Files the destination's own records say it holds and that it does not, or records that cannot be read, as found by [prepare] and not
+     * put right by this run. Not zero is a loss: the run's ending says so ([BackupResult.lost]).
+     */
+    fun lostCount(): Int = 0
 
     /** The end of a run, however it ended: the target puts down what it holds (the index). Must not throw. */
     fun finishRun() {}
@@ -170,4 +186,7 @@ object BackupTargetIds {
 
     /** A bucket destination: its host, bucket and folder prefix (never a key). The same for the same destination, on every run. */
     fun cloud(host: String, bucket: String, prefix: String): String = "cloud:$host/$bucket/$prefix"
+
+    /** The ledger id of the destination in [config], or null when there is none. */
+    fun of(config: com.markfoundry.gallery.domain.BackupConfig): String? = config.cloudTarget ?: config.treeUri?.let(::saf)
 }
