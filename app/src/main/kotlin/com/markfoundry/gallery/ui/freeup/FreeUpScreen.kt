@@ -1,11 +1,17 @@
 package com.markfoundry.gallery.ui.freeup
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -39,9 +45,12 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.MediaActions
@@ -80,6 +89,7 @@ class FreeUpNav(
     val openDrives: () -> Unit = {},
     val startBackup: () -> Unit = {},
     val openLocationSettings: () -> Unit = {},
+    val allowLocation: () -> Unit = {},
     val allowMediaManagement: () -> Unit = {},
 )
 
@@ -107,7 +117,9 @@ fun FreeUpEntry(
     val folders = rememberBackedUpFolders(vm)
     LaunchedEffect(folders) { host.controller.setFolderList(folders) }
     val startBackup = rememberStartBackup()
-    val nav = remember(context, startBackup, onOpenTrash, onOpenBackup, onOpenVault, onOpenFreed, onOpenDrives) {
+    // Photo locations are asked for here, where the need shows: Android's own dialog, then the screen asks the engine again.
+    val allowLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> host.controller.locationAnswered(granted) }
+    val nav = remember(context, startBackup, allowLocation, onOpenTrash, onOpenBackup, onOpenVault, onOpenFreed, onOpenDrives) {
         FreeUpNav(
             openTrash = onOpenTrash,
             openBackup = onOpenBackup,
@@ -119,6 +131,7 @@ fun FreeUpEntry(
                 host.controller.refresh()
             },
             openLocationSettings = { context.tryStart(MediaManage.appDetailsIntent(context)) },
+            allowLocation = { allowLocation.launch(Manifest.permission.ACCESS_MEDIA_LOCATION) },
             allowMediaManagement = { if (!context.tryStart(MediaManage.settingsIntent(context))) context.tryStart(MediaManage.appDetailsIntent(context)) },
         )
     }
@@ -160,8 +173,11 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
             controller.refresh()
         }
     }
-    // Back while photos are moving stops after the batch; the screen stays until the move has ended.
-    BackHandler(enabled = page.step == FreeUpStep.MOVING) { controller.requestStop() }
+    // Back while photos are moving stops after the batch; the screen stays until the move has ended. The top bar's arrow is the same
+    // Back, and so is leaving the app: a move goes on only while a person is here to answer Android's dialogs.
+    val back = { if (!controller.back()) onBack() }
+    BackHandler(enabled = page.step == FreeUpStep.MOVING) { controller.back() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { controller.requestStop() }
 
     fun act(action: FreeUpAction) {
         if (action == FreeUpAction.CHECK || action == FreeUpAction.CONFIRM_MOVE) haptics.perform(HapticFeedbackType.Confirm)
@@ -173,6 +189,7 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
             FreeUpAction.BACK_UP_NOW -> nav.startBackup()
             FreeUpAction.OPEN_VAULT -> nav.openVault()
             FreeUpAction.SETTINGS_PAGE -> nav.openLocationSettings()
+            FreeUpAction.ALLOW_LOCATION -> nav.allowLocation()
             FreeUpAction.ALLOW_MEDIA_MANAGEMENT -> nav.allowMediaManagement()
             FreeUpAction.DRIVES -> nav.openDrives()
             FreeUpAction.SHOW_THEM -> noMatchSheet = true
@@ -184,7 +201,7 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
-        topBar = { PushedTopBar(FreeUpText.TITLE, onBack, scroll) },
+        topBar = { PushedTopBar(FreeUpText.TITLE, back, scroll) },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -201,7 +218,8 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
         AlertDialog(
             onDismissRequest = { act(c.cancel.action) },
             title = { Text(c.title) },
-            text = { Text(c.text) },
+            // The confirm can be long (a large font, a small screen turned sideways): it scrolls, so no sentence of it is cut off.
+            text = { Text(c.text, modifier = Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { TextButton(onClick = { act(c.confirm.action) }, modifier = Modifier.testTag(c.confirm.action.tag)) { Text(dotCase(c.confirm.label)) } },
             dismissButton = { TextButton(onClick = { act(c.cancel.action) }, modifier = Modifier.testTag(c.cancel.action.tag)) { Text(dotCase(c.cancel.label)) } },
         )
@@ -248,7 +266,7 @@ private fun BlockView(block: FreeUpBlock, ui: FreeUpUi, controller: FreeUpContro
                 NoteTone.NEUTRAL -> BannerTone.NEUTRAL
                 NoteTone.WARNING -> BannerTone.WARNING
             },
-            actions = block.actions.map { a -> BannerAction(a.label) { if (a.enabled) onAction(a.action) } },
+            actions = block.actions.map { a -> if (a.enabled) BannerAction(a.label) { onAction(a.action) } else BannerAction.disabled(a.label) },
         )
         FreeUpBlock.Choices -> ChoicesGroup(ui, controller, onFolders)
         is FreeUpBlock.Stays -> StaysCard(block)
@@ -263,7 +281,11 @@ private fun HeadlineCard(h: FreeUpBlock.Headline) {
     Surface(
         color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
         shape = containerShape(GalleryShape.l),
-        modifier = Modifier.fillMaxWidth().dotOutlined().semantics(mergeDescendants = true) { heading() },
+        modifier = Modifier.fillMaxWidth().dotOutlined().semantics(mergeDescendants = true) {
+            heading()
+            // How a move ended is said when it shows (polite: it waits for what is being read).
+            if (h.live) liveRegion = LiveRegionMode.Polite
+        },
     ) {
         Column(Modifier.padding(Spacing.cardPadding), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
             Text(h.big, style = MaterialTheme.typography.displaySmall.tabular)
@@ -292,18 +314,40 @@ private fun StaysCard(s: FreeUpBlock.Stays) {
 @Composable
 private fun ProgressCard(p: FreeUpBlock.Progress) {
     val pause = rememberScanCondition(FreeUpWorker.JOB)?.let(FreeUpText::pausedLine)
+    val said = rememberSpokenProgress(p)
     Surface(
         color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
         shape = containerShape(GalleryShape.l),
         modifier = Modifier.fillMaxWidth().dotOutlined().animateContentSize(LocalMotion.current.spatial()),
     ) {
         Column(Modifier.padding(Spacing.cardPadding), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-            Text(p.line, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            // Seen at every step; said by a screen reader only at [ProgressSpeech]'s moments.
+            Text(p.line, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics {
+                liveRegion = LiveRegionMode.Polite
+                contentDescription = said
+            })
             if (p.fraction != null) LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
             if (p.sub != null) Text(p.sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (pause != null) Text(pause, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         }
     }
+}
+
+/** The progress line as a screen reader has it: the one said last, which changes only when [ProgressSpeech] says it is time. */
+@Composable
+private fun rememberSpokenProgress(p: FreeUpBlock.Progress): String {
+    var said by remember { mutableStateOf(p.line) }
+    var lastFraction by remember { mutableStateOf(p.fraction) }
+    var lastAt by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(p.line, p.fraction) {
+        val now = SystemClock.elapsedRealtime()
+        if (ProgressSpeech.shouldSpeak(lastAt, lastFraction, now, p.fraction)) {
+            said = p.line
+            lastAt = now
+            lastFraction = p.fraction
+        }
+    }
+    return said
 }
 
 /** The primary button over the others, one under another so a large font never squeezes a label. */

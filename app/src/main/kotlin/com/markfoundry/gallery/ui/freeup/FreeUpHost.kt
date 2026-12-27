@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
@@ -83,7 +82,8 @@ fun rememberFreeUpHost(actions: MediaActions?, engine: FreeUpEngine? = null): Fr
             }
         },
     )
-    // The latest shell's requests, every composition: an activity made again hands its new ones over here.
-    SideEffect { if (actions != null) host.requests = actions.freeUpRequests() }
+    // The shell's requests, handed over while this composes and not in a side effect after it: the screen's first read (in an effect of
+    // its own) asks for them at once, and it must not find none. An activity made again has other actions, so hands its new ones over here.
+    remember(host, actions) { if (actions != null) host.requests = actions.freeUpRequests() }
     return host
 }

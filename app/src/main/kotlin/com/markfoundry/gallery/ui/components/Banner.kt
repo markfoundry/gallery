@@ -35,7 +35,17 @@ import com.markfoundry.gallery.ui.theme.Spacing
 enum class BannerTone { INFO, NEUTRAL, WARNING }
 
 @Immutable
-data class BannerAction(val label: String, val onClick: () -> Unit)
+data class BannerAction(val label: String, val onClick: () -> Unit) {
+    /** False for [disabled]: the button is shown dimmed and does nothing. */
+    val enabled: Boolean get() = onClick !== Unavailable
+
+    companion object {
+        private val Unavailable: () -> Unit = {}
+
+        /** An action that is there but cannot be used now (it waits for something): drawn as a disabled button. */
+        fun disabled(label: String): BannerAction = BannerAction(label, Unavailable)
+    }
+}
 
 /** Container and content colours of a banner [tone]. */
 fun BannerTone.colors(scheme: ColorScheme): Pair<Color, Color> = when (this) {
@@ -84,7 +94,7 @@ fun Banner(
             if (shown.isNotEmpty()) {
                 Row(Modifier.align(Alignment.End)) {
                     for (a in shown) {
-                        TextButton(onClick = a.onClick, colors = ButtonDefaults.textButtonColors(contentColor = content)) { Text(dotCase(a.label)) }
+                        TextButton(onClick = a.onClick, enabled = a.enabled, colors = ButtonDefaults.textButtonColors(contentColor = content)) { Text(dotCase(a.label)) }
                     }
                 }
             }
