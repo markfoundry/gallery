@@ -49,6 +49,7 @@ import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ml.ModelRuntime
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.OpenSourceLicences
+import com.markfoundry.gallery.settings.Page
 import com.markfoundry.gallery.ui.components.AppMark
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -138,7 +139,8 @@ fun TakeTourRow(settings: AppSettings, shape: Shape, flash: Boolean, onStart: ()
 fun LicencesLink(shape: Shape, flash: Boolean, onOpen: () -> Unit) {
     val groups = remember { OpenSourceLicences.byLicence() }
     NavRow(
-        "Licences",
+        // The page's own title, so the row and the page it opens cannot be called two things.
+        Page.LICENCES.title,
         "${OpenSourceLicences.all.size} libraries under ${groups.size} licences, and ${OpenSourceLicences.models.size} models",
         shape,
         onClick = onOpen,
