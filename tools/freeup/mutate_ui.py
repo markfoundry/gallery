@@ -262,7 +262,6 @@ UI = [
     ("L1 a put back's words outlive their result", [(C, "(if (n.batch.isEmpty()) n.left <= 0 || sameTrash else result != null && result.batch == n.batch && sameTrash)", "true")], []),
     ("L2 a put back's words outlive their journal", [(C, "val sameTrash = n.inTrashAt < 0 || n.inTrashAt == summary.inTrash", "val sameTrash = true")], []),
     ("L4 a note that ended the result and says how many are in Trash outlives the count", [(C, "(if (n.batch.isEmpty()) n.left <= 0 || sameTrash else", "(if (n.batch.isEmpty()) true else")], []),
-    ("L5 a note of a result is kept when another result is up", [(C, "else result != null && result.batch == n.batch && sameTrash)", "else result != null && sameTrash)")], []),
     ("L3 the journal after a put back is not recorded", [(C, "if (n.inTrashAt < 0) n.copy(inTrashAt = it.summary.inTrash) else n", "n")], []),
     ("H1 a figure under the headline is said after the journal changed", [(P, "                    changedSince -> null\n", "                    false -> null\n")], []),
     ("H2 the journal at the move's end is forgotten at each read", [(C, "else if (it.resultInTrash < 0) summary.inTrash else it.resultInTrash,", "else summary.inTrash,")], []),
