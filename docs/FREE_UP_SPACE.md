@@ -650,7 +650,7 @@ line there ("An item you moved to Trash changed since. Android asks to put it ba
   access.
 - *P2, big moves without media management on Android 16.* Chunking above the 2,000-Uri cap is the engine's. The screens never claim
   "all": a move that ended `DONE` with `notMoved > 0` says "2,000 of 2,500 moved to Trash. 500 items stay on this phone, not moved yet"
-  with a Move button for the rest, and "Put them back" says "Put back 120 of 200 items. The rest are still in Trash."
+  with a Move button for the rest, and "Put them back" says what its counts say (round 3: "Put back 120 of 200 items. 80 are still in Trash. Tap Put them back again for them.")
 - *P2, TalkBack hears nothing when a move succeeds.* The Result headline is a polite live region (the notes are banners, which already
   are); the progress line is said at first sight, at each tenth, at the end and otherwise at most every 6 s (`ProgressSpeech`). Not
   heard on a screen reader (none on the emulator).
@@ -694,8 +694,9 @@ line there ("An item you moved to Trash changed since. Android asks to put it ba
 screens do now:
 1. *`putBack` returns `PutBackResult(back, total, stillInTrash, busy)`.* `FreeUpController.putBack` keeps the result and its "Put them
    back" button while `stillInTrash > 0` or the engine was busy, so a second tap puts back the rest (200 a request); otherwise the
-   result is let go as before. The words are `FreeUpText.putBackDone(r)`: "Put back 120 of 200 items. The rest are still in Trash. Tap Put
-   them back again for them." / "Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again." / "Put back
+   result is let go as before. The words are `FreeUpText.putBackDone(r)` and say only what its counts say, never "the rest are in Trash" (the rest may have
+   changed or be gone): "Put back 120 of 200 items. 80 are still in Trash. Tap Put them back again for them." (one: "1 is still in
+   Trash. Tap Put them back again for it.") / "Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again." / "Put back
    120 of 200 items." (the rest changed or are gone) / "Free up space is busy. Try again in a moment." They show on the Result page
    (an INFO note under the headline) and on Choose.
 2. *`recover(restoreWith)` raised Android's Restore dialog with no explanation.* The screen passes `null` on every settle, the first
@@ -713,7 +714,10 @@ screens do now:
 6. *Put back left some in Trash: the figure under the headline.* Found on the emulator: after "Put back 200 of 9,790 items" the result
    still said "41.0 GB will be free when Trash is emptied". When fewer items are in Trash than the move put there (`summary.inTrash` in
    `1 until moved`) the line under "Moved N items to Trash." is "40.0 GB is in Trash now. It will be free when Trash is emptied, on
-   26 Jan." (`FreeUpText.inTrashNowWillBeFree`, from the journal's own summary). If the engine's round 4 adds a count of items gone for
+   26 Jan." (`FreeUpText.inTrashNowWillBeFree`, from the journal's own summary). Its limit: it compares the journal's whole in-Trash
+   count with this move's, so when older items are also in Trash a small put back still shows the move's own figure; a per-batch count of
+   what is still in Trash (`PutBackResult.stillInTrash` is that for the put back's own request only) would make it exact, and would also
+   make "Put them back" visibility (`summary.inTrash > 0`) exact. If the engine's round 4 adds a count of items gone for
    good (`gone`), the put back words can say it; they use only the counts `PutBackResult` carries, never an assumed "still in Trash".
 7. *Fixtures and the saved choices.* `FakeFreeUpEngine.putBack` returns a `PutBackResult` (`putBackAnswer`, `putBackStill`,
    `putBackTotal`, `putBackBusy`) and has `savedOptions()` (with a gate to test a read that is slow). `trashLook` has a default body and
@@ -734,8 +738,7 @@ three things the tests did not (a duplicate Freed up button, a waiting note and 
 test and a mutation (P31 to P33). Round 2 added P34 and X21 to X27; the review of this work added C32 (the check starts with the options the page shows), X28, X29, F8 and F9 (Freed up says the day their copies were checked, never that the copy is there now). Round 3 changed or added R1 to R22, C18, C25, C35, C47, X24, X31, X37 and P36: one survivor of the first run (C35, `settle` under our
 own move) got a test, and R21 (`0 B is in Trash now`) got one. Still alive, by reading: C9 (`requestStop` with no move sets a
 flag that `confirmMove` resets before the next move), P8 (`MoveEnd.DONE` in `canMoveAgain` is never asked, the DONE ending has no
-line), R8 (`checkedWith = it.checkedWith ?: saved`: a check cannot have started before the first read, which is what seeds it, so the
-`?:` is a guard that cannot be reached today), and C2 (`move != null` inside the confirm: the confirm cannot be up while a move runs; the guard test pins the line).
+line), and C2 (`move != null` inside the confirm: the confirm cannot be up while a move runs; the guard test pins the line).
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,

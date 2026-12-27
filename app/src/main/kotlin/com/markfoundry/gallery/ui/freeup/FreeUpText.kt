@@ -414,12 +414,14 @@ object FreeUpText {
 
     /**
      * What "Put them back" did: [PutBackResult.back] of [PutBackResult.total] came out of Trash. Some still there (a request was declined,
-     * and Android takes 200 at a time): said as it is, never as "all", with how to put back the rest.
+     * and Android takes 200 at a time): said with their own count ([PutBackResult.stillInTrash], never "the rest", which may include items
+     * that changed or are gone), and how to put them back.
      */
     fun putBackDone(r: PutBackResult, locale: Locale = Locale.getDefault()): String = when {
         r.busy -> "Free up space is busy. Try again in a moment."
         r.stillInTrash > 0 && r.back > 0 ->
-            "Put back ${n(r.back, locale)} of ${items(r.total, locale)}. The rest are still in Trash. Tap Put them back again for them."
+            "Put back ${n(r.back, locale)} of ${items(r.total, locale)}. ${n(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. " +
+                "Tap Put them back again for ${if (r.stillInTrash == 1) "it" else "them"}."
         r.stillInTrash > 0 ->
             "Nothing was put back yet. ${items(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back to try again."
         r.back <= 0 -> "Nothing was put back."

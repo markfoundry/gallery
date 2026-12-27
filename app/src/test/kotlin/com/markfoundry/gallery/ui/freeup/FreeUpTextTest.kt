@@ -435,7 +435,10 @@ class FreeUpTextTest {
         assertEquals("Put back 5 items.", FreeUpText.putBackDone(PutBackResult(5, 5, 0), US))
         assertEquals("Put back 1 item.", FreeUpText.putBackDone(PutBackResult(1, 1, 0), US))
         // Some are still in Trash (a request was declined, or Android takes 200 a time): said so, with the way to the rest.
-        assertEquals("Put back 200 of 500 items. The rest are still in Trash. Tap Put them back again for them.", FreeUpText.putBackDone(PutBackResult(200, 500, 300), US))
+        assertEquals("Put back 200 of 500 items. 300 are still in Trash. Tap Put them back again for them.", FreeUpText.putBackDone(PutBackResult(200, 500, 300), US))
+        assertEquals("Put back 4 of 5 items. 1 is still in Trash. Tap Put them back again for it.", FreeUpText.putBackDone(PutBackResult(4, 5, 1), US))
+        // Some of the rest changed or are gone: only what is still in Trash is said to be in Trash.
+        assertEquals("Put back 200 of 500 items. 250 are still in Trash. Tap Put them back again for them.", FreeUpText.putBackDone(PutBackResult(200, 500, 250), US))
         assertEquals("Nothing was put back yet. 500 items are still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 500, 500), US))
         assertEquals("Nothing was put back yet. 1 item is still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 1, 1), US))
         // Fewer came out than were moved and none is left to put back (changed, gone): "of", never all.

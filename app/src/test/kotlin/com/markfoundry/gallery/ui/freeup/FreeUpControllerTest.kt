@@ -995,7 +995,7 @@ class FreeUpControllerTest {
         engine.summaryAnswer = aSummary(inTrash = 80, inTrashBytes = 1)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the notice") { c.ui.value.notice != null }
-        assertEquals("Put back 120 of 200 items. The rest are still in Trash. Tap Put them back again for them.", c.ui.value.notice)
+        assertEquals("Put back 120 of 200 items. 80 are still in Trash. Tap Put them back again for them.", c.ui.value.notice)
         assertEquals("the result stays", "m1", c.ui.value.result?.batch)
         val page = FreeUpPages.of(c.ui.value, US, UTC)
         val headline = page.blocks.filterIsInstance<FreeUpBlock.Headline>().single()
@@ -1059,6 +1059,27 @@ class FreeUpControllerTest {
         gate.complete(Unit)
         waitFor("loaded") { c.ui.value.loaded }
         assertEquals(365, c.ui.value.options.ageDays)
+    }
+
+    @Test
+    fun theLastChoicesReadLateNeverReplaceWhatACheckOfThisProcessWasStartedWith() {
+        // A slow read of the saved choices: the user chooses and checks first. What the confirm says was included is what THIS check had.
+        engine.savedOptionsAnswer = FreeUpOptions(ageDays = 90, includeFavourites = true)
+        val gate = CompletableDeferred<Unit>()
+        engine.savedOptionsGate = gate
+        engine.summaryAnswer = ready
+        c.open()
+        c.setAge(365)
+        c.check()
+        waitFor("the check") { engine.startedWith != null }
+        assertEquals(FreeUpOptions(ageDays = 365), engine.startedWith)
+        gate.complete(Unit)
+        waitFor("the saved choices are read") { engine.count("offer") >= 2 }
+        waitFor("Ready") { c.step == FreeUpStep.READY }
+        assertEquals(FreeUpOptions(ageDays = 365), c.ui.value.checkedWith)
+        c.askMove()
+        val text = FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text
+        assertFalse("the late saved choices said favorites were included: $text", text.contains("This includes favorites."))
     }
 
     @Test

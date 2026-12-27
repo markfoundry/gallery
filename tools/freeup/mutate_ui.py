@@ -224,6 +224,8 @@ UI = [
     ("R20 the headline keeps the move's figure after some left Trash", [(P, "val fewerNow = s.inTrash in 1 until r.moved", "val fewerNow = false")], []),
     ("R21 the headline says what is in Trash now with none of the move left", [(P, "val fewerNow = s.inTrash in 1 until r.moved", "val fewerNow = s.inTrash in 0 until r.moved")], []),
     ("R22 the headline says what is in Trash now while all of the move is there", [(P, "val fewerNow = s.inTrash in 1 until r.moved", "val fewerNow = s.inTrash in 1..r.moved")], []),
+    ("R23 a put back says the rest are in Trash", [(X, '''${n(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. " +''', '''The rest are still in Trash. " +''')], []),
+    ("R24 a put back of one says them", [(X, '''"Tap Put them back again for ${if (r.stillInTrash == 1) "it" else "them"}."''', '''"Tap Put them back again for them."''')], []),
 ]
 
 if __name__ == "__main__":
