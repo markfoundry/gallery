@@ -229,7 +229,7 @@ UI = [
     ("S27 gone only offers a put back again", [(X, '            r.stillInTrash <= 0 -> ""\n', '            r.stillInTrash < 0 -> ""\n')], []),
     ("S28 a put back's own count is not remembered", [(C, "putBackLeft = if (r.busy) it.putBackLeft else r.stillInTrash,", "putBackLeft = 0,")], []),
     ("S29 another move's put back count is used", [(P, "ui.putBackBatch == r.batch && it > 0", "it > 0")], []),
-    ("S30 the headline compares the journal only", [(P, "ownLeft != null && ownLeft < r.moved ->", "false ->")], []),
+    ("S30 the engine's count of the move's own items is ignored", [(P, "ownLeft != null && ownLeft < r.moved ->", "ownLeft != null && ownLeft < 0 ->")], []),
     ("S31 all of the move still in Trash is fewer", [(P, "ownLeft != null && ownLeft < r.moved ->", "ownLeft != null && ownLeft <= r.moved ->")], []),
     ("S32 gone with nothing back says nothing was put back yet", [(X, '            r.stillInTrash > 0 -> "Nothing was put back yet."', '            r.stillInTrash >= 0 -> "Nothing was put back yet."')], []),
     ("S33 the journal's bytes are said with older items in Trash", [(P, "if (s.inTrash in 1..ownLeft) FreeUpText.inTrashNowWillBeFree(", "if (true) FreeUpText.inTrashNowWillBeFree(")], []),
