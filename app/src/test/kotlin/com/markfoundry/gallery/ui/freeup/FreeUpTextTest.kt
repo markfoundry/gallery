@@ -55,6 +55,7 @@ class FreeUpTextTest {
         add(FreeUpText.nothingMatched(drive))
         add(FreeUpText.checkedUntil(1_800_000_000_000L, UTC, US))
         add(FreeUpText.willBeFree(41_000_000_000L, 1_800_000_000L, UTC, US))
+        add(FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 1_800_000_000L, UTC, US))
         add(FreeUpText.emptyTrashNow())
         add(FreeUpText.movedHeadline(9_790, US))
         add(FreeUpText.nothingMoved())
@@ -289,6 +290,8 @@ class FreeUpTextTest {
         assertEquals("Moved 9,790 items to Trash.", FreeUpText.movedHeadline(9_790, US))
         assertEquals("41.0 GB will be free when Trash is emptied, on 15 Jan.", FreeUpText.willBeFree(41_000_000_000L, 1_800_000_000L, UTC, US))
         assertEquals("41.0 GB will be free when Trash is emptied.", FreeUpText.willBeFree(41_000_000_000L, 0, UTC, US))
+        assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied, on 15 Jan.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 1_800_000_000L, UTC, US))
+        assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 0, UTC, US))
         assertEquals("Empty Trash to get the space now. Android also empties it by itself after 30 days.", FreeUpText.emptyTrashNow())
         // There is no "empty now" in Free up space: the Trash screen does that.
         assertTrue(FreeUpAction.entries.none { FreeUpText.actionLabel(it, 1, US).contains("Empty") })

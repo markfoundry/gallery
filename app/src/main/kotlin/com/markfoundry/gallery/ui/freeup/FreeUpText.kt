@@ -340,6 +340,15 @@ object FreeUpText {
         return if (endsSec > 0) "$size will be free when Trash is emptied, on ${day(endsSec, zone, locale)}." else "$size will be free when Trash is emptied."
     }
 
+    /**
+     * "40.0 GB is in Trash now. It will be free when Trash is emptied, on 26 Jan." Under "Moved N items to Trash." when fewer are in
+     * Trash than were moved (some were put back, or Trash was emptied of them): the figure under it is what is there now, not the move's.
+     */
+    fun inTrashNowWillBeFree(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+        val size = SizeFormat.bytes(bytes, locale)
+        return if (endsSec > 0) "$size is in Trash now. It will be free when Trash is emptied, on ${day(endsSec, zone, locale)}." else "$size is in Trash now. It will be free when Trash is emptied."
+    }
+
     fun emptyTrashNow(): String = "Empty Trash to get the space now. Android also empties it by itself after ${Trash.RETENTION_DAYS} days."
 
     /** The whole ending of a move as one line, from what MediaStore held afterwards. */

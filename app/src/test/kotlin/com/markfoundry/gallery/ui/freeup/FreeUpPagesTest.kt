@@ -565,6 +565,17 @@ class FreeUpPagesTest {
         assertFalse("nothing of this request to put back", FreeUpAction.PUT_BACK in p.actions())
     }
 
+    @Test
+    fun theFigureUnderAMoveIsWhatIsInTrashNowWhenSomeLeftItAndTheMovesOwnWhenNoneDid() {
+        val done = MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 1_000_000_000L, trashEndsSec = 1_800_000_000L, batch = "m1")
+        fun sub(inTrash: Int, bytes: Long) =
+            page(loaded(summary = aSummary(inTrash = inTrash, inTrashBytes = bytes, trashEndsSec = 1_800_000_000L)).copy(result = done)).headline().sub
+        assertEquals("1.0 GB will be free when Trash is emptied, on 15 Jan.", sub(200, 1_000_000_000L))
+        assertEquals("the move's own figure while all of it is there", "1.0 GB will be free when Trash is emptied, on 15 Jan.", sub(260, 1_300_000_000L))
+        assertEquals("some put back: what is there now", "600 MB is in Trash now. It will be free when Trash is emptied, on 15 Jan.", sub(120, 600_000_000L))
+        assertEquals("headline", "Moved 200 items to Trash.", page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 1)).copy(result = done)).headline().big)
+    }
+
     // ---- Round 2 of the review ----
 
     private fun FreeUpPage.headline() = blocks.filterIsInstance<FreeUpBlock.Headline>().single()

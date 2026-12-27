@@ -297,7 +297,12 @@ object FreeUpPages {
         val s = ui.summary
         // The headline is a live region: a person using a screen reader hears how the move ended without looking for it.
         when {
-            r.moved > 0 -> add(FreeUpBlock.Headline(FreeUpText.movedHeadline(r.moved, locale), FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale), live = true))
+            r.moved > 0 -> {
+                // Some of them left Trash since (put back, or emptied): what is said to be freed is what is there now, not the move's figure.
+                val fewerNow = s.inTrash in 1 until r.moved
+                val sub = if (fewerNow) FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale) else FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale)
+                add(FreeUpBlock.Headline(FreeUpText.movedHeadline(r.moved, locale), sub, live = true))
+            }
             // Android has not answered, or photos are still with it: they may be in Trash already, so "nothing was moved" would be a claim.
             r.end == MoveEnd.NO_ANSWER || r.waiting > 0 -> add(FreeUpBlock.Headline(FreeUpText.WAITING_FOR_ANDROID, null, live = true))
             r.landedEarlier > 0 -> add(FreeUpBlock.Headline(FreeUpText.NOTHING_NEW_MOVED, null, live = true))

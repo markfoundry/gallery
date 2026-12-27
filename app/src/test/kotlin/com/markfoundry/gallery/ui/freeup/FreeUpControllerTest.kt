@@ -998,6 +998,8 @@ class FreeUpControllerTest {
         assertEquals("Put back 120 of 200 items. The rest are still in Trash. Tap Put them back again for them.", c.ui.value.notice)
         assertEquals("the result stays", "m1", c.ui.value.result?.batch)
         val page = FreeUpPages.of(c.ui.value, US, UTC)
+        val headline = page.blocks.filterIsInstance<FreeUpBlock.Headline>().single()
+        assertTrue("the figure is what is in Trash now, not the move's: ${headline.sub}", headline.sub!!.contains("is in Trash now"))
         assertTrue("the words are on the page", page.blocks.filterIsInstance<FreeUpBlock.Note>().any { it.text == c.ui.value.notice })
         assertTrue("and the way to the rest", page.blocks.filterIsInstance<FreeUpBlock.Buttons>().any { b -> b.secondary.any { it.action == FreeUpAction.PUT_BACK } })
         // A second tap asks the engine again, for the same batch.
