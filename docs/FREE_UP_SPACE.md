@@ -6,9 +6,10 @@ built for the **drive backup only**: nothing here reads a bucket, and the cloud 
 Paths are under `app/src/main/kotlin/com/markfoundry/gallery/` unless they start with `docs/` or `app/`.
 
 **Status.** The engine and the phone's side are in `freeup/`, with JVM unit tests on fakes, guard tests and a mutation pass
-(section 9). The screens (`ui/freeup/`, the Cleanup card, the Back up page row, the Settings search entry, the routes in
-`AppRoot`) are another builder's work, against `FreeUpEngine` (section 8). Three unknowns were measured on the emulator
-(section 10). None of it has run against a real drive, a memory card or a Samsung phone (section 11).
+(section 9). The screens are in `ui/freeup/` on branch `feat/freeup-ui` (section 12): the Free up space flow, Freed up, the
+Cleanup card, the routes `freeup` and `freed` and the Settings search words. The Back up page row and the "Stop using"
+warnings are not in this round. Three unknowns were measured on the emulator (section 10). None of it has run against a real
+drive, a memory card or a Samsung phone (section 11).
 
 ## 1. Owner decisions this is built to
 
@@ -244,4 +245,67 @@ reinstall the build found, and check the library, the grants and `MANAGE_MEDIA` 
   budget shared with the backup.
 - A real kill (battery, reboot) between Allow and the row update; the time 200 re-fingerprints take on a phone (their locks
   are held that long).
-- The screens, which are not built yet.
+- The screens on a real phone: TalkBack reading order and the large-font look were checked on the emulator only (section 12).
+
+## 12. The screens (`ui/freeup/`, branch `feat/freeup-ui`)
+
+Built: **Free up space** (route `freeup`: Choose, Checking, Ready, Moving and the Result on one page, and every refusal, empty and
+failure state of design 2.4), **Freed up** (route `freed`), the **Cleanup card** (`FreeUpToolCard`, above the other tools in
+`OverviewScreen`), and the Settings search words (the existing "Free up space" entry, which opens Cleanup where the card is,
+now also matches backed up, backup, drive, remove and trash; no second entry with the same title). Not built in this round: the
+Back up page row and the "Stop using" warnings.
+
+**Layers.** `FreeUpText` has every word. `FreeUpPages.of(ui)` is a pure function from what the engine says to the blocks of a
+page (so each state and each refusal is a plain test). `FreeUpController` holds the state (`StateFlow<FreeUpUi>`), takes the
+buttons (`perform(FreeUpAction)`) and calls the engine; `FreeUpHost` keeps it in an activity-scoped `ViewModel`, so leaving the
+screen, turning the phone or a second visit finds the same state and never cuts a move off. Compose only draws:
+`FreeUpScreen`, `FreeUpChoices` (age, kinds, folders, the two Keep switches, the folder sheet and the no-match sheet),
+`FreedScreen`, `FreeUpCard`. The journal stays the truth: every step ends by reading the engine again, a result seen in this
+process is dropped when nothing of it is in Trash any more, and a new process rebuilds from `recover` and `summary`
+(`recover(null)` at start-up is in `MediaActions`; the screen's own `recover(requests)` runs when it opens).
+
+**What the code holds to** (guards in `FreeUpUiGuardTest`, controller and page tests):
+- The only call that can move a photo is `engine.move`, inside `confirmMove`, which does nothing unless the confirm is up, no
+  move runs and nothing is busy. `confirming` is set in one place (the Move button) and the dialog's Back and outside tap are
+  Cancel. The dialog is the dot kit's, has two buttons and no tick box.
+- No screen has a delete or write path of its own: no `.trash(`, `.restore(`, `deletePermanently`, `ContentResolver`,
+  `MediaStore`, `createDeleteRequest`; `MediaActions` is used only to make the requests the engine is handed
+  (`freeUpRequests()`), and `FreeUp.engine(` is reached from the host and the card only.
+- Choose never wakes the drive: it reads the ledger and the library (`offer`), and asks the drive's root only on the Check tap,
+  on Try again, or when the offer cannot be had. A drive that is not connected is said when Check is tapped. The card never asks.
+- A second tap does nothing at every step (`busy`, `move != null`, the engine's own double-start guards). Back while moving asks
+  the move to stop after its batch and keeps the screen until it ends.
+- The words: what happens, what stays, how to undo (Trash 30 days, Put them back), what "only copy" means (on Choose, Ready, the
+  confirm, Freed up); "Empty Trash to get the space now" and an Open Trash button, never an empty button of its own; no
+  pre-ticked "I understand"; no people wording; the app's name only through `AppInfo.NAME`; "favorite" spelling.
+
+**Choices made while building.**
+- *Put back from the copy* (design 2.5, `FreeUpState.RESTORED`) is not built: the engine has no function for it. Freed up lists
+  the items by month with a line on how to copy one back by hand (open the drive on a computer, or add it in Drives and folders).
+- *A card in the phone versus a USB drive* cannot be told apart (only the volume id is known), so the card warning is a
+  conditional line on Choose: "If <drive> is a memory card in this phone, the copy is lost with the phone."
+- *Media management* is allowed, not required: Ready says how many system confirmations to expect (one per 200 items) and offers
+  the system page; with it allowed the line says Android will not ask.
+- *Folders* come from the backup's own list (`rememberBackedUpFolders`); "all" is `null` and a tick of every folder goes back to
+  `null` (`FolderPicks`).
+- *Back up now* and *Back up again* use `rememberStartBackup()` and `engine.backUpAgain()`; nothing here edits the backup files.
+
+**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 137): `FreeUpTextTest` (22, every sentence and plural),
+`FreeUpPagesTest` (48, every step, refusal and failure state), `FreeUpControllerTest` (50, on `FakeFreeUpEngine` which records
+every call), `FreeUpFoldersTest` (5), `FreedListTest` (4), `FreeUpUiGuardTest` (8), plus the new routes in `RouteTest`.
+**Mutation pass** (`tools/freeup/mutate_ui.py`, 94 edits in the controller, pages, words, folders, freed list, guards and the
+route, same method as `mutate.py`): the first pass left 11 loose (an old stop stopping the next move, the move's starting
+total, `Done` not closing the confirm, the Move button live while busy, Put back after a move that moved nothing, the "always
+stay" line, the Back up now button when only Trash is left, "albums" in that line, a redundant condition on the still-moving
+note, and two equivalent ones); each got a test or a simplification and was killed on the second pass. Still alive, by
+reading: C9 (`requestStop` with no move sets a flag that `confirmMove` resets before the next move), P8 (`MoveEnd.DONE` in
+`canMoveAgain` is never asked, the DONE ending has no line), and C2 (`move != null` inside the confirm: the confirm cannot be
+up while a move runs; the guard test pins the line).
+
+**Debug harness** (`src/debug` only, never in release): `FreeUpHarnessActivity --es probe screens --es scenario <name> [--es then
+check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`, which answers a named scenario and
+never opens MediaStore, a drive or a backup file; its scenario names are in the activity's header. A guard test checks that
+neither file is in `src/main` and that the manifest entry is the debug one.
+
+**Seen on the emulator** (API 35, `stax_test`, the debug build, normal and 1.3x font scale, light and dark): EMULATOR
+
