@@ -354,12 +354,16 @@ object FreeUpText {
      */
     const val MOVE_STOPPED = "The move stopped with an error."
 
-    private const val MOVE_STOPPED_WHERE = "Some photos may be in Trash now. Open Trash to see which are there."
+    /** Where to look when a move left photos in Trash that it cannot count: after an error, and after a late Allow of a move that got no answer. */
+    const val MAY_BE_IN_TRASH = "Some photos may be in Trash now. Open Trash to see which are there."
+
+    /** Under "Moved N items to Trash." when photos that were waiting for Android have settled since: the headline counts only what was seen. */
+    const val WAITING_SETTLED = "The ones that were waiting for Android are settled now. Open Trash to see which are there."
 
     fun moveStoppedHeadline(waitingNow: Boolean): String = if (waitingNow) WAITING_FOR_ANDROID else MOVE_STOPPED
 
     /** The warning under that headline: the headline says the error itself, except under "Waiting for Android". */
-    fun moveStoppedNote(waitingNow: Boolean): String = if (waitingNow) "$MOVE_STOPPED $MOVE_STOPPED_WHERE" else MOVE_STOPPED_WHERE
+    fun moveStoppedNote(waitingNow: Boolean): String = if (waitingNow) "$MOVE_STOPPED $MAY_BE_IN_TRASH" else MAY_BE_IN_TRASH
 
     /** "41.0 GB will be free when Trash is emptied, on 26 Jan." */
     fun willBeFree(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
@@ -455,14 +459,24 @@ object FreeUpText {
      * [PutBackResult.stillInTrash] are still there (a request was declined, and Android takes 200 at a time). Each is said with its own
      * count, never as "the rest", and only the ones still in Trash get the way to put them back. [unsettled]: the journal still holds
      * photos as MOVING (the engine settles those of this move first, and the journal can hold others': never "of this move"): they are
-     * said without a count, and "Tap Put them back again" only when this tap did put some back and was not [stalled]. A put back with
-     * photos being settled always keeps the result, so these words are always on a page that has it. [stalled]: the same answer twice
-     * running with no request sent (nothing came back, the same ones are left), so the way to put them back is gone and the words
-     * point to Trash instead.
+     * said without a count; what the next tap can do for them is said only when this tap did put some back and was not [stalled]: they
+     * are put back once they are in Trash, which a tap before that cannot do. A put back with photos being settled always keeps the
+     * result, so these words are always on a page that has it. [stalled]: the same answer twice running with no request sent (nothing
+     * came back, the same ones are left, or the same rows already out of Trash with the journal unable to say so), so the way to put
+     * them back is gone and the words point to Trash instead, and a tap that put nothing back does not say that it did. [waits]: the
+     * button is dead until the journal moves, which the words say how to wait for.
      */
-    fun putBackDone(r: PutBackResult, locale: Locale = Locale.getDefault(), unsettled: Boolean = false, stalled: Boolean = false): String {
+    fun putBackDone(
+        r: PutBackResult,
+        locale: Locale = Locale.getDefault(),
+        unsettled: Boolean = false,
+        stalled: Boolean = false,
+        waits: Boolean = false,
+    ): String {
         if (r.busy) return "Free up space is busy. Try again in a moment."
         val head = when {
+            // The rows were already out of Trash and nothing could be written: this tap put nothing back, and says only what is true.
+            r.back > 0 && stalled -> "${items(r.back, locale)} ${if (r.back == 1) "is" else "are"} out of Trash."
             r.back > 0 && r.back < r.total -> "Put back ${n(r.back, locale)} of ${items(r.total, locale)}."
             r.back > 0 -> "Put back ${items(r.back, locale)}."
             r.stillInTrash > 0 && stalled -> "Nothing was put back."
@@ -485,7 +499,8 @@ object FreeUpText {
         }
         val settling = when {
             !unsettled -> ""
-            r.back > 0 && r.stillInTrash <= 0 && !stalled -> " Some photos are still being settled. Tap Put them back again for them."
+            r.back > 0 && r.stillInTrash <= 0 && !stalled -> " Some photos are still being settled. Put them back again once they are in Trash."
+            waits -> " Some photos are still being settled. Open Free up space again in a few minutes."
             else -> " Some photos are still being settled."
         }
         return head + gone + still + settling

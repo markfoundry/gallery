@@ -87,7 +87,7 @@ class FreeUpTextTest {
             listOf(
                 FreeUpText.TITLE, FreeUpText.FREED_TITLE, FreeUpText.CHECK_NOTE, FreeUpText.STAYS_HEADING, FreeUpText.CHOICES_HEADING, FreeUpText.KINDS_TITLE,
                 FreeUpText.FOLDERS_TITLE, FreeUpText.FOLDERS_SHEET_TITLE, FreeUpText.FOLDERS_SHEET_BODY, FreeUpText.KEEP_FAVORITES, FreeUpText.KEEP_FAVORITES_BODY,
-                FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, FreeUpText.ALWAYS_KEPT, FreeUpText.COULD_NOT_READ, FreeUpText.COULD_NOT_READ_LIST, FreeUpText.COULD_NOT_READ_SHEET, FreeUpText.MOVE_STOPPED, FreeUpText.moveStoppedNote(true), FreeUpText.moveStoppedNote(false), FreeUpText.LOCATION_FIRST, FreeUpText.BACKUP_WAIT,
+                FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, FreeUpText.ALWAYS_KEPT, FreeUpText.COULD_NOT_READ, FreeUpText.COULD_NOT_READ_LIST, FreeUpText.COULD_NOT_READ_SHEET, FreeUpText.MAY_BE_IN_TRASH, FreeUpText.WAITING_SETTLED, FreeUpText.MOVE_STOPPED, FreeUpText.moveStoppedNote(true), FreeUpText.moveStoppedNote(false), FreeUpText.LOCATION_FIRST, FreeUpText.BACKUP_WAIT,
                 FreeUpText.CHECKING_NOTE, FreeUpText.CHECK_QUEUED, FreeUpText.CHECK_PAUSED, FreeUpText.NO_ROOM, FreeUpText.MOVING_NOTE, FreeUpText.STOPPING, FreeUpText.NO_ANSWER,
                 FreeUpText.STILL_MOVING, FreeUpText.NO_MATCH_TITLE, FreeUpText.NO_MATCH_BODY, FreeUpText.FREED_EMPTY,
             ),
@@ -310,13 +310,15 @@ class FreeUpTextTest {
         assertEquals("The move stopped with an error.", FreeUpText.moveStoppedHeadline(waitingNow = false))
         assertEquals("Waiting for Android", FreeUpText.moveStoppedHeadline(waitingNow = true))
         assertEquals("Some photos may be in Trash now. Open Trash to see which are there.", FreeUpText.moveStoppedNote(waitingNow = false))
+        assertEquals(FreeUpText.MAY_BE_IN_TRASH, FreeUpText.moveStoppedNote(waitingNow = false))
+        assertEquals("The ones that were waiting for Android are settled now. Open Trash to see which are there.", FreeUpText.WAITING_SETTLED)
         assertEquals("The move stopped with an error. Some photos may be in Trash now. Open Trash to see which are there.", FreeUpText.moveStoppedNote(waitingNow = true))
         assertEquals("Could not read the list. Leave this page and open it again.", FreeUpText.COULD_NOT_READ_LIST)
         assertEquals("Could not read the list. Close this and open it again.", FreeUpText.COULD_NOT_READ_SHEET)
         // Photos still being settled are not said to be "of this move" (the journal can hold others'), and the way to tap again is
         // offered only when this tap put some back.
         assertEquals(
-            "Put back 200 items. Some photos are still being settled. Tap Put them back again for them.",
+            "Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash.",
             FreeUpText.putBackDone(PutBackResult(200, 200, 0), US, unsettled = true),
         )
         // Photos being settled keep the result, so the words are said whatever this tap did (the engine's counts add up to the total).
@@ -328,8 +330,18 @@ class FreeUpTextTest {
         )
         // The same answer again: no invitation to tap, still the journal's words.
         assertEquals(
-            "Put back 200 items. Some photos are still being settled.",
+            "200 items are out of Trash. Some photos are still being settled.",
             FreeUpText.putBackDone(PutBackResult(200, 200, 0), US, unsettled = true, stalled = true),
+        )
+        assertEquals("1 item is out of Trash.", FreeUpText.putBackDone(PutBackResult(1, 1, 0), US, stalled = true))
+        // A tap that put nothing back says what to do while it waits.
+        assertEquals(
+            "Nothing was put back. Some photos are still being settled. Open Free up space again in a few minutes.",
+            FreeUpText.putBackDone(PutBackResult(0, 0, 0), US, unsettled = true, waits = true),
+        )
+        assertEquals(
+            "200 items are out of Trash. Some photos are still being settled. Open Free up space again in a few minutes.",
+            FreeUpText.putBackDone(PutBackResult(200, 200, 0), US, unsettled = true, stalled = true, waits = true),
         )
         // Nothing came back but some are still in Trash: the result stays, and the journal is said.
         assertEquals(

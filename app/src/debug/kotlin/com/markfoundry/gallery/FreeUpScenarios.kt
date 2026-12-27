@@ -189,7 +189,12 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
                     MoveResult(MoveEnd.DONE, moved = 1, movedBytes = 1_000, trashEndsSec = trashEnds, batch = "m1")
                 }
             }
-            "noanswer" -> MoveResult(MoveEnd.NO_ANSWER, waiting = 200, notMoved = 9_590)
+            // One batch of 200 whose dialog was not answered in time: they wait for Android, and 15 seconds later the Allow lands.
+            "noanswer" -> {
+                summaryNow = counts(moving = 200)
+                landsAtMs = System.currentTimeMillis() + 15_000
+                MoveResult(MoveEnd.NO_ANSWER, waiting = 200, notMoved = 9_590, batch = "m1")
+            }
             "late" -> {
                 summaryNow = counts(inTrash = 9_786, inTrashBytes = 40_900_000_000L)
                 MoveResult(MoveEnd.DONE, moved = 9_696, movedBytes = 40_500_000_000L, trashEndsSec = trashEnds, landedEarlier = 90, notOffered = 4, batch = "m1")
@@ -215,6 +220,10 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         // `result-noroom`: 200 were the engine's to put back, 200 are still MOVING in its journal (settled by the next tap).
         if (name == "result-noroom") {
             summaryNow = counts(inTrash = 0, moving = 200)
+            return PutBackResult(200, 200, 0)
+        }
+        if (name == "result-noanswer") {
+            summaryNow = counts()
             return PutBackResult(200, 200, 0)
         }
         if (name == "result-putbackrest") {

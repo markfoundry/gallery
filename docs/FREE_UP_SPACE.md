@@ -801,6 +801,21 @@ Left after round 5, the last engine round. Each keeps photos (doubt keeps) unles
   a tap that changes nothing: the words stop inviting another tap and Put them back looks dead until the journal's count moves.
   An answer that says the records were not written (a flag on `PutBackResult`) would let the page say why; not done, the engine
   was not touched in that round.
+- **A result is let go at the ask of the next move** (screens round 10, not changed). "Move N" after a no, "Go on" after Stop and
+  "Try again" after a failed ask all go through `askMove`, which sets the result to null before the confirm shows; `StepOf` ranks
+  RESULT above READY, so keeping it until the confirm is accepted needs `stepOf`, the note and `cancelMove` to change together (more
+  than a few lines). After a Cancel the photos the move put in Trash stay there with the standing "in Trash" note and its Open Trash,
+  and no Put them back (the Trash screen can Restore them).
+- **A result stays while any move's photos are in Trash or settling** (round 10): `load()` reads the whole journal, not this
+  batch. Another move's photos in Trash keep a result of this one (which moved nothing and got no answer) with a Put them back that
+  acts on this batch only and says what it found there.
+- **After a late Allow the headline still says "Moved N items to Trash."** with N the count the move saw; the line under it says the
+  ones that waited for Android are settled and to open Trash for which. No new figure: the journal's batch count is not read for it.
+- **A put back with photos settling follows them for about 3 minutes** (`followMoving`, 45 reads 4 s apart), the dialog of a late
+  Allow lives up to 10 minutes. After the 3 minutes the button is dead (when the tap had nothing to do) and the words say to open
+  Free up space again in a few minutes; opening it reads the journal, and the engine's own start-up settle covers the rest.
+- **Allowing photo locations keeps a result that holds photos in Trash** (round 10): its note "Allow photo locations first" and the
+  button stay under it until Done (the page reads the end of the move, not the permission), with Put them back live.
 - **Not measured** (section 11): Android 16's 2,000-Uri cap and job quota, Samsung One UI, `DATE_EXPIRES` 30 days after the
   trash on other phones (the late-Allow window and the start-up put back rely on it), ChromeOS providers, a real drive or card,
   a real kill between Allow and the row update, and how long 200 renames take on a slow card (the late Allow's first stamp
@@ -1273,14 +1288,63 @@ paragraph says, this is the truer one.
   Trash, a greyed Put them back and Done. `result-threw` shows "The move stopped with an error." and "Some photos may be
   in Trash now. Open Trash to see which are there." Not walked: the late Allow (no scenario for it) and the stalled Trash words.
 
-**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 288 after screens round 9): `FreeUpTextTest` (29, every sentence and
-plural), `FreeUpPagesTest` (72, every step, refusal and failure state), `FreeUpControllerTest` (125, on `FakeFreeUpEngine` which records
+**Screens round 10** (28 Dec, after the review of round 9 at 45d53db0). The last round for this area: every review found the same family,
+a result dropped or kept at the wrong moment around a late Allow, so this round deletes more than it adds. It does not go as far as "a
+result with a batch is never dropped by `load()`": one is still let go once the journal holds no photo in Trash and none being settled, since
+keeping it then would leave "Moved N items to Trash.", "Empty Trash to get the space now" and Open Trash on a page whose photos all left Trash
+(Restored or deleted in the Trash screen), and stopping that would take more page rules, not fewer. Where it changes what the round 9
+paragraph says, this is the truer one.
+- *P1, a one-batch move with no answer lost its Put them back.* 200 or fewer photos, `NO_ANSWER`, `moved` 0, `waiting` 200: the late
+  Allow settles them into Trash, and `load()` dropped the result (nothing moved, nothing `MOVING`), so only the standing "in Trash" note
+  was left, and the button needed `r.moved > 0` anyway. The rule is now one line and shorter than before: `load()` keeps a result while
+  a move runs or threw, or the journal holds photos `MOVING` or in Trash, or it moved nothing and waited for nothing (a no, a stop,
+  "could not ask": the page says what happened until Done). The second clause of round 9 is deleted. A result that waited for an answer
+  and moved nothing is let go only once the journal holds nothing at all (`aResultThatEndedWithNoAnswerIsOverWhenNothingWaitsAndNothingCameToTrash`).
+  Put them back is offered when the result has a batch, it moved some or waited for an answer (`waited`: `NO_ANSWER` or `waiting > 0`) and the
+  journal holds photos in Trash or `MOVING`. Once a read after the move shows that nothing waits (`settledLate`) the headline "Waiting for
+  Android" is replaced by "Some photos may be in Trash now. Open Trash to see which are there." (`FreeUpText.MAY_BE_IN_TRASH`, the words
+  of a thrown move), with Open Trash as the primary button and no "has not answered" line; before that read it still says "Waiting for
+  Android". Tests: the late Allow of a one-batch move keeps the result and its button
+  (`aResultThatEndedWithNoAnswerKeepsPutThemBackWhenTheLateAllowLandsAndPutsItsPhotosInTrash`), a result that settled into nothing is over,
+  and the page test `aMoveThatGotNoAnswerAndMovedNothingOffersPutThemBackAndSaysWhereToLookOnceItsPhotosSettled`.
+- *P2, an untrue figure under the headline.* Two batches of 200, the second allowed late, the first put back and the second declined
+  leaves 200 in Trash, which is what `resultInTrash` was, so the page took the Trash as unchanged and said the first batches' bytes
+  and date under "Moved 200". A result whose waiting photos settled counts as changed (`settledLate` joins `changedSince`), so the
+  figure is gone, and a line says what is true: "The ones that were waiting for Android are settled now. Open Trash to see which are
+  there." (`WAITING_SETTLED`, under a headline that moved some; under "Some photos may be in Trash now" it would say it twice). Test:
+  `aLateAllowOfTheSecondBatchLeavesNoFigureOfTheFirstBatchsBytesAfterAPutBackOfOnlyTheFirst`.
+- *P3.* (1) A stalled tap with `back > 0` (the rows were already out of Trash and nothing could be written) said "Put back 200 items."
+  with the disk full; it says "200 items are out of Trash." now (`putBackDone`, `stalled`). (2) "Tap Put them back again for them" was said
+  while the rest were still being settled, which a tap cannot put back: it says "Put them back again once they are in Trash." (the words
+  were kept rather than dropped: they tell the owner what the next tap is for). (3) The dead button had no hint, and `followMoving` ends
+  after about 3 minutes (45 reads, 4 s apart; the dialog lives up to 10): the note says "Open Free up space again in a few minutes."
+  when the button waits (`waits`, passed to `putBackDone`). (4) The line for a result that waited and now has nothing waiting is the
+  P2 line above. The settling words by case: the tap put some back and was not stalled, "Put them back again once they are in Trash.";
+  the button waits, "Open Free up space again in a few minutes."; otherwise only "Some photos are still being settled.".
+- *Same class, not ranked.* `locationAnswered(granted)` let go a `LOCATION_ACCESS_LOST` result whatever it had moved: it keeps one that
+  moved some or left photos waiting, so Put them back stays (the note "Allow photo locations first" and its button stay under it
+  until Done; section 12). Go on, Try again and Move N still drop the result at the ask (`askMove`): keeping it until the confirm is
+  accepted needs `stepOf` (RESULT outranks READY), the note and `cancelMove` to change together, which is more than a few lines, so it is
+  in section 12 as a residual with the other four listed there.
+- *Emulator:* walked on emulator-5556 under the lock (taken at 04:40, released a few minutes later; the font scale, night mode and stay-awake
+  were not changed, the screenshots are deleted). The harness scenario `result-noanswer` is now one batch of 200 whose Allow lands 15
+  seconds later (it had no batch and an empty journal, which the new rule rightly lets go at once). First the page says "Waiting for
+  Android", "Android has not answered yet. ...", "200 are waiting for Android. ...", a live Put them back and Done; after the Allow it
+  says "Some photos may be in Trash now. Open Trash to see which are there." as the headline (long for that type size: four lines at
+  normal font), Open Trash, Put them back and Done, with no "has not answered" line; Put them back then shows "Put back 200 items."
+  over the Free up space page. `result-noroom` with `then ask,confirm,putback`: "Put back 200 items. Some photos are still being
+  settled. Put them back again once they are in Trash." with Put them back live; with `putback,putback`: "200 items are out of
+  Trash. Some photos are still being settled. Open Free up space again in a few minutes." and a greyed Put them back. Not walked: the
+  location Allow with a kept result (no scenario).
+
+**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 295 after screens round 10): `FreeUpTextTest` (29, every sentence and
+plural), `FreeUpPagesTest` (74, every step, refusal and failure state), `FreeUpControllerTest` (130, on `FakeFreeUpEngine` which records
 every call and can run a hook at each read of the journal), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (18),
 `ProgressSpeechTest` (6), `RequestHolderTest` (14) and `FreeUpRowTest` (3), plus the new routes in `RouteTest`, `AppLaunchTest`
 (3), `BannerActionTest`, and `PrivacyReportTest` and `PrivacyClaimsTest` (19) for the privacy pages. Whole suite at round 4: 466 result files, 4,808 tests, 0 failures, 10 skipped; at
 round 5 (with `main`'s cloud backup and the engine's 9e47a831): 493 result files, 5,275 tests, 0 failures, 10 skipped; at
 round 6 (the engine head 03a51c67): 493 result files, 5,285 tests, 0 failures, 10 skipped; at screens round 6 (the final engine head
-73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine). Screens round 7 ran only filtered classes (`ui.freeup.*`, `PrivacyClaimsTest`, `settings.*`), 266 + 19 + the settings tests, all green (the count written here then, 265, missed one `RequestHolderTest` test); screens round 8 ran only `ui.freeup.*` and the guard classes, 0 failures; screens round 9 ran `ui.freeup.*` (288) with the round 8 guard classes (402 tests in 25 classes), 0 failures; the full suite is the integrator's.
+73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine). Screens round 7 ran only filtered classes (`ui.freeup.*`, `PrivacyClaimsTest`, `settings.*`), 266 + 19 + the settings tests, all green (the count written here then, 265, missed one `RequestHolderTest` test); screens round 8 ran only `ui.freeup.*` and the guard classes, 0 failures; screens round 9 ran `ui.freeup.*` (288) with the round 8 guard classes (402 tests in 25 classes), 0 failures; screens round 10 ran `ui.freeup.*` (295) with the same guard classes (409 tests in 25 classes), 0 failures; the full suite is the integrator's.
 **Mutation pass** (`tools/freeup/mutate_ui.py`, 246 edits after round 5 in the controller, pages, words, folders, freed list, guards,
 the launch route and the wiring, same method as `mutate.py`; 110 of them were the first pass): the first pass (94 edits) left 11 loose (an old stop stopping the next move, the move's starting
 total, `Done` not closing the confirm, the Move button live while busy, Put back after a move that moved nothing, the "always
@@ -1348,6 +1412,18 @@ killed. S46 (a busy answer losing `waits`) was written and removed: a busy answe
 is refused before the engine is asked. The other 214 entries were not run: their code did not change and their anchors match once
 (every anchor of the 339 matches exactly once), but several put back tests were rewritten, so an older entry that only one of those
 killed is not verified this round.
+
+**Screens round 10 mutation pass.** `mutate_ui.py` has 362 entries (339, 23 new, Q1 to Q19 and Q21 to Q24; Q20 was written and removed
+with the clause it guarded). Nine were rewritten because their code moved (P5, P6, P35, C46, C48b, C51, K1, K8, K11). Run, one at a time
+and alone behind the load gate: 72 entries, Q20 among them (the 9, the 24 new, and the 39 whose anchors sit on or next to a line this round changed:
+C17, P7, P27, P29, P34, C45, P45 to P48, X37, X45, X46, R9, R19, S29 to S31, S35, S38, S39, S51 to S55, T4, O1, T6, T7, M7 to M10, K7, G4,
+G6, G7, G10). 66 were killed at once. Six survived and each was handled: Q3 and Q4 (a result that moved nothing, with photos waiting or with
+no answer, kept for ever once the journal is empty: the new controller test runs a no-answer result with nothing waiting and a stopped
+one with five waiting), Q6 (a location Allow letting go a result that has photos waiting: a new controller test), Q8 and Q9 (the Put
+them back offer for a no answer alone and for waiting photos alone: a new page test) and Q20 (the settled line after a thrown move:
+a thrown move's result moves nothing, so `r.moved > 0` already keeps the line away, and the clause `!ui.moveFailed` was deleted rather than
+tested). The re-run of those and of Q18, Q19, P5 and P6 killed all. The other 291 entries were not run: their anchors match exactly once
+and their code did not change, but a test that only an older entry killed may have changed meaning.
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,
