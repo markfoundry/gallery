@@ -456,8 +456,9 @@ class BucketBackupTarget(
         } catch (_: IOException) {
             // Kept in memory for this run's words; the next check finds it again.
         }
-        // A repository that was refused is left exactly as it was found ("nothing was changed in the bucket"): the journal waits.
-        if (repositoryRefused) return
+        // A bucket that was refused, or never looked at in this run (nothing to copy and no check due), is left exactly as it was found: the
+        // journal waits, and the next run's preflight (which looks first) stores it.
+        if (repositoryRefused || !verified) return
         try {
             index.flush()
         } catch (_: IOException) {

@@ -391,6 +391,18 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aRunThatNeverLookedAtTheBucketDoesNotWriteTheWaitingIndexEntriesIntoIt() {
+        // Nothing to copy and the index was checked a moment ago: no request of the run is a look at the repository, and it is now of a newer format.
+        rig.index().add(CloudEntry(CloudKeys.hex(rig.keys.id("k1", 1, 1)), "IMG_1.jpg", "DCIM/", "image/jpeg", 100, 1, 1, 10, 10, false, null, true, 1))
+        rig.state().setReconciled(rig.nowMs, 1, emptyList(), 0)
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":2,"check":"x"}""".toByteArray(), emptyMap())
+        val r = engine().run(emptyList())
+        assertEquals(BackupEnd.Complete, r.end)
+        assertTrue("not a single write into a bucket nobody looked at: ${rig.server.requests}", rig.server.requests.none { it.method == "PUT" || it.method == "POST" || it.method == "DELETE" })
+        assertEquals("the entry waits for the next run's preflight", 1, rig.index().pendingCount())
+    }
+
+    @Test
     fun aRefusedRepositoryIsNotWrittenToEvenByTheIndexThatWaitsInTheJournal() {
         // An entry is waiting in the journal for this very bucket (an earlier run was cut short), and the bucket is now of a newer format.
         rig.index().add(CloudEntry(CloudKeys.hex(rig.keys.id("k1", 1, 1)), "IMG_1.jpg", "DCIM/", "image/jpeg", 100, 1, 1, 10, 10, false, null, true, 1))
