@@ -587,6 +587,61 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aWipedFolderNumbersItsNewIndexFromOneSoTheListIsNotCalledIncompleteForEver() {
+        val files = (1L..3L).map { phone.add(it, size = 300) }
+        engine(rig.target(flushEvery = 1)).run(files)
+        assertTrue("segments 1 to 3 are written: the next one is 4 or later", rig.state().nextSeq() >= 4)
+        rig.server.objects.clear()
+        val d = phone.add(4, size = 300)
+        assertEquals(4, engine(rig.target(flushEvery = 1)).run(files + d).copied)
+        val read = rig.index().read()
+        assertEquals("the new segments are numbered from 1", 1, (1..read.maxSeq).first { it !in read.gaps })
+        assertTrue("no number is missing: ${read.gaps}", read.gaps.isEmpty())
+        // The weekly check on a later day says nothing is wrong with the list.
+        rig.nowMs += 8 * day
+        val later = rig.target()
+        engine(later).run(emptyList())
+        assertEquals(0, later.damagedCount())
+    }
+
+    @Test
+    fun aKeyObjectThatWasOnlyDeletedKeepsTheNumberingOfTheSegmentsThatAreStillThere() {
+        val files = (1L..3L).map { phone.add(it, size = 300) }
+        engine(rig.target(flushEvery = 1)).run(files)
+        val before = rig.index().read().maxSeq
+        rig.server.objects.remove("k")
+        engine(rig.target(flushEvery = 1)).run(files + phone.add(4, size = 300))
+        val read = rig.index().read()
+        assertEquals("the new segment goes after the last one that is there", before + 1, read.maxSeq)
+        assertTrue(read.gaps.isEmpty())
+        assertEquals(0, read.duplicateSeqs)
+    }
+
+    @Test
+    fun aCheckThatLeftAlienObjectsAloneGoesOnAfterThemAndIsDoneInsteadOfReadingThemAgainForEver() {
+        val a = phone.add(1, size = 300)
+        engine().run(listOf(a))
+        // The folder holds three objects of someone else's under o/ (they sort before ours), and no segment names ours any more.
+        rig.server.objects.keys.removeAll { it.startsWith("x/") }
+        rig.journal.delete()
+        for (n in 1..3) rig.server.objects["o/" + "0".repeat(62) + "0$n"] = com.markfoundry.gallery.net.FakeS3Server.Stored(ByteArray(100_000), emptyMap())
+        val checkedBefore = rig.state().reconciledAtMs()
+        rig.nowMs += 8 * day
+        val aliens = (1..3).map { "o/" + "0".repeat(62) + "0$it" }
+        engine(rig.target(adoptAtMost = 2)).run(emptyList())
+        assertTrue("two objects were looked at and none was ours", rig.indexEntries().isEmpty())
+        assertEquals("the check is not done: an object it did not reach is left", checkedBefore, rig.state().reconciledAtMs())
+        engine(rig.target(adoptAtMost = 2)).run(emptyList())
+        assertEquals("the next check goes on after the two it left alone and reaches ours", listOf(rig.idOf(a)), rig.indexEntries().map { it.id })
+        assertEquals("and it is done now, though the alien objects are still there", rig.nowMs, rig.state().reconciledAtMs())
+        for (key in aliens.take(2)) assertEquals("an object left alone is not read again: $key", 1, rig.server.requests("GET").count { it.key == key })
+        val reads = rig.server.requests("GET").size
+        rig.nowMs += day
+        engine(rig.target(adoptAtMost = 2)).run(emptyList())
+        assertEquals("a check that is done is not made again the next day", reads, rig.server.requests("GET").size)
+    }
+
+    @Test
     fun aWipedFolderMakesTheCheckDueEvenWhenTheRunIsCutBeforeItsPlan() {
         rig.state().setReconciled(rig.nowMs, 1, emptyList(), 0)
         rig.server.objects.remove("k")

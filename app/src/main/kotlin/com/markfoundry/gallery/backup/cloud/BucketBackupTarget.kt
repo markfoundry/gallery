@@ -139,6 +139,8 @@ class BucketBackupTarget(
                 // index against the bucket (weekly) is due **now**: the engine plans again once the preflight is done ([needsReplan]), and a kill before that keeps
                 // it due (recorded before the write).
                 state.clearReconciled()
+                // The numbers of the segments that were there are gone with them: the next segment is numbered from what the bucket holds now, not from where this phone was.
+                state.restartSequence()
                 replan = true
                 s3.put("k", CloudRepo.wrapMaster(code, master))
                 obj = s3.getKeyObject() ?: throw CloudUnavailable(CloudWhy.WRONG_CODE)
@@ -229,8 +231,11 @@ class BucketBackupTarget(
         val missing = read.entries.filter { objects[it.id] != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, it.size) }.mapTo(LinkedHashSet()) { it.id }
         // Only a full entry counts as "indexed" for a file this run finds again: one made from an object's own block (a cut name, no hash) is written over by it.
         index.seed(read.entries.filterNot { it.rebuilt }.map { it.id })
-        val unnamed = objects.keys.filter { it !in named }
-        for (hex in unnamed.take(adoptAtMost)) adopt(hex, objects.getValue(hex))
+        // In the bucket's own order, after the last object an earlier unfinished check looked at: objects looked at and left alone (someone else's, or not openable) are not read again.
+        val from = state.adoptedUpTo()
+        val todo = objects.keys.filter { it !in named && it > from }.sorted()
+        val batch = todo.take(adoptAtMost)
+        for (hex in batch) adopt(hex, objects.getValue(hex))
         lostIds.clear()
         lostIds += missing
         // A segment that does not open also leaves a gap (its number is unknown), so the larger of the two is the damage, not their sum.
@@ -238,7 +243,7 @@ class BucketBackupTarget(
         listing = objects
         replan = false
         // More objects than one run adopts: the check is not marked done, so the next run reads again and adopts the next ones (the index of the first is in a segment by then).
-        state.setReconciled(now(), read.maxSeq + 1, lostIds, damagedSegments, done = unnamed.size <= adoptAtMost)
+        state.setReconciled(now(), read.maxSeq + 1, lostIds, damagedSegments, done = todo.size <= adoptAtMost, adoptedUpTo = batch.lastOrNull() ?: "")
     }
 
     /** An object of `o/` that no index entry names: its own metadata block says what it is (an object of someone else's, or one that does not open, is left alone). */

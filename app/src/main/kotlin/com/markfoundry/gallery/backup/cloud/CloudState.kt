@@ -20,6 +20,7 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
     private var lost = LinkedHashSet<String>()
     private var damaged = 0
     private var unreachable = 0
+    private var adoptFrom = ""
     private var loaded = false
 
     private fun load() {
@@ -37,6 +38,7 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
             o.optJSONArray("lost")?.let { a -> for (i in 0 until a.length()) lost += a.getString(i) }
             damaged = o.optInt("damaged")
             unreachable = o.optInt("unreachable").coerceAtLeast(0)
+            adoptFrom = o.optString("adoptFrom")
         } catch (_: JSONException) {
             // A damaged file is a new one: the upload list is only a convenience (the next run lists the bucket's own), and the index is checked again.
         }
@@ -49,7 +51,7 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
         FileOutputStream(tmp).use {
             it.write(
                 JSONObject().put("uploads", JSONArray(uploads.toList())).put("reconciledAt", reconciled).put("nextSeq", seq)
-                    .put("lost", JSONArray(lost.toList())).put("damaged", damaged).put("unreachable", unreachable).also { if (stamp != null) it.put("stamp", stamp) }.toString().toByteArray(),
+                    .put("lost", JSONArray(lost.toList())).put("damaged", damaged).put("unreachable", unreachable).put("adoptFrom", adoptFrom).also { if (stamp != null) it.put("stamp", stamp) }.toString().toByteArray(),
             )
             it.fd.sync()
         }
@@ -101,15 +103,41 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
         return reconciled
     }
 
+    /**
+     * Records a check of the index against the bucket's objects. A check that left objects to adopt is **not marked done** (the next run does it again) and keeps
+     * [adoptedUpTo], the last object it looked at, so the next one goes on from there and does not read again the objects it left alone.
+     */
     @Synchronized
-    fun setReconciled(atMs: Long, nextSeq: Int, newLost: Collection<String>, newDamaged: Int, done: Boolean = true) {
+    fun setReconciled(atMs: Long, nextSeq: Int, newLost: Collection<String>, newDamaged: Int, done: Boolean = true, adoptedUpTo: String = "") {
         load()
-        // A check that left objects to adopt is not marked: the next run does it again.
         if (done) reconciled = atMs
+        adoptFrom = if (done) "" else adoptedUpTo
         seq = maxOf(seq, nextSeq)
         seqKnown = true
         lost = LinkedHashSet(newLost)
         damaged = newDamaged
+        save()
+    }
+
+    /** The object (its id) the last unfinished check of the bucket's objects stopped at; the next one looks at those after it. Empty: from the start. */
+    @Synchronized
+    fun adoptedUpTo(): String {
+        load()
+        return adoptFrom
+    }
+
+    /**
+     * The bucket was found wiped or replaced (its key object had to be written again): the number of the next index segment is worked out from the segments the
+     * bucket holds now (none, for a folder that was emptied: numbering starts at 1 and leaves no gap), the objects the old check had looked at are looked at again, and the
+     * damage the old numbers showed is no longer counted (the next check counts what is there).
+     */
+    @Synchronized
+    fun restartSequence() {
+        load()
+        seq = 1
+        seqKnown = false
+        damaged = 0
+        adoptFrom = ""
         save()
     }
 
