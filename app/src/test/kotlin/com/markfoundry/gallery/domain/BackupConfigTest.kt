@@ -25,6 +25,24 @@ class BackupConfigTest {
     }
 
     @Test
+    fun theCloudIsADestinationInsteadOfADriveAndTheOtherWayAround() {
+        val drive = BackupConfig("content://x/tree/y", "Backup drive", autoOnOpen = true)
+        val cloud = drive.withCloud("cloud:s3.example.com/photos/p/", "photos on s3.example.com")
+        assertNull("a drive is forgotten when the cloud is chosen", cloud.treeUri)
+        assertTrue(cloud.isCloud && cloud.hasDestination)
+        assertEquals("photos on s3.example.com", cloud.destName)
+        assertEquals("the other choices stay", drive.albums, cloud.albums)
+        assertEquals(cloud, BackupConfig.fromJsonObject(JSONObject(cloud.toJson())))
+        assertNull("no folder of the backup on this phone for a bucket", cloud.folderOnThisPhone)
+        val back = cloud.withDestination("content://x/tree/z", "Other drive")
+        assertFalse(back.isCloud)
+        assertEquals("content://x/tree/z", back.treeUri)
+        val none = cloud.withoutDestination()
+        assertFalse(none.hasDestination || none.isCloud)
+        assertFalse("a drive-only file has no cloud", BackupConfig.fromJsonObject(JSONObject(drive.toJson())).isCloud)
+    }
+
+    @Test
     fun aMissingOrBrokenFileReadsAsTheDefaults() {
         assertEquals(BackupConfig(), BackupConfig.fromJsonObject(null))
         assertEquals(BackupConfig(), BackupConfig.fromJsonObject(JSONObject("{}")))

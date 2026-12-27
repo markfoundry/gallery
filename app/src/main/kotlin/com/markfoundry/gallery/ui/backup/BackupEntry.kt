@@ -1,10 +1,13 @@
 package com.markfoundry.gallery.ui.backup
 
 import android.Manifest
+import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -23,6 +26,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Info
@@ -75,6 +80,7 @@ import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.backup.SafBackupTarget
+import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.drive.DriveGrants
 import com.markfoundry.gallery.data.drive.DriveSource
@@ -85,6 +91,7 @@ import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BackupText
+import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.rememberScanCondition
@@ -110,6 +117,7 @@ import com.markfoundry.gallery.ui.settings.RowContent
 import com.markfoundry.gallery.ui.settings.RowSurface
 import com.markfoundry.gallery.ui.settings.SegmentedChoice
 import com.markfoundry.gallery.ui.settings.SettingSwitch
+import com.markfoundry.gallery.ui.vault.SensitiveClip
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -132,15 +140,52 @@ private data class Dest(val state: DestState, val freeBytes: Long? = null)
  * and never deletes anything from this phone. The destination is a folder or drive the user picked with the system
  * picker; nothing is sent anywhere else.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var setup by rememberSaveable { mutableStateOf(false) }
+    // After a cloud destination is set up the folders to back up are asked for, once.
+    var askFolders by rememberSaveable { mutableStateOf(false) }
+    if (!setup) {
+        BackupPage(vm, onBack, onOpenDrives, onOpenCloud = { setup = true }, askFolders = askFolders, onFoldersAsked = { askFolders = false })
+        return
+    }
+    val cloudStore = rememberOpenedStore(CloudStores::config)
+    val configStore = rememberOpenedStore(BackupStores::config)
+    val drives = rememberOpenedStore(DriveStores::grants).valueOr(DriveGrants())
+    if (cloudStore == null || configStore == null) return
+    CloudSetupPage(
+        initial = cloudStore.flow.value,
+        onClose = { setup = false },
+        onDone = { done ->
+            scope.launch {
+                val old = configStore.flow.value.treeUri
+                // A run to the old destination ends first: it must not write on while the choice changes under it.
+                withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
+                cloudStore.update { done }
+                configStore.update { it.withCloud(BackupTargetIds.cloud(done.host, done.bucket, done.prefix), done.displayName) }
+                if (old != null && DriveGrants.canRelease(old, drives, null)) withContext(Dispatchers.IO) { SafGrants.release(context, old) }
+                BackupOutcomes.consumed(context)
+                askFolders = true
+                setup = false
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Unit, onOpenCloud: () -> Unit, askFolders: Boolean, onFoldersAsked: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
     // The two files are read off the main thread the first time (rememberOpenedStore), so nothing here blocks a frame.
     val configState = rememberOpenedStore(BackupStores::config)
     val config = configState.valueOr(BackupConfig())
+    val cloudState = rememberOpenedStore(CloudStores::config)
+    val cloud = cloudState.valueOr(CloudConfig())
+    val isCloud = config.isCloud
     val drives = rememberOpenedStore(DriveStores::grants).valueOr(DriveGrants())
     val items by vm.items.collectAsStateWithLifecycle()
     val allAlbums by vm.albums.collectAsStateWithLifecycle()
@@ -152,6 +197,8 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
     val snackbar = remember { SnackbarHostState() }
     var chooseFolders by rememberSaveable { mutableStateOf(false) }
     var forget by rememberSaveable { mutableStateOf(false) }
+    var allowAsk by rememberSaveable { mutableStateOf(false) }
+    var showCode by remember { mutableStateOf(false) }
     var reload by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         reload++
@@ -159,12 +206,25 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
     }
 
     val tree = config.treeUri
+    val targetId = config.cloudTarget ?: tree?.let(BackupTargetIds::saf)
     // The ending of the last run is kept past the app: bring it back for this destination (a different one is not shown).
-    LaunchedEffect(tree) { if (tree != null) withContext(Dispatchers.IO) { BackupOutcomes.restore(context, BackupTargetIds.saf(tree)) } }
-    val finish = shown?.takeIf { tree != null && it.target == BackupTargetIds.saf(tree) }
-    val dest by produceState(Dest(if (tree == null) DestState.NONE else DestState.CHECKING), tree, reload, work.active) {
-        value = if (tree == null) Dest(DestState.NONE) else withContext(Dispatchers.IO) { destinationOf(context, tree) }
+    LaunchedEffect(targetId) { if (targetId != null) withContext(Dispatchers.IO) { BackupOutcomes.restore(context, targetId) } }
+    val finish = shown?.takeIf { targetId != null && it.target == targetId }
+    val hasKey by produceState(true, isCloud, reload) { value = !isCloud || withContext(Dispatchers.IO) { CloudStores.secrets(context).exists() } }
+    val dest by produceState(Dest(if (!config.hasDestination) DestState.NONE else DestState.CHECKING), tree, isCloud, cloud, hasKey, reload, work.active) {
+        value = when {
+            isCloud -> Dest(if (hasKey && cloud.allowed) DestState.CONNECTED else DestState.NO_ACCESS)
+            tree == null -> Dest(DestState.NONE)
+            else -> withContext(Dispatchers.IO) { destinationOf(context, tree) }
+        }
     }
+    LaunchedEffect(askFolders) {
+        if (askFolders) {
+            chooseFolders = true
+            onFoldersAsked()
+        }
+    }
+    val lock = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> if (r.resultCode == Activity.RESULT_OK) showCode = true }
     val overview by produceState<BackupOverview?>(null, items, config, work.active) {
         val list = items
         // The library changes in bursts (a camera roll syncing, a scan): wait for it to settle before planning the whole ledger.
@@ -216,10 +276,13 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
             item(key = "status") {
                 StatusCard(
                     config = config,
+                    cloud = cloud,
+                    hasKey = hasKey,
                     dest = dest,
                     overview = overview,
                     work = work,
                     onChoose = { pick.launch(null) },
+                    onChooseCloud = onOpenCloud,
                     onBackUp = {
                         haptics.perform(HapticFeedbackType.Confirm)
                         start()
@@ -277,6 +340,61 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                 }
             }
             item(key = "where") { GroupLabel("Where", Modifier.padding(top = Spacing.sm)) }
+            if (isCloud) {
+                // The bucket is the destination: its name, the switch that allows sending, the charger rule, the code and forgetting it.
+                item(key = "cloud-destination") {
+                    NavRow(
+                        title = "Destination",
+                        summary = config.destName + "\n" + BackupPageText.cloudDestination(hasKey, cloud.allowed, cloud.chargingOnly),
+                        shape = segmentShape(0, CLOUD_ROWS),
+                        onClick = onOpenCloud,
+                        icon = Icons.Outlined.Cloud,
+                        trailingText = "Change",
+                    )
+                }
+                item(key = "cloud-allow") {
+                    RowSurface(
+                        segmentShape(1, CLOUD_ROWS),
+                        onClick = { if (cloud.allowed) cloudState?.update { it.withConsent(false) } else allowAsk = true },
+                        role = Role.Switch,
+                        semantics = { toggleableState = ToggleableState(cloud.allowed) },
+                    ) {
+                        RowContent(title = CloudText.CONSENT_ROW_TITLE, supporting = CloudText.consentRowSummary(cloud.allowed)) { SettingSwitch(cloud.allowed, enabled = true, onChange = null) }
+                    }
+                }
+                item(key = "cloud-charging") {
+                    RowSurface(
+                        segmentShape(2, CLOUD_ROWS),
+                        onClick = { cloudState?.update { it.copy(chargingOnly = !it.chargingOnly) } },
+                        role = Role.Switch,
+                        semantics = { toggleableState = ToggleableState(cloud.chargingOnly) },
+                    ) {
+                        RowContent(title = CloudText.CHARGING_TITLE, supporting = CloudText.CHARGING_SUMMARY) { SettingSwitch(cloud.chargingOnly, enabled = true, onChange = null) }
+                    }
+                }
+                item(key = "cloud-code") {
+                    NavRow(
+                        title = CloudText.SHOW_CODE_ROW,
+                        summary = CloudText.SHOW_CODE_SUMMARY,
+                        shape = segmentShape(3, CLOUD_ROWS),
+                        onClick = {
+                            val km = context.getSystemService(KeyguardManager::class.java)
+                            val intent = km?.takeIf { it.isDeviceSecure }?.createConfirmDeviceCredentialIntent(CloudText.LOCK_PROMPT_TITLE, CloudText.LOCK_PROMPT_TEXT)
+                            if (intent == null) scope.launch { snackbar.showSnackbar(CloudText.NEEDS_LOCK) } else lock.launch(intent)
+                        },
+                        icon = Icons.Outlined.Key,
+                    )
+                }
+                item(key = "cloud-forget") {
+                    NavRow(
+                        title = CloudText.FORGET_TITLE,
+                        summary = CloudText.FORGET_SUMMARY,
+                        shape = segmentShape(4, CLOUD_ROWS),
+                        onClick = { forget = true },
+                        icon = Icons.AutoMirrored.Outlined.Undo,
+                    )
+                }
+            }
             // The card above already offers "Choose a folder or drive" until there is one.
             val whereRows = if (tree == null) 1 else 3
             if (tree != null) {
@@ -295,7 +413,7 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                 NavRow(
                     title = "Drives and folders",
                     summary = "Browse and copy from a drive, and remove the ones you added",
-                    shape = segmentShape(if (tree == null) 0 else 1, whereRows),
+                    shape = if (isCloud) segmentShape(CLOUD_ROWS - 1, CLOUD_ROWS) else segmentShape(if (tree == null) 0 else 1, whereRows),
                     onClick = onOpenDrives,
                     icon = Icons.Outlined.Folder,
                 )
@@ -317,12 +435,13 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                 NavRow(
                     title = "Folders",
                     summary = BackupPageText.folders(names) + "\nThe Vault and Trash are never backed up.",
-                    shape = segmentShape(0, 2),
+                    shape = segmentShape(0, if (isCloud) 1 else 2),
                     onClick = { chooseFolders = true },
                     icon = Icons.Outlined.PhotoLibrary,
                 )
             }
-            item(key = "layout") {
+            // A bucket has no folders of its own: each file is filed under an id, so the folder layout is for drives.
+            if (!isCloud) item(key = "layout") {
                 RowSurface(segmentShape(1, 2)) {
                     Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical).animateContentSize(LocalMotion.current.spatial())) {
                         Text("Folder layout", style = MaterialTheme.typography.bodyLarge)
@@ -341,8 +460,8 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                     }
                 }
             }
-            item(key = "auto-label") { GroupLabel("Automatic", Modifier.padding(top = Spacing.sm)) }
-            item(key = "auto") {
+            if (!isCloud) item(key = "auto-label") { GroupLabel("Automatic", Modifier.padding(top = Spacing.sm)) }
+            if (!isCloud) item(key = "auto") {
                 RowSurface(
                     segmentShape(0, 1),
                     onClick = {
@@ -362,8 +481,13 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
             }
             item(key = "privacy") {
                 Text(
-                    "Backup copies go only to the folder or drive you choose. Nothing is sent anywhere else. " +
-                        "${AppInfo.NAME} never deletes anything from this phone.",
+                    if (isCloud) {
+                        "Photos and videos are encrypted on this phone, then sent over Wi-Fi to the bucket you chose, and only while you allow it. " +
+                            "Nothing else is sent. ${AppInfo.NAME} never deletes anything from this phone or from the bucket."
+                    } else {
+                        "Backup copies go only to the folder or drive you choose. Nothing is sent anywhere else. " +
+                            "${AppInfo.NAME} never deletes anything from this phone."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.m),
@@ -380,18 +504,44 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
             onDismiss = { chooseFolders = false },
         )
     }
+    if (allowAsk) {
+        AlertDialog(
+            onDismissRequest = { allowAsk = false },
+            title = { Text(CloudText.CONSENT_TITLE) },
+            text = { Text(CloudText.consentBody(cloud.host, cloud.bucket)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    allowAsk = false
+                    cloudState?.update { it.withConsent(true) }
+                }) { Text(CloudText.CONSENT_ALLOW_SHORT) }
+            },
+            dismissButton = { TextButton(onClick = { allowAsk = false }) { Text(CloudText.CANCEL) } },
+        )
+    }
+    if (showCode) RecoveryCodeDialog(cloud, onDismiss = { showCode = false })
     if (forget) {
         AlertDialog(
             onDismissRequest = { forget = false },
             title = { Text("Stop using ${config.destName.ifBlank { "this destination" }}?") },
-            text = { Text("Photos forgets where to back up. Nothing is deleted, on the drive or on this phone. Choosing the same drive again goes on from where this one stopped.") },
+            text = {
+                Text(
+                    if (isCloud) CloudText.forgetDialog(config.destName.ifBlank { "this bucket" })
+                    else "Photos forgets where to back up. Nothing is deleted, on the drive or on this phone. Choosing the same drive again goes on from where this one stopped.",
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     forget = false
                     val old = config.treeUri
+                    val wasCloud = isCloud
                     scope.launch {
                         // The run ends first, then the choice goes: a run must not be left writing to a forgotten place.
                         withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
+                        if (wasCloud) {
+                            // The key, the code and what belongs to that bucket's keys go from this phone; the bucket is left as it is.
+                            withContext(Dispatchers.IO) { CloudStores.forget(context) }
+                            cloudState?.update { CloudConfig() }
+                        }
                         configState?.update { it.withoutDestination() }
                         // A drive that is also in "Drives and folders" keeps its permission.
                         if (old != null && DriveGrants.canRelease(old, drives, null)) withContext(Dispatchers.IO) { SafGrants.release(context, old) }
@@ -402,6 +552,33 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
             dismissButton = { TextButton(onClick = { forget = false }) { Text("Cancel") } },
         )
     }
+}
+
+private const val CLOUD_ROWS = 6
+
+/** The recovery code again, after the screen lock was confirmed: with the details a new phone needs. It is read from the sealed file only now and not kept. */
+@Composable
+private fun RecoveryCodeDialog(cloud: CloudConfig, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val code by produceState<com.markfoundry.gallery.backup.cloud.CloudCode?>(null) { value = withContext(Dispatchers.IO) { CloudStores.secrets(context).load()?.code } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(CloudText.SHOW_CODE_TITLE) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                val c = code
+                if (c == null) {
+                    Text("The code is not on this phone any more. Use the copy you wrote down.")
+                } else {
+                    Text(c.text, style = MaterialTheme.typography.titleMedium.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+                    for ((name, value) in CloudText.detailLines(cloud)) Text("$name: $value", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        dismissButton = code?.let { c -> { TextButton(onClick = { SensitiveClip.copy(context, activity, "Recovery code", c.text) }) { Text("Copy") } } },
+    )
 }
 
 /** The names of the chosen folders that exist on this phone now. */
@@ -424,10 +601,13 @@ private fun destinationOf(context: Context, tree: String): Dest {
 @Composable
 private fun StatusCard(
     config: BackupConfig,
+    cloud: CloudConfig,
+    hasKey: Boolean,
     dest: Dest,
     overview: BackupOverview?,
     work: BackupWorkState,
     onChoose: () -> Unit,
+    onChooseCloud: () -> Unit,
     onBackUp: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -439,28 +619,32 @@ private fun StatusCard(
         Column(Modifier.padding(Spacing.cardPadding), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
             if (!config.hasDestination) {
                 IconWell(Icons.Outlined.Backup, size = WellSize.LARGE, tone = WellTone.PRIMARY)
-                Text("Copy new photos to a drive or folder", style = MaterialTheme.typography.titleLarge)
+                Text("Copy new photos to a drive, a folder or the cloud", style = MaterialTheme.typography.titleLarge)
                 Text(
                     "Pick a USB drive, memory card or a folder. Photos copies each new photo and video there once, reads every copy back to check it, " +
-                        "and never deletes anything from this phone.",
+                        "and never deletes anything from this phone. Or back up to a bucket of your own in the cloud: everything is encrypted on this phone first.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Button(onClick = onChoose) { Text(dotCase("Choose a folder or drive")) }
+                OutlinedButton(onClick = onChooseCloud) { Text(dotCase(CloudText.OPEN_BUTTON)) }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    IconWell(Icons.Outlined.Backup, tone = WellTone.PRIMARY)
+                    IconWell(if (config.isCloud) Icons.Outlined.Cloud else Icons.Outlined.Backup, tone = WellTone.PRIMARY)
                     Column(Modifier.weight(1f)) {
                         Text(config.destName.ifBlank { "Backup" }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                         Text(
-                            BackupPageText.destination(dest.state, dest.freeBytes),
+                            if (config.isCloud) BackupPageText.cloudDestination(hasKey, cloud.allowed, cloud.chargingOnly) else BackupPageText.destination(dest.state, dest.freeBytes),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 if (work.active) {
-                    Text(BackupPageText.progress(work), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        if (config.isCloud && work.queued) BackupPageText.cloudQueued(cloud.chargingOnly) else BackupPageText.progress(work),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     // "Paused: phone is warm", "Slowed: low memory" (perf/ScanBudget): why a run that has begun or is queued is not moving.
                     // After the app's process died the lines are gone but the retry is still queued: what the phone says now is why.
                     LaunchedEffect(Unit) {

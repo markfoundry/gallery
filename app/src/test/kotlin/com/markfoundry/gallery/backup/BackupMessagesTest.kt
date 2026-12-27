@@ -3,7 +3,9 @@ package com.markfoundry.gallery.backup
 import com.markfoundry.gallery.AppInfo
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupMessagesTest {
@@ -91,6 +93,42 @@ class BackupMessagesTest {
         val m = say(BackupEnd.VaultImportOpen)!!
         assertEquals("Finish adding to the Vault first", m.title)
         assertEquals(BackupMessage.Tone.WARNING, m.tone)
+    }
+
+    @Test
+    fun whatTheBucketsOwnListNamesAndTheBucketLacksIsSaidOnEveryRunNotOnlyOnABadOne() {
+        val clean = BackupMessages.finish(BackupResult(BackupEnd.Complete, 3, 0, 0, 10, 0, lost = 2), "")!!
+        assertEquals(BackupMessage.Tone.WARNING, clean.tone)
+        assertEquals("2 items in the bucket are missing or unreadable", clean.title)
+        assertTrue(clean.body, "older versions" in clean.body)
+        assertEquals("1 item in the bucket is missing or unreadable", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, lost = 1), "")!!.title)
+        // Added to another ending, never replacing it.
+        val withFailure = BackupMessages.finish(BackupResult(BackupEnd.Complete, 3, 0, 1, 10, 0, lost = 2), "")!!
+        assertEquals("1 file could not be copied", withFailure.title)
+        assertTrue(withFailure.body, "2 items in the bucket are missing or unreadable" in withFailure.body)
+        val stopped = BackupMessages.finish(BackupResult(BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION), 0, 0, 0, 0, 0, lost = 1), "")!!
+        assertEquals("Could not reach the bucket", stopped.title)
+        assertTrue(stopped.body, "missing or unreadable" in stopped.body)
+        assertNull(BackupMessages.finish(BackupResult(BackupEnd.Complete, 3, 0, 0, 10, 0, lost = 0), ""))
+    }
+
+    @Test
+    fun everyCloudReasonHasWordsThatNameWhatToDo() {
+        val titles = com.markfoundry.gallery.backup.cloud.CloudWhy.entries.map { why ->
+            val m = BackupMessages.cloud(why, BackupResult(BackupEnd.Cloud(why), 0, 0, 0, 0, 0))
+            assertEquals(BackupMessage.Tone.ERROR, m.tone)
+            assertTrue("$why: ${m.body}", m.body.length > 40)
+            m.title
+        }
+        assertEquals("every reason has its own title", titles.size, titles.toSet().size)
+        // A signature that does not match is the key, the endpoint or the phone's clock: all three are named.
+        val key = BackupMessages.cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY, BackupResult(BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY), 0, 0, 0, 0, 0))
+        assertTrue(key.body, "key ID" in key.body && "endpoint" in key.body && "date and time" in key.body)
+        assertTrue(BackupMessages.cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK, BackupResult(BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK), 0, 0, 0, 0, 0)).title.contains("date and time"))
+        for (why in com.markfoundry.gallery.backup.cloud.CloudWhy.entries) {
+            val m = BackupMessages.cloud(why, BackupResult(BackupEnd.Cloud(why), 5, 0, 0, 0, 0))
+            assertFalse("$why leaks a name", Regex("(?i)key id: |secret|\\bcode: ").containsMatchIn(m.title + m.body))
+        }
     }
 
     @Test
