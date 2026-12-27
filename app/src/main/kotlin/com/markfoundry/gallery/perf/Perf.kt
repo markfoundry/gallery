@@ -52,6 +52,9 @@ object Perf {
     val isReady: Boolean get() = ready
     private val started = AtomicInteger(0)
 
+    /** A screen of the app is showing now (an activity between onStart and onStop). */
+    val appVisible: Boolean get() = started.get() > 0
+
     @Volatile private var lastInputMs = 0L
     private val thermal by lazy { ThermalMonitor(app) }
     private val memoryLazy = lazy { MemoryGuard(app) }
