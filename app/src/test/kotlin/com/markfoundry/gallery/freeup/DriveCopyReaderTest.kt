@@ -1,9 +1,12 @@
 package com.markfoundry.gallery.freeup
 
 import com.markfoundry.gallery.actions.Fingerprint
+import com.markfoundry.gallery.backup.BackupTarget
 import com.markfoundry.gallery.backup.FakeDocumentProvider
 import com.markfoundry.gallery.backup.SafBackupTarget
+import com.markfoundry.gallery.backup.TargetEntry
 import com.markfoundry.gallery.backup.TargetUnavailable
+import java.io.IOException
 import java.io.InputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -121,5 +124,17 @@ class DriveCopyReaderTest {
         } catch (e: TargetUnavailable) {
             // expected
         }
+    }
+
+    @Test
+    fun aListingThatFailsWhileTheDriveAnswersIsNeverThere() {
+        put()
+        val inner = SafBackupTarget(provider, tree, "root") { null }
+        val failing = object : BackupTarget by inner {
+            override fun list(dir: List<String>): List<TargetEntry> = throw IOException("the provider failed this folder")
+        }
+        val reader = DriveCopyReader(failing, FakeCopies.DEST, provider::reachable)
+        assertEquals(CopyRead.NotChecked, reader.read(path, bytes.size.toLong()) { false })
+        assertEquals(CopyLook.NOT_CHECKED, reader.look(mapOf(path to bytes.size.toLong()))[path])
     }
 }

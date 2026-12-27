@@ -83,7 +83,7 @@ class FreeUpMoverTest {
         checked(1L..10_000L, size = 16)
         requests.trashAnswers = ArrayDeque(listOf(FakeRequests.Answer.ALLOW, FakeRequests.Answer.ALLOW, FakeRequests.Answer.DENY))
         val r = move()
-        assertTrue(requests.trashCalls.all { it.size <= FreeUpLimits.BATCH_SIZE })
+        assertTrue(requests.trashCalls.all { it.size <= 200 })
         assertEquals(3, requests.trashCalls.size)
         assertEquals(MoveEnd.DECLINED, r.end)
         assertEquals(400, r.moved)

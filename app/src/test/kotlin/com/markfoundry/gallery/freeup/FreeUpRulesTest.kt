@@ -213,7 +213,8 @@ class FreeUpRulesTest {
         fun rec(id: Long, group: String = "") = FreeUpRecord(dest.target, dest.stamp, id, "k$id", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "d", false, id, group, FreeUpState.VERIFIED, verifiedAt = clock.t - 1)
         val records = (1L..450L).map { rec(it, if (it in 199L..202L) "g" else "") }
         val batches = FreeUpRules.batches(records, dest, clock.t)
-        assertTrue(batches.all { it.size <= FreeUpLimits.BATCH_SIZE })
+        assertTrue(batches.all { it.size <= 200 })
+        assertEquals(200, FreeUpLimits.BATCH_SIZE)
         assertEquals(450, batches.sumOf { it.size })
         assertEquals(1, batches.count { b -> b.any { it.group == "g" } })
         // A group with one member that is not valid does not go at all; a group too big for one request neither.
