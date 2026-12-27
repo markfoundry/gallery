@@ -664,6 +664,23 @@ class FreeUpMoverTest {
     }
 
     @Test
+    fun aPhotoTrashedEarlyInASlowRequestIsStillItsAfterAKill() {
+        checked(1L..1L)
+        requests.defaultAnswer = FakeRequests.Answer.NOTHING
+        val first = clock.t
+        requests.onAsk = { clock.t += 40_000L } // media management: 200 renames on a slow card
+        move()
+        assertTrue(store.get(dest.target, 1)!!.sentAt >= first + 40_000L)
+        // The first rename landed at once, 40 s before the request returned; the process is then killed.
+        val later = clock.t
+        clock.t = first + 1_000L
+        lib.trash(1)
+        clock.t = later
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, clock::now).recover(dest)
+        assertEquals(FreeUpState.IN_TRASH, stateOf(1)) // its own, checked: not LEFT as something else's
+    }
+
+    @Test
     fun theStartUpPutBackRanOnceItsRequestWentOutOrNoneIsLeft() {
         fun changedInTrash(id: Long) {
             checked(id..id)
