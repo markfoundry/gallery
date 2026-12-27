@@ -50,7 +50,9 @@ object SettingsIndex {
         ),
         Page.DELETE_SHARE to listOf(
             g(null, c.trashFirst),
-            g(null, r.trashRetention, r.confirmPermanentDelete, c.openTrash, c.freeUpSpace),
+            g(null, r.trashRetention, r.confirmPermanentDelete),
+            // Links with an icon well are a group of their own: one text start per group (see [iconWellCards]).
+            g(null, c.openTrash, c.freeUpSpace),
             g("Sharing", r.stripLocation),
             g(null, c.mediaManagement),
         ),
@@ -85,6 +87,13 @@ object SettingsIndex {
         Page.ABOUT to listOf(g(null, c.about), g(null, c.takeTour), g(null, c.licences)),
         Page.LICENCES to listOf(g(null, c.licenceTexts)),
     )
+
+    /**
+     * The cards whose row draws an icon well (SettingsPages.CardRow). One text start per group: the rows of a group either
+     * all have a well or none does, so a switch never sits above a link whose title starts further in. A page that needs
+     * both puts them in two groups; SettingsIndexTest holds the layout to this.
+     */
+    val iconWellCards: Set<String> = setOf(c.trashFirst, c.openTrash, c.freeUpSpace, c.mediaManagement, c.allowDownloads, c.downloadOnMobile).map { it.key }.toSet()
 
     private val groupOf: Map<String, Pair<Page, Group>> = buildMap {
         for ((page, groups) in layout) for (group in groups) for (key in group.keys) put(key, page to group)

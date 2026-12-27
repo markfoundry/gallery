@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.LockReset
@@ -161,6 +162,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                                 biometricOn,
                                 enabled = biometricReady,
                                 shape = shape,
+                                icon = Icons.Outlined.Fingerprint,
                             ) { on ->
                                 if (on) {
                                     turnOnBiometric(activity, vault, "Cancel") { ok ->
