@@ -73,6 +73,9 @@ private val VerdigrisDark = Quad(0xFFA0CFC8.toInt(), 0xFF003732.toInt(), 0xFF1F4
 private val ErrorLight = Quad(0xFFB3193A.toInt(), WHITE, 0xFFFFD9DC.toInt(), 0xFF40000F.toInt())
 private val ErrorDark = Quad(0xFFFFB0C4.toInt(), 0xFF5F1126.toInt(), 0xFF8F0A2D.toInt(), 0xFFFFD9DC.toInt())
 
+/** The error red for an icon on the always-dark viewer pill: the dark scheme's, in every theme (the light scheme's is dim on it). */
+val ErrorOnBlack: Int = ErrorDark.main
+
 private const val PERSIMMON = 5
 private const val VERDIGRIS = 1
 
