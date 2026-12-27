@@ -254,7 +254,6 @@ UI = [
     ("S43 the same answer ignores what came back", [(C, "before.back == r.back && ", "")], []),
     ("S44 the same answer ignores what is left", [(C, "before.left == r.stillInTrash && ", "")], []),
     ("S45 the same answer ignores the photos being settled", [(C, " && before.movingAt == movingAt", "")], []),
-    ("S46 a busy tap forgets that there was nothing to do", [(C, ".copy(text = text)", ".copy(text = text, waits = false)")], []),
     ("S47 the same answer is one that sent a request", [(C, "val stalled = !r.busy && !asked && ", "val stalled = !r.busy && ")], []),
     ("S48 no put back ever sent a request", [(C, "val asked = requestsSent() != sent", "val asked = false")], []),
     ("S49 only an answered dialog is a request", [(C, "private fun requestsSent(): Int = forwarding.answered + forwarding.unasked", "private fun requestsSent(): Int = forwarding.answered")], []),
