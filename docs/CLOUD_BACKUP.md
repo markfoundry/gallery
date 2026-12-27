@@ -586,8 +586,8 @@ or in the bucket. The tests that guard a behaviour this document names were each
 **Screens checked on an emulator in the third round** (an emulator of its own, fake key and a host under `.invalid`): the consent sheet carrying the sentence that the folder name is
 part of every request's address and goes in clear; the page's privacy line carrying it too; "Only while charging" with its new words ("an unmetered network (usually Wi-Fi) and for the
 charger"); and **Back pressed while "Looking at the bucket" showed**, which closed the setup page at once and left the app running. **Not seen on a screen:** the card's retry line and
-its "Back up now" button, the run-end words (the saved key, the folder name, "This folder holds something else", the phone's date and time, "too big for a bucket") and the note after
-choosing a drive over a bucket, all of which need a run that has sealed secrets or a drive picked in the system's chooser; they are unit-tested words, pinned by tests that read the
+its "Back up now" button, the run-end words (the saved key, the folder name, "This folder holds something else", the phone's date and time, "too big for a bucket") and the words that
+refuse a drive while a bucket is the destination (no screen offers one, section 8), all of which need a run that has sealed secrets or a drive picked in the system's chooser; they are unit-tested words, pinned by tests that read the
 source where a call's place matters.
 
 **Screens checked on an emulator in the second round** (no real service, no real key; a host under `.invalid`, which never resolves): the cloud form
