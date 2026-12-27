@@ -361,6 +361,11 @@ data class BackupWorkState(
      * time has come and waits for the network or the charger is only queued ([queued]).
      */
     val retryAtMs: Long = 0,
+    /**
+     * When work that is queued is next due to start (epoch ms), or 0 when none waits for a time (it only waits for the network or the charger): after a slice the system ended, a
+     * pause for heat or memory, or any retry WorkManager itself queued with a wait. A time in the past is no wait.
+     */
+    val startsAtMs: Long = 0,
 ) {
     val active: Boolean get() = running || queued
 }
@@ -581,7 +586,9 @@ object BackupScheduler {
         val running = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
         val queued = infos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
         val p = running?.progress
-        val retryAt = if (running != null) 0L else retryAtOf(infos.map { RetryWork(it.state, it.tags, it.runAttemptCount, it.nextScheduleTimeMillis) })
+        val work = infos.map { RetryWork(it.state, it.tags, it.runAttemptCount, it.nextScheduleTimeMillis) }
+        val retryAt = if (running != null) 0L else retryAtOf(work)
+        val startsAt = if (running != null) 0L else startsAtOf(work)
         BackupWorkState(
             running = running != null,
             queued = queued && running == null,
@@ -590,11 +597,16 @@ object BackupScheduler {
             bytesDone = p?.getLong(BackupWorker.KEY_BYTES, 0) ?: 0,
             bytesTotal = p?.getLong(BackupWorker.KEY_BYTES_TOTAL, 0) ?: 0,
             retryAtMs = retryAt,
+            startsAtMs = startsAt,
         )
     }
 
     /** What the page needs of a piece of work to tell a retry that is waiting out its delay from work that only waits for the network or the charger. */
     internal class RetryWork(val state: WorkInfo.State, val tags: Set<String>, val runAttemptCount: Int, val nextScheduleMs: Long)
+
+    /** When the next queued piece of work is due to start (epoch ms), or 0: the earliest time of work that waits ([WorkInfo.State.ENQUEUED]); one with no time of its own has none. */
+    internal fun startsAtOf(work: List<RetryWork>): Long =
+        work.filter { it.state == WorkInfo.State.ENQUEUED }.minOfOrNull { it.nextScheduleMs }?.takeIf { it != Long.MAX_VALUE } ?: 0L
 
     /**
      * When the app's own retry that is still inside its delay is run (epoch ms), or 0. **Only work that has not started yet counts** (`runAttemptCount == 0`):

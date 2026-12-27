@@ -658,17 +658,18 @@ private fun StatusCard(
                 }
                 // The retry line counts down in minutes from the clock, which nothing else here changes: it is drawn again at each change and when its time passes.
                 val retryAt = work.retryAtMs
-                val nowMs by produceState(System.currentTimeMillis(), retryAt) {
+                val startsAt = work.startsAtMs
+                val nowMs by produceState(System.currentTimeMillis(), retryAt, startsAt) {
                     while (true) {
                         value = System.currentTimeMillis()
-                        delay(BackupPageText.cloudRetryRedrawMs(retryAt, value) ?: break)
+                        delay(BackupPageText.cloudQueuedRedrawMs(retryAt, startsAt, value) ?: break)
                     }
                 }
                 if (work.active) {
                     // A cloud run that could not reach the bucket waits out a short delay of its own: it says so, and "Back up now" tries at once.
                     val retryLine = if (config.isCloud && work.queued) BackupPageText.cloudRetry(retryAt, nowMs) else null
                     Text(
-                        retryLine ?: if (config.isCloud && work.queued) BackupPageText.cloudQueued(cloud.chargingOnly) else BackupPageText.progress(work),
+                        if (config.isCloud && work.queued) BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, cloud.chargingOnly) else BackupPageText.progress(work),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     // "Paused: phone is warm", "Slowed: low memory" (perf/ScanBudget): why a run that has begun or is queued is not moving.

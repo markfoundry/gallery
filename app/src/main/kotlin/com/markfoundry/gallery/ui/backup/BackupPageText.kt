@@ -57,6 +57,24 @@ object BackupPageText {
         return (left - 1) % 60_000 + 1
     }
 
+    /**
+     * What queued work says when it waits for a **time** of its own that is not the bucket's retry (a slice the system ended, a pause for heat or memory, a back-off):
+     * not "waiting for the network and the charger", which would be false while it waits out a delay. Null once [startsAtMs] has come or when no time waits ([startsAtMs] is 0).
+     */
+    fun cloudStartsAgain(startsAtMs: Long, nowMs: Long): String? {
+        if (startsAtMs <= 0 || startsAtMs <= nowMs) return null
+        val minutes = ((startsAtMs - nowMs + 59_999) / 60_000).coerceAtLeast(1)
+        return "Starting again in about " + if (minutes == 1L) "a minute." else "$minutes minutes."
+    }
+
+    /** The line of a cloud run that is queued: the bucket's retry first, else a time it waits for, else the network and the charger it waits for. */
+    fun cloudQueuedLine(retryAtMs: Long, startsAtMs: Long, nowMs: Long, chargingOnly: Boolean): String =
+        cloudRetry(retryAtMs, nowMs) ?: cloudStartsAgain(startsAtMs, nowMs) ?: cloudQueued(chargingOnly)
+
+    /** When [cloudQueuedLine] must be drawn again (the soonest change of either time's line), or null when it will not change on its own. */
+    fun cloudQueuedRedrawMs(retryAtMs: Long, startsAtMs: Long, nowMs: Long): Long? =
+        listOfNotNull(cloudRetryRedrawMs(retryAtMs, nowMs), cloudRetryRedrawMs(startsAtMs, nowMs)).minOrNull()
+
     /** The line under a cloud destination's name: whether it is allowed to send, and the rules of when it does. */
     fun cloudDestination(hasKey: Boolean, allowed: Boolean, chargingOnly: Boolean): String = when {
         !hasKey -> "The key is missing on this phone. Set it up again."

@@ -6,6 +6,7 @@ import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanCondition
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -26,6 +27,43 @@ class BackupPageTextTest {
         assertEquals("part of a minute rounds up, so 'about 1 minute' is never said of 90 seconds", "Could not reach the bucket. Trying again in about 2 minutes.", BackupPageText.cloudRetry(1_000_000 + 90_000, 1_000_000))
         assertEquals("a wait that is over only waits for the network now", null, BackupPageText.cloudRetry(1_000_000, 1_000_000))
         assertEquals(null, BackupPageText.cloudRetry(0, 1_000_000))
+    }
+
+    @Test
+    fun aRunThatWaitsForATimeOfItsOwnNeverSaysItWaitsForTheNetworkAndTheCharger() {
+        val now = 1_000_000L
+        assertEquals("Starting again in about 4 minutes.", BackupPageText.cloudStartsAgain(now + 4 * 60_000, now))
+        assertEquals("Starting again in about a minute.", BackupPageText.cloudStartsAgain(now + 20_000, now))
+        assertEquals("rounded up like the retry's", "Starting again in about 2 minutes.", BackupPageText.cloudStartsAgain(now + 90_000, now))
+        assertNull("a time that has come is no wait", BackupPageText.cloudStartsAgain(now, now))
+        assertNull(BackupPageText.cloudStartsAgain(now - 5, now))
+        assertNull("no time waits", BackupPageText.cloudStartsAgain(0, now))
+        // The line of queued work: the bucket's retry first, then a time, then what it waits for.
+        assertEquals("Could not reach the bucket. Trying again in about 2 minutes.", BackupPageText.cloudQueuedLine(now + 90_000, now + 20_000, now, true))
+        assertEquals("Starting again in about a minute.", BackupPageText.cloudQueuedLine(0, now + 20_000, now, true))
+        assertEquals("Starting again in about a minute.", BackupPageText.cloudQueuedLine(now - 1, now + 20_000, now, false))
+        assertEquals("only now does it wait for the network and the charger", "Waiting for an unmetered network and the charger", BackupPageText.cloudQueuedLine(0, now - 1, now, true))
+        assertEquals("Waiting for an unmetered network", BackupPageText.cloudQueuedLine(0, 0, now, false))
+    }
+
+    @Test
+    fun theCardUsesTheQueuedLineAndIsDrawnAgainFromBothTimes() {
+        // The card is a composable: what it calls is read from the source (the lines themselves are pinned above).
+        val entry = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        assertTrue(entry.contains("BackupPageText.cloudQueuedLine(retryAt, startsAt, nowMs, cloud.chargingOnly)"))
+        assertTrue(entry.contains("delay(BackupPageText.cloudQueuedRedrawMs(retryAt, startsAt, value) ?: break)"))
+        assertTrue("it is drawn again when either time changes", entry.contains("produceState(System.currentTimeMillis(), retryAt, startsAt)"))
+        assertFalse("never the network-and-charger line on its own for queued cloud work", entry.contains("BackupPageText.cloudQueued(cloud.chargingOnly)"))
+    }
+
+    @Test
+    fun theQueuedLineIsDrawnAgainAtTheSoonestChangeOfEitherTimeAndNeverWhenNoTimeWaits() {
+        val now = 1_000_000L
+        assertEquals(20_000L, BackupPageText.cloudQueuedRedrawMs(now + 240_000, now + 20_000, now))
+        assertEquals(60_000L, BackupPageText.cloudQueuedRedrawMs(now + 240_000, 0, now))
+        assertEquals(30_000L, BackupPageText.cloudQueuedRedrawMs(0, now + 90_000, now))
+        assertNull(BackupPageText.cloudQueuedRedrawMs(0, 0, now))
+        assertNull(BackupPageText.cloudQueuedRedrawMs(now, now - 1, now))
     }
 
     @Test

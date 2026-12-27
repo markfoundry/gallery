@@ -194,6 +194,18 @@ class RetryRaceTest {
     }
 
     @Test
+    fun theNextStartIsTheEarliestTimeOfWorkThatWaitsWhateverItsTagAndAttemptCount() {
+        val retry = setOf(BackupScheduler.TAG, BackupScheduler.TAG_RETRY)
+        val plain = setOf(BackupScheduler.TAG)
+        fun work(state: WorkInfo.State, tags: Set<String>, attempts: Int, at: Long) = BackupScheduler.RetryWork(state, tags, attempts, at)
+        assertEquals("a slice the system ended: queued again after its back-off", 9_000L, BackupScheduler.startsAtOf(listOf(work(WorkInfo.State.ENQUEUED, plain, 3, 9_000))))
+        assertEquals("the soonest of the waiting ones", 4_000L, BackupScheduler.startsAtOf(listOf(work(WorkInfo.State.ENQUEUED, plain, 1, 9_000), work(WorkInfo.State.ENQUEUED, retry, 0, 4_000))))
+        assertEquals("work that runs, is over or is blocked waits for no time", 0L, BackupScheduler.startsAtOf(listOf(work(WorkInfo.State.RUNNING, plain, 1, 9_000), work(WorkInfo.State.SUCCEEDED, plain, 1, 9_000), work(WorkInfo.State.BLOCKED, plain, 0, 9_000))))
+        assertEquals("a time WorkManager does not have", 0L, BackupScheduler.startsAtOf(listOf(work(WorkInfo.State.ENQUEUED, plain, 0, Long.MAX_VALUE))))
+        assertEquals(0L, BackupScheduler.startsAtOf(emptyList()))
+    }
+
+    @Test
     fun theRetryLineIsDrawnAgainAtEachMinuteAndWhenItsTimePasses() {
         val now = 1_000_000L
         assertEquals("4 minutes left: the count changes in one", 60_000L, com.markfoundry.gallery.ui.backup.BackupPageText.cloudRetryRedrawMs(now + 240_000, now))
