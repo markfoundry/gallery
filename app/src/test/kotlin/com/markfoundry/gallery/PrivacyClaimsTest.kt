@@ -95,6 +95,7 @@ class PrivacyClaimsTest {
         Regex("""(?i)nothing connects except a model download you chose(?! and)""") to "the cloud backup connects too",
         Regex("""(?i)already says the app is not a cloud backup""") to "the listing names the optional cloud backup",
         Regex("""(?i)no third party (receives|gets) (any of )?your data(?! from \S+ except)""") to "the storage provider the user chose receives the encrypted backup",
+        Regex("""(?i)runs in the foreground only as part of a job the user started|automatic runs of 1 to 5 show no notification|it never copies on its own""") to "a conversion and a backup also start without a tap (a wait for the charger, the drive's automatic start, the reruns)",
     )
 
     /** Lines that name the first hosts of a download must also say the download servers they hand the file to. */
@@ -253,6 +254,8 @@ class PrivacyClaimsTest {
             "- Nothing connects except a model download you chose (see above).",
             "Say so in the in-app text and the listing, which already says the app is not a cloud backup.",
             "No third party receives your data from the app.",
+            "All six run through one WorkManager service. Each runs in the foreground only as part of a job the user started with a tap on a button.",
+            "> The user taps Back up now. The app copies new photos to it with a progress notification. It never copies on its own.",
         )
         for (line in lines) assertTrue(line, staleHits("x", line).isNotEmpty())
         val fine = listOf(
@@ -437,6 +440,47 @@ class PrivacyClaimsTest {
         val freeUp = File(main, "kotlin/com/markfoundry/gallery/ui/freeup")
         val asks = freeUp.walkTopDown().filter { it.isFile && it.extension == "kt" }.filter { "POST_NOTIFICATIONS" in it.readText() }.map { it.name }.toList()
         assertEquals("no Free up space screen asks for notifications", emptyList<String>(), asks)
+    }
+
+    // ---- The foreground uses: the Play declaration names every one the code has (review 28 Dec) ----
+
+    private val kotlinRoot = File(main, "kotlin/com/markfoundry/gallery")
+
+    private fun mainSources(): List<Pair<String, String>> =
+        kotlinRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { it.relativeTo(kotlinRoot).invariantSeparatorsPath to it.readText() }.toList()
+
+    /** The workers that ask for the foreground, and whether only a Scan now run does. */
+    private fun foregroundWorkers(): Map<String, Boolean> = mainSources()
+        .filter { (_, text) -> Regex("""\bsetForeground\(""").containsMatchIn(text) && text.contains("CoroutineWorker(") }
+        .associate { (path, text) -> path to (text.contains("manual && goForeground()") || text.contains("WorkerPass.run(")) }
+
+    /** The rows of the table in PERMISSIONS.md section 5: the file its Code cell names, and its "In the foreground" cell. */
+    private fun declaredForeground(): Map<String, String> {
+        val page = text("docs/play/PERMISSIONS.md")
+        val section = page.substring(page.indexOf("### How the app uses it"), page.indexOf("### Flags for playtech"))
+        return section.lines().filter { Regex("""^\| \d+ \|""").containsMatchIn(it) }.associate { row ->
+            val c = row.trim().trim('|').split("|").map { it.trim() }
+            (Regex("""`([\w/]+\.kt)`""").find(c[3])?.groupValues?.get(1) ?: error("no file in: $row")) to c[4]
+        }
+    }
+
+    @Test
+    fun thePlayPageNamesEveryForegroundUseOfTheCode() {
+        val code = foregroundWorkers()
+        assertEquals("nine, all dataSync through WorkManager's one service", 9, code.size)
+        val page = declaredForeground()
+        assertEquals("every worker that asks for the foreground has a row, and every row is such a worker", code.keys, page.keys)
+        for ((path, manualOnly) in code) {
+            val cell = page.getValue(path)
+            if (manualOnly) assertTrue("$path goes in the foreground only for Scan now: $cell", cell.startsWith("Only"))
+            else assertTrue("$path asks for the foreground on every run: $cell", cell.startsWith("Every run"))
+        }
+        // Every ForegroundInfo the app makes says dataSync (the scans share ScanNotifications.progress for theirs).
+        val made = mainSources().flatMap { (path, text) -> text.lines().filter { "ForegroundInfo(" in it && ": ForegroundInfo" !in it && "import " !in it }.map { path to it } }
+        assertTrue("the workers make their ForegroundInfo: $made", made.size >= 7)
+        for ((path, line) in made) assertTrue("$path: the dataSync type: ${line.trim()}", line.contains("ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC"))
+        assertTrue(File(main, "AndroidManifest.xml").readText().contains("android:foregroundServiceType=\"dataSync\""))
+        assertTrue("the page says how many", text("docs/play/PERMISSIONS.md").contains("There are nine foreground uses."))
     }
 
     // ---- The privacy policy: the site's copy is the policy's text, and what a cloud backup sends is said the same way (review 28 Dec) ----

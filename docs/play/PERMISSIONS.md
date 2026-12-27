@@ -4,7 +4,7 @@ Every permission and foreground service in the merged manifest, why the app need
 
 Tags: **CONFIRMED (URL, read 25 Dec 2026)** means the page text said it. **UNVERIFIED** means memory, a summary, or a page I could not read. The Play Console forms are behind a login and were not seen, so field names below come from help pages and may differ from the live form. The owner reads each form and adjusts.
 
-Code state read: main aa92dc7 (manifest; the model catalogue in `ml/ModelCatalog.kt` lists the Smart search, Live Text and Cutout models, all downloaded), plus the branches not merged yet (`feat/livetext`, `feat/usbbackup`, `feat/icon3d`). None of those three adds a permission. `feat/usbbackup` only widens the comment on the WorkManager foreground service (it adds "Back up now").
+Code state read: main aa92dc7 (manifest; the model catalogue in `ml/ModelCatalog.kt` lists the Smart search, Live Text and Cutout models, all downloaded), plus the branches not merged yet (`feat/livetext`, `feat/usbbackup`, `feat/icon3d`). None of those three adds a permission. `feat/usbbackup` only widens the comment on the WorkManager foreground service (it adds "Back up now"). All three are merged now. Section 5 and the notification row were read again on 28 Dec 2026 from the integration branch (with the cloud backup, Free up space and the selection's Convert to HEIC and Compress).
 
 ## 1. Every permission, in one table
 
@@ -52,11 +52,11 @@ Core functionality (pick "gallery or photo management" in the use-case list if t
 
 Why the Android photo picker is not sufficient:
 
-> The photo picker returns the few items a user picks for one task. A gallery needs standing access to the whole library so that the timeline, albums, Trash and search are complete and stay current as photos are added, and so that tools that compare or scan many photos can run. A picker cannot provide a persistent library view, change notifications, albums, Trash handling, or whole-library cleanup. The app does not upload, collect or share any photo or video; it works on the device only (see the Data safety form and privacy policy). On Android 14 and newer it also works when the user grants only selected photos: it shows "Showing N selected photos" with Select more and Allow all buttons.
+> The photo picker returns the few items a user picks for one task. A gallery needs standing access to the whole library so that the timeline, albums, Trash and search are complete and stay current as photos are added, and so that tools that compare or scan many photos can run. A picker cannot provide a persistent library view, change notifications, albums, Trash handling, or whole-library cleanup. The app does not collect or share any photo or video, and works on the device. It uploads photos and videos only when the user sets up a cloud backup to a storage bucket of their own, encrypted on the phone first (see the Data safety form and privacy policy). On Android 14 and newer it also works when the user grants only selected photos: it shows "Showing N selected photos" with Select more and Allow all buttons.
 
 When asked how the permission is requested:
 
-> At first start, after a welcome screen that says what the app does and that nothing is sent anywhere. The system permission dialog follows, then one screen that asks, once, whether to download the files for the smart features on Wi-Fi (Download on Wi-Fi or Not now; nothing downloads before the tap). If the user declines the permission, the app shows a page that explains how to turn access on in Android settings.
+> At first start, after a welcome screen that says what the app does and that nothing of the user's is sent unless they ask (a model download they agree to, a backup to a bucket they set up). The system permission dialog follows, then one screen that asks, once, whether to download the files for the smart features on Wi-Fi (Download on Wi-Fi or Not now; nothing downloads before the tap). If the user declines the permission, the app shows a page that explains how to turn access on in Android settings.
 
 ## 3. Permissions no Play page names: say why, in case a reviewer asks
 
@@ -96,34 +96,38 @@ Text to keep ready (if a declaration form or a reviewer asks):
 - WorkManager. CONFIRMED (https://developer.android.com/develop/background-work/background-tasks/persistent/how-to/long-running): for apps that target Android 14+ "you must specify a foreground service type for all long-running workers", in the manifest (`SystemForegroundService` with `tools:node="merge"`) and when calling `setForeground()`. The app does this.
 - **Which type for local analysis or conversion?** No page says. UNVERIFIED. `dataSync` lists "Local file processing" on Android's side and "Local processing: Other" on Play's side, only for user-initiated work. `mediaProcessing` fits conversion only.
 
-### How the app uses it (code read 25 Dec 2026)
+### How the app uses it (code read 28 Dec 2026)
 
-All six run through one WorkManager service declared as `dataSync` in the manifest. Each runs in the foreground only as part of a job the user started with a tap on a button. Automatic runs of 1 to 5 show no notification and are not foreground services. The Free up space check (6) has no automatic start of its own: once the user has started it, it carries on by itself after a pause or a stop by the phone or by Android, and each of those runs goes in the foreground too (`goForeground()` in `FreeUpWorker`).
+There are nine foreground uses. All of them run through WorkManager's one `SystemForegroundService`, declared in the manifest with `foregroundServiceType="dataSync"`, and each worker asks for the foreground with `FOREGROUND_SERVICE_TYPE_DATA_SYNC`. The three scans (1 to 3) go in the foreground only for a run the user started with Scan now (or Resume); their automatic passes are plain background work with no notification. The other six ask for the foreground on every run, including runs that start without a tap: an automatic model download, an automatic backup, and the runs WorkManager makes again after the phone or Android stopped one. Android 12 and newer usually refuses the foreground to a run that starts while the app is not on screen; each worker catches that (`goForeground()`) and goes on as plain background work, without the progress notification. A notification shows counts only, never a name or a photo, and only if the user allowed notifications (Android 13 and newer); without them the work runs the same.
 
-| # | Feature | Trigger | Code | Foreground only when |
-|---|---|---|---|---|
-| 1 | People: Scan now | The user taps Scan now (People) | `ml/ScanWorker.kt` | `manual` is true |
-| 2 | Smart search: Scan now | The user taps Scan now (Smart search) | `ml/smart/SmartScanWorker.kt` | `manual` is true |
-| 3 | JPG to HEIC conversion | The user taps Convert (Cleanup) | `convert/ConvertWorker.kt` | Always, it is user-started |
-| 4 | Model download | The user taps Download on the consent sheet or on Download on Wi-Fi in the first-start step that lists the three models, or turned on Allow model downloads | `ml/ModelDownloadWorker.kt` | The download runs as foreground work when Android allows it |
-| 5 | Back up now (`feat/usbbackup`, not merged yet) | The user taps Back up now | `backup/BackupWorker.kt` | User-started |
-| 6 | Free up space: Check | The user taps Check on Free up space (Library > Cleanup). Nothing else starts a check | `freeup/FreeUpWorker.kt` (notifications 4126 for progress and 4127 for the end, counts only, with Stop) | Every run of a check the user started, until it ends or the user stops it: the first, and the retries WorkManager makes by itself after the phone or Android paused or stopped it (heat, low battery, a backup running, the service's time limit). A start Android refuses runs as plain background work |
+| # | Feature | When it starts | Code | In the foreground | What the user sees |
+|---|---|---|---|---|---|
+| 1 | People: Scan now | A tap on Scan now in Library > People; later runs of the same work after a pause (heat, battery, time limit). Automatic passes (charging, idle) also run | `ml/ScanWorker.kt` | Only the Scan now work (`manual && goForeground()` in `ml/WorkerPass.kt`); never an automatic pass | A progress notification with Pause |
+| 2 | Smart search: Scan now | A tap on Scan now or Resume in Settings > Smart search; later runs of that work. Automatic passes also run | `ml/smart/SmartScanWorker.kt` | Only the Scan now and Resume work (`manual && goForeground()`) | A progress notification with Pause |
+| 3 | Live Text: Scan now | A tap on Scan now or Resume in Settings > Live Text; later runs of that work. Automatic passes (by default while charging) also run | `ml/ocr/LiveTextWorker.kt` (`LiveTextScanWorker`) | Only the Scan now and Resume work (`manual && goForeground()`) | A progress notification with Pause |
+| 4 | Save space: JPG to HEIC | A tap on Convert (after its confirm) or Resume in Library > Cleanup > Save space. With "Only while charging" it waits for the charger; WorkManager runs it again after the system stopped it | `convert/ConvertWorker.kt` | Every run. One that waited for the charger, or a rerun, usually starts with the app off screen and runs as plain work | A progress notification with Pause, then one that says how it ended |
+| 5 | Convert to HEIC or Compress of 3 or more chosen photos | A tap on the sheet's Convert or Compress button for a selection of 3 or more photos (`SingleEngine.WORKER_FROM`); one or two photos run without it | `convert/SingleWorker.kt` (`SingleRunWorker`) | Every run: it keeps the process going while `SingleEngine` works, so leaving the app does not end the run half way | A progress notification with Cancel |
+| 6 | Model download | A tap on Download on a model's sheet or Download on Wi-Fi on the first-start step; with Allow model downloads on, without a sheet as soon as a feature asks for its model; then retries after a dropped connection, and a download that waited for Wi-Fi or for the app to be opened again | `ml/ModelDownloadWorker.kt` | Every run (`goForeground` at the start of `doWork`, no condition) | A progress notification with Pause (Cancel is in the app) |
+| 7 | Backup | A tap on Back up now (Library > Back up photos, or Free up space) or Back up again (Free up space); for a drive only, the automatic start "When I open the app and the drive is there" (off by default); and runs again by themselves: after the phone or Android stopped one, a bucket's own retries when it could not be reached (up to six in an hour), and a run queued again when "Only while charging" changes | `backup/BackupWorker.kt` | Every run (`goForeground` before the copying, no condition). An automatic start or a rerun usually starts with the app off screen and runs as plain work | A progress notification with Stop |
+| 8 | Copy to phone | A tap on Copy to phone for files on a drive (Library > Drives and folders); WorkManager runs it again from its list after the system stopped it (Stop in the notification ends it for good) | `ui/drives/DriveCopyWorker.kt` | Every run | A progress notification with Stop |
+| 9 | Free up space: Check | A tap on Check on Free up space (Library > Cleanup), and WorkManager's retries after the phone or Android paused or stopped it (heat, low battery, a backup running, the time limit). Nothing else starts a check | `freeup/FreeUpWorker.kt` (notifications 4126 for progress and 4127 for the end) | Every run, until it ends or the user stops it | A progress notification with Stop; the end only when no screen of the app shows |
 
-If Android refuses the foreground start (work began in the background, or the 6-hour budget is used), the code catches it and carries on as plain background work, resuming from its checkpoint later (`goForeground()` in `ScanWorker` and `SmartScanWorker`).
+If Android refuses the foreground start (the run began while the app was off screen, or the 6-hour budget is used), the worker catches it and carries on as plain background work without the notification, which the system may stop sooner (`goForeground()` in each of the nine). A test (`PrivacyClaimsTest`) fails when a worker that asks for the foreground is not named in this table.
 
 ### Flags for playtech (decide, do not guess)
 
 1. **Conversion fits `mediaProcessing` better than `dataSync`** on Play's own use-case list. It needs `FOREGROUND_SERVICE_MEDIA_PROCESSING` and a manifest type of `dataSync|mediaProcessing`, and API 35+ at runtime (minSdk is 30). One entry (`dataSync`, "Local processing: Other") is simpler and is a listed use. Pick one before submitting; the text below works for either.
 2. **No timeout handler was found** in the app's own code (no `onTimeout`). Check what WorkManager 2.11.2 does when the system times out a `dataSync` service. UNVERIFIED. A first People or Smart search scan of a 60,000-photo library is estimated at 25 minutes to 2 hours in the docs, well inside 6 hours, but several scans in one day add up.
-3. **Smart search indexing and People scanning also run unattended** (charging, idle) as ordinary background work. That is fine. Do not describe them as foreground services in the declaration.
+3. **People scanning, Smart search indexing and Live Text indexing also run unattended** (charging, idle) as ordinary background work. That is fine. Do not describe them as foreground services in the declaration.
+4. **Uses 6 and 7 also start without a tap** (an automatic model download, an automatic backup to a drive, the reruns). Play's backup video "cannot show fully automatic or background backup" and "Local processing: Other" is "for specifically user-initiated work": film the taps, and say in the description that the other runs are the user's own setting or the same job going on.
 
 ### Text to paste, per entry
 
-The form wants one entry for the type `dataSync`. Choose the use case "Local processing: Other" for 1 to 3, "Network transfer: Upload or download" for 4, and "Local processing: Import or export" for 5. If the form allows only one use case per type, add the others in the description and give all videos in one link, in order.
+The form wants one entry for the type `dataSync`. Choose the use case "Local processing: Other" for 1 to 5 and 9, "Network transfer: Upload or download" for 6, "Network transfer: Backup and restore" for 7 (a bucket) with "Local processing: Import or export" for its drive backup, and "Local processing: Import or export" for 8 (it "Includes migration of files from SD card"). If the form allows only one use case per type, add the others in the description and give all videos in one link, in order.
 
 **Description of the feature (use case 1: People, Scan now):**
 
-> The user taps "Scan now" in People. The app then finds and groups faces in the user's photos on the phone, with a progress notification showing counts only. The user can stop it from the notification. Nothing is sent anywhere.
+> The user taps "Scan now" in People. The app then finds and groups faces in the user's photos on the phone, with a progress notification showing counts only. The user can pause it from the notification. Nothing is sent anywhere. Scanning that runs by itself (charging, idle) is ordinary background work, not a foreground service.
 
 **User impact if deferred or interrupted:**
 
@@ -131,23 +135,35 @@ The form wants one entry for the type `dataSync`. Choose the use case "Local pro
 
 **Use case 2: Smart search, Scan now:**
 
-> The user taps "Scan now" in Smart search. The app looks at each photo on the phone and builds a search index, with a progress notification and a stop button. Resumable from a checkpoint. Nothing is sent anywhere.
+> The user taps "Scan now" (or "Resume") in Smart search. The app looks at each photo on the phone and builds a search index, with a progress notification showing counts only and a Pause action. Resumable from a checkpoint. Nothing is sent anywhere. Indexing that runs by itself while the phone charges is ordinary background work, not a foreground service.
 
-**Use case 3: JPG to HEIC conversion:**
+**Use case 3: Live Text, Scan now:**
 
-> The user selects photos in Cleanup and taps Convert. The app converts the JPEG files to smaller HEIC files on the phone, with a progress notification. Each original is moved to Trash only after its converted copy is checked, and the user can Undo. If interrupted, the run stops between files, nothing half-written is kept, and it can be continued.
+> The user taps "Scan now" (or "Resume") in Settings > Live Text. The app reads the text in each photo on the phone and builds a search index, with a progress notification showing counts only and a Pause action. Resumable from a checkpoint. Nothing is sent anywhere. Indexing that runs by itself (by default while the phone charges) is ordinary background work, not a foreground service.
 
-**Use case 4: model download:**
+**Use case 4: JPG to HEIC conversion:**
 
-> After the user taps Download on a sheet that names the files, their sizes and where they come from, or Download on Wi-Fi on the first-start screen that asks about all three together (or turns on Allow model downloads), the app downloads the AI model files that a feature needs (about 150 MB for Smart search, about 15 MB for Live Text, 4.6 MB for Cutout) over Wi-Fi, with a progress notification and Pause and Cancel actions. The download resumes where it stopped, and each file is checked against a fixed size and SHA-256 before it is used. Only the file is requested; none of the user's data is sent.
+> The user opens Cleanup > Save space: JPG to HEIC, checks the estimate and taps Convert. The app converts the JPEG files to smaller HEIC files on the phone, with a progress notification and a Pause action. With "Only while charging" the run waits for the charger. Each original is moved to Trash only after its converted copy is checked, and the user can Undo. If interrupted, the run stops between files, nothing half-written is kept, and it can be continued.
 
-**Use case 5: Back up now:**
+**Use case 5: Convert to HEIC or Compress of chosen photos:**
 
-> The user taps "Back up now" and picks a folder or drive in Android's folder picker. The app copies new photos to it with a progress notification. It never copies on its own. Copies are checked, the backup deletes nothing on the phone, and the run can be stopped. Separately, Cleanup > Free up space can move photos that are backed up to the app's Trash, but only when the user starts it, only for photos whose copy on the drive was read back and matched, and only after a confirm that says so; Trash keeps them 30 days and they can be put back.
+> The user selects photos, chooses "Convert to HEIC..." or "Compress..." and starts it on the sheet. For 3 or more photos the app keeps the run in the foreground with a progress notification and a Cancel action, so leaving the app does not end it half way; it makes the HEIC or the smaller copies on the phone, one photo at a time. Cancel stops it after the photo it is on. Nothing is sent anywhere.
 
-**Use case 6: Free up space, Check:**
+**Use case 6: model download:**
 
-> The user taps Check on Free up space (Library > Cleanup > Free up space). The app compares each backed-up photo with its copy on the backup drive, one by one, with a progress notification showing counts only and a Stop button. Only the user's tap starts a check. If the phone or Android pauses or stops it, it carries on by itself with the same notification until it ends or the user stops it. It moves, deletes and sends nothing: moving photos to Trash is a separate step with its own confirm. Stopping keeps what was checked, and the next check goes on from there.
+> After the user taps Download on a sheet that names the files, their sizes and where they come from, or Download on Wi-Fi on the first-start screen that asks about all three together, or, if the user turned on Allow model downloads, as soon as a feature needs its files, the app downloads the AI model files that the feature needs (about 150 MB for Smart search, about 15 MB for Live Text, 4.6 MB for Cutout) on Wi-Fi unless the user allowed mobile data, with a progress notification and a Pause action (Cancel is in the app). The download resumes where it stopped, and each file is checked against a fixed size and SHA-256 before it is used. Only the file is requested; none of the user's data is sent.
+
+**Use case 7: backup:**
+
+> The user chooses where to back up in Library > Back up photos: a folder or drive picked in Android's folder picker, or a storage bucket of their own that they set up and allowed. A tap on "Back up now" copies new photos and videos there, with a progress notification showing counts only and a Stop action. A copy on a drive is read back and checked; a copy for a bucket is encrypted on the phone first and is sent on an unmetered network. The backup deletes nothing on the phone. A run also starts in these ways: "Back up again" on Free up space; for a drive only, the user's own setting "When I open the app and the drive is there" (off by default); and a run that the phone or Android stopped, or that could not reach the bucket, runs again by itself. Separately, Cleanup > Free up space can move photos that are backed up to the app's Trash, but only when the user starts it, only for photos whose copy on the drive was read back and matched, and only after a confirm that says so; Trash keeps them 30 days and they can be put back.
+
+**Use case 8: Copy to phone:**
+
+> The user opens a drive or card under Library > Drives and folders, picks photos and videos and taps "Copy to phone". The app copies them into Pictures on the phone (a video into Pictures or Movies) with a progress notification showing counts only and a Stop action. Nothing on the drive is changed. Stop ends the copy; if Android stops it instead, it runs again by itself from its list.
+
+**Use case 9: Free up space, Check:**
+
+> The user taps Check on Free up space (Library > Cleanup > Free up space). The app compares each backed-up photo with its copy on the backup drive, one by one, with a progress notification showing counts only and a Stop button. Only the user's tap starts a check. If the phone or Android pauses or stops it, it carries on by itself until it ends or the user stops it (a run that starts again while the app is off screen usually runs without the notification). It moves, deletes and sends nothing: moving photos to Trash is a separate step with its own confirm. Stopping keeps what was checked, and the next check goes on from there.
 
 ### Video scripts: see section 6 (videos B to F)
 
@@ -204,13 +220,13 @@ Extra take for Android 14+: grant only a few photos and show the "Showing N sele
 4. 0:35 Return to the app: progress, then the result summary. Open Trash and show the originals there with Undo.
 5. 0:55 Tap Undo on one: the original is back. Say: "The user starts it and can undo it." End.
 
-### Script F: Foreground service, Back up now (only if `feat/usbbackup` is in the build; about 70 s)
+### Script F: Foreground service, Back up now (about 70 s)
 
 1. 0:00 Open Library > Back up photos. Show the folders chosen and "Choose destination".
 2. 0:10 Tap the destination row: Android's folder picker opens. Pick a folder on the phone or a card.
 3. 0:25 Tap "Back up now". Show the notification and the progress.
 4. 0:45 Show the result: "N photos copied". Open the destination in a file manager and show the files.
-5. 1:00 Say: "It copies only when the user taps this button. The backup never deletes anything on the phone. Free up space is a separate screen the user must open, and it moves photos to Trash, never deletes them." End.
+5. 1:00 Say: "The user starts it with this button; the only automatic start is the drive setting 'When I open the app', off by default. The backup never deletes anything on the phone. Free up space is a separate screen the user must open, and it moves photos to Trash, never deletes them." End.
 
 ### Script G: Biometric for the Vault (only if a reviewer asks; about 45 s)
 
