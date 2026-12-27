@@ -150,10 +150,14 @@ class BucketBackupEngineTest {
     }
 
     @Test
-    fun anObjectWithTheRightLengthButSomeoneElsesTagIsNotTakenForTheCopy() {
+    fun anObjectOfTheRightLengthWithOurOwnTagButNoOpeningBlockIsNotTakenForTheCopy() {
         val a = phone.add(1, size = 2000)
-        rig.server.objects["o/" + rig.idOf(a)] = FakeS3Server.Stored(ByteArray(CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 2000).toInt()), mapOf("x-amz-meta-gcb-m" to "not-our-tag"))
-        // One row exists (another file), so each id is asked with a HEAD and the tag is compared.
+        // The tag is ours and the length is right: only the block that opens (section 7) can make it the copy, and these bytes are not one.
+        rig.server.objects["o/" + rig.idOf(a)] = FakeS3Server.Stored(
+            ByteArray(CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 2000).toInt()),
+            mapOf("x-amz-meta-gcb-m" to rig.keys.tag(CloudKeys.fromHex(rig.idOf(a))!!, a.sizeBytes, a.modifiedMs)),
+        )
+        // One row exists (another file), so each id is asked with a HEAD instead of one listing.
         val other = phone.add(2)
         val ledger2 = MemoryLedger()
         BackupEngine(rig.target(), ledger2, phone, BackupArrangement.BY_DATE, utc) { clock++ }.run(listOf(other))
@@ -273,12 +277,18 @@ class BucketBackupEngineTest {
     @Test
     fun withdrawingConsentMidRunStopsTheNextRequestAndSaysSo() {
         val sources = (1L..5L).map { phone.add(it, size = 800) }
-        val control = BackupControl(progress = { p -> if (p.done == 2) rig.consent = false })
+        var atWithdrawal = -1
+        val control = BackupControl(progress = { p ->
+            if (p.done == 2) {
+                rig.consent = false
+                atWithdrawal = rig.server.requests.size
+            }
+        })
         val r = engine(rig.target()).run(sources, control)
         assertEquals(BackupEnd.Cloud(CloudWhy.NOT_ALLOWED), r.end)
         assertEquals(2, r.copied)
-        val atWithdrawal = rig.server.requests.size
-        // Nothing more is sent, not even by the end-of-run flush of the index.
+        assertTrue("the progress callback ran when the second file was done", atWithdrawal > 0)
+        // Nothing more is sent after the withdrawal, not even by the end-of-run flush of the index.
         assertEquals(atWithdrawal, rig.server.requests.size)
         assertEquals(2, rig.objectKeys().size)
         assertTrue("the entries are safe in the journal", rig.journal.length() > 0)
