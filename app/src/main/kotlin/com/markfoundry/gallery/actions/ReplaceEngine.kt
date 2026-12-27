@@ -128,7 +128,8 @@ sealed interface ReplaceOutcome {
  * Overwrites an original file with new bytes and keeps its MediaStore row (id, name, folder): "Replace original" in
  * the editor, "Write to the file" for dates and location. Every path keeps these rules:
  * 1. Nothing is touched until the new file opens, there is room, and an exact copy of the original is on disk in
- *    the app ([OriginalBackups]), synced and checked against the original's size and SHA-256.
+ *    the app ([OriginalBackups]), synced and checked against the original's size and SHA-256, with a checked copy of the new
+ *    file beside it ([OriginalBackups.editFile]: what a recovery tells a cut-short write by).
  * 2. The write goes straight through when the app may write (media management, or a grant from an earlier system
  *    dialog), else after the system dialog ([OriginalPort.ask]); a SecurityException is thrown before any byte moves.
  * 3. Afterwards the original is read back: its bytes must be exactly the new file's and it must open. Anything else

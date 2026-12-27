@@ -1,5 +1,11 @@
 # Progress
 
+## 2026-12-28: recovery and date-write hardening (#1595 #1596 #1598 #1599)
+- A write keeps the new bytes as `{id}.new` beside the pending copy until its note settles. At recovery a photo that is a start of either, then only zeros and never longer, is the app's own write cut short: the original goes back and nothing is saved. Anything else is another app's save. No `_unfinished` copy is made any more (a broken start of the edit, with its location, was published; without media management it duplicated the photo in place; repeated settles piled them up; a lost last partial page was taken for another app's save).
+- The comparison reads the photo as a stream through the port (`OriginalPort.read`): no copy of it is written into the app, so a full disk no longer blocks the settle and no copy with the location is written at each start.
+- A pending copy saved as a verified copy leaves an empty mark (`{id}.copied`): a settle whose note cannot be written is finished later without a second copy and without writing over the photo.
+- Write to the file moves every date tag the file holds (DateTimeOriginal, DateTimeDigitized, IFD0 DateTime and their offsets) and adds only DateTimeOriginal and its offset; Undo puts back exactly the tags it changed, so a camera file changed in place is back byte for byte. Mutation table: `tools/recovery/mutate.py`.
+
 ## 2026-12-26: QA fixes on the original-replace path
 - A second in-place write (Replace original, Remove location) within the hour keeps the camera original as the Undo backup. The write note carries the earlier backup, so an interrupted write (killed app, viewer closed while the system dialog is up) puts it back instead of deleting it; the kept file is replaced only after the new note is on disk. Undo of such a chain says it went back past the edit.
 - The hour-of-Undo reason in the save choice names any change in place and no longer offers "Always do this".
