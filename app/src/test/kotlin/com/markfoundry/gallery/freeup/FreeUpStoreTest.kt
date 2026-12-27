@@ -202,16 +202,20 @@ class FreeUpStoreTest {
     }
 
     @Test
-    fun theChoicesOfTheLastCheckComeBackAndAnythingUnknownKeepsMore() {
+    fun theChoicesOfTheLastCheckComeBackAndAnythingUnknownIsNoChoiceAtAll() {
         val store = storeIn(tmp.root)
-        assertEquals(FreeUpOptions(), store.options())
+        assertNull(store.options())
         val chosen = FreeUpOptions(ageDays = 90, kinds = FreeUpKinds.VIDEOS, folders = setOf("DCIM/Camera/"), includeFavourites = true, includePrivate = true)
         assertTrue(store.saveOptions(chosen))
         assertEquals(chosen, storeIn(tmp.root).options())
-        File(store.dir, FreeUpStore.OPTIONS).writeText("""{"age": 60, "kinds": "SOMETHING_NEW"}""")
-        assertEquals(FreeUpOptions(ageDays = 60), storeIn(tmp.root).options())
-        File(store.dir, FreeUpStore.OPTIONS).writeText("[")
-        assertEquals(FreeUpOptions(), storeIn(tmp.root).options())
+        val everyFolder = FreeUpOptions(ageDays = 365)
+        assertTrue(store.saveOptions(everyFolder))
+        assertEquals(everyFolder, storeIn(tmp.root).options())
+        // Never the defaults, which could offer more than the check chose (every folder, a younger age).
+        for (text in listOf("""{"age": 90, "kinds": "SOMETHING_NEW", "favourites": false, "private": false}""", """{"kinds": "PHOTOS", "favourites": false, "private": false}""", "[")) {
+            File(store.dir, FreeUpStore.OPTIONS).writeText(text)
+            assertNull(text, storeIn(tmp.root).options())
+        }
     }
 
     @Test

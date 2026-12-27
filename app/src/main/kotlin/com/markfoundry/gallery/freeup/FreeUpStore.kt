@@ -113,16 +113,19 @@ class FreeUpStore(val dir: File) {
         return !journal.exists() || journal.delete()
     }
 
-    /** Keeps [options] for the move that follows the check (false when it could not be written: the move then keeps more). */
+    /** Keeps [options] for the move that follows the check (false when it could not be written: the move then moves nothing). */
     @Synchronized
     fun saveOptions(options: FreeUpOptions): Boolean {
         dir.mkdirs()
         return DurableJson.write(File(dir, OPTIONS), encodeOptions(options).toString())
     }
 
-    /** The choices of the last check; the defaults (which keep more) when there are none or they cannot be read. */
+    /**
+     * The choices of the last check; null when there are none or they cannot be read whole. Never the defaults: they can offer
+     * more than the last check chose (every folder, an age under the one chosen), and the move must offer no more than that.
+     */
     @Synchronized
-    fun options(): FreeUpOptions = DurableJson.load(File(dir, OPTIONS), DurableJson::isObject).text?.let { decodeOptions(JSONObject(it)) } ?: FreeUpOptions()
+    fun options(): FreeUpOptions? = DurableJson.load(File(dir, OPTIONS), DurableJson::isObject).text?.let { decodeOptions(JSONObject(it)) }
 
     /** When the drive with [volumeId] was last seen unplugged; 0 when never. */
     @Synchronized
@@ -178,14 +181,18 @@ class FreeUpStore(val dir: File) {
             .put("favourites", o.includeFavourites).put("private", o.includePrivate)
             .apply { o.folders?.let { put("folders", JSONArray(it.sorted())) } }
 
-        /** Anything missing or unknown is the default, which keeps more. */
-        fun decodeOptions(o: JSONObject): FreeUpOptions = FreeUpOptions(
-            ageDays = o.optInt("age", FreeUpLimits.DEFAULT_AGE_DAYS),
-            kinds = runCatching { FreeUpKinds.valueOf(o.optString("kinds")) }.getOrDefault(FreeUpKinds.PHOTOS_AND_VIDEOS),
-            folders = o.optJSONArray("folders")?.let { a -> (0 until a.length()).mapTo(HashSet()) { a.optString(it) } },
-            includeFavourites = o.optBoolean("favourites", false),
-            includePrivate = o.optBoolean("private", false),
-        )
+        /** Null when anything is missing or unknown: no choice is guessed. A missing "folders" is every folder, as written. */
+        fun decodeOptions(o: JSONObject): FreeUpOptions? = try {
+            FreeUpOptions(
+                ageDays = o.getInt("age"),
+                kinds = FreeUpKinds.valueOf(o.getString("kinds")),
+                folders = if (o.has("folders")) o.getJSONArray("folders").let { a -> (0 until a.length()).mapTo(HashSet()) { a.getString(it) } } else null,
+                includeFavourites = o.getBoolean("favourites"),
+                includePrivate = o.getBoolean("private"),
+            )
+        } catch (e: Exception) {
+            null
+        }
 
         fun encode(r: FreeUpRecord): JSONObject = JSONObject()
             .put("target", r.target).put("stamp", r.stamp).put("id", r.mediaId).put("key", r.key).put("name", r.name).put("folder", r.folder)

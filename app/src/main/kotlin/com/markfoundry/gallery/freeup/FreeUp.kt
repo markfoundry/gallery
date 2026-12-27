@@ -166,7 +166,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     /** The choices are kept for the move that follows: it moves only what they and the rules offer then. */
     override fun startCheck(options: FreeUpOptions) {
-        if (!store.saveOptions(options)) Log.w(TAG, "startCheck: the choices could not be kept, the move keeps more")
+        if (!store.saveOptions(options)) Log.w(TAG, "startCheck: the choices could not be kept, the move will move nothing")
         FreeUpScheduler.start(app, options)
     }
 
@@ -188,7 +188,12 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         // What a kill left is settled first, so the move starts from what MediaStore says.
         settle(dest)
         // What the rules offer now, with the choices of the check: an item checked, then put in an album, tagged or given a date, stays.
-        val choice = choice(store.options()) ?: run {
+        // Without them nothing moves: the defaults can offer more than the check chose.
+        val options = store.options() ?: run {
+            Log.w(TAG, "move: the choices of the check could not be read, nothing moves")
+            return@withContext MoveResult(MoveEnd.NOTHING_TO_MOVE)
+        }
+        val choice = choice(options) ?: run {
             Log.w(TAG, "move: the library or the backup's list could not be read, nothing moves")
             return@withContext MoveResult(MoveEnd.NOTHING_TO_MOVE)
         }
