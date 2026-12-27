@@ -6,13 +6,18 @@ import android.content.ContentValues
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import com.markfoundry.gallery.actions.Fingerprint
+import com.markfoundry.gallery.data.drive.TreeIds
+import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.freeup.BracketedRead
+import com.markfoundry.gallery.freeup.FreeUp
+import com.markfoundry.gallery.freeup.FreeUpRules
 import com.markfoundry.gallery.freeup.LocalOriginals
 import com.markfoundry.gallery.freeup.LocalRead
 import com.markfoundry.gallery.freeup.LocalRef
@@ -22,22 +27,30 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * Debug builds only: the three measurements of docs/FREE_UP_SPACE.md, on the emulator. Start it from adb with
- * `adb shell am start -n com.markfoundry.gallery/.FreeUpHarnessActivity --es probe <probe> ...` (the manifest entry needs
- * the DUMP permission, which only the shell holds) and read logcat tag `FreeUpHarness`. Probes:
+ * Debug builds only: the emulator measurements of docs/FREE_UP_SPACE.md. Start it from adb with
+ * `adb shell am start -n com.markfoundry.gallery/.FreeUpHarnessActivity --es probe <probe> ...` (the manifest entry needs the DUMP
+ * permission, which only the shell holds) and read logcat tag `FreeUpHarness`. It logs counts, booleans and ids only: no name, no
+ * path, no size, no hash. Probes:
  * - `read --el id N`: the item read plainly, as the original through [LocalOriginals] and [BracketedRead], and with a bare
- *   `setRequireOriginal`; sizes, hashes and how many bytes differ; the plain bytes are left in the app's cache for the host;
- * - `trash --el id N --ez to true|false`: one Trash or Restore request for the item, its answer and the row after;
+ *   `setRequireOriginal`: whether each read worked, whether they agree, how many bytes differ and how many of those are zeros;
+ * - `trash --el id N --ez to true|false`: one Trash or Restore request for the item, its answer and what changed in its row;
  * - `bulk --ei n N`: N tiny photos of this app's own, then one Trash request for all of them: whether it can be made, the answer, how
  *   many landed;
+ * - `tree [--es initial <authority>/<document id>]`: the system folder picker; of the tree picked, its provider, its root id, whether its id is a "raw:" path, how many
+ *   folders deep it is, and what Free up space makes of it (nothing is granted or kept);
  * - `cleanup`: deletes this app's own photos in the probe folder (Trash included).
  * It only ever writes the probe folder's own photos, and sends Trash requests only for the item it is given.
  */
 class FreeUpHarnessActivity : ComponentActivity() {
     private var answer: CountDownLatch? = null
     private var code = Int.MIN_VALUE
+    private var picked: Uri? = null
     private val launcher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         code = r.resultCode
+        answer?.countDown()
+    }
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        picked = uri
         answer?.countDown()
     }
 
@@ -47,12 +60,14 @@ class FreeUpHarnessActivity : ComponentActivity() {
         val id = intent.getLongExtra("id", -1L)
         val to = intent.getBooleanExtra("to", true)
         val n = intent.getIntExtra("n", 0)
+        val initial = intent.getStringExtra("initial")
         thread(name = "freeup-harness") {
             try {
                 when (probe) {
                     "read" -> read(id)
                     "trash" -> trash(id, to)
                     "bulk" -> bulk(n)
+                    "tree" -> tree(initial)
                     "cleanup" -> cleanup()
                     else -> Log.i(TAG, "run: no probe")
                 }
@@ -67,40 +82,42 @@ class FreeUpHarnessActivity : ComponentActivity() {
 
     private fun bytesOf(open: () -> java.io.InputStream?): Result<ByteArray> = runCatching { open()?.use { it.readBytes() } ?: error("no stream") }
 
-    private fun describe(r: Result<ByteArray>): String = r.fold(
-        { b -> "${b.size}/${Fingerprint.of(b.inputStream()).sha256.take(12)}" },
-        { e -> e.javaClass.simpleName },
-    )
+    private fun outcome(r: Result<ByteArray>): String = r.fold({ "read" }, { e -> e.javaClass.simpleName })
+
+    private fun sha(b: ByteArray?): String? = b?.let { Fingerprint.of(it.inputStream()).sha256 }
 
     private fun read(id: Long) {
         val local = LocalOriginals(this)
         val ref = LocalRef(id, video = false, untyped = false)
-        val row = runCatching { local.row(ref) }
-        Log.i(TAG, "read: access=${local.canReadOriginals} row=${row.getOrNull()?.let { "size=${it.sizeBytes} modified=${it.modifiedSec} generation=${it.generation} trashed=${it.trashed} expires=${it.expiresSec}" } ?: row.exceptionOrNull()?.javaClass?.simpleName}")
+        val row = runCatching { local.row(ref) }.getOrNull()
+        Log.i(TAG, "read: access=${local.canReadOriginals} row=${row != null} trashed=${row?.trashed}")
         val plain = bytesOf { contentResolver.openInputStream(imageUri(id)) }
-        val original = bytesOf { local.openOriginal(ref, trashed = row.getOrNull()?.trashed == true) }
+        val original = bytesOf { local.openOriginal(ref, trashed = row?.trashed == true) }
         val raw = bytesOf { contentResolver.openInputStream(MediaStore.setRequireOriginal(imageUri(id))) }
-        Log.i(TAG, "read: plain=${describe(plain)} original=${describe(original)} rawRequireOriginal=${describe(raw)}")
-        // The plain bytes, for a byte-by-byte look from the host (`run-as`, debug builds only).
-        plain.getOrNull()?.let { java.io.File(cacheDir, "freeup-plain.jpg").writeBytes(it) }
+        Log.i(TAG, "read: plain=${outcome(plain)} original=${outcome(original)} rawRequireOriginal=${outcome(raw)}")
         val a = plain.getOrNull()
         val b = original.getOrNull()
+        Log.i(TAG, "read: plainIsRowSize=${a != null && row != null && a.size.toLong() == row.sizeBytes} plainEqualsOriginal=${a != null && b != null && sha(a) == sha(b)}")
         if (a != null && b != null) {
             val diff = (0 until minOf(a.size, b.size)).filter { a[it] != b[it] }
-            val zeroed = diff.count { a[it] == 0.toByte() }
-            Log.i(TAG, "read: sameSize=${a.size == b.size} differingBytes=${diff.size} zeroedInPlain=$zeroed first=${diff.firstOrNull()} last=${diff.lastOrNull()}")
+            Log.i(TAG, "read: sameSize=${a.size == b.size} differingBytes=${diff.size} zeroedInPlain=${diff.count { a[it] == 0.toByte() }}")
         }
-        val bracketed = runCatching { BracketedRead.read(local, ref, trashed = row.getOrNull()?.trashed == true) }
-        Log.i(TAG, "read: bracketed=${bracketed.getOrNull()?.let { r -> if (r is LocalRead.Read) "Read ${r.print.size}/${r.print.sha256.take(12)}" else r.toString() } ?: bracketed.exceptionOrNull()?.javaClass?.simpleName}")
+        val bracketed = runCatching { BracketedRead.read(local, ref, trashed = row?.trashed == true) }
+        val print = (bracketed.getOrNull() as? LocalRead.Read)?.print
+        Log.i(TAG, "read: bracketed=${bracketed.getOrNull()?.javaClass?.simpleName ?: bracketed.exceptionOrNull()?.javaClass?.simpleName} equalsOriginal=${print != null && b != null && print.sha256 == sha(b)}")
     }
 
-    /** Sends [pending] and waits for its answer (up to five minutes). */
-    private fun ask(pending: android.app.PendingIntent): Int {
+    /** Waits up to five minutes for [launch]'s answer (a request's or the picker's). */
+    private fun await(launch: () -> Unit) {
         val latch = CountDownLatch(1)
         answer = latch
         code = Int.MIN_VALUE
-        runOnUiThread { launcher.launch(IntentSenderRequest.Builder(pending.intentSender).build()) }
+        runOnUiThread(launch)
         latch.await(5, TimeUnit.MINUTES)
+    }
+
+    private fun ask(pending: android.app.PendingIntent): Int {
+        await { launcher.launch(IntentSenderRequest.Builder(pending.intentSender).build()) }
         return code
     }
 
@@ -112,9 +129,28 @@ class FreeUpHarnessActivity : ComponentActivity() {
         val result = ask(MediaStore.createTrashRequest(contentResolver, listOf(imageUri(id)), to))
         Thread.sleep(1_000)
         val after = local.row(ref)
-        Log.i(TAG, "trash: to=$to result=$result ms=${System.currentTimeMillis() - t0}")
-        Log.i(TAG, "trash: before size=${before?.sizeBytes} modified=${before?.modifiedSec} generation=${before?.generation} trashed=${before?.trashed}")
-        Log.i(TAG, "trash: after size=${after?.sizeBytes} modified=${after?.modifiedSec} generation=${after?.generation} trashed=${after?.trashed} expires=${after?.expiresSec}")
+        Log.i(TAG, "trash: to=$to result=$result ms=${System.currentTimeMillis() - t0} trashed=${after?.trashed}")
+        Log.i(TAG, "trash: sameSize=${before?.sizeBytes == after?.sizeBytes} sameModified=${before?.modifiedSec == after?.modifiedSec} generationChanged=${before?.generation != after?.generation} expiresInDays=${after?.expiresSec?.takeIf { it > 0 }?.let { (it * 1000 - System.currentTimeMillis()) / 86_400_000L }}")
+    }
+
+    private fun tree(initial: String?) {
+        // `--es initial <authority>/<document id>` opens the picker there ("home:" is the storage provider's Documents root).
+        val start = initial?.let { DocumentsContract.buildDocumentUri(it.substringBefore('/'), it.substringAfter('/')) }
+        await { picker.launch(start) }
+        val t = picked?.toString() ?: run {
+            Log.i(TAG, "tree: none picked")
+            return
+        }
+        val docId = TreeIds.treeDocumentId(t)
+        val depth = docId?.let(TreeIds::pathOf)?.split('/')?.count { it.isNotEmpty() } ?: -1
+        val system = TreeIds.authority(t) == TreeIds.EXTERNAL_STORAGE
+        // A root id of the system's provider is a volume's id ("primary", "home", "1234-ABCD"); anything else is not logged.
+        val root = if (system) docId?.let(TreeIds::volumeOf) else "(other provider)"
+        val (dest, why) = FreeUpRules.destinationOf(BackupConfig(treeUri = t))
+        val volumes = FreeUp.service(this).volumes()
+        val onVolume = dest?.let { FreeUpRules.volumeRefusal(it, volumes) }
+        Log.i(TAG, "tree: systemProvider=$system root=$root raw=${docId?.startsWith("raw:")} depth=$depth refusal=$why volumeRefusal=$onVolume")
+        Log.i(TAG, "tree: volumes=${volumes.size} mounted=${volumes.count { it.mounted }} removable=${volumes.count { !it.primary }} ids=${volumes.map { it.uuid ?: "(phone)" }}")
     }
 
     private fun tinyJpeg(i: Int): ByteArray {
@@ -163,7 +199,9 @@ class FreeUpHarnessActivity : ComponentActivity() {
             putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(FOLDER, packageName))
         }
         val deleted = contentResolver.delete(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), args)
-        Log.i(TAG, "cleanup: deleted=$deleted")
+        // An earlier version of this harness left a photo's plain bytes here for the host: never again, and gone now.
+        val leftover = java.io.File(cacheDir, "freeup-plain.jpg").let { it.exists() && it.delete() }
+        Log.i(TAG, "cleanup: deleted=$deleted leftoverRemoved=$leftover")
     }
 
     private companion object {
