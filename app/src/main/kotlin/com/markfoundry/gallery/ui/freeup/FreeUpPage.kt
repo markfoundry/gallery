@@ -134,7 +134,7 @@ object FreeUpPages {
     /** What is in Trash and what was freed, at the top of the pages that are not busy: the state the engine's journal holds. */
     private fun standing(ui: FreeUpUi, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
         val s = ui.summary
-        if (s.moving > 0 && ui.move == null) add(FreeUpBlock.Note(FreeUpText.STILL_MOVING, NoteTone.WARNING))
+        if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.STILL_MOVING, NoteTone.WARNING))
         if (s.inTrash > 0) {
             add(FreeUpBlock.Note(FreeUpText.inTrash(s.inTrashBytes, s.trashEndsSec, zone, locale), NoteTone.INFO, listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))
         }
@@ -171,12 +171,8 @@ object FreeUpPages {
             // Photos in Trash or already freed are not in the library any more: that is "nothing more", never "nothing backed up".
             val done = ui.summary.freed > 0 || ui.summary.inTrash > 0
             add(FreeUpBlock.Text(if (done) FreeUpText.nothingMoreToFree(drive) else FreeUpText.nothingBackedUp(drive)))
-            val action = when {
-                ui.summary.freed > 0 -> FreeUpAction.FREED_UP
-                done -> null
-                else -> FreeUpAction.BACK_UP_NOW
-            }
-            if (action != null) add(FreeUpBlock.Buttons(act(action, locale = locale)))
+            // What was freed already has its own note, with its button, at the top.
+            if (!done) add(FreeUpBlock.Buttons(act(FreeUpAction.BACK_UP_NOW, locale = locale)))
             return@buildList
         }
         checkEnded(ui, locale)?.let { add(it) }

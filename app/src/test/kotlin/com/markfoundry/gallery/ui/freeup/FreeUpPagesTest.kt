@@ -160,7 +160,9 @@ class FreeUpPagesTest {
     fun everythingAlreadyFreedSaysSoAndOpensFreedUp() {
         val p = page(loaded(offer = anOffer(count = 0, bytes = 0, backedUp = 0, kept = emptyMap()), summary = aSummary(freed = 9_790, freedBytes = 41_000_000_000L)))
         assertTrue(p.texts().contains("Nothing more to free on $DRIVE."))
-        assertEquals(FreeUpAction.FREED_UP, p.buttons()!!.primary!!.action)
+        // The note at the top opens Freed up: no second button for the same thing, and nothing to back up.
+        assertEquals(listOf(FreeUpAction.FREED_UP), p.actions())
+        assertNull(p.buttons())
         assertFalse(p.texts().any { it.contains("yet") })
     }
 
@@ -170,7 +172,7 @@ class FreeUpPagesTest {
         val p = page(loaded(offer = anOffer(count = 0, bytes = 0, backedUp = 0, kept = emptyMap()), summary = aSummary(inTrash = 9_790, inTrashBytes = 41_000_000_000L, trashEndsSec = 1_800_000_000L)))
         assertTrue(p.texts().contains("Nothing more to free on $DRIVE."))
         assertFalse(p.texts().any { it.contains("yet") })
-        assertTrue(p.actions().contains(FreeUpAction.OPEN_TRASH))
+        assertEquals("only the way to Trash, nothing to back up", listOf(FreeUpAction.OPEN_TRASH), p.actions())
     }
 
     @Test
@@ -498,5 +500,28 @@ class FreeUpPagesTest {
         }
         val bad = Regex("""(?i)\b(face|faces|person|people|recogni\w*)\b|avourite|—|–""")
         for (ui in uis) for (t in page(ui).everyText()) assertFalse(t, bad.containsMatchIn(t))
+    }
+
+    @Test
+    fun whileTheScreenIsBusyTheMoveButtonIsOff() {
+        val ready = loaded(summary = aSummary(verified = 9_790, verifiedBytes = 41_000_000_000L))
+        val move = { ui: FreeUpUi -> page(ui).blocks.filterIsInstance<FreeUpBlock.Buttons>().single().primary!! }
+        assertTrue(move(ready).enabled)
+        assertFalse(move(ready.copy(busy = true)).enabled)
+    }
+
+    @Test
+    fun aResultThatMovedNothingOffersNoPutBackEvenWithOldPhotosInTrash() {
+        val ui = loaded(summary = aSummary(verified = 9_790, verifiedBytes = 1, inTrash = 120, inTrashBytes = 1)).copy(result = MoveResult(MoveEnd.DECLINED, notMoved = 9_790, batch = "m1"))
+        assertFalse(FreeUpAction.PUT_BACK in page(ui).actions())
+        val moved = ui.copy(result = MoveResult(MoveEnd.DONE, moved = 9_790, movedBytes = 1, batch = "m1"))
+        assertTrue(FreeUpAction.PUT_BACK in page(moved).actions())
+    }
+
+    @Test
+    fun theChoosePageAlwaysSaysWhatNeverMoves() {
+        val p = page(loaded())
+        assertTrue(p.texts().contains(FreeUpText.ALWAYS_KEPT))
+        for (word in listOf("albums", "tags", "memory cover", "date you set", "stay on this phone")) assertTrue(word, FreeUpText.ALWAYS_KEPT.contains(word))
     }
 }

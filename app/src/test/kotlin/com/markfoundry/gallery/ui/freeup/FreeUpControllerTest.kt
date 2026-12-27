@@ -592,6 +592,64 @@ class FreeUpControllerTest {
         assertEquals(1, c.noMatches().size)
         assertEquals(2, c.freed().size)
     }
+
+    @Test
+    fun aStopFromOneMoveDoesNotStopTheNext() {
+        openReady()
+        val starts = ArrayList<Boolean>()
+        val gate = CompletableDeferred<Unit>()
+        engine.moveAnswer = { _, stop, _ ->
+            starts += stop()
+            gate.await()
+            MoveResult(MoveEnd.STOPPED, notMoved = 9_790, batch = "m1")
+        }
+        c.askMove()
+        c.confirmMove()
+        c.requestStop()
+        gate.complete(Unit)
+        assertEquals(MoveEnd.STOPPED, c.ui.value.result!!.end)
+        engine.moveAnswer = { _, stop, _ ->
+            starts += stop()
+            MoveResult(MoveEnd.DONE, moved = 1, batch = "m2")
+        }
+        c.askMove()
+        c.confirmMove()
+        assertEquals("the second move starts with no stop asked", listOf(false, false), starts)
+    }
+
+    @Test
+    fun theMoveStartsAtZeroOfTheNumberChecked() {
+        openReady()
+        engine.moveAnswer = { _, _, _ -> CompletableDeferred<Unit>().await().let { MoveResult(MoveEnd.DONE) } }
+        c.askMove()
+        c.confirmMove()
+        assertEquals(MoveRun(0, 9_790), c.ui.value.move)
+    }
+
+    @Test
+    fun doneClosesTheConfirmToo() {
+        openReady()
+        c.askMove()
+        assertTrue(c.ui.value.confirming)
+        c.perform(FreeUpAction.DONE)
+        assertFalse(c.ui.value.confirming)
+        c.confirmMove()
+        assertEquals(0, engine.count("move"))
+    }
+
+    @Test
+    fun theConfirmDoesNothingWhileAnotherStepIsBusy() {
+        engine.summaryAnswer = aSummary(verified = 9_790, verifiedBytes = 41_000_000_000L, backUpAgain = 5)
+        c.open()
+        val gate = CompletableDeferred<Unit>()
+        engine.backUpAgainGate = gate
+        c.askMove()
+        c.perform(FreeUpAction.BACK_UP_AGAIN)
+        assertTrue(c.ui.value.busy)
+        c.confirmMove()
+        assertEquals(0, engine.count("move"))
+        gate.complete(Unit)
+    }
 }
 
 /** Lets a test override one engine function and send the rest to the recording engine. */
