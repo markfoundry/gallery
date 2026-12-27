@@ -267,7 +267,7 @@ UI = [
     ("N8 the screen never says the line left unsaid", [(U + "FreeUpScreen.kt", "delay(ProgressSpeech.untilNextMs(lastAt, now) ?: return@LaunchedEffect)", "return@LaunchedEffect")], []),
     ("N9 the wait for a backup reads in the background", [(U + "FreeUpScreen.kt", "while (waiting && inFront) {", "while (waiting) {")], []),
     ("N10 a move's page shows the check's pause", [(U + "FreeUpScreen.kt", "showPause = ui.move == null", "showPause = true")], []),
-    ("N11 a release lets go of every screen's requests", [(U + "RequestHolder.kt", "        held.remove(token)\n        if (changingConfigurations", "        held.clear()\n        if (changingConfigurations")], []),
+    ("N11 a release lets go of every screen's requests", [(U + "RequestHolder.kt", "        held.remove(token)\n        // The latest hold", "        held.clear()\n        // The latest hold")], []),
     ("N12 the host never lets go of the requests", [(U + "FreeUpHost.kt", "DisposableEffect(token) { onDispose { if (actions != null) host.releaseRequests(token, owner.isChangingConfigurations) } }", "")], []),
     ("N13 Open Trash from Free up space pushes twice", [(mutate.M + "ui/AppRoot.kt", 'onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") { launchSingleTop = true } },\n                        onOpenBackup', 'onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") },\n                        onOpenBackup')], []),
     ("T5 a changed photo is said to stay on the phone", [(X, '${if (r.changed == 1) "It is" else "They are"} on this phone or in Trash.")', '${if (r.changed == 1) "It stays" else "They stay"} on this phone.")')], []),
@@ -279,8 +279,9 @@ UI = [
     ("T10 Go on looks live while busy", [(P, "listOf(act(FreeUpAction.GO_ON, locale = locale, enabled = !ui.busy))", "listOf(act(FreeUpAction.GO_ON, locale = locale))")], []),
 
     # Round 6.
-    ("H11 a release in the gap of a made-again activity clears the requests", [(U + "RequestHolder.kt", "if (changingConfigurations || moveRuns()) return", "if (moveRuns()) return")], []),
-    ("H12 a release while a move runs clears the requests", [(U + "RequestHolder.kt", "if (changingConfigurations || moveRuns()) return", "if (changingConfigurations) return")], []),
+    ("H11 a release in the gap of a made-again activity clears the requests", [(U + "RequestHolder.kt", "val keep = changingConfigurations || moveRuns()", "val keep = moveRuns()")], []),
+    ("H12 a release while a move runs clears the requests", [(U + "RequestHolder.kt", "val keep = changingConfigurations || moveRuns()", "val keep = changingConfigurations")], []),
+    ("M14 a release under a move keeps the requests of the screen that left", [(U + "RequestHolder.kt", "current = held.values.lastOrNull() ?: if (keep) current else NoRequests", "current = if (keep) current else held.values.lastOrNull() ?: NoRequests")], []),
     ("M1 an Error leaves the page on the counts from before the move", [(C, "                change { it.copy(move = null) }\n                loadQuietly()\n", "                change { it.copy(move = null) }\n")], []),
     ("M2 a move that threw is given counts from the journal", [(C, "val result = ended ?: MoveResult(MoveEnd.NO_ANSWER)", "val result = ended ?: MoveResult(MoveEnd.NO_ANSWER, moved = summary?.inTrash ?: 0, waiting = summary?.moving ?: 0)")], []),
     ("M3 the holder's current is the oldest hold, not the latest", [(U + "RequestHolder.kt", "held.values.lastOrNull()", "held.values.firstOrNull()")], []),

@@ -12,8 +12,8 @@ import kotlinx.coroutines.Job
  * back when it is let go. That is what navigation does: Free up space (A), Freed up on top of it (B), and Back before the transition
  * ends, when A's composition is kept and takes nothing again: B's release must leave A's requests as the live ones, not none.
  *
- * A release does nothing to [current] while the activity is being made again ([changingConfigurations]: a font or language change) or
- * a move runs ([moveRuns]): [current] is not dropped to [NoRequests] in between. That keeps one thing only: a new screen takes over at
+ * A release never drops [current] to [NoRequests] while the activity is being made again ([changingConfigurations]: a font or
+ * language change) or a move runs ([moveRuns]): with no hold left, [current] stays as it was. That keeps one thing only: a new screen takes over at
  * once, and what is in use stays the object the move last looked up. It does not keep a dialog working: the old requests' launcher
  * (`rememberLauncherForActivityResult`) is unregistered with the old composition, so a batch sent through them in the gap cannot show
  * its dialog and the engine counts it as not asked, as it would through [NoRequests]. The token's own hold is removed either way, so
@@ -36,8 +36,9 @@ internal class RequestHolder(private val moveRuns: () -> Boolean = { false }) {
     @Synchronized
     fun release(token: Any, changingConfigurations: Boolean) {
         held.remove(token)
-        if (changingConfigurations || moveRuns()) return
-        current = held.values.lastOrNull() ?: NoRequests
+        // The latest hold left is the live one. Nothing is dropped to NoRequests in a configuration change or under a running move.
+        val keep = changingConfigurations || moveRuns()
+        current = held.values.lastOrNull() ?: if (keep) current else NoRequests
     }
 }
 

@@ -190,6 +190,23 @@ class RequestHolderTest {
     }
 
     @Test
+    fun aScreenOnTopLeavingWhileAMoveRunsLeavesTheScreenUnderneathItsRequests() {
+        val holder = RequestHolder { true }
+        val underneath = FakeRequests()
+        val onTop = FakeRequests()
+        val a = Any()
+        val b = Any()
+        holder.take(a, underneath)
+        holder.take(b, onTop)
+        holder.release(b, changingConfigurations = false)
+        // Not the gone screen's requests: the live ones are the screen underneath's.
+        assertSame(underneath, holder.current)
+        // Nothing left to take over: the move is not left with none.
+        holder.release(a, changingConfigurations = false)
+        assertSame(underneath, holder.current)
+    }
+
+    @Test
     fun anActivityMadeAgainKeepsTheRequestsUntilTheNewScreenTakesThemOver() {
         val holder = RequestHolder()
         val engine = FakeFreeUpEngine()
