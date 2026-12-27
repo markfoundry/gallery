@@ -687,6 +687,28 @@ class ReplaceEngineTest {
     }
 
     @Test
+    fun aCutShortUndoWhoseKeptFileIsDamagedNeverWritesThatFileOverThePhoto() {
+        undoKilledHalfWay()
+        backups.keptFile(item.id).writeBytes(old.copyOf(old.size - 1))
+        runBlocking { restart().recover(now) }
+        assertArrayEquals("the edit goes back, as for any write this app cannot finish", new, phone.original.readBytes())
+        assertTrue("the damaged file is not published as the original", phone.copies.none { it.second.contentEquals(old.copyOf(old.size - 1)) })
+    }
+
+    @Test
+    fun anUndoWhosePhotoStaysUnreadableIsGivenUpAfterThirtyDaysWithTheOriginalSavedFirst() {
+        undoKilledHalfWay()
+        val cutShort = phone.original.readBytes()
+        phone.original.delete()
+        now += ReplaceEngine.ABANDON_MS + 1
+        runBlocking { restart().recover(now) }
+        assertEquals("what the owner asked for is what is saved", listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(old, phone.copies.single().second)
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+        phone.original.writeBytes(cutShort)
+    }
+
+    @Test
     fun anUndoWhoseKeptFileGoesWithItsHourJustBeforeTheWriteWritesNothing() {
         replace()
         phone.writes.clear()
