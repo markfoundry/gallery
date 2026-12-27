@@ -394,10 +394,11 @@ fun ToggleRow(
 
 /** Material's switch with the check on its thumb when on. [onChange] null: the row handles the tap. */
 @Composable
-fun SettingSwitch(checked: Boolean, enabled: Boolean, onChange: ((Boolean) -> Unit)?) {
+fun SettingSwitch(checked: Boolean, enabled: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) {
     Switch(
         checked = checked,
         onCheckedChange = onChange,
+        modifier = modifier,
         enabled = enabled,
         // Dot: the thumb is a plain dot (DESIGN-DOT 5, "Switch").
         thumbContent = if (checked && !LocalUiStyle.current.isDot) {
