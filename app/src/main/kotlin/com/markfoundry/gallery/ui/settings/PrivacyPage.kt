@@ -248,12 +248,25 @@ fun readOnDevice(context: Context): OnDevice {
  */
 internal fun storedSummary(group: PrivacyReport.StoreGroup): String = when (group) {
     PrivacyReport.StoreGroup.INDEXES ->
-        "Lists made on this phone so ${AppInfo.NAME} starts fast, finds duplicates and remembers its work. They hold names, sizes, dates and fingerprints, never the photos"
+        "Lists made on this phone so ${AppInfo.NAME} starts fast, finds duplicates and remembers its work, including what was backed up or freed up. " +
+            "They hold names, sizes, dates, fingerprints, the places photos were taken, camera details and drive names, never the photos"
     PrivacyReport.StoreGroup.CHOICES ->
-        "Your settings and what you set up: albums, tags and ratings, recent searches, backup folders"
+        "Your settings and what you set up: albums, tags and ratings, dates you set, recent searches, hidden memories, blurred folders, drives and " +
+            "backup folders, and where the cloud backup goes (never its keys)"
     PrivacyReport.StoreGroup.TEMPORARY ->
-        "Copies and notes kept while a share, an edit, a conversion or a backup is under way, or so Undo can put a change back. They are removed when no longer needed"
+        "Copies and notes kept while a share, an edit, a conversion or a backup is under way, or so Undo can put a change back. " +
+            "Most are removed when the work is done. Some stay longer: a shared copy until a later share removes it (once it is a day old), an original " +
+            "kept for Undo until its change can be settled, or 30 days when the photo cannot be read, and the cloud backup's notes for as long as it runs"
     else -> (storedItems(group).map { it.what } + listOfNotNull(PrivacyReport.groupNote(group))).joinToString(". ")
+}
+
+/** The row of the index group, and what the sheet under it is called. */
+internal const val LIBRARY_INDEX = "Library index"
+
+/** The title of the "What is in it" sheet of [group]: it names what it lists. */
+internal fun storedSheetTitle(group: PrivacyReport.StoreGroup): String = when (group) {
+    PrivacyReport.StoreGroup.INDEXES -> "What is in the ${LIBRARY_INDEX.lowercase()}"
+    else -> WHAT_IS_IN_IT
 }
 
 /** Every file or folder of [group], for the "What is in it" sheet. */
@@ -294,7 +307,7 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
         }
         var details by remember { mutableStateOf<PrivacyReport.StoreGroup?>(null) }
         InfoRow(
-            "Library index", storedSummary(PrivacyReport.StoreGroup.INDEXES),
+            LIBRARY_INDEX, storedSummary(PrivacyReport.StoreGroup.INDEXES),
             size(PrivacyReport.StoreGroup.INDEXES), Icons.Outlined.Storage, segmentShape(2, rows), false,
             onDetails = { details = PrivacyReport.StoreGroup.INDEXES },
         )
@@ -387,7 +400,7 @@ private fun StoredSheet(group: PrivacyReport.StoreGroup, onDismiss: () -> Unit) 
             Modifier.verticalScroll(rememberScrollState()).padding(start = Spacing.l, end = Spacing.l, bottom = Spacing.l),
             verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
-            Text(WHAT_IS_IN_IT, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            Text(storedSheetTitle(group), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             for (item in storedItems(group)) {
                 Column {
                     Text(item.what, style = MaterialTheme.typography.bodyMedium)
