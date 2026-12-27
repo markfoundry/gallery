@@ -1860,7 +1860,8 @@ class FreeUpControllerTest {
         assertEquals("m1", c.ui.value.result?.batch)
         assertFalse(pageText(), pageText().contains("still being settled"))
         val buttons = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Buttons>().single()
-        assertEquals(FreeUpAction.OPEN_TRASH, buttons.primary!!.action)
+        assertEquals(FreeUpAction.DONE, buttons.primary!!.action)
+        assertTrue(FreeUpAction.OPEN_TRASH in buttons.secondary.map { it.action })
         assertTrue(FreeUpAction.PUT_BACK in buttons.secondary.map { it.action })
     }
 

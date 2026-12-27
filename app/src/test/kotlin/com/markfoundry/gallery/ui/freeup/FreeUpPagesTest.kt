@@ -179,7 +179,7 @@ class FreeUpPagesTest {
     fun whatIsInTrashAndWhatWasFreedStandAtTheTop() {
         val p = page(loaded(summary = aSummary(inTrash = 5, inTrashBytes = 5_000_000_000L, trashEndsSec = 1_800_000_000L, freed = 9_790, freedBytes = 41_000_000_000L)))
         val notes = p.notes()
-        assertEquals("5.0 GB in Trash. Empty Trash to get the space. Android starts emptying it by itself from 15 Jan.", notes[0].text)
+        assertEquals("5.0 GB in Trash. To get that space now, delete those photos in Trash. Emptying Trash also deletes anything else in it. Android starts emptying Trash by itself from 15 Jan.", notes[0].text)
         assertEquals(listOf(FreeUpAction.OPEN_TRASH), notes[0].actions.map { it.action })
         assertEquals("9,790 items freed, 41.0 GB. See what left this phone.", notes[1].text)
         assertEquals(listOf(FreeUpAction.FREED_UP), notes[1].actions.map { it.action })
@@ -304,7 +304,8 @@ class FreeUpPagesTest {
         val headline = p.blocks.filterIsInstance<FreeUpBlock.Headline>().single()
         assertEquals("9,790 copies match.", headline.big)
         assertEquals("41.0 GB can leave this phone.", headline.sub)
-        assertTrue(p.texts().contains(FreeUpText.readyOnlyCopy(DRIVE)))
+        assertTrue(p.texts().contains("Move sends these 9,790 photos and videos on this phone to Trash. They stay there 30 days and you can put them back. When Trash is emptied, $DRIVE holds the only copy. Keep it safe."))
+        assertTrue("nothing has moved yet: no word of emptying Trash", p.everyText().none { it.contains("Empty Trash") || it.contains("delete them in Trash") })
         assertEquals("Move 9,790 to Trash", p.buttons()!!.primary!!.label)
         assertEquals(listOf(FreeUpAction.CHOOSE_AGAIN), p.buttons()!!.secondary.map { it.action })
         assertNull("no dialog until the button is tapped", p.confirm)
@@ -404,16 +405,44 @@ class FreeUpPagesTest {
         val headline = p.blocks.filterIsInstance<FreeUpBlock.Headline>().single()
         assertEquals("Moved 9,790 items to Trash.", headline.big)
         assertEquals("41.0 GB will be free when Trash is emptied, on 15 Jan.", headline.sub)
-        assertTrue(p.texts().contains("Empty Trash to get the space now. Android also empties it by itself after 30 days."))
-        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
-        assertEquals(listOf(FreeUpAction.PUT_BACK, FreeUpAction.DONE), p.buttons()!!.secondary.map { it.action })
+        assertTrue(p.texts().contains("To get the space now, delete them in Trash. Emptying Trash also deletes anything else in it."))
+        // The accent is Done: it does not lead to the one step that cannot be undone. Open Trash and Put them back are outlined.
+        assertEquals(FreeUpAction.DONE, p.buttons()!!.primary!!.action)
+        assertEquals(listOf(FreeUpAction.OPEN_TRASH, FreeUpAction.PUT_BACK), p.buttons()!!.secondary.map { it.action })
     }
 
     @Test
     fun thereIsNoEmptyNowButtonOnTheResult() {
         val p = page(loaded(summary = inTrashSummary).copy(result = moved))
         assertTrue(p.everyText().none { it.contains("Empty them") })
-        assertTrue(p.everyText().none { Regex("""(?i)\bdelete\b""").containsMatchIn(it) })
+        // No button deletes or empties: the way on is Open Trash. The words may say what deleting there does, once, and that Trash holds more.
+        assertTrue(p.actions().none { FreeUpText.actionLabel(it, 1, US).let { l -> l.contains("Empty") || l.contains("Delete") } })
+        assertEquals(listOf(FreeUpText.emptyTrashNow()), p.everyText().filter { Regex("""(?i)\bdelete\b""").containsMatchIn(it) })
+    }
+
+    @Test
+    fun noWordOfDeletingInTrashAfterAPutBackOrBesideChangedPhotos() {
+        val after = page(loaded(summary = inTrashSummary).copy(result = moved, putBack = PutBackNote("Put back 200 items.", "m1", 9_590, 0, inTrashAt = 9_790)))
+        assertFalse("the owner just undid it: the way to delete is no news", after.texts().contains(FreeUpText.emptyTrashNow()))
+        val changed = page(loaded(summary = inTrashSummary).copy(result = moved.copy(changed = 3)))
+        assertFalse("changed photos ask for Restore, not for emptying", changed.texts().contains(FreeUpText.emptyTrashNow()))
+        assertTrue("a clean result says it", page(loaded(summary = inTrashSummary).copy(result = moved)).texts().contains(FreeUpText.emptyTrashNow()))
+    }
+
+    @Test
+    fun theAccentIsDoneOnACleanResultAndOpenTrashOnlyWhereThePageSendsTheOwnerThere() {
+        fun primary(ui: FreeUpUi) = page(ui).buttons()!!.primary?.action
+        val s = inTrashSummary
+        assertEquals("a clean move", FreeUpAction.DONE, primary(loaded(summary = s).copy(result = moved)))
+        assertEquals("changed photos: Restore is in Trash", FreeUpAction.OPEN_TRASH, primary(loaded(summary = s).copy(result = moved.copy(changed = 2))))
+        assertEquals("an error: look in Trash", FreeUpAction.OPEN_TRASH, primary(loaded(summary = s).copy(result = MoveResult(MoveEnd.NO_ANSWER), moveFailed = true)))
+        val late = MoveResult(MoveEnd.NO_ANSWER, waiting = 200, batch = "m1")
+        assertEquals("photos that settled late", FreeUpAction.OPEN_TRASH, primary(loaded(summary = aSummary(inTrash = 200)).copy(result = late, resultInTrash = 0)))
+        assertNull("nothing in Trash, nothing to open", primary(loaded(summary = aSummary()).copy(result = MoveResult(MoveEnd.DECLINED, notMoved = 5))))
+        // Done is never twice: it is the primary or it is the last of the others.
+        for (ui in listOf(loaded(summary = s).copy(result = moved), loaded(summary = s).copy(result = moved.copy(changed = 2)))) {
+            assertEquals(1, page(ui).actions().count { it == FreeUpAction.DONE })
+        }
     }
 
     @Test
@@ -444,7 +473,8 @@ class FreeUpPagesTest {
         assertEquals("Stopped: 4,000 moved to Trash. 5,790 items stay on this phone, checked until 15 Jan, not moved yet.", note.text)
         assertEquals(listOf(FreeUpAction.GO_ON), note.actions.map { it.action })
         assertEquals(NoteTone.NEUTRAL, note.tone)
-        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+        assertEquals(FreeUpAction.DONE, p.buttons()!!.primary!!.action)
+        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.secondary.first().action)
     }
 
     @Test
@@ -707,7 +737,8 @@ class FreeUpPagesTest {
         assertTrue(p.texts().contains("4 are not offered any more, so they were not moved: since the check they were put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same."))
         assertTrue(p.texts().contains("200 were moved by an earlier request and are in Trash too."))
         assertTrue(p.texts().contains(FreeUpText.emptyTrashNow()))
-        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+        assertEquals(FreeUpAction.DONE, p.buttons()!!.primary!!.action)
+        assertEquals(listOf(FreeUpAction.OPEN_TRASH), p.buttons()!!.secondary.map { it.action })
         assertFalse("nothing of this request to put back", FreeUpAction.PUT_BACK in p.actions())
     }
 
@@ -766,7 +797,8 @@ class FreeUpPagesTest {
         val r = MoveResult(MoveEnd.DONE, moved = 8, movedBytes = 8_000, batch = "m1")
         val ui = loaded(summary = aSummary(inTrash = 5, inTrashBytes = 5_000)).copy(result = r, putBack = PutBackNote("words $goneWords", "m1", left = 5, gone = 3, inTrashAt = 5))
         val p = page(ui)
-        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+        assertEquals(FreeUpAction.DONE, p.buttons()!!.primary!!.action)
+        assertEquals(1, p.actions().count { it == FreeUpAction.OPEN_TRASH })
         assertTrue(p.notes().single { it.text.contains("no longer in Trash") }.actions.isEmpty())
         // A result with nothing in Trash of its own (an earlier request's items): the note itself leads there.
         val none = page(ui.copy(result = MoveResult(MoveEnd.DONE, moved = 0, notMoved = 0, batch = "m1"), putBack = PutBackNote("words", "m1", 0, 3)))

@@ -48,7 +48,9 @@ class FreeUpTextTest {
         add(FreeUpText.explain(drive))
         add(FreeUpText.onlyCopy(drive))
         add(FreeUpText.cardNote(drive))
-        add(FreeUpText.readyOnlyCopy(drive))
+        add(FreeUpText.readyOnlyCopy(drive, 9_790, US))
+        add(FreeUpText.readyOnlyCopy(drive, 1, US))
+        add(FreeUpText.emptyTrashNow())
         add(FreeUpText.moveTitle(9_790, US))
         add(FreeUpText.moveBody(drive))
         add(FreeUpText.matchHeadline(9_790, US))
@@ -255,11 +257,15 @@ class FreeUpTextTest {
         assertEquals("41.0 GB can leave this phone.", FreeUpText.canLeave(41_000_000_000L, US))
         assertEquals("22 copies do not match. Those photos stay on this phone.", FreeUpText.noMatch(22, US))
         assertEquals("1 copy does not match. That photo stays on this phone.", FreeUpText.noMatch(1, US))
-        val only = FreeUpText.readyOnlyCopy(drive)
-        assertTrue(only.contains("Nothing happens until you tap Move."))
-        assertTrue(only.contains("They stay in Trash for 30 days, and you can put them back."))
-        assertTrue(only.contains("Empty Trash to get the space now."))
-        assertTrue(only.contains("Backup SSD holds the only copy. Keep it safe."))
+        assertEquals(
+            "Move sends these 9,790 photos and videos on this phone to Trash. They stay there 30 days and you can put them back. When Trash is emptied, Backup SSD holds the only copy. Keep it safe.",
+            FreeUpText.readyOnlyCopy(drive, 9_790, US),
+        )
+        assertEquals(
+            "Move sends this photo or video on this phone to Trash. It stays there 30 days and you can put it back. When Trash is emptied, Backup SSD holds the only copy. Keep it safe.",
+            FreeUpText.readyOnlyCopy(drive, 1, US),
+        )
+        assertEquals("To get the space now, delete them in Trash. Emptying Trash also deletes anything else in it.", FreeUpText.emptyTrashNow())
         assertEquals("Checked until 15 Jan, 8:00 AM. After that, check them again before moving.", FreeUpText.checkedUntil(1_800_000_000_000L, UTC, US).replace(" ", " "))
     }
 
@@ -301,7 +307,7 @@ class FreeUpTextTest {
         assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 0, UTC, US))
         assertEquals("50 of them are still in Trash.", FreeUpText.someOfThemStillInTrash(50, US))
         assertEquals("1 of them is still in Trash.", FreeUpText.someOfThemStillInTrash(1, US))
-        assertEquals("Empty Trash to get the space now. Android also empties it by itself after 30 days.", FreeUpText.emptyTrashNow())
+        assertEquals("To get the space now, delete them in Trash. Emptying Trash also deletes anything else in it.", FreeUpText.emptyTrashNow())
         // There is no "empty now" in Free up space: the Trash screen does that.
         assertTrue(FreeUpAction.entries.none { FreeUpText.actionLabel(it, 1, US).contains("Empty") })
     }
@@ -446,7 +452,7 @@ class FreeUpTextTest {
     fun theCardSaysWhatIsGoingOnInTheOrderThatMatters() {
         assertEquals("Checking copies: 1,204 of 9,812", FreeUpText.cardStatus(1_204 to 9_812, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
         assertEquals("41.0 GB checked. Open to finish", FreeUpText.cardStatus(null, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
-        assertEquals("5.0 GB in Trash. Empty it to free the space", FreeUpText.cardStatus(null, 0, 5_000_000_000L, 9_000_000_000L, drive, US))
+        assertEquals("5.0 GB in Trash. Delete them in Trash to free the space", FreeUpText.cardStatus(null, 0, 5_000_000_000L, 9_000_000_000L, drive, US))
         assertEquals("About 9.0 GB is backed up on Backup SSD and can leave this phone", FreeUpText.cardStatus(null, 0, 0, 9_000_000_000L, drive, US))
         assertNull(FreeUpText.cardStatus(null, 0, 0, 0, drive, US))
     }

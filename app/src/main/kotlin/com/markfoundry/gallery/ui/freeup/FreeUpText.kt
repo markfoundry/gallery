@@ -291,9 +291,13 @@ object FreeUpText {
 
     fun nothingMatched(drive: String): String = "No copy on ${drive(drive)} matched its photo, so nothing can be moved."
 
-    fun readyOnlyCopy(drive: String): String =
-        "Nothing happens until you tap Move. They stay in Trash for ${Trash.RETENTION_DAYS} days, and you can put them back. " +
-            "Empty Trash to get the space now. When Trash is emptied, ${drive(drive)} holds the only copy. Keep it safe."
+    /** What Move does, said with the things it moves named (the photos on this phone, never the copies): where they go, how long, and what then. */
+    fun readyOnlyCopy(drive: String, count: Int, locale: Locale = Locale.getDefault()): String {
+        val one = count == 1
+        val what = if (one) "this ${photosAndVideos(1, locale).removePrefix("1 ")}" else "these ${photosAndVideos(count, locale)}"
+        return "Move sends $what on this phone to Trash. ${if (one) "It stays" else "They stay"} there ${Trash.RETENTION_DAYS} days and you can put ${if (one) "it" else "them"} back. " +
+            "When Trash is emptied, ${drive(drive)} holds the only copy. Keep it safe."
+    }
 
     fun checkedUntil(untilMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         "Checked until ${day(untilMs / 1000, zone, locale)}, ${time(untilMs, zone, locale)}. After that, check them again before moving."
@@ -387,7 +391,11 @@ object FreeUpText {
     fun someOfThemStillInTrash(count: Int, locale: Locale = Locale.getDefault()): String =
         "${n(count, locale)} of them ${if (count == 1) "is" else "are"} still in Trash."
 
-    fun emptyTrashNow(): String = "Empty Trash to get the space now. Android also empties it by itself after ${Trash.RETENTION_DAYS} days."
+    /**
+     * How to get the space before Android does: only Free up space's own photos are in this count, so it says Trash can hold more, and
+     * that emptying it deletes all of it. The way on is Open Trash; the page has no Empty button.
+     */
+    fun emptyTrashNow(): String = "To get the space now, delete them in Trash. Emptying Trash also deletes anything else in it."
 
     /** The whole ending of a move as one line, from what MediaStore held afterwards. */
     fun moveEnded(r: MoveResult, drive: String, untilMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String? {
@@ -520,8 +528,8 @@ object FreeUpText {
 
     fun inTrash(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
         // The earliest date in a Trash that may hold several moves: the first of them, not all.
-        val by = if (endsSec > 0) " Android starts emptying it by itself from ${day(endsSec, zone, locale)}." else ""
-        return "${SizeFormat.bytes(bytes, locale)} in Trash. Empty Trash to get the space.$by"
+        val by = if (endsSec > 0) " Android starts emptying Trash by itself from ${day(endsSec, zone, locale)}." else ""
+        return "${SizeFormat.bytes(bytes, locale)} in Trash. To get that space now, delete those photos in Trash. Emptying Trash also deletes anything else in it.$by"
     }
 
     fun freedLine(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =
@@ -542,7 +550,7 @@ object FreeUpText {
     ): String? = when {
         checking != null -> "Checking copies: ${n(checking.first, locale)} of ${n(checking.second, locale)}"
         checkedBytes > 0 -> "${SizeFormat.bytes(checkedBytes, locale)} checked. Open to finish"
-        inTrashBytes > 0 -> "${SizeFormat.bytes(inTrashBytes, locale)} in Trash. Empty it to free the space"
+        inTrashBytes > 0 -> "${SizeFormat.bytes(inTrashBytes, locale)} in Trash. Delete them in Trash to free the space"
         offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is backed up on ${drive(drive)} and can leave this phone"
         else -> null
     }

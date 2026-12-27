@@ -293,7 +293,7 @@ object FreeUpPages {
                 add(FreeUpBlock.Note(FreeUpText.noMatch(noMatch, locale), NoteTone.WARNING, actions))
             }
             if (s.verified > 0) {
-                add(FreeUpBlock.Text(FreeUpText.readyOnlyCopy(drive)))
+                add(FreeUpBlock.Text(FreeUpText.readyOnlyCopy(drive, s.verified, locale)))
                 FreeUpText.mediaManagement(ui.manage, s.verified, locale)?.let { line ->
                     val actions = if (ui.manage == ManageStatus.NOT_ALLOWED) listOf(act(FreeUpAction.ALLOW_MEDIA_MANAGEMENT, locale = locale)) else emptyList()
                     add(FreeUpBlock.Note(line, NoteTone.NEUTRAL, actions))
@@ -404,13 +404,22 @@ object FreeUpPages {
         if (!ui.moveFailed) FreeUpText.leftLines(if (nothingWaits) r.copy(waiting = 0) else r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
         if (settledLate && r.moved > 0) add(FreeUpBlock.Text(FreeUpText.WAITING_SETTLED))
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
-        if (inTrashNow && r.changed == 0) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
-        val primary = if (trashHoldsSome) act(FreeUpAction.OPEN_TRASH, locale = locale) else null
+        // Not after a put back (the owner just undid it: the way to delete is no news), and not beside changed photos (the page asks for Restore).
+        if (inTrashNow && r.changed == 0 && ui.putBack == null) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
+        // The accent does not lead to the one step that cannot be undone. Where the page itself sends the owner to Trash (an error, photos that
+        // settled late, changed photos) Open Trash leads; on a clean result it is Done, with Open Trash and Put them back outlined.
+        val leadsToTrash = r.changed > 0 || ui.moveFailed || settledLate
+        val primary = when {
+            leadsToTrash -> act(FreeUpAction.OPEN_TRASH, locale = locale)
+            trashHoldsSome -> act(FreeUpAction.DONE, locale = locale)
+            else -> null
+        }
         val secondary = buildList {
+            if (trashHoldsSome && !leadsToTrash) add(act(FreeUpAction.OPEN_TRASH, locale = locale))
             if (r.batch.isNotEmpty() && (r.moved > 0 || waited) && (s.inTrash > 0 || s.moving > 0)) {
                 add(act(FreeUpAction.PUT_BACK, locale = locale, enabled = !ui.busy && ui.putBack?.takeIf { it.batch == r.batch }?.waits != true))
             }
-            add(act(FreeUpAction.DONE, locale = locale))
+            if (primary?.action != FreeUpAction.DONE) add(act(FreeUpAction.DONE, locale = locale))
         }
         add(FreeUpBlock.Buttons(primary, secondary))
     }
