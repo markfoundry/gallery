@@ -27,7 +27,6 @@ import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupThrottle
 import com.markfoundry.gallery.backup.VaultImportHold
 import com.markfoundry.gallery.log.Log
-import com.markfoundry.gallery.ml.ScanPolicy
 import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.ScanJob
@@ -214,6 +213,9 @@ object FreeUpScheduler {
     private const val KEY_END = "end"
     private const val KEY_REFUSAL = "refusal"
 
+    /** A paused or held check runs again after this, then 2x, 3x (linear), as the backup's retries do. */
+    private const val RETRY_MINUTES = 2L
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun dataOf(o: FreeUpOptions): Data = Data.Builder()
@@ -240,7 +242,7 @@ object FreeUpScheduler {
         val app = context.applicationContext
         val request = OneTimeWorkRequestBuilder<FreeUpWorker>()
             .setInputData(dataOf(options))
-            .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
+            .setBackoffCriteria(BackoffPolicy.LINEAR, RETRY_MINUTES, TimeUnit.MINUTES)
             .addTag(UNIQUE)
             .build()
         // Off the main thread: WorkManager's own database.
