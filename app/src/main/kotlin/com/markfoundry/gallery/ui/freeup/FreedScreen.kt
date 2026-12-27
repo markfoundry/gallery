@@ -63,7 +63,7 @@ fun FreedScreen(controller: FreeUpController, onBack: () -> Unit, onOpenTrash: (
         onPauseOrDispose { controller.close() }
     }
     val freed by produceState<List<FreeUpRecord>?>(null, ui.summary.freed, ui.loaded) { if (ui.loaded) value = controller.freed() }
-    val months = remember(freed) { FreedList.months(freed.orEmpty()) }
+    val page = remember(freed, ui.summary.destination, ui.driveName) { FreedList.page(freed.orEmpty(), ui.summary.destination, ui.driveName) }
     val free by produceState<Long?>(null, ui.summary.freed) { value = withContext(Dispatchers.IO) { (phoneFree ?: ::freeBytes)() } }
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val list = freed
@@ -93,10 +93,8 @@ fun FreedScreen(controller: FreeUpController, onBack: () -> Unit, onOpenTrash: (
             if (!list.isNullOrEmpty()) {
                 item(key = "head") {
                     Column(Modifier.padding(horizontal = Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                        Text(FreeUpText.freedHeadline(list.size, list.sumOf { it.sizeBytes }), style = MaterialTheme.typography.titleMedium)
-                        Text(FreeUpText.freedOnlyCopy(ui.driveName, FreedList.checked(list)), style = MaterialTheme.typography.bodyMedium)
+                        Text(page.headline, style = MaterialTheme.typography.titleMedium)
                         free?.let { Text(FreeUpText.phoneFree(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        Text(FreeUpText.freedHowToGetBack(ui.driveName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 item(key = "drives") {
@@ -105,18 +103,31 @@ fun FreedScreen(controller: FreeUpController, onBack: () -> Unit, onOpenTrash: (
                     }
                 }
             }
-            for (month in months) {
-                item(key = "m:${month.title}") {
-                    Column {
-                        GroupLabel(month.title)
-                        Text(month.line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Spacing.xs))
+            page.sections.forEachIndexed { s, section ->
+                item(key = "s:$s") {
+                    Column(Modifier.padding(horizontal = Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                        // One drive needs no heading; several do, each with only what is known of it.
+                        if (page.sections.size > 1) {
+                            Text(section.title, style = MaterialTheme.typography.titleMedium)
+                            Text(section.line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(section.onlyCopy, style = MaterialTheme.typography.bodyMedium)
+                        Text(section.howToGetBack, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                items(month.rows.size, key = { "r:${month.title}:$it" }) { i ->
-                    val row = month.rows[i]
-                    Column(Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget).padding(horizontal = Spacing.xs), verticalArrangement = Arrangement.Center) {
-                        Text(row.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                        Text(row.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                for (month in section.months) {
+                    item(key = "m:$s:${month.title}") {
+                        Column {
+                            GroupLabel(month.title)
+                            Text(month.line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Spacing.xs))
+                        }
+                    }
+                    items(month.rows.size, key = { "r:$s:${month.title}:$it" }) { i ->
+                        val row = month.rows[i]
+                        Column(Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget).padding(horizontal = Spacing.xs), verticalArrangement = Arrangement.Center) {
+                            Text(row.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                            Text(row.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }

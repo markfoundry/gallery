@@ -409,25 +409,35 @@ object FreeUpText {
     fun freedHeadline(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =
         "${items(count, locale)}, ${SizeFormat.bytes(bytes, locale)}, left this phone."
 
+    /** What a section of Freed up calls a drive that is not the backup drive now: the record has no name for it. */
+    const val OTHER_DRIVE = "the drive they were backed up to"
+
+    /** The drive as Freed up says it: its name when it is the current backup drive ([drive] given), else [OTHER_DRIVE]. */
+    private fun driveOr(drive: String?): String = if (drive == null) OTHER_DRIVE else drive(drive)
+
+    /** The heading of one drive's part of Freed up. */
+    fun freedSectionTitle(drive: String?): String = "On ${driveOr(drive)}"
+
     /**
      * The only copy, as it was last seen: a past check (never "is there now": nobody has looked since). [checked] is the first and the
-     * last day their copies were checked, in epoch milliseconds; null when no record says.
+     * last day their copies were checked, in epoch milliseconds; null when no record says. [drive] is null for photos freed against a
+     * drive that is not the backup drive now: its name is not known, so it is not guessed.
      */
-    fun freedOnlyCopy(drive: String, checked: LongRange? = null, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
-        val first = checked?.let { day(it.first / 1000, zone, locale) }
-        val last = checked?.let { day(it.last / 1000, zone, locale) }
+    fun freedOnlyCopy(drive: String?, checked: LongRange? = null, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+        val first = checked?.let { dayYear(it.first / 1000, zone, locale) }
+        val last = checked?.let { dayYear(it.last / 1000, zone, locale) }
         val on = when {
             first == null -> ""
             first == last -> ", checked on $first"
             else -> ", checked between $first and $last"
         }
-        return "Their only copy is the one on ${drive(drive)}$on. Keep it safe."
+        return "Their only copy is the one on ${driveOr(drive)}$on. Keep it safe."
     }
 
     fun phoneFree(bytes: Long, locale: Locale = Locale.getDefault()): String = "This phone now has ${SizeFormat.bytes(bytes, locale)} free."
 
-    fun freedHowToGetBack(drive: String): String =
-        "To get one back, open ${drive(drive)} on a computer, or add it in Drives and folders and copy it to this phone."
+    fun freedHowToGetBack(drive: String?): String =
+        "To get one back, open ${driveOr(drive)} on a computer, or add it in Drives and folders and copy it to this phone."
 
     const val FREED_EMPTY = "Nothing has been freed yet."
 
@@ -447,6 +457,10 @@ object FreeUpText {
     /** "26 Jan". */
     fun day(epochSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         DateTimeFormatter.ofPattern("d MMM", locale).format(Instant.ofEpochSecond(epochSec).atZone(zone))
+
+    /** "3 Jan 2027": a past check says its year, so a stretch over New Year reads right. */
+    fun dayYear(epochSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+        DateTimeFormatter.ofPattern("d MMM yyyy", locale).format(Instant.ofEpochSecond(epochSec).atZone(zone))
 
     private fun time(epochMs: Long, zone: ZoneId, locale: Locale): String =
         DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(Instant.ofEpochMilli(epochMs).atZone(zone))

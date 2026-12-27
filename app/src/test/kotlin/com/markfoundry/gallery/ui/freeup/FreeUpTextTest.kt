@@ -339,8 +339,8 @@ class FreeUpTextTest {
         // A past check, with its day; never a promise that the copy is there now.
         val day1 = 1_799_000_000_000L
         val day2 = 1_800_000_000_000L
-        assertEquals("Their only copy is the one on Backup SSD, checked on 3 Jan. Keep it safe.", FreeUpText.freedOnlyCopy(drive, day1..day1, UTC, US))
-        assertEquals("Their only copy is the one on Backup SSD, checked between 3 Jan and 15 Jan. Keep it safe.", FreeUpText.freedOnlyCopy(drive, day1..day2, UTC, US))
+        assertEquals("Their only copy is the one on Backup SSD, checked on 3 Jan 2027. Keep it safe.", FreeUpText.freedOnlyCopy(drive, day1..day1, UTC, US))
+        assertEquals("Their only copy is the one on Backup SSD, checked between 3 Jan 2027 and 15 Jan 2027. Keep it safe.", FreeUpText.freedOnlyCopy(drive, day1..day2, UTC, US))
         assertEquals("This phone now has 63.0 GB free.", FreeUpText.phoneFree(63_000_000_000L, US))
         assertTrue(FreeUpText.freedHowToGetBack(drive).contains("Drives and folders"))
         assertEquals("January 2027", FreeUpText.month(1_800_000_000_000L, UTC, US))

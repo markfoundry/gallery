@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.freeup
 
+import com.markfoundry.gallery.freeup.FreeUpDestination
 import com.markfoundry.gallery.freeup.FreeUpRecord
 import java.time.Instant
 import java.time.ZoneId
@@ -11,12 +12,62 @@ data class FreedRow(val name: String, val detail: String)
 /** The items freed in one month, newest month first. */
 data class FreedMonth(val title: String, val line: String, val rows: List<FreedRow>)
 
-/** The Freed up list (design 2.3, screen 6): what left this phone, by month, from the free-up store's own record. */
+/**
+ * The items freed against one drive: [current] is the backup drive now, whose name the screen knows. Any other drive has no name in its
+ * records (a record keeps the backup's target and volume, not what the Back up page called it), so [title] and the lines under it say
+ * "the drive they were backed up to" and never put the current drive's name on photos whose only copy is somewhere else.
+ */
+data class FreedSection(
+    val current: Boolean,
+    val title: String,
+    val line: String,
+    val onlyCopy: String,
+    val howToGetBack: String,
+    val months: List<FreedMonth>,
+)
+
+/** What Freed up draws: the total, and one section for each drive the freed photos were backed up to. */
+data class FreedPage(val headline: String, val sections: List<FreedSection>)
+
+/** The Freed up list (design 2.3, screen 6): what left this phone, by drive and month, from the free-up store's own record. */
 object FreedList {
     /** The first and the last time a copy of these was checked (a record with no check says nothing), or null. */
     fun checked(freed: List<FreeUpRecord>): LongRange? {
         val times = freed.map { it.verifiedAt }.filter { it > 0 }
         return if (times.isEmpty()) null else times.min()..times.max()
+    }
+
+    /** Whether [r] was freed against [destination], the backup drive now: the same target and the same volume. */
+    fun isCurrent(r: FreeUpRecord, destination: FreeUpDestination?): Boolean =
+        destination != null && r.target == destination.target && r.stamp == destination.stamp
+
+    /**
+     * The page: records are grouped by the drive they were freed against ([FreeUpRecord.target] and [FreeUpRecord.stamp]), the current
+     * drive first, the others by their latest freeing. [driveName] is the current drive's name and is used for its records only.
+     */
+    fun page(
+        freed: List<FreeUpRecord>,
+        destination: FreeUpDestination?,
+        driveName: String,
+        zone: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): FreedPage {
+        val groups = freed.groupBy { it.target to it.stamp }.values.sortedWith(
+            compareByDescending<List<FreeUpRecord>> { isCurrent(it.first(), destination) }.thenByDescending { g -> g.maxOf { it.freedAt } },
+        )
+        val sections = groups.map { items ->
+            val current = isCurrent(items.first(), destination)
+            val name = driveName.takeIf { current }
+            FreedSection(
+                current = current,
+                title = FreeUpText.freedSectionTitle(name),
+                line = FreeUpText.monthLine(items.size, items.sumOf { it.sizeBytes }, locale),
+                onlyCopy = FreeUpText.freedOnlyCopy(name, checked(items), zone, locale),
+                howToGetBack = FreeUpText.freedHowToGetBack(name),
+                months = months(items, zone, locale),
+            )
+        }
+        return FreedPage(FreeUpText.freedHeadline(freed.size, freed.sumOf { it.sizeBytes }, locale), sections)
     }
 
     fun months(freed: List<FreeUpRecord>, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): List<FreedMonth> {
