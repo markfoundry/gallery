@@ -1373,6 +1373,42 @@ class FreeUpControllerTest {
         waitFor("the result is let go") { c.ui.value.result == null }
     }
 
+    private fun aMoveEndsWithAndTheJournalThenHoldsNothing(answer: MoveResult) {
+        openReady()
+        engine.moveAnswer = { _, _, _ ->
+            engine.summaryAnswer = aSummary(moving = 5)
+            answer
+        }
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null }
+        engine.summaryAnswer = aSummary(verified = 200, verifiedBytes = 1)
+        c.open()
+        waitFor("the result is let go") { c.ui.value.result == null }
+    }
+
+    @Test
+    fun aResultThatMovedNothingIsOverOnceTheJournalHoldsNothingWhateverItSaidAboutAnswersAndWaiting() {
+        // No answer with no photos waiting, and a move that stopped with some waiting: nothing of either is left to say or to put back.
+        aMoveEndsWithAndTheJournalThenHoldsNothing(MoveResult(MoveEnd.NO_ANSWER, batch = "m1"))
+        aMoveEndsWithAndTheJournalThenHoldsNothing(MoveResult(MoveEnd.STOPPED, waiting = 5, batch = "m2"))
+    }
+
+    @Test
+    fun aMoveThatLostLocationAccessWithPhotosStillWaitingKeepsItsResultWhenLocationIsAllowed() {
+        openReady()
+        engine.moveAnswer = { _, _, _ ->
+            engine.summaryAnswer = aSummary(moving = 5)
+            MoveResult(MoveEnd.LOCATION_ACCESS_LOST, waiting = 5, notMoved = 9_590, batch = "m1")
+        }
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null }
+        c.locationAnswered(true)
+        waitFor("the read") { c.ui.value.summary.moving == 5 && !c.ui.value.busy }
+        assertEquals("5 wait for Android, and Put them back is for them", "m1", c.ui.value.result?.batch)
+    }
+
     @Test
     fun aLateAllowOfTheSecondBatchLeavesNoFigureOfTheFirstBatchsBytesAfterAPutBackOfOnlyTheFirst() {
         openReady()
