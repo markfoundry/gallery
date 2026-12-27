@@ -67,7 +67,7 @@ UI = [
     ("P10 freed is nothing backed up", [(P, "val done = ui.summary.freed > 0 || ui.summary.inTrash > 0", "val done = ui.summary.freed > 0")], []),
     ("P11 check live while busy", [(P, "act(FreeUpAction.CHECK, offer.count, locale, enabled = !ui.busy)", "act(FreeUpAction.CHECK, offer.count, locale, enabled = true)")], []),
     ("P12 back up again with none", [(P, ".takeIf { s.backUpAgain > 0 }", "")], []),
-    ("P13 go on never offered", [(P, 'FreeUpText.checkCanGoOn(end) -> listOf(act(FreeUpAction.GO_ON, locale = locale))', 'FreeUpText.checkCanGoOn(end) -> emptyList()')], []),
+    ("P13 go on never offered", [(P, 'FreeUpText.checkCanGoOn(end) -> listOf(act(FreeUpAction.GO_ON, locale = locale, enabled = !ui.busy))', 'FreeUpText.checkCanGoOn(end) -> emptyList()')], []),
     ("P14 stop live while stopping", [(P, "act(FreeUpAction.STOP_MOVE, locale = locale, enabled = !m.stopping)", "act(FreeUpAction.STOP_MOVE, locale = locale, enabled = true)")], []),
     ("P15 progress by items first", [(P, "            c.bytesTotal > 0 -> (c.bytesDone.toFloat() / c.bytesTotal).coerceIn(0f, 1f)\n", "")], []),
     ("P17 could not read is not blocked", [(P, "ui.refusal != null || ui.couldNotRead -> FreeUpStep.BLOCKED", "ui.refusal != null -> FreeUpStep.BLOCKED")], []),
@@ -276,6 +276,10 @@ UI = [
     ("T5 a changed photo is said to stay on the phone", [(X, '${if (r.changed == 1) "It is" else "They are"} on this phone or in Trash.")', '${if (r.changed == 1) "It stays" else "They stay"} on this phone.")')], []),
     ("T6 a changed photo in Trash has no way to Trash", [(P, "val trashHoldsSome = inTrashNow || r.changed > 0", "val trashHoldsSome = inTrashNow")], []),
     ("T7 a changed photo has a second Open Trash", [(P, "trashAction = !trashHoldsSome", "trashAction = !inTrashNow")], []),
+    ("W3 a notification tap stacks a second MainActivity", [(mutate.M + "AppLaunch.kt", "Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or Intent.FLAG_ACTIVITY_SINGLE_TOP", "Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED")], ["com.markfoundry.gallery.AppLaunchTest", "com.markfoundry.gallery.icon.LauncherGlueTest"]),
+    ("T8 a note that asks the engine again looks live while busy", [(P, "listOf(act(FreeUpAction.TRY_AGAIN, locale = locale, enabled = !ui.busy))))\n            return@buildList", "listOf(act(FreeUpAction.TRY_AGAIN, locale = locale))))\n            return@buildList")], []),
+    ("T9 the refusal's Try again looks live while busy", [(P, "enabled = it != FreeUpAction.TRY_AGAIN || !ui.busy", "enabled = true")], []),
+    ("T10 Go on looks live while busy", [(P, "listOf(act(FreeUpAction.GO_ON, locale = locale, enabled = !ui.busy))", "listOf(act(FreeUpAction.GO_ON, locale = locale))")], []),
 ]
 
 if __name__ == "__main__":

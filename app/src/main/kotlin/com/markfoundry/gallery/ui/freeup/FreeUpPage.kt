@@ -173,9 +173,10 @@ object FreeUpPages {
     private fun blocked(ui: FreeUpUi, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
         val refusal = ui.refusal
         if (refusal == null) {
-            add(FreeUpBlock.Note(FreeUpText.COULD_NOT_READ, NoteTone.WARNING, listOf(act(FreeUpAction.TRY_AGAIN, locale = locale))))
+            add(FreeUpBlock.Note(FreeUpText.COULD_NOT_READ, NoteTone.WARNING, listOf(act(FreeUpAction.TRY_AGAIN, locale = locale, enabled = !ui.busy))))
         } else {
-            val action = FreeUpText.refusalAction(refusal, ui.locationAsked)?.let { act(it, locale = locale) }
+            // Try again asks the engine: a second tap while it does nothing, and the button looks it.
+            val action = FreeUpText.refusalAction(refusal, ui.locationAsked)?.let { act(it, locale = locale, enabled = it != FreeUpAction.TRY_AGAIN || !ui.busy) }
             // Two of them pass by themselves (a backup or an import finishing): a calm note, not a warning.
             val tone = if (refusal == FreeUpRefusal.BACKUP_RUNNING || refusal == FreeUpRefusal.VAULT_IMPORT_OPEN) NoteTone.INFO else NoteTone.WARNING
             add(FreeUpBlock.Note(FreeUpText.refusal(refusal, ui.driveName), tone, listOfNotNull(action)))
@@ -188,7 +189,7 @@ object FreeUpPages {
         val drive = ui.driveName
         addAll(standing(ui, locale, zone))
         if (offer == null) {
-            add(FreeUpBlock.Note(FreeUpText.COULD_NOT_READ, NoteTone.WARNING, listOf(act(FreeUpAction.TRY_AGAIN, locale = locale))))
+            add(FreeUpBlock.Note(FreeUpText.COULD_NOT_READ, NoteTone.WARNING, listOf(act(FreeUpAction.TRY_AGAIN, locale = locale, enabled = !ui.busy))))
             return@buildList
         }
         if (ui.choosing && ui.summary.verified > 0) {
@@ -227,7 +228,7 @@ object FreeUpPages {
         val checked = ui.summary.verified + ui.summary.noMatch.values.sum()
         val text = FreeUpText.checkEnded(end, checked, ui.driveName, locale) ?: return null
         val actions = when {
-            FreeUpText.checkCanGoOn(end) -> listOf(act(FreeUpAction.GO_ON, locale = locale))
+            FreeUpText.checkCanGoOn(end) -> listOf(act(FreeUpAction.GO_ON, locale = locale, enabled = !ui.busy))
             end == CheckEnd.LOCATION_ACCESS_LOST -> listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale))
             else -> emptyList()
         }

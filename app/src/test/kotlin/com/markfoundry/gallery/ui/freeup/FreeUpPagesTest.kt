@@ -661,6 +661,25 @@ class FreeUpPagesTest {
         assertFalse(page(ready.copy(result = lost, busy = true)).notes().first { it.actions.isNotEmpty() }.actions.single().enabled)
     }
 
+    @Test
+    fun everyButtonOfANoteThatAsksTheEngineLooksDisabledWhileSomethingRuns() {
+        fun FreeUpPage.tryAgain() = notes().first { n -> n.actions.any { it.action == FreeUpAction.TRY_AGAIN } }.actions.single { it.action == FreeUpAction.TRY_AGAIN }
+        // The offer could not be read, and the drive is not connected: both lead to Try again.
+        val unread = loaded().copy(offer = null)
+        val notConnected = loaded().copy(offer = null, refusal = FreeUpRefusal.NOT_CONNECTED)
+        for (ui in listOf(unread, notConnected)) {
+            assertTrue(page(ui).tryAgain().enabled)
+            assertFalse("a second tap while busy does nothing, and the button says so", page(ui.copy(busy = true)).tryAgain().enabled)
+        }
+        val couldNotRead = loaded().copy(loaded = true, couldNotRead = true, offer = null)
+        assertFalse(page(couldNotRead.copy(busy = true)).tryAgain().enabled)
+        // A check that stopped on its own and can go on: Go on starts a check, so it looks disabled while busy too.
+        val stopped = loaded(check = FreeUpCheckState(lastEnd = CheckEnd.DESTINATION_GONE), summary = aSummary(noMatch = mapOf(FreeUpWhy.COPY_MISSING to 4)).copy(verified = 0)).copy(choosing = true)
+        val goOn = { ui: FreeUpUi -> page(ui).notes().first { n -> n.actions.any { it.action == FreeUpAction.GO_ON } }.actions.single { it.action == FreeUpAction.GO_ON } }
+        assertTrue(goOn(stopped).enabled)
+        assertFalse(goOn(stopped.copy(busy = true)).enabled)
+    }
+
     // ---- Round 2 of the review ----
 
     private fun FreeUpPage.headline() = blocks.filterIsInstance<FreeUpBlock.Headline>().single()
