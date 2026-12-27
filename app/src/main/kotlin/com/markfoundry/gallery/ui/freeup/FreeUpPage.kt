@@ -150,7 +150,9 @@ object FreeUpPages {
             add(FreeUpBlock.Note(FreeUpText.COULD_NOT_READ, NoteTone.WARNING, listOf(act(FreeUpAction.TRY_AGAIN, locale = locale))))
         } else {
             val action = FreeUpText.refusalAction(refusal)?.let { act(it, locale = locale) }
-            add(FreeUpBlock.Note(FreeUpText.refusal(refusal, ui.driveName), NoteTone.WARNING, listOfNotNull(action)))
+            // Two of them pass by themselves (a backup or an import finishing): a calm note, not a warning.
+            val tone = if (refusal == FreeUpRefusal.BACKUP_RUNNING || refusal == FreeUpRefusal.VAULT_IMPORT_OPEN) NoteTone.INFO else NoteTone.WARNING
+            add(FreeUpBlock.Note(FreeUpText.refusal(refusal, ui.driveName), tone, listOfNotNull(action)))
         }
         addAll(standing(ui, locale, zone))
     }

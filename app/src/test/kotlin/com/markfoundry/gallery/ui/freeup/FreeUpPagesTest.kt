@@ -237,7 +237,8 @@ class FreeUpPagesTest {
             assertEquals("$r", FreeUpStep.BLOCKED, p.step)
             val note = p.notes().first()
             assertEquals("$r", FreeUpText.refusal(r, DRIVE), note.text)
-            assertEquals("$r", NoteTone.WARNING, note.tone)
+            val passesByItself = r == FreeUpRefusal.BACKUP_RUNNING || r == FreeUpRefusal.VAULT_IMPORT_OPEN
+            assertEquals("$r", if (passesByItself) NoteTone.INFO else NoteTone.WARNING, note.tone)
             assertEquals("$r", listOfNotNull(FreeUpText.refusalAction(r)), note.actions.map { it.action })
             assertTrue("$r: no Check button on a page that cannot start", p.actions().none { it == FreeUpAction.CHECK })
         }
