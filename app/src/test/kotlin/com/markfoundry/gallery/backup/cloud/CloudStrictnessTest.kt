@@ -79,6 +79,20 @@ class CloudStrictnessTest {
     }
 
     @Test
+    fun aMarkerVersionPastIntIsANewerOneAndNeverDamage() {
+        for (v in listOf<Any>(3_000_000_000L, Long.MAX_VALUE, java.math.BigInteger("99999999999999999999"))) {
+            assertEquals("$v", Int.MAX_VALUE, CloudRepo.repoOf(JSONObject().put("gcb", v))?.version)
+        }
+        assertNull(CloudRepo.repoOf(JSONObject().put("gcb", -3_000_000_000L)))
+        assertNull(CloudRepo.repoOf(JSONObject().put("gcb", java.math.BigInteger("-99999999999999999999"))))
+        assertEquals(Int.MAX_VALUE, CloudRepo.markerVersion("""{"gcb":99999999999999999999}""".toByteArray()))
+        assertEquals("a version the strict reader cannot parse is still read from the field", 2, CloudRepo.markerVersion("\uFEFF{\"gcb\":2}".toByteArray()))
+        assertEquals(1, CloudRepo.markerVersion("""{"gcb":1,"gcb":1}""".toByteArray()))
+        assertNull("no version said", CloudRepo.markerVersion("garbage".toByteArray()))
+        assertTrue(CloudRepo.isNewer("""{"gcb":2}""".toByteArray()) && !CloudRepo.isNewer("""{"gcb":1}""".toByteArray()) && !CloudRepo.isNewer("garbage".toByteArray()))
+    }
+
+    @Test
     fun aSegmentHeaderAndAMarkerWithNumbersThatAreNotWholeAreNotRead() {
         assertEquals(2 to emptyList<Int>(), CloudEntry.header(JSONObject().put("seg", 1).put("seq", 2)))
         assertEquals(2 to listOf(1), CloudEntry.header(JSONObject().put("seg", 1L).put("seq", 2L).put("replaces", org.json.JSONArray(listOf(1)))))
@@ -87,7 +101,7 @@ class CloudStrictnessTest {
         for (bad in listOf<Any>(1.5, java.math.BigDecimal.ONE, "1", 0)) assertNull("replaces $bad", CloudEntry.header(JSONObject().put("seg", 1).put("seq", 2).put("replaces", org.json.JSONArray(listOf(bad)))))
         assertNull(CloudEntry.header(JSONObject().put("seg", 1).put("seq", 2).put("replaces", 5)))
         assertEquals(CloudRepo.Repo(1, "x"), CloudRepo.repoOf(JSONObject().put("gcb", 1).put("check", "x")))
-        for (bad in listOf<Any>(1.0, 1.5, java.math.BigDecimal.ONE, "1", true, 4_294_967_297L)) assertNull("gcb $bad", CloudRepo.repoOf(JSONObject().put("gcb", bad).put("check", "x")))
+        for (bad in listOf<Any>(1.0, 1.5, java.math.BigDecimal.ONE, "1", true)) assertNull("gcb $bad", CloudRepo.repoOf(JSONObject().put("gcb", bad).put("check", "x")))
         assertNull("a check that is not text is no check", CloudRepo.repoOf(JSONObject().put("gcb", 1).put("check", 5))?.check)
     }
 

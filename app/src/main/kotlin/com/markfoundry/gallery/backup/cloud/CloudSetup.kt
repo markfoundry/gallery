@@ -31,7 +31,7 @@ object CloudSetup {
             val repo = s3.getMarker()
             val parsed = repo?.let(CloudRepo::parseRepo)
             // A version above ours is a newer format whatever else the file holds.
-            if (parsed != null && parsed.version > CloudFormat.VERSION) return Probe.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
+            if (repo != null && CloudRepo.isNewer(repo)) return Probe.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
             if (parsed?.check != null) return Probe.Existing(parsed.check)
             if (repo == null && first.isEmpty()) return Probe.New
             // No usable marker (it is missing, hidden or damaged) next to a key object: a repository whose marker is to be written again, once its code opens the key object.
@@ -67,6 +67,7 @@ object CloudSetup {
         if (!CloudRepo.usable(master)) return Created.EmptyKey
         try {
             s3.getMarker()?.let { marker ->
+                if (CloudRepo.isNewer(marker)) return Created.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
                 // This very repository, made a moment ago by a setup whose last step on the phone failed (no room, a Keystore that failed): the marker is for this code and
                 // the key object opens to this key, so there is nothing to make and nothing to refuse.
                 return if (CloudRepo.parseRepo(marker)?.isFor(code) == true && opensTo(s3, code, master)) Created.Done else Created.Occupied
@@ -92,9 +93,9 @@ object CloudSetup {
     fun writeMarker(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created {
         if (!CloudRepo.usable(master)) return Created.EmptyKey
         try {
-            val now = s3.getMarker()?.let(CloudRepo::parseRepo)
-            if (now != null && now.version > CloudFormat.VERSION) return Created.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
-            if (now?.isFor(code) == true) return Created.Done
+            val marker = s3.getMarker()
+            if (marker != null && CloudRepo.isNewer(marker)) return Created.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
+            if (marker?.let(CloudRepo::parseRepo)?.isFor(code) == true) return Created.Done
             return putMarker(s3, code, live)
         } catch (e: IOException) {
             return Created.Failed((CloudErrors.classify(e) as? CloudFailure)?.why, e)

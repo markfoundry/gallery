@@ -264,21 +264,47 @@ object CloudRepo {
     }
 
     fun parseRepo(bytes: ByteArray): Repo? = try {
-        val text = String(bytes, Charsets.UTF_8)
-        if (!StrictJson.isValid(text)) null else repoOf(JSONObject(text))
+        val text = Utf8.strict(bytes)
+        if (text == null || !StrictJson.isValid(text)) null else repoOf(JSONObject(text))
     } catch (e: JSONException) {
         null
     }
 
-    /** The marker a parsed `repo.json` holds: `gcb` must be an `Int` or a `Long` in range (a fraction or a text is no version), `check` a string or nothing. */
+    /**
+     * The marker a parsed `repo.json` holds: `gcb` must be an `Int` or a `Long` (a fraction or a text is no version), `check` a string or nothing. **A version above `Int` is a
+     * newer one** (a `Long` or a `BigInteger` that big is clamped to [Int.MAX_VALUE]), never damage: a marker that says it is of a format far ahead of this one must not be taken for a
+     * damaged one and written over.
+     */
     internal fun repoOf(o: JSONObject): Repo? {
         val version = when (val g = o.opt("gcb")) {
             is Int -> g
-            is Long -> if (g in Int.MIN_VALUE..Int.MAX_VALUE) g.toInt() else null
+            is Long -> if (g > Int.MAX_VALUE) Int.MAX_VALUE else if (g < Int.MIN_VALUE) null else g.toInt()
+            is java.math.BigInteger -> if (g.signum() > 0) Int.MAX_VALUE else null
             else -> null
         }
         return version?.let { Repo(it, o.opt("check") as? String) }
     }
+
+    private val gcbField = Regex("""["']gcb["']\s*[:=]>?\s*["']?\+?(\d{1,64})""")
+
+    /**
+     * The version a marker's bytes **say**, or null when they say none. First as strict JSON ([parseRepo]); when that fails (a byte-order mark, a key twice, nesting past the limit,
+     * invalid UTF-8, a number as a text) **by looking for the field itself**, so a marker of a newer format that this reader cannot parse is still seen as newer. A number past
+     * [Int.MAX_VALUE] is [Int.MAX_VALUE].
+     */
+    fun markerVersion(bytes: ByteArray): Int? {
+        parseRepo(bytes)?.let { return it.version }
+        val digits = gcbField.find(String(bytes, Charsets.UTF_8))?.groupValues?.get(1) ?: return null
+        val n = java.math.BigInteger(digits)
+        return if (n > java.math.BigInteger.valueOf(Int.MAX_VALUE.toLong())) Int.MAX_VALUE else n.toInt()
+    }
+
+    /**
+     * Whether a marker is of a format newer than this reader's. **A marker that exists and says it is newer is never written over**, however it is spelled: only one that
+     * says nothing about a version above 1 (missing, garbage, a text for the version, an old one with another check) is taken for a damaged marker of ours and repaired
+     * once the key object opens.
+     */
+    fun isNewer(bytes: ByteArray): Boolean = (markerVersion(bytes) ?: 0) > CloudFormat.VERSION
 
     /** The key object: [master] wrapped by a key made from [code]. */
     fun wrapMaster(code: CloudCode, master: ByteArray): ByteArray =

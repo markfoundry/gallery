@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup.cloud
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -56,7 +57,11 @@ class StrictJsonTest {
     fun nestingDeeperThanTheLimitIsRefused() {
         val ok = StrictJson.MAX_DEPTH
         valid("[".repeat(ok) + "]".repeat(ok), "{\"a\":".repeat(ok) + "1" + "}".repeat(ok))
-        invalid("[".repeat(ok + 2) + "]".repeat(ok + 2), "{\"a\":".repeat(ok + 2) + "1" + "}".repeat(ok + 2))
+        // The limit is in levels: 16 are accepted (a scalar inside the sixteenth is fine), 17 and 18 are not.
+        assertEquals(16, ok)
+        invalid("[".repeat(17) + "]".repeat(17), "{\"a\":".repeat(17) + "1" + "}".repeat(17), "[".repeat(18) + "]".repeat(18), "{\"a\":".repeat(18) + "1" + "}".repeat(18))
+        valid("[".repeat(16) + "1" + "]".repeat(16), "[[[[[[[[[[[[[[[{}]]]]]]]]]]]]]]]")
+        invalid("[[[[[[[[[[[[[[[[{}]]]]]]]]]]]]]]]]")
         // A hostile depth does not overflow the stack.
         invalid("[".repeat(100_000))
     }

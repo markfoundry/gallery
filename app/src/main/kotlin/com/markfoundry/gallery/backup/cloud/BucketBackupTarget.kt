@@ -104,10 +104,11 @@ class BucketBackupTarget(
         if (verified) return
         try {
             s3.list("", maxKeys = 1)
-            val repo = s3.getMarker()?.let(CloudRepo::parseRepo)
+            val marker = s3.getMarker()
+            val repo = marker?.let(CloudRepo::parseRepo)
             // Only the repository's version is a reason to stop here. Its `check` says nothing that opening the key object does not say better,
             // so a check that does not match (a changed or damaged repo.json) never blocks a backup: opening `k` with this phone's key is the test.
-            if (repo != null && repo.version > CloudFormat.VERSION) throw CloudUnavailable(CloudWhy.NEWER_FORMAT)
+            if (marker != null && CloudRepo.isNewer(marker)) throw CloudUnavailable(CloudWhy.NEWER_FORMAT)
             checkKeyObject()
             // The key object opens to this phone's key, so this is our repository: a marker that is missing, hidden or damaged is written again (a new phone's
             // look at the folder tells a repository from files of someone else's by it), and read back.

@@ -789,6 +789,42 @@ class CloudResilienceTest {
         assertTrue("it was written", written)
     }
 
+    /** Markers that say they are of a format newer than this reader's, spelled so that a strict reader cannot parse them (or reads the number as damage). */
+    private val newerMarkers = listOf(
+        "a byte-order mark" to "\uFEFF{\"gcb\":2}".toByteArray(),
+        "a key twice" to """{"gcb":2,"gcb":2,"check":"x"}""".toByteArray(),
+        "nested too deep" to ("""{"gcb":2,"x":""" + "[".repeat(20) + "]".repeat(20) + "}").toByteArray(),
+        "past Int" to """{"gcb":3000000000}""".toByteArray(),
+        "the largest Long" to """{"gcb":9223372036854775807}""".toByteArray(),
+        "past Long" to """{"gcb":99999999999999999999}""".toByteArray(),
+        "a text for the number" to """{"gcb":"2"}""".toByteArray(),
+        "a comment" to """{"gcb":2} // newer""".toByteArray(),
+        "bytes that are not UTF-8" to byteArrayOf('{'.code.toByte(), '"'.code.toByte(), 'n'.code.toByte(), '"'.code.toByte(), ':'.code.toByte(), '"'.code.toByte(), 0xFF.toByte(), '"'.code.toByte(), ','.code.toByte()) + """"gcb":2}""".toByteArray(),
+    )
+
+    @Test
+    fun aMarkerThatSaysItIsNewerIsNeverWrittenOverHoweverItIsSpelled() {
+        for ((what, bytes) in newerMarkers) {
+            rig.server.objects["repo.json"] = FakeS3Server.Stored(bytes, emptyMap())
+            val before = rig.server.requests.size
+            val r = engine().run(listOf(phone.add(500L + what.length, size = 200)))
+            assertEquals(what, BackupEnd.Cloud(CloudWhy.NEWER_FORMAT), r.end)
+            assertArrayEquals("$what: the marker is as it was", bytes, rig.objectBytes("repo.json"))
+            assertTrue("$what: nothing was written", rig.server.requests.drop(before).none { it.method == "PUT" || it.method == "DELETE" || it.method == "POST" })
+        }
+    }
+
+    @Test
+    fun aMarkerThatSaysNothingNewerIsStillRepairedOnceTheKeyObjectOpens() {
+        // A key twice, a number as a text, a version of 1 that a strict reader cannot parse, and plain garbage: a damaged marker of ours, not a newer one.
+        for (text in listOf("""{"gcb":1,"gcb":1,"check":"x"}""", """{"gcb":"1"}""", "\uFEFF{\"gcb\":1}", "garbage", "", """{"gcb":0}""")) {
+            rig.server.objects["repo.json"] = FakeS3Server.Stored(text.toByteArray(), emptyMap())
+            val r = engine().run(listOf(phone.add(600L + text.length, size = 200)))
+            assertEquals("[$text]", BackupEnd.Complete, r.end)
+            assertTrue("[$text] was written again", CloudRepo.parseRepo(rig.objectBytes("repo.json"))?.isFor(rig.code) == true)
+        }
+    }
+
     @Test
     fun aRepoJsonOfANewerVersionIsRefusedWhateverElseItHoldsOrLacks() {
         for (text in listOf("""{"gcb":2}""", """{"gcb":9,"check":5}""", """{"gcb":2,"check":"${CloudRepo.check(rig.code)}"}""")) {

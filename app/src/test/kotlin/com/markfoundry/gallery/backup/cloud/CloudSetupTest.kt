@@ -231,6 +231,19 @@ class CloudSetupTest {
     }
 
     @Test
+    fun aMarkerThatSaysItIsNewerIsRefusedByEveryStepOfTheSetupWhateverItsSpelling() {
+        rig.writeRepo()
+        for ((what, text) in listOf("a byte-order mark" to "\uFEFF{\"gcb\":2}", "a key twice" to """{"gcb":2,"gcb":2}""", "past Int" to """{"gcb":3000000000}""", "past Long" to """{"gcb":99999999999999999999}""", "a text" to """{"gcb":"2"}""")) {
+            rig.server.objects["repo.json"] = FakeS3Server.Stored(text.toByteArray(), emptyMap())
+            assertEquals(what, CloudWhy.NEWER_FORMAT, (CloudSetup.probe(rig.s3()) as CloudSetup.Probe.Failed).why)
+            assertEquals(what, CloudWhy.NEWER_FORMAT, (CloudSetup.writeMarker(rig.s3(), rig.code, rig.master) as CloudSetup.Created.Failed).why)
+            assertEquals(what, CloudWhy.NEWER_FORMAT, (CloudSetup.create(rig.s3(), rig.code, rig.master) as CloudSetup.Created.Failed).why)
+            assertArrayEquals(what, text.toByteArray(), rig.objectBytes("repo.json"))
+        }
+        assertTrue(puts().isEmpty())
+    }
+
+    @Test
     fun theRecoveryCodeOpensTheRepositoryAndOnlyTheKeyObjectDecides() {
         rig.writeRepo()
         val ok = CloudSetup.open(rig.s3(), rig.code) as CloudSetup.Opened.Ok

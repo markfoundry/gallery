@@ -5,7 +5,7 @@ package com.markfoundry.gallery.backup.cloud
  * with a leading zero is read as octal, `0x10` as hex, a bare word or a single-quoted string as a string, a key given twice keeps the last value, `;` and `=>` separate
  * keys and values, comments are skipped), so a line read there could mean something else than the same line read here. The index's lines and `repo.json` are looked at by
  * this first, so **both read exactly the same set of texts** (docs/CLOUD_BACKUP.md section 5): one that is not strict JSON is damaged, whatever `org.json` would have made of it.
- * Keys within one object must differ (a duplicate is damage, not "the last one wins"); nesting is limited to [MAX_DEPTH].
+ * Keys within one object must differ (a duplicate is damage, not "the last one wins"); **at most [MAX_DEPTH] levels of nesting** (the top-level object or array is level 1).
  */
 internal object StrictJson {
     const val MAX_DEPTH = 16
@@ -38,8 +38,8 @@ internal object StrictJson {
             i++
         }
 
+        /** [depth] is the number of containers this value sits in (0 at the top); an object or an array is one more level, and more than [MAX_DEPTH] levels are refused. */
         fun value(depth: Int) {
-            if (depth > MAX_DEPTH) throw Bad()
             when (peek()) {
                 '{' -> obj(depth)
                 '[' -> array(depth)
@@ -57,6 +57,7 @@ internal object StrictJson {
         }
 
         private fun obj(depth: Int) {
+            if (depth + 1 > MAX_DEPTH) throw Bad()
             expect('{')
             skipSpace()
             val keys = HashSet<String>()
@@ -85,6 +86,7 @@ internal object StrictJson {
         }
 
         private fun array(depth: Int) {
+            if (depth + 1 > MAX_DEPTH) throw Bad()
             expect('[')
             skipSpace()
             if (peek() == ']') {
