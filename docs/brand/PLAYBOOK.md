@@ -112,7 +112,7 @@ Each rule has why, test, and the checklist items (K) it feeds. Every test has a 
 
 ## 3. Light and depth recipe for a rendered icon
 
-Everything here is tuned to what the existing renderer can do (`tools/icon3d/render.swift` on branch `feat/icon3d`): SceneKit offscreen on Metal with physically based materials and clear coat, three directional lights, a drawn studio environment map, a 4096 shadow map with 48 samples, screen-space ambient occlusion, 4x multisampling, 2048 px output, plus a CPU ray tracer for glass, plus CoreGraphics for textures, gradients, shadows and noise. Numbers marked (JUDGEMENT) are house numbers drawn from W8, W9, W12, W13, W14 and from what worked in round 2.
+Everything here is tuned to what the existing renderer can do (the round-2 renderer, `render.swift`; its source was never merged and is not kept, so there is no path to give): SceneKit offscreen on Metal with physically based materials and clear coat, three directional lights, a drawn studio environment map, a 4096 shadow map with 48 samples, screen-space ambient occlusion, 4x multisampling, 2048 px output, plus a CPU ray tracer for glass, plus CoreGraphics for textures, gradients, shadows and noise. Numbers marked (JUDGEMENT) are house numbers drawn from W8, W9, W12, W13, W14 and from what worked in round 2.
 
 ### 3.1 Lights
 
@@ -425,7 +425,7 @@ Star items (9) must all pass. **Pass mark: at least 22 of 25 and every star item
 
 **Round 1 (four flat concepts: Kaki flat persimmon with a lens eye, Blink, Peel, Dot Kaki).** Owner verdict, 25 Dec: "none icon is good", and the wish for the finish of the big three: three-dimensional, an image, not a drawn glyph. Why they failed against this playbook (JUDGEMENT, from the round-1 notes and the owner's words): single flat colour with no light (R6, R7 absent); read as UI glyphs, not as an object; Kaki carried a lens (crowded, K3) and was read as a tomato or a strawberry in early drafts; Blink was a smiling square (a common idea); Peel read as a note or a file; Dot Kaki turned to noise at 48 px and its dark tile disappeared on dark wallpapers (K3, K8, K22).
 
-**Round 2 (four rendered concepts, files in `gallery-wt/icon3d/tmp/icon`).** Rendered, looked at, and measured on 25 Dec 2026. The owner rejected this round too and, as far as the notes show, did not say why. The honest reading (JUDGEMENT, not the owner's words): the craft is good (no banding in any layer: longest identical-colour run 5 to 11 px; clean edges; consistent upper-left light). What fails is concept and ownability: all four contain a sun over water or hills, or a lens; all four are a single centred object on a plain gradient tile; the silhouettes are the masks themselves (square, disc) in three of four.
+**Round 2 (four rendered concepts; the layers were in a scratch folder of a worktree that is gone, and the Orb files that were checked in were removed in commit `829935a4`, so `git show 829935a4^:docs/brand/old/<file>` reads them).** Rendered, looked at, and measured on 25 Dec 2026. The owner rejected this round too and, as far as the notes show, did not say why. The honest reading (JUDGEMENT, not the owner's words): the craft is good (no banding in any layer: longest identical-colour run 5 to 11 px; clean edges; consistent upper-left light). What fails is concept and ownability: all four contain a sun over water or hills, or a lens; all four are a single centred object on a plain gradient tile; the silhouettes are the masks themselves (square, disc) in three of four.
 
 Measured (script in Appendix B, run on the round-2 layers). Disclosure: the shadow cut (alpha above 10%) and the radius-based safe-zone rule were set after I had looked at the round-2 layers; an earlier cut at 3% flagged faint shadow tails on three of the four. No verdict below depends on K11, because every concept is rejected on other star items. I viewed every `-512.png`, the mask sheets for all four concepts, and my own contact sheets.
 
@@ -493,10 +493,10 @@ Weak or unsafe, ignored: hype wording ("top of their field", "museum quality", "
 
 ## Appendix A. Test commands (macOS, ffmpeg and python3 only)
 
-All commands except A8 (a procedure) were run on 2026-12-25 against the round-2 files. Set the variables first. Work in `tmp/` (untracked). `-frames:v 1` is needed when a colour source is an input.
+All commands except A8 (a procedure) were run on 2026-12-25 against the round-2 files (since removed, see section 9; the variables below point at the round-5 files that `tools/icon3d/round5.sh` writes). Set the variables first. Work in `tmp/` (untracked). `-frames:v 1` is needed when a colour source is an input.
 
 ```sh
-D=~/markLab/gallery-wt/icon3d/tmp/icon; N=orb; O=tmp/t; mkdir -p $O
+D=tmp/r5; N=bloomsunrise; O=tmp/t; mkdir -p $O   # D: the folder `tools/icon3d/round5.sh` fills (NAME-512.png, NAME-bg.png, NAME-fg.png, NAME-mono.png)
 # A1 squint: one blob must dominate
 ffmpeg -v error -y -i $D/$N-512.png -vf "scale=256:256:flags=area,gblur=sigma=9" $O/blur.png
 # A2 grayscale
@@ -508,7 +508,7 @@ ffmpeg -v error -y -i $D/$N-512.png -vf "scale=24:24:flags=area,scale=256:256:fl
 ffmpeg -v error -y -i $D/$N-fg.png -vf "alphaextract,scale=108:108:flags=area" $O/sil.png
 # A5 mask: composite, cut a circle of the 72 dp window, place on a wallpaper (change the geq for other shapes:
 #    squircle: lte(pow(abs(X-W/2)/(W/3),4)+pow(abs(Y-H/2)/(H/3),4),1))
-#    the full eight-mask sheet is `swift tools/icon3d/render.swift sheet tmp/icon <concept>` on branch feat/icon3d
+#    the full mask sheet of a round-5 icon is `$D/$N-masks.png`, written by `tools/icon3d/round5.sh`
 ffmpeg -v error -y -f lavfi -i "color=c=0x0B0D10:s=200x200" -i $D/$N-bg.png -i $D/$N-fg.png \
   -filter_complex "[1][2]overlay=format=auto,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lte(hypot(X-W/2,Y-H/2),W/3),255,0)',scale=96:96:flags=area[i];[0][i]overlay=52:52" \
   -frames:v 1 $O/mask-circle-dark.png

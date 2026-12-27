@@ -54,13 +54,13 @@ All of this is in the app's private storage. Other apps cannot read it. Android'
 
 Settings > Privacy in the app lists every file with its size.
 
-## What never leaves your phone
+## What stays on your phone
 
-Your photos, videos, locations, face data, names, tags, searches and settings are never sent anywhere. The app has no account, no sign-in and no server of ours.
+Your face data, names, tags, searches and settings are never sent anywhere. Your photos and videos, with what is inside them such as the place they were taken, leave the phone only in a cloud backup you set up: encrypted on your phone first, to a bucket of your own (see the short version above). The app has no account, no sign-in and no server of ours.
 
 When you use Share, the file you pick goes to the app you pick, as with any Android app. The app removes the photo's location from the shared copy by default. You can change that in Settings.
 
-## The one network use: model downloads
+## Network use: model downloads
 
 Some features need AI model files that are too big to put inside the app. The app downloads them after you say yes.
 
@@ -101,7 +101,7 @@ The Vault is a locked place for photos and videos you want out of the main libra
 
 ## Location data
 
-Photos can carry the place they were taken. With the photo-location permission the app reads that place from your own photos, keeps it in an index on your phone, and uses it for the Map and Trips. It is never sent anywhere. Sharing removes it from the shared copy by default.
+Photos can carry the place they were taken. With the photo-location permission the app reads that place from your own photos, keeps it in an index on your phone, and uses it for the Map and Trips. The app sends it nowhere itself. It is inside each photo's file, so a cloud backup you set up carries it, encrypted with the file. Sharing removes it from the shared copy by default.
 
 ## Children
 

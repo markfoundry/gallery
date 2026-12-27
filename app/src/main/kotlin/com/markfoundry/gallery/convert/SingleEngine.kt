@@ -20,6 +20,7 @@ import com.markfoundry.gallery.data.fileDateMs
 import com.markfoundry.gallery.data.isSet
 import com.markfoundry.gallery.edit.ReplaceRules
 import com.markfoundry.gallery.edit.SaveRules
+import com.markfoundry.gallery.icon.IconSwitchHold
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.EnumMap
@@ -684,7 +685,8 @@ class SingleEngine private constructor(private val app: Context) {
         override suspend fun putOriginalBack(id: Long): SingleUndo.PutBack {
             val item = replaced[id] ?: return SingleUndo.PutBack.FAILED
             val writes = actions?.originals ?: return SingleUndo.PutBack.FAILED
-            return when (val r = writes.undoReplace(item)) {
+            // Undo can need the system write dialog, which only the activity can show: the icon switch waits for it.
+            return when (val r = IconSwitchHold.during("undo compress replace") { writes.undoReplace(item) }) {
                 is ReplaceOutcome.Replaced -> if (r.pastEarlierReplace) SingleUndo.PutBack.DONE_WITH_LATER else SingleUndo.PutBack.DONE
                 is ReplaceOutcome.Failed -> if (r.problem == ReplaceProblem.ORIGINAL_SAVED_AS_COPY) SingleUndo.PutBack.SAVED_AS_COPY else SingleUndo.PutBack.FAILED
                 else -> SingleUndo.PutBack.FAILED

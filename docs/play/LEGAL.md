@@ -183,7 +183,7 @@ Not examined at all: other US states (for example Colorado, Connecticut, Virgini
 Conditions for A (each is true in the code today unless marked):
 
 1. People stays off until the user taps "Turn on People" on the consent screen. No face code runs before that (`ml/PeopleRuntime.kt`, `ml/Consent.kt`).
-2. Face vectors and names never leave the phone: encrypted, excluded from backup, no sync, and the log lines I read in `ml/` and `ui/people/` name no face, vector or person. Keep it that way: any future cloud backup, sync or support upload that touches faces turns the on-device reasoning above upside down. This needs a note in the project rules.
+2. Face vectors and names never leave the phone: encrypted, excluded from backup, no sync, and the log lines I read in `ml/` and `ui/people/` name no face, vector or person. The cloud backup (`docs/CLOUD_BACKUP.md`) carries photos, their thumbnails and an index of file metadata, and nothing in `backup/` reads face data. Keep it that way: any change that sends face vectors or names through it, and any sync or support upload that touches faces, turns the on-device reasoning above upside down. This needs a note in the project rules.
 3. "Delete all face data" and "Turn off People" stay in the app (they exist, `ui/people/PeopleSettings.kt`).
 4. The privacy policy keeps the "Faces (People)" section, including what is stored, where, how to delete, and that the data is never sent (it does).
 5. Words: say "face grouping" and "People". Do not say "face recognition", "identify", "verify" or "match people" in the app, listing or screenshots.
@@ -290,6 +290,10 @@ If a paid version is ever added, "is free to use" must be reworded first.
 **Settings > About, the "Network" row** (same file): it now says "The only connection Photos makes...". New text, so a rename does not touch it:
 
 > `"No links, no update checks, no account. The only connection $name makes is a model download you allowed."`
+
+**Update, 28 Dec 2026:** the cloud backup (merged 27 Dec) is a second connection, so that sentence stopped being true. The row now reads (`PrivacyLinksTest` pins it):
+
+> `"No links, no update checks, no account. The only connections $name makes are a model download you allowed and, only if you set one up and allow it, a cloud backup to a bucket of your own."`
 
 **Settings > About, the "Working name" row**: delete it when the final name is chosen (it says the name is a working name).
 

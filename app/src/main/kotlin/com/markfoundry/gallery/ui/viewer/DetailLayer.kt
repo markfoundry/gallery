@@ -85,7 +85,8 @@ internal fun DetailLayer(item: MediaItem, state: ZoomState, active: Boolean) {
                 }
         } finally {
             tile = null
-            withContext(NonCancellable + Dispatchers.IO) { source.close() }
+            // NonCancellable first, the dispatcher inside it: switching dispatchers in the same step would throw on the way back from a cancelled coroutine.
+            withContext(NonCancellable) { withContext(Dispatchers.IO) { source.close() } }
         }
     }
 

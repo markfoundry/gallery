@@ -23,6 +23,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -87,7 +88,15 @@ sealed interface LocationOutcome {
  * ([WriteGate], from [MediaActions]): straight through with media management, else the system dialog. Backups live in
  * `no_backup/originals/` ([OriginalBackups]) and are swept at start ([recoverOnce]).
  */
-class OriginalWrites internal constructor(context: Context, private val gate: WriteGate) {
+class OriginalWrites internal constructor(
+    context: Context,
+    private val gate: WriteGate,
+    /** What every entry point that can leave an original in the backups folder calls last ([sweepLater]); the tests count the calls. */
+    private val arm: (OriginalBackups) -> Unit = { folder -> armExpiry(context.applicationContext, folder) },
+    /** Where [WriteGate.changed] runs. */
+    private val main: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val recoveredFlag: AtomicBoolean = recovered,
+) {
     private val app = context.applicationContext
     private val resolver = app.contentResolver
     val backups = OriginalBackups(File(app.noBackupFilesDir, OriginalBackups.DIR))
@@ -132,18 +141,13 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
      * The timer for the first kept backup that is still to expire (a backup made now, or one a settled write left), and a WorkManager job for the
      * same hour that runs when the app is not in front ([OriginalsExpiryWorker]); both delete only what is past its hour.
      */
-    private fun sweepLater() {
-        // Off the caller's thread (it may be the main one): the notes are read from disk.
-        val folder = backups
-        val context = app
-        expiryScope.launch { if (expiry.arm(folder)) OriginalsExpiryWorker.schedule(context, folder) }
-    }
+    private fun sweepLater() = arm(backups)
 
     /** Once per process: old backups go and writes the app died in are put right ([ReplaceEngine.recover]). */
     suspend fun recoverOnce() {
-        if (recovered.get()) return
+        if (recoveredFlag.get()) return
         // Set after the work, not before: a screen that is cancelled first must not skip the recovery for the whole process.
-        val fixed = withContext(Dispatchers.IO) { runCatching { engine.recover() } }.onSuccess { recovered.set(true) }.getOrDefault(0)
+        val fixed = withContext(Dispatchers.IO) { runCatching { engine.recover() } }.onSuccess { recoveredFlag.set(true) }.getOrDefault(0)
         if (fixed > 0) Log.w(TAG, "recoverOnce: put $fixed interrupted writes right")
         sweepLater()
     }
@@ -159,7 +163,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         val cleared = if (mode == DateSaveMode.WRITE_FILE) store.reset(outcome.written) else DateChange.NONE
         val kept = if (outcome.kept.isEmpty()) DateChange.NONE else store.set(outcome.kept)
         val copyDates = if (outcome.copyDates.isEmpty()) DateChange.NONE else store.setKeys(outcome.copyDates.map { (c, ms) -> c.key to ms })
-        withContext(Dispatchers.Main.immediate) { gate.changed() }
+        withContext(main) { gate.changed() }
         sweepLater()
         return DateWriteResult(outcome, cleared, kept, copyDates)
     }
@@ -172,7 +176,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         store.undo(result.kept)
         store.undo(result.copyDates)
         withContext(Dispatchers.IO) { trashCopies(back.copies) }
-        withContext(Dispatchers.Main.immediate) { gate.changed() }
+        withContext(main) { gate.changed() }
         sweepLater()
         return back
     }
@@ -210,7 +214,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
             if (temp.length() != length || !FileSource(temp).use { LocationStrip.isClean(it) }) return@withContext LocationOutcome.Failed(null)
             if (mode == DateSaveMode.COPY) {
                 val copy = insert(item, temp, CopyNames.copy(item.name), item.fileDateMs) ?: return@withContext LocationOutcome.Failed(null)
-                withContext(Dispatchers.Main.immediate) { gate.changed() }
+                withContext(main) { gate.changed() }
                 return@withContext LocationOutcome.Copied(copy)
             }
             // Made from the bytes just read: refused when an unfinished write of the photo was put right in between (the bytes are stale).
@@ -230,7 +234,7 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
             runCatching { resolver.update(uriOf(c.id, c.isVideo), ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }, null, null) }
                 .onFailure { Log.w(TAG, "trashCopies: could not move ${c.id} to Trash", it) }
         }
-        withContext(Dispatchers.Main.immediate) { gate.changed() }
+        withContext(main) { gate.changed() }
     }
 
     private fun uriOf(id: Long, video: Boolean): Uri =
@@ -407,6 +411,11 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         private const val TAG = "OriginalWrites"
         private const val BUFFER = 256 * 1024
         private val recovered = AtomicBoolean(false)
+
+        /** The hour timer for the first kept backup that expires, and its job. Off the caller's thread (it may be the main one): the notes are read from disk. */
+        private fun armExpiry(context: Context, folder: OriginalBackups) {
+            expiryScope.launch { if (expiry.arm(folder)) OriginalsExpiryWorker.schedule(context, folder) }
+        }
 
         /** Waits out the hour of each kept backup; the work is a few file reads, and it is lost with the process (the next start sweeps). */
         private val expiryScope = ExpirySweeper.processScope()

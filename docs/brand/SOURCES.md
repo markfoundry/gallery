@@ -137,7 +137,7 @@ Store screenshots (practitioner; vendor blogs, so advice, not measured results):
 - `docs/PLAN.md` on this branch: working name "Photos"; open item 2 says the verdigris org tile stays and the app needs its own tile hue; card corners 20 dp (from the round-2 notes).
 - `app/src/main/kotlin/com/markfoundry/gallery/ui/theme/Schemes.kt`: the app's own Persimmon scheme (primary #A83E12 light, #FFB599 dark, containers #FFDBCE and #7F2B06), warm neutrals, and Verdigris (#1F6A63) as tertiary. Read on 2026-12-25.
 - Round 1 `docs/ICON.md` (worktree `gallery-wt/icon`): a survey of about 15 gallery-app icons. Only two rows there were confirmed from pages; the rest is the author's memory. Not used as fact.
-- Round 2 `docs/ICON.md` and `tools/icon3d/render.swift` (worktree `gallery-wt/icon3d`): what the renderer really does (physically based materials with clear coat, three directional lights and a drawn studio environment, 4096 shadow map, ambient occlusion, 4x multisampling, a CPU ray tracer for the glass orb). Read 2026-12-25.
+- Round 2 `docs/ICON.md` and `render.swift` (worktree `gallery-wt/icon3d`, since removed; the renderer's source was not kept): what the renderer really does (physically based materials with clear coat, three directional lights and a drawn studio environment, 4096 shadow map, ambient occlusion, 4x multisampling, a CPU ray tracer for the glass orb). Read 2026-12-25.
 
 ## F. Measurements made for this pass (local scripts, untracked, reproducible with Appendix B of the playbook)
 

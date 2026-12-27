@@ -1,14 +1,14 @@
 # Brand kit
 
-One mark: the Leaf bloom (five white leaves turning on a Persimmon tile). The decision record is `ROUND5.md`; the icon story is `../ICON.md`.
+One mark: Bloom sunrise, a bloom of five leaves in five colours (Afterglow) rising over a persimmon hill, on an Ink tile. The decision record is `ROUND5.md`; the icon story is `../ICON.md`.
 
 Everything here is generated. Nothing is drawn by hand and nothing is downloaded.
 
-The kit still draws the Leaf bloom. The app itself ships two launcher icons: the dark Bloom sunrise (Ink / Afterglow, the default) and its light sibling (Day / Daybreak, `tools/icon3d/light.sh`), chosen in Settings > Theme and colour > App icon: see `../ICON.md`, "Light and dark".
+The kit draws the dark icon, which is the app's default. The app ships it next to a light sibling (Day / Daybreak, `tools/icon3d/light.sh`), chosen in Settings > Theme and colour > App icon: see `../ICON.md`, "Light and dark".
 
 ```
-tools/icon3d/apply.sh 1 round5 Persimmon White   # the app's icon layers, icon-512.png, icon-masks.png
-tools/icon3d/round5.sh "Photos"                  # this kit (and site/favicon.png, site/logo.png); the name is live text
+tools/icon3d/apply.sh 6 round5 Ink Afterglow     # the app's icon layers, icon-512.png, icon-masks.png
+tools/icon3d/round5.sh "Photos"                  # this kit, site/favicon.png, site/logo.png and the mark and favicon inside site/index.html; the name is live text
 python3 tools/icon3d/round5-picker.py            # round5-colour-picker.html
 ```
 
@@ -19,8 +19,8 @@ The app name is a working name. Pass another name to `round5.sh` and every locku
 | `icon-512.png` | Store icon: 512 px, RGBA, alpha 255, full square |
 | `icon-masks.png` | The icon under seven launcher masks, on three wallpapers, at 192, 96, 48 and 24 px, and themed |
 | `mark-512.png`, `mark-256.png`, `mark-64.png`, `mark-32.png`, `mark-16.png` | The mark as a squircle on transparent |
-| `mark.svg` | The mark as a vector (tile gradient and leaves) |
-| `mark-mono.svg`, `mark-mono-light.png`, `mark-mono-dark.png` | The leaves alone in one colour (same paths as the themed icon) |
+| `mark.svg` | The mark as a vector: the tile, the hill and the five leaves, each with its own gradient, cut to the rounded square |
+| `mark-mono.svg`, `mark-mono-light.png`, `mark-mono-dark.png` | The glyph alone in one colour, leaves and hill (same paths as the themed icon), cut to the rounded square |
 | `wordmark-light.png`, `wordmark-dark.png` | The name alone, for light and for dark grounds |
 | `lockup-horizontal-*.png`, `lockup-stacked-*.png` | Mark and name: `light`, `dark`, `mono-light`, `mono-dark` |
 | `brand-sheet.html`, `brand-sheet.png` | One page: mark, sizes, colour, type, lockups, rules |
@@ -35,6 +35,8 @@ The app name is a working name. Pass another name to `round5.sh` and every locku
 | `round5/1`, `round5/2`, `round5/4`, `round5/6` | The four round-5 icons in their round-5 colours, ready for `apply.sh <n>` |
 | `PLAYBOOK.md`, `SOURCES.md` | The rules the rounds were judged by, and where they came from |
 
-Colour: Persimmon `#CC4A1E`; tile gradient `#F58B45`, `#D9531F`, `#AE3610`; text on light `#A83E12`; accent on dark `#FFB599`; ink `#1D1B1A`; paper `#FCFAF8`; night `#141312`.
+The mark: Ink tile `#3C3533`, `#201C1B`, `#0F0D0C` (light at the top left); hill `#F0702C` to `#B63A12`; Afterglow bloom `#FFBE45`, `#FF7B4F`, `#FF6C9E`, `#B48CF8`, `#56C4E6` (each leaf a little lighter at its root).
+
+The app and the site: Persimmon `#CC4A1E` (the accent; the hill carries it); persimmon gradient `#F58B45`, `#D9531F`, `#AE3610`; text on light `#A83E12`; accent on dark `#FFB599`; ink `#1D1B1A`; paper `#FCFAF8`; night `#141312`.
 
 The pictures inside the drawn screens of the promotional images are generated shapes. No photograph and no third-party mark is used.
