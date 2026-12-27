@@ -300,7 +300,8 @@ left out, and the end says how many were deleted ("Deleted 119 of 120 items"). A
 there with its reason: "Could not read the Trash, so it stopped: deleted 50 of 120 items." (`ActionUi.trashUnreadable(done,
 total)`, `ActionText.trashUnreadableAfter`). The engine calls `onStopped` whenever it says "X of Y" itself (left out, a lost
 Trash read, declined, Cancel), and the Trash screen then says no "Deleted N" of its own (round 5; that count came from the
-first look). A Trash request of more than 2,000 (the Vault's move) is still one request, not changed here.
+first look). The screen reads that after the engine's job ends (`job?.join()`): during a long direct delete the list can
+refresh before the engine's end. A Trash request of more than 2,000 (the Vault's move) is still one request, not changed here.
 
 A batch that does not end `DONE` ends the move. `MoveResult` counts only what MediaStore holds afterwards: `moved`,
 `movedBytes`, `trashEndsSec` (the earliest date Android empties them), what was not moved and why, and the move's `batch`
@@ -511,10 +512,11 @@ would break.
 
 ## 9. Tests
 
-JVM tests in `app/src/test/kotlin/com/markfoundry/gallery/freeup/` (185) on fakes (`FreeUpFixtures.kt`: a library with real
+JVM tests in `app/src/test/kotlin/com/markfoundry/gallery/freeup/` (186) on fakes (`FreeUpFixtures.kt`: a library with real
 bytes, hooks at named moments, a redacted view without location access; requests that Allow, Deny, give no answer, cannot
 be shown, say yes but move nothing, or move with no answer seen; as on the phone, an answer lands after the request is out, at
-the caller's next look at the library, and one that cannot be shown counts at once; a drive over `FakeDocumentProvider`), plus
+the caller's next look at the library, and one that cannot be shown counts at once; rows with no size, which a single read
+cannot read and a batch read leaves out, as on the phone; a drive over `FakeDocumentProvider`), plus
 `PhotoWriteLocksTest`, `NotificationIdsTest`, `DateConsumersTest` and `JsonFileStateTest` for the shared files.
 
 | Way to lose photos (design 8.1) | Test that pins it |
@@ -553,10 +555,10 @@ the caller's next look at the library, and one that cannot be shown counts at on
 | an unread Trash taken as none left (review 5 P2 2) | `FreeUpMoverTest.theStartUpPutBackRanOnceItsRequestWentOutOrNoneIsLeft` (`rowsFail`) |
 | another dialog's answer (review 5 P3 4, P3 8) | `FreeUpMoverTest.anAnswerToAnotherDialogWhileTheMoveWentOutIsNotItsAnswer`, `anAnswerToAnotherDialogWhileThePutBackWentOutIsNotItsAnswer` |
 | a full disk during Put them back (review 5 P3 5) | `FreeUpMoverTest.putThemBackGoesOnWhenThePhoneHasNoRoomToWriteTheList` |
-| a row with no size at delete time (review 5 P3 6) | `FreeUpCountsTest.theNoteVouchesOnlyForRowsStillAsFreeUpSpaceLeftThem` |
+| a row with no size at delete time (review 5 P3 6) | `FreeUpCountsTest.theNoteVouchesOnlyForRowsStillAsFreeUpSpaceLeftThem`; `FreeUpMoverTest.aChangedPhotoWhoseTrashRowHasNoSizeStaysWhereItIsAndMakesTheConfirmAsk` (the fake library's row with no size) |
 | a declined Restore of a changed photo (review 5 P3 7) | `FreeUpMoverTest.aLateAllowOfAChangedPhotoThatIsNotPutBackIsCountedAsChanged`, `aChangedPhotoWhoseRestoreIsDeclinedAfterTheMoveIsCountedAsChanged` |
 | a slow request's first items (review 5 P3 9) | `FreeUpRulesTest.aRequestStampedAgainAfterSlowWritesStillOwnsWhatItsFirstWritesTrashed`, `aTrashIsALateAllowOnlyWithinTenMinutesOfTheRequest`; `FreeUpMoverTest.aPhotoTrashedEarlyInASlowRequestIsStillItsAfterAKill`; `FreeUpStoreTest.everyFieldComesBackAfterARestartAndAfterCompaction` |
-| a direct delete of a photo restored meanwhile (review 5 P3 10) | `ActionEngineTest.aDirectDeleteLooksAtTheTrashBeforeEachChunkAndNeverDeletesAPhotoRestoredMeanwhile`, `aDirectDeleteWhoseTrashCannotBeReadPartWayStopsThereAndSaysWhy`, `aDeleteInTurnsLooksAtTheTrashBeforeEachTurnAndNeverDeletesAPhotoRestoredMeanwhile`; the Trash screen's count by `TrashDeleteGuardTest.theScreensOwnDeletedCountGivesWayToTheEnginesXOfY` only |
+| a direct delete of a photo restored meanwhile (review 5 P3 10) | `ActionEngineTest.aDirectDeleteLooksAtTheTrashBeforeEachChunkAndNeverDeletesAPhotoRestoredMeanwhile`, `aDirectDeleteWhoseTrashCannotBeReadPartWayStopsThereAndSaysWhy`, `aDeleteInTurnsLooksAtTheTrashBeforeEachTurnAndNeverDeletesAPhotoRestoredMeanwhile`; the Trash screen's count and its wait for the engine's job by `TrashDeleteGuardTest.theScreensOwnDeletedCountGivesWayToTheEnginesXOfY` only |
 | a check held back by a waiting one (review 5 P3 11) | `FreeUpRulesTest.aCheckStartsOnlyUnderTheChoicesTheMoveWillUse` (`replacesCheck`); the wiring by `FreeUpGuardsTest.aCheckStartsOnlyWhenTheStoreKeepsItsChoices`, `aCheckThatFindsTheEngineHeldRunsAgainAndTheChoicesAreSavedOffTheMainThread` only |
 | 1, 2, 16 the cloud | not built here |
 
@@ -610,15 +612,16 @@ caught only by a guard) and T4b, which as first written was the same as the code
 rewritten to take unread rows as gone, and went red. Guard-only in round 4: T3d, T9b and R3c (Android wiring). 231 edits in
 the file.
 
-**Round 5** (27 Dec, same tool and rules). 25 `U1a` to `U11b` edits, at least one per round-5 fix, each putting the old
+**Round 5** (27 Dec, same tool and rules). 26 `U1a` to `U11b` edits, at least one per round-5 fix, each putting the old
 behaviour back (U4a and U4b put the answer count back before the request, U5a to U5c the full disk, U9a to U9e the first
-stamp, U10a to U10e the per-chunk read and the Trash screen's count), and 13 earlier edits whose code round 5 touched (twelve
-repointed: M13, R3c, S1a, S1b, S12, T1a to T1d, T2b, T3a, T7; T2b now widens the slack to 30 s again). All 38 went red. One
+stamp, U10a to U10f the per-chunk read and the Trash screen's count), and 13 earlier edits whose code round 5 touched (twelve
+repointed: M13, R3c, S1a, S1b, S12, T1a to T1d, T2b, T3a, T7; T2b now widens the slack to 30 s again). All 39 went red. One
 stayed green the first time: U9b (a first stamp after the second believed), whose test only had a case outside both
 windows; a case inside the second's window and before the first's was added, and it went red. Guard-only in round 5: U1b (the
-shell's `isActive` check), U10e (the Trash screen's count), U11b (KEEP or REPLACE), with R3c and S12 again. The request fake
+shell's `isActive` check), U10e and U10f (the Trash screen's count and its wait for the job), U11b (KEEP or REPLACE), with
+R3c and S12 again. The request fake
 was changed to answer after the request is out, as `MediaActions` does (the job ends once the dialog is launched); every
-earlier test passed unchanged on it. 256 edits in the file.
+earlier test passed unchanged on it. 257 edits in the file.
 
 ## 10. Measured on the emulator
 
@@ -701,6 +704,11 @@ Left after round 5, the last engine round. Each keeps photos (doubt keeps) unles
 - **An `options.json` that is there but cannot be read, or is damaged, reads as no choices:** the check ends `NO_ROOM` ("no
   room to write the free-up list") though the disk may have room, and nothing moves. `DurableJson.load` tells the cases apart
   (`readOnly`), but a better end needs a new `CheckEnd` value that the screens' `when` must handle: left for the screens.
+- **A changed photo whose row in Trash has no size** (`LocalOriginals.rows` leaves such a row out) is not counted at start,
+  not offered and not put back: whether it is still in the trash Free up space saw cannot be told, and pulling back a photo
+  something else trashed (the Vault) would put it in the library in the clear (section 5). It stays in Trash with no checked
+  copy until its row reads again, the user restores it, or Android empties it after 30 days; a delete of it asks with the
+  unknown line (`FreeUpMoverTest.aChangedPhotoWhoseTrashRowHasNoSizeStaysWhereItIsAndMakesTheConfirmAsk`).
 - **A Trash request of more than 2,000** (the Vault's move) is one request; Android 16 would refuse it.
 - **A declined start-up put back is asked again only in the next process** (once a process, by design).
 - **Android wiring a JVM test cannot run** is pinned by guards only: the shell's start-up wiring and its `isActive` check,
