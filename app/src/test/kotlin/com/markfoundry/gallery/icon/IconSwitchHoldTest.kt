@@ -157,6 +157,12 @@ class IconSwitchHoldTest {
         assertEquals(1, Regex("""writes\.removeLocation\(""").findAll(say).count())
         assertEquals(1, Regex("""writes\.undoReplace\(""").findAll(say).count())
         assertEquals(1, Regex("""writes\.trashCopies\(""").findAll(say).count())
+        // The Undo of a replace that outlives the editor (the snackbar's) and the Undo of a compress that replaced the original: each undoReplace is inside a hold.
+        for ((path, why) in listOf("ui/editor/SaveChoiceSheet.kt" to "undo replace", "convert/SingleEngine.kt" to "undo compress replace")) {
+            val text = source(path)
+            assertEquals(path, 1, Regex("""writes\.undoReplace\(""").findAll(text).count())
+            assertTrue(path, Regex("""IconSwitchHold\.during\("$why"\) \{ writes\.undoReplace\(item\) \}""").containsMatchIn(text))
+        }
         // A Vault task.
         val vault = source("vault/VaultController.kt")
         val launch = vault.substring(vault.indexOf("private fun launchTask("))

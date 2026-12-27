@@ -33,6 +33,7 @@ import com.markfoundry.gallery.actions.ReplaceProblem
 import com.markfoundry.gallery.actions.ShellActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.edit.ReplaceBlock
+import com.markfoundry.gallery.icon.IconSwitchHold
 import com.markfoundry.gallery.ui.dates.RememberChoiceRow
 import com.markfoundry.gallery.ui.dates.SaveChoiceRows
 import com.markfoundry.gallery.ui.dates.SaveOption
@@ -113,7 +114,8 @@ internal object ReplaceMessages {
         status.message(EditorCopy.REPLACED, ActionStatus.UNDO) {
             scope.launch {
                 val writes = ShellActions.current?.originals ?: fallback
-                val text = when (val r = writes.undoReplace(item)) {
+                // The editor's own hold ends with the editor, so the Undo that follows holds the icon switch itself.
+                val text = when (val r = IconSwitchHold.during("undo replace") { writes.undoReplace(item) }) {
                     is ReplaceOutcome.Replaced -> if (r.pastEarlierReplace) EditorCopy.ORIGINAL_BACK_ALL else EditorCopy.ORIGINAL_BACK
                     is ReplaceOutcome.Failed -> if (r.problem == ReplaceProblem.GONE) EditorCopy.UNDO_GONE else EditorCopy.replaceFailed(r.problem)
                     ReplaceOutcome.Declined, ReplaceOutcome.NeedsAccess -> EditorCopy.REPLACE_DECLINED
