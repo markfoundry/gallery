@@ -32,4 +32,16 @@ class TrashDeleteGuardTest {
         assertTrue(actions.contains("engine.run(BulkKind.DELETE, items, onlyStillTrashed = onlyStillTrashed, onStopped = onStopped)"))
         assertTrue(actions.contains("override fun trashUnreadable(done: List<MediaItem>, total: Int) = say(ActionText.trashUnreadableAfter(done.size, total))"))
     }
+
+    @Test
+    fun theTrashIsReadByIdsAndADirectDeleteTakesOnlyWhatIsStillInIt() {
+        val actions = SourceScan.files().single { it.first == "actions/MediaActions.kt" }.second.readText()
+        // One small query per chunk of ids, in the Trash only, never the whole Trash per chunk of a long delete.
+        val read = actions.substring(actions.indexOf("override fun stillTrashed("), actions.indexOf("private fun update(item: MediaItem"))
+        assertTrue(read.contains("putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY)"))
+        assertTrue(read.contains("\"${'$'}{MediaStore.MediaColumns._ID} IN (${'$'}{chunk.joinToString(\",\") { \"?\" }})\""))
+        assertTrue(read.contains("for (chunk in items.map { it.id }.distinct().chunked(TRASH_READ_CHUNK))"))
+        // The delete is conditional on the row being in the Trash, in MediaStore's own write.
+        assertTrue(actions.contains("override fun deleteIfTrashed(item: MediaItem): Boolean = resolver.delete(item.uri, \"${'$'}{MediaStore.MediaColumns.IS_TRASHED} = 1\", null) > 0"))
+    }
 }
