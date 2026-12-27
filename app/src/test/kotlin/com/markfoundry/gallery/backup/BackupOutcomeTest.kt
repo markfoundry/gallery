@@ -73,4 +73,17 @@ class BackupOutcomeTest {
         val done = BackupResult(BackupEnd.Complete, 4, 0, 0, 100, 0)
         assertEquals(done, BackupEndings.toShow(done, cancelledByUser = false))
     }
+
+    private fun cloudEnd(why: com.markfoundry.gallery.backup.cloud.CloudWhy) = BackupResult(BackupEnd.Cloud(why), 40, 0, 0, 5_000, 900)
+
+    @Test
+    fun aCloudRunThatLostItsConnectionIsRunAgainABoundedNumberOfTimesAndOnlyThen() {
+        val lost = cloudEnd(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION)
+        for (attempt in 0 until BackupEndings.CLOUD_RETRIES) assertEquals("attempt $attempt", true, BackupEndings.retriesLater(lost, attempt))
+        assertEquals("after the last retry it says so", false, BackupEndings.retriesLater(lost, BackupEndings.CLOUD_RETRIES))
+        for (why in com.markfoundry.gallery.backup.cloud.CloudWhy.entries.filter { it != com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION }) {
+            assertEquals("$why is not a drop of the connection", false, BackupEndings.retriesLater(cloudEnd(why), 0))
+        }
+        for (end in ends) assertEquals("$end", false, BackupEndings.retriesLater(BackupResult(end, 1, 0, 0, 1, 0), 0))
+    }
 }

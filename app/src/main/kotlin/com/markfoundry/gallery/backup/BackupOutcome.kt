@@ -88,4 +88,15 @@ object BackupEndings {
      */
     fun toShow(result: BackupResult, cancelledByUser: Boolean): BackupResult? =
         if (result.end == BackupEnd.Stopped && !cancelledByUser) null else result
+
+    /** How many times a cloud run that lost its connection is run again by the system (linear back-off, 2, 4, 6 ... minutes) before it says so. */
+    const val CLOUD_RETRIES = 6
+
+    /**
+     * A cloud run that ended because the bucket could not be reached (three requests in a row kept failing) is run again by the system,
+     * [CLOUD_RETRIES] times at most, and says nothing until then: a short drop of the connection must not end a first backup of many hours.
+     * [attempt] is how many times this work has been run again already. A refused key, a full bucket or a wrong endpoint are not that.
+     */
+    fun retriesLater(result: BackupResult, attempt: Int): Boolean =
+        result.end == BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION) && attempt < CLOUD_RETRIES
 }

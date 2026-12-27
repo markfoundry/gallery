@@ -126,13 +126,14 @@ class S3ClientTest {
     fun aCompleteThatAnswers200WithAnErrorInTheBodyIsAnError() {
         val id = s3.createUpload("o/x", emptyMap())
         rig.server.uploads.getValue(id).parts[1] = ByteArray(10)
-        rig.server.inject(fault = Fault.Status(200, "InternalError", "try again")) { it.method == "POST" && it.has("uploadId") }
+        rig.server.inject(times = 100, fault = Fault.Status(200, "InternalError", "try again")) { it.method == "POST" && it.has("uploadId") }
         try {
             s3.complete("o/x", id, listOf(1 to "\"x\""))
             fail("a 200 with an Error in it was taken as done")
         } catch (e: S3Error) {
             assertEquals("InternalError", e.code)
         }
+        assertEquals("an error that may pass is asked for again, five times in all", 5, rig.server.requests("POST").count { it.has("uploadId") })
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.net
 
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -102,7 +104,7 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
             val answer = LinkedHashMap<String, String>()
             for ((name, values) in connection.headerFields) if (name != null && values.isNotEmpty()) answer.putIfAbsent(name, values.first())
             if (code in 200..299) {
-                return HttpResponse(code, answer, if (request.method == "HEAD") null else connection.inputStream, onClose = { connection.disconnect() })
+                return HttpResponse(code, answer, if (request.method == "HEAD") null else BodyStream(connection.inputStream), onClose = { connection.disconnect() })
             }
             val error = runCatching { connection.errorStream?.use { readCapped(it) } }.getOrNull() ?: ByteArray(0)
             return HttpResponse(code, answer, null, error, onClose = { connection.disconnect() })
@@ -135,5 +137,26 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
         const val READ_TIMEOUT_MS = 20_000
         const val BUCKET_READ_TIMEOUT_MS = 60_000
         const val ERROR_BODY_CAP = 4096
+    }
+}
+
+/**
+ * The body of a bucket's answer, whose every failure is a broken connection ([NetError.Unreachable], which is tried again). A read that
+ * times out is a `SocketTimeoutException`, which is an `InterruptedIOException`: left as it is, the engine would take it for a Stop and end
+ * the run as stopped (and silently), when the connection simply went quiet.
+ */
+internal class BodyStream(input: InputStream) : FilterInputStream(input) {
+    override fun read(): Int = broken { super.read() }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int = broken { super.read(b, off, len) }
+
+    override fun skip(n: Long): Long = broken { super.skip(n) }
+
+    private inline fun <T> broken(block: () -> T): T = try {
+        block()
+    } catch (e: NetError) {
+        throw e
+    } catch (e: IOException) {
+        throw NetError.Unreachable(e)
     }
 }

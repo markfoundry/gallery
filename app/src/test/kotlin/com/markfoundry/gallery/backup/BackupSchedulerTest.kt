@@ -76,4 +76,12 @@ class BackupSchedulerTest {
         assertTrue("the charger switch starts waiting work again under the new rule", toggle.take(400).contains("BackupScheduler.reapplyRules(context)"))
         assertTrue("a new drive ends work that waited for the cloud", page.contains("store.flow.value.endsWorkWhenChangedTo(chosen)"))
     }
+
+    @Test
+    fun theWorkerRunsAgainACloudRunThatLostItsConnectionAndShowsNothingUntilTheLastTry() {
+        val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
+        val retry = worker.substringAfter("BackupEndings.retriesLater(result, runAttemptCount)")
+        assertTrue(retry.take(300).contains("Result.retry()"))
+        assertFalse("nothing is shown while it will be tried again", retry.take(300).substringBefore("Result.retry()").contains("ended("))
+    }
 }

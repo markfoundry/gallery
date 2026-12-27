@@ -51,7 +51,8 @@ class S3Client(
     /**
      * Sends [call] and returns a 2xx answer (the caller closes it); anything else is thrown as [S3Error] or [NetError]. [verify] looks at a
      * 2xx answer before it is accepted: an [S3Error] from it is treated like an error answer, **inside the same retry loop**, so one bad answer
-     * is asked for again (a part, one request) and does not fail the file.
+     * is asked for again (a part, one request) and does not fail the file. A body is **read there too** ([read]): a connection that breaks or goes
+     * quiet while it is read is a [NetError.Unreachable] inside the same loop, so it is asked for again and counted, like one that did not answer.
      */
     private fun exec(call: BucketCall, accept404: Boolean = false, urgent: Boolean = false, verify: ((HttpResponse) -> Unit)? = null): HttpResponse {
         var attempt = 0
@@ -78,6 +79,10 @@ class S3Client(
                         null
                     } catch (e: S3Error) {
                         e
+                    } catch (e: NetError) {
+                        // The body could not be read (the connection broke or went quiet): the same request is asked again, like any dropped one.
+                        r.close()
+                        throw e
                     }
                 } else {
                     null
@@ -170,8 +175,8 @@ class S3Client(
         query += "max-keys" to maxKeys.toString()
         query += "prefix" to key(name)
         if (token != null) query += "continuation-token" to token
-        exec(BucketCall("GET", null, query)).use { r ->
-            val xml = r.body?.let { text(it) } ?: ""
+        var xml = ""
+        exec(BucketCall("GET", null, query), verify = { r -> xml = r.body?.let { text(it) } ?: "" }).use {
             val objects = Regex("<Contents>(.*?)</Contents>", RegexOption.DOT_MATCHES_ALL).findAll(xml).mapNotNull { m ->
                 val k = tag(m.groupValues[1], "Key") ?: return@mapNotNull null
                 S3Object(unescape(k).removePrefix(prefix), tag(m.groupValues[1], "Size")?.toLongOrNull() ?: 0L)
@@ -201,8 +206,8 @@ class S3Client(
             val query = arrayListOf("uploads" to "", "prefix" to key(name))
             keyMarker?.let { query += "key-marker" to it }
             idMarker?.let { query += "upload-id-marker" to it }
-            exec(BucketCall("GET", null, query)).use { r ->
-                val xml = r.body?.let { text(it) } ?: ""
+            var xml = ""
+            exec(BucketCall("GET", null, query), verify = { r -> xml = r.body?.let { text(it) } ?: "" }).use {
                 for (m in Regex("<Upload>(.*?)</Upload>", RegexOption.DOT_MATCHES_ALL).findAll(xml)) {
                     val k = tag(m.groupValues[1], "Key") ?: continue
                     val id = tag(m.groupValues[1], "UploadId") ?: continue
@@ -235,13 +240,14 @@ class S3Client(
     /** The bytes of [name] (a range of them with [range]), at most [limit] of them; null when it is not there. */
     fun get(name: String, range: LongRange? = null, limit: Int = MAX_OBJECT): ByteArray? {
         val headers = if (range == null) emptyMap() else mapOf("Range" to "bytes=${range.first}-${range.last}")
-        exec(BucketCall("GET", key(name), headers = headers), accept404 = true).use { r ->
+        var bytes = ByteArray(0)
+        exec(BucketCall("GET", key(name), headers = headers), accept404 = true, verify = { r -> bytes = r.body?.let { readCapped(it, limit) } ?: ByteArray(0) }).use { r ->
             if (r.code == 404) {
                 // A GET names the bucket in its error text: a missing bucket is not a missing object.
                 if (tag(String(r.errorBody, Charsets.UTF_8), "Code") == "NoSuchBucket") throw S3Error(404, "NoSuchBucket")
                 return null
             }
-            return readCapped(r.body ?: return ByteArray(0), limit)
+            return bytes
         }
     }
 
@@ -271,29 +277,35 @@ class S3Client(
      * whole object: only the first [count] bytes are read from it and the rest is left unread (the connection is dropped), so nothing big is held.
      */
     fun firstBytes(name: String, count: Int): ByteArray? {
-        exec(BucketCall("GET", key(name), headers = mapOf("Range" to "bytes=0-${count - 1}")), accept404 = true).use { r ->
+        var first = ByteArray(0)
+        val call = BucketCall("GET", key(name), headers = mapOf("Range" to "bytes=0-${count - 1}"))
+        exec(call, accept404 = true, verify = { r -> first = r.body?.let { readFirst(it, count) } ?: ByteArray(0) }).use { r ->
             if (r.code == 404) {
                 if (tag(String(r.errorBody, Charsets.UTF_8), "Code") == "NoSuchBucket") throw S3Error(404, "NoSuchBucket")
                 return null
             }
-            val out = java.io.ByteArrayOutputStream(count)
-            val input = r.body ?: return ByteArray(0)
-            val buf = ByteArray(minOf(count, 8192))
-            while (out.size() < count) {
-                val n = input.read(buf, 0, minOf(buf.size, count - out.size()))
-                if (n < 0) break
-                out.write(buf, 0, n)
-            }
-            return out.toByteArray()
+            return first
         }
+    }
+
+    private fun readFirst(input: java.io.InputStream, count: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream(count)
+        val buf = ByteArray(minOf(count, 8192))
+        while (out.size() < count) {
+            val n = input.read(buf, 0, minOf(buf.size, count - out.size()))
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
     }
 
     /** One ranged read, `[from, toInclusive]`: the status, the `Content-Range` and the bytes (nothing is read from an answer that is not a 206). */
     fun getRanged(name: String, from: Long, toInclusive: Long): RangedAnswer {
         val want = (toInclusive - from + 1).toInt()
-        exec(BucketCall("GET", key(name), headers = mapOf("Range" to "bytes=$from-$toInclusive"))).use { r ->
-            if (r.code != 206) return RangedAnswer(r.code, r.header("Content-Range"), ByteArray(0))
-            return RangedAnswer(206, r.header("Content-Range"), readCapped(r.body ?: return RangedAnswer(206, r.header("Content-Range"), ByteArray(0)), want))
+        var bytes = ByteArray(0)
+        // Nothing is read from an answer that is not a 206 (a server that ignores Range sends the whole object).
+        exec(BucketCall("GET", key(name), headers = mapOf("Range" to "bytes=$from-$toInclusive")), verify = { r -> if (r.code == 206) bytes = r.body?.let { readCapped(it, want) } ?: ByteArray(0) }).use { r ->
+            return RangedAnswer(r.code, r.header("Content-Range"), if (r.code == 206) bytes else ByteArray(0))
         }
     }
 
@@ -304,8 +316,8 @@ class S3Client(
     // ---------------------------------------------------------------------------------------------------------- multipart
 
     fun createUpload(name: String, meta: Map<String, String>): String {
-        exec(BucketCall("POST", key(name), listOf("uploads" to ""), meta + ("Content-Type" to OCTETS))).use { r ->
-            val xml = r.body?.let { text(it) } ?: ""
+        var xml = ""
+        exec(BucketCall("POST", key(name), listOf("uploads" to ""), meta + ("Content-Type" to OCTETS)), verify = { r -> xml = r.body?.let { text(it) } ?: "" }).use { r ->
             return tag(xml, "UploadId") ?: throw S3Error(r.code, "NoUploadId")
         }
     }
@@ -324,10 +336,12 @@ class S3Client(
             for ((n, etag) in parts) append("<Part><PartNumber>").append(n).append("</PartNumber><ETag>").append(etag.replace("\"", "&quot;")).append("</ETag></Part>")
             append("</CompleteMultipartUpload>")
         }.toByteArray()
-        exec(BucketCall("POST", key(name), listOf("uploadId" to uploadId), mapOf("Content-Type" to "application/xml"), body(xml), SigV4.sha256Hex(xml))).use { r ->
+        // A 200 whose body is an <Error> is an error answer: looked at where the body is read, so it is asked for again like any other.
+        val call = BucketCall("POST", key(name), listOf("uploadId" to uploadId), mapOf("Content-Type" to "application/xml"), body(xml), SigV4.sha256Hex(xml))
+        exec(call, verify = { r ->
             val answer = r.body?.let { text(it) } ?: ""
             if ("<Error>" in answer) throw S3Error(500, tag(answer, "Code") ?: "CompleteFailed", tag(answer, "Message").orEmpty())
-        }
+        }).close()
     }
 
     /** Aborts an upload. One that is gone already (404) is fine. */

@@ -184,6 +184,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             val byUser = changed || cancelledByUser()
             BackupEndings.toShow(result, byUser)?.let { ended(it) }
             if (byUser) Result.success() else Result.retry()
+        } else if (BackupEndings.retriesLater(result, runAttemptCount)) {
+            Log.i(TAG, "doWork: the bucket could not be reached, trying again later, attempt=$runAttemptCount")
+            Result.retry()
         } else {
             ended(result, free)
             Result.success()
