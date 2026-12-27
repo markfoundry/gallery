@@ -41,6 +41,12 @@ object CloudFormat {
     /** What the repository puts first in its folder: `o/`, `t/`, `x/`, `k` and `repo.json`. A folder of the same name at the top of a bucket would be read as part of the backup that has no folder. */
     val TOP_NAMES = listOf("o", "t", "x", "k", "repo.json")
 
+    /**
+     * A folder name ([prefix], as [com.markfoundry.gallery.net.BucketEndpoint.prefix] makes it) that has one of the repository's own names **as any of its parts**, at
+     * any depth: a repository in `phone/o/` would put its objects under `phone/o/o/...`, where the repository of `phone/` lists them as its own.
+     */
+    fun prefixClashes(prefix: String): Boolean = prefix.split('/').any { it in TOP_NAMES }
+
     fun chunkLog2(kind: Int): Int = if (kind == KIND_ORIGINAL) LOG2_ORIGINAL else LOG2_SMALL
 
     fun chunkSize(kind: Int): Int = 1 shl chunkLog2(kind)

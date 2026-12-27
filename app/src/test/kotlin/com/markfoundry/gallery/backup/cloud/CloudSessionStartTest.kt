@@ -60,6 +60,17 @@ class CloudSessionStartTest {
     }
 
     @Test
+    fun aSavedFolderNameWithTheBackupsOwnNameAsAPartIsRefusedWhenItIsLoaded() {
+        for (prefix in listOf("o/", "phone/o/", "a/repo.json/", "k/x/")) {
+            val config = ready.copy(prefix = prefix)
+            CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32) { 1 }, com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", prefix))
+            assertEquals(prefix, CloudWhy.BAD_FOLDER, CloudSession.cannotStart(config, CloudSecrets(file, phoneKey).load()))
+        }
+        save()
+        assertNull(CloudSession.cannotStart(ready.copy(prefix = "phone/photos/").also { CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32) { 1 }, com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", "phone/photos/")) }, CloudSecrets(file, phoneKey).load()))
+    }
+
+    @Test
     fun secretsThatOpenLetTheRunStart() {
         save()
         val loaded = CloudSecrets(file, phoneKey).load()

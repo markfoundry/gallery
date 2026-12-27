@@ -119,6 +119,8 @@ object CloudSession {
     internal fun cannotStart(config: CloudConfig, secrets: CloudSecrets.Saved?): CloudWhy? = when {
         !config.configured -> CloudWhy.WRONG_ENDPOINT
         !config.allowed -> CloudWhy.NOT_ALLOWED
+        // A folder name an older build let through (the form refuses it now): checked again on load, before anything is sent.
+        CloudFormat.prefixClashes(config.prefix) -> CloudWhy.BAD_FOLDER
         secrets == null -> CloudWhy.NO_SECRETS
         // The secrets are for another destination than the one saved (a process death between keeping them and writing the choices, or an older file): never used for this one.
         secrets.targetId != BackupTargetIds.cloud(config.host, config.bucket, config.prefix) -> CloudWhy.NO_SECRETS

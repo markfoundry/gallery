@@ -258,6 +258,10 @@ object BackupMessages {
                 BackupMessage.Tone.ERROR, "The saved key cannot be used",
                 "${AppInfo.NAME} cannot use the key and the recovery code it saved on this phone for this bucket (a phone that was reset or restored loses them, and a setup that was cut short can leave an empty key), so nothing was sent. Set up this bucket again in Back up photos, with your key and the recovery code. If it says the backup's key is empty, set up a new backup in another, empty folder.",
             )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.BAD_FOLDER -> BackupMessage(
+                BackupMessage.Tone.ERROR, "The folder name cannot be used",
+                "The folder name saved for this bucket has a part that ${AppInfo.NAME} uses for its own files (o, t, x, k or repo.json), so nothing was sent. Set up this bucket again in Back up photos with another folder name.",
+            )
             com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The phone's date and time are off",
                 before + "The bucket refuses requests from a clock that is minutes out. Set the phone's date and time to automatic, then back up again.",

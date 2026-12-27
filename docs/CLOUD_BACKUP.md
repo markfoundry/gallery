@@ -16,7 +16,9 @@ Cloudflare R2, AWS S3 and Custom).
 
 Everything is under an optional folder prefix the user typed (plain text: it is their own word, for example `phone/`).
 **The prefix rule:** the typed text is trimmed of spaces and of `/` at both ends; what is left is at most 100 characters, has no backslash and no control
-character, and none of its `/`-separated parts is empty, `.` or `..`; the prefix **always ends in one `/`** (`phone` and `phone/` are the same, an empty
+character, and none of its `/`-separated parts is empty, `.` or `..`, **or one of the repository's own names (`o`, `t`, `x`, `k`, `repo.json`) at any depth** (a repository in
+`phone/o/` would put its objects where the one of `phone/` lists them as its own; the form refuses it, and a saved folder name that has one is refused again when it is loaded,
+before anything is sent: "the folder name cannot be used"); the prefix **always ends in one `/`** (`phone` and `phone/` are the same, an empty
 one is the bucket's root). **Every key below is the prefix followed by the name in the table.** When a rule here says "the order the provider lists them", it
 means ascending by key, compared as UTF-8 bytes (S3 and B2 list so).
 
