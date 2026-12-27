@@ -144,4 +144,12 @@ class BackupConfigTest {
         val cloud = none.withCloud("cloud:x", "bucket")
         assertTrue("a cloud run, or one waiting for the charger and an unmetered network, must not go on for a drive", cloud.endsWorkWhenChangedTo("content://a"))
     }
+
+    @Test
+    fun aDriveCannotBeChosenWhileABucketIsTheDestinationBecauseThatWouldDropItsKeyWithoutAsking() {
+        assertFalse(BackupConfig().needsStopUsingBeforeADrive)
+        assertFalse(BackupConfig().withDestination("content://a", "A").needsStopUsingBeforeADrive)
+        assertTrue(BackupConfig().withCloud("cloud:x", "bucket").needsStopUsingBeforeADrive)
+        assertFalse("after Stop using it can", BackupConfig().withCloud("cloud:x", "bucket").withoutDestination().needsStopUsingBeforeADrive)
+    }
 }

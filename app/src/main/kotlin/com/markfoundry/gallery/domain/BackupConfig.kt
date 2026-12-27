@@ -48,6 +48,12 @@ data class BackupConfig(
      */
     fun endsWorkWhenChangedTo(tree: String): Boolean = (treeUri != null && treeUri != tree) || cloudTarget != null
 
+    /**
+     * A drive cannot be chosen while a bucket is the destination: leaving a bucket removes its key and **the only copy of its recovery code** from this phone, which
+     * only "Stop using" does, after its confirmation. (No screen offers a drive while a bucket is chosen; this is what refuses if one ever does.)
+     */
+    val needsStopUsingBeforeADrive: Boolean get() = cloudTarget != null
+
     /** A new destination; the other choices stay. */
     fun withDestination(uri: String, name: String): BackupConfig = copy(treeUri = uri, destName = name, cloudTarget = null)
 

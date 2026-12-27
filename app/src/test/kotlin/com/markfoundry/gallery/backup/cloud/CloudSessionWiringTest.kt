@@ -1,6 +1,9 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.SourceScan
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -38,11 +41,14 @@ class CloudSessionWiringTest {
     }
 
     @Test
-    fun choosingADriveOverABucketForgetsTheBucketsKeyAndConsentAndSaysSoAndChangeKeepsTheChargerRule() {
+    fun choosingADriveWhileABucketIsTheDestinationIsRefusedBeforeAnythingChangesAndNeverForgetsTheKey() {
         val entry = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
-        val pick = entry.substringAfter("val leftCloud = store.flow.value.cloudTarget").substringBefore("BackupOutcomes.consumed(context)")
-        assertTrue("only when the destination that was left was a bucket", pick.contains("if (leftCloud != null) {"))
-        assertTrue(pick.contains("CloudStores.forget(context, leftCloud)") && pick.contains("cloudState?.update { CloudConfig() }") && pick.contains("CloudText.LEFT_CLOUD"))
+        val pick = entry.substringAfter("val chosen = uri.toString()").substringBefore("BackupOutcomes.consumed(context)")
+        val refusal = pick.indexOf("if (store.flow.value.needsStopUsingBeforeADrive) {")
+        assertTrue("it asks the configuration", refusal >= 0)
+        assertTrue("and refuses before it takes a grant, ends work or changes the choice", refusal < pick.indexOf("SafGrants.take(") && refusal < pick.indexOf("stopAndWait") && refusal < pick.indexOf("withDestination"))
+        assertTrue(pick.substring(refusal).take(200).contains("CloudText.STOP_USING_FIRST"))
+        assertFalse("the key and the code are only ever removed by Stop using, after its confirmation", pick.contains("CloudStores.forget") || pick.contains("CloudConfig()"))
         assertTrue("Change does not turn \"Only while charging\" back on", entry.contains("cloudStore.update { done.copy(chargingOnly = it.chargingOnly) }"))
     }
 

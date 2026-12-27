@@ -246,27 +246,24 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
             val chosen = uri.toString()
+            val store = configState ?: return@launch
+            // A bucket is left only through "Stop using" and its confirmation: it removes the key and the only copy of the recovery code from this phone, and nothing here asks.
+            if (store.flow.value.needsStopUsingBeforeADrive) {
+                snackbar.showSnackbar(CloudText.STOP_USING_FIRST)
+                return@launch
+            }
             val ok = withContext(Dispatchers.IO) { SafGrants.take(context, chosen, write = true) && SafGrants.canWrite(context, chosen) }
             if (!ok) {
                 snackbar.showSnackbar("${AppInfo.NAME} cannot write to that folder. Choose another one.")
                 return@launch
             }
             val name = withContext(Dispatchers.IO) { DriveGrants.nameFor(chosen, DriveSource.rootName(context, chosen)) }
-            val store = configState ?: return@launch
             val before = store.flow.value.treeUri
-            val leftCloud = store.flow.value.cloudTarget
             // A run going to the old destination ends first: it must not write on while the choice changes under it, and work that waits
             // for the cloud's rules (an unmetered network, the charger) must not be left to start for the drive.
             if (store.flow.value.endsWorkWhenChangedTo(chosen)) withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
             store.update { it.withDestination(chosen, name) }
             withContext(Dispatchers.IO) { BackupScheduler.cancelRetries(context) }
-            if (leftCloud != null) {
-                // A drive replaces the bucket: the bucket's key, its recovery code and the consent do not stay on a phone that no longer uses it (the same as "Stop using"),
-                // and the page says so. Setting it up again takes its key and the recovery code.
-                val forgotten = withContext(Dispatchers.IO) { CloudStores.forget(context, leftCloud) }
-                if (forgotten) cloudState?.update { CloudConfig() }
-                scope.launch { snackbar.showSnackbar(if (forgotten) CloudText.LEFT_CLOUD else CloudText.COULD_NOT_FORGET) }
-            }
             if (before != null && before != chosen && DriveGrants.canRelease(before, drives, chosen)) {
                 withContext(Dispatchers.IO) { SafGrants.release(context, before) }
             }
