@@ -107,6 +107,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.freeup.FreeUp
+import com.markfoundry.gallery.freeup.FreeUpTrashNote
+import com.markfoundry.gallery.freeup.FreeUpTrashText
 import com.markfoundry.gallery.ui.components.dot.OnBlack
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.viewer.cutout.CutoutScreen
@@ -310,6 +313,9 @@ private fun ViewerContent(
     var chrome by rememberSaveable { mutableStateOf(true) }
     val sheet = remember { InfoSheetState() }
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
+    // An item Free up space moved to Trash always gets the confirm, with when its copy was checked (design 4.4).
+    var confirmNote by remember { mutableStateOf<FreeUpTrashNote?>(null) }
+    val freeUp = remember(context) { FreeUp.engine(context) }
     var confirmRemove by remember { mutableStateOf<MediaItem?>(null) }
     var folderPick by remember { mutableStateOf<Pair<FolderAction, MediaItem>?>(null) }
     // dates4: the item whose date is being changed (by id, so the dialog outlives a rotation and follows the library).
@@ -901,11 +907,15 @@ private fun ViewerContent(
                     actions.restore(listOf(item))
                 }),
                 ToolbarAction("Delete permanently", Icons.Outlined.DeleteForever, {
-                    if (settings.confirmPermanentDelete) {
-                        confirmDelete = item
-                    } else {
-                        pending = Pending(item, sessionIndexOf(item), Change.DELETED)
-                        actions.deletePermanently(listOf(item))
+                    scope.launch {
+                        val note = freeUp.trashNote(listOf(item.id))
+                        if (note != null || settings.confirmPermanentDelete) {
+                            confirmNote = note
+                            confirmDelete = item
+                        } else {
+                            pending = Pending(item, sessionIndexOf(item), Change.DELETED)
+                            actions.deletePermanently(listOf(item))
+                        }
                     }
                 }, destructive = true),
             )
@@ -956,6 +966,7 @@ private fun ViewerContent(
                 actions.deletePermanently(listOf(item))
             },
             onDismiss = { confirmDelete = null },
+            freedUp = confirmNote?.let { FreeUpTrashText.confirmLine(it) },
         )
     }
 
