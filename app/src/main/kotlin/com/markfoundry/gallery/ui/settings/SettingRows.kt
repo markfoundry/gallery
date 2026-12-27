@@ -437,16 +437,19 @@ fun ChoiceRow(
                     Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            DropdownMenu(expanded = picker, onDismissRequest = { picker = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                setting.options.forEachIndexed { i, o ->
-                    DropdownMenuItem(
-                        text = { Text(o.label) },
-                        trailingIcon = if (i == selected) ({ Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.Check else Icons.Filled.Check, contentDescription = "Selected") }) else null,
-                        onClick = {
-                            picker = false
-                            pick(i)
-                        },
-                    )
+            // The menu hangs from the value that was tapped (the row's trailing end), not from the row's left edge.
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = Spacing.listItemHorizontal)) {
+                DropdownMenu(expanded = picker, onDismissRequest = { picker = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    setting.options.forEachIndexed { i, o ->
+                        DropdownMenuItem(
+                            text = { Text(o.label) },
+                            trailingIcon = if (i == selected) ({ Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.Check else Icons.Filled.Check, contentDescription = "Selected") }) else null,
+                            onClick = {
+                                picker = false
+                                pick(i)
+                            },
+                        )
+                    }
                 }
             }
         } else {
