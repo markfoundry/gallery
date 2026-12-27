@@ -10,28 +10,45 @@ import java.time.format.DateTimeParseException
 import java.util.Locale
 
 /**
- * The EXIF capture-date tags "Write to the file" sets (ExifInterface's names): DateTimeOriginal and DateTimeDigitized
- * (ExifTool's CreateDate) as a wall-clock time, and their offsets from UTC. With the offset written, Android's media
- * scanner reads the exact instant back; without it, it drops the date of a file changed today (see `ExifCarry`).
- * DateTime (the time the file was last changed) and the sub-seconds stay as they are.
+ * The EXIF date tags "Write to the file" sets (ExifInterface's names): DateTimeOriginal, DateTimeDigitized (ExifTool's
+ * CreateDate) and DateTime (IFD0, ExifTool's ModifyDate) as a wall-clock time, and their offsets from UTC. A camera writes
+ * the three dates equal, and apps read different ones first: this app and Android's media scanner read DateTimeOriginal
+ * with its offset (with the offset the scanner reads the exact instant back; without it, it drops the date of a file
+ * changed today, see `ExifCarry`), others fall back to CreateDate or DateTime, and Google Drive documents its photo time as
+ * the EXIF DateTime. So a set date moves every one of them the file holds ([forFile]), as ExifTool's AllDates does: any of
+ * them left behind would be a second date in the file that says otherwise. Only DateTimeOriginal and its offset are added
+ * when missing; DateTime is never given the time of the edit. The sub-seconds and the GPS time stamp stay as they are.
  */
 object ExifDateTags {
     const val ORIGINAL = "DateTimeOriginal"
     const val DIGITIZED = "DateTimeDigitized"
+    const val DATE_TIME = "DateTime"
     const val OFFSET_ORIGINAL = "OffsetTimeOriginal"
     const val OFFSET_DIGITIZED = "OffsetTimeDigitized"
-    val ALL = listOf(ORIGINAL, DIGITIZED, OFFSET_ORIGINAL, OFFSET_DIGITIZED)
+    const val OFFSET = "OffsetTime"
+    val ALL = listOf(ORIGINAL, DIGITIZED, DATE_TIME, OFFSET_ORIGINAL, OFFSET_DIGITIZED, OFFSET)
+
+    /** What Android's scanner and this app need to read the date back: written even into a file that does not have them yet. */
+    private val NEEDED = setOf(ORIGINAL, OFFSET_ORIGINAL)
 
     private val wall = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.ROOT)
     private val offset = DateTimeFormatter.ofPattern("xxx", Locale.ROOT)
 
-    /** The four values that say [ms] in [zone]: "2026:12:24 18:42:05" and "+05:30" (the zone's offset at that instant). */
+    /** The values of every date tag ([ALL]) that say [ms] in [zone]: "2026:12:24 18:42:05" and "+05:30" (the zone's offset at that instant). */
     fun values(ms: Long, zone: ZoneId): Map<String, String> {
         val t = Instant.ofEpochMilli(ms).atZone(zone)
         val w = wall.format(t)
         val o = offset.format(t)
-        return linkedMapOf(ORIGINAL to w, DIGITIZED to w, OFFSET_ORIGINAL to o, OFFSET_DIGITIZED to o)
+        return linkedMapOf(ORIGINAL to w, DIGITIZED to w, DATE_TIME to w, OFFSET_ORIGINAL to o, OFFSET_DIGITIZED to o, OFFSET to o)
     }
+
+    /**
+     * What a set date writes into a file that holds [now] (its date tags, missing ones absent): [values] for each date tag it holds, and
+     * DateTimeOriginal with its offset whether it holds them or not. Nothing else is added, so a camera's file keeps its layout and is
+     * changed in place ([ExifDatePatch]), and Undo puts exactly these tags back.
+     */
+    fun forFile(ms: Long, zone: ZoneId, now: Map<String, String>): Map<String, String> =
+        values(ms, zone).filterKeys { it in NEEDED || it in now }
 
     /**
      * The zone a new date is written in: the file's own OffsetTimeOriginal when it has a readable one (the camera's
@@ -75,14 +92,19 @@ object ExifDatePatch {
     private const val ASCII = 2
     private const val LONG = 4
 
+    /** DateTime is an entry of IFD0; the others are entries of the Exif IFD. */
+    private const val DATE_TIME = 0x0132
+
     private val TAGS = mapOf(
         ExifDateTags.ORIGINAL to 0x9003,
         ExifDateTags.DIGITIZED to 0x9004,
+        ExifDateTags.DATE_TIME to DATE_TIME,
         ExifDateTags.OFFSET_ORIGINAL to 0x9011,
         ExifDateTags.OFFSET_DIGITIZED to 0x9012,
+        ExifDateTags.OFFSET to 0x9010,
     )
 
-    /** One ASCII entry of the Exif IFD: its value's file offset and length. */
+    /** One ASCII entry: its value's file offset and length. */
     private class Slot(val offset: Long, val count: Int)
 
     /** The patches that set [values] (tag to value), or null when any of them cannot be written in place. */
@@ -108,7 +130,7 @@ object ExifDatePatch {
         return out
     }
 
-    /** The out-of-line ASCII entries of the first EXIF block's Exif IFD, by tag; null when it has none. */
+    /** The out-of-line ASCII date entries of the first EXIF block (DateTime in IFD0, the rest in the Exif IFD), by tag; null when it has none. */
     private fun slots(src: ByteSource): Map<Int, Slot>? {
         val start = src.read(0, 2)
         if (start.size < 2 || start[0] != 0xFF.toByte() || start[1] != 0xD8.toByte()) return null
@@ -149,9 +171,9 @@ object ExifDatePatch {
         val pointer = ifd0.firstOrNull { u16(it, 0, little) == EXIF_IFD && u16(it, 2, little) == LONG && u32(it, 4, little) == 1L } ?: return null
         val exif = entries(src, t0, t0 + u32(pointer, 8, little), limit, little) ?: return null
         val out = HashMap<Int, Slot>()
-        for (e in exif) {
+        for ((e, inIfd0) in ifd0.map { it to true } + exif.map { it to false }) {
             val tag = u16(e, 0, little)
-            if (tag !in TAGS.values || u16(e, 2, little) != ASCII) continue
+            if (tag !in TAGS.values || (tag == DATE_TIME) != inIfd0 || u16(e, 2, little) != ASCII) continue
             val count = u32(e, 4, little)
             // Values of 4 bytes or fewer sit inside the entry; none of these tags is that short.
             if (count <= 4 || count > 64) continue

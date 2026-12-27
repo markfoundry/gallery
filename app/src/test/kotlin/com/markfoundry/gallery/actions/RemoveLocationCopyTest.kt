@@ -39,6 +39,7 @@ class RemoveLocationCopyTest {
         }
 
         override fun fingerprint(item: MediaItem): Fingerprint? = null
+        override fun read(item: MediaItem): java.io.InputStream? = null
         override fun overwrite(item: MediaItem, from: File) = Unit
         override suspend fun ask(items: List<MediaItem>): Boolean? = null
         override fun decodes(file: File, mime: String) = false

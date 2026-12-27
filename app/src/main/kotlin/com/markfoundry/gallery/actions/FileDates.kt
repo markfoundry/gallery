@@ -117,11 +117,13 @@ data class DateUndoOutcome(val restored: Int, val failed: Int, val copies: List<
  * "Write to the file" and "Save a copy with this date" for one photo or a selection (owner request 12-25), off the main
  * thread on [io], one item at a time so Cancel ([stop], between items) stops it where it is; what was done stays done
  * and can be undone.
- * - Write to the file, JPEG, PNG and WebP: a copy of the original gets DateTimeOriginal, DateTimeDigitized and their
- *   offsets, in the file's own offset when it has one, else the phone's ([ExifDateTags.zoneOf]), ([ExifDatePatch] in
- *   place when the tags are there, else a rewrite), is checked (the tags read back, a
- *   JPEG's image data is unchanged), then replaces the original by [ReplaceEngine]'s protocol: backup, verified write,
- *   the old bytes put back on any failure. The backup is not kept: Undo writes the old tag values back the same way.
+ * - Write to the file, JPEG, PNG and WebP: a copy of the original gets the new date in every date tag it holds and in
+ *   DateTimeOriginal and its offset ([ExifDateTags.forFile]), in the file's own offset when it has one, else the phone's
+ *   ([ExifDateTags.zoneOf]), ([ExifDatePatch] in place when the tags are there, else a rewrite), is checked (the tags read
+ *   back, a JPEG's image data is unchanged), then replaces the original by [ReplaceEngine]'s protocol: backup, verified
+ *   write, the old bytes put back on any failure. The backup is not kept: Undo writes the old values of exactly those tags
+ *   back the same way, so a file changed in place is back byte for byte (one the write had to rewrite gets its old values
+ *   back, not its old layout).
  * - HEIC, AVIF, GIF and videos: only DATE_TAKEN in Android's library changes (the file keeps its own date). When
  *   Android will not take it, the item keeps the date in Photos only instead ([DateWriteOutcome.kept]).
  * - Save a copy: the copy is written with the date and added next to the original; the original is not touched.
@@ -274,7 +276,7 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
         val way = DateFileRules.way(item)
         when {
             mode == DateSaveMode.COPY -> copy(item, ms, way, zone)
-            way == DateWriteWay.EXIF -> intoFile(item, { now -> ExifDateTags.values(ms, ExifDateTags.zoneOf(now, zone)) }, record = true)
+            way == DateWriteWay.EXIF -> intoFile(item, { now -> ExifDateTags.forFile(ms, ExifDateTags.zoneOf(now, zone), now) }, record = true)
             else -> intoLibrary(item, ms)
         }
     } catch (e: SecurityException) {
@@ -311,7 +313,8 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
             val basedOn = Fingerprint.of(temp)
             val now = port.readTags(temp)
             val tags = tagsFor(now)
-            val before: Map<String, String?> = ExifDateTags.ALL.associateWith { now[it] }
+            // Undo puts back exactly the tags this write changes, each to what it was (null: it was not there).
+            val before: Map<String, String?> = tags.keys.associateWith { now[it] }
             if (record && ExifDateTags.holds(now, tags)) return Result.DONE to null
             if (!tagged(temp, item.mime, tags)) return Result.FAILED to null
             return when (val r = port.replace(item, temp, basedOn)) {
@@ -334,8 +337,9 @@ class FileDates(private val port: DatePort, private val io: CoroutineContext) {
         val temp = port.temp()
         try {
             if (!port.copyOriginal(item, temp)) return Result.FAILED to null
-            if (way == DateWriteWay.EXIF && !tagged(temp, item.mime, ExifDateTags.values(ms, ExifDateTags.zoneOf(port.readTags(temp), zone)))) {
-                return Result.FAILED to null
+            if (way == DateWriteWay.EXIF) {
+                val now = port.readTags(temp)
+                if (!tagged(temp, item.mime, ExifDateTags.forFile(ms, ExifDateTags.zoneOf(now, zone), now))) return Result.FAILED to null
             }
             val copy = port.insertCopy(item, temp, CopyNames.copy(item.name), ms) ?: return Result.FAILED to null
             return Result.DONE to DateUndo.Copy(copy)

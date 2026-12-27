@@ -4,6 +4,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.testItem
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -114,25 +115,45 @@ class ReplaceEngineTest {
         /** Runs just before each real write (something the test needs to happen while the write is under way). */
         var onWrite: (() -> Unit)? = null
 
-        /** The photo cannot be copied out for a comparison (the provider is busy): a part of it is written, then the copy fails. */
-        var probeFails = false
+        /** The photo cannot be read through for a comparison (the provider is busy): a part of it comes, then the read fails. */
+        var readFails = false
 
-        /** The comparison copy comes out one byte short and says it worked. */
-        var probeShort = false
+        /** The read for a comparison comes out one byte short and ends as if that were all. */
+        var readShort = false
+
+        /** The app's own folder has no room left: a copy of the photo into it fails part way. */
+        var appFolderFull = false
+
+        /** How many times the photo was copied into the app's own folder (each such copy holds its location). */
+        var copiedIntoTheApp = 0
 
         override fun copyOriginal(item: MediaItem, to: File): Boolean {
-            if (to.name.endsWith(".probe")) {
-                if (probeFails) {
+            if (to.parentFile == backups.dir) {
+                copiedIntoTheApp++
+                if (appFolderFull) {
                     to.writeBytes(original.readBytes().copyOf(10))
-                    return false
-                }
-                if (probeShort) {
-                    to.writeBytes(original.readBytes().let { it.copyOf(it.size - 1) })
-                    return true
+                    throw IOException("write failed: ENOSPC (No space left on device)")
                 }
             }
             to.writeBytes(if (badCopy) old.copyOf(old.size - 1) else original.readBytes())
             return true
+        }
+
+        override fun read(item: MediaItem): InputStream? {
+            if (!original.isFile) return null
+            val bytes = original.readBytes()
+            if (readShort) return bytes.copyOf(bytes.size - 1).inputStream()
+            if (readFails) {
+                return object : InputStream() {
+                    private var at = 0
+
+                    override fun read(): Int {
+                        if (at >= 10) throw IOException("the provider went away")
+                        return bytes[at++].toInt() and 0xFF
+                    }
+                }
+            }
+            return bytes.inputStream()
         }
 
         override fun fingerprint(item: MediaItem): Fingerprint? {
@@ -187,8 +208,12 @@ class ReplaceEngineTest {
         }
         override fun freeBytes() = free
 
+        /** Copies whose name contains this are refused (the library takes one name and not another: a folder rule, a name it will not number). */
+        var refuseCopyNamed: String? = null
+
         override fun saveAsCopy(item: MediaItem, file: File, name: String): Boolean {
             if (saveThrows) throw IOException("the library query failed")
+            if (refuseCopyNamed?.let { name.contains(it) } == true) return false
             if (saveThrowsAfterInsert) {
                 copies += name to file.readBytes()
                 throw IOException("the library query failed after the row was published")
@@ -282,10 +307,14 @@ class ReplaceEngineTest {
     /** What swap leaves on disk the moment a second replace starts writing: the first edit as the pending copy, the camera original still kept. */
     private fun secondReplaceStartedWriting(second: File) {
         val older = backups.kept(item.id)!!
-        backups.prepare(item.id)!!.writeBytes(phone.original.readBytes())
-        backups.begin(
-            BackupNote(item.id, false, item.mime, item.name, item.relativePath, Fingerprint.of(phone.original), Fingerprint.of(second), BackupState.WRITING, 0, older = older),
-        )
+        writeNote(phone.original.readBytes(), second, older)
+    }
+
+    /** What swap leaves on disk the moment it starts writing [edit] over a photo that holds [photo]: the pending copy, the copy of the new bytes, the write note. */
+    private fun writeNote(photo: ByteArray, edit: File, older: BackupNote? = null, id: Long = item.id) {
+        backups.prepare(id)!!.writeBytes(photo)
+        assertTrue(backups.keepEdit(id, edit, Fingerprint.of(edit)))
+        backups.begin(BackupNote(id, false, item.mime, item.name, item.relativePath, Fingerprint.of(photo.inputStream()), Fingerprint.of(edit), BackupState.WRITING, 0, older = older))
     }
 
     @Test
@@ -525,6 +554,8 @@ class ReplaceEngineTest {
         phone.dieMidWrite = false
         assertEquals(1, runBlocking { restart().recover(now) })
         assertArrayEquals("the first edit is back", new, phone.original.readBytes())
+        assertTrue("a start of the second edit is ours: no copy of it", phone.copies.isEmpty())
+        assertNoWriteLeftOver()
         assertCameraOriginalStillUndoable()
     }
 
@@ -537,6 +568,248 @@ class ReplaceEngineTest {
         runBlocking { restart().recover(now) }
         assertEquals(Fingerprint.of(second), backups.note(item.id)!!.target)
         assertTrue(backups.note(item.id)!!.chained)
+        assertCameraOriginalStillUndoable()
+    }
+
+    /** Nothing a write keeps beside the photo while it runs is left once its note is settled. */
+    private fun assertNoWriteLeftOver() {
+        assertFalse("the copy of the new bytes goes with the write note", backups.editFile(item.id).exists())
+        assertFalse(backups.pendingFile(item.id).exists())
+        assertTrue(backups.note(item.id)?.state != BackupState.WRITING)
+    }
+
+    @Test
+    fun aFirstReplaceKilledHalfWayThroughTheWriteIsPutBackWithNoCopy() {
+        phone.dieMidWrite = true
+        died { replace() }
+        phone.dieMidWrite = false
+        assertTrue("the copy of the new bytes is kept beside the original while the write runs", backups.editFile(item.id).isFile)
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals("the original is back, silently", old, phone.original.readBytes())
+        assertTrue("a cut-short start of the edit, with its location, is never published as a copy", phone.copies.isEmpty())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aDateWriteKilledHalfWayThroughTheWriteIsPutBackWithNoCopy() {
+        val datedFile = File(dir, "dated.jpg").apply { writeBytes(dated) }
+        phone.dieMidWrite = true
+        died { runBlocking { engine.replace(item, datedFile, keep = false) } }
+        phone.dieMidWrite = false
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals(old, phone.original.readBytes())
+        assertTrue(phone.copies.isEmpty())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun anUndoKilledHalfWayThroughItsWritePutsTheEditBackWithNoCopyAndCanBeTriedAgain() {
+        replace()
+        phone.dieMidWrite = true
+        died { runBlocking { engine.undo(item) } }
+        phone.dieMidWrite = false
+        assertArrayEquals("the photo is a start of the camera original", old.copyOf(100), phone.original.readBytes())
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals("the edit is back", new, phone.original.readBytes())
+        assertTrue("no cut-short camera original is published", phone.copies.isEmpty())
+        assertNoWriteLeftOver()
+        assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aCopyOfTheNewBytesThatIsNotWhatTheNoteSaysProvesNothing() {
+        phone.dieMidWrite = true
+        died { replace() }
+        phone.dieMidWrite = false
+        // The disk damaged the copy of the new bytes, and the photo is now a start of the damaged bytes: that is no proof it is ours.
+        val damaged = ByteArray(new.size) { (it * 5 + 9).toByte() }
+        backups.editFile(item.id).writeBytes(damaged)
+        phone.original.writeBytes(damaged.copyOf(2_000))
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertOriginalSavedAsACopyAndPhotoLeft(damaged.copyOf(2_000))
+    }
+
+    @Test
+    fun withoutMediaManagementAKillHalfWaySavesOnlyTheOriginalNotADuplicateOfThePhotoInPlace() {
+        phone.dieMidWrite = true
+        died { replace() }
+        phone.dieMidWrite = false
+        phone.canManage = false
+        val cutShort = phone.original.readBytes()
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertEquals(0, phone.asked)
+        assertArrayEquals("the photo cannot be written back without asking, so it stays", cutShort, phone.original.readBytes())
+        assertEquals("the original is saved next to it, and nothing else", listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(old, phone.copies.single().second)
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun repeatedSettlesWhileTheOriginalCannotBeSavedPileNothingUp() {
+        phone.dieMidWrite = true
+        died { replace() }
+        phone.dieMidWrite = false
+        phone.canManage = false
+        phone.refuseCopyNamed = "_original"
+        repeat(3) { assertEquals(1, runBlocking { restart().recover(now) }) }
+        assertTrue("no copy of any kind while the original's cannot be saved", phone.copies.isEmpty())
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        assertArrayEquals("the original waits in the app", old, backups.pendingFile(item.id).readBytes())
+        phone.refuseCopyNamed = null
+        runBlocking { restart().recover(now) }
+        assertEquals(listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    /** No note of [item] can be written from now on (its temp name is a folder that cannot be removed): a full disk, as far as notes go. */
+    private fun notesCannotBeWritten() {
+        File(backups.dir, "${item.id}.json.tmp").apply { mkdirs() }.let { File(it, "x").writeText("x") }
+    }
+
+    private fun notesCanBeWrittenAgain() {
+        File(backups.dir, "${item.id}.json.tmp").deleteRecursively()
+    }
+
+    @Test
+    fun anotherAppsSaveWhoseSettleCannotWriteItsNoteSavesTheFirstEditOnceHoweverOftenItIsSettled() {
+        val second = firstReplaceThenSecondBytes()
+        phone.dieMidWrite = true
+        died { runBlocking { engine.replace(item, second) } }
+        phone.dieMidWrite = false
+        val other = ByteArray(6_000) { (it * 3 + 9).toByte() }
+        phone.original.writeBytes(other)
+        notesCannotBeWritten()
+        repeat(3) { assertEquals(0, runBlocking { restart().recover(now) }) }
+        assertEquals("one copy, however many settles found the note still unwritten", listOf("IMG_7_earlier.jpg"), phone.copies.map { it.first })
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        notesCanBeWrittenAgain()
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertEquals(1, phone.copies.size)
+        assertArrayEquals(new, phone.copies.single().second)
+        assertArrayEquals("the other app's save is not written over", other, phone.original.readBytes())
+        assertEquals("the camera original stays as it was", BackupState.KEPT, backups.note(item.id)!!.state)
+        assertArrayEquals(old, backups.keptFile(item.id).readBytes())
+        assertNoWriteLeftOver()
+        assertFalse("the mark goes with the write note", File(backups.dir, "${item.id}.copied").exists())
+    }
+
+    @Test
+    fun aPutBackWithoutWriteAccessWhoseSettleCannotWriteItsNoteSavesTheFirstEditOnce() {
+        val second = firstReplaceThenSecondBytes()
+        phone.dieMidWrite = true
+        died { runBlocking { engine.replace(item, second) } }
+        phone.dieMidWrite = false
+        phone.canManage = false
+        val cutShort = phone.original.readBytes()
+        notesCannotBeWritten()
+        repeat(3) { runBlocking { restart().recover(now) } }
+        assertEquals(listOf("IMG_7_earlier.jpg"), phone.copies.map { it.first })
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        notesCanBeWrittenAgain()
+        runBlocking { restart().recover(now) }
+        assertEquals(1, phone.copies.size)
+        assertArrayEquals(cutShort, phone.original.readBytes())
+        assertEquals("the camera original follows the photo as it is", Fingerprint.of(cutShort.inputStream()), backups.note(item.id)!!.target)
+        assertNoWriteLeftOver()
+        phone.canManage = true
+        assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aFailedReplaceWhoseCopyWasSavedIsFinishedAtTheNextStartWithoutASecondCopyOrAnotherWrite() {
+        val second = firstReplaceThenSecondBytes()
+        phone.writes.clear()
+        phone.dieAfter = 100
+        phone.everyWriteDies = true
+        // The disk fills once the write has begun: the copy is saved, the note that should follow it is not.
+        phone.onWrite = { notesCannotBeWritten() }
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.SAVED_AS_COPY), runBlocking { engine.replace(item, second) })
+        phone.onWrite = null
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        val cutShort = phone.original.readBytes()
+        // A start with the disk still full and writes still failing: no second copy.
+        runBlocking { restart().recover(now) }
+        assertEquals(listOf("IMG_7_earlier.jpg"), phone.copies.map { it.first })
+        // Room again and the photo writable: the settle is finished as it began. The photo is not written again (the copy would then be a
+        // duplicate of it), and the camera original follows it for Undo.
+        notesCanBeWrittenAgain()
+        phone.dieAfter = null
+        phone.everyWriteDies = false
+        val writes = phone.writes.size
+        runBlocking { restart().recover(now) }
+        assertEquals(1, phone.copies.size)
+        assertEquals("nothing is written over the photo", writes, phone.writes.size)
+        assertArrayEquals(cutShort, phone.original.readBytes())
+        assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
+        assertNoWriteLeftOver()
+        assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aMarkLeftByAnEarlierSettleNeverLetsALaterWritesOriginalGoWithoutACopy() {
+        // The mark of a copy saved for an earlier write was not removed (a delete that failed): the next write starts afresh.
+        File(backups.dir.apply { mkdirs() }, "${item.id}.copied").createNewFile()
+        phone.dieAfter = 10
+        phone.everyWriteDies = true
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.SAVED_AS_COPY), replace())
+        assertArrayEquals("this write's original is saved, not taken for saved already", old, phone.copies.single().second)
+        // A mark that cannot be removed at all: nothing is written.
+        phone.dieAfter = null
+        phone.everyWriteDies = false
+        phone.original.writeBytes(old)
+        File(backups.dir, "${item.id}.copied").apply { mkdirs() }.let { File(it, "x").writeText("x") }
+        phone.writes.clear()
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.BACKUP), replace())
+        assertTrue(phone.writes.isEmpty())
+    }
+
+    @Test
+    fun theWriteDoesNotStartWithoutRoomForTheCopyOfTheNewBytesToo() {
+        phone.free = old.size + new.size + ReplaceEngine.SPARE_BYTES - 1
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.NO_SPACE), replace())
+        assertTrue(phone.writes.isEmpty())
+        phone.free = Long.MAX_VALUE
+        // The copy cannot be made (its name is taken by a folder that cannot be removed): nothing is written and nothing is left.
+        File(backups.dir, "${item.id}.new").apply { mkdirs() }.let { File(it, "x").writeText("x") }
+        assertEquals(ReplaceOutcome.Failed(ReplaceProblem.BACKUP), replace())
+        assertTrue(phone.writes.isEmpty())
+        assertArrayEquals(old, phone.original.readBytes())
+        assertNull(backups.note(item.id))
+        assertFalse(backups.pendingFile(item.id).exists())
+    }
+
+    @Test
+    fun aKillBetweenTheCopiesAndTheWriteNoteLeavesNothingTheNextStartKeeps() {
+        // The pending copy and the copy of the new bytes are made, the write note is not: nothing was written, the strays go.
+        backups.prepare(item.id)!!.writeBytes(old)
+        assertTrue(backups.keepEdit(item.id, newFile, Fingerprint.of(newFile)))
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+        // The same beside a kept backup (a second replace): the kept original stays, the strays go.
+        val second = firstReplaceThenSecondBytes()
+        backups.prepare(item.id)!!.writeBytes(new)
+        assertTrue(backups.keepEdit(item.id, second, Fingerprint.of(second)))
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertNoWriteLeftOver()
+        assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun everyKillPointOfAChainedWriteLeavesNoCopyOfTheNewBytesBehind() {
+        val second = firstReplaceThenSecondBytes()
+        phone.canManage = false
+        phone.dieInAsk = true
+        died { runBlocking { engine.replace(item, second) } }
+        phone.dieInAsk = false
+        phone.canManage = true
+        runBlocking { restart().recover(now) }
+        assertNoWriteLeftOver()
+        phone.dieAfterLastByte = true
+        died { runBlocking { engine.replace(item, second) } }
+        phone.dieAfterLastByte = false
+        runBlocking { restart().recover(now) }
+        assertNoWriteLeftOver()
+        assertTrue(phone.copies.isEmpty())
         assertCameraOriginalStillUndoable()
     }
 
@@ -971,34 +1244,46 @@ class ReplaceEngineTest {
     @Test
     fun atStartAWriteTheAppDiedInIsPutRight() {
         // The app died half way through writing: the note says WRITING and the original is cut short.
-        val before = Fingerprint.of(phone.original)
-        backups.prepare(item.id)!!.writeBytes(old)
-        backups.begin(BackupNote(item.id, false, item.mime, item.name, item.relativePath, before, Fingerprint.of(newFile), BackupState.WRITING, 0))
+        writeNote(old, newFile)
         phone.original.writeBytes(new.copyOf(100))
         assertEquals(1, runBlocking { engine.recover(now) })
         assertArrayEquals(old, phone.original.readBytes())
         assertNull(backups.note(item.id))
+        assertTrue("nothing of what was cut short is saved", phone.copies.isEmpty())
 
         // It died after the last byte: the new bytes stay, and Undo still has the old ones.
-        backups.prepare(item.id)!!.writeBytes(old)
-        backups.begin(BackupNote(item.id, false, item.mime, item.name, item.relativePath, before, Fingerprint.of(newFile), BackupState.WRITING, 0))
+        writeNote(old, newFile)
         phone.original.writeBytes(new)
         assertEquals(0, runBlocking { engine.recover(now) })
         assertTrue(engine.canUndo(item.id))
+        assertFalse("the copy of the new bytes goes with the write note", backups.editFile(item.id).exists())
     }
 
     @Test
     fun atStartAWriteThatCannotBeRewrittenIsSavedAsACopyInstead() {
         phone.canManage = false
-        val before = Fingerprint.of(phone.original)
-        backups.prepare(item.id)!!.writeBytes(old)
-        backups.begin(BackupNote(item.id, false, item.mime, item.name, item.relativePath, before, Fingerprint.of(newFile), BackupState.WRITING, 0))
+        writeNote(old, newFile)
         phone.original.writeBytes(new.copyOf(10))
         runBlocking { engine.recover(now) }
         assertEquals(0, phone.asked)
-        assertArrayEquals("what the photo held is saved first, then the original", new.copyOf(10), phone.copies.single { it.first == "IMG_7_unfinished.jpg" }.second)
-        assertArrayEquals(old, phone.copies.single { it.first == "IMG_7_original.jpg" }.second)
+        assertEquals("only the original is saved: the cut-short photo still in place is not saved again beside itself", listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(old, phone.copies.single().second)
         assertNull(backups.note(item.id))
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aWriteNoteAnOlderBuildLeftWithoutTheNewBytesTakesWhatItCannotProveForAnotherAppsSave() {
+        // An older build kept no copy of the new bytes: a start of them cannot be proved ours, so the photo is left as it is and the original
+        // is saved next to it (nothing is lost, nothing is written over a photo that may be another app's).
+        backups.prepare(item.id)!!.writeBytes(old)
+        backups.begin(BackupNote(item.id, false, item.mime, item.name, item.relativePath, Fingerprint.of(phone.original), Fingerprint.of(newFile), BackupState.WRITING, 0))
+        phone.original.writeBytes(new.copyOf(100))
+        assertEquals(0, runBlocking { engine.recover(now) })
+        assertArrayEquals(new.copyOf(100), phone.original.readBytes())
+        assertEquals(listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(old, phone.copies.single().second)
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
     }
 
     /** A first replace that landed, whose pending copy became the kept file, and whose note could not be saved (a kill there leaves the same disk). */
@@ -1221,24 +1506,39 @@ class ReplaceEngineTest {
 
     /**
      * The write dies and the power goes: the forward write reached the edit's full length (3,000 bytes) but only part of its data, the last
-     * 2,000 are zeros. A tail that short (under 4 KiB) is not told from a photo that ends that way: another app's save.
+     * 2,000 are zeros. However short the tail, a start of the new bytes and then zeros is our own write: the original goes back, no copy.
      */
     private fun aPowerCutLeavesAShortZeroTailAtTheEditsFullLength(minutes: Long) {
         phone.dieMidWrite = true
         died { replace() }
         phone.dieMidWrite = false
-        val tail = ByteArray(new.size).also { System.arraycopy(new, 0, it, 0, 1_000) }
-        phone.original.writeBytes(tail)
+        phone.original.writeBytes(ByteArray(new.size).also { System.arraycopy(new, 0, it, 0, 1_000) })
         now += minutes * 60_000L
-        assertEquals(0, runBlocking { restart().recover(now) })
-        assertOriginalSavedAsACopyAndPhotoLeft(tail)
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals(old, phone.original.readBytes())
+        assertTrue(phone.copies.isEmpty())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
     }
 
     @Test
-    fun aShortZeroTailAtTheEditsFullLengthSavesTheOriginalAsACopyWithinTheHour() = aPowerCutLeavesAShortZeroTailAtTheEditsFullLength(59)
+    fun aShortZeroTailAtTheEditsFullLengthIsPutBackWithinTheHour() = aPowerCutLeavesAShortZeroTailAtTheEditsFullLength(59)
 
     @Test
-    fun aShortZeroTailAtTheEditsFullLengthSavesTheOriginalAsACopyAfterTheHour() = aPowerCutLeavesAShortZeroTailAtTheEditsFullLength(61)
+    fun aShortZeroTailAtTheEditsFullLengthIsPutBackAfterTheHour() = aPowerCutLeavesAShortZeroTailAtTheEditsFullLength(61)
+
+    @Test
+    fun aLostLastPartialPageAtTheEditsFullLengthIsOursAndPutBackWithNoCopy() {
+        // The edit is one full 4 KiB page and 904 bytes; the power cut lost only that last partial page (the size is right, its bytes are zeros).
+        val edit = ByteArray(5_000) { (it * 13 + 1).toByte() }
+        phone.dieMidWrite = true
+        died { runBlocking { engine.replace(item, File(dir, "edit.jpg").apply { writeBytes(edit) }) } }
+        phone.dieMidWrite = false
+        phone.original.writeBytes(edit.copyOf().also { it.fill(0, 4_096, edit.size) })
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals(old, phone.original.readBytes())
+        assertTrue("a broken photo with the edit's location is not published as a copy", phone.copies.isEmpty())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
 
     @Test
     fun aPhotoAnotherAppSavedWholeAfterACutShortWriteIsNotWrittenOverAndTheOriginalIsSavedAsACopy() {
@@ -1355,27 +1655,49 @@ class ReplaceEngineTest {
     @Test
     fun aPhotoThatCannotBeComparedIsLeftAloneUntilItCan() {
         editWhosePutBackWasCutShort()
-        phone.probeFails = true
+        phone.readFails = true
         assertEquals(0, runBlocking { restart().recover(now) })
         assertArrayEquals("nothing is written or deleted on a guess", old.copyOf(4_000), phone.original.readBytes())
         assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
         assertTrue(backups.pendingFile(item.id).isFile)
-        assertFalse(backups.probeFile(item.id).exists())
-        phone.probeFails = false
+        phone.readFails = false
         assertEquals(1, runBlocking { restart().recover(now) })
         assertArrayEquals(old, phone.original.readBytes())
     }
 
     @Test
-    fun aComparisonCopyThatCameOutShortLeavesThePhotoAloneToo() {
+    fun aComparisonReadThatCameOutShortLeavesThePhotoAloneToo() {
         editWhosePutBackWasCutShort()
-        phone.probeShort = true
+        phone.readShort = true
         assertEquals(0, runBlocking { restart().recover(now) })
         assertArrayEquals(old.copyOf(4_000), phone.original.readBytes())
         assertTrue(backups.pendingFile(item.id).isFile)
         assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
-        assertFalse(backups.probeFile(item.id).exists())
         assertTrue(phone.copies.isEmpty())
+    }
+
+    @Test
+    fun aComparisonCopiesNothingOutSoAFullDiskStillSettlesTheWrite() {
+        // A put-back cut short by a full disk; the disk is still full at the next start: the app's own folder takes nothing.
+        editWhosePutBackWasCutShort()
+        phone.appFolderFull = true
+        phone.copiedIntoTheApp = 0
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals("the original is whole again", old, phone.original.readBytes())
+        assertEquals("the photo was read where it is, never copied into the app", 0, phone.copiedIntoTheApp)
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aStartThatWaitsWritesNoCopyOfThePhotoWithItsLocationIntoTheApp() {
+        // The photo is another app's and its original cannot be saved yet: every start looks again, and none of them copies the photo out.
+        editWhosePutBackWasCutShort()
+        anotherAppSavedItSomewhereBetween()
+        phone.saveWorks = false
+        phone.copiedIntoTheApp = 0
+        repeat(3) { assertEquals(0, runBlocking { restart().recover(now) }) }
+        assertEquals(0, phone.copiedIntoTheApp)
+        assertEquals("the folder holds the note, the original and the new bytes only", setOf("7.json", "7.pending", "7.new"), backups.dir.list()!!.toSet())
     }
 
     /** A put-back that power loss cut short: the size is ahead of the data, a start of the original and then 1,000 zeros. Only our own write leaves that. */
@@ -1477,19 +1799,18 @@ class ReplaceEngineTest {
         return bigOld to tail
     }
 
-    private fun aLongZeroTailAtTheEditsLengthIsOursAndSavedBeforeTheOriginalGoesBack(minutes: Long) {
-        val (bigOld, tail) = aPowerCutLeavesAFullLengthZeroTail(data = 2_000, minutes = minutes)
+    private fun aLongZeroTailAtTheEditsLengthIsOursAndPutBackWithNoCopy(minutes: Long) {
+        val (bigOld, _) = aPowerCutLeavesAFullLengthZeroTail(data = 2_000, minutes = minutes)
         assertArrayEquals("the original is back over the photo the power cut left", bigOld, phone.original.readBytes())
-        assertEquals("what the photo held is saved first, as it cannot be proved to be ours", listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
-        assertArrayEquals(tail, phone.copies.single().second)
+        assertTrue("a start of the new bytes is proved ours by the copy kept of them: nothing is saved", phone.copies.isEmpty())
         assertTrue(backups.dir.listFiles()!!.isEmpty())
     }
 
     @Test
-    fun aLongZeroTailAtTheEditsFullLengthIsPutRightWithinTheHour() = aLongZeroTailAtTheEditsLengthIsOursAndSavedBeforeTheOriginalGoesBack(59)
+    fun aLongZeroTailAtTheEditsFullLengthIsPutRightWithinTheHour() = aLongZeroTailAtTheEditsLengthIsOursAndPutBackWithNoCopy(59)
 
     @Test
-    fun aLongZeroTailAtTheEditsFullLengthIsPutRightAfterTheHour() = aLongZeroTailAtTheEditsLengthIsOursAndSavedBeforeTheOriginalGoesBack(61)
+    fun aLongZeroTailAtTheEditsFullLengthIsPutRightAfterTheHour() = aLongZeroTailAtTheEditsLengthIsOursAndPutBackWithNoCopy(61)
 
     @Test
     fun aLongZeroTailLongerThanTheEditIsAnotherAppsSave() {
@@ -1519,15 +1840,13 @@ class ReplaceEngineTest {
     }
 
     @Test
-    fun aPhotoShorterThanTheEditThatIsNoStartOfTheOriginalIsSavedAsACopyBeforeTheOriginalGoesOverIt() {
-        // Another app's smaller save (a crop, a re-encode) after a note that waited: it cannot be told from a start of the edit.
+    fun aPhotoShorterThanTheEditThatIsNoStartOfEitherIsAnotherAppsSaveAndIsNotWrittenOver() {
+        // Another app's smaller save (a crop, a re-encode) after a note that waited: the copy of the new bytes tells it from a start of the edit.
         editWhosePutBackWasCutShort()
         val other = ByteArray(2_000) { (it * 5 + 9).toByte() }
         phone.original.writeBytes(other)
-        assertEquals(1, runBlocking { restart().recover(now) })
-        assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
-        assertArrayEquals("their bytes are kept", other, phone.copies.single().second)
-        assertArrayEquals(old, phone.original.readBytes())
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertOriginalSavedAsACopyAndPhotoLeft(other)
     }
 
     @Test
@@ -1541,9 +1860,8 @@ class ReplaceEngineTest {
         assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
         assertTrue(backups.pendingFile(item.id).isFile)
         phone.saveWorks = true
-        assertEquals(1, runBlocking { restart().recover(now) })
-        assertArrayEquals(old, phone.original.readBytes())
-        assertArrayEquals(other, phone.copies.single().second)
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertOriginalSavedAsACopyAndPhotoLeft(other)
     }
 
     @Test
@@ -1629,8 +1947,8 @@ class ReplaceEngineTest {
         phone.dieMidWrite = false
         phone.canManage = false
         assertEquals(1, runBlocking { restart().recover(now) })
-        assertEquals("the cut-short photo is saved first, then the first edit under its own name", listOf("IMG_7_unfinished.jpg", "IMG_7_earlier.jpg"), phone.copies.map { it.first })
-        assertArrayEquals(new, phone.copies.single { it.first == "IMG_7_earlier.jpg" }.second)
+        assertEquals("only the first edit is saved, under its own name: not the cut-short photo still in place", listOf("IMG_7_earlier.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(new, phone.copies.single().second)
     }
 
     /**
@@ -2230,6 +2548,32 @@ class ReplaceEngineTest {
         firstReplaceLeftWithoutItsNote()
         assertEquals(UndoPlan.PUTS_BACK, undoPlan())
         assertEquals(BackupState.KEPT, backups.note(item.id)!!.state)
+    }
+
+    private fun startOf(files: List<File>, photo: ByteArray) =
+        StartMatch(files).use { m -> Fingerprint.of(photo.inputStream(), m::feed); m.matches }
+
+    @Test
+    fun aStartIsTheFilesOwnBytesThenOnlyZerosAndNeverLongerThanTheFile() {
+        val a = File(dir, "a.bin").apply { writeBytes(byteArrayOf(1, 2, 3, 4)) }
+        val b = File(dir, "b.bin").apply { writeBytes(byteArrayOf(9, 9)) }
+        fun isStart(vararg photo: Int) = startOf(listOf(a), ByteArray(photo.size) { photo[it].toByte() })
+        assertTrue(isStart())
+        assertTrue(isStart(1, 2))
+        assertTrue(isStart(1, 2, 0, 0))
+        assertTrue(isStart(1, 2, 3, 4))
+        assertTrue(isStart(0, 0, 0))
+        assertFalse(isStart(1, 2, 0, 5))
+        assertFalse(isStart(1, 3))
+        assertFalse("longer than the file, even in zeros", isStart(1, 2, 3, 4, 0))
+        assertTrue("a start of either file", startOf(listOf(a, b), byteArrayOf(9, 0)))
+        assertFalse(startOf(listOf(a, b), byteArrayOf(9, 0, 0)))
+        // Over more than one read of the photo: the same rule at every chunk.
+        val big = ByteArray(700_000) { (it * 31 + 7).toByte() }
+        val c = File(dir, "c.bin").apply { writeBytes(big) }
+        val cut = big.copyOf(600_000).also { it.fill(0, 400_000, 600_000) }
+        assertTrue(startOf(listOf(c), cut))
+        assertFalse(startOf(listOf(c), cut.also { it[550_000] = 1 }))
     }
 
     @Test

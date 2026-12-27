@@ -14,14 +14,17 @@ data class Fingerprint(val size: Long, val sha256: String) {
     companion object {
         fun of(file: File): Fingerprint = file.inputStream().use(::of)
 
-        fun of(input: InputStream): Fingerprint {
+        /** The fingerprint of what [input] holds; [each] sees every chunk on the way (the first n bytes of the buffer), for a second look in the same pass. */
+        fun of(input: InputStream, each: ((ByteArray, Int) -> Unit)? = null): Fingerprint {
             val digest = MessageDigest.getInstance("SHA-256")
             val buf = ByteArray(256 * 1024)
             var size = 0L
             while (true) {
                 val n = input.read(buf)
                 if (n < 0) break
+                if (n == 0) continue
                 digest.update(buf, 0, n)
+                each?.invoke(buf, n)
                 size += n
             }
             return Fingerprint(size, digest.digest().joinToString("") { "%02x".format(it) })
@@ -95,30 +98,77 @@ data class BackupNote(
 /**
  * The copies of originals that "Replace original" and "Write to the file" make before they overwrite a photo, in
  * `no_backup/originals/` (app-private, never backed up, never cleared by the system like the cache). Per item id:
- * `{id}.pending` while a write runs, `{id}.orig` once it is done (what Undo puts back), and `{id}.json`, the note
- * that says which is which. A kept backup lasts [KEEP_MS]: [kept] deletes an older one when it is read, [sweepExpired] (when the
- * app comes to the foreground, and an hour after each kept backup) deletes the ones nobody read, and [sweep] (at start) also hands back the
- * notes of writes the app died in the middle of, so they can be checked and put right. A write note ([BackupState.WRITING]) is never
- * hidden by any of that: it is settled, or the next write of that photo refuses ([ReplaceEngine]).
+ * `{id}.pending` while a write runs, with `{id}.new` beside it (the bytes being written), `{id}.orig` once it is done (what Undo puts
+ * back), and `{id}.json`, the note that says which is which. A kept backup lasts [KEEP_MS]: [kept] deletes an older one when it is read,
+ * [sweepExpired] (when the app comes to the foreground, and an hour after each kept backup) deletes the ones nobody read, and [sweep] (at
+ * start) also hands back the notes of writes the app died in the middle of, so they can be checked and put right. A write note
+ * ([BackupState.WRITING]) is never hidden by any of that: it is settled, or the next write of that photo refuses ([ReplaceEngine]).
  */
 class OriginalBackups(val dir: File, private val now: () -> Long = System::currentTimeMillis) {
     fun pendingFile(id: Long) = File(dir, "$id.pending")
 
     fun keptFile(id: Long) = File(dir, "$id.orig")
 
-    /** A copy of the photo as it is, made for one comparison under the photo's lock ([ReplaceEngine]); it holds the location, so nothing keeps it. */
+    /**
+     * The bytes a write puts over the photo, kept beside the pending copy while its note says [BackupState.WRITING]: a write cut short leaves
+     * a start of them, which is how a recovery tells it from another app's save ([ReplaceEngine.recover]). It goes with the write note.
+     */
+    fun editFile(id: Long) = File(dir, "$id.new")
+
+    /** What an older build wrote for one comparison; this build writes none, and deletes one wherever it finds it. */
     fun probeFile(id: Long) = File(dir, "$id.probe")
+
+    /**
+     * An empty file that says the pending copy of [id]'s write note is already in the library as a verified copy ([ReplaceEngine]): a settle
+     * that saved it and then could not write its note (a full disk) is finished later without saving it again. Making it needs no room for
+     * data, unlike a note. It goes with the write note.
+     */
+    private fun savedMark(id: Long) = File(dir, "$id.copied")
+
+    /** The pending copy of [id]'s unfinished write was saved as a copy already ([savedMark]). */
+    fun pendingSaved(id: Long): Boolean = savedMark(id).isFile
+
+    /** Records that the pending copy of [id] was saved as a verified copy; false when the mark could not be made. */
+    fun markPendingSaved(id: Long): Boolean = try {
+        savedMark(id).createNewFile() || savedMark(id).isFile
+    } catch (_: Exception) {
+        false
+    }
 
     private fun noteFile(id: Long) = File(dir, "$id.json")
 
     @Synchronized
     fun note(id: Long): BackupNote? = noteFile(id).takeIf { it.isFile }?.let { runCatching { BackupNote.fromJson(it.readText()) }.getOrNull() }
 
-    /** Where [pendingFile] is about to be filled; null when the folder cannot be made. */
+    /**
+     * Where [pendingFile] is about to be filled; null when the folder cannot be made, or when a mark that a pending copy was saved, left by
+     * a settled write, cannot be removed (it would let this write's original go without a copy).
+     */
     @Synchronized
     fun prepare(id: Long): File? {
         if (!dir.isDirectory && !dir.mkdirs()) return null
+        if (!savedMark(id).delete() && savedMark(id).exists()) return null
         return pendingFile(id).also { it.delete() }
+    }
+
+    /**
+     * [file], the bytes a write is about to put over the photo ([print]), copied to [editFile] and forced to disk. False when the copy could
+     * not be made or does not read back as [print]: the write then does not start.
+     */
+    fun keepEdit(id: Long, file: File, print: Fingerprint): Boolean = try {
+        val edit = editFile(id)
+        file.copyTo(edit, overwrite = true)
+        sync(edit)
+        Fingerprint.of(edit) == print
+    } catch (_: Exception) {
+        false
+    }
+
+    /** The pending copy goes, and what goes with it ([editFile], [savedMark]): only once the note no longer says the write is unfinished. */
+    private fun endWrite(id: Long) {
+        pendingFile(id).delete()
+        editFile(id).delete()
+        savedMark(id).delete()
     }
 
     /** Records that [note]'s original (already copied into [pendingFile] and checked) is about to be overwritten. */
@@ -143,7 +193,9 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         val kept = keptFile(id)
         kept.delete()
         if (!pendingFile(id).renameTo(kept)) return false
-        return DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT, atMs = atMs).toJson())
+        if (!DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT, atMs = atMs).toJson())) return false
+        endWrite(id)
+        return true
     }
 
     /** What [finishKeep] found. */
@@ -173,7 +225,9 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
             forget(id)
             return Finish.DONE
         }
-        return if (DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT).toJson())) Finish.DONE else Finish.COULD_NOT_WRITE
+        if (!DurableJson.write(noteFile(id), note.copy(state = BackupState.KEPT).toJson())) return Finish.COULD_NOT_WRITE
+        endWrite(id)
+        return Finish.DONE
     }
 
     /**
@@ -207,7 +261,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     fun keepOlder(id: Long, previous: BackupNote, target: Fingerprint, atMs: Long = now()): Boolean {
         if (!keptFile(id).isFile) return false
         if (!DurableJson.write(noteFile(id), previous.copy(target = target, state = BackupState.KEPT, atMs = atMs, older = null, chained = true).toJson())) return false
-        pendingFile(id).delete()
+        endWrite(id)
         return true
     }
 
@@ -247,7 +301,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         if (previous != null && previous.state == BackupState.KEPT && keptFile(id).isFile) {
             // The note first, then the pending copy goes: a death in between leaves the write note with its copy, which the next start puts
             // right. The other order left a write note with no copy, and nothing to say what the photo should hold.
-            if (DurableJson.write(noteFile(id), previous.toJson())) pendingFile(id).delete()
+            if (DurableJson.write(noteFile(id), previous.toJson())) endWrite(id)
         } else {
             forget(id)
         }
@@ -258,6 +312,8 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     fun forget(id: Long) {
         probeFile(id).delete()
         pendingFile(id).delete()
+        editFile(id).delete()
+        savedMark(id).delete()
         keptFile(id).delete()
         noteFile(id).delete()
         File(dir, "$id.json.tmp").delete()
@@ -286,20 +342,20 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     fun ids(): List<Long> = dir.listFiles()?.mapNotNull { it.name.substringBefore('.').toLongOrNull() }?.toSortedSet()?.toList().orEmpty()
 
     /**
-     * Puts the files of [id] in order: a damaged note, an expired or file-less kept backup and a stray pending copy go. Returns the note when
-     * it is still in [BackupState.WRITING]: a write that was not finished (its pending copy may be gone; [ReplaceEngine.recover] looks at
-     * the photo and settles it, the earlier backup following whatever the photo holds).
+     * Puts the files of [id] in order: a damaged note, an expired or file-less kept backup and a stray pending copy (with the new bytes
+     * beside it) go. Returns the note when it is still in [BackupState.WRITING]: a write that was not finished (its pending copy may be gone;
+     * [ReplaceEngine.recover] looks at the photo and settles it, the earlier backup following whatever the photo holds).
      */
     @Synchronized
     fun sweepOne(id: Long): BackupNote? {
-        // A comparison copy outlives nothing but a kill in the middle of it.
+        // A comparison copy an older build made outlives nothing but a kill in the middle of it.
         probeFile(id).delete()
         val note = note(id)
         when {
             note == null -> forget(id)
             note.state == BackupState.WRITING -> return note
             kept(id) == null -> forget(id)
-            else -> pendingFile(id).delete()
+            else -> endWrite(id)
         }
         return null
     }
