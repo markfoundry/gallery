@@ -39,6 +39,28 @@ class SettingsIndexTest {
     }
 
     @Test
+    fun aGroupHasAnIconWellOnEveryRowOrOnNone() {
+        for ((page, groups) in SettingsIndex.layout) {
+            for (group in groups) {
+                val wells = group.keys.map { it in SettingsIndex.iconWellCards }
+                assertTrue("${page.key}: ${group.keys} mixes rows with and without an icon well", wells.all { it } || wells.none { it })
+            }
+        }
+    }
+
+    @Test
+    fun aFeatureThatIsOnWithoutItsModelFilesSaysSoInsteadOfOn() {
+        val on = defaults.copy(smartSearchEnabled = true, liveTextEnabled = true)
+        assertEquals("On, finds photos by what is in them", SettingsIndex.summary(Page.SMART_SEARCH, on, phone))
+        assertEquals("Needs a download", SettingsIndex.summary(Page.SMART_SEARCH, on, phone, smartReady = false))
+        assertEquals("Needs a download", SettingsIndex.summary(Page.LIVE_TEXT, on, phone, liveTextReady = false))
+        // Each feature reads only its own files, and off is off whatever the files are.
+        assertEquals("On, copy text and search it", SettingsIndex.summary(Page.LIVE_TEXT, on, phone, smartReady = false))
+        assertEquals("Off", SettingsIndex.summary(Page.LIVE_TEXT, on.copy(liveTextEnabled = false), phone, liveTextReady = false))
+        assertEquals("Off", SettingsIndex.summary(Page.SMART_SEARCH, on.copy(smartSearchEnabled = false), phone, smartReady = false))
+    }
+
+    @Test
     fun switchingToSimpleHidesRowsButKeepsTheirValues() {
         val s = defaults.copy(videoLoop = true)
         val simple = SettingsIndex.shown(Page.VIEWER, s, phone, advanced = false).flatMap { it.entries }.map { it.key }

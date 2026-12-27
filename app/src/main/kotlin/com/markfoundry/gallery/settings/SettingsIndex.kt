@@ -143,6 +143,9 @@ object SettingsIndex {
         else -> r.accent.format(s.accent)
     }
 
+    /** What a feature that is switched on says on the home screen while its model files are not on the phone. */
+    const val NEEDS_DOWNLOAD = "Needs a download"
+
     /** "Newest first", "Z to A" or "Largest first": the descending switch names what it does for the sort key. */
     fun descendingTitle(key: SortKey): String = when (key) {
         SortKey.TAKEN, SortKey.ADDED, SortKey.MODIFIED -> "Newest first"
@@ -172,9 +175,17 @@ object SettingsIndex {
     /**
      * The live summary under a page's row on the home screen (design 5.38: generated from values, never static).
      * [privacy] is the Privacy line, which follows the installed app's permissions and the download consent
-     * ([PrivacyReport.summary]); it is "Model downloads off" until the user allows one.
+     * ([PrivacyReport.summary]); it is "Model downloads off" until the user allows one. [smartReady] and [liveTextReady]: the
+     * model files of those two features are on the phone; a switch that is on without them says what is missing, not "On".
      */
-    fun summary(page: Page, s: AppSettings, env: Env, privacy: String = "Model downloads off"): String = when (page) {
+    fun summary(
+        page: Page,
+        s: AppSettings,
+        env: Env,
+        privacy: String = "Model downloads off",
+        smartReady: Boolean = true,
+        liveTextReady: Boolean = true,
+    ): String = when (page) {
         Page.LOOK -> lookName(s)
         Page.THEME -> buildString {
             append(r.themeMode.label(s)).append(", ").append(colourName(s, env))
@@ -194,9 +205,14 @@ object SettingsIndex {
         Page.DELETE_SHARE -> "Trash first, location " + if (s.stripLocationOnShare) "removed when sharing" else "kept when sharing"
         Page.PRIVACY -> privacy
         Page.BACKUP -> "Save or restore a settings file"
-        Page.SMART_SEARCH -> if (s.smartSearchEnabled) "On, finds photos by what is in them" else "Off"
+        Page.SMART_SEARCH -> when {
+            !s.smartSearchEnabled -> "Off"
+            !smartReady -> NEEDS_DOWNLOAD
+            else -> "On, finds photos by what is in them"
+        }
         Page.LIVE_TEXT -> when {
             !s.liveTextEnabled -> "Off"
+            !liveTextReady -> NEEDS_DOWNLOAD
             s.liveTextIndex -> "On, copy text and search it"
             else -> "On, copy text from a photo"
         }
