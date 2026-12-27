@@ -63,8 +63,10 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 return@withContext Result.success(FreeUpScheduler.ended(CheckEnd.REFUSED, refusal))
             }
         }
-        // Every record a check writes must be checked under the choices the move uses again: when the store does not keep this
-        // check's choices (a save that did not finish, or a later check's), it does not start, so old choices never meet new records.
+        // A check should write records under the choices the move uses again: when the store does not keep this check's choices
+        // (a save that did not finish, or a later check's), it does not start. This is read once, here; a later start with other
+        // choices replaces a running check (FreeUpScheduler.start), and the move offers only what the kept choices offer, so a
+        // record written under the old choices is never moved under the new ones.
         FreeUpRules.choicesEnd(service.store.options(), options)?.let { end ->
             Log.i(TAG, "doWork: the kept choices are not this check's, ended $end")
             return@withContext Result.success(FreeUpScheduler.ended(end, null))
@@ -209,7 +211,11 @@ internal class FreeUpNotifier(private val context: Context, workId: UUID) {
     }
 }
 
-/** Starts, stops and follows the check: one piece of unique work, started with KEEP (a second start while one runs does nothing). */
+/**
+ * Starts, stops and follows the check: one piece of unique work. A start with the choices already kept uses KEEP (a second start
+ * while one runs or waits does nothing); one with other choices uses REPLACE, so a check waiting to retry under the old choices does
+ * not hold the new one back.
+ */
 object FreeUpScheduler {
     const val UNIQUE = "free-up-check"
     private const val KEY_AGE = "age"
@@ -248,7 +254,7 @@ object FreeUpScheduler {
     internal fun ended(end: CheckEnd, refusal: FreeUpRefusal?): Data =
         workDataOf(KEY_END to end.name, KEY_REFUSAL to (refusal?.name ?: ""))
 
-    fun start(context: Context, options: FreeUpOptions) {
+    fun start(context: Context, options: FreeUpOptions, replace: Boolean = false) {
         val app = context.applicationContext
         val request = OneTimeWorkRequestBuilder<FreeUpWorker>()
             .setInputData(dataOf(options))
@@ -256,7 +262,7 @@ object FreeUpScheduler {
             .addTag(UNIQUE)
             .build()
         // Off the main thread: WorkManager's own database.
-        scope.launch { WorkManager.getInstance(app).enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.KEEP, request) }
+        scope.launch { WorkManager.getInstance(app).enqueueUniqueWork(UNIQUE, if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request) }
     }
 
     /** Stop: what was checked stays checked. */

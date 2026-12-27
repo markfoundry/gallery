@@ -6,13 +6,14 @@ built for the **drive backup only**: nothing here reads a bucket, and the cloud 
 Paths are under `app/src/main/kotlin/com/markfoundry/gallery/` unless they start with `docs/` or `app/`.
 
 **Status.** The engine and the phone's side are in `freeup/`, with JVM unit tests on fakes, guard tests and a mutation pass
-(section 9). The screens are in `ui/freeup/` on branch `feat/freeup-ui` (section 12): the Free up space flow, Freed up, the
-Cleanup card, the routes `freeup` and `freed` and the Settings search words. The Back up page row and the "Stop using"
-warnings are not in this round. Three unknowns were measured on the emulator (section 10). None of it has run against a real
-drive, a memory card or a Samsung phone (section 11). Round 2 (27 Dec, after the Opus review: 1 P1, 8 P2, 12 P3) is in
-sections 2 to 9 and listed with its interface changes in section 8.1; round 3 (27 Dec, after the second review: 1 P1, 6 P2 and
-P3s) likewise, its interface changes in section 8.2; round 4 (27 Dec, after the third review: 1 P2, 7 P3), its additions in
-section 8.3.
+(section 9). The screens are in `ui/freeup/` on branch `feat/freeup-ui` (section 13): the Free up space flow, Freed up, the
+Cleanup card, the Back up page row (for a drive backup only), the routes `freeup` and `freed` and the Settings search words. The
+"Stop using" warnings are not built. Three unknowns were measured on the emulator (section 10). None of it has run against a real
+drive, a memory card or a Samsung phone (section 11). Round 2 (27 Dec, after the Opus review: 1 P1, 8 P2, 12 P3) is in sections 2 to
+9 and listed with its interface changes in section 8.1; round 3 (27 Dec, after the second review: 1 P1, 6 P2 and P3s) likewise, its
+interface changes in section 8.2; round 4 (27 Dec, after the third review: 1 P2, 7 P3) likewise, its additions in section 8.3;
+round 5, the last engine round (27 Dec, after the fourth review: 2 P2, 10 P3) likewise, its additions in section 8.4 and what is
+left in section 12.
 
 ## 1. Owner decisions this is built to
 
@@ -191,12 +192,16 @@ that does not answer changes nothing.
 before the request is out (tested by reading the journal from the request itself).
 
 - **A late Allow.** A `VERIFIED` (or `MOVING`) record with `sentAt > 0` (`askedOnce`: a request went out once) that is found in
-  Trash is that request's Allow only when it was trashed from 30 seconds before the request to 10 minutes after it
-  (`FreeUpRules.answers`, `FreeUpLimits.LATE_ALLOW_MS`, `TRASH_TIME_SLACK_MS`; the trash time is `DATE_EXPIRES` less 30 days, as
-  measured on Android 15; no expiry date is never an answer). The request's time (`sentAt`, and `SentTimes`) is written with
-  `MOVING` before the request and taken again once the request is really out (round 4): the app's bulk-action lock can hold a
-  request behind another action's dialogs (a Restore in turns waits up to 10 minutes a turn), and with media management a
-  batch's writes land in the seconds before the request returns, hence the 30 seconds. Then it runs the check after the move: same bytes is `IN_TRASH`, changed is `LEFT` /
+  Trash is that request's Allow only when it was trashed from 5 seconds before the request was first stamped to 10 minutes
+  after it was really out (`FreeUpRules.answers`, `FreeUpLimits.LATE_ALLOW_MS`, `TRASH_TIME_SLACK_MS`; the trash time is
+  `DATE_EXPIRES` less 30 days, as measured on Android 15; no expiry date is never an answer). The request is stamped twice:
+  `firstSentAt` and `sentAt` are written with `MOVING` before the request, and `sentAt` (and `SentTimes`) is taken again once
+  the request is really out (round 4): the app's bulk-action lock can hold a request behind another action's dialogs (a Restore
+  in turns waits up to 10 minutes a turn), and with media management 200 renames on a slow card can take more than 30 seconds
+  before the request returns, so the first items may be trashed long before the second stamp. The first stamp is the lower
+  bound and the second the start of the window (round 5; round 4 moved the lower bound to the second stamp and widened the
+  slack to 30 s, which a slow card still beat). A first stamp of 0 (a record written before round 5) or after the second is not
+  believed: the second alone counts. Then it runs the check after the move: same bytes is `IN_TRASH`, changed is `LEFT` /
   `CHANGED_WHILE_MOVED`. A trash outside the window (a day later, by the user or the Vault) is `LEFT` / `ALREADY_IN_TRASH`:
   something else's. A re-check writes a fresh record (`sentAt` 0) and a check expires after 24 hours (dropped), so an Allow of
   a request older than that belongs to no record: that photo in Trash is not Free up space's. A phone whose Trash keeps items
@@ -209,20 +214,28 @@ before the request is out (tested by reading the journal from the request itself
   `MediaStore.getExternalVolumeNames` (`LocalPort.absenceIsGone`). Else (partial access, a card taken out, a record without a
   volume) the record stays as it is and is counted (`RecoveryOutcome.notVisible`). The same holds in the mover's settle,
   restore and gate, and a wait ends when a row leaves the view.
-- **A row without a size** is skipped (`LocalOriginals.rows`): that item is unknown and stays, the others are settled.
+- **A row without a size** is skipped (`LocalOriginals.rows`): that item is unknown and stays, the others are settled. In the
+  delete confirm such an item makes the note unknown (round 5, `FreeUpCounts.trashNote`): a changed photo with no checked copy
+  is never deleted for good without the line, whatever the confirm setting says.
 - **At start**, `FreeUpService.recoverAtStart(offer)` (from `rememberMediaActions`, through `StartUp`) settles what a kill
   left and counts the photos that changed while they were moved and are still in their Trash (`FreeUpMover.changedInTrash`).
   When there are any, the shell first says why in its message bar, "A photo changed while Free up space moved it to Trash. It
   has no checked copy, so it is being put back." (or "N photos changed while Free up space moved them to Trash. They have no
   checked copy, so they are being put back.", `FreeUpTrashText.changedAtStart`), and 2.5 seconds later
-  (`FreeUpLimits.START_LINE_MS`) sends the Restore request (`FreeUpService.putBackAtStart`, which needs no destination:
-  `NoDrive`); Android's dialog follows unless media management is on. It is used up once a process only when it really ran
-  (`StartUp.putBackAfter`, `FreeUpMover.putBackChangedAtStart`): Android answered, or none is left in Trash. A start while a
-  check or move holds the engine, with no message bar, whose put back found the engine held, could not show the request or had
-  no answer, or whose screen closed during the 2.5 seconds (the shell's scope cancelled) gives the offer back, and the next
-  shell start in the process offers again. The put back runs in the shell's scope, not the service's, because the request
-  needs that screen to show Android's dialog. A declined dialog is not asked again in that process; the next process asks
-  again. While Android's dialog is up
+  (`FreeUpLimits.START_LINE_MS`) sends the Restore request (`FreeUpService.putBackAtStart(scope, requests)`, which needs no
+  destination: `NoDrive`); Android's dialog follows unless media management is on. It is used up once a process only when it
+  ran (`StartUp.putBackOnce`, `FreeUpMover.putBackChangedAtStart`): its Restore request went out (no dialog of the process
+  failed to open while it was sent; whatever the answer, and also when the screen closes while the dialog is up), or none is
+  left in Trash. A start while a check or move holds the engine, with no message bar, whose put back found the engine held,
+  could not read MediaStore (round 5: an unread Trash is not "none left") or could not show the request, or whose screen closed
+  during the 2.5 seconds gives the offer back, and the next shell start in the process offers again. The settle can outlast the
+  shell (Back, or a screen recreated for a locale or font change while it hashes a late answer): a shell whose scope is no
+  longer active shows no line and launches nothing (`if (!startScope.isActive) return@recoverAtStart false`), and the put back
+  is launched with `CoroutineStart.ATOMIC` (`StartUp.launchPutBack`), so a scope cancelled between the check and the launch
+  still runs its body, which ends at once in the delay and gives the offer back (round 5: with the default start the body never
+  ran, the offer stayed taken, and every later start in the process offered nothing). The put back runs in the shell's scope,
+  not the service's, because the request needs that screen to show Android's dialog. A declined dialog is not asked again in
+  that process; the next process asks again. While Android's dialog is up
   the engine is held (`FreeUpRunning`, up to `TrashWait`), so a check or move started then ends `BUSY`.
 - **The worker** that finds the engine held (`RecoveryOutcome.busy`) returns retry, never success; recovery takes the lock
   before it reads anything.
@@ -247,7 +260,11 @@ Batches of at most 200, groups whole, oldest first, each after the destination i
    own start, or the next one). The gate sees one only when the Allow lands between the rules' read and the gate
    (`FreeUpMoverTest.withTheOfferedMapALateAllowIsLeftToRecoveryNotMovedAgain`);
 3. `MOVING` written, the request sent through `MediaActions.trash` (its `Job`), waited for with `TrashWait` (two minutes, or
-   three seconds after an answer); the locks go when the wait ends;
+   three seconds after an answer); the locks go when the wait ends. The process's answer count is read after the job ends
+   (round 5): the job can wait behind another action's dialogs on the app's bulk-action lock, and an answer to one of those
+   must not end this wait. The job ends once Android's dialog is launched (a request of at most 2,000 never asks in turns),
+   so this request's own answer always comes after. The count of requests that could not be shown is still read before: one
+   that fails is counted inside the job (`MediaActions.request`);
 4. settled from MediaStore, never from the answer: in Trash and its bytes in Trash are the checked ones: `IN_TRASH`;
    changed: `LEFT` and taken out of Trash (an `IN_TRASH` row gone by then was deleted from Trash: `FREED`, never `LEFT`); still in the library after an answer: declined (`VERIFIED` again, its `sentAt` and
    `batch` kept so an Allow that still comes is checked in Trash); no answer: stays
@@ -269,15 +286,23 @@ one taken out by hand and trashed again (by the Vault, say) is `LEFT` / `PHOTO_C
 back into the library in the clear; one already out of Trash is `PUT_BACK`; one deleted from Trash is `FREED`. `putBack`
 returns `PutBackResult(back, total, stillInTrash, busy, gone)`, read from MediaStore, where back, still in Trash and `gone`
 (deleted meanwhile, or not the photo moved any more) add up to the total; calling it again puts the rest back. A late Allow of a
-photo changed since its check, found at the gate, is counted once, in `MoveResult.putBack`, not also in `changed`. The Trash
+photo changed since its check, found at the gate, is counted once, in `MoveResult.putBack`, not also in `changed`; one whose
+Restore is declined (still in Trash with no checked copy) is counted in `changed` (round 5), at the gate and after a batch.
+With a full disk (`FreeUpStoreFull`) Put them back goes on (round 5): putting back is the safe way, so a record that cannot be
+written does not stop the request, its counts come from the records as settled, and the next settle files them again from
+MediaStore. The Trash
 screen's own Restore and Empty go through `ActionEngine`, which asks in turns of 2,000 (`ActionEngine.MAX_URIS`) for a Restore
 or a permanent delete bigger than that, counts what really left the Trash after each answer, stops at the first turn that did
 not all happen and says how far it got ("Restored 2,000 of 4,500 items", "Deleted ..."); up to 2,000 it is one request, as
-before. A permanent delete in turns reads the Trash again before each turn (round 4): a photo another app restored while an
-earlier dialog was up is left out (and the end says how many were deleted), and a Trash that cannot be read stops it there.
-Known gap: the Trash screen's own "Deleted N" counts what the first look found (`onFiltered`), so it can say one more than the
-end line in that case; albums keep such a photo, as it is in the library. A Trash request of more than
-2,000 (the Vault's move) is still one request, not changed here.
+before. A permanent delete in turns reads the Trash again before each turn (round 4), and a direct one (media management)
+before each chunk of 50 (round 5; it read the Trash once at the start, and `resolver.delete` does not care whether the item is
+still trashed, so a photo another app restored during a long delete loop was deleted for good): a photo restored meanwhile is
+left out, and the end says how many were deleted ("Deleted 119 of 120 items"). A Trash that cannot be read part way stops it
+there with its reason: "Could not read the Trash, so it stopped: deleted 50 of 120 items." (`ActionUi.trashUnreadable(done,
+total)`, `ActionText.trashUnreadableAfter`). The engine calls `onStopped` whenever it says "X of Y" itself (left out, a lost
+Trash read, declined, Cancel), and the Trash screen then says no "Deleted N" of its own (round 5; that count came from the
+first look). The screen reads that after the engine's job ends (`job?.join()`): during a long direct delete the list can
+refresh before the engine's end. A Trash request of more than 2,000 (the Vault's move) is still one request, not changed here.
 
 A batch that does not end `DONE` ends the move. `MoveResult` counts only what MediaStore holds afterwards: `moved`,
 `movedBytes`, `trashEndsSec` (the earliest date Android empties them), what was not moved and why, and the move's `batch`
@@ -313,7 +338,7 @@ items never count.
 
 ## 6. The check worker (`FreeUpWorker`, `FreeUpScheduler`)
 
-A `CoroutineWorker`, unique work `free-up-check` (KEEP), a `dataSync` foreground service with notification 4126 (channel
+A `CoroutineWorker`, unique work `free-up-check` (KEEP, or REPLACE under other choices), a `dataSync` foreground service with notification 4126 (channel
 `free_up`, counts only, Stop) and 4127 when a check ends with something checked and **no screen of the app showing**
 (`FreeUpNotices.doneWanted`, `Perf.appVisible`: any activity of the app between start and stop, any screen, not only the Free
 up screen; someone in the app is meant to see the card or the screen instead. A check that ends while the viewer, or any
@@ -323,7 +348,13 @@ work and not on this branch) ("41 GB checked. Open <app> to finish", the name fr
 destination changes or Stop is pressed; a stop by Android (Android 15's `dataSync` time, Android 16's job quota) leaves what
 was checked and retries after 2 minutes; `WorkInfo.getStopReason` is logged as a count. A check that finds the engine held
 returns retry. `startCheck` saves the choices and starts the worker off the main thread (a scope of its own on IO, with an
-exception handler that logs the class name only). Moving needs the screen: a request
+exception handler that logs the class name only). A start with the choices already kept uses KEEP (a second start while one
+runs or waits does nothing); one with other choices, or none kept, uses REPLACE (round 5, `FreeUpRules.replacesCheck`): with
+KEEP a check waiting to retry under the old choices held the new one back and then ended STOPPED at its own start
+(`choicesEnd`). A replaced check that is still finishing holds the engine, so the new one finds it held and retries (`if
+(result.busy) return@withContext Result.retry()`); the two never run at once. The worker checks that the store keeps its
+choices once, at its start; a later start under other choices replaces it, and the move offers only what the kept choices
+offer, so a record written under the old choices is never moved under the new ones. Moving needs the screen: a request
 is an `IntentSender` started from an Activity.
 
 ## 7. Choices made while building
@@ -458,11 +489,35 @@ Only additions with defaults; no signature changed.
 | `FreeUpRules` | `choicesEnd(saved, asked): CheckEnd?` (the worker's start rule) |
 | behaviour | `FreeUpCounts.trashNote(rows = null)` gives an unknown note (was: counted as they are); `trashCopies(rows = null)` is empty; `putBack` reads rows first; delete turns read the Trash per turn |
 
+### 8.4 Additions in round 5 (off 68044db4)
+
+Additions with defaults. Two parameters are inserted before a trailing lambda (`ActionEngine.run(onStopped)`,
+`MediaActions.deletePermanently(onStopped)`): every caller that passes the lambda after the parentheses or by name is
+unchanged (all of this branch compiles); a caller that passes `onFiltered` or `onDeleting` by position inside the parentheses
+would break.
+
+| Where | What |
+|---|---|
+| `FreeUpRecord` | `firstSentAt: Long = 0` (after `destName`), stored as `firstSent`: the request's first stamp, the late Allow's lower bound |
+| `StartUp` | `suspend fun putBackOnce(delayMs, putBack: suspend (sent: () -> Unit) -> Boolean)` and `fun launchPutBack(scope, delayMs, putBack): Job` (ATOMIC start); `putBackAfter` stays |
+| `FreeUpService` (internal) | `fun putBackAtStart(scope: CoroutineScope, requests): Job` (the shell calls it); the suspend `putBackAtStart(requests)` stays |
+| `FreeUpMover` | `putBackChangedAtStart(requests, onSent: () -> Unit = {})`; `fun changedInTrashOrNull(): List<FreeUpRecord>?` (null: MediaStore could not be read); `changedInTrash()` is its `orEmpty()` |
+| `FreeUpRules` | `replacesCheck(before: FreeUpOptions?, asked: FreeUpOptions): Boolean` |
+| `FreeUpScheduler.start` | `replace: Boolean = false` (at the end) |
+| `ActionUi` | `fun trashUnreadable(done: List<MediaItem>, total: Int)`, by default `stopped(BulkKind.DELETE, done, total)` |
+| `ActionEngine.run` | `onStopped: () -> Unit = {}` (before `onFiltered`): the end was told as "X of Y" |
+| `MediaActions.deletePermanently` | `onStopped: () -> Unit = {}` (before `onDeleting`) |
+| `ActionText` | `trashUnreadableAfter(done, total)`: "Could not read the Trash, so it stopped: deleted X of Y items." |
+| `FreeUpLimits` | `TRASH_TIME_SLACK_MS` back to 5 s (30 s in round 4) |
+| behaviour | the start-up put back counts as run once its request is out (no answer and a decline included) and not when MediaStore could not be read; answer counts are read after the request's job; `trashNote` is unknown when a record's row is missing; `MoveResult.changed` counts a declined Restore of a changed photo; `putBack` goes on with a full store; a start under other choices replaces a waiting or running check; a direct delete reads the Trash before each chunk |
+
 ## 9. Tests
 
-JVM tests in `app/src/test/kotlin/com/markfoundry/gallery/freeup/` (177) on fakes (`FreeUpFixtures.kt`: a library with real
+JVM tests in `app/src/test/kotlin/com/markfoundry/gallery/freeup/` (186) on fakes (`FreeUpFixtures.kt`: a library with real
 bytes, hooks at named moments, a redacted view without location access; requests that Allow, Deny, give no answer, cannot
-be shown, say yes but move nothing, or move with no answer seen; a drive over `FakeDocumentProvider`), plus
+be shown, say yes but move nothing, or move with no answer seen; as on the phone, an answer lands after the request is out, at
+the caller's next look at the library, and one that cannot be shown counts at once; rows with no size, which a single read
+cannot read and a batch read leaves out, as on the phone; a drive over `FakeDocumentProvider`), plus
 `PhotoWriteLocksTest`, `NotificationIdsTest`, `DateConsumersTest` and `JsonFileStateTest` for the shared files.
 
 | Way to lose photos (design 8.1) | Test that pins it |
@@ -494,9 +549,18 @@ be shown, say yes but move nothing, or move with no answer seen; a drive over `F
 | review 3 P3 9, 10, 14, 15 | `FreeUpRecoveryTest.onlyRecordsThatCanStillChangeAreLookedUp`; `FreeUpMoverTest.aPutBackThatMeetsAnEmptyTrashIsFreed`; `FreeUpRulesTest.aFolderInsideAndroidIsRefusedWhereverItIs`, `aMissingRowIsGoneOnlyWithFullAccessAndItsVolumeMounted`, `theRefusalsComeInTheirOrderAndEachIsAskedOnlyWhenTheOnesBeforePassed` |
 | a big put back or Restore, Android 16's cap (addendum A) | `FreeUpMoverTest.aBigMoveIsPutBackTwoHundredARequestAndADeclineLeavesTheRestForTheNextTry`, `aPutBackRequestNeverSplitsAPairAndABusyEngineSaysSo`; `ActionEngineTest.aRestoreOfMoreThanOneRequestTakesAsksInTurnsAndSaysChangedOnce`, `aTurnDeclinedOrNotShownEndsItAndSaysHowFarItGot`, `emptyingABigTrashDeletesInTurnsOfWhatIsStillInIt` |
 | the screens' getters (addendum B) | `FreeUpStoreTest.everyFieldComesBackAfterARestartAndAfterCompaction`, `aRecordFromBeforeTheVolumeAndGroupSizeWereKeptHasNeither` (`destName`); `FreeUpCheckerTest.anEqualCopyVerifiesTheItemBoundToTheDestinationAndTheTime`; `FreeUpRulesTest.aDestinationOnThisPhoneOrOfAnotherProviderIsRefused` (`isCloud`); `savedOptions` and the cloud line in `destinationOf` by `FreeUpGuardsTest.theScreensGettersAndTheCloudRuleAreWired` only |
-| the start-up put back lost (review 4 P2) | `FreeUpRecoveryTest.theStartOffersAgainWhenItsPutBackDidNotRunOrTheScreenClosedFirst`; `FreeUpMoverTest.theStartUpPutBackRanOnlyWhenAndroidAnsweredOrNoneIsLeft`; the shell's wiring by `FreeUpGuardsTest.theShellPutsBackAtStartWhatChangedWhileMovedAfterSayingWhyOnceAProcess` only |
+| the start-up put back lost (review 4 P2) | `FreeUpRecoveryTest.theStartOffersAgainWhenItsPutBackDidNotRunOrTheScreenClosedFirst`; `FreeUpMoverTest.theStartUpPutBackRanOnceItsRequestWentOutOrNoneIsLeft`; the shell's wiring by `FreeUpGuardsTest.theShellPutsBackAtStartWhatChangedWhileMovedAfterSayingWhyOnceAProcess` only |
 | review 4 P3 7, the worker's start | `FreeUpRulesTest.aCheckStartsOnlyUnderTheChoicesTheMoveWillUse`; `FreeUpStoreTest.theChoicesKeptAreTheOnesACheckWasAskedWithSoItMayStart`; the worker's wiring by `FreeUpGuardsTest.aCheckStartsOnlyWhenTheStoreKeepsItsChoices` only |
 | review 4 P3 1 to 7 | `FreeUpMoverTest.theRequestTimeIsTakenWhenTheRequestIsReallyOut`, `aPutBackLeavesAPhotoTrashedAgainWhereItIsAndSaysWhatIsGone`, `aLateAllowOfAChangedPhotoAtTheGateIsCountedOnceAsPutBack`; `FreeUpRulesTest.aTrashIsALateAllowOnlyWithinTenMinutesOfTheRequest`; `FreeUpCountsTest.theNoteVouchesOnlyForRowsStillAsFreeUpSpaceLeftThem`, `aDeleteAsksForWhatFreeUpSpaceMovedOrCannotTellWhateverTheSetting`; `ActionEngineTest.aDeleteInTurnsLooksAtTheTrashBeforeEachTurnAndNeverDeletesAPhotoRestoredMeanwhile`; `FreeUpStoreTest.aFailedSaveLeavesNoEarlierChoicesBehind` |
+| the start-up put back after the shell closed (review 5 P2 1, P3 3, P3 4) | `FreeUpRecoveryTest.aPutBackLaunchedFromAScreenAlreadyClosedGivesTheOfferBackAndOneSentKeepsIt` (no yield before the cancel); `FreeUpMoverTest.theStartUpPutBackRanOnceItsRequestWentOutOrNoneIsLeft`; the shell's `isActive` check by `FreeUpGuardsTest.theShellPutsBackAtStartWhatChangedWhileMovedAfterSayingWhyOnceAProcess` only |
+| an unread Trash taken as none left (review 5 P2 2) | `FreeUpMoverTest.theStartUpPutBackRanOnceItsRequestWentOutOrNoneIsLeft` (`rowsFail`) |
+| another dialog's answer (review 5 P3 4, P3 8) | `FreeUpMoverTest.anAnswerToAnotherDialogWhileTheMoveWentOutIsNotItsAnswer`, `anAnswerToAnotherDialogWhileThePutBackWentOutIsNotItsAnswer` |
+| a full disk during Put them back (review 5 P3 5) | `FreeUpMoverTest.putThemBackGoesOnWhenThePhoneHasNoRoomToWriteTheList` |
+| a row with no size at delete time (review 5 P3 6) | `FreeUpCountsTest.theNoteVouchesOnlyForRowsStillAsFreeUpSpaceLeftThem`; `FreeUpMoverTest.aChangedPhotoWhoseTrashRowHasNoSizeStaysWhereItIsAndMakesTheConfirmAsk` (the fake library's row with no size) |
+| a declined Restore of a changed photo (review 5 P3 7) | `FreeUpMoverTest.aLateAllowOfAChangedPhotoThatIsNotPutBackIsCountedAsChanged`, `aChangedPhotoWhoseRestoreIsDeclinedAfterTheMoveIsCountedAsChanged` |
+| a slow request's first items (review 5 P3 9) | `FreeUpRulesTest.aRequestStampedAgainAfterSlowWritesStillOwnsWhatItsFirstWritesTrashed`, `aTrashIsALateAllowOnlyWithinTenMinutesOfTheRequest`; `FreeUpMoverTest.aPhotoTrashedEarlyInASlowRequestIsStillItsAfterAKill`; `FreeUpStoreTest.everyFieldComesBackAfterARestartAndAfterCompaction` |
+| a direct delete of a photo restored meanwhile (review 5 P3 10) | `ActionEngineTest.aDirectDeleteLooksAtTheTrashBeforeEachChunkAndNeverDeletesAPhotoRestoredMeanwhile`, `aDirectDeleteWhoseTrashCannotBeReadPartWayStopsThereAndSaysWhy`, `aDeleteInTurnsLooksAtTheTrashBeforeEachTurnAndNeverDeletesAPhotoRestoredMeanwhile`; the Trash screen's count and its wait for the engine's job by `TrashDeleteGuardTest.theScreensOwnDeletedCountGivesWayToTheEnginesXOfY` only |
+| a check held back by a waiting one (review 5 P3 11) | `FreeUpRulesTest.aCheckStartsOnlyUnderTheChoicesTheMoveWillUse` (`replacesCheck`); the wiring by `FreeUpGuardsTest.aCheckStartsOnlyWhenTheStoreKeepsItsChoices`, `aCheckThatFindsTheEngineHeldRunsAgainAndTheChoicesAreSavedOffTheMainThread` only |
 | 1, 2, 16 the cloud | not built here |
 
 Also: double start (`aSecondCheckWhileOneRunsDoesNothing`, `aSecondMoveWhileOneRunsAndAStoreThatCannotBeWrittenMoveNothing`,
@@ -548,6 +612,17 @@ S1g, S4a, S4b, SA4; the new `T2` was renamed `T2a`, apart from the first pass's 
 caught only by a guard) and T4b, which as first written was the same as the code (an empty map sends nothing either); it was
 rewritten to take unread rows as gone, and went red. Guard-only in round 4: T3d, T9b and R3c (Android wiring). 231 edits in
 the file.
+
+**Round 5** (27 Dec, same tool and rules). 26 `U1a` to `U11b` edits, at least one per round-5 fix, each putting the old
+behaviour back (U4a and U4b put the answer count back before the request, U5a to U5c the full disk, U9a to U9e the first
+stamp, U10a to U10f the per-chunk read and the Trash screen's count), and 13 earlier edits whose code round 5 touched (twelve
+repointed: M13, R3c, S1a, S1b, S12, T1a to T1d, T2b, T3a, T7; T2b now widens the slack to 30 s again). All 39 went red. One
+stayed green the first time: U9b (a first stamp after the second believed), whose test only had a case outside both
+windows; a case inside the second's window and before the first's was added, and it went red. Guard-only in round 5: U1b (the
+shell's `isActive` check), U10e and U10f (the Trash screen's count and its wait for the job), U11b (KEEP or REPLACE), with
+R3c and S12 again. The request fake
+was changed to answer after the request is out, as `MediaActions` does (the job ends once the dialog is launched); every
+earlier test passed unchanged on it. 257 edits in the file.
 
 ## 10. Measured on the emulator
 
@@ -605,9 +680,47 @@ by `FreeUpRulesTest.everyTreeShapeIsToldApart`. The old code gave the same resul
   measurement).
 - That `DATE_EXPIRES` is 30 days after the trash on other phones (measured on the emulator only): the late-Allow window and the
   start-up put back rely on it; a phone with another length keeps its photos (4).
-- The screens on a real phone: TalkBack reading order and the large-font look were checked on the emulator only (section 12).
+- The screens on a real phone: TalkBack reading order and the large-font look were checked on the emulator only (section 13).
 
-## 12. The screens (`ui/freeup/`, branch `feat/freeup-ui`)
+## 12. Known residual risk
+
+Left after round 5, the last engine round. Each keeps photos (doubt keeps) unless it says otherwise.
+
+- **The count of requests Android could not show is read before the request's job.** The job can wait on the app's
+  bulk-action lock behind another action, and a dialog of that action that fails to open meanwhile ends this wait at once:
+  the move says `COULD_NOT_ASK` and the start-up put back counts as not sent (the next start offers again, so a second dialog
+  can follow). This request's own dialog may still be up; an Allow of it is checked in Trash as a late Allow. Reading it after
+  the job would miss this request's own failure, which is counted inside the job; telling the two apart needs `TrashRequests`
+  to say whether its own request was shown (an interface change). Review 5 P3 8 asked for both counts after the job: the
+  answer count is (P3 4 and P3 8 for answers), this one is not, for that reason.
+- **A Restore or delete of more than 2,000 asks in turns inside the job** (`MediaActions.ask`), so its answers come before the
+  job ends. Free up space never sends one (a request is at most 200, `putBackChunks` caps at 2,000), so its count after the job
+  never misses its own answer; a later caller that sent more through `TrashRequests` would wait the full two minutes after a
+  Deny.
+- **A start under other choices replaces a running check** (REPLACE, round 5) as Stop does: what it checked stays checked.
+  Two starts within the same moment with different choices can leave the store with one's choices and run the other, which
+  then ends STOPPED at its start; starting again runs it. REPLACE itself was not driven on a device (unit and guard tests).
+- **The worker reads the kept choices once, at its start.** A check whose choices are replaced while it runs is stopped by
+  REPLACE; the move's own offer (the kept choices and the rules, section 5) is what keeps a record of the old choices from
+  moving under the new ones.
+- **An `options.json` that is there but cannot be read, or is damaged, reads as no choices:** the check ends `NO_ROOM` ("no
+  room to write the free-up list") though the disk may have room, and nothing moves. `DurableJson.load` tells the cases apart
+  (`readOnly`), but a better end needs a new `CheckEnd` value that the screens' `when` must handle: left for the screens.
+- **A changed photo whose row in Trash has no size** (`LocalOriginals.rows` leaves such a row out) is not counted at start,
+  not offered and not put back: whether it is still in the trash Free up space saw cannot be told, and pulling back a photo
+  something else trashed (the Vault) would put it in the library in the clear (section 5). It stays in Trash with no checked
+  copy until its row reads again, the user restores it, or Android empties it after 30 days; a delete of it asks with the
+  unknown line (`FreeUpMoverTest.aChangedPhotoWhoseTrashRowHasNoSizeStaysWhereItIsAndMakesTheConfirmAsk`).
+- **A Trash request of more than 2,000** (the Vault's move) is one request; Android 16 would refuse it.
+- **A declined start-up put back is asked again only in the next process** (once a process, by design).
+- **Android wiring a JVM test cannot run** is pinned by guards only: the shell's start-up wiring and its `isActive` check,
+  the scheduler's KEEP or REPLACE, the Trash screen's own count, `MediaActions.ask`.
+- **Not measured** (section 11): Android 16's 2,000-Uri cap and job quota, Samsung One UI, `DATE_EXPIRES` 30 days after the
+  trash on other phones (the late-Allow window and the start-up put back rely on it), ChromeOS providers, a real drive or card,
+  a real kill between Allow and the row update, and how long 200 renames take on a slow card (the late Allow's first stamp
+  covers any length).
+
+## 13. The screens (`ui/freeup/`, branch `feat/freeup-ui`)
 
 Built: **Free up space** (route `freeup`: Choose, Checking, Ready, Moving and the Result on one page, and every refusal, empty and
 failure state of design 2.4), **Freed up** (route `freed`), the **Cleanup card** (`FreeUpToolCard`, above the other tools in

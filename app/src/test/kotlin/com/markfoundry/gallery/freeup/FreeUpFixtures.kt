@@ -124,8 +124,19 @@ class FakeLibrary(private val clock: FakeClock = FakeClock()) : LocalPort {
 
     fun bytes(id: Long): ByteArray = entries.getValue(id).bytes
 
+    /** Rows MediaStore gives with no size, as the phone's port sees them: [row] cannot read one, [rows] leaves it out. */
+    val sizeless = mutableSetOf<Long>()
+
+    /** Runs once, at the next row read: an answer to a request that lands while its caller looks at the library. */
+    var onNextRead: (() -> Unit)? = null
+
     override fun row(ref: LocalRef): LocalRow? {
+        onNextRead?.let {
+            onNextRead = null
+            it()
+        }
         if (rowsFail) throw IOException("MediaStore did not answer")
+        if (ref.id in sizeless) throw IOException("MediaStore gave no size")
         return entries[ref.id]?.row
     }
 
@@ -134,7 +145,7 @@ class FakeLibrary(private val clock: FakeClock = FakeClock()) : LocalPort {
 
     override fun rows(refs: List<LocalRef>): Map<Long, LocalRow?> {
         rowsAsked += refs.map { it.id }
-        return super.rows(refs)
+        return super.rows(refs.filter { it.id !in sizeless })
     }
 
     /** Takes [id] out of Trash and trashes it again [laterMs] later: a new DATE_EXPIRES, the bytes as they are. */
@@ -175,6 +186,11 @@ class FakeLibrary(private val clock: FakeClock = FakeClock()) : LocalPort {
  * The screen's Trash and Restore requests over a [FakeLibrary]: each answer is ALLOW (it moves, the dialog counts as answered),
  * DENY (answered, nothing moves), NOTHING (no answer, the dialog stays up), UNASKED (no dialog could open), LIE_ALLOW (answered
  * yes but nothing moved) or MOVES_SILENTLY (moved, no answer seen). [onAsk] runs while the dialog is up, before it lands.
+ *
+ * As on the phone, the request is out when the returned job ends and the answer comes after: it lands at the caller's next look
+ * at the library ([FakeLibrary.onNextRead]), never before the caller took its count. A dialog that could not open counts at once,
+ * inside the request, as MediaActions counts it. [otherAnswerWhileSent] is another dialog of the process answered while this
+ * request waited to go out (behind another action).
  */
 class FakeRequests(private val lib: FakeLibrary) : TrashRequests {
     enum class Answer { ALLOW, DENY, NOTHING, UNASKED, LIE_ALLOW, MOVES_SILENTLY }
@@ -190,6 +206,7 @@ class FakeRequests(private val lib: FakeLibrary) : TrashRequests {
     var onRestore: ((List<Long>) -> Unit)? = null
     override var answered = 0
     override var unasked = 0
+    var otherAnswerWhileSent = false
 
     private fun done(): Job = Job().apply { complete() }
 
@@ -210,14 +227,26 @@ class FakeRequests(private val lib: FakeLibrary) : TrashRequests {
     }
 
     private fun answer(a: Answer, ids: List<Long>, apply: (Long) -> Unit) {
+        if (otherAnswerWhileSent) answered++
+        if (a == Answer.UNASKED) {
+            unasked++
+            return
+        }
+        val before = lib.onNextRead
+        lib.onNextRead = {
+            before?.invoke()
+            land(a, ids, apply)
+        }
+    }
+
+    private fun land(a: Answer, ids: List<Long>, apply: (Long) -> Unit) {
         when (a) {
             Answer.ALLOW -> {
                 ids.forEach(apply)
                 answered++
             }
             Answer.DENY, Answer.LIE_ALLOW -> answered++
-            Answer.NOTHING -> Unit
-            Answer.UNASKED -> unasked++
+            Answer.NOTHING, Answer.UNASKED -> Unit
             Answer.MOVES_SILENTLY -> ids.forEach(apply)
         }
     }

@@ -26,7 +26,7 @@ class FreeUpStoreTest {
     @Test
     fun everyFieldComesBackAfterARestartAndAfterCompaction() {
         val store = storeIn(tmp.root)
-        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7, volume = "external_primary", groupSize = 2, destName = "Stick")
+        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7, volume = "external_primary", groupSize = 2, destName = "Stick", firstSentAt = 2)
         val b = rec(102, FreeUpState.NO_MATCH)
         store.put(listOf(a, b))
         assertEquals(listOf(a, b), storeIn(tmp.root).all())

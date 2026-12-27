@@ -111,6 +111,13 @@ object FreeUpRules {
     }
 
     /**
+     * A start with [asked] replaces a check that runs or waits to retry when the choices kept before it ([before]) are other ones
+     * (or none): left alone, that check would end STOPPED at its next start ([choicesEnd]) and hold the new one back. The same
+     * choices again leave it alone.
+     */
+    fun replacesCheck(before: FreeUpOptions?, asked: FreeUpOptions): Boolean = before != asked
+
+    /**
      * The backup has a destination that is not a folder: the cloud (a bucket has no tree; `BackupConfig.hasDestination` counts its
      * cloud target). Free up space works with a drive backup only for now, so it says so rather than "Back up first". Never true
      * before the cloud backup is merged, where a destination is always a tree.
@@ -184,7 +191,9 @@ object FreeUpRules {
     fun answers(r: FreeUpRecord, row: LocalRow): Boolean {
         val at = trashedAtMs(row)
         if (at <= 0 || r.sentAt <= 0) return false
-        return at >= r.sentAt - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= r.sentAt + FreeUpLimits.LATE_ALLOW_MS
+        // From the first time it was asked (before any of its writes) to the window's end after the time it was really out.
+        val from = if (r.firstSentAt in 1..r.sentAt) r.firstSentAt else r.sentAt
+        return at >= from - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= r.sentAt + FreeUpLimits.LATE_ALLOW_MS
     }
 
     /**

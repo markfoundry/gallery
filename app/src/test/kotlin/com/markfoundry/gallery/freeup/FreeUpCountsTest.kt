@@ -162,6 +162,13 @@ class FreeUpCountsTest {
         assertEquals(FreeUpTrashText.UNKNOWN, FreeUpTrashText.confirmLine(unknown))
         assertTrue(FreeUpCounts.trashCopies(records, ids, dest, null).isEmpty())
         assertNull(FreeUpCounts.trashNote(records, listOf(99L), dest, rows = null)) // nothing of Free up space's among them
+        // A row MediaStore gives with no size is left out of the rows (LocalOriginals.rows): that one cannot be told, so the confirm
+        // asks, also when it is the changed one with no checked copy, and with the setting that skips the confirm off.
+        assertTrue(FreeUpCounts.trashNote(records, listOf(4L), dest, rows = rows - 4L)!!.unknown)
+        assertTrue(FreeUpCounts.trashNote(records, ids, dest, rows = rows - 4L)!!.unknown)
+        assertTrue(FreeUpCounts.trashNote(records, ids, dest, rows = rows - 1L)!!.unknown)
+        assertFalse(note.unknown)
+        assertNull(FreeUpCounts.trashNote(records, listOf(99L), dest, rows = rows - 4L)) // none of Free up space's left out
     }
 
     @Test

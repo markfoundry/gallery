@@ -664,7 +664,45 @@ class FreeUpMoverTest {
     }
 
     @Test
-    fun theStartUpPutBackRanOnlyWhenAndroidAnsweredOrNoneIsLeft() {
+    fun aPhotoTrashedEarlyInASlowRequestIsStillItsAfterAKill() {
+        checked(1L..1L)
+        requests.defaultAnswer = FakeRequests.Answer.NOTHING
+        val first = clock.t
+        requests.onAsk = { clock.t += 40_000L } // media management: 200 renames on a slow card
+        move()
+        assertTrue(store.get(dest.target, 1)!!.sentAt >= first + 40_000L)
+        // The first rename landed at once, 40 s before the request returned; the process is then killed.
+        val later = clock.t
+        clock.t = first + 1_000L
+        lib.trash(1)
+        clock.t = later
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, clock::now).recover(dest)
+        assertEquals(FreeUpState.IN_TRASH, stateOf(1)) // its own, checked: not LEFT as something else's
+    }
+
+    @Test
+    fun aChangedPhotoWhoseTrashRowHasNoSizeStaysWhereItIsAndMakesTheConfirmAsk() {
+        checked(1L..2L)
+        requests.trashAnswers = ArrayDeque(listOf(FakeRequests.Answer.NOTHING))
+        move()
+        listOf(1L, 2L).forEach {
+            lib.edit(it)
+            lib.trash(it)
+        }
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
+        assertTrue(store.get(dest.target, 1)!!.isChangedLeft && store.get(dest.target, 2)!!.isChangedLeft)
+        lib.sizeless += 1L // whether it is still in the trash Free up space saw cannot be told
+        assertEquals(listOf(2L), mover().changedInTrash().map { it.mediaId })
+        assertTrue(runBlocking { mover().putBackChangedAtStart(requests) })
+        assertEquals(listOf(listOf(2L)), requests.restoreCalls) // never pulled out of Trash on a doubt
+        assertEquals(true, lib.trashed(1))
+        // At delete time it makes the note unknown, so the confirm asks whatever the setting says.
+        val asked = store.all().filter { it.mediaId == 1L }
+        assertTrue(FreeUpCounts.trashNote(asked, listOf(1L), dest, rows = lib.rows(asked.map { it.ref }))!!.unknown)
+    }
+
+    @Test
+    fun theStartUpPutBackRanOnceItsRequestWentOutOrNoneIsLeft() {
         fun changedInTrash(id: Long) {
             checked(id..id)
             requests.trashAnswers = ArrayDeque(listOf(FakeRequests.Answer.NOTHING))
@@ -675,18 +713,85 @@ class FreeUpMoverTest {
             assertTrue(store.get(dest.target, id)!!.isChangedLeft)
         }
         changedInTrash(1)
+        var sent = 0
+        fun putBack() = runBlocking { mover().putBackChangedAtStart(requests) { sent++ } }
         running.tryEnter()
-        assertFalse(runBlocking { mover().putBackChangedAtStart(requests) }) // a check held the engine: not run
+        assertFalse(putBack()) // a check held the engine: not run
         running.exit()
+        lib.rowsFail = true
+        assertFalse(putBack()) // MediaStore could not be read: nothing was looked at, so it did not run
+        lib.rowsFail = false
         requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.UNASKED))
-        assertFalse(runBlocking { mover().putBackChangedAtStart(requests) }) // Android could not show it
+        assertFalse(putBack()) // Android could not show it
+        assertEquals(0, sent)
         requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.NOTHING))
-        assertFalse(runBlocking { mover().putBackChangedAtStart(requests) }) // no answer
+        assertTrue(putBack()) // out, no answer yet: it was asked, so not again in this process
+        assertEquals(1, sent)
         requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.DENY))
-        assertTrue(runBlocking { mover().putBackChangedAtStart(requests) }) // declined: asked, so not again in this process
+        assertTrue(putBack()) // declined
         assertEquals(true, lib.trashed(1))
-        assertTrue(runBlocking { mover().putBackChangedAtStart(requests) }) // allowed
+        assertTrue(putBack()) // allowed
         assertEquals(false, lib.trashed(1))
-        assertTrue(runBlocking { mover().putBackChangedAtStart(requests) }) // nothing left
+        assertEquals(3, sent)
+        assertTrue(putBack()) // nothing left
+        assertEquals(3, sent)
+    }
+
+    @Test
+    fun anAnswerToAnotherDialogWhileTheMoveWentOutIsNotItsAnswer() {
+        checked(1L..1L)
+        requests.otherAnswerWhileSent = true // another action's dialog, answered while this request waited behind it
+        requests.defaultAnswer = FakeRequests.Answer.NOTHING
+        assertEquals(MoveEnd.NO_ANSWER, move().end) // not "declined": its own dialog is still up
+        assertEquals(FreeUpState.MOVING, stateOf(1))
+    }
+
+    @Test
+    fun anAnswerToAnotherDialogWhileThePutBackWentOutIsNotItsAnswer() {
+        checked(1L..1L)
+        val r = move()
+        requests.otherAnswerWhileSent = true
+        requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.NOTHING))
+        val from = clock.t
+        assertEquals(PutBackResult(0, 1, 1), runBlocking { withTimeout(20_000) { mover().putBack(requests, r.batch) } })
+        assertTrue(clock.t - from >= TrashWait.TIMEOUT_MS) // it waited for its own answer
+    }
+
+    @Test
+    fun putThemBackGoesOnWhenThePhoneHasNoRoomToWriteTheList() {
+        checked(1L..3L)
+        val r = move()
+        lib.trashAgain(3) // taken out and trashed again: settled before the request, and that write fails
+        val journal = File(store.dir, FreeUpStore.JOURNAL)
+        journal.delete()
+        assertTrue(journal.mkdirs()) // every write of the list now fails, as on a full disk
+        val back = runBlocking { withTimeout(20_000) { mover().putBack(requests, r.batch) } }
+        assertEquals(listOf(listOf(1L, 2L)), requests.restoreCalls)
+        assertEquals(listOf(false, false), listOf(lib.trashed(1), lib.trashed(2)))
+        assertEquals(PutBackResult(2, 3, 0, gone = 1), back)
+    }
+
+    @Test
+    fun aLateAllowOfAChangedPhotoThatIsNotPutBackIsCountedAsChanged() {
+        askedBefore(1L..2L, asked = 1)
+        lib.edit(1)
+        lib.trash(1) // the earlier request's Allow came late, after the photo changed
+        requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.DENY))
+        val r = move()
+        assertEquals(0, r.putBack)
+        assertEquals(1, r.changed) // still in Trash with no checked copy: the screen says so
+        assertTrue(store.get(dest.target, 1)!!.isChangedLeft)
+    }
+
+    @Test
+    fun aChangedPhotoWhoseRestoreIsDeclinedAfterTheMoveIsCountedAsChanged() {
+        checked(1L..2L)
+        requests.onAsk = { lib.editSilently(1) } // written while the dialog was up: its bytes in Trash are not the checked ones
+        requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.DENY))
+        val r = move()
+        assertEquals(1, r.moved)
+        assertEquals(0, r.putBack)
+        assertEquals(1, r.changed)
+        assertTrue(store.get(dest.target, 1)!!.isChangedLeft)
     }
 }

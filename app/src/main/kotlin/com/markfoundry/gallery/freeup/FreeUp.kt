@@ -27,6 +27,7 @@ import java.io.IOException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
@@ -183,12 +184,15 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     /**
      * The choices are kept for the move that follows (it moves only what they and the rules offer then), off the main thread, and
-     * the check starts once they are written (or failed to be: the move then moves nothing).
+     * the check is started after the write. Choices other than the ones kept before replace a check that runs or waits to retry
+     * ([FreeUpRules.replacesCheck]); the same choices again leave it alone. When the write fails the check ends NO_ROOM at its
+     * start and the move moves nothing.
      */
     override fun startCheck(options: FreeUpOptions) {
         work.launch {
-            if (!store.saveOptions(options)) Log.w(TAG, "startCheck: the choices could not be kept, the move will move nothing")
-            FreeUpScheduler.start(app, options)
+            val before = store.options()
+            if (!store.saveOptions(options)) Log.w(TAG, "startCheck: the choices could not be kept, the check ends at its start")
+            FreeUpScheduler.start(app, options, replace = FreeUpRules.replacesCheck(before, options))
         }
     }
 
@@ -276,10 +280,17 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     /**
      * The start-up put back, [FreeUpLimits.START_LINE_MS] after the shell showed [recoverAtStart]'s line, in the shell's scope (the
-     * request needs that screen). Unless it ran, the next start offers again ([StartUp.putBackAfter]), also when the screen closes first.
+     * request needs that screen). Unless its Restore request went out or none is left, the next start offers again
+     * ([StartUp.putBackOnce]), also when the screen closes first.
      */
-    suspend fun putBackAtStart(requests: TrashRequests) = startUp.putBackAfter(FreeUpLimits.START_LINE_MS) {
-        withContext(Dispatchers.IO) { restorer().putBackChangedAtStart(requests).also { store.compact() } }
+    suspend fun putBackAtStart(requests: TrashRequests) = startUp.putBackOnce(FreeUpLimits.START_LINE_MS, startPutBack(requests))
+
+    /** [putBackAtStart] launched in the shell's [scope], started even if that scope was cancelled meanwhile ([StartUp.launchPutBack]). */
+    fun putBackAtStart(scope: CoroutineScope, requests: TrashRequests): Job =
+        startUp.launchPutBack(scope, FreeUpLimits.START_LINE_MS, startPutBack(requests))
+
+    private fun startPutBack(requests: TrashRequests): suspend (() -> Unit) -> Boolean = { sent ->
+        withContext(Dispatchers.IO) { restorer().putBackChangedAtStart(requests, sent).also { store.compact() } }
     }
 
     /** The mover for what needs no copy: of the current destination, or with no drive when there is none. */

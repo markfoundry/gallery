@@ -2,7 +2,11 @@ package com.markfoundry.gallery.freeup
 
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * One Free up job at a time for the whole process (design 3.5): a check, a move or a recovery. It does not share the backup's
@@ -51,7 +55,7 @@ data class RecoveryOutcome(
 
 /**
  * The shell's start (design 3.3): [settle] what a kill left, then, once a process, how many photos that changed while they were moved
- * are still in their trash ([changedInTrash]), handed to the shell, which says why and then puts them back ([putBackAfter]). A start
+ * are still in their trash ([changedInTrash]), handed to the shell, which says why and then puts them back ([launchPutBack]). A start
  * while another job holds the engine ([RecoveryOutcome.busy]) looks at nothing and does not use the offer up; nor does a start with
  * nothing to offer, one whose line could not be shown, or one whose put back did not run. It never sends a request itself.
  */
@@ -71,17 +75,31 @@ class StartUp(private val settle: () -> RecoveryOutcome, private val changedInTr
     /**
      * The put back after [run] showed its line, [delayMs] later so the line can be read before Android's dialog covers it. The offer
      * is given back, so the next start offers again, unless [putBack] ran (true): not when another job held the engine, the request
-     * could not be shown or had no answer, or the wait was cancelled (the screen closed first).
+     * could not be shown, or the wait was cancelled (the screen closed first).
      */
-    suspend fun putBackAfter(delayMs: Long, putBack: suspend () -> Boolean) {
+    suspend fun putBackAfter(delayMs: Long, putBack: suspend () -> Boolean) = putBackOnce(delayMs) { putBack() }
+
+    /**
+     * [putBackAfter], where [putBack] calls its argument once its Restore request is out: from then on it counts as run, also when the
+     * wait for the answer is cancelled (a screen closed just after a Deny must not raise a second dialog at the next start).
+     */
+    suspend fun putBackOnce(delayMs: Long, putBack: suspend (sent: () -> Unit) -> Boolean) {
+        val sent = AtomicBoolean(false)
         var ran = false
         try {
             delay(delayMs)
-            ran = putBack()
+            ran = putBack { sent.set(true) }
         } finally {
-            if (!ran) offered.set(false)
+            if (!ran && !sent.get()) offered.set(false)
         }
     }
+
+    /**
+     * [putBackOnce] in [scope], started even when [scope] is already cancelled (the screen that showed the line closed meanwhile): it
+     * then ends at once and gives the offer back, instead of never running and keeping it for good.
+     */
+    fun launchPutBack(scope: CoroutineScope, delayMs: Long, putBack: suspend (sent: () -> Unit) -> Boolean): Job =
+        scope.launch(start = CoroutineStart.ATOMIC) { putBackOnce(delayMs, putBack) }
 }
 
 /**

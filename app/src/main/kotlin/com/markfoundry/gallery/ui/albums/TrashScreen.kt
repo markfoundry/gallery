@@ -186,11 +186,15 @@ internal fun TrashScreen(
         if (items.isEmpty()) return
         // What really goes is known once the engine has looked at the Trash (a Restore all that is still running keeps its photos).
         var deleting: Int? = null
-        actions.deletePermanently(items, onlyStillTrashed = true) { going -> deleting = going.size }
+        // The engine says "Deleted X of Y" itself when some were left out (restored meanwhile) or it stopped: no count of its own then.
+        var told = false
+        val job = actions.deletePermanently(items, onlyStillTrashed = true, onStopped = { told = true }) { going -> deleting = going.size }
         selection.clear()
         afterLeaving(items) {
+            // The engine's end (and onStopped) comes when its job ends; during a long delete the list can refresh before that.
+            job?.join()
             val count = deleting
-            if (count == null || count == 0) return@afterLeaving // all of them were restored: no deletion to report
+            if (told || count == null || count == 0) return@afterLeaving // all of them were restored: no deletion to report
             snackbar.currentSnackbarData?.dismiss()
             snackbar.showSnackbar(Trash.deletedMessage(count))
         }

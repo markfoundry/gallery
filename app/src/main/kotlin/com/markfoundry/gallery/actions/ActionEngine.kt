@@ -64,6 +64,9 @@ interface ActionUi {
 
     /** A permanent delete that checks the Trash could not read it, so it deleted none ([ActionEngine.run] `onlyStillTrashed`). */
     fun trashUnreadable()
+
+    /** A permanent delete that checks the Trash could not read it part way: it stopped after [done] of [total]. */
+    fun trashUnreadable(done: List<MediaItem>, total: Int) = stopped(BulkKind.DELETE, done, total)
 }
 
 /**
@@ -95,26 +98,42 @@ class ActionEngine(
      * that are still in the Trash are deleted. A Restore all that ran first, or another app, may have taken some out since the
      * screen's list was read, and those are live photos now. If the Trash cannot be read, nothing is deleted
      * ([ActionUi.trashUnreadable]). [onFiltered] gets the items that are really going, before any is deleted, for whatever
-     * must follow the real list and not the screen's (a "Deleted N" count, the recently-deleted ids).
+     * must follow the real list and not the screen's (a "Deleted N" count, the recently-deleted ids). The Trash is read again before
+     * each chunk of a direct delete and before each turn: a photo restored meanwhile is left out. [onStopped] runs (on the main
+     * thread) when the end is told as "X of Y" instead (left out, declined, a Trash that could not be read, Cancel), so a screen
+     * does not also say its own count.
      */
     fun run(
         kind: BulkKind,
         items: List<MediaItem>,
         stripLocation: Boolean = false,
         onlyStillTrashed: Boolean = false,
+        onStopped: () -> Unit = {},
         onFiltered: (List<MediaItem>) -> Unit = {},
     ): Job? {
         if (items.isEmpty()) return null
         return scope.launch {
             LOCK.withLock {
-                if (kind == BulkKind.SHARE) share(items, stripLocation) else write(kind, items, onlyStillTrashed && kind == BulkKind.DELETE, onFiltered)
+                if (kind == BulkKind.SHARE) share(items, stripLocation) else write(kind, items, onlyStillTrashed && kind == BulkKind.DELETE, onFiltered, onStopped)
             }
         }
     }
 
-    private suspend fun write(kind: BulkKind, wanted: List<MediaItem>, onlyStillTrashed: Boolean, onFiltered: (List<MediaItem>) -> Unit) {
+    private suspend fun write(kind: BulkKind, wanted: List<MediaItem>, onlyStillTrashed: Boolean, onFiltered: (List<MediaItem>) -> Unit, onStopped: () -> Unit) {
         var items = wanted
         var unreadable = false
+        var lostTrash = false
+        var leftOut = 0
+        // Before each chunk of a direct delete, what is still in the Trash: a photo restored meanwhile is a live photo, never deleted.
+        val stillIn: ((List<MediaItem>) -> List<MediaItem>)? = if (!onlyStillTrashed) null else { chunk ->
+            val trashed = try {
+                port.stillTrashed(chunk)
+            } catch (e: Exception) {
+                lostTrash = true
+                throw e
+            }
+            chunk.filter { it.id in trashed }.also { leftOut += chunk.size - it.size }
+        }
         val done = ArrayList<MediaItem>(items.size)
         val refused = ArrayList<MediaItem>()
         val stopped = try {
@@ -136,12 +155,12 @@ class ActionEngine(
             if (unreadable) {
                 // No write is needed: the Trash could not be read.
             } else if (port.canManage) {
-                chunked(kind, items) { item -> if (direct(kind, item)) done += item else refused += item }
+                chunked(kind, items, stillIn) { item -> if (direct(kind, item)) done += item else refused += item }
             } else {
                 refused += items
             }
             if (refused.size > maxUris && kind in IN_TURNS) {
-                inTurns(kind, refused, items, done, onlyStillTrashed)
+                inTurns(kind, refused, items, done, onlyStillTrashed, onStopped)
                 return
             }
             false
@@ -158,12 +177,28 @@ class ActionEngine(
                     ui.changed()
                     ui.trashUnreadable()
                 }
+                lostTrash -> {
+                    ui.changed()
+                    onStopped()
+                    ui.trashUnreadable(done, items.size)
+                }
                 stopped -> {
                     ui.changed()
+                    onStopped()
                     ui.stopped(kind, done, items.size)
                 }
-                refused.isEmpty() -> ui.changed()
-                else -> ui.request(kind, refused)
+                refused.isEmpty() -> {
+                    ui.changed()
+                    // Some were left out (restored meanwhile): the end says how many of them were deleted.
+                    if (leftOut > 0) {
+                        onStopped()
+                        ui.stopped(kind, done, items.size)
+                    }
+                }
+                else -> {
+                    if (leftOut > 0) onStopped()
+                    ui.request(kind, refused)
+                }
             }
         }
     }
@@ -174,14 +209,34 @@ class ActionEngine(
      * and the user is told how many of [items] were done. The engine calls [ActionUi.changed] once at the end; on the phone each
      * answered (or unshown) turn has also called it through the dialog's answer, which only refreshes the screen again.
      */
-    private suspend fun inTurns(kind: BulkKind, refused: List<MediaItem>, items: List<MediaItem>, done: MutableList<MediaItem>, onlyStillTrashed: Boolean) {
+    private suspend fun inTurns(
+        kind: BulkKind,
+        refused: List<MediaItem>,
+        items: List<MediaItem>,
+        done: MutableList<MediaItem>,
+        onlyStillTrashed: Boolean,
+        onStopped: () -> Unit,
+    ) {
         var whole = true
+        var lostTrash = false
         try {
             withContext(main) { ui.progress(null) }
             for (planned in refused.chunked(maxUris)) {
                 // A permanent delete looks at the Trash again before each turn: a photo another app restored while an earlier turn's
                 // dialog was up is a live photo now, and never deleted (it is left out, and the end says how many were deleted).
-                val turn = if (!onlyStillTrashed) planned else withContext(io) { port.stillTrashed(planned) }.let { t -> planned.filter { it.id in t } }
+                val turn = if (!onlyStillTrashed) {
+                    planned
+                } else {
+                    val trashed = try {
+                        withContext(io) { port.stillTrashed(planned) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lostTrash = true
+                        throw e
+                    }
+                    planned.filter { it.id in trashed }
+                }
                 if (turn.size < planned.size) whole = false
                 if (turn.isEmpty()) continue
                 val landed = if (ui.ask(kind, turn)) leftTrash(turn) else emptyList()
@@ -198,7 +253,11 @@ class ActionEngine(
         }
         finish {
             ui.changed()
-            if (!whole) ui.stopped(kind, done, items.size)
+            if (!whole) onStopped()
+            when {
+                lostTrash -> ui.trashUnreadable(done, items.size)
+                !whole -> ui.stopped(kind, done, items.size)
+            }
         }
     }
 
@@ -264,7 +323,8 @@ class ActionEngine(
     }
 
     /** Runs [each] on [io] for every item, checking for Cancel between items and showing progress per chunk. */
-    private suspend fun chunked(kind: BulkKind, items: List<MediaItem>, each: (MediaItem) -> Unit) {
+    /** [keep]: of each chunk, the items to do now (read on [io] just before; it throws to end the action). */
+    private suspend fun chunked(kind: BulkKind, items: List<MediaItem>, keep: ((List<MediaItem>) -> List<MediaItem>)? = null, each: (MediaItem) -> Unit) {
         val job = currentJob()
         val cancel = { job.cancel() }
         val done = AtomicInteger(0)
@@ -280,7 +340,10 @@ class ActionEngine(
         try {
             withContext(io) {
                 for (chunk in items.chunked(CHUNK)) {
-                    for (item in chunk) {
+                    ensureActive()
+                    val now = keep?.invoke(chunk) ?: chunk
+                    done.addAndGet(chunk.size - now.size)
+                    for (item in now) {
                         ensureActive()
                         each(item)
                         done.incrementAndGet()
@@ -355,6 +418,9 @@ object ActionText {
 
     /** A permanent delete from the Trash screen whose Trash could not be read: it deleted none. */
     const val TRASH_UNREADABLE = "Could not read the Trash, so no items were deleted."
+
+    /** The same, part way through: it stopped there. */
+    fun trashUnreadableAfter(done: Int, total: Int): String = "Could not read the Trash, so it stopped: deleted $done of ${items(total)}."
 
     /** After Cancel: what was done, so the user knows where it stopped. Null for a share (nothing was sent). */
     fun stopped(kind: BulkKind, done: Int, total: Int): String? = when (kind) {
