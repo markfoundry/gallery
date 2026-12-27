@@ -356,6 +356,36 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aBucketOfSomeoneElseIsRefusedBeforeItsIndexOrItsObjectsAreRead() {
+        // Someone else's repository: a key object that opens to another master, with objects and segments this phone's key cannot open.
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, CloudRepo.newMaster()), emptyMap())
+        repeat(30) { rig.server.objects["o/" + "%064x".format(it)] = FakeS3Server.Stored(ByteArray(3000) { b -> b.toByte() }, emptyMap()) }
+        repeat(5) { rig.server.objects["x/" + "%032x".format(it)] = FakeS3Server.Stored(ByteArray(500) { b -> b.toByte() }, emptyMap()) }
+        val r = engine().run(listOf(phone.add(1)))
+        assertEquals(BackupEnd.Cloud(CloudWhy.WRONG_CODE), r.end)
+        val touched = rig.server.requests.filter { it.key.startsWith("o/") || it.key.startsWith("x/") || it.param("prefix")?.let { p -> p.startsWith("o") || p.startsWith("x") } == true }
+        assertTrue("nothing of the bucket's objects or index was listed or read: $touched", touched.isEmpty())
+        assertTrue("it cost the listing of one key, repo.json and the key object", rig.server.requests.size <= 3)
+    }
+
+    @Test
+    fun aRefusedRepositoryIsNotWrittenToEvenByTheIndexThatWaitsInTheJournal() {
+        // An entry is waiting in the journal for this very bucket (an earlier run was cut short), and the bucket is now of a newer format.
+        rig.index().add(CloudEntry(CloudKeys.hex(rig.keys.id("k1", 1, 1)), "IMG_1.jpg", "DCIM/", "image/jpeg", 100, 1, 1, 10, 10, false, null, true, 1))
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":2,"check":"x"}""".toByteArray(), emptyMap())
+        val r = engine().run(listOf(phone.add(1)))
+        assertEquals(BackupEnd.Cloud(CloudWhy.NEWER_FORMAT), r.end)
+        assertTrue("nothing at all was written, the index segment too", rig.server.requests.none { it.method == "PUT" || it.method == "POST" || it.method == "DELETE" })
+        assertEquals("the entry waits in the journal for a version that can use it", 1, rig.index().pendingCount())
+        // The same goes for a key object that is someone else's.
+        rig.server.objects["repo.json"] = FakeS3Server.Stored(CloudRepo.repoJson(rig.code), emptyMap())
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, CloudRepo.newMaster()), emptyMap())
+        assertEquals(BackupEnd.Cloud(CloudWhy.WRONG_CODE), engine().run(listOf(phone.add(2))).end)
+        assertTrue(rig.server.requests.none { it.method == "PUT" })
+        assertEquals(1, rig.index().pendingCount())
+    }
+
+    @Test
     fun aKeyObjectThatDoesNotOpenAtAllEndsTheRunToo() {
         val bytes = rig.objectBytes("k").also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }
         rig.server.objects["k"] = FakeS3Server.Stored(bytes, emptyMap())

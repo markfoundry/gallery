@@ -73,16 +73,37 @@ class BucketBackupTarget(
     // ------------------------------------------------------------------------------------------------------ preflight
 
     override fun preflight() = startOfRun {
-        // A listing of one key is the first request: it needs only the right to list, answers with an error text a clock or a key can be told
-        // from (a HEAD of the bucket has none), and tells a missing bucket from a missing object.
-        s3.list("", maxKeys = 1)
-        val repo = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
-        // Only the repository's version is a reason to stop here. Its `check` says nothing that opening the key object does not say better, so
-        // a check that does not match (a changed or damaged repo.json) never blocks a backup: opening `k` with this phone's key is the test.
-        if (repo != null && repo.version > CloudFormat.VERSION) throw CloudUnavailable(CloudWhy.NEWER_FORMAT)
-        checkKeyObject()
+        verifyRepository()
         abortStale()
         index.flush()
+    }
+
+    /** The bucket's repository was looked at in this run, and is this phone's (see [verifyRepository]). */
+    private var verified = false
+
+    /** The repository was refused (a newer format, or a key object this phone's key does not open): nothing may be written into the bucket for the rest of the run. */
+    private var repositoryRefused = false
+
+    /**
+     * What a bucket must be before anything is read from it or written to it: usable (a listing of one key is the first request: it needs only
+     * the right to list, answers with an error text a clock or a key can be told from, and tells a missing bucket from a missing object), not
+     * of a newer format, and holding a key object this phone's key opens. Done once a run, **before** the index is read or the objects are
+     * listed, so a bucket of someone else's costs three requests and not hundreds of reads that cannot open.
+     */
+    private fun verifyRepository() {
+        if (verified) return
+        try {
+            s3.list("", maxKeys = 1)
+            val repo = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
+            // Only the repository's version is a reason to stop here. Its `check` says nothing that opening the key object does not say better,
+            // so a check that does not match (a changed or damaged repo.json) never blocks a backup: opening `k` with this phone's key is the test.
+            if (repo != null && repo.version > CloudFormat.VERSION) throw CloudUnavailable(CloudWhy.NEWER_FORMAT)
+            checkKeyObject()
+        } catch (e: CloudUnavailable) {
+            if (e.why == CloudWhy.NEWER_FORMAT || e.why == CloudWhy.WRONG_CODE) repositoryRefused = true
+            throw e
+        }
+        verified = true
     }
 
     /**
@@ -165,6 +186,7 @@ class BucketBackupTarget(
         val last = state.reconciledAtMs()
         if (last != 0L && now() - last in 0 until RECONCILE_EVERY_MS) return
         try {
+            verifyRepository()
             reconcile()
         } catch (e: IOException) {
             // A bucket that refuses (a wrong key, a missing bucket) or a stop ends the run; one that cannot be reached right now is only not looked at this time.
@@ -434,6 +456,8 @@ class BucketBackupTarget(
         } catch (_: IOException) {
             // Kept in memory for this run's words; the next check finds it again.
         }
+        // A repository that was refused is left exactly as it was found ("nothing was changed in the bucket"): the journal waits.
+        if (repositoryRefused) return
         try {
             index.flush()
         } catch (_: IOException) {
