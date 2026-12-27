@@ -8,7 +8,9 @@ are written back and `git diff --quiet` must hold (never `git checkout`).
     tools/freeup/mutate_ui.py 'C*'       a family (C controller, P pages, X text, F folders and freed list, U guards, W wiring)
 """
 import os
+import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mutate  # noqa: E402
@@ -162,9 +164,10 @@ UI = [
     ("P42 lost location has no button after a check", [(P, "            end == CheckEnd.LOCATION_ACCESS_LOST -> listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale))\n", "")], []),
     ("P43 a move that threw says waiting from a journal read before the move", [(P, "val waitingNow = s.moving > 0 && ui.resultInTrash >= 0", "val waitingNow = s.moving > 0")], []),
     ("P44 a move that threw says waiting only after a read that found photos in Trash", [(P, "val waitingNow = s.moving > 0 && ui.resultInTrash >= 0", "val waitingNow = s.moving > 0 && ui.resultInTrash > 0")], []),
-    ("P45 the lines of waiting for Android are said after the Allow landed", [(P, "leftLines(if (s.moving > 0) r else r.copy(waiting = 0), drive, locale)", "leftLines(r, drive, locale)")], []),
+    ("P45 the lines of waiting for Android are said after the Allow landed", [(P, "leftLines(if (nothingWaits) r.copy(waiting = 0) else r, drive, locale)", "leftLines(r, drive, locale)")], []),
     ("P46 Put them back looks dead for another batch's note", [(P, "ui.putBack?.takeIf { it.batch == r.batch }?.waits != true", "ui.putBack?.waits != true")], []),
     ("P47 Put them back never looks dead", [(P, " && ui.putBack?.takeIf { it.batch == r.batch }?.waits != true", "")], []),
+    ("P48 the page says nothing waits from a summary from before the move", [(P, "val nothingWaits = s.moving == 0 && ui.resultInTrash >= 0", "val nothingWaits = s.moving == 0")], []),
     ("X30 after a restart the confirm says nothing of favorites", [(X, "checkedWith == null -> \"Favorites and photos in private folders are moved too if you chose to check them.\"", "checkedWith == null -> null")], []),
     ("X31 another drive is named as the backup drive", [(U + "FreedList.kt", "val name = nameOf(items) ?: driveName.takeIf { current }", "val name = nameOf(items) ?: driveName")], []),
     ("X32 the same folder on another volume is the same drive", [(U + "FreedList.kt", "destination != null && r.target == destination.target && r.stamp == destination.stamp", "destination != null && r.target == destination.target")], []),
@@ -248,9 +251,10 @@ UI = [
     ("S37 the count of them is not said", [(X, '"${n(count, locale)} of them ${if (count == 1)', '"Some of them ${if (count == 1)')], []),
     ("S38 a busy tap forgets what the tap before put back", [(C, ".copy(text = text)", ".copy(text = text, back = -1)")], []),
     ("S39 a busy tap forgets the photos being settled its note was about", [(C, ".copy(text = text)", ".copy(text = text, movingAt = -1)")], []),
-    ("S40 a put back note is not tied to the photos being settled", [(C, "old.summary.inTrash, r.back, movingAt, waits)", "old.summary.inTrash, r.back, -1, waits)")], []),
+    ("S40 a put back note is not tied to the photos being settled", [(C, "old.summary.inTrash, if (asked) -1 else r.back, movingAt, waits)", "old.summary.inTrash, if (asked) -1 else r.back, -1, waits)")], []),
     ("S41 the page keeps a put back note whatever the count of photos being settled", [(C, "(n.movingAt < 0 || n.movingAt == summary.moving) &&", "true &&")], []),
-    ("S42 a put back note never records what came back", [(C, "old.summary.inTrash, r.back, movingAt, waits)", "old.summary.inTrash, -1, movingAt, waits)")], []),
+    ("S42 a put back note never records what came back", [(C, "old.summary.inTrash, if (asked) -1 else r.back, movingAt, waits)", "old.summary.inTrash, -1, movingAt, waits)")], []),
+    ("S57 a tap that sent a request can be the first of the same answer", [(C, "if (asked) -1 else r.back, movingAt, waits)", "r.back, movingAt, waits)")], []),
     ("S43 the same answer ignores what came back", [(C, "before.back == r.back && ", "")], []),
     ("S44 the same answer ignores what is left", [(C, "before.left == r.stillInTrash && ", "")], []),
     ("S45 the same answer ignores the photos being settled", [(C, " && before.movingAt == movingAt", "")], []),
@@ -276,7 +280,7 @@ UI = [
     ("L1 a put back's words outlive their result", [(C, "(if (n.batch.isEmpty()) n.left <= 0 || sameTrash else result != null && result.batch == n.batch && sameTrash)", "true")], []),
     ("L2 a put back's words outlive their journal", [(C, "val sameTrash = n.inTrashAt < 0 || n.inTrashAt == summary.inTrash", "val sameTrash = true")], []),
     ("L4 a note that ended the result and says how many are in Trash outlives the count", [(C, "(if (n.batch.isEmpty()) n.left <= 0 || sameTrash else", "(if (n.batch.isEmpty()) true else")], []),
-    ("L3 the journal after a put back is not recorded", [(C, "r.stillInTrash, r.gone, old.summary.inTrash, r.back", "r.stillInTrash, r.gone, -1, r.back")], []),
+    ("L3 the journal after a put back is not recorded", [(C, "r.stillInTrash, r.gone, old.summary.inTrash, if (asked)", "r.stillInTrash, r.gone, -1, if (asked)")], []),
     ("H1 a figure under the headline is said after the journal changed", [(P, "                    changedSince -> null\n", "                    false -> null\n")], []),
     ("H2 the journal at the move's end is forgotten at each read", [(C, "else if (it.resultInTrash < 0) summary.inTrash else it.resultInTrash,", "else summary.inTrash,")], []),
     ("C48b a result with no answer lives for ever", [(C, "(r.moved > 0 || summary.moving > 0 || !(r.end == MoveEnd.NO_ANSWER || r.waiting > 0))", "true")], []),
@@ -359,7 +363,7 @@ UI = [
     ("G7 the settling sentence is not said", [(X, "            !unsettled -> \"\"\n", "            true -> \"\"\n")], []),
     ("G8 an old word comes back for what was left alone", [(X, 'already in Trash or ${if (r.alreadyInTrash == 1) "is" else "are"} no longer on this phone.', 'already in Trash or gone.')], []),
     ("G9 the settling note names the app closing", [(X, '"Some photos are still being settled. Android has not answered yet. Free up space settles them when it opens."', '"Some photos were being moved when the app closed. Android has not answered yet. They are settled when Free up space opens."')], []),
-    ("G10 a result that got no answer says so after the Allow landed", [(P, "            r.end == MoveEnd.NO_ANSWER && s.moving == 0 -> null\n", "")], []),
+    ("G10 a result that got no answer says so after the Allow landed", [(P, "            r.end == MoveEnd.NO_ANSWER && nothingWaits -> null\n", "")], []),
     ("B5 the Back up row leads from a folder on the phone", [(U + "FreeUpRow.kt", "return refusal != FreeUpRefusal.ON_THIS_PHONE && refusal != FreeUpRefusal.IN_ANDROID_FOLDER", "return refusal != FreeUpRefusal.IN_ANDROID_FOLDER")], []),
     ("B6 the Back up row leads from a folder in Android's own", [(U + "FreeUpRow.kt", "return refusal != FreeUpRefusal.ON_THIS_PHONE && refusal != FreeUpRefusal.IN_ANDROID_FOLDER", "return refusal != FreeUpRefusal.ON_THIS_PHONE")], []),
     ("B7 the Back up row leads from no drive at all", [(U + "FreeUpRow.kt", "        if (config.treeUri == null) return false\n", "")], []),
@@ -375,7 +379,28 @@ UI = [
     ("W13 the in-app notification row forgets the copy from a drive", [(mutate.M + "settings/PrivacyReport.kt", 'a backup, a Free up space check, a copy from a drive or a model download you start"))', 'a backup, a Free up space check or a model download you start"))')], ["com.markfoundry.gallery.settings.PrivacyReportTest"]),
 ]
 
+def calm():
+    """Waits, in steps of two minutes, until the machine is fit for a Gradle test run: the one-minute load is under 8 and at most one
+    Gradle Test Executor is running (other builders share it)."""
+    while True:
+        executors = subprocess.run(["pgrep", "-f", "Gradle Test Executor"], capture_output=True, text=True).stdout.split()
+        if os.getloadavg()[0] < 8 and len(executors) <= 1:
+            return
+        print("waiting for the machine (load %.1f, %d test executors)" % (os.getloadavg()[0], len(executors)), flush=True)
+        time.sleep(120)
+
+
+def gated(run):
+    def gated_run(cmd, **kw):
+        if "./gradlew" in cmd:
+            calm()
+        return run(cmd, **kw)
+
+    return gated_run
+
+
 if __name__ == "__main__":
+    mutate.run = gated(mutate.run)
     mutate.MUTATIONS = UI
     mutate.FILTERS = ["com.markfoundry.gallery.ui.freeup.*"]
     mutate.main()
