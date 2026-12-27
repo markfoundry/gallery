@@ -44,15 +44,35 @@ data class RecoveryOutcome(
     val left: Int = 0,
     val changedWhileMoved: Int = 0,
     val unread: Int = 0,
+    val notVisible: Int = 0,
 )
+
+/**
+ * When this process sent each item's last Trash request, on the elapsed clock (a dialog can be answered after its wait ended): an
+ * item not in Trash stays [FreeUpState.MOVING] until two minutes after the later of that and the process's start.
+ */
+class SentTimes {
+    private val at = HashMap<String, Long>()
+
+    @Synchronized
+    fun mark(keys: Collection<String>, elapsedMs: Long) {
+        keys.forEach { at[it] = elapsedMs }
+    }
+
+    @Synchronized
+    fun of(key: String): Long? = at[key]
+}
 
 /**
  * Settles what a kill, a power cut or a late answer left in the store (design 3.3), from MediaStore and the bytes. It never sends a
  * request: an item whose bytes in Trash are not the checked ones is marked [FreeUpState.LEFT] with [FreeUpWhy.CHANGED_WHILE_MOVED],
  * and the screen's mover puts it back ([FreeUpMover.putBackChanged]). A row that cannot be read is left exactly as it is.
  *
- * [appStartMs]: when this process first ran a recovery. A [FreeUpState.MOVING] item that is not in Trash stays so for
- * [com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS] after it (the system dialog may still be up and answered), then is checked again.
+ * [appStartMs]: when this process first ran a recovery, on the [elapsed] clock (never the wall clock: a clock set back must not end
+ * the wait at once). A [FreeUpState.MOVING] item that is not in Trash stays so for [waitMs] after the later of that and the time
+ * this process sent it ([sent]): the system dialog may still be up and answered. It then goes back to [FreeUpState.VERIFIED] with
+ * its [FreeUpRecord.sentAt] and batch kept, so a late Allow is still checked in Trash, here or at the gate, and never taken as
+ * something else's. A row that is not there is only "gone" when the port can tell ([LocalPort.absenceIsGone]); else nothing changes.
  */
 class FreeUpRecovery(
     private val store: FreeUpStore,
@@ -61,6 +81,8 @@ class FreeUpRecovery(
     private val appStartMs: Long,
     private val now: () -> Long = System::currentTimeMillis,
     private val waitMs: Long = com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS,
+    private val elapsed: () -> Long = now,
+    private val sent: SentTimes = SentTimes(),
 ) {
     /** Settles every record; [destination] is the current one (null: none), and checks of any other are dropped. */
     fun recover(destination: FreeUpDestination?): RecoveryOutcome {
@@ -80,7 +102,7 @@ class FreeUpRecovery(
         val all = store.all()
         // The rows recovery looks at, in a few queries; a MediaStore that does not answer leaves every record as it is.
         rows = try {
-            local.rows(all.filter { it.state in looked }.map { it.ref })
+            local.rows(all.filter { it.state in looked || it.askedOnce }.map { it.ref })
         } catch (e: IOException) {
             null
         }
@@ -92,8 +114,13 @@ class FreeUpRecovery(
                     removals += r.storeKey
                     out = out.copy(backToCandidate = out.backToCandidate + 1)
                 }
-                // A check of another destination, or one whose time ran out, proves nothing now.
-                FreeUpState.VERIFIED -> if (!here || destination == null || !FreeUpRules.isValid(r, destination, t)) {
+                // Asked for once and not seen landing: a late Allow is checked in Trash; one MediaStore cannot say about stays as it is.
+                FreeUpState.VERIFIED -> if (r.askedOnce && !rowOf(r).isSuccess) {
+                    out = out.copy(unread = out.unread + 1)
+                } else if (r.askedOnce && rowOf(r).getOrNull()?.trashed == true) {
+                    out = lateAnswer(r, rowOf(r).getOrThrow()!!, t, changes, out)
+                } else if (!here || destination == null || !FreeUpRules.isValid(r, destination, t)) {
+                    // A check of another destination, or one whose time ran out, proves nothing now.
                     removals += r.storeKey
                     out = out.copy(dropped = out.dropped + 1)
                 }
@@ -121,37 +148,47 @@ class FreeUpRecovery(
         return if (r.mediaId in all) Result.success(all[r.mediaId]) else Result.failure(IOException("not asked"))
     }
 
+    /** A row that is not there: gone only when the port can tell (full photo access, the item's volume mounted); else unknown. */
+    private fun RecoveryOutcome.notThere(): RecoveryOutcome = copy(notVisible = notVisible + 1)
+
     private fun moving(r: FreeUpRecord, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
         val row = rowOf(r).getOrElse { return out.copy(unread = out.unread + 1) }
         return when {
+            row == null && !local.absenceIsGone(r.volume) -> out.notThere()
             // Our request only moves to Trash: a row that is gone was deleted by something else.
             row == null -> {
                 changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.GONE)
                 out.copy(left = out.left + 1)
             }
-            row.trashed -> when (AfterMove.check(local, r, row, before = null)) {
-                AfterMove.Verdict.SAME -> {
-                    changes += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = t, expiresSec = row.expiresSec)
-                    out.copy(inTrash = out.inTrash + 1)
-                }
-                AfterMove.Verdict.CHANGED -> {
-                    changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.CHANGED_WHILE_MOVED, trashedAt = t, expiresSec = row.expiresSec)
-                    out.copy(changedWhileMoved = out.changedWhileMoved + 1)
-                }
-                AfterMove.Verdict.UNKNOWN -> out.copy(unread = out.unread + 1)
-            }
-            // Not in Trash: the dialog may still be up. Once the wait after this start is over, nothing landed: checked again before any move.
-            t - appStartMs < waitMs && t >= appStartMs -> out.copy(stillMoving = out.stillMoving + 1)
+            row.trashed -> lateAnswer(r, row, t, changes, out)
+            // Not in Trash: the dialog may still be up. Once the wait is over, nothing landed: checked again before any move, and its
+            // request remembered (a late Allow is checked in Trash, never taken as something else's).
+            elapsed() - maxOf(appStartMs, sent.of(r.storeKey) ?: appStartMs) < waitMs -> out.copy(stillMoving = out.stillMoving + 1)
             else -> {
-                changes += r.copy(state = FreeUpState.VERIFIED, batch = "", sentAt = 0)
+                changes += r.copy(state = FreeUpState.VERIFIED)
                 out.copy(backToVerified = out.backToVerified + 1)
             }
         }
     }
 
+    /** An item our request sent that is in Trash now: its bytes there decide whether it is ours (design 3.4). */
+    private fun lateAnswer(r: FreeUpRecord, row: LocalRow, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome =
+        when (AfterMove.check(local, r, row, before = null)) {
+            AfterMove.Verdict.SAME -> {
+                changes += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = t, expiresSec = row.expiresSec)
+                out.copy(inTrash = out.inTrash + 1)
+            }
+            AfterMove.Verdict.CHANGED -> {
+                changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.CHANGED_WHILE_MOVED, trashedAt = t, expiresSec = row.expiresSec)
+                out.copy(changedWhileMoved = out.changedWhileMoved + 1)
+            }
+            AfterMove.Verdict.UNKNOWN -> out.copy(unread = out.unread + 1)
+        }
+
     private fun inTrash(r: FreeUpRecord, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
         val row = rowOf(r).getOrElse { return out.copy(unread = out.unread + 1) }
         return when {
+            row == null && !local.absenceIsGone(r.volume) -> out.notThere()
             row == null -> {
                 changes += r.copy(state = FreeUpState.FREED, freedAt = t)
                 out.copy(freed = out.freed + 1)
@@ -167,6 +204,7 @@ class FreeUpRecovery(
     private fun emptying(r: FreeUpRecord, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
         val row = rowOf(r).getOrElse { return out.copy(unread = out.unread + 1) }
         return when {
+            row == null && !local.absenceIsGone(r.volume) -> out.notThere()
             row == null -> {
                 changes += r.copy(state = FreeUpState.FREED, freedAt = t)
                 out.copy(freed = out.freed + 1)

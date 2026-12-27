@@ -15,8 +15,11 @@ import java.util.Locale
  * [idData]: ids in an album of the user's own, tagged, a memory cover or with a date set in Photos; [idDataUnknown]: one of those
  * stores could not be read, so every item is taken to carry such data. [privateFolders]: the folder keys marked private (whether
  * revealed now or not). [inUse]: ids another write holds (a kept original, a turn, a JPG to HEIC run); [inUseUnknown] as for
- * [idDataUnknown]. [vaultOffered]: ids offered to the Vault and not added yet. [volumes]: each item's VOLUME_NAME; an item missing
- * from it has no volume that can be told, and stays.
+ * [idDataUnknown]. [privateUnknown]: the private folders could not be read whole (a damaged or read-only file), so every folder is
+ * taken to be private. [vaultOffered]: ids offered to the Vault and not added yet (not filled in version 1: while the Vault's inbox
+ * holds anything the whole feature waits, [FreeUpRefusal.VAULT_IMPORT_OPEN]). [volumes]: each item's VOLUME_NAME; an item missing
+ * from it has no volume that can be told, and stays. [copiesSettledBeforeMs]: a copy written before this time can no longer be in
+ * the phone's memory (the phone started, or the drive was seen unplugged, after it): the later of the two, 0 when neither is known.
  */
 data class FreeUpFacts(
     val idData: Set<Long> = emptySet(),
@@ -26,6 +29,8 @@ data class FreeUpFacts(
     val inUseUnknown: Boolean = false,
     val vaultOffered: Set<Long> = emptySet(),
     val volumes: Map<Long, String> = emptyMap(),
+    val privateUnknown: Boolean = false,
+    val copiesSettledBeforeMs: Long = 0,
 )
 
 /**
@@ -34,8 +39,11 @@ data class FreeUpFacts(
  */
 data class StorageVolumeInfo(val uuid: String?, val primary: Boolean, val mounted: Boolean)
 
-/** One item the Choose screen offers: the library item, its backup source (the ledger key), the ledger row and its group (empty: alone). */
-data class FreeUpCandidate(val item: MediaItem, val source: BackupSource, val record: BackupRecord, val group: String)
+/**
+ * One item the Choose screen offers: the library item, its backup source (the ledger key), the ledger row and its group (empty:
+ * alone), with [groupSize] the number of library items in that group (1 when alone).
+ */
+data class FreeUpCandidate(val item: MediaItem, val source: BackupSource, val record: BackupRecord, val group: String, val groupSize: Int = 1)
 
 /** [offer] of the rules: the candidates, and the count of each reason the others stay. */
 data class FreeUpChoice(val candidates: List<FreeUpCandidate>, val kept: Map<KeptReason, Int>, val backedUp: Int)
@@ -143,7 +151,14 @@ object FreeUpRules {
                 backedUp++
                 rows[item.id] = s to row
             }
-            reasonOf(item, row != null, records[item.id], facts, options, folders, destination, ageMs, nowMs)?.let { reasons[item.id] = it }
+            reasonOf(item, row?.atMs, records[item.id], facts, options, folders, destination, ageMs, nowMs)?.let { reasons[item.id] = it }
+        }
+        // The backup keeps identical files of one name and date once: of the items that share a copy, one may go (the lowest id),
+        // and none when the copy already freed another item.
+        val taken = records.values.filter { it.state in busy }.mapTo(HashSet()) { pathKey(it.destPath) }
+        rows.entries.filter { it.key !in reasons }.groupBy { pathKey(it.value.second.destPath) }.forEach { (path, sharing) ->
+            val stay = if (path in taken) sharing else sharing.sortedBy { it.key }.drop(1)
+            stay.forEach { reasons[it.key] = KeptReason.SHARES_A_COPY }
         }
         // A group leaves whole or not at all: its members are every library item of the group, chosen or not.
         val groups = items.groupBy(::groupOf).filterValues { it.size > 1 }
@@ -158,7 +173,8 @@ object FreeUpRules {
         for (s in sources) {
             val (source, row) = rows[s.mediaId] ?: continue
             if (s.mediaId in reasons) continue
-            candidates += FreeUpCandidate(byId.getValue(s.mediaId), source, row, groupOfId[s.mediaId].orEmpty())
+            val group = groupOfId[s.mediaId].orEmpty()
+            candidates += FreeUpCandidate(byId.getValue(s.mediaId), source, row, group, groups[group]?.size ?: 1)
         }
         val kept = reasons.values.groupingBy { it }.eachCount()
         return FreeUpChoice(candidates, kept, backedUp)
@@ -166,7 +182,7 @@ object FreeUpRules {
 
     private fun reasonOf(
         item: MediaItem,
-        backedUp: Boolean,
+        copyAtMs: Long?,
         record: FreeUpRecord?,
         facts: FreeUpFacts,
         options: FreeUpOptions,
@@ -188,9 +204,11 @@ object FreeUpRules {
             // Taken AND added long enough ago: an old photo received yesterday stays. A date that is not known is not old.
             dated <= 0 || addedMs <= 0 || nowMs - dated < ageMs || nowMs - addedMs < ageMs -> KeptReason.RECENT
             modifiedMs <= 0 || nowMs - modifiedMs < FreeUpLimits.CHANGED_WITHIN_MS -> KeptReason.CHANGED_TODAY
-            !backedUp -> KeptReason.NOT_BACKED_UP_AS_NOW
+            copyAtMs == null -> KeptReason.NOT_BACKED_UP_AS_NOW
+            // A copy read back soon after it was written may come from the phone's memory, not the drive (no public call drops it).
+            copyAtMs <= 0 || nowMs - copyAtMs < FreeUpLimits.COPY_SETTLE_MS || copyAtMs >= facts.copiesSettledBeforeMs -> KeptReason.COPY_JUST_WRITTEN
             item.favorite && !options.includeFavourites -> KeptReason.FAVOURITE
-            Albums.keyOf(item) in facts.privateFolders && !options.includePrivate -> KeptReason.PRIVATE_FOLDER
+            (facts.privateUnknown || Albums.keyOf(item) in facts.privateFolders) && !options.includePrivate -> KeptReason.PRIVATE_FOLDER
             facts.idDataUnknown || item.id in facts.idData -> KeptReason.ID_DATA
             facts.inUseUnknown || item.id in facts.inUse -> KeptReason.IN_USE
             isRecoveryCopy(item.name) -> KeptReason.RECOVERY_COPY
@@ -200,6 +218,9 @@ object FreeUpRules {
             else -> null
         }
     }
+
+    /** A copy's path as the drive tells names apart (FAT and exFAT ignore case). */
+    private fun pathKey(destPath: String): String = destPath.lowercase(Locale.ROOT)
 
     /** Taken, else modified, else added, as the backup dates a file (`BackupSelection.dateOf`); 0 when there is no date at all. */
     fun dateOf(item: MediaItem): Long = when {
@@ -214,14 +235,22 @@ object FreeUpRules {
 
     /**
      * The checked records that may go to Trash now: valid at [destination], in groups that are valid whole (one member that is not
-     * keeps the others), each group whole in one batch of at most [size] (a group bigger than that never goes: it stays checked).
-     * Oldest first, so what goes first is what was kept longest.
+     * keeps the others, and a group goes only when every member it had in the library at the check is checked: a check that stopped
+     * between a still and its clip moves neither), each group whole in one batch of at most [size] (a group bigger than that never
+     * goes: it stays checked). [offered]: when given, the ids the rules offer now with their group's size in the library now; an
+     * item not among them, or a group that is another size now, stays. Oldest first, so what goes first is what was kept longest.
      */
-    fun batches(records: Collection<FreeUpRecord>, destination: FreeUpDestination, nowMs: Long, size: Int = FreeUpLimits.BATCH_SIZE): List<List<FreeUpRecord>> {
+    fun batches(
+        records: Collection<FreeUpRecord>,
+        destination: FreeUpDestination,
+        nowMs: Long,
+        size: Int = FreeUpLimits.BATCH_SIZE,
+        offered: Map<Long, Int>? = null,
+    ): List<List<FreeUpRecord>> {
         val limit = size.coerceIn(1, FreeUpLimits.MAX_URIS)
         val here = records.filter { it.target == destination.target }
         val units = here.groupBy { it.group.ifEmpty { "id:${it.mediaId}" } }.values
-            .filter { members -> members.size <= limit && members.all { isValid(it, destination, nowMs) } }
+            .filter { members -> members.size <= limit && members.all { isValid(it, destination, nowMs) } && isWhole(members, offered) }
             .sortedWith(compareBy({ unit -> unit.minOf { it.takenMs } }, { unit -> unit.minOf { it.mediaId } }))
         val out = ArrayList<List<FreeUpRecord>>()
         var current = ArrayList<FreeUpRecord>()
@@ -238,5 +267,13 @@ object FreeUpRules {
         }
         if (current.isNotEmpty()) out += current
         return out
+    }
+
+    /** A unit of [batches] that may go: alone, or its group's every member checked, and with [offered] each one offered now. */
+    private fun isWhole(members: List<FreeUpRecord>, offered: Map<Long, Int>?): Boolean {
+        if (offered != null && members.any { it.mediaId !in offered }) return false
+        if (members.first().group.isEmpty()) return true
+        if (members.any { it.groupSize != members.size }) return false
+        return offered == null || members.all { offered[it.mediaId] == members.size }
     }
 }

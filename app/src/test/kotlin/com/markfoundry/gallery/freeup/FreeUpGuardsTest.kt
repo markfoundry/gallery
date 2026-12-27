@@ -156,4 +156,75 @@ class FreeUpGuardsTest {
         assertTrue(single.contains("ConvertJournal(File(File(app.noBackupFilesDir, ConvertFiles.DIR), JOURNAL))"))
         assertTrue(source("actions/MediaActions.kt").contains("""RotateJournal(File(app.noBackupFilesDir, "${FreeUpFactsReader.ROTATE_DIR}"))"""))
     }
+
+    @Test
+    fun theShellTakesOutOfTrashAtStartWhatChangedWhileMovedOnceAProcess() {
+        val actions = source("actions/MediaActions.kt")
+        assertTrue(actions.contains("LaunchedEffect(actions) { FreeUp.service(context).recoverAtStart(actions.freeUpRequests()) }"))
+        val service = source("freeup/FreeUp.kt")
+        assertTrue(service.contains("recover(requests.takeIf { restoredAtStart.compareAndSet(false, true) })"))
+        // Taking out of Trash needs no drive: with the destination forgotten it still works.
+        val recover = service.substring(service.indexOf("override suspend fun recover("))
+        assertTrue(recover.substring(0, recover.indexOf("\n    }")).contains("if (requests != null) restorer().putBackChanged(requests)"))
+        val putBack = service.substring(service.indexOf("override suspend fun putBack("))
+        assertTrue(putBack.substring(0, putBack.indexOf("\n    }")).contains("restorer().putBack(requests, batch)"))
+        assertTrue(service.contains("destination().first?.let { mover(it) } ?: FreeUpMover("))
+    }
+
+    @Test
+    fun theAnswersAWaitSeesAreTheWholeProcesss() {
+        val actions = source("actions/MediaActions.kt")
+        assertTrue(Regex("""answered\+\+\s*ProcessDialogs\.ANSWERED\.incrementAndGet\(\)""").containsMatchIn(actions))
+        assertTrue(Regex("""unasked\+\+\s*ProcessDialogs\.UNASKED\.incrementAndGet\(\)""").containsMatchIn(actions))
+        val service = source("freeup/FreeUp.kt")
+        assertTrue(service.contains("override val answered: Int get() = ProcessDialogs.ANSWERED.get()"))
+        assertTrue(service.contains("override val unasked: Int get() = ProcessDialogs.UNASKED.get()"))
+    }
+
+    @Test
+    fun theDoneLineIsLeftOnlyWhenNoScreenOfTheAppShows() {
+        assertTrue(!FreeUpNotices.doneWanted(0, appVisible = false))
+        assertTrue(FreeUpNotices.doneWanted(3, appVisible = false))
+        assertTrue(!FreeUpNotices.doneWanted(3, appVisible = true))
+        val worker = source("freeup/FreeUpWorker.kt")
+        assertEquals(1, Regex("""notifier\.done\(""").findAll(worker).count())
+        assertTrue(worker.contains("if (FreeUpNotices.doneWanted(summary.verified, Perf.appVisible)) notifier.done("))
+    }
+
+    @Test
+    fun everyPermanentDeleteOfAnItemItMovedAsksWithWhenItsCopyWasChecked() {
+        val viewer = source("ui/viewer/ViewerScreen.kt")
+        val tap = viewer.substring(viewer.indexOf("ToolbarAction(\"Delete permanently\""))
+        assertTrue(Regex("""val note = freeUp\.trashNote\(listOf\(item\.id\)\)\s*if \(note != null \|\| settings\.confirmPermanentDelete\)""").containsMatchIn(tap))
+        assertTrue(viewer.contains("freedUp = confirmNote?.let { FreeUpTrashText.confirmLine(it) }"))
+        val trash = source("ui/albums/TrashScreen.kt")
+        assertTrue(Regex("""val note = freeUp\.trashNote\(items\.map \{ it\.id \}\)\s*if \(note != null \|\|""").containsMatchIn(trash))
+        // The drive is looked at only when it is mounted now.
+        val service = source("freeup/FreeUp.kt")
+        val note = service.substring(service.indexOf("override suspend fun trashNote("))
+        assertTrue(note.contains("current().first?.let { dest -> FreeUpCounts.trashCopies(records, ids, dest)"))
+    }
+
+    @Test
+    fun aRowWithoutASizeIsLeftOutAndTheOthersAreAnswered() {
+        val local = source("freeup/LocalOriginals.kt")
+        val rows = local.substring(local.indexOf("override fun rows("), local.indexOf("override fun absenceIsGone("))
+        assertTrue(Regex("""try \{\s*out\[id\] = rowAt\(c, id, 1\)\s*\} catch \(e: IOException\) \{\s*unreadable \+= id""").containsMatchIn(rows))
+        assertTrue(rows.contains("for (id in chunk) if (id !in out && id !in unreadable) out[id] = null"))
+        // Gone only with full access and the item's volume mounted.
+        val gone = local.substring(local.indexOf("override fun absenceIsGone("))
+        assertTrue(gone.contains("if (volume.isBlank() || MediaAccess.current(app) != Access.FULL) return false"))
+        assertTrue(gone.contains("MediaStore.getExternalVolumeNames(app)"))
+    }
+
+    @Test
+    fun theStoresItTakesAsUnknownAreTheFilesTheirOwnersWrite() {
+        assertTrue(source("data/OrganizeStores.kt").contains("""File(context.applicationContext.filesDir, "${FreeUpFactsReader.VIRTUAL_ALBUMS}")"""))
+        assertTrue(source("ui/memories/MemoriesHub.kt").contains("""File(context.applicationContext.filesDir, "${FreeUpFactsReader.MEMORIES}")"""))
+        val reader = source("freeup/FreeUpFactsReader.kt")
+        assertTrue(reader.contains("known(dates.healthy, DateOverrideStore.FILE_NAME)"))
+        assertTrue(reader.contains("known(albums.healthy, VIRTUAL_ALBUMS)"))
+        assertTrue(reader.contains("known(memories.healthy, MEMORIES)"))
+        assertTrue(reader.contains("privateUnknown = !readWhole(folders.healthy, File(app.filesDir, PrivateFoldersStore.FILE_NAME))"))
+    }
 }

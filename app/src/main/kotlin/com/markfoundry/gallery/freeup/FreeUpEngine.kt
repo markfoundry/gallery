@@ -24,6 +24,12 @@ object FreeUpLimits {
 
     /** Anything modified this recently stays (it may still be being written, or shared). */
     const val CHANGED_WITHIN_MS = 24L * 60 * 60 * 1000
+
+    /**
+     * A copy written this recently is not checked: reading it back could come from the phone's memory and not the drive. It must
+     * also have been written before the phone last started or before the drive was last seen unplugged ([FreeUpFacts]).
+     */
+    const val COPY_SETTLE_MS = 24L * 60 * 60 * 1000
 }
 
 /** Photos and videos, or one of them (the Choose screen's picker). */
@@ -87,6 +93,18 @@ enum class KeptReason {
 
     /** Its record says it is already moving, in Trash or freed. */
     IN_PROGRESS,
+
+    /**
+     * Its copy was written in the last day, or since the phone last started and the drive was last seen unplugged: reading it back
+     * now could come from the phone's memory, not the drive ("Unplug the drive and plug it in again, or restart the phone, first").
+     */
+    COPY_JUST_WRITTEN,
+
+    /**
+     * An identical file in another folder (the backup kept the two as one copy on the drive), or one already moved or freed, has
+     * the same copy: only one of them is freed, so every freed item has a copy of its own ("an identical photo is kept").
+     */
+    SHARES_A_COPY,
 }
 
 /** Why Free up space cannot start now (design 2.4). The screens own the words. */
@@ -267,7 +285,9 @@ data class MoveProgress(val moved: Int, val total: Int)
  * [movedBytes] are in Trash now, [trashEndsSec] the earliest day Android empties them. [notMoved] stay checked (declined, stopped,
  * could not ask). [changed] dropped at the last look before the request, [inUse] held by another write, [copyMissing] whose copy
  * was not there at the last look, [alreadyInTrash] put there by something else, [putBack] changed while moved and put back,
- * [waiting] with no answer yet. [batch] names the move, for "Put them back".
+ * [waiting] with no answer yet. [batch] names the move, for "Put them back". [notOffered]: checked, but the rules no longer offer
+ * them (put in an album, tagged, given a date since, or the choices of the check were others): they stay. [landedEarlier]: found in
+ * Trash from an earlier request of ours whose answer came late, their bytes there the checked ones (in Trash now, not in [moved]).
  */
 data class MoveResult(
     val end: MoveEnd,
@@ -282,10 +302,25 @@ data class MoveResult(
     val putBack: Int = 0,
     val waiting: Int = 0,
     val batch: String = "",
+    val notOffered: Int = 0,
+    val landedEarlier: Int = 0,
 )
 
-/** For the Trash screen's confirm: [count] of the items about to be deleted were freed up, and their only copy is on [destination]. */
-data class FreeUpTrashNote(val count: Int, val destination: String)
+/**
+ * For a confirm before deleting for good: [count] of the items were freed up by Free up space. Their copies were checked against
+ * [destination] ("" when it is not the current backup drive) between [firstCheckedMs] and [lastCheckedMs]; that is a past check,
+ * never a promise that the copies are there now. [looked]: the drive was connected and its listing was read just now, which found
+ * [notFound] copies missing or of another size and could not list [notListed]. Not looked means the copies were not seen now.
+ */
+data class FreeUpTrashNote(
+    val count: Int,
+    val destination: String,
+    val firstCheckedMs: Long = 0,
+    val lastCheckedMs: Long = 0,
+    val looked: Boolean = false,
+    val notFound: Int = 0,
+    val notListed: Int = 0,
+)
 
 /**
  * Free up space for the screens (design 2.3): what the Choose, Checking, Ready, Moving, Result and Freed up screens and the Cleanup
@@ -342,6 +377,9 @@ interface FreeUpEngine {
     /** The items Free up space freed, newest first (the Freed up list). */
     suspend fun freed(): List<FreeUpRecord>
 
-    /** For the Trash screen's confirm: how many of [ids] were moved there by Free up space; null when none. */
+    /**
+     * For a permanent delete's confirm (Trash screen and viewer): how many of [ids] were moved there by Free up space, when their
+     * copies were checked, and what the drive lists for them now when it is connected (a listing, nothing read); null when none.
+     */
     suspend fun trashNote(ids: Collection<Long>): FreeUpTrashNote?
 }

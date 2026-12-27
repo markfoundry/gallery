@@ -57,6 +57,11 @@ class FakeLibrary(private val clock: FakeClock = FakeClock()) : LocalPort {
     /** Every open: id and whether it was asked for in Trash. */
     val opens = mutableListOf<Pair<Long, Boolean>>()
 
+    /** A missing row means gone (full access, the volume mounted); false: the app may simply not see it. */
+    var absenceTells = true
+
+    override fun absenceIsGone(volume: String): Boolean = absenceTells
+
     fun add(
         id: Long,
         bytes: ByteArray = bytesOf(id),

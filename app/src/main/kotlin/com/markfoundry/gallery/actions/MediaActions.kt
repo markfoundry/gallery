@@ -40,11 +40,13 @@ import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.Saver
 import com.markfoundry.gallery.freeup.FreeUp
+import com.markfoundry.gallery.freeup.freeUpRequests
 import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.VaultInbox
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -284,6 +286,7 @@ class MediaActions internal constructor(
     /** Any system dialog this launched answered. */
     internal fun onSystemResult(ok: Boolean) {
         answered++
+        ProcessDialogs.ANSWERED.incrementAndGet()
         // The wait may have been started by another MediaActions (the screen was recreated while Android was asking): the answer is the process's.
         val delivered = DIALOG.answer(ok)
         ActionText.lostAnswer(delivered, asked = asking?.value == true, allowed = ok)?.let { text ->
@@ -363,6 +366,7 @@ class MediaActions internal constructor(
             // user is told so instead of nothing happening.
             if (sent.isFailure) {
                 unasked++
+                ProcessDialogs.UNASKED.incrementAndGet()
                 Log.w(TAG, "request: could not ask for ${kind.name} of ${items.size} items", sent.exceptionOrNull())
                 changed()
                 say(ActionText.couldNotAsk(kind))
@@ -556,6 +560,15 @@ class MediaActions internal constructor(
 }
 
 /**
+ * [MediaActions.answered] and [MediaActions.unasked] of every MediaActions of the process: a wait that outlives its screen (the
+ * activity recreated while Android asked) still sees the answer, which the new screen's launcher receives.
+ */
+internal object ProcessDialogs {
+    val ANSWERED = AtomicInteger()
+    val UNASKED = AtomicInteger()
+}
+
+/**
  * [onChanged] runs after a change finished (also after the user confirmed a system dialog). [onOpenVault] opens the
  * Vault screen for [MediaActions.moveToVault] (the shell navigates to `vault`); without it the items wait for the
  * user to open the Vault from Library. [messages]: the shell's snackbar host, where long actions show progress with
@@ -592,8 +605,10 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             onDispose { if (ShellActions.current === actions) ShellActions.current = null }
         }
         LaunchedEffect(actions) { actions.originals.recoverOnce() }
-        // Free up space settles what a kill left (design 3.3) from MediaStore: it reads only, and sends no request from here.
-        LaunchedEffect(actions) { FreeUp.engine(context).recover(null) }
+        // Free up space settles what a kill left (design 3.3) from MediaStore, and takes out of Trash at once any photo that changed
+        // while it was moved (the one request it may send from here: restoring is the safe direction, and Android deletes Trash
+        // after 30 days whether or not the Free up screen is ever opened again). Once a process: see recoverAtStart.
+        LaunchedEffect(actions) { FreeUp.service(context).recoverAtStart(actions.freeUpRequests()) }
         // A process that stays alive for days still drops each kept original an hour after it was made (it holds the photo's location).
         val sweeper = rememberCoroutineScope()
         LifecycleResumeEffect(actions) {

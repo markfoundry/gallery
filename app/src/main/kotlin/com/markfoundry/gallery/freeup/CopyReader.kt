@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.freeup
 
 import com.markfoundry.gallery.actions.Fingerprint
+import com.markfoundry.gallery.backup.TargetUnavailable
 
 /**
  * The backup's side of a check (design 1.4): reads a copy back from the destination. Nothing the ledger, an older listing or an
@@ -52,3 +53,18 @@ sealed interface CopyRead {
 
 /** What [CopyReader.look] found for one copy. */
 enum class CopyLook { THERE, MISSING, OTHER_SIZE, NOT_CHECKED }
+
+/**
+ * A reader with no drive behind it, for what needs no copy: Put them back and the restore of a photo that changed while it was
+ * moved, which must work when the backup destination was forgotten or changed. It reads nothing and cannot prepare, so a move
+ * through it ends at once.
+ */
+internal object NoDrive : CopyReader {
+    override val destination = FreeUpDestination(target = "", stamp = "", treeUri = "", name = "", volumeId = "")
+
+    override fun prepare() = throw TargetUnavailable("no destination")
+
+    override fun read(destPath: String, expectedSize: Long, stop: () -> Boolean): CopyRead = CopyRead.NotChecked
+
+    override fun look(copies: Map<String, Long>): Map<String, CopyLook> = copies.mapValues { CopyLook.NOT_CHECKED }
+}

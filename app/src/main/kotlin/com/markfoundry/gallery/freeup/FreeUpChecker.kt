@@ -117,7 +117,7 @@ class FreeUpChecker(
         target = dest.target, stamp = dest.stamp, mediaId = c.item.id, key = c.source.key, name = c.item.name, folder = c.item.relativePath,
         mime = c.item.mime, video = c.item.isVideo, untyped = c.item.untyped, sizeBytes = c.item.sizeBytes,
         modifiedMs = c.item.modifiedSec * 1000, generation = 0, sha256 = "", destPath = c.record.destPath, favorite = c.item.favorite,
-        takenMs = c.item.takenMs, group = c.group, state = FreeUpState.CHECKING,
+        takenMs = c.item.takenMs, group = c.group, state = FreeUpState.CHECKING, groupSize = c.groupSize,
     )
 
     private fun noMatch(r: FreeUpRecord, why: FreeUpWhy) = r.copy(state = FreeUpState.NO_MATCH, why = why, sha256 = "", verifiedAt = 0)
@@ -135,7 +135,7 @@ class FreeUpChecker(
             LocalRead.Changing -> return noMatch(checking, FreeUpWhy.PHOTO_CHANGED)
             LocalRead.NotRead -> return noMatch(checking, FreeUpWhy.PHOTO_NOT_READ)
         }
-        val seen = checking.copy(sizeBytes = row.sizeBytes, modifiedMs = row.modifiedSec * 1000, generation = row.generation)
+        val seen = checking.copy(sizeBytes = row.sizeBytes, modifiedMs = row.modifiedSec * 1000, generation = row.generation, volume = row.volume)
         if (FreeUpRules.sameVolume(row.volume, dest.volumeId)) return noMatch(seen, FreeUpWhy.SAME_VOLUME)
         // The ledger row describes the photo as it is now, or the copy is of something else.
         if (row.sizeBytes != c.record.sizeBytes || row.modifiedSec * 1000 != c.record.modifiedMs) return noMatch(seen, FreeUpWhy.NOT_BACKED_UP_AS_NOW)

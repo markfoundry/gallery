@@ -9,9 +9,12 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
+import com.markfoundry.gallery.data.Access
+import com.markfoundry.gallery.data.MediaAccess
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
+import java.util.Locale
 
 /**
  * [LocalPort] on the phone: MediaStore rows and the original bytes. Unlike the backup's reader it never falls back to the redacted
@@ -74,15 +77,32 @@ class LocalOriginals(context: Context) : LocalPort {
             } catch (e: RuntimeException) {
                 throw IOException("the rows could not be read", e)
             } ?: throw IOException("MediaStore gave no answer")
+            // A row MediaStore gives with no size is not believed, and left out: that item stays as it is, the others are settled.
+            val unreadable = HashSet<Long>()
             cursor.use { c ->
                 while (c.moveToNext()) {
                     val id = c.getLong(0)
-                    out[id] = rowAt(c, id, 1)
+                    try {
+                        out[id] = rowAt(c, id, 1)
+                    } catch (e: IOException) {
+                        unreadable += id
+                    }
                 }
             }
-            for (id in chunk) if (id !in out) out[id] = null
+            for (id in chunk) if (id !in out && id !in unreadable) out[id] = null
         }
         return out
+    }
+
+    /** Full photo access, and [volume] (VOLUME_NAME) among the volumes MediaStore has mounted now. */
+    override fun absenceIsGone(volume: String): Boolean {
+        if (volume.isBlank() || MediaAccess.current(app) != Access.FULL) return false
+        val mounted = try {
+            MediaStore.getExternalVolumeNames(app)
+        } catch (e: RuntimeException) {
+            return false
+        }
+        return volume.lowercase(Locale.ROOT) in mounted.map { it.lowercase(Locale.ROOT) }
     }
 
     override fun openOriginal(ref: LocalRef, trashed: Boolean): InputStream {

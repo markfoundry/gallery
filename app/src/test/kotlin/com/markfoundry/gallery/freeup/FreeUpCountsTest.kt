@@ -1,7 +1,11 @@
 package com.markfoundry.gallery.freeup
 
+import java.util.Locale
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The counts of the Ready, Result and Freed up screens and the Trash confirm, from the records alone. */
@@ -44,13 +48,69 @@ class FreeUpCountsTest {
     }
 
     @Test
-    fun theTrashNoteCountsOnlyWhatFreeUpSpaceMovedThere() {
-        val records = listOf(rec(1, FreeUpState.IN_TRASH), rec(2, FreeUpState.LEFT, FreeUpWhy.ALREADY_IN_TRASH), rec(3, FreeUpState.IN_TRASH, target = "saf:old"))
-        assertEquals(FreeUpTrashNote(1, "Stick"), FreeUpCounts.trashNote(records, listOf(1L, 2L), dest))
-        assertEquals(FreeUpTrashNote(2, ""), FreeUpCounts.trashNote(records, listOf(1L, 3L), dest))
+    fun theTrashNoteCountsOnlyWhatFreeUpSpaceMovedThereAndWhenItWasChecked() {
+        val day = FakeClock.DAY
+        val records = listOf(
+            rec(1, FreeUpState.IN_TRASH),
+            rec(2, FreeUpState.LEFT, FreeUpWhy.ALREADY_IN_TRASH),
+            rec(3, FreeUpState.IN_TRASH, target = "saf:old"),
+            rec(4, FreeUpState.IN_TRASH).copy(verifiedAt = now - 3 * day),
+            rec(5, FreeUpState.IN_TRASH).copy(verifiedAt = 0),
+        )
+        val one = FreeUpCounts.trashNote(records, listOf(1L, 2L), dest)!!
+        assertEquals(1, one.count)
+        assertEquals(now - 3_600_000, one.firstCheckedMs)
+        assertEquals(now - 3_600_000, one.lastCheckedMs)
+        assertEquals("Stick", one.destination)
+        assertFalse(one.looked)
         assertNull(FreeUpCounts.trashNote(records, listOf(2L), dest))
-        assertEquals("1 of these was freed up. Its only copy is on Stick.", FreeUpTrashText.confirmLine(FreeUpTrashNote(1, "Stick")))
-        assertEquals("9,790 of these were freed up. Their only copy is on your backup drive.", FreeUpTrashText.confirmLine(FreeUpTrashNote(9790, ""), java.util.Locale.UK))
+        // Of another drive: not named, and never looked at, whatever a look says.
+        val other = FreeUpCounts.trashNote(records, listOf(1L, 3L), dest, mapOf("p1" to CopyLook.THERE, "p3" to CopyLook.THERE))!!
+        assertEquals(2, other.count)
+        assertEquals("", other.destination)
+        assertFalse(other.looked)
+        assertTrue(FreeUpCounts.trashCopies(records, listOf(1L, 3L), dest).isEmpty())
+        // Of the current drive: what the listing found now, and the oldest and newest check (a record with no time dates nothing).
+        assertEquals(mapOf("p1" to 1000L, "p4" to 4000L, "p5" to 5000L), FreeUpCounts.trashCopies(records, listOf(1L, 4L, 5L), dest))
+        val looked = FreeUpCounts.trashNote(records, listOf(1L, 4L, 5L), dest, mapOf("p1" to CopyLook.THERE, "p4" to CopyLook.OTHER_SIZE, "p5" to CopyLook.NOT_CHECKED))!!
+        assertTrue(looked.looked)
+        assertEquals(1, looked.notFound)
+        assertEquals(1, looked.notListed)
+        assertEquals(now - 3 * day, looked.firstCheckedMs)
+        assertEquals(now - 3_600_000, looked.lastCheckedMs)
+        // A listing that failed for every copy is not a look.
+        assertFalse(FreeUpCounts.trashNote(records, listOf(1L), dest, mapOf("p1" to CopyLook.NOT_CHECKED))!!.looked)
+    }
+
+    @Test
+    fun theTrashLineStatesAPastCheckAndWhetherTheDriveWasLookedAtNow() {
+        val uk = Locale.UK
+        val utc = TimeZone.getTimeZone("UTC")
+        val hour = 3_600_000L
+        fun line(note: FreeUpTrashNote) = FreeUpTrashText.confirmLine(note, uk, utc)
+        val lines = listOf(
+            line(FreeUpTrashNote(1, "Stick", now - hour, now - hour)),
+            line(FreeUpTrashNote(9790, "", now - 7 * FakeClock.DAY, now)),
+            line(FreeUpTrashNote(2, "Stick", now - hour, now - hour, looked = true)),
+            line(FreeUpTrashNote(5, "Stick", now - hour, now - hour, looked = true, notFound = 3, notListed = 2)),
+            line(FreeUpTrashNote(1, "Stick")),
+        )
+        assertEquals(
+            "1 of these was freed up. It was checked against its copy on Stick on 27 Dec 2026. Stick is not connected or could not be read, so the copies were not looked at now.",
+            lines[0],
+        )
+        assertEquals(
+            "9,790 of these were freed up. They were checked against their copies on the drive they were backed up to between 20 Dec 2026 and 27 Dec 2026. The copies were not looked at now.",
+            lines[1],
+        )
+        assertEquals("2 of these were freed up. They were checked against their copies on Stick on 27 Dec 2026. Just now Stick listed every copy with the same size.", lines[2])
+        assertEquals(
+            "5 of these were freed up. They were checked against their copies on Stick on 27 Dec 2026. Just now 3 of the copies were missing on Stick or had another size. 2 of the copies could not be looked at.",
+            lines[3],
+        )
+        assertEquals("1 of these was freed up. It was checked against its copy on Stick. Stick is not connected or could not be read, so the copies were not looked at now.", lines[4])
+        // A past check, never a promise about now.
+        lines.forEach { assertFalse(it, it.contains("only copy") || it.contains("copy is on") || it.contains("copies are on")) }
     }
 
     @Test

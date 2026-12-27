@@ -26,6 +26,11 @@ internal fun FreeUpRecord.item(): MediaItem = MediaItem(
  *    [FreeUpState.IN_TRASH]; changed is put back; still in the library after an answer is declined ([FreeUpState.VERIFIED] again);
  *    with no answer it stays [FreeUpState.MOVING] for recovery. A group with a member that did not land is put back whole.
  * A batch that does not end [MoveEnd.DONE] ends the move. It never deletes anything.
+ *
+ * [elapsed] times every wait (never the wall clock, which can be set back); [sent] remembers when each request went out, for
+ * recovery's wait. [current] is the destination as `backup.json` and the mounted volumes say now, asked before every batch: a
+ * change, or the drive gone, ends the move. [offered]: when given, the ids the rules offer now with their group's size in the
+ * library, so an item checked on Monday and put in an album on Tuesday stays (only those and whole groups of them move).
  */
 class FreeUpMover(
     private val store: FreeUpStore,
@@ -36,6 +41,10 @@ class FreeUpMover(
     private val pause: suspend (Long) -> Unit = { delay(it) },
     private val batchSize: Int = FreeUpLimits.BATCH_SIZE,
     private val pollMs: Long = POLL_MS,
+    private val elapsed: () -> Long = now,
+    private val sent: SentTimes = SentTimes(),
+    private val current: () -> Pair<FreeUpDestination?, FreeUpRefusal?> = { copies.destination to null },
+    private val offered: Map<Long, Int>? = null,
 ) {
     private class Tally(
         var end: MoveEnd = MoveEnd.DONE,
@@ -49,8 +58,11 @@ class FreeUpMover(
         var alreadyInTrash: Int = 0,
         var putBack: Int = 0,
         var waiting: Int = 0,
+        var notOffered: Int = 0,
+        var landedEarlier: Int = 0,
     ) {
-        fun result(batch: String) = MoveResult(end, moved, movedBytes, trashEndsSec, notMoved, changed, inUse, copyMissing, alreadyInTrash, putBack, waiting, batch)
+        fun result(batch: String) =
+            MoveResult(end, moved, movedBytes, trashEndsSec, notMoved, changed, inUse, copyMissing, alreadyInTrash, putBack, waiting, batch, notOffered, landedEarlier)
     }
 
     suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
@@ -68,10 +80,14 @@ class FreeUpMover(
         if (!local.canReadOriginals) return MoveResult(MoveEnd.LOCATION_ACCESS_LOST)
         val dest = copies.destination
         // A check of another destination (or of this one under another stamp) proves nothing here: dropped at once.
-        val stale = store.all().filter { it.state == FreeUpState.VERIFIED && (it.target != dest.target || it.stamp != dest.stamp) }
+        // One whose request went out stays for recovery: if a late Allow trashed it, its bytes there decide.
+        val stale = store.all().filter { it.state == FreeUpState.VERIFIED && !it.askedOnce && (it.target != dest.target || it.stamp != dest.stamp) }
         store.remove(stale.map { it.storeKey })
-        val batches = FreeUpRules.batches(store.of(dest.target), dest, now(), batchSize)
-        if (batches.isEmpty()) return MoveResult(if (stale.isNotEmpty()) MoveEnd.DESTINATION_CHANGED else MoveEnd.NOTHING_TO_MOVE)
+        val here = store.of(dest.target)
+        val batches = FreeUpRules.batches(here, dest, now(), batchSize, offered)
+        // Checked, but not what the rules offer now (an album, a tag, a date since, or other choices): it stays.
+        val notOffered = if (offered == null) 0 else FreeUpRules.batches(here, dest, now(), batchSize).sumOf { it.size } - batches.sumOf { it.size }
+        if (batches.isEmpty()) return MoveResult(if (stale.isNotEmpty()) MoveEnd.DESTINATION_CHANGED else MoveEnd.NOTHING_TO_MOVE, notOffered = notOffered)
         try {
             copies.prepare()
         } catch (e: TargetUnavailable) {
@@ -79,10 +95,17 @@ class FreeUpMover(
         }
         val total = batches.sumOf { it.size }
         val moveId = "m${now()}"
-        val tally = Tally()
+        val tally = Tally(notOffered = notOffered)
         for ((n, batch) in batches.withIndex()) {
             if (stop()) {
                 tally.end = MoveEnd.STOPPED
+                tally.notMoved += batches.drop(n).sumOf { it.size }
+                break
+            }
+            // The destination as it is now: another one chosen, the card formatted again, or the drive gone, and nothing more goes.
+            val (nowDest, why) = current()
+            if (nowDest == null || nowDest.target != dest.target || nowDest.stamp != dest.stamp) {
+                tally.end = if (why == FreeUpRefusal.NOT_CONNECTED) MoveEnd.DESTINATION_GONE else MoveEnd.DESTINATION_CHANGED
                 tally.notMoved += batches.drop(n).sumOf { it.size }
                 break
             }
@@ -129,27 +152,34 @@ class FreeUpMover(
         tally.notMoved += looked.size - candidates.size
         if (candidates.isEmpty()) return MoveEnd.DONE
         // 2 and 3, under the locks: looked at once more, written MOVING, asked, waited for.
-        val asked = FreeUpGate.release(candidates, local) { sending, before ->
+        var changedEarlier: List<FreeUpRecord> = emptyList()
+        val asked = FreeUpGate.release(candidates, local, now()) { sending, before ->
             tally.inUse += before.inUse
-            tally.changed += before.changed
+            tally.changed += before.changed + before.changedInTrash.size
             tally.alreadyInTrash += before.left
+            tally.landedEarlier += before.landedEarlier
             tally.notMoved += before.unread + before.partners
             store.put(before.settled)
+            changedEarlier = before.changedInTrash
             if (sending.isEmpty()) return@release null
             check(sending.size <= batchSize && sending.size <= FreeUpLimits.MAX_URIS) { "a batch is never bigger than the request Android takes" }
             val moving = sending.map { it.copy(state = FreeUpState.MOVING, batch = batchId, sentAt = now()) }
             store.put(moving)
+            sent.mark(moving.map { it.storeKey }, elapsed())
             val seen = requests.answered
             val seenUnasked = requests.unasked
             requests.trash(moving.map { it.item() })?.join()
             Asked(moving, before.rows, waitFor(moving.map { it.ref }, wantTrashed = true, requests, seen, seenUnasked))
         }
-        return when (asked) {
+        val end = when (asked) {
             null -> MoveEnd.DONE
             Gated.AccessLost -> MoveEnd.LOCATION_ACCESS_LOST
             // 4. What MediaStore says now.
             is Asked -> settle(asked, requests, tally)
         }
+        // A late Allow of an earlier request that trashed a photo changed since its check: out of Trash again, never left there.
+        if (changedEarlier.isNotEmpty()) tally.putBack += restore(changedEarlier, requests).count { it.state == FreeUpState.PUT_BACK }
+        return end
     }
 
     /** What the gate sent and what came of the wait. */
@@ -170,6 +200,8 @@ class FreeUpMover(
                 continue
             }
             when {
+                // Not visible is not gone (access taken back, a card removed): it waits as MOVING for recovery.
+                row == null && !local.absenceIsGone(r.volume) -> waiting++
                 row == null -> updates += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.GONE).also { tally.alreadyInTrash++ }
                 row.trashed -> when (AfterMove.check(local, r, row, asked.before[r.mediaId])) {
                     AfterMove.Verdict.SAME -> landed[r.mediaId] = r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = t, expiresSec = row.expiresSec)
@@ -177,7 +209,8 @@ class FreeUpMover(
                     AfterMove.Verdict.CHANGED -> changed += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.CHANGED_WHILE_MOVED, trashedAt = t, expiresSec = row.expiresSec)
                     AfterMove.Verdict.UNKNOWN -> waiting++
                 }
-                asked.wait.settlesAsAnswered -> stayed += r.copy(state = FreeUpState.VERIFIED, batch = "", sentAt = 0)
+                // Declined: checked as before, its request remembered (an Allow that still comes is checked in Trash).
+                asked.wait.settlesAsAnswered -> stayed += r.copy(state = FreeUpState.VERIFIED)
                 else -> waiting++
             }
         }
@@ -222,6 +255,7 @@ class FreeUpMover(
             when {
                 // Not known: as if it were still in Trash, so it is never counted as back.
                 looked.isFailure -> r.stillInTrash()
+                row == null && !local.absenceIsGone(r.volume) -> r.stillInTrash()
                 row == null -> r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.GONE)
                 !row.trashed -> r.copy(state = FreeUpState.PUT_BACK, why = r.why ?: FreeUpWhy.TAKEN_BACK)
                 else -> r.stillInTrash()
@@ -234,13 +268,16 @@ class FreeUpMover(
     private fun FreeUpRecord.stillInTrash(): FreeUpRecord =
         if (why == FreeUpWhy.CHANGED_WHILE_MOVED) copy(state = FreeUpState.LEFT) else copy(state = FreeUpState.IN_TRASH, why = null)
 
-    /** Waits until every one of [refs] is in Trash ([wantTrashed]) or out of it, an answer was seen a moment ago, or the time is up. */
+    /**
+     * Waits until every one of [refs] is in Trash ([wantTrashed]) or out of it (or gone from view: then there is nothing more to wait
+     * for, and the settling decides), an answer was seen a moment ago, or the time is up, on the [elapsed] clock.
+     */
     private suspend fun waitFor(refs: List<LocalRef>, wantTrashed: Boolean, requests: TrashRequests, seen: Int, seenUnasked: Int): TrashWait.End {
-        val wait = TrashWait(now())
+        val wait = TrashWait(elapsed())
         while (true) {
-            val all = refs.all { ref -> runCatching { local.row(ref)?.trashed }.getOrNull() == wantTrashed }
+            val all = refs.all { ref -> runCatching { local.row(ref) }.fold({ it == null || it.trashed == wantTrashed }, { false }) }
             if (!all && requests.unasked > seenUnasked) return TrashWait.End.NOT_ASKED
-            wait.poll(now(), all, requests.answered > seen, cancelled = false)?.let { return it }
+            wait.poll(elapsed(), all, requests.answered > seen, cancelled = false)?.let { return it }
             pause(pollMs)
         }
     }
@@ -284,7 +321,11 @@ internal sealed interface Gated {
  * end of the request's wait), so no Replace original, turn or date write slips in between. The only way into a Trash request.
  */
 internal object FreeUpGate {
-    /** The look, counted: [settled] are the records whose state it changed (changed, gone, in Trash), [rows] the row values just before. */
+    /**
+     * The look, counted: [settled] are the records whose state it changed (changed, gone, in Trash), [rows] the row values just
+     * before. [landedEarlier]: in Trash already from an earlier request of ours, its bytes there the checked ones (now IN_TRASH);
+     * [changedInTrash]: in Trash from an earlier request but changed since the check (now LEFT, to be put back).
+     */
     class Before(
         val settled: List<FreeUpRecord>,
         val rows: Map<Long, LocalRow>,
@@ -293,9 +334,11 @@ internal object FreeUpGate {
         val left: Int,
         val unread: Int,
         val partners: Int,
+        val landedEarlier: Int = 0,
+        val changedInTrash: List<FreeUpRecord> = emptyList(),
     )
 
-    suspend fun release(batch: List<FreeUpRecord>, local: LocalPort, send: suspend (sending: List<FreeUpRecord>, before: Before) -> Gated?): Gated? =
+    suspend fun release(batch: List<FreeUpRecord>, local: LocalPort, nowMs: Long, send: suspend (sending: List<FreeUpRecord>, before: Before) -> Gated?): Gated? =
         PhotoWriteLocks.tryWithLocks(batch.map { it.mediaId }) { held ->
             val settled = ArrayList<FreeUpRecord>()
             val rows = HashMap<Long, LocalRow>()
@@ -304,6 +347,8 @@ internal object FreeUpGate {
             var changed = 0
             var left = 0
             var unread = 0
+            var landedEarlier = 0
+            val changedInTrash = ArrayList<FreeUpRecord>()
             for (r in batch) {
                 if (r.mediaId !in held) {
                     inUse++
@@ -316,7 +361,18 @@ internal object FreeUpGate {
                     continue
                 }
                 when {
+                    row == null && !local.absenceIsGone(r.volume) -> unread++
                     row == null -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.GONE).also { left++ }
+                    // In Trash after a request of ours (an Allow that came late): ours only if its bytes there are the checked ones.
+                    row.trashed && r.askedOnce -> when (AfterMove.check(local, r, row, before = null)) {
+                        AfterMove.Verdict.SAME -> settled += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = nowMs, expiresSec = row.expiresSec).also { landedEarlier++ }
+                        AfterMove.Verdict.CHANGED ->
+                            r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.CHANGED_WHILE_MOVED, trashedAt = nowMs, expiresSec = row.expiresSec).let {
+                                settled += it
+                                changedInTrash += it
+                            }
+                        AfterMove.Verdict.UNKNOWN -> unread++
+                    }
                     row.trashed -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH).also { left++ }
                     row.sizeBytes != r.sizeBytes || row.modifiedSec * 1000 != r.modifiedMs || row.generation != r.generation ->
                         settled += r.copy(state = FreeUpState.NO_MATCH, why = FreeUpWhy.PHOTO_CHANGED, sha256 = "", verifiedAt = 0).also { changed++ }
@@ -346,6 +402,6 @@ internal object FreeUpGate {
             for (members in units.values) {
                 if (members.all { it.mediaId in ok }) sending += members else partners += members.count { it.mediaId in ok }
             }
-            send(sending, Before(settled, rows, inUse, changed, left, unread, partners))
+            send(sending, Before(settled, rows, inUse, changed, left, unread, partners, landedEarlier, changedInTrash))
         }
 }
