@@ -53,7 +53,7 @@ class FreeUpController(
 
     private var watch: Job? = null
     private var loading: Job? = null
-    private var recovered = false
+    private var seeded = false
     private var settling: Job? = null
     private var following: Job? = null
     private val stopMove = AtomicBoolean(false)
@@ -67,26 +67,23 @@ class FreeUpController(
 
     /**
      * The screen is on: watch the check, settle what a kill or a late answer left, read the engine. Safe to call again (a second screen, a
-     * rotation, coming back from Trash): every call settles again (from MediaStore and the bytes, never by sending a request), so
-     * what was emptied or restored meanwhile shows. The first call of the process also asks for a Restore of any item whose bytes in
-     * Trash changed.
+     * rotation, coming back from Trash): every call settles again (from MediaStore and the bytes), so what was emptied or restored
+     * meanwhile shows. It sends no request: the Restore of a photo that changed while it was moved is the shell's start-up step
+     * (`rememberMediaActions`), which says why first; a Restore from here would raise Android's dialog with no word of why.
      */
     fun open() {
         if (watch == null) {
             watch = scope.launch { engine.checkState().collect { onCheck(it) } }
         }
         if (settling?.isActive == true) return
-        val restoreWith = if (!recovered) forwarding else null
-        recovered = true
-        settling = scope.launch { settle(restoreWith) }
+        settling = scope.launch { settle() }
     }
 
     /** One settle and one read. A move of this process is left to itself: the engine answers busy to a recovery then. */
-    private suspend fun settle(restoreWith: TrashRequests?) {
+    private suspend fun settle() {
         if (state.value.move == null) {
             try {
-                // Reads MediaStore and the bytes; the only request it may send is a Restore for an item whose bytes in Trash changed.
-                engine.recover(restoreWith)
+                engine.recover(null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -106,7 +103,7 @@ class FreeUpController(
         following = scope.launch {
             repeat(maxSettleReads) {
                 delay(settleEveryMs)
-                settle(null)
+                settle()
                 if (state.value.summary.moving <= 0) return@launch
             }
         }
@@ -126,7 +123,27 @@ class FreeUpController(
         loading = scope.launch { load() }
     }
 
+    /**
+     * Once a process: the choices of the last check (the ones a move uses) prefill the options and say what its copies were checked for,
+     * so after a restart Choose shows them, and the confirm says what they include, instead of the first choices and a guess. A choice
+     * made on the screen before this read stays.
+     */
+    private suspend fun seedOptions() {
+        if (seeded) return
+        seeded = true
+        val saved = try {
+            engine.savedOptions()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "seedOptions: the last choices could not be read ${e.javaClass.simpleName}")
+            null
+        } ?: return
+        change { it.copy(options = if (it.options == FreeUpOptions()) saved else it.options, checkedWith = it.checkedWith ?: saved) }
+    }
+
     private suspend fun load() {
+        seedOptions()
         val options = state.value.options
         // The Choose numbers come from the ledger and the library: the drive is asked only when they cannot be had, or on the Check tap.
         val offer = engine.offer(options)
@@ -334,8 +351,11 @@ class FreeUpController(
         change { it.copy(busy = true) }
         scope.launch {
             try {
-                val n = engine.putBack(forwarding, batch)
-                change { it.copy(result = null, choosing = false, notice = FreeUpText.putBackDone(n, of = s.result?.moved ?: 0)) }
+                val r = engine.putBack(forwarding, batch)
+                // Some still in Trash (a request declined, Android takes 200 a time) or the engine busy: the result stays, with its button,
+                // so a second tap puts back the rest.
+                val more = r.busy || r.stillInTrash > 0
+                change { it.copy(result = if (more) it.result else null, choosing = if (more) it.choosing else false, notice = FreeUpText.putBackDone(r)) }
                 load()
             } finally {
                 change { it.copy(busy = false) }

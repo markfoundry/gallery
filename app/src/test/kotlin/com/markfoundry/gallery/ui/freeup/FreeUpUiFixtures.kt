@@ -17,6 +17,7 @@ import com.markfoundry.gallery.freeup.KeptReason
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveProgress
 import com.markfoundry.gallery.freeup.MoveResult
+import com.markfoundry.gallery.freeup.PutBackResult
 import com.markfoundry.gallery.freeup.TrashRequests
 import java.time.ZoneOffset
 import java.util.Locale
@@ -80,10 +81,11 @@ internal fun record(
     verifiedAt: Long = 0,
     target: String = "saf:tree",
     stamp: String = "vol:1234-abcd",
+    destName: String = "",
 ) = FreeUpRecord(
     target = target, stamp = stamp, mediaId = id, key = "k$id", name = "IMG_$id.jpg", folder = "DCIM/Camera/", mime = "image/jpeg", video = false,
     untyped = false, sizeBytes = size, modifiedMs = 1_000, generation = 1, sha256 = "aa", destPath = "p/$id", favorite = false, takenMs = 1, group = "",
-    state = state, why = why, freedAt = freedAt, verifiedAt = verifiedAt,
+    state = state, why = why, freedAt = freedAt, verifiedAt = verifiedAt, destName = destName,
 )
 
 internal fun anItem(id: Long = 7) = MediaItem(
@@ -118,6 +120,13 @@ internal class FakeFreeUpEngine : FreeUpEngine {
     val check = MutableStateFlow(FreeUpCheckState())
     var moveAnswer: suspend (TrashRequests, () -> Boolean, (MoveProgress) -> Unit) -> MoveResult = { _, _, _ -> MoveResult(MoveEnd.DONE, moved = 1) }
     var putBackAnswer = 0
+    var putBackStill = 0
+    var putBackBusy = false
+
+    /** How many the engine says it was asked to put back; by default what came back and what is still in Trash. */
+    var putBackTotal: Int? = null
+    var savedOptionsAnswer: FreeUpOptions? = null
+    var savedOptionsGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     var backUpAgainAnswer = 0
     var putBackGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
     var backUpAgainGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
@@ -160,10 +169,15 @@ internal class FakeFreeUpEngine : FreeUpEngine {
         return moveAnswer(requests, stop, progress)
     }
 
-    override suspend fun putBack(requests: TrashRequests, batch: String): Int {
+    override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {
         calls += "putBack:$batch"
         putBackGate?.await()
-        return putBackAnswer
+        return PutBackResult(putBackAnswer, putBackTotal ?: (putBackAnswer + putBackStill), putBackStill, putBackBusy)
+    }
+
+    override suspend fun savedOptions(): FreeUpOptions? {
+        savedOptionsGate?.await()
+        return savedOptionsAnswer
     }
 
     override suspend fun recover(requests: TrashRequests?) {

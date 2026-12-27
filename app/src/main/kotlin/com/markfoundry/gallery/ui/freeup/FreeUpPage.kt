@@ -303,6 +303,8 @@ object FreeUpPages {
             r.landedEarlier > 0 -> add(FreeUpBlock.Headline(FreeUpText.NOTHING_NEW_MOVED, null, live = true))
             else -> add(FreeUpBlock.Headline(FreeUpText.nothingMoved(), null, live = true))
         }
+        // What "Put them back" said when some are still in Trash (the result stays, with its button, for the rest).
+        ui.notice?.let { add(FreeUpBlock.Note(it, NoteTone.INFO)) }
         val ended = FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
         if (ended != null) {
             // What the user chose (no, Stop) and what only needs time is not a warning; what went wrong is.

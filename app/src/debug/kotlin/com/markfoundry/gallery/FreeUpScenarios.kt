@@ -17,6 +17,7 @@ import com.markfoundry.gallery.freeup.KeptReason
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveProgress
 import com.markfoundry.gallery.freeup.MoveResult
+import com.markfoundry.gallery.freeup.PutBackResult
 import com.markfoundry.gallery.freeup.TrashRequests
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -154,9 +155,9 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         }
     }
 
-    override suspend fun putBack(requests: TrashRequests, batch: String): Int {
+    override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {
         summaryNow = counts()
-        return 9_790
+        return PutBackResult(9_790, 9_790, 0)
     }
 
     override suspend fun recover(requests: TrashRequests?) = Unit

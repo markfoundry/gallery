@@ -60,12 +60,13 @@ class FreeUpControllerTest {
     }
 
     @Test
-    fun theFirstOpenAsksRecoveryToPutBackAChangedItemThroughTheScreensRequests() {
+    fun noOpenEverGivesTheEngineRequestsSoTheScreenNeverRaisesARestoreDialogOnItsOwn() {
+        // Android's Restore dialog for a photo that changed while it was moved is the shell's start-up step, which says why first.
         c.open()
-        val given = engine.recoveredWith.single()
-        assertTrue("the first settle is given requests", given != null)
-        given!!.restore(listOf(anItem()))
-        assertEquals("what it asks goes to the screen's requests", 1, requests.restored.size)
+        c.open()
+        assertEquals(2, engine.recovered)
+        assertTrue(engine.recoveredWith.all { it == null })
+        assertEquals(0, requests.restored.size)
     }
 
     @Test
@@ -99,13 +100,13 @@ class FreeUpControllerTest {
     }
 
     @Test
-    fun everyOpenSettlesAgainButOnlyTheFirstMayAskForARestore() {
+    fun everyOpenSettlesAgainFromWhatIsThereWithNoRequest() {
         c.open()
         c.open()
         c.open()
         // Coming back from Trash or a rotation: what was emptied or put back meanwhile is settled again, from MediaStore, with no request.
         assertEquals(3, engine.recovered)
-        assertEquals(listOf(true, false, false), engine.recoveredWith.map { it != null })
+        assertEquals(listOf(false, false, false), engine.recoveredWith.map { it != null })
         assertTrue(engine.count("offer") >= 3)
     }
 
@@ -786,7 +787,7 @@ class FreeUpControllerTest {
         c.open()
         waitFor("a few settles") { engine.recovered >= 3 }
         assertEquals(3, c.ui.value.summary.moving)
-        assertTrue("only the first may ask for a restore", engine.recoveredWith.drop(1).all { it == null })
+        assertTrue("no settle asks for a restore", engine.recoveredWith.all { it == null })
         engine.summaryAnswer = aSummary(inTrash = 3, inTrashBytes = 3)
         waitFor("the settled numbers") { c.ui.value.summary.moving == 0 && c.ui.value.summary.inTrash == 3 }
         val n = engine.recovered
@@ -948,28 +949,114 @@ class FreeUpControllerTest {
 
     // ---- Put them back, said as it was ----
 
-    @Test
-    fun aPutBackOfFewerThanWereMovedSaysHowManyAndNeverAll() {
+    private fun movedTwoHundred() {
         openReady()
         movesTo(MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 1, batch = "m1"))
         c.askMove()
         c.confirmMove()
-        engine.putBackAnswer = 120
-        c.perform(FreeUpAction.PUT_BACK)
-        waitFor("the notice") { c.ui.value.notice != null }
-        assertEquals("Put back 120 of 200 items. The rest are still in Trash.", c.ui.value.notice)
     }
 
     @Test
-    fun aPutBackThatPutBackNothingSaysTheyAreStillInTrash() {
-        openReady()
-        movesTo(MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 1, batch = "m1"))
-        c.askMove()
-        c.confirmMove()
-        engine.putBackAnswer = 0
+    fun aPutBackOfFewerThanWereMovedAndNoneLeftInTrashSaysHowManyAndNeverAll() {
+        movedTwoHundred()
+        engine.putBackAnswer = 120
+        engine.putBackTotal = 200
+        engine.summaryAnswer = aSummary()
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the notice") { c.ui.value.notice != null }
-        assertEquals("Nothing was put back. They are still in Trash.", c.ui.value.notice)
+        assertEquals("Put back 120 of 200 items.", c.ui.value.notice)
+        // None is left in Trash to put back (the rest changed or are gone), so there is nothing to offer again.
+        assertNull(c.ui.value.result)
+    }
+
+    @Test
+    fun aPutBackThatLeavesSomeInTrashKeepsTheResultAndItsButtonSoTheRestCanBePutBackAgain() {
+        movedTwoHundred()
+        // Android takes 200 at a time: 120 came out of 200 here, 80 are still in Trash.
+        engine.putBackAnswer = 120
+        engine.putBackStill = 80
+        engine.summaryAnswer = aSummary(inTrash = 80, inTrashBytes = 1)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the notice") { c.ui.value.notice != null }
+        assertEquals("Put back 120 of 200 items. The rest are still in Trash. Tap Put them back again for them.", c.ui.value.notice)
+        assertEquals("the result stays", "m1", c.ui.value.result?.batch)
+        val page = FreeUpPages.of(c.ui.value, US, UTC)
+        assertTrue("the words are on the page", page.blocks.filterIsInstance<FreeUpBlock.Note>().any { it.text == c.ui.value.notice })
+        assertTrue("and the way to the rest", page.blocks.filterIsInstance<FreeUpBlock.Buttons>().any { b -> b.secondary.any { it.action == FreeUpAction.PUT_BACK } })
+        // A second tap asks the engine again, for the same batch.
+        engine.putBackStill = 0
+        engine.putBackAnswer = 80
+        engine.summaryAnswer = aSummary()
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the second put back") { engine.count("putBack:m1") == 2 }
+        waitFor("the result is let go") { c.ui.value.result == null }
+    }
+
+    @Test
+    fun aPutBackThatPutBackNothingSaysTheyAreStillInTrashAndKeepsTheButton() {
+        movedTwoHundred()
+        engine.putBackAnswer = 0
+        engine.putBackStill = 200
+        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 1)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the notice") { c.ui.value.notice != null }
+        assertEquals("Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again.", c.ui.value.notice)
+        assertEquals("m1", c.ui.value.result?.batch)
+    }
+
+    @Test
+    fun aPutBackWhileTheEngineIsBusyAsksToTryAgainAndKeepsTheResult() {
+        movedTwoHundred()
+        engine.putBackBusy = true
+        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 1)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the notice") { c.ui.value.notice != null }
+        assertEquals("Free up space is busy. Try again in a moment.", c.ui.value.notice)
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertFalse(c.ui.value.busy)
+    }
+
+    // ---- The choices of the last time ----
+
+    @Test
+    fun theLastChoicesFillTheOptionsAndAreWhatTheConfirmSaysAfterARestart() {
+        engine.savedOptionsAnswer = FreeUpOptions(ageDays = 90, kinds = FreeUpKinds.PHOTOS, includeFavourites = true)
+        engine.summaryAnswer = ready
+        c.open()
+        assertEquals(FreeUpOptions(ageDays = 90, kinds = FreeUpKinds.PHOTOS, includeFavourites = true), c.ui.value.options)
+        assertEquals("the offer is asked with them", 90, engine.offeredFor.first().ageDays)
+        c.askMove()
+        val confirm = FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text
+        assertTrue("the confirm names favorites as the check did: $confirm", "This includes favorites." in confirm)
+    }
+
+    @Test
+    fun aChoiceMadeBeforeTheFirstReadIsNotOverwrittenByTheLastOnes() {
+        engine.savedOptionsAnswer = FreeUpOptions(ageDays = 90)
+        val gate = CompletableDeferred<Unit>()
+        engine.savedOptionsGate = gate
+        c.open()
+        c.setAge(365)
+        gate.complete(Unit)
+        waitFor("loaded") { c.ui.value.loaded }
+        assertEquals(365, c.ui.value.options.ageDays)
+    }
+
+    @Test
+    fun theLastChoicesAreReadOncePerProcessNotOnEveryOpen() {
+        engine.savedOptionsAnswer = FreeUpOptions(ageDays = 90)
+        c.open()
+        c.setAge(30)
+        c.open()
+        assertEquals(30, c.ui.value.options.ageDays)
+    }
+
+    @Test
+    fun noSavedChoicesLeavesTheDefaultsAndAskedNothingMore() {
+        engine.savedOptionsAnswer = null
+        c.open()
+        assertEquals(FreeUpOptions(), c.ui.value.options)
+        assertNull(c.ui.value.checkedWith)
     }
 
     // ---- The requests of the screen as they are ----
