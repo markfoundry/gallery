@@ -281,7 +281,10 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
   full or over its limit (`TargetFull`); `404` `NoSuchBucket` on a bucket call: no such bucket (a `404` on an object is "not
   there", never "no bucket"); `429` and `503` `SlowDown`: wait (`Retry-After` when given, else 1, 2, 4 ... up to 64 seconds,
   in slices that look for Stop) and retry; other `5xx` and dropped connections: the same back-off, five tries, then this file
-  fails and the run goes on; three requests in a row that kept failing end the run as "could not reach the bucket". The first
+  fails and the run goes on; three requests in a row that kept failing end the run as "could not reach the bucket" (**the system then runs it
+  again, up to six times, 2, 4, 6 ... 12 minutes apart, and the page says nothing until the last try fails**: a short drop of the connection must not end a
+  first backup of many hours). **A body that goes quiet while it is read is a dropped connection too** (the JDK's read timeout is an
+  `InterruptedIOException`, which would be taken for a Stop): it is asked for again and counted like a request that did not answer. The first
   requests of a run (and the reconcile) that fail for any reason other than a stop end the run the same way, and a repository
   of a newer format ends it as such. An error body is read to a cap of 4 KiB, to find the `<Code>`, and is never logged.
 
@@ -303,6 +306,10 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
   `stampKey = HKDF(M, salt = 32 zero bytes, info = "gcb1/stamp", 32)` and the target id made from endpoint, bucket and
   prefix. It is in `cloud-state.json` and in every journal record's authentication, so a state or a journal written for
   another bucket, another folder or another master key is never taken for this one's (it cannot be turned back into `M`).
+
+**Forgetting a bucket** ("Stop using this bucket") removes from the phone: `cloud-secrets.bin` (key ID, application key, code **and master key**), the journal, the state, the choices in
+`cloud.json`, **and the backup ledger's rows for that bucket** (what was copied there; a later backup to the same bucket looks at it again). The bucket is left as it is. A new repository
+made for a target, and a master key that differs from the one stored on the phone, also clear the ledger's rows of that target (section 7, lost ledger), since those rows describe other files.
 
 The app already excludes every domain from cloud backup and device transfer (`allowBackup="false"`,
 `data_extraction_rules.xml`, `backup_rules.xml`); a test pins it, and that `no_backup/` is not a backed-up domain. The
@@ -379,6 +386,10 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
   the job is retried by WorkManager. Nothing is left half-committed: an entry is written only after the object is complete.
 - One phone per prefix is assumed (two phones on one prefix both work and share ids, but see the upload-id rule above).
 - A run waits for **an unmetered network** (usually Wi-Fi, never mobile data; WorkManager's `UNMETERED`) and, by default, the charger; "Only while charging" can be turned off. **Turning it on or off applies to work that is queued or running:** it is stopped and queued again under the new rule. Choosing a drive as the destination ends work that waited for the cloud's rules.
+- **No automatic start for the cloud.** A cloud backup starts only when the user presses "Back up now" ("When I open the app" is for drives), plus the retries above. After a reboot `RECEIVE_BOOT_COMPLETED` is not in the manifest (the app removes it),
+  so **work that was queued when the phone restarted waits until the app is next opened or a backup is pressed**; WorkManager keeps the work and only the wake-up at boot is missing.
+- **Android 15's `dataSync` limit (6 hours a day).** A first backup of a big library may need more. A user-initiated data transfer job (`JobScheduler`, with the
+  transfer's size and a notification the system shows) has no such limit and is the right home for it: **phase 2 or later**, not built here.
 - A progress notification is counts only.
 
 ## 12. What was checked, and what was not
@@ -417,7 +428,7 @@ client and the real gateway against it: encryption and decryption of every size 
 truncation, ranged reads, multipart, a kill mid-upload, a lost ledger, a lost state file, a missing object, a gap and an
 unreadable segment, a missing or foreign `k`, a repository of a newer format, a clock an hour off, retries and back-off, a
 refused key, a missing bucket, a redirect, consent withdrawn mid-run, and that no key, secret or name appears in any request
-or in the bucket. Every new test was run against a mutated copy of the code it guards (the code was edited, not reverted).
+or in the bucket. The tests that guard a behaviour this document names were each run against a mutated copy of the code they guard (the copy was edited, the working tree never; a mutation that no test notices was either made visible by a stronger test or removed as dead code). Tests of wording, and a few that read the source to pin where a call is made (`*GuardTest`, `CloudSessionWiringTest`), were mutated by editing the text they read; the ones that prove an ordering of requests (the abort, the repository check) were mutated by moving the call.
 
 **Screens checked on an emulator** (no real service, no real key; a host under `.invalid`, which never resolves): the cloud
 form and its messages for an empty form, a web address that is not https and an unreachable host; the consent sheet naming

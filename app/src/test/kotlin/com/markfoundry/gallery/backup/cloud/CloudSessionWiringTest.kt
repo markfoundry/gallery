@@ -27,4 +27,11 @@ class CloudSessionWiringTest {
         val finallyBlock = worker.substringAfter("runBackup()\n        } finally {").substringBefore("}")
         assertTrue("released in the finally of doWork", finallyBlock.contains("keyed?.release()"))
     }
+
+    @Test
+    fun forgettingABucketAlsoClearsTheLedgerRowsOfItsTarget() {
+        assertTrue(session.contains("targetId?.let { BackupStores.ledger(context.applicationContext).clear(it) }"))
+        val entry = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        assertTrue("the page passes the target it is forgetting", entry.contains("CloudStores.forget(context, cloudTarget)"))
+    }
 }

@@ -541,12 +541,13 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                     forget = false
                     val old = config.treeUri
                     val wasCloud = isCloud
+                    val cloudTarget = config.cloudTarget
                     scope.launch {
                         // The run ends first, then the choice goes: a run must not be left writing to a forgotten place.
                         withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
                         if (wasCloud) {
-                            // The key, the code and what belongs to that bucket's keys go from this phone; the bucket is left as it is.
-                            withContext(Dispatchers.IO) { CloudStores.forget(context) }
+                            // The key, the code and what belongs to that bucket's keys go from this phone, and so do the ledger's rows for it; the bucket is left as it is.
+                            withContext(Dispatchers.IO) { CloudStores.forget(context, cloudTarget) }
                             cloudState?.update { CloudConfig() }
                         }
                         configState?.update { it.withoutDestination() }

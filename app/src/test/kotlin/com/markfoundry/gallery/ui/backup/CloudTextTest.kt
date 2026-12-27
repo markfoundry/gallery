@@ -53,6 +53,8 @@ class CloudTextTest {
         val text = CloudText.forgetDialog("my-photos on s3.example.com")
         assertTrue(text, "Nothing is deleted in the bucket or on this phone" in text)
         assertTrue(text, "Without your written copy of the code the backup cannot be opened again" in text)
+        // Everything that is removed from the phone is named: the master key, the notes of what was copied, and the waiting index entries.
+        for (word in listOf("master key", "notes of what was copied", "waiting to be added")) assertTrue("$word: $text", word in text)
         // The row that opens the dialog already says what stays in the bucket.
         assertTrue(CloudText.FORGET_SUMMARY, "What is in the bucket stays there" in CloudText.FORGET_SUMMARY)
     }

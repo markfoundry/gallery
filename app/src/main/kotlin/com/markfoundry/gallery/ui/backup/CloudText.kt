@@ -76,9 +76,9 @@ object CloudText {
     const val SHOW_CODE_ROW = "Show the recovery code"
     const val SHOW_CODE_SUMMARY = "Asks for your screen lock first"
     const val FORGET_TITLE = "Stop using this bucket"
-    const val FORGET_SUMMARY = "Photos forgets the bucket, its key and the code kept on this phone. What is in the bucket stays there."
+    const val FORGET_SUMMARY = "Photos forgets the bucket, its key, the code and its list of copies on this phone. What is in the bucket stays there."
 
     fun forgetDialog(name: String): String =
-        "${AppInfo.NAME} forgets $name, its key and the recovery code kept on this phone. Nothing is deleted in the bucket or on this phone. " +
-            "Without your written copy of the code the backup cannot be opened again."
+        "${AppInfo.NAME} forgets $name on this phone: its key, the recovery code and the master key, the notes of what was copied, and what was waiting to be added to the bucket's index. " +
+            "Nothing is deleted in the bucket or on this phone. Without your written copy of the code the backup cannot be opened again."
 }

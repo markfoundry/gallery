@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.util.Size
+import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.data.JsonFileState
@@ -45,10 +46,15 @@ object CloudStores {
         File(journal(context).parentFile, "$STATE_FILE.tmp").delete()
     }
 
-    /** Everything this phone keeps for a cloud destination except the choices in `files/cloud.json` (the caller resets those): the key, the code and the local records. */
-    fun forget(context: Context) {
+    /**
+     * Everything this phone keeps for a cloud destination except the choices in `files/cloud.json` (the caller resets those): the key, the code
+     * and the master key, the index journal and the state, and the backup ledger's rows of [targetId] (they say what was copied to that
+     * bucket: a later backup to it must look again).
+     */
+    fun forget(context: Context, targetId: String?) {
         secrets(context).clear()
         forgetLocal(context)
+        targetId?.let { BackupStores.ledger(context.applicationContext).clear(it) }
     }
 
     const val SECRETS_FILE = "cloud-secrets.bin"
