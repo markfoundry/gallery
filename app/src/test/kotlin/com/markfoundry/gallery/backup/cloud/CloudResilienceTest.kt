@@ -126,7 +126,8 @@ class CloudResilienceTest {
     @Test
     fun consentWithdrawnAtTheAbortEndsTheRunAndIsNotCountedAgainstTheStaleId() {
         staleIdOfOurs()
-        // The key object is the request just before the abort: consent is taken back as it is answered.
+        // The index was checked a moment ago, so the key object is the request just before the abort: consent is taken back as it is answered.
+        rig.state().setReconciled(rig.nowMs, 1, emptyList(), 0)
         rig.server.onRequest = { if (it.method == "GET" && it.key == "k") rig.consent = false }
         val r = engine().run(listOf(phone.add(1, size = 400)))
         assertEquals(BackupEnd.Cloud(CloudWhy.NOT_ALLOWED), r.end)

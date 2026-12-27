@@ -5,6 +5,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -117,13 +118,17 @@ class CloudIndexTest {
         index.flush()
         assertEquals(2, rig.segments().size)
         assertEquals("everything was stored and nothing is kept twice", 0, CloudIndex(rig.s3(), rig.keys, rig.journal, CloudState(null)).pendingCount())
-        for (n in 301..310) index.add(entry(n))
-        rig.server.inject(times = 100, fault = com.markfoundry.gallery.net.FakeS3Server.Fault.Status(403, "AccessDenied")) { it.method == "PUT" }
+        // The second segment of the next flush cannot be stored: the journal was replaced after the first, and holds exactly what is left.
+        for (n in 301..600) index.add(entry(n))
+        var puts = 0
+        rig.server.inject(times = 100, fault = com.markfoundry.gallery.net.FakeS3Server.Fault.Status(403, "AccessDenied")) { it.method == "PUT" && ++puts >= 2 }
         try {
             index.flush()
+            fail("the second segment was stored")
         } catch (_: java.io.IOException) {
         }
-        assertEquals("the ten that were not stored are all still in the journal", 10, CloudIndex(rig.s3(), rig.keys, rig.journal, CloudState(null)).pendingCount())
+        val left = CloudIndex(rig.s3(), rig.keys, rig.journal, CloudState(null))
+        assertEquals("the 44 that were not stored are all in the journal, and only they", 44, left.pendingCount())
     }
 
     @Test
