@@ -292,8 +292,9 @@ Restore is declined (still in Trash with no checked copy) is counted in `changed
 With a full disk (`FreeUpStoreFull`) Put them back goes on (round 5): putting back is the safe way, so a record that cannot be
 written does not stop the request, its counts come from the records as settled, and the next settle files them again from
 MediaStore. The same holds for a batch's settle (round 6): a disk that fills while the dialog is up no longer ends the move
-before a photo that changed while moved is taken out of Trash; its records stay `MOVING` on disk, which recovery settles again
-and a delete confirm treats as unknown. The Trash
+before a photo that changed while moved is taken out of Trash. The move then ends `NO_ROOM` with the batch's counts (moved,
+put back), never `DONE`; its records stay `MOVING` on disk, which recovery settles again and a delete confirm treats as unknown
+(until then Put them back finds nothing of that batch in Trash under its records). The Trash
 screen's own Restore and Empty go through `ActionEngine`, which asks in turns of 2,000 (`ActionEngine.MAX_URIS`) for a Restore
 or a permanent delete bigger than that, counts what really left the Trash after each answer, stops at the first turn that did
 not all happen and says how far it got ("Restored 2,000 of 4,500 items", "Deleted ..."); up to 2,000 it is one request, as
@@ -527,7 +528,7 @@ would break.
 | Where | What |
 |---|---|
 | `LibraryPort` | `fun deleteIfTrashed(item): Boolean`, by default `delete(item)`; the phone's port deletes with `is_trashed = 1`. The engine uses it for a delete with `onlyStillTrashed` |
-| behaviour | `ActionEngine`: what goes to the dialog is read against the Trash first; some left out with some for the dialog ask in turns and end with "X of Y"; `onStopped` also runs when the Trash could not be read at the first look. `MediaActions`: a Trash read covers the given ids only. `FreeUpCounts.trashNote` and the service's note: a `MOVING` record among the ids makes the note unknown. `FreeUpMover`: a batch's settle goes on with a full disk. `StartUp.putBackOnce`: checks it is still wanted after the delay |
+| behaviour | `ActionEngine`: what goes to the dialog is read against the Trash first; some left out with some for the dialog ask in turns and end with "X of Y"; `onStopped` also runs when the Trash could not be read at the first look. `MediaActions`: a Trash read covers the given ids only. `FreeUpCounts.trashNote` and the service's note: a `MOVING` record among the ids makes the note unknown. `FreeUpMover`: a batch's settle goes on with a full disk, puts the changed ones back and ends `NO_ROOM` with its counts. `StartUp.putBackOnce`: checks it is still wanted after the delay |
 
 ## 9. Tests
 
@@ -646,12 +647,12 @@ R3c and S12 again. The request fake
 was changed to answer after the request is out, as `MediaActions` does (the job ends once the dialog is launched); every
 earlier test passed unchanged on it. 257 edits in the file.
 
-**Round 6** (27 Dec, same tool and rules). 12 `V1a` to `V9` edits, one per round-6 fix, each putting the old behaviour back
+**Round 6** (27 Dec, same tool and rules). 13 `V1a` to `V9` edits, one per round-6 fix, each putting the old behaviour back
 (V1a to V1c the read before the dialog and the conditional delete, V2 and V3 the turns after a left-out photo, V4 the ids-only
-read, V5a to V5d the full disk and the `MOVING` note, V8 the check after the start-up delay, V9 the unreadable Trash's
+read, V5a to V5e the full disk, its `NO_ROOM` end and the `MOVING` note, V8 the check after the start-up delay, V9 the unreadable Trash's
 `onStopped`), and 12 earlier edits whose code round 6 touched (four repointed: SA6, T1b, T3a, U6; T1b's first rewrite did not
-compile and was reworded as a catch that rethrows). All 24 went red. Guard-only in round 6: V1c and V4 (the phone's port) and
-V5d (the service's note filter). 269 edits in the file.
+compile and was reworded as a catch that rethrows), with U5a and U5b again after the `NO_ROOM` end. All 27 went red. Guard-only in round 6: V1c and V4 (the phone's port) and
+V5d (the service's note filter). 270 edits in the file.
 
 ## 10. Measured on the emulator
 
