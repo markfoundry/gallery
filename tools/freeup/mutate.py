@@ -151,6 +151,12 @@ MUTATIONS = [
     ("G9a not dataSync", [(F + "FreeUpWorker.kt", "ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)", "ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)")], []),
     ("G9b no Stop", [(F + "FreeUpWorker.kt", "            .addAction(0, FreeUpNotices.STOP, stop)\n", "")], []),
     ("B42 checker compares nothing", [(F + "FreeUpChecker.kt", "if (copied.size != print.size || copied.sha256 != print.sha256) return noMatch(seen, FreeUpWhy.COPY_DIFFERENT)", "if (false) return noMatch(seen, FreeUpWhy.COPY_DIFFERENT)")], []),
+    # Round 2.
+    ("R1a home accepted", [(F + "FreeUpRules.kt", "        if (volume.lowercase(Locale.ROOT) in phoneRoots) return null to FreeUpRefusal.ON_THIS_PHONE\n", "")], []),
+    ("R1b any volume mounted", [(F + "FreeUpRules.kt", "return if (same.any { it.mounted }) null else FreeUpRefusal.NOT_CONNECTED", "return null")], []),
+    ("R1c phone volume of that id", [(F + "FreeUpRules.kt", "if (id.lowercase(Locale.ROOT) in phoneRoots || same.any { it.primary }) return FreeUpRefusal.ON_THIS_PHONE", "if (id.lowercase(Locale.ROOT) in phoneRoots) return FreeUpRefusal.ON_THIS_PHONE")], []),
+    ("R1d id case kept", [(F + "FreeUpRules.kt", "v.uuid != null && v.uuid.equals(id, ignoreCase = true)", "v.uuid != null && v.uuid == id")], []),
+    ("R1e volume not asked", [(F + "FreeUp.kt", "        if (volume != null) return volume\n", "")], []),
     # The guard's own scanner, broken on purpose: its self-checks must see it.
     ("T1 log scanner blind to names", [(T + "FreeUpGuardsTest.kt", "(name|relativePath|", "(relativePath|")], []),
     ("T2 scan looks elsewhere", [(T + "FreeUpGuardsTest.kt", 'private val roots = listOf("freeup/", "ui/freeup/")', 'private val roots = listOf("freeupx/", "ui/freeup/")')], []),
