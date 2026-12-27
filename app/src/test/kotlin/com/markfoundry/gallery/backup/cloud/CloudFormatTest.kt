@@ -446,9 +446,10 @@ class CloudFormatTest {
         assertEquals(CloudRepo.Repo(7, null), CloudRepo.parseRepo("{\"gcb\":7,\"check\":5}".toByteArray()))
         assertEquals(CloudRepo.Repo(1, null), CloudRepo.parseRepo("{\"gcb\":1,\"check\":null}".toByteArray()))
         assertEquals(CloudRepo.Repo(1, null), CloudRepo.parseRepo("{\"gcb\":1,\"check\":[\"x\"]}".toByteArray()))
-        for (bad in listOf("{\"gcb\":\"1\",\"check\":\"x\"}", "{\"gcb\":1.5}", "{\"gcb\":null}", "{\"gcb\":true}", "{\"gcb\":[1]}", "[1]", "{\"gcb\":99999999999}")) {
+        for (bad in listOf("{\"gcb\":\"1\",\"check\":\"x\"}", "{\"gcb\":1.5}", "{\"gcb\":null}", "{\"gcb\":true}", "{\"gcb\":[1]}", "[1]")) {
             assertNull(bad, CloudRepo.parseRepo(bad.toByteArray()))
         }
+        assertEquals("a version past Int is a newer format, not damage", CloudRepo.Repo(Int.MAX_VALUE, null), CloudRepo.parseRepo("{\"gcb\":99999999999}".toByteArray()))
         // The key object is only the wrapped key: the master does not appear in it.
         assertFalse(String(keyObject, Charsets.ISO_8859_1).contains(String(m, Charsets.ISO_8859_1)))
     }
