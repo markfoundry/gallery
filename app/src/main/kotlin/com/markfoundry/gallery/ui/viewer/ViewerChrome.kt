@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -283,6 +284,7 @@ private fun MoreMenu(entries: List<MenuEntry>, colors: ViewerColors) {
         DropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
+            modifier = Modifier.widthIn(min = com.markfoundry.gallery.ui.components.MenuMinWidth),
             shape = GalleryShape.m,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
         ) {

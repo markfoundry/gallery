@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.dotCase
@@ -48,6 +49,9 @@ import com.markfoundry.gallery.ui.theme.LocalThemeFlags
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
+
+/** The least width of a More menu: its longest label ("Convert to HEIC...") no longer touches the edge (core-15). */
+internal val MenuMinWidth: Dp = 232.dp
 
 /** One toolbar action. [destructive] draws it in the error colour ("Delete permanently"); moving to Trash is not. */
 @Immutable
