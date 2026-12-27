@@ -135,6 +135,26 @@ class PrivacyClaimsTest {
         assertTrue(text("docs/CLOUD_BACKUP.md").contains("The `Authorization`\n  header carries the key id"))
     }
 
+    /**
+     * The folder name goes in every request's address, and the provider sees it (the network on the way does not): the pages that say what a cloud backup sends say so,
+     * and the FAQ answer that says "only encrypted copies" names the folder name in the same line.
+     */
+    @Test
+    fun everyPageThatDescribesTheCloudBackupSaysTheProviderSeesTheFolderName() {
+        val sentence = "folder name you give the backup is part of the address of each request"
+        val pages = listOf("README.md", "PRIVACY.md", "site/index.html", "site/privacy.html", "docs/play/PRIVACY-POLICY.md")
+        // Where each page says it: the README and the site say what is sent in their privacy paragraph and again in the FAQ answer; the others once.
+        val times = mapOf("README.md" to 2, "PRIVACY.md" to 1, "site/index.html" to 2, "site/privacy.html" to 1, "docs/play/PRIVACY-POLICY.md" to 1)
+        val wrong = pages.filter { Regex(Regex.escape(sentence)).findAll(text(it)).count() != times.getValue(it) }
+        assertTrue("These pages do not say the provider sees the folder name as often as they describe what a backup sends: $wrong", wrong.isEmpty())
+        for (path in pages) assertTrue("$path says who sees it", Regex("(?s)" + Regex.escape(sentence) + ".{0,160}provider sees it").containsMatchIn(text(path)))
+        for (path in listOf("README.md", "site/index.html")) {
+            val answers = text(path).lines().filter { "only encrypted copies" in it }
+            assertTrue("$path has the FAQ answer", answers.isNotEmpty())
+            answers.forEach { assertTrue("$path: the answer that says only encrypted copies also names the folder name: ${it.take(100)}", "only encrypted copies (and the folder name you type, which your provider can see)" in it) }
+        }
+    }
+
     @Test
     fun thePagesDoNotSayTheOnlyRequestsAreForModelFilesOrPromiseAnEntirelyOnPhoneGallery() {
         val bad = documents.flatMap { path ->
