@@ -192,6 +192,7 @@ MUTATIONS = [
     # Item 7: the rules at the move.
     ("R7a offered ignored", [(F + "FreeUpRules.kt", "        if (offered != null && members.any { it.mediaId !in offered }) return false\n", "")], []),
     ("R7b offered group size ignored", [(F + "FreeUpRules.kt", "return offered == null || members.all { offered[it.mediaId] == members.size }", "return true")], []),
+    ("R7d unreadable choices are the defaults", [(F + "FreeUpStore.kt", "        } catch (e: Exception) {\n            null\n        }", "        } catch (e: Exception) {\n            FreeUpOptions()\n        }")], []),
     ("R7c move offers nothing", [(F + "FreeUp.kt", "mover(dest, choice.candidates.associate { it.item.id to it.groupSize }).move(", "mover(dest).move(")], []),
     # Item 8: a store that holds less than its file.
     ("R8a damaged store known", [(F + "FreeUpFactsReader.kt", "if (!readWhole(healthy, File(app.filesDir, name))) idUnknown = true", "if (false) idUnknown = true")], []),

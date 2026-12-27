@@ -124,7 +124,8 @@ What the damaged snapshot held is not known to the app from then on: those recor
 wherever they are; one in Trash has no note). A second damage would let `DurableJson` rename over the first `.bak` (shared
 code, left as it is). Records keep `volume` (the photo's `VOLUME_NAME` at the check) and `groupSize`; records from before
 have `""` and 0: a missing row of such a record is never taken as gone, and it never moves as part of a group (both keep).
-Beside the store: `options.json` (the choices of the last check, which the move uses again) and `away.json` (2.4).
+Beside the store: `options.json` (the choices of the last check, which the move uses again; any field missing or unknown
+reads as none, never as the defaults) and `away.json` (2.4).
 
 ### 3.1 Stores it reads to keep photos
 
@@ -177,8 +178,9 @@ before the request is out (tested by reading the journal from the request itself
 
 ## 5. The move to Trash (`FreeUpMover`, `FreeUpGate`), from the screen
 
-First the rules run again (`choice`) with the choices of the last check (`options.json`; the defaults when they cannot be
-read, which never offer more than was checked): only what they offer now moves, so an item checked on Monday and put in an
+First the rules run again (`choice`) with the choices of the last check (`options.json`; when it is missing or cannot be
+read whole nothing moves, `NOTHING_TO_MOVE`: the defaults could offer more than the check chose, such as every folder or a
+younger age, and an earlier check's records could then move): only what they offer now moves, so an item checked on Monday and put in an
 album, tagged or given a date on Tuesday stays (`MoveResult.notOffered`). A group moves only with every member checked at the
 size the group has in the library now (`groupSize`): a check that stopped between a still and its clip moves neither.
 Batches of at most 200, groups whole, oldest first, each after the destination is asked again (`FreeUpService.current`:
@@ -287,7 +289,7 @@ No `FreeUpEngine` signature changed; `TrashRequests` and `MediaActions.freeUpReq
 | `FreeUpStore` | `damaged`, `saveOptions`, `options`, `awayAt`, `markAway`, `OPTIONS`, `AWAY`, `encodeOptions`, `decodeOptions` |
 | new | `SentTimes`; internal `NoDrive`, `FreeUpService.recoverAtStart`, `FreeUpService.current`, `FreeUpGate.release(..., nowMs, ...)` |
 | shared files | `JsonFileState.readOnly` now public, `movedAside`, `healthy`; `DateOverrideStore.healthy`; `Perf.appVisible`; internal `ProcessDialogs` (actions/MediaActions.kt, the process's dialog answers); `DeletePermanentlyDialog(..., freedUp: String? = null)` |
-| behaviour | `move()` runs the rules again with the last check's choices; `putBack` and the start-up restore work without a destination; 4127 only while no screen shows |
+| behaviour | `move()` runs the rules again with the last check's choices, saved by `startCheck` (none saved or unreadable: `NOTHING_TO_MOVE`); `putBack` and the start-up restore work without a destination; 4127 only while no screen shows |
 
 ## 9. Tests
 
@@ -342,11 +344,11 @@ primary tree always has one), so the edit changes nothing; dropping the whole ch
 `aDestinationOnThisPhoneOrOfAnotherProviderIsRefused` red.
 
 **Round 2** (27 Dec, same tool; `R*` edits, one per fix, each putting the old behaviour back). R1a to R1e (the destination)
-and R2a to R19 (52 in all): every one turned a test red. One stayed green the first time, R5f (a row out of view at the gate
+and R2a to R19 (53 in all, with R7d: unreadable choices read as the defaults): every one turned a test red. One stayed green the first time, R5f (a row out of view at the gate
 taken as gone), and `FreeUpMoverTest.aRowOutOfViewAtTheGateIsUnknownNotGone` was added until it went red. Nine edits of the
 first pass no longer found their text after round 2 changed those lines (M7a, M8b, M12, M13, M14, M25, M38, B17b, B29);
 they were pointed at the new code and all went red again. The other edits of the first pass were not run again (each
-still finds its text once). 163 edits in the file.
+still finds its text once). 164 edits in the file.
 
 ## 10. Measured on the emulator
 
