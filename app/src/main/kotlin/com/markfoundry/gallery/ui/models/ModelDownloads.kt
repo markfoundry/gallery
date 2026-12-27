@@ -107,6 +107,17 @@ fun rememberModelUi(model: CatalogModel): State<ModelUi> {
     return remember(runtime, model) { runtime.ui(model) }.collectAsStateWithLifecycle(ModelUi.Missing(0, model.files.size))
 }
 
+/**
+ * [rememberModelUi] without the made-up first value: null until the work data has loaded. For a line that must not show a state
+ * it has not read (Settings home would say "Needs a download" for a moment on every open).
+ */
+@Composable
+fun rememberModelUiOrNull(model: CatalogModel): State<ModelUi?> {
+    val context = LocalContext.current
+    val runtime = remember(context) { ModelRuntime.get(context) }
+    return remember(runtime, model) { runtime.ui(model) }.collectAsStateWithLifecycle<ModelUi?>(null)
+}
+
 /** What [model] holds on this phone: its finished files ([onDisk]), and an unfinished download ([partial]). */
 data class ModelSizes(val onDisk: Long, val partial: Long) {
     val total: Long get() = onDisk + partial

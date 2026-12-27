@@ -49,15 +49,34 @@ class SettingsIndexTest {
     }
 
     @Test
-    fun aFeatureThatIsOnWithoutItsModelFilesSaysSoInsteadOfOn() {
+    fun aFeatureThatIsOnSaysWhereItsModelFilesStandInsteadOfOn() {
         val on = defaults.copy(smartSearchEnabled = true, liveTextEnabled = true)
-        assertEquals("On, finds photos by what is in them", SettingsIndex.summary(Page.SMART_SEARCH, on, phone))
-        assertEquals("Needs a download", SettingsIndex.summary(Page.SMART_SEARCH, on, phone, smartReady = false))
-        assertEquals("Needs a download", SettingsIndex.summary(Page.LIVE_TEXT, on, phone, liveTextReady = false))
+        // The five states, for each of the two rows.
+        val smartLine = mapOf(
+            ModelHome.UNKNOWN to "On, finds photos by what is in them",
+            ModelHome.READY to "On, finds photos by what is in them",
+            ModelHome.MISSING to "Needs a download",
+            ModelHome.DOWNLOADING to "Downloading model files",
+            ModelHome.COPYING to "Copying model files",
+        )
+        val liveLine = mapOf(
+            ModelHome.UNKNOWN to "On, copy text and search it",
+            ModelHome.READY to "On, copy text and search it",
+            ModelHome.MISSING to "Needs a download",
+            ModelHome.DOWNLOADING to "Downloading model files",
+            ModelHome.COPYING to "Copying model files",
+        )
+        assertEquals(ModelHome.entries.toSet(), smartLine.keys)
+        for ((state, line) in smartLine) assertEquals("smart $state", line, SettingsIndex.summary(Page.SMART_SEARCH, on, phone, smart = state))
+        for ((state, line) in liveLine) assertEquals("live text $state", line, SettingsIndex.summary(Page.LIVE_TEXT, on, phone, liveText = state))
+        // Without the text index the ready line says so; the default is "files in place".
+        assertEquals("On, copy text from a photo", SettingsIndex.summary(Page.LIVE_TEXT, on.copy(liveTextIndex = false), phone))
         // Each feature reads only its own files, and off is off whatever the files are.
-        assertEquals("On, copy text and search it", SettingsIndex.summary(Page.LIVE_TEXT, on, phone, smartReady = false))
-        assertEquals("Off", SettingsIndex.summary(Page.LIVE_TEXT, on.copy(liveTextEnabled = false), phone, liveTextReady = false))
-        assertEquals("Off", SettingsIndex.summary(Page.SMART_SEARCH, on.copy(smartSearchEnabled = false), phone, smartReady = false))
+        assertEquals("On, copy text and search it", SettingsIndex.summary(Page.LIVE_TEXT, on, phone, smart = ModelHome.MISSING))
+        for (state in ModelHome.entries) {
+            assertEquals("Off", SettingsIndex.summary(Page.LIVE_TEXT, on.copy(liveTextEnabled = false), phone, liveText = state))
+            assertEquals("Off", SettingsIndex.summary(Page.SMART_SEARCH, on.copy(smartSearchEnabled = false), phone, smart = state))
+        }
     }
 
     @Test
