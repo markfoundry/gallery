@@ -48,6 +48,7 @@ class CloudIndex(
     private val pending = ArrayList<CloudEntry>()
     private var loaded = false
     private var known: MutableSet<String>? = null
+    private var numbersChecked = false
 
     /**
      * Reads the journal: every record that opens, in the order written. **A record that does not open is skipped, and the reading goes on a byte at
@@ -149,6 +150,12 @@ class CloudIndex(
     fun flush() {
         load()
         if (pending.isEmpty()) return
+        // A folder whose segments were deleted while its key object was kept (only o/ and x/ wiped) has no segment to number from: this phone's old numbers would leave every
+        // number below the first one it writes as a gap, for good. Looked at once per index (one request), only when this phone has numbers to forget.
+        if (!numbersChecked) {
+            numbersChecked = true
+            if (state.seqKnown() && state.nextSeq() > 1 && s3.list("x/", maxKeys = 1).objects.isEmpty()) state.restartSequence()
+        }
         // A phone that never looked at the bucket's own segments (a new phone, or a lost state file) must not number from 1.
         if (!state.seqKnown()) state.setNextSeq(read().maxSeq + 1)
         while (pending.isNotEmpty()) {

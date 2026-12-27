@@ -605,6 +605,26 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aFolderWhoseSegmentsAndObjectsWereDeletedButNotItsKeyObjectNumbersItsNewIndexFromOneToo() {
+        val files = (1L..3L).map { phone.add(it, size = 300) }
+        engine(rig.target(flushEvery = 1)).run(files)
+        assertTrue("segments 1 to 3 are written: the next one is 4 or later", rig.state().nextSeq() >= 4)
+        // Only o/, t/ and x/ are deleted: the key object and the marker stay, so nothing tells the phone the folder was emptied but the list of segments itself.
+        rig.server.objects.keys.removeAll { it.startsWith("o/") || it.startsWith("t/") || it.startsWith("x/") }
+        assertTrue(rig.server.objects.containsKey("k"))
+        val d = phone.add(4, size = 300)
+        assertEquals(1, engine(rig.target(flushEvery = 1)).run(files + d).copied)
+        val read = rig.index().read()
+        assertEquals("the new segment is number 1", 1, read.maxSeq)
+        assertTrue("no number is missing: ${read.gaps}", read.gaps.isEmpty())
+        assertEquals(listOf(rig.idOf(d)), read.entries.map { it.id })
+        // A folder that still holds a segment goes on from its own numbers: nothing is restarted for it.
+        val e = phone.add(5, size = 300)
+        assertEquals(1, engine(rig.target(flushEvery = 1)).run(files + d + e).copied)
+        assertEquals(listOf(1, 2), rig.index().read().let { r -> (1..r.maxSeq).filter { it !in r.gaps } })
+    }
+
+    @Test
     fun restartingTheSequenceForgetsTheNumberTheDamageAndTheCursorButNotWhatWasLost() {
         val state = rig.state()
         state.setReconciled(1_000, 12, listOf("a".repeat(64)), 3, done = false, adoptedUpTo = "b".repeat(64))
