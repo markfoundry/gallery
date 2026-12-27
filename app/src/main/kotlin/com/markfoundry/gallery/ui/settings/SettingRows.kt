@@ -73,6 +73,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
@@ -90,6 +91,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.settings.SettingsRegistry
 import com.markfoundry.gallery.settings.Availability
@@ -614,6 +616,7 @@ fun SegmentedChoice(
     val motion = LocalMotion.current
     val density = LocalDensity.current
     val dot = LocalUiStyle.current.isDot
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelLarge
     val bounds = remember(labels.size) { mutableStateListOf<Pair<Int, Int>>().apply { repeat(labels.size) { add(0 to 0) } } }
@@ -673,7 +676,11 @@ fun SegmentedChoice(
                         Modifier
                             .then(if (fixed == null) Modifier.widthIn(min = min) else Modifier.width(with(density) { fixed[i].toDp() }))
                             .height(Spacing.touchTarget)
-                            .onPlaced { bounds[i] = it.positionInParent().x.roundToInt() to it.size.width }
+                            .onPlaced {
+                                // From the start edge (right in RTL), which is where scrolling and the offset of the thumb count from.
+                                val row = it.parentLayoutCoordinates?.size?.width ?: 0
+                                bounds[i] = StripLayout.fromStart(it.positionInParent().x.roundToInt(), it.size.width, row, rtl) to it.size.width
+                            }
                             .clip(CircleShape)
                             .selectable(selected = on, enabled = enabled, role = Role.RadioButton) { onSelect(i) }
                             .padding(horizontal = Spacing.sm),
