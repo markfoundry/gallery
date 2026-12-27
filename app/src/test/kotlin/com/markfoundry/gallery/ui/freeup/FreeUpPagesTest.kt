@@ -1,0 +1,502 @@
+package com.markfoundry.gallery.ui.freeup
+
+import com.markfoundry.gallery.data.ManageStatus
+import com.markfoundry.gallery.freeup.CheckEnd
+import com.markfoundry.gallery.freeup.FreeUpCheckState
+import com.markfoundry.gallery.freeup.FreeUpRefusal
+import com.markfoundry.gallery.freeup.FreeUpWhy
+import com.markfoundry.gallery.freeup.KeptReason
+import com.markfoundry.gallery.freeup.MoveEnd
+import com.markfoundry.gallery.freeup.MoveResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Every step of the flow of design 2.3 and every empty and failure state of 2.4, worked out from what the engine says (the way the
+ * screens rebuild after Back, a rotation or a killed process).
+ */
+class FreeUpPagesTest {
+    private fun page(ui: FreeUpUi) = FreeUpPages.of(ui, US, UTC)
+
+    private fun FreeUpPage.notes() = blocks.filterIsInstance<FreeUpBlock.Note>()
+
+    private fun FreeUpPage.texts() = blocks.filterIsInstance<FreeUpBlock.Text>().map { it.text }
+
+    private fun FreeUpPage.buttons() = blocks.filterIsInstance<FreeUpBlock.Buttons>().singleOrNull()
+
+    private fun FreeUpPage.actions(): List<FreeUpAction> =
+        blocks.flatMap { b ->
+            when (b) {
+                is FreeUpBlock.Buttons -> listOfNotNull(b.primary) + b.secondary
+                is FreeUpBlock.Note -> b.actions
+                else -> emptyList()
+            }
+        }.map { it.action }
+
+    /** Every sentence on the page, for the sweeps. */
+    private fun FreeUpPage.everyText(): List<String> = blocks.flatMap { b ->
+        when (b) {
+            is FreeUpBlock.Headline -> listOfNotNull(b.big, b.sub)
+            is FreeUpBlock.Text -> listOf(b.text)
+            is FreeUpBlock.Note -> listOf(b.text) + b.actions.map { it.label }
+            is FreeUpBlock.Stays -> b.rows
+            is FreeUpBlock.Progress -> listOfNotNull(b.line, b.sub)
+            is FreeUpBlock.Buttons -> (listOfNotNull(b.primary) + b.secondary).map { it.label }
+            FreeUpBlock.Choices -> emptyList()
+        }
+    } + listOfNotNull(confirm?.title, confirm?.text, confirm?.confirm?.label, confirm?.cancel?.label)
+
+    // ---- Which step ----
+
+    @Test
+    fun beforeTheFirstReadItIsLoadingAndNothingElse() {
+        assertEquals(FreeUpStep.LOADING, FreeUpPages.stepOf(FreeUpUi()))
+        assertEquals(emptyList<FreeUpBlock>(), page(FreeUpUi()).blocks)
+    }
+
+    @Test
+    fun theStepComesFromTheEnginesNumbers() {
+        assertEquals(FreeUpStep.CHOOSE, FreeUpPages.stepOf(loaded()))
+        assertEquals(FreeUpStep.CHECKING, FreeUpPages.stepOf(loaded(check = checking())))
+        assertEquals(FreeUpStep.CHECKING, FreeUpPages.stepOf(loaded().copy(starting = true)))
+        assertEquals(FreeUpStep.READY, FreeUpPages.stepOf(loaded(summary = aSummary(verified = 9_790, verifiedBytes = 41_000_000_000L))))
+        assertEquals(FreeUpStep.READY, FreeUpPages.stepOf(loaded(summary = aSummary(noMatch = mapOf(FreeUpWhy.COPY_MISSING to 3)))))
+        assertEquals(FreeUpStep.BLOCKED, FreeUpPages.stepOf(loaded(refusal = FreeUpRefusal.NOT_CONNECTED)))
+        assertEquals(FreeUpStep.BLOCKED, FreeUpPages.stepOf(loaded(offer = null)))
+        assertEquals(FreeUpStep.MOVING, FreeUpPages.stepOf(loaded(summary = aSummary(verified = 5)).copy(move = MoveRun(0, 5))))
+        assertEquals(FreeUpStep.RESULT, FreeUpPages.stepOf(loaded().copy(result = MoveResult(MoveEnd.DONE, moved = 1))))
+    }
+
+    @Test
+    fun aMoveInThisProcessWinsOverEverythingAndAResultOverARefusal() {
+        val moving = loaded(refusal = FreeUpRefusal.NOT_CONNECTED, check = checking()).copy(move = MoveRun(1, 5), result = MoveResult(MoveEnd.DONE, moved = 1))
+        assertEquals(FreeUpStep.MOVING, FreeUpPages.stepOf(moving))
+        assertEquals(FreeUpStep.RESULT, FreeUpPages.stepOf(loaded(refusal = FreeUpRefusal.NOT_CONNECTED).copy(result = MoveResult(MoveEnd.DONE, moved = 1))))
+    }
+
+    @Test
+    fun aStaleFinishedCheckDoesNotHideChoose() {
+        // WorkManager keeps the output of a check that ended long ago: it says how it ended, it never says "checking".
+        for (end in CheckEnd.entries) {
+            val step = FreeUpPages.stepOf(loaded(check = FreeUpCheckState(lastEnd = end)))
+            assertEquals("$end", FreeUpStep.CHOOSE, step)
+        }
+    }
+
+    @Test
+    fun goingBackToChooseFromReadyKeepsTheCheckedCopies() {
+        val ready = loaded(summary = aSummary(verified = 10, verifiedBytes = 1_000))
+        assertEquals(FreeUpStep.READY, FreeUpPages.stepOf(ready))
+        val choosing = ready.copy(choosing = true)
+        assertEquals(FreeUpStep.CHOOSE, FreeUpPages.stepOf(choosing))
+        val p = page(choosing)
+        assertTrue(p.actions().contains(FreeUpAction.SEE_CHECKED))
+        assertTrue(p.notes().first { it.actions.any { a -> a.action == FreeUpAction.SEE_CHECKED } }.text.startsWith("10 copies already checked."))
+    }
+
+    // ---- Choose ----
+
+    @Test
+    fun chooseShowsTheNumbersTheParagraphsTheChoicesAndWhatStays() {
+        val p = page(loaded())
+        assertEquals(FreeUpStep.CHOOSE, p.step)
+        val headline = p.blocks.filterIsInstance<FreeUpBlock.Headline>().single()
+        assertEquals("41.2 GB", headline.big)
+        assertEquals("9,812 photos and videos to check, backed up on $DRIVE", headline.sub)
+        assertTrue(p.texts().contains(FreeUpText.explain(DRIVE)))
+        assertTrue(p.texts().contains(FreeUpText.onlyCopy(DRIVE)))
+        assertTrue(p.texts().contains(FreeUpText.cardNote(DRIVE)))
+        assertTrue(p.blocks.contains(FreeUpBlock.Choices))
+        assertEquals(listOf("1,340 from the last 30 days", "212 favorites"), p.blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows)
+        assertEquals(FreeUpAction.CHECK, p.buttons()!!.primary!!.action)
+        assertEquals("Check 9,812 copies", p.buttons()!!.primary!!.label)
+        assertTrue(p.texts().contains(FreeUpText.CHECK_NOTE))
+    }
+
+    @Test
+    fun theKeptRowsAreOnlyThoseThatAreNotZeroAndInTheEnginesOrder() {
+        val kept = KeptReason.entries.associateWith { 0 } + mapOf(KeptReason.PRIVATE_FOLDER to 41, KeptReason.NOT_BACKED_UP_AS_NOW to 18, KeptReason.CHANGED_TODAY to 7)
+        val rows = page(loaded(offer = anOffer(kept = kept))).blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows
+        assertEquals(listOf("7 changed in the last day", "18 not backed up as they are now", "41 in private folders"), rows)
+        assertTrue(page(loaded(offer = anOffer(kept = emptyMap()))).blocks.none { it is FreeUpBlock.Stays })
+    }
+
+    @Test
+    fun theKeptRowsFollowTheAgeTheUserChose() {
+        val p = page(loaded(options = com.markfoundry.gallery.freeup.FreeUpOptions(ageDays = 90)))
+        assertEquals("1,340 from the last 90 days", p.blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows.first())
+    }
+
+    @Test
+    fun theAgeIsNeverShownUnderAWeek() {
+        val p = page(loaded(options = com.markfoundry.gallery.freeup.FreeUpOptions(ageDays = 1)))
+        assertEquals("1,340 from the last 7 days", p.blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows.first())
+    }
+
+    @Test
+    fun nothingEligibleSaysWhyAndKeepsTheChoicesButHasNoCheckButton() {
+        val p = page(loaded(offer = anOffer(count = 0, bytes = 0, kept = mapOf(KeptReason.RECENT to 3, KeptReason.FAVOURITE to 1))))
+        assertEquals(FreeUpStep.CHOOSE, p.step)
+        assertTrue(p.texts().contains("Everything backed up is from the last 30 days or a favorite."))
+        assertTrue(p.blocks.contains(FreeUpBlock.Choices))
+        assertNull(p.buttons())
+        assertTrue(p.blocks.none { it is FreeUpBlock.Headline })
+    }
+
+    @Test
+    fun nothingBackedUpYetOffersToBackUp() {
+        val p = page(loaded(offer = anOffer(count = 0, bytes = 0, backedUp = 0, kept = emptyMap())))
+        assertEquals(listOf("Nothing is backed up on $DRIVE yet."), p.texts())
+        assertEquals(FreeUpAction.BACK_UP_NOW, p.buttons()!!.primary!!.action)
+        assertEquals("Back up now", p.buttons()!!.primary!!.label)
+        assertFalse(p.blocks.contains(FreeUpBlock.Choices))
+    }
+
+    @Test
+    fun everythingAlreadyFreedSaysSoAndOpensFreedUp() {
+        val p = page(loaded(offer = anOffer(count = 0, bytes = 0, backedUp = 0, kept = emptyMap()), summary = aSummary(freed = 9_790, freedBytes = 41_000_000_000L)))
+        assertTrue(p.texts().contains("Nothing more to free on $DRIVE."))
+        assertEquals(FreeUpAction.FREED_UP, p.buttons()!!.primary!!.action)
+        assertFalse(p.texts().any { it.contains("yet") })
+    }
+
+    @Test
+    fun photosInTrashAreNotSaidToBeNotBackedUp() {
+        // After a full move the library has nothing backed up in it: the items are in Trash, which is not "nothing is backed up yet".
+        val p = page(loaded(offer = anOffer(count = 0, bytes = 0, backedUp = 0, kept = emptyMap()), summary = aSummary(inTrash = 9_790, inTrashBytes = 41_000_000_000L, trashEndsSec = 1_800_000_000L)))
+        assertTrue(p.texts().contains("Nothing more to free on $DRIVE."))
+        assertFalse(p.texts().any { it.contains("yet") })
+        assertTrue(p.actions().contains(FreeUpAction.OPEN_TRASH))
+    }
+
+    @Test
+    fun whatIsInTrashAndWhatWasFreedStandAtTheTop() {
+        val p = page(loaded(summary = aSummary(inTrash = 5, inTrashBytes = 5_000_000_000L, trashEndsSec = 1_800_000_000L, freed = 9_790, freedBytes = 41_000_000_000L)))
+        val notes = p.notes()
+        assertEquals("5.0 GB in Trash. Empty Trash to get the space. Android empties it by itself on 15 Jan.", notes[0].text)
+        assertEquals(listOf(FreeUpAction.OPEN_TRASH), notes[0].actions.map { it.action })
+        assertEquals("9,790 items freed, 41.0 GB. See what left this phone.", notes[1].text)
+        assertEquals(listOf(FreeUpAction.FREED_UP), notes[1].actions.map { it.action })
+        assertTrue("they come before the numbers", p.blocks.indexOf(notes[1]) < p.blocks.indexOfFirst { it is FreeUpBlock.Headline })
+    }
+
+    @Test
+    fun aMoveThatWasLeftHangingIsSaid() {
+        val p = page(loaded(summary = aSummary(moving = 12)))
+        assertTrue(p.notes().any { it.text == FreeUpText.STILL_MOVING })
+        // Not while this very process is moving them.
+        assertTrue(page(loaded(summary = aSummary(moving = 12)).copy(move = MoveRun(0, 12))).blocks.none { it is FreeUpBlock.Note })
+    }
+
+    @Test
+    fun aStoppedCheckOfADriveThatWentAwayOffersToGoOn() {
+        val ui = loaded(check = FreeUpCheckState(lastEnd = CheckEnd.DESTINATION_GONE), summary = aSummary(noMatch = mapOf(FreeUpWhy.COPY_MISSING to 4)).copy(verified = 0))
+        val p = page(ui.copy(choosing = true))
+        val note = p.notes().first { it.text.startsWith("Stopped:") }
+        assertEquals("Stopped: $DRIVE was disconnected. 4 copies were checked. Plug it back in to go on.", note.text)
+        assertEquals(listOf(FreeUpAction.GO_ON), note.actions.map { it.action })
+    }
+
+    @Test
+    fun aCheckThatStoppedForAnotherReasonSaysItWithoutGoOn() {
+        for (end in listOf(CheckEnd.DESTINATION_CHANGED, CheckEnd.LOCATION_ACCESS_LOST, CheckEnd.NO_ROOM, CheckEnd.VAULT_IMPORT_OPEN)) {
+            val p = page(loaded(check = FreeUpCheckState(lastEnd = end)))
+            val note = p.notes().firstOrNull { it.tone == NoteTone.WARNING }
+            assertNotNull("$end", note)
+            assertTrue("$end", note!!.actions.isEmpty())
+        }
+    }
+
+    @Test
+    fun readingTheListFailingOffersTryAgain() {
+        val p = page(loaded(offer = null))
+        assertEquals(FreeUpStep.BLOCKED, p.step)
+        assertEquals(FreeUpText.COULD_NOT_READ, p.notes().single().text)
+        assertEquals(listOf(FreeUpAction.TRY_AGAIN), p.actions())
+    }
+
+    @Test
+    fun whileTheScreenIsBusyTheCheckButtonIsOff() {
+        val p = page(loaded().copy(busy = true))
+        assertFalse(p.buttons()!!.primary!!.enabled)
+        assertTrue(page(loaded()).buttons()!!.primary!!.enabled)
+    }
+
+    // ---- Why it cannot start (every refusal of design 2.4) ----
+
+    @Test
+    fun everyRefusalIsAPageWithItsWordsAndItsButton() {
+        for (r in FreeUpRefusal.entries) {
+            val p = page(loaded(refusal = r))
+            assertEquals("$r", FreeUpStep.BLOCKED, p.step)
+            val note = p.notes().first()
+            assertEquals("$r", FreeUpText.refusal(r, DRIVE), note.text)
+            assertEquals("$r", NoteTone.WARNING, note.tone)
+            assertEquals("$r", listOfNotNull(FreeUpText.refusalAction(r)), note.actions.map { it.action })
+            assertTrue("$r: no Check button on a page that cannot start", p.actions().none { it == FreeUpAction.CHECK })
+        }
+    }
+
+    @Test
+    fun aBackupRunningIsAPageWithNothingToTap() {
+        val p = page(loaded(refusal = FreeUpRefusal.BACKUP_RUNNING))
+        assertEquals("Waiting for the backup to finish.", p.notes().single().text)
+        assertEquals(emptyList<FreeUpAction>(), p.actions())
+    }
+
+    @Test
+    fun aRefusalDoesNotHideWhatIsAlreadyInTrash() {
+        val p = page(loaded(refusal = FreeUpRefusal.NOT_CONNECTED, summary = aSummary(inTrash = 3, inTrashBytes = 3_000_000_000L)))
+        assertTrue(p.actions().contains(FreeUpAction.OPEN_TRASH))
+        assertTrue(p.actions().contains(FreeUpAction.TRY_AGAIN))
+    }
+
+    // ---- Checking ----
+
+    @Test
+    fun checkingShowsHowFarAndOnlyStopAndCountsOnly() {
+        val p = page(loaded(check = checking()))
+        assertEquals(FreeUpStep.CHECKING, p.step)
+        val progress = p.blocks.filterIsInstance<FreeUpBlock.Progress>().single()
+        assertEquals("Checking 1,204 of 9,812 copies", progress.line)
+        assertEquals("6.1 GB of 41.2 GB", progress.sub)
+        assertEquals(6_100_000_000f / 41_200_000_000f, progress.fraction!!, 0.0001f)
+        assertEquals(FreeUpAction.STOP_CHECK, p.buttons()!!.primary!!.action)
+        assertEquals("Stop", p.buttons()!!.primary!!.label)
+        assertTrue(p.texts().contains(FreeUpText.CHECKING_NOTE))
+        assertTrue(p.blocks.none { it is FreeUpBlock.Choices })
+    }
+
+    @Test
+    fun checkingByCountWhenTheBytesAreNotKnown() {
+        val p = page(loaded(check = checking(done = 5, total = 10, bytesDone = 0, bytesTotal = 0)))
+        assertEquals(0.5f, p.blocks.filterIsInstance<FreeUpBlock.Progress>().single().fraction!!, 0f)
+        assertNull(p.blocks.filterIsInstance<FreeUpBlock.Progress>().single().sub)
+    }
+
+    @Test
+    fun aCheckWaitingToStartSaysItGoesAfterABackup() {
+        val queued = page(loaded(check = FreeUpCheckState(queued = true)))
+        assertEquals(FreeUpText.CHECK_QUEUED, queued.blocks.filterIsInstance<FreeUpBlock.Progress>().single().line)
+        assertNull(queued.blocks.filterIsInstance<FreeUpBlock.Progress>().single().fraction)
+        val starting = page(loaded().copy(starting = true))
+        assertEquals("Getting ready", starting.blocks.filterIsInstance<FreeUpBlock.Progress>().single().line)
+    }
+
+    // ---- Ready ----
+
+    private val readySummary = aSummary(verified = 9_790, verifiedBytes = 41_000_000_000L)
+
+    @Test
+    fun readySaysHowManyMatchWhatHappensNextAndWaitsForTheTap() {
+        val p = page(loaded(summary = readySummary))
+        assertEquals(FreeUpStep.READY, p.step)
+        val headline = p.blocks.filterIsInstance<FreeUpBlock.Headline>().single()
+        assertEquals("9,790 copies match.", headline.big)
+        assertEquals("41.0 GB can leave this phone.", headline.sub)
+        assertTrue(p.texts().contains(FreeUpText.readyOnlyCopy(DRIVE)))
+        assertEquals("Move 9,790 to Trash", p.buttons()!!.primary!!.label)
+        assertEquals(listOf(FreeUpAction.CHOOSE_AGAIN), p.buttons()!!.secondary.map { it.action })
+        assertNull("no dialog until the button is tapped", p.confirm)
+    }
+
+    @Test
+    fun readyWithCopiesThatDoNotMatchOffersBackUpAgainAndShowThem() {
+        val s = aSummary(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10, FreeUpWhy.PHOTO_CHANGED to 1), backUpAgain = 22)
+        val note = page(loaded(summary = s)).notes().first { it.tone == NoteTone.WARNING }
+        assertEquals("23 copies do not match. Those photos stay on this phone.", note.text)
+        assertEquals(listOf(FreeUpAction.BACK_UP_AGAIN, FreeUpAction.SHOW_THEM), note.actions.map { it.action })
+    }
+
+    @Test
+    fun backUpAgainIsOfferedOnlyForCopiesItCanFix() {
+        val s = aSummary(verified = 5, verifiedBytes = 5_000, noMatch = mapOf(FreeUpWhy.PHOTO_CHANGED to 2), backUpAgain = 0)
+        val note = page(loaded(summary = s)).notes().first { it.tone == NoteTone.WARNING }
+        assertEquals(listOf(FreeUpAction.SHOW_THEM), note.actions.map { it.action })
+    }
+
+    @Test
+    fun readyWhenNothingMatchedHasNoMoveButton() {
+        val p = page(loaded(summary = aSummary(noMatch = mapOf(FreeUpWhy.COPY_MISSING to 3), backUpAgain = 3)))
+        assertEquals(FreeUpStep.READY, p.step)
+        assertTrue(p.texts().contains("No copy on $DRIVE matched its photo, so nothing can be moved."))
+        assertTrue(p.actions().none { it == FreeUpAction.MOVE })
+        assertEquals(FreeUpAction.CHOOSE_AGAIN, p.buttons()!!.primary!!.action)
+    }
+
+    @Test
+    fun theMediaManagementLineAndItsButton() {
+        val denied = page(loaded(summary = readySummary, manage = ManageStatus.NOT_ALLOWED))
+        val note = denied.notes().first { it.text.startsWith("Android asks") }
+        assertEquals("Android asks you to allow this once for every 200 items, 49 times in all. Allow media management to skip that.", note.text)
+        assertEquals(listOf(FreeUpAction.ALLOW_MEDIA_MANAGEMENT), note.actions.map { it.action })
+        val old = page(loaded(summary = readySummary, manage = ManageStatus.UNSUPPORTED))
+        assertEquals("Android asks you to allow this once for every 200 items, 49 times in all.", old.notes().first { it.text.startsWith("Android asks") }.text)
+        assertTrue(old.actions().none { it == FreeUpAction.ALLOW_MEDIA_MANAGEMENT })
+        val allowed = page(loaded(summary = readySummary, manage = ManageStatus.ALLOWED))
+        assertTrue(allowed.notes().any { it.text.startsWith("Media management is allowed") })
+        assertTrue(allowed.actions().none { it == FreeUpAction.ALLOW_MEDIA_MANAGEMENT })
+    }
+
+    @Test
+    fun theCheckIsValidUntilAndSaysSo() {
+        val p = page(loaded(summary = readySummary))
+        assertTrue(p.texts().any { it.startsWith("Checked until 15 Jan, ") && it.endsWith("After that they are checked again.") })
+    }
+
+    @Test
+    fun theConfirmSaysTheCountTheOnlyCopyAndHasTwoPlainButtons() {
+        val p = page(loaded(summary = readySummary).copy(confirming = true))
+        val c = p.confirm!!
+        assertEquals("Move 9,790 items to Trash?", c.title)
+        assertEquals(FreeUpText.moveBody(DRIVE), c.text)
+        assertEquals(FreeUpAction.CONFIRM_MOVE, c.confirm.action)
+        assertEquals("Move to Trash", c.confirm.label)
+        assertEquals(FreeUpAction.CANCEL_MOVE, c.cancel.action)
+        assertEquals("Cancel", c.cancel.label)
+        // A confirm with nothing left to move is not shown.
+        assertNull(page(loaded().copy(confirming = true)).confirm)
+    }
+
+    // ---- Moving ----
+
+    @Test
+    fun movingShowsHowFarAndStop() {
+        val p = page(loaded(summary = readySummary).copy(move = MoveRun(2_000, 9_790)))
+        assertEquals(FreeUpStep.MOVING, p.step)
+        val progress = p.blocks.filterIsInstance<FreeUpBlock.Progress>().single()
+        assertEquals("Moving 2,000 of 9,790 to Trash", progress.line)
+        assertEquals(2_000f / 9_790f, progress.fraction!!, 0.0001f)
+        assertNull(progress.sub)
+        assertEquals(FreeUpAction.STOP_MOVE, p.buttons()!!.primary!!.action)
+        assertTrue(p.buttons()!!.primary!!.enabled)
+        assertTrue(p.texts().contains(FreeUpText.MOVING_NOTE))
+        assertNull(p.confirm)
+    }
+
+    @Test
+    fun stoppingIsSaidAndStopIsOff() {
+        val p = page(loaded().copy(move = MoveRun(2_000, 9_790, stopping = true)))
+        assertEquals(FreeUpText.STOPPING, p.blocks.filterIsInstance<FreeUpBlock.Progress>().single().sub)
+        assertFalse(p.buttons()!!.primary!!.enabled)
+    }
+
+    // ---- Result ----
+
+    private val moved = MoveResult(MoveEnd.DONE, moved = 9_790, movedBytes = 41_000_000_000L, trashEndsSec = 1_800_000_000L, batch = "m1")
+    private val inTrashSummary = aSummary(inTrash = 9_790, inTrashBytes = 41_000_000_000L, trashEndsSec = 1_800_000_000L)
+
+    @Test
+    fun theResultSaysWhatMovedWhereItIsAndWhenAndroidEmptiesIt() {
+        val p = page(loaded(summary = inTrashSummary).copy(result = moved))
+        assertEquals(FreeUpStep.RESULT, p.step)
+        val headline = p.blocks.filterIsInstance<FreeUpBlock.Headline>().single()
+        assertEquals("Moved 9,790 items to Trash.", headline.big)
+        assertEquals("41.0 GB will be free when Trash is emptied, on 15 Jan.", headline.sub)
+        assertTrue(p.texts().contains("Empty Trash to get the space now. Android also empties it by itself after 30 days."))
+        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+        assertEquals(listOf(FreeUpAction.PUT_BACK, FreeUpAction.DONE), p.buttons()!!.secondary.map { it.action })
+    }
+
+    @Test
+    fun thereIsNoEmptyNowButtonOnTheResult() {
+        val p = page(loaded(summary = inTrashSummary).copy(result = moved))
+        assertTrue(p.everyText().none { it.contains("Empty them") })
+        assertTrue(p.everyText().none { Regex("""(?i)\bdelete\b""").containsMatchIn(it) })
+    }
+
+    @Test
+    fun putThemBackIsOnlyOfferedWhileTheyAreInTrashAndTheMoveIsKnown() {
+        assertTrue(page(loaded(summary = inTrashSummary).copy(result = moved)).actions().contains(FreeUpAction.PUT_BACK))
+        assertFalse(page(loaded(summary = aSummary()).copy(result = moved)).actions().contains(FreeUpAction.PUT_BACK))
+        assertFalse(page(loaded(summary = inTrashSummary).copy(result = moved.copy(batch = ""))).actions().contains(FreeUpAction.PUT_BACK))
+    }
+
+    @Test
+    fun aDeclinedDialogSaysNothingMovedAndWhatStaysUntilWhen() {
+        val declined = MoveResult(MoveEnd.DECLINED, notMoved = 200)
+        val p = page(loaded(summary = aSummary(verified = 200, verifiedBytes = 200_000)).copy(result = declined))
+        assertEquals("Nothing was moved.", p.blocks.filterIsInstance<FreeUpBlock.Headline>().single().big)
+        val note = p.notes().single()
+        assertEquals("200 items stay on this phone, checked until 15 Jan.", note.text)
+        assertEquals(listOf(FreeUpAction.MOVE), note.actions.map { it.action })
+        assertEquals("Move 200 to Trash", note.actions.single().label)
+        assertTrue(p.buttons()!!.primary == null)
+    }
+
+    @Test
+    fun stoppedHalfWaySaysHowManyMovedAndOffersGoOn() {
+        val stopped = MoveResult(MoveEnd.STOPPED, moved = 4_000, movedBytes = 20_000_000_000L, trashEndsSec = 1_800_000_000L, notMoved = 5_790, batch = "m1")
+        val p = page(loaded(summary = aSummary(verified = 5_790, verifiedBytes = 20_000_000_000L, inTrash = 4_000, inTrashBytes = 20_000_000_000L)).copy(result = stopped))
+        val note = p.notes().single()
+        assertEquals("Stopped: 4,000 of 9,790 moved to Trash. The rest stay on this phone, checked until 15 Jan.", note.text)
+        assertEquals(listOf(FreeUpAction.GO_ON), note.actions.map { it.action })
+        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+    }
+
+    @Test
+    fun noAnswerSeenSaysToOpenFreeUpSpaceAgainAndOffersNothingToTap() {
+        val p = page(loaded().copy(result = MoveResult(MoveEnd.NO_ANSWER, notMoved = 0, waiting = 200)))
+        val note = p.notes().single()
+        assertEquals(FreeUpText.NO_ANSWER, note.text)
+        assertEquals(NoteTone.INFO, note.tone)
+        assertTrue(note.actions.isEmpty())
+        assertEquals(listOf(FreeUpAction.DONE), p.buttons()!!.secondary.map { it.action })
+    }
+
+    @Test
+    fun couldNotAskAndroidOffersTryAgain() {
+        val p = page(loaded(summary = aSummary(verified = 200, verifiedBytes = 1)).copy(result = MoveResult(MoveEnd.COULD_NOT_ASK, notMoved = 200)))
+        val note = p.notes().single()
+        assertEquals("Could not ask Android. Try again.", note.text)
+        assertEquals(listOf(FreeUpAction.TRY_AGAIN), note.actions.map { it.action })
+    }
+
+    @Test
+    fun whatChangedBetweenTheCheckAndTheMoveIsCountedAndNeverMoved() {
+        val r = MoveResult(MoveEnd.DONE, moved = 100, movedBytes = 1, changed = 18, alreadyInTrash = 3, putBack = 1, batch = "m1")
+        val texts = page(loaded(summary = inTrashSummary).copy(result = r)).texts()
+        assertTrue(texts.contains("18 changed since the check and stay on this phone."))
+        assertTrue(texts.contains("Left alone: 3 were already in Trash or gone."))
+        assertTrue(texts.contains("1 changed while it was moved and was put back."))
+    }
+
+    @Test
+    fun noRetryWhenNothingCheckedIsLeft() {
+        for (end in listOf(MoveEnd.DECLINED, MoveEnd.STOPPED, MoveEnd.COULD_NOT_ASK, MoveEnd.DESTINATION_GONE)) {
+            val p = page(loaded(summary = aSummary()).copy(result = MoveResult(end, notMoved = 5)))
+            assertTrue("$end", p.notes().single().actions.isEmpty())
+        }
+    }
+
+    @Test
+    fun everyEndOfAMoveIsAPageWithWordsAndADoneButton() {
+        for (end in MoveEnd.entries) {
+            val p = page(loaded(summary = aSummary(verified = 5, verifiedBytes = 5)).copy(result = MoveResult(end, moved = 0, notMoved = 5)))
+            assertEquals("$end", FreeUpStep.RESULT, p.step)
+            assertTrue("$end", p.actions().contains(FreeUpAction.DONE))
+            assertTrue("$end", p.everyText().all { it.isNotBlank() })
+        }
+    }
+
+    // ---- The words, over every page ----
+
+    @Test
+    fun noPageSaysAnythingAboutPeopleOrFavouriteOrUsesADash() {
+        val uis = buildList {
+            add(loaded())
+            add(loaded(check = checking()))
+            add(loaded(summary = readySummary).copy(confirming = true))
+            add(loaded().copy(move = MoveRun(1, 5)))
+            add(loaded(summary = inTrashSummary).copy(result = moved))
+            FreeUpRefusal.entries.forEach { add(loaded(refusal = it)) }
+            MoveEnd.entries.forEach { add(loaded().copy(result = MoveResult(it, notMoved = 3))) }
+        }
+        val bad = Regex("""(?i)\b(face|faces|person|people|recogni\w*)\b|avourite|—|–""")
+        for (ui in uis) for (t in page(ui).everyText()) assertFalse(t, bad.containsMatchIn(t))
+    }
+}
