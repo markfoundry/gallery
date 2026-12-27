@@ -173,7 +173,7 @@ object SettingsIndex {
         return when (key) {
             SortKey.TAKEN, SortKey.ADDED, SortKey.MODIFIED -> when {
                 !descending -> "Oldest at the $edge. Scroll $way for newer photos."
-                bottomUp -> "Newest at the bottom, like iPhone. Scroll up to go back in time."
+                bottomUp -> "Newest at the bottom. Scroll up to go back in time."
                 else -> "Newest at the top. Scroll down to go back in time."
             }
             SortKey.NAME -> "${if (descending) "Z" else "A"} at the $edge. Scroll $way for the rest."

@@ -159,7 +159,7 @@ class SettingsIndexTest {
         assertEquals("Grid", SettingsIndex.breadcrumb("gridDirection"))
         fun line(d: GridDirection, key: SortKey = SortKey.TAKEN, descending: Boolean = true) = SettingsIndex.directionLine(d, key, descending)
         assertEquals("Newest at the top. Scroll down to go back in time.", line(GridDirection.TOP_DOWN))
-        assertEquals("Newest at the bottom, like iPhone. Scroll up to go back in time.", line(GridDirection.BOTTOM_UP))
+        assertEquals("Newest at the bottom. Scroll up to go back in time.", line(GridDirection.BOTTOM_UP))
         // With "Newest first" off the list starts with the oldest, at whichever edge the grid starts from.
         assertEquals("Oldest at the bottom. Scroll up for newer photos.", line(GridDirection.BOTTOM_UP, descending = false))
         assertEquals("Oldest at the top. Scroll down for newer photos.", line(GridDirection.TOP_DOWN, SortKey.ADDED, descending = false))
