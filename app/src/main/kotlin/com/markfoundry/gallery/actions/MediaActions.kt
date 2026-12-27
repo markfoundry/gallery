@@ -54,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -638,9 +639,11 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             val freeUp = FreeUp.service(context)
             freeUp.recoverAtStart { n ->
                 val status = ActionStatus.shared ?: return@recoverAtStart false
+                // The settle can outlast this shell (Back, or a screen recreated): a shell that is gone shows nothing, and the next offers.
+                if (!startScope.isActive) return@recoverAtStart false
                 status.message(FreeUpTrashText.changedAtStart(n))
                 // A moment later, so the line is read first; if the screen closes before, or the put back cannot run, the next start offers again.
-                startScope.launch { freeUp.putBackAtStart(actions.freeUpRequests()) }
+                freeUp.putBackAtStart(startScope, actions.freeUpRequests())
                 true
             }
         }

@@ -41,10 +41,11 @@ object FreeUpLimits {
     const val LATE_ALLOW_MS = 10L * 60 * 1000
 
     /**
-     * This much before the request's time still counts as its answer: DATE_EXPIRES is in whole seconds, and the request's time is
-     * taken when it is out, so with media management its writes (a batch of 200) land in the seconds before.
+     * This much before the request was first written still counts as its answer: DATE_EXPIRES is in whole seconds. The window starts
+     * at [FreeUpRecord.firstSentAt] (before any of the request's writes) and ends [LATE_ALLOW_MS] after [FreeUpRecord.sentAt], the
+     * time the request was really out.
      */
-    const val TRASH_TIME_SLACK_MS = 30_000L
+    const val TRASH_TIME_SLACK_MS = 5_000L
 
     /** The start-up line about changed photos is shown this long before Android's Restore dialog can cover it. */
     const val START_LINE_MS = 2_500L

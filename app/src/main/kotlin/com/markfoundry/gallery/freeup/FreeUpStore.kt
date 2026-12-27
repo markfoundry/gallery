@@ -225,7 +225,7 @@ class FreeUpStore(val dir: File) {
             .put("gen", r.generation).put("sha", r.sha256).put("dest", r.destPath).put("fav", r.favorite).put("taken", r.takenMs)
             .put("group", r.group).put("state", r.state.name).put("why", r.why?.name ?: "").put("verified", r.verifiedAt)
             .put("batch", r.batch).put("sent", r.sentAt).put("trashed", r.trashedAt).put("expires", r.expiresSec).put("freed", r.freedAt)
-            .put("volume", r.volume).put("groupSize", r.groupSize).put("destName", r.destName)
+            .put("volume", r.volume).put("groupSize", r.groupSize).put("destName", r.destName).put("firstSent", r.firstSentAt)
 
         /** Null for a record that cannot be read whole (a state or a field this version does not know): it is left out, never guessed. */
         fun decode(o: JSONObject?): FreeUpRecord? {
@@ -241,7 +241,7 @@ class FreeUpStore(val dir: File) {
                     why = if (why.isEmpty()) null else FreeUpWhy.valueOf(why), verifiedAt = o.getLong("verified"), batch = o.getString("batch"),
                     sentAt = o.getLong("sent"), trashedAt = o.getLong("trashed"), expiresSec = o.getLong("expires"), freedAt = o.getLong("freed"),
                     // Kept since round 2: a record from before has none (an unknown volume, a group never whole).
-                    volume = o.optString("volume", ""), groupSize = o.optInt("groupSize", 0), destName = o.optString("destName", ""),
+                    volume = o.optString("volume", ""), groupSize = o.optInt("groupSize", 0), destName = o.optString("destName", ""), firstSentAt = o.optLong("firstSent", 0L),
                 ).takeIf { it.target.isNotEmpty() && it.mediaId > 0 }
             } catch (e: Exception) {
                 null

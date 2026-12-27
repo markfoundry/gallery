@@ -81,7 +81,7 @@ class FreeUpGuardsTest {
         )
         val bad = sources().flatMap { (rel, text) -> forbidden.filter { it in text }.map { "$rel: $it" } }
         assertEquals("Free up space moves to Trash through MediaActions only, and only reads the drive:", emptyList<String>(), bad)
-        // The only files it removes are its own: the journal, and an earlier check's choices before the new ones are written.
+        // The only files it removes are its own: the journal, and the marker of a save of the choices once the save is done.
         val deletes = sources().flatMap { (rel, text) -> Regex("""\b(\w+)\.delete\(""").findAll(text).map { "$rel: ${it.groupValues[1]}" }.toList() }
         assertEquals(listOf("freeup/FreeUpStore.kt: journal", "freeup/FreeUpStore.kt: saving"), deletes)
     }
@@ -164,10 +164,13 @@ class FreeUpGuardsTest {
     fun theShellPutsBackAtStartWhatChangedWhileMovedAfterSayingWhyOnceAProcess() {
         val actions = source("actions/MediaActions.kt")
         assertTrue(actions.contains("freeUp.recoverAtStart { n ->"))
-        assertTrue(Regex("""status\.message\(FreeUpTrashText\.changedAtStart\(n\)\)\s*(//[^\n]*\s*)?startScope\.launch \{ freeUp\.putBackAtStart\(actions\.freeUpRequests\(\)\) \}""").containsMatchIn(actions))
-        // The delay and the "did it run" rule are StartUp's and the mover's (FreeUpRecoveryTest, FreeUpMoverTest); the service joins them.
+        // A shell that is gone (Back, a recreated screen) shows no line and launches nothing: the next shell offers again.
+        assertTrue(Regex("""if \(!startScope\.isActive\) return@recoverAtStart false\s*status\.message\(FreeUpTrashText\.changedAtStart\(n\)\)\s*(//[^\n]*\s*)?freeUp\.putBackAtStart\(startScope, actions\.freeUpRequests\(\)\)\s*true""").containsMatchIn(actions))
+        // The delay, the start that always runs and the "did it run" rule are StartUp's and the mover's (FreeUpRecoveryTest,
+        // FreeUpMoverTest); the service joins them.
         val wired = source("freeup/FreeUp.kt")
-        assertTrue(Regex("""startUp\.putBackAfter\(FreeUpLimits\.START_LINE_MS\) \{\s*withContext\(Dispatchers\.IO\) \{ restorer\(\)\.putBackChangedAtStart\(requests\)""").containsMatchIn(wired))
+        assertTrue(wired.contains("startUp.launchPutBack(scope, FreeUpLimits.START_LINE_MS, startPutBack(requests))"))
+        assertTrue(Regex("""startPutBack\(requests: TrashRequests\): suspend \(\(\) -> Unit\) -> Boolean = \{ sent ->\s*withContext\(Dispatchers\.IO\) \{ restorer\(\)\.putBackChangedAtStart\(requests, sent\)""").containsMatchIn(wired))
         val service = source("freeup/FreeUp.kt")
         assertTrue(service.contains("startUp.run(offer)"))
         assertTrue(service.contains("StartUp(settle = { settle(destination().first) }, changedInTrash = { restorer().changedInTrash().size })"))
@@ -268,7 +271,8 @@ class FreeUpGuardsTest {
         assertTrue(worker.contains("if (result.busy) return@withContext Result.retry()"))
         val service = source("freeup/FreeUp.kt")
         val start = service.substring(service.indexOf("override fun startCheck("), service.indexOf("override fun stopCheck("))
-        assertTrue(Regex("""work\.launch \{\s*if \(!store\.saveOptions\(options\)\)[^\n]*\n\s*FreeUpScheduler\.start\(app, options\)""").containsMatchIn(start))
+        // The choices kept before the save decide whether the start replaces a check under other ones.
+        assertTrue(Regex("""work\.launch \{\s*val before = store\.options\(\)\s*if \(!store\.saveOptions\(options\)\)[^\n]*\n\s*FreeUpScheduler\.start\(app, options, replace = FreeUpRules\.replacesCheck\(before, options\)\)""").containsMatchIn(start))
         assertTrue(service.contains("SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler"))
     }
 
@@ -291,5 +295,8 @@ class FreeUpGuardsTest {
         val worker = source("freeup/FreeUpWorker.kt")
         val start = worker.substring(worker.indexOf("override suspend fun doWork()"), worker.indexOf("val checker = FreeUpChecker("))
         assertTrue(Regex("""FreeUpRules\.choicesEnd\(service\.store\.options\(\), options\)\?\.let \{ end ->[\s\S]{0,160}return@withContext Result\.success\(FreeUpScheduler\.ended\(end, null\)\)""").containsMatchIn(start))
+        // A start under other choices replaces a check that waits to retry, so that check does not hold the new one back.
+        val schedule = worker.substring(worker.indexOf("fun start(context: Context, options: FreeUpOptions, replace: Boolean = false)"), worker.indexOf("fun stop(context: Context)"))
+        assertTrue(schedule.contains("enqueueUniqueWork(UNIQUE, if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)"))
     }
 }

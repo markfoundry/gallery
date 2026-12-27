@@ -373,15 +373,30 @@ class FreeUpRulesTest {
         assertTrue(FreeUpRules.answers(asked(sent), row(sent + 1_000)))
         assertTrue(FreeUpRules.answers(asked(sent), row(sent + FreeUpLimits.LATE_ALLOW_MS)))
         assertTrue(FreeUpRules.answers(asked(sent), row(sent - 4_000))) // Android's whole seconds, a moment before the request returned
-        assertTrue(FreeUpRules.answers(asked(sent), row(sent - 25_000))) // with media management a batch's writes land before it returns
+        assertFalse(FreeUpRules.answers(asked(sent), row(sent - 25_000))) // with no first stamp, long before the request: not its
         assertFalse(FreeUpRules.answers(asked(sent), row(sent + FreeUpLimits.LATE_ALLOW_MS + 1_000))) // the Vault, an hour later
         assertFalse(FreeUpRules.answers(asked(sent), row(sent - 60_000))) // trashed before the request
-        assertEquals(30_000L, FreeUpLimits.TRASH_TIME_SLACK_MS)
         assertFalse(FreeUpRules.answers(asked(0), row(sent))) // never asked
         assertFalse(FreeUpRules.answers(asked(sent), row(sent).copy(expiresSec = 0))) // no expiry date: not known
         assertFalse(FreeUpRules.answers(asked(sent), row(null)))
         assertEquals(10L * 60 * 1000, FreeUpLimits.LATE_ALLOW_MS)
         assertEquals(30L * 24 * 3600 * 1000, FreeUpLimits.TRASH_KEEPS_MS)
+    }
+
+    @Test
+    fun aRequestStampedAgainAfterSlowWritesStillOwnsWhatItsFirstWritesTrashed() {
+        // With media management 200 renames on a slow card can take more than 30 s: the request is stamped before them (firstSentAt)
+        // and again once it returns (sentAt). The first stamp is the lower bound, the second the start of the late-Allow window.
+        val first = clock.t
+        val second = first + 45_000
+        val r = asked(second).copy(firstSentAt = first)
+        assertTrue(FreeUpRules.answers(r, row(second - 40_000))) // trashed by the first writes, 40 s before the second stamp
+        assertTrue(FreeUpRules.answers(r, row(first - 4_000))) // the first stamp less Android's whole seconds
+        assertFalse(FreeUpRules.answers(r, row(first - 60_000))) // before the request went out: something else's
+        assertTrue(FreeUpRules.answers(r, row(second + FreeUpLimits.LATE_ALLOW_MS)))
+        assertFalse(FreeUpRules.answers(r, row(second + FreeUpLimits.LATE_ALLOW_MS + 1_000)))
+        assertFalse(FreeUpRules.answers(asked(second), row(second - 40_000))) // no first stamp: the second alone counts
+        assertFalse(FreeUpRules.answers(asked(second).copy(firstSentAt = second + 1), row(second - 40_000))) // one after it is not believed
     }
 
     @Test
@@ -497,5 +512,9 @@ class FreeUpRulesTest {
         assertNull(FreeUpRules.choicesEnd(asked.copy(), asked))
         assertEquals(CheckEnd.NO_ROOM, FreeUpRules.choicesEnd(null, asked)) // the save did not finish: none are kept
         assertEquals(CheckEnd.STOPPED, FreeUpRules.choicesEnd(FreeUpOptions(), asked)) // an earlier check's are kept
+        // A start under other choices (or none kept) replaces a check that waits under the old ones; the same again leaves it alone.
+        assertTrue(FreeUpRules.replacesCheck(null, asked))
+        assertTrue(FreeUpRules.replacesCheck(FreeUpOptions(), asked))
+        assertFalse(FreeUpRules.replacesCheck(asked.copy(), asked))
     }
 }

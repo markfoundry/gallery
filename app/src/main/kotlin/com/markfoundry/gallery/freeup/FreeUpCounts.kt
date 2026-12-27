@@ -31,8 +31,8 @@ object FreeUpCounts {
      * For a permanent delete's confirm: of [ids] about to be deleted for good, those Free up space moved there itself (whose check
      * after the move passed) and whose row in Trash is still the one it put there ([rows], one query: [FreeUpRules.stillAsMoved]),
      * and those it moved there after they changed and that are still in that trash ([FreeUpRules.sameTrash]): no checked copy.
-     * [rows] null (MediaStore did not answer) counts nothing: when any of [ids] has such a record the note is [FreeUpTrashNote.unknown],
-     * so the confirm asks and says it cannot tell. [destination] names their copy's drive when it is the current one; "" when it is not
+     * [rows] null (MediaStore did not answer), or without an entry for one of those records (a row with no size), counts nothing: the
+     * note is [FreeUpTrashNote.unknown], so the confirm asks and says it cannot tell. [destination] names their copy's drive when it is the current one; "" when it is not
      * known. [looks] is what [CopyReader.look] gave for [trashCopies], null when not looked at.
      */
     fun trashNote(
@@ -42,10 +42,11 @@ object FreeUpCounts {
         looks: Map<String, CopyLook>? = null,
         rows: Map<Long, LocalRow?>? = null,
     ): FreeUpTrashNote? {
-        if (rows == null) {
-            val wanted = ids.toHashSet()
-            return if (records.any { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft) }) FreeUpTrashNote(0, "", unknown = true) else null
-        }
+        // MediaStore did not answer, or left out a row it could not give a size for: whether that one is still the photo moved (or a
+        // changed one with no checked copy) cannot be told, so the note says so and the confirm asks.
+        val wanted = ids.toHashSet()
+        val asked = records.filter { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft) }
+        if (rows == null || asked.any { it.mediaId !in rows }) return if (asked.isEmpty()) null else FreeUpTrashNote(0, "", unknown = true)
         val ours = inTrash(records, ids, rows)
         val changed = changedInTrash(records, ids, rows)
         if (ours.isEmpty() && changed.isEmpty()) return null

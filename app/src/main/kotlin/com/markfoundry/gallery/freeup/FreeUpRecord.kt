@@ -102,6 +102,8 @@ data class FreeUpDestination(val target: String, val stamp: String, val treeUri:
  * library items its group had when it was checked (a group moves only with every one of them checked; 0 for a record from before
  * it was kept, which never moves as part of a group). [destName] is the drive's name as the backup showed it at the check (the Freed
  * up list says where each copy is, after a drive change too); "" for a record from before it was kept. Shown, never logged.
+ * [firstSentAt] is when its last request was first written, before it went out ([sentAt] is taken again once it is out): a late
+ * Allow's window starts there (0 for a record from before it was kept: [sentAt] then).
  */
 data class FreeUpRecord(
     val target: String,
@@ -132,6 +134,7 @@ data class FreeUpRecord(
     val volume: String = "",
     val groupSize: Int = 0,
     val destName: String = "",
+    val firstSentAt: Long = 0,
 ) {
     /** A Trash request was sent for it once: if it is ever found in Trash, its bytes there decide whether it is ours. */
     val askedOnce: Boolean get() = sentAt > 0

@@ -2,6 +2,11 @@ package com.markfoundry.gallery.freeup
 
 import com.markfoundry.gallery.actions.Fingerprint
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
@@ -446,5 +451,30 @@ class FreeUpRecoveryTest {
         start.putBackAfter(0) { true }
         assertEquals(0, start.run(::shown))
         assertEquals(listOf(2, 2, 2), offers)
+    }
+
+    @Test
+    fun aPutBackLaunchedFromAScreenAlreadyClosedGivesTheOfferBackAndOneSentKeepsIt() = runBlocking {
+        val start = StartUp(settle = { RecoveryOutcome() }, changedInTrash = { 2 })
+        val shown: (Int) -> Boolean = { true }
+        assertEquals(2, start.run(shown))
+        // The shell closed after the line and before the launch, with no moment between (Back, a recreated screen).
+        var ran = false
+        val gone = CoroutineScope(Job()).apply { cancel() }
+        start.launchPutBack(gone, 60_000) { ran = true; true }.join()
+        assertFalse(ran)
+        assertEquals(2, start.run(shown)) // the offer came back: the next start offers again
+        // Its Restore request went out, then the screen closed (a Deny, then Back): used up, no second dialog at the next start.
+        val out = CompletableDeferred<Unit>()
+        val scope = CoroutineScope(Job())
+        val waiting = start.launchPutBack(scope, 0) { sent ->
+            sent()
+            out.complete(Unit)
+            awaitCancellation()
+        }
+        out.await()
+        scope.cancel()
+        waiting.join()
+        assertEquals(0, start.run(shown))
     }
 }
