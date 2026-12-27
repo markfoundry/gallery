@@ -124,6 +124,18 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun consentWithdrawnAtTheAbortEndsTheRunAndIsNotCountedAgainstTheStaleId() {
+        staleIdOfOurs()
+        // The key object is the request just before the abort: consent is taken back as it is answered.
+        rig.server.onRequest = { if (it.method == "GET" && it.key == "k") rig.consent = false }
+        val r = engine().run(listOf(phone.add(1, size = 400)))
+        assertEquals(BackupEnd.Cloud(CloudWhy.NOT_ALLOWED), r.end)
+        assertEquals("the abort was refused before it was sent", 0, rig.server.requests("DELETE").size)
+        assertEquals("the id waits, with no failed try against it", "stale-upload-id", rig.state().all().single().second)
+        assertFalse(rig.stateFile.readText().contains("stale-upload-id 1"))
+    }
+
+    @Test
     fun anUploadListThatCannotBeReadDoesNotStopTheRun() {
         rig.server.inject(times = 100, fault = Fault.Status(501, "NotImplemented")) { it.method == "GET" && it.has("uploads") }
         val r = engine().run(listOf(phone.add(1, size = 400)))
