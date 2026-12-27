@@ -272,6 +272,15 @@ class CloudSetupFlowTest {
     }
 
     @Test
+    fun aStepWhoseKeepFailedCanStillBeLeft() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        ledgerFull = true
+        assertTrue(flow.finishNew(pending, pending.code.lastFour) is CloudSetupFlow.Finished.Problem)
+        assertTrue("nothing was kept, so Back is not refused as if the commit had happened", look.attempt.cancel())
+    }
+
+    @Test
     fun aBackPressWhileTheBackupIsBeingEndedOrTheLedgerClearedIsRefusedAtOnceAndTheSetupFinishes() {
         val ending = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)

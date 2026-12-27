@@ -220,7 +220,12 @@ class CloudSetupTest {
         // A marker for this code in front of a key object of another key: not this repository.
         rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, CloudRepo.newMaster()), emptyMap())
         assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(rig.s3(), rig.code, rig.master))
+        // A marker of another code in front of a key object that opens to this key is not this repository's marker either: nothing is decided from the key object alone.
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, rig.master), emptyMap())
+        rig.server.objects["repo.json"] = FakeS3Server.Stored(CloudRepo.repoJson(CloudCode.generate()), emptyMap())
+        assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(rig.s3(), rig.code, rig.master))
         // And a marker for this code with no key object at all is not either.
+        rig.server.objects["repo.json"] = FakeS3Server.Stored(CloudRepo.repoJson(rig.code), emptyMap())
         rig.server.objects.remove("k")
         assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(rig.s3(), rig.code, rig.master))
     }
