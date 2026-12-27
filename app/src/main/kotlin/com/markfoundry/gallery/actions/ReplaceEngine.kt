@@ -338,6 +338,10 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         // It chains with a landed write only when the photo held, before it, what that backup was made for.
         val chain = older?.takeIf { it.target == note.original }
         fun settle() = if (older != null) backups.drop(note.id, older) else backups.forget(note.id)
+        // A file in the folder is trusted as the new bytes only while it is exactly what the note says they are.
+        fun holdsTarget(file: File) = file.isFile && runCatching { Fingerprint.of(file) }.getOrNull() == note.target
+        // An Undo writes the kept file itself (it keeps no second copy), and that file stays until the Undo is settled ([OriginalBackups.expire]).
+        val undoing = note.older?.original == note.target && holdsTarget(backups.keptFile(note.id))
         // A keep the app died in, after the pending copy became the kept file and before the note said so: that file is the original this write
         // backed up, whatever the photo holds now (another app may have changed it since: Undo then saves it as a copy).
         // When the note cannot be written (the disk is full) it stays a write note and nothing is deleted: this file may be the only original.
@@ -360,18 +364,17 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
             // Unreadable now (a card that is out, the provider restarting): the backup waits for a later start.
             // A photo that cannot be read back because the location access is off is not a photo that is gone: it is waited for however long.
             // After 30 days the original is not kept for a photo that may never come back, but it is saved as a copy first (it may be the
-            // only complete one: the card can return with the photo half written).
-            now == null -> if (readable && nowMs - note.atMs > ABANDON_MS && (!pending.isFile || savePending(item, earlier = note.older != null))) settle()
+            // only complete one: the card can return with the photo half written). For an Undo that is the kept file, what was asked for.
+            now == null -> if (readable && nowMs - note.atMs > ABANDON_MS && (if (undoing) saveKept(item) else (!pending.isFile || savePending(item, earlier = note.older != null)))) settle()
+            // An Undo the app died in the middle of, its photo changed: it is finished forward, as the owner asked, at any hour.
+            undoing -> return finishUndo(item, note, now)
             // The photo is what our write left and there is no good copy to put back: the earlier backup follows it, so Undo can still
             // put the camera original over it and a later write chains instead of replacing that backup.
             !pending.isFile || Fingerprint.of(pending) != note.original -> settleBroken(note.id, older, now)
             else -> {
-                // What the photo holds is judged against the pending copy (the original, or the first edit of a chained write) and the new bytes
-                // the write was putting over it, each trusted only while it is exactly what the note says: the copy kept beside the pending
-                // one, or for an Undo the kept file itself (what an Undo writes; it keeps no second copy), at any hour.
-                fun holdsTarget(file: File) = file.isFile && runCatching { Fingerprint.of(file) }.getOrNull() == note.target
+                // What the photo holds is judged against the pending copy (the original, or the first edit of a chained write) and the copy of
+                // the new bytes the write was putting over it, kept beside the pending one.
                 val edit = backups.editFile(note.id).takeIf(::holdsTarget)
-                    ?: backups.keptFile(note.id).takeIf { note.older?.original == note.target && holdsTarget(it) }
                 // A write note an older build left has no copy of the new bytes at all (one that is there but does not match proves nothing,
                 // and is no older build's): a start of them cannot be proved ours, and is not taken for another app's save either.
                 val legacy = edit == null && !backups.editFile(note.id).exists()
@@ -410,6 +413,32 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         }
         return false
     }
+
+    /**
+     * Finishes an Undo the app died in the middle of ([note]'s kept file is what it was writing, and still holds exactly that). When the photo
+     * is what our write left ([judge]: a start of the kept file, or of the edit when putting it back was cut short), the kept file goes over it,
+     * as the owner asked, at any hour. When that cannot be done (no media management and no grant: a recovery never asks), or the photo is
+     * another app's save, the kept file is saved next to it as "_original" first. Only then do the note and the kept file go; when that copy
+     * cannot be saved the note waits. True when the photo was written.
+     */
+    private fun finishUndo(item: MediaItem, note: BackupNote, now: Fingerprint): Boolean {
+        val kept = backups.keptFile(note.id)
+        val edit = backups.pendingFile(note.id).takeIf { it.isFile && runCatching { Fingerprint.of(it) }.getOrNull() == note.original }
+        val judgment = judge(item, note, listOfNotNull(edit, kept), now)
+        if (judgment == Judgment.UNKNOWN) return false
+        if (judgment != Judgment.OURS) {
+            if (saveKept(item)) backups.forget(note.id)
+            return false
+        }
+        val done = runCatching { port.overwrite(item, kept) }.isSuccess && runCatching { port.fingerprint(item) }.getOrNull() == note.target
+        if (done || saveKept(item)) backups.forget(note.id)
+        port.changed(item)
+        return true
+    }
+
+    /** [item]'s kept file as a new item "_original" next to it (verified by the port); false when that failed or threw. */
+    private fun saveKept(item: MediaItem): Boolean =
+        runCatching { port.saveAsCopy(item, backups.keptFile(item.id), CopyNames.original(item.name)) }.getOrDefault(false)
 
     /**
      * The pending copy of [item]'s unfinished write as a new item next to it (verified by the port), false when that failed or threw. Once per
@@ -508,6 +537,9 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
         // Room for the backup and for the copy of the new bytes kept beside it ([OriginalBackups.editFile]), and some to spare.
         if (port.freeBytes() < before.size + (if (fromKept) 0L else target.size) + SPARE_BYTES) return ReplaceOutcome.Failed(ReplaceProblem.NO_SPACE)
         val previous = backups.kept(item.id)
+        // An Undo writes the kept file, which must still be exactly what it was asked for: its hour can end between the Undo's own read of the
+        // note and this one, and the file then goes. Nothing is written from a file that is not those bytes.
+        if (fromKept && runCatching { Fingerprint.of(newFile) }.getOrNull() != target) return ReplaceOutcome.Failed(ReplaceProblem.GONE)
         // The kept file is the camera original when the photo still holds what that replace wrote. If anything else changed it since
         // (another app), the kept file is not the photo's history any more and a landed write takes its place.
         val chain = previous?.takeIf { it.target == before }

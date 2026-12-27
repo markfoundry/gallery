@@ -290,13 +290,15 @@ class OriginalWrites internal constructor(context: Context, private val gate: Wr
         override fun read(item: MediaItem): java.io.InputStream? = resolver.openInputStream(readUri(item))
 
         override fun overwrite(item: MediaItem, from: File) {
-            // Opening for writing is where a missing permission throws, before anything is truncated.
-            val pfd = resolver.openFileDescriptor(item.uri, "wt") ?: throw java.io.IOException("OriginalWrites.overwrite: no descriptor for ${item.id}")
-            pfd.use {
-                FileOutputStream(it.fileDescriptor).use { out ->
-                    from.inputStream().use { input -> input.copyTo(out, BUFFER) }
-                    out.flush()
-                    out.fd.sync()
+            // The source is opened first and opening for writing is where a missing permission throws: both before anything is truncated.
+            from.inputStream().use { input ->
+                val pfd = resolver.openFileDescriptor(item.uri, "wt") ?: throw java.io.IOException("OriginalWrites.overwrite: no descriptor for ${item.id}")
+                pfd.use {
+                    FileOutputStream(it.fileDescriptor).use { out ->
+                        input.copyTo(out, BUFFER)
+                        out.flush()
+                        out.fd.sync()
+                    }
                 }
             }
         }
