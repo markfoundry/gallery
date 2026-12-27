@@ -622,7 +622,20 @@ fun SegmentedChoice(
             shown.map { measurer.measure(it, labelStyle, maxLines = 1).size.width + padPx }
         }
         val fixed = SegmentWidths.fixed(natural, constraints.maxWidth)
-        Box(Modifier.horizontalScroll(rememberScrollState()), contentAlignment = Alignment.CenterStart) {
+        // A control that scrolls opens with the chosen segment in view, and brings a newly chosen one into view.
+        val scroll = rememberScrollState()
+        val viewport = constraints.maxWidth
+        var placed by remember { mutableStateOf(false) }
+        val chosen = bounds.getOrNull(selected)
+        LaunchedEffect(selected, chosen, scroll.maxValue, viewport) {
+            if (chosen == null || chosen.second <= 0 || scroll.maxValue <= 0) return@LaunchedEffect
+            val goal = StripLayout.scrollTarget(scroll.value, viewport, chosen.first, chosen.second, scroll.maxValue)
+            if (goal != scroll.value) {
+                if (placed) scroll.animateScrollTo(goal) else scroll.scrollTo(goal)
+            }
+            placed = true
+        }
+        Box(Modifier.horizontalScroll(scroll), contentAlignment = Alignment.CenterStart) {
             val target = bounds.getOrNull(selected)
             if (target != null && target.second > 0) {
                 val hop = if (dot) motion.ratchet<Int>(HOP_STEPS, HOP_MS) else motion.spatialFast()
