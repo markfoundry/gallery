@@ -38,7 +38,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         backedUp: Int = 11_000,
         kept: Map<KeptReason, Int> = mapOf(
             KeptReason.RECENT to 1_340, KeptReason.FAVOURITE to 212, KeptReason.ID_DATA to 96, KeptReason.PRIVATE_FOLDER to 41,
-            KeptReason.NOT_BACKED_UP_AS_NOW to 18, KeptReason.CHANGED_TODAY to 7,
+            KeptReason.NOT_BACKED_UP_AS_NOW to 18, KeptReason.CHANGED_TODAY to 7, KeptReason.COPY_JUST_WRITTEN to 64, KeptReason.SHARES_A_COPY to 11,
         ),
     ) = FreeUpOffer(dest, count, bytes, 0, 0, kept, backedUp)
 
@@ -60,7 +60,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
     private val readyCounts = counts(verified = 9_790, verifiedBytes = 41_000_000_000L)
     private val refusalOf: FreeUpRefusal? = FreeUpRefusal.entries.firstOrNull { name == "blocked-" + it.name.lowercase().replace("_", "") }
     private var summaryNow: FreeUpSummary = when (name) {
-        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "ready-android11", "ready-allowed" -> readyCounts
+        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "ready-android11", "ready-allowed" -> readyCounts
         "ready-mismatch" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
         "ready-nomatch" -> counts(noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
         "choose-intrash", "result", "card-trash" -> counts(inTrash = 9_790, inTrashBytes = 41_000_000_000L)
@@ -98,6 +98,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         name == "result-couldnotask" -> "couldnotask"
         name == "result-noanswer" -> "noanswer"
         name == "result-changed" -> "changed"
+        name == "result-late" -> "late"
         else -> "done"
     }
 
@@ -128,6 +129,10 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
             }
             "couldnotask" -> MoveResult(MoveEnd.COULD_NOT_ASK, notMoved = 9_790)
             "noanswer" -> MoveResult(MoveEnd.NO_ANSWER, waiting = 200, notMoved = 9_590)
+            "late" -> {
+                summaryNow = counts(inTrash = 9_786, inTrashBytes = 40_900_000_000L)
+                MoveResult(MoveEnd.DONE, moved = 9_696, movedBytes = 40_500_000_000L, trashEndsSec = trashEnds, landedEarlier = 90, notOffered = 4, batch = "m1")
+            }
             "changed" -> {
                 summaryNow = counts(inTrash = 9_770, inTrashBytes = 40_900_000_000L)
                 MoveResult(MoveEnd.DONE, moved = 9_770, movedBytes = 40_900_000_000L, trashEndsSec = trashEnds, changed = 18, alreadyInTrash = 2, putBack = 1, batch = "m1")
