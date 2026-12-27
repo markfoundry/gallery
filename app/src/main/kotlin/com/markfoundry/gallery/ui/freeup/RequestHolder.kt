@@ -12,7 +12,7 @@ import kotlinx.coroutines.Job
  * `MediaActions`: going from one to the other, the new screen takes the requests before the old one lets go, and going back the old one
  * lets go after the screen that came back has taken them, so a release that compared the requests themselves would clear the live ones.
  */
-internal class RequestHolder {
+internal class RequestHolder(private val moveRuns: () -> Boolean = { false }) {
     @Volatile
     var current: TrashRequests = NoRequests
         private set
@@ -26,12 +26,12 @@ internal class RequestHolder {
     }
 
     /**
-     * [token]'s screen is gone: its activity must not be kept alive by what it handed over. Another screen's requests stay. [keep]: the
-     * activity is being made again (a font or language change) or a move is running on them: the next screen takes them over at once, and
-     * between the two a batch that finds none would send nothing.
+     * [token]'s screen is gone: its activity must not be kept alive by what it handed over. Another screen's requests stay. Nothing is
+     * let go while the activity is being made again ([changingConfigurations]: a font or language change) or a move runs ([moveRuns]):
+     * the next screen takes them over at once, and between the two a batch that finds none would send nothing.
      */
-    fun release(token: Any, keep: Boolean) {
-        if (keep) return
+    fun release(token: Any, changingConfigurations: Boolean) {
+        if (changingConfigurations || moveRuns()) return
         if (owner === token) {
             current = NoRequests
             owner = null

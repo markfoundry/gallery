@@ -282,12 +282,13 @@ UI = [
     ("T10 Go on looks live while busy", [(P, "listOf(act(FreeUpAction.GO_ON, locale = locale, enabled = !ui.busy))", "listOf(act(FreeUpAction.GO_ON, locale = locale))")], []),
 
     # Round 6.
-    ("H11 a release in the gap of a made-again activity clears the requests", [(U + "RequestHolder.kt", "        if (keep) return\n", "")], []),
+    ("H11 a release in the gap of a made-again activity clears the requests", [(U + "RequestHolder.kt", "if (changingConfigurations || moveRuns()) return", "if (moveRuns()) return")], []),
+    ("H12 a release while a move runs clears the requests", [(U + "RequestHolder.kt", "if (changingConfigurations || moveRuns()) return", "if (changingConfigurations) return")], []),
     ("H3 a request with no screen is not counted as not asked", [(U + "RequestHolder.kt", "    override fun trash(items: List<MediaItem>): Job? {\n        ProcessDialogs.UNASKED.incrementAndGet()", "    override fun trash(items: List<MediaItem>): Job? {\n        ProcessDialogs.ANSWERED.get()")], []),
     ("H4 a restore with no screen is not counted as not asked", [(U + "RequestHolder.kt", "    override fun restore(items: List<MediaItem>): Job? {\n        ProcessDialogs.UNASKED.incrementAndGet()", "    override fun restore(items: List<MediaItem>): Job? {\n        ProcessDialogs.ANSWERED.get()")], []),
     ("H5 no screen reports no unasked of the process", [(U + "RequestHolder.kt", "override val unasked: Int get() = ProcessDialogs.UNASKED.get()", "override val unasked: Int get() = 0")], []),
     ("H6 no screen reports no answers of the process", [(U + "RequestHolder.kt", "override val answered: Int get() = ProcessDialogs.ANSWERED.get()", "override val answered: Int get() = 0")], []),
-    ("H7 the release ignores a move that runs", [(U + "FreeUpHost.kt", "changingConfigurations || controller.ui.value.move != null", "changingConfigurations")], []),
+    ("H7 the host never tells the holder a move runs", [(U + "FreeUpHost.kt", "RequestHolder { controller.ui.value.move != null }", "RequestHolder { false }")], []),
     ("H8 the release ignores a made-again activity", [(U + "FreeUpHost.kt", "host.releaseRequests(token, owner.isChangingConfigurations)", "host.releaseRequests(token, false)")], []),
     ("H9 one token for every set of actions", [(U + "FreeUpHost.kt", "val token = remember(host, actions) { Any() }", "val token = remember(host) { Any() }")], []),
     ("H10 the host works off the main thread", [(U + "FreeUpHost.kt", "SupervisorJob() + Dispatchers.Main.immediate", "SupervisorJob() + Dispatchers.Default")], []),

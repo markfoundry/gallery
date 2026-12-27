@@ -38,7 +38,7 @@ class FreeUpHost internal constructor(engine: FreeUpEngine, app: Context) : View
     // The engine's calls move themselves to the IO dispatcher ([FreeUpEngine], section 8), so nothing here blocks it.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> Log.w(TAG, "uncaught: ${e.javaClass.simpleName}") })
 
-    private val holder = RequestHolder()
+    private val holder: RequestHolder = RequestHolder { controller.ui.value.move != null }
 
     internal val requests: TrashRequests get() = holder.current
 
@@ -49,10 +49,9 @@ class FreeUpHost internal constructor(engine: FreeUpEngine, app: Context) : View
      * The composition that holds [token] is gone: its activity must not be kept alive by what it handed over. Another screen's requests
      * stay. Not while the activity is being made again ([changingConfigurations]) or a move runs: the next screen takes them over.
      */
-    internal fun releaseRequests(token: Any, changingConfigurations: Boolean) =
-        holder.release(token, keep = changingConfigurations || controller.ui.value.move != null)
+    internal fun releaseRequests(token: Any, changingConfigurations: Boolean) = holder.release(token, changingConfigurations)
 
-    val controller = FreeUpController(
+    val controller: FreeUpController = FreeUpController(
         engine = engine,
         requests = { holder.current },
         scope = scope,

@@ -51,11 +51,11 @@ class RequestHolderTest {
         c.open()
         // To Freed up: the new screen composes (takes them) before the old one is disposed (lets go).
         holder.take(freed, shell)
-        holder.release(freeUp, keep = false)
+        holder.release(freeUp, changingConfigurations = false)
         assertSame("Freed up still holds the shell's requests", shell, holder.current)
         // Back: Free up space composes again before Freed up is disposed.
         holder.take(freeUpAgain, shell)
-        holder.release(freed, keep = false)
+        holder.release(freed, changingConfigurations = false)
         assertSame("Free up space holds them after the way back", shell, holder.current)
         engine.moveAnswer = { r, _, _ ->
             r.trash(listOf(anItem(1)))
@@ -73,14 +73,28 @@ class RequestHolderTest {
         val b = Any()
         holder.take(a, shell)
         holder.take(b, shell)
-        holder.release(a, keep = false)
+        holder.release(a, changingConfigurations = false)
         assertSame(shell, holder.current)
-        holder.release(b, keep = false)
+        holder.release(b, changingConfigurations = false)
         assertSame("the last screen to leave lets them go", NoRequests, holder.current)
         // A late release of a token that no longer holds anything changes nothing.
         holder.take(Any(), shell)
-        holder.release(a, keep = false)
+        holder.release(a, changingConfigurations = false)
         assertSame(shell, holder.current)
+    }
+
+    @Test
+    fun aScreenLeavingWhileAMoveRunsLeavesTheMoveItsRequests() {
+        var moveRuns = true
+        val holder = RequestHolder { moveRuns }
+        val a = Any()
+        holder.take(a, shell)
+        holder.release(a, changingConfigurations = false)
+        assertSame("a move is sending through them", shell, holder.current)
+        // The move is over: the next screen to leave lets them go as ever.
+        moveRuns = false
+        holder.release(a, changingConfigurations = false)
+        assertSame(NoRequests, holder.current)
     }
 
     @Test
@@ -93,7 +107,7 @@ class RequestHolderTest {
         holder.take(old, shell)
         c.open()
         // A font or language change: the old composition is disposed first, and a batch is sent in the gap before the new one takes over.
-        holder.release(old, keep = true)
+        holder.release(old, changingConfigurations = true)
         engine.moveAnswer = { r, _, _ ->
             r.trash(listOf(anItem(1)))
             val next = FakeRequests()
