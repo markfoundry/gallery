@@ -55,7 +55,7 @@ class FreeUpCountsTest {
 
     @Test
     fun theFreedListIsNewestFirstAndShowThemIsThisDestinationsOnly() {
-        val records = listOf(rec(1, FreeUpState.FREED, freedAt = 5), rec(2, FreeUpState.FREED, freedAt = 9), rec(3, FreeUpState.NO_MATCH, FreeUpWhy.COPY_MISSING), rec(4, FreeUpState.NO_MATCH, FreeUpWhy.COPY_MISSING, target = "saf:old"))
+        val records = listOf(rec(1, FreeUpState.FREED, freedAt = 5), rec(2, FreeUpState.FREED, freedAt = 9), rec(3, FreeUpState.NO_MATCH, FreeUpWhy.COPY_MISSING), rec(4, FreeUpState.NO_MATCH, FreeUpWhy.COPY_MISSING, target = "saf:old"), rec(5, FreeUpState.NO_MATCH, FreeUpWhy.COPY_MISSING).copy(stamp = "vol:formatted"))
         assertEquals(listOf(2L, 1L), FreeUpCounts.freed(records).map { it.mediaId })
         assertEquals(listOf(3L), FreeUpCounts.noMatches(records, dest).map { it.mediaId })
     }

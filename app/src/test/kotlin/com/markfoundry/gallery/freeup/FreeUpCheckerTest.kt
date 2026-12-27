@@ -69,6 +69,7 @@ class FreeUpCheckerTest {
         assertTrue(lib.opens.isEmpty())
         assertTrue(copies.reads.isEmpty())
         assertTrue(store.all().isEmpty())
+        assertTrue("not a line is written", !File(store.dir, FreeUpStore.JOURNAL).exists())
     }
 
     @Test
@@ -161,9 +162,11 @@ class FreeUpCheckerTest {
         assertEquals(CheckEnd.STOPPED, r.end)
         assertEquals(FreeUpState.VERIFIED, stateOf(1))
         assertNull(stateOf(2))
+        assertTrue("the next item is not even opened", lib.opens.none { it.first == 2L })
         val c = photo(3)
         assertEquals(CheckEnd.BACKUP_RUNNING, checker().check(listOf(c), CheckControl(hold = { CheckEnd.BACKUP_RUNNING })).end)
         assertNull(stateOf(3))
+        assertTrue(lib.opens.none { it.first == 3L })
         val d = photo(4)
         assertEquals(CheckEnd.PAUSED, checker().check(listOf(c, d), CheckControl(between = { false })).end)
         assertEquals(1, store.all().count { it.mediaId in setOf(3L, 4L) && it.state == FreeUpState.VERIFIED })

@@ -89,6 +89,16 @@ class DriveCopyReaderTest {
         } catch (e: TargetUnavailable) {
             // expected
         }
+        // Listed a moment ago, then the open fails because the drive went away: the check ends, the copy is not "not checked".
+        provider.online = true
+        provider.openReadOfPhotosThrows = IllegalStateException("unplugged")
+        val unplugged = DriveCopyReader(SafBackupTarget(provider, tree, "root") { null }, FakeCopies.DEST, reachable = { false })
+        try {
+            unplugged.read(path, bytes.size.toLong()) { false }
+            fail("an open that fails on a drive that went away must end the check")
+        } catch (e: TargetUnavailable) {
+            // expected
+        }
     }
 
     @Test

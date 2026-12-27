@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.freeup
 
 import java.io.File
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -112,6 +113,9 @@ class FreeUpStoreTest {
         val store = storeIn(tmp.root)
         store.put(rec(1))
         File(store.dir, FreeUpStore.JOURNAL).appendText("""{"v":1,"op":"put","r":{"target":"saf:x","id":5,"state":"SOMETHING_NEW"}}""" + "\n")
+        val newState = FreeUpStore.encode(rec(6, FreeUpState.VERIFIED, "aa")).put("state", "SOMETHING_NEW")
+        val newWhy = FreeUpStore.encode(rec(7, FreeUpState.NO_MATCH)).put("why", "SOMETHING_ELSE")
+        for (r in listOf(newState, newWhy)) File(store.dir, FreeUpStore.JOURNAL).appendText(JSONObject().put("v", 1).put("op", "put").put("r", r).toString() + "\n")
         assertEquals(listOf(1L), storeIn(tmp.root).all().map { it.mediaId })
     }
 
