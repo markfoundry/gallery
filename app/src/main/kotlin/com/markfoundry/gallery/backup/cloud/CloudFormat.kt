@@ -95,6 +95,17 @@ object CloudFormat {
 
     internal fun aad(header: ByteArray, id: ByteArray): ByteArray = "gcb1".toByteArray() + header.copyOf(HEADER) + id
 
+    /** A header and the key that goes with it: made together, from a salt drawn here, so a header is never paired with a key of another salt. */
+    class Fresh internal constructor(val header: ByteArray, val key: ByteArray)
+
+    /**
+     * The only way an object gets its header and key: a **fresh random salt** every time (even for the same id, so a file uploaded
+     * again never reuses a key with a counter nonce). Tests that need a fixed salt use [withSalt].
+     */
+    fun fresh(ikm: ByteArray, kind: Int, id: ByteArray): Fresh = withSalt(ikm, kind, id, com.markfoundry.gallery.vault.Rng.bytes(SALT))
+
+    internal fun withSalt(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): Fresh = Fresh(header(kind, salt), objectKey(ikm, kind, id, salt))
+
     /** The key of one object, from the master key (or, for the key object, the recovery code's secret) and the header's salt. */
     internal fun objectKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray =
         hkdfSha256(ikm, salt, "gcb1/obj".toByteArray() + byteArrayOf(kind.toByte()) + id, 32)
@@ -153,6 +164,8 @@ class SealingOutputStream(
     private val id: ByteArray,
     private val metaBlock: ByteArray?,
     chunk: Int,
+    /** The content length the caller promised: [finishStream] refuses to seal a stream that came out another length. Null: not checked. */
+    private val expectedPlain: Long? = null,
 ) : OutputStream() {
     private val chunkSize = chunk
     private val hold = ByteArray(chunk)
@@ -162,6 +175,7 @@ class SealingOutputStream(
     private var counter = 0L
     private var started = false
     private var finished = false
+    private var poisoned = false
 
     var plainBytes = 0L
         private set
@@ -176,7 +190,7 @@ class SealingOutputStream(
     override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
 
     override fun write(b: ByteArray, off: Int, len: Int) {
-        if (finished) throw IOException("the stream is finished")
+        if (finished || poisoned) throw IOException("the stream is finished")
         start()
         var at = off
         var left = len
@@ -192,8 +206,17 @@ class SealingOutputStream(
         }
     }
 
+    /**
+     * Seals the held chunk as the last one. A stream that was closed without this, or that holds another length than
+     * [expectedPlain], is never sealed: a truncated object must not come out valid and authenticated.
+     */
     fun finishStream() {
         if (finished) return
+        if (poisoned) throw IOException("the stream was closed before it was finished")
+        if (expectedPlain != null && plainBytes != expectedPlain) {
+            poisoned = true
+            throw IOException("the content is not the length it was said to be")
+        }
         start()
         emit(last = true)
         finished = true
@@ -208,7 +231,13 @@ class SealingOutputStream(
         held = 0
     }
 
-    override fun close() = finishStream()
+    /** Closing is not finishing: an unfinished stream is poisoned, so a `use { }` that ends early or an error path never produces a valid short object. */
+    override fun close() {
+        if (!finished) {
+            poisoned = true
+            hold.fill(0)
+        }
+    }
 }
 
 /** Decrypts an object's chunks from [input] (positioned at the first chunk). A cut, changed or reordered stream throws [CloudCryptoException]. */
@@ -327,14 +356,15 @@ class CloudKeys(master: ByteArray) {
 /** Seals and opens whole small objects (index segments, thumbnails, the key object) held in memory. */
 internal object CloudSeal {
     /** A complete object of [kind]: header, then chunks. [ikm] is the master key (the recovery code's secret for the key object). */
-    fun seal(ikm: ByteArray, kind: Int, id: ByteArray, plain: ByteArray, salt: ByteArray = com.markfoundry.gallery.vault.Rng.bytes(CloudFormat.SALT)): ByteArray {
-        val header = CloudFormat.header(kind, salt)
-        val key = CloudFormat.objectKey(ikm, kind, id, salt)
+    fun seal(ikm: ByteArray, kind: Int, id: ByteArray, plain: ByteArray): ByteArray {
+        val fresh = CloudFormat.fresh(ikm, kind, id)
         val out = java.io.ByteArrayOutputStream(CloudFormat.objectLength(kind, plain.size.toLong()).toInt())
         try {
-            SealingOutputStream(out, key, header, id, null, CloudFormat.chunkSize(kind)).use { it.write(plain) }
+            val stream = SealingOutputStream(out, fresh.key, fresh.header, id, null, CloudFormat.chunkSize(kind), plain.size.toLong())
+            stream.write(plain)
+            stream.finishStream()
         } finally {
-            key.fill(0)
+            fresh.key.fill(0)
         }
         return out.toByteArray()
     }
@@ -354,33 +384,50 @@ internal object CloudSeal {
     private fun ByteArray.inputStream(from: Int, length: Int) = java.io.ByteArrayInputStream(this, from, length)
 }
 
+/** What a ranged request came back with: the status, the `Content-Range` header and the bytes. */
+class RangedAnswer(val status: Int, val contentRange: String?, val bytes: ByteArray)
+
 /**
- * Reads bytes `[start, endInclusive]` of the content of an original without reading the rest: [fetch] returns the object's bytes
- * `[from, toInclusive]` (a ranged request). [header] is the object's first 24 bytes and [length] its full length (from a `HEAD`).
+ * Reads bytes `[start, endInclusive]` of the content of an original without reading the rest, with **one** ranged request.
+ * [headAndMeta] is the object's first [CloudFormat.dataStart] bytes (header and metadata block): the content length is taken
+ * from the **authenticated** metadata, never from what a server says. [fetch] gets the object's bytes `[from, toInclusive]` and
+ * the answer must be `206` with a `Content-Range` that says exactly that: a server that ignores `Range` (and would send the
+ * whole object) is an error, not something to read.
  */
 internal object CloudRanged {
-    fun read(keys: CloudKeys, id: ByteArray, header: ByteArray, length: Long, start: Long, endInclusive: Long, fetch: (Long, Long) -> ByteArray): ByteArray {
+    fun read(keys: CloudKeys, id: ByteArray, headAndMeta: ByteArray, start: Long, endInclusive: Long, fetch: (Long, Long) -> RangedAnswer): ByteArray {
         val kind = CloudFormat.KIND_ORIGINAL
+        if (headAndMeta.size < CloudFormat.dataStart(kind)) throw CloudCryptoException("the object's start is cut short")
+        val header = headAndMeta.copyOf(CloudFormat.HEADER)
         val salt = CloudFormat.parseHeader(header, kind)
-        val plain = CloudFormat.plainLength(kind, length)
-        if (plain < 0) throw CloudCryptoException("the length is not an object's")
+        val master = keys.master()
+        val entry = try {
+            CloudEntry.fromJson(String(CloudFormat.openMeta(master, id, headAndMeta), Charsets.UTF_8))
+        } finally {
+            master.fill(0)
+        } ?: throw CloudCryptoException("the metadata block is not readable")
+        if (entry.id != CloudKeys.hex(id)) throw CloudCryptoException("the metadata is for another object")
+        val plain = entry.size
+        val length = CloudFormat.objectLength(kind, plain)
         if (start < 0 || endInclusive < start || endInclusive >= plain) throw CloudCryptoException("the range is outside the file")
         val chunk = CloudFormat.chunkSize(kind)
         val first = start / chunk
         val last = endInclusive / chunk
         val total = CloudFormat.chunkCount(plain, chunk)
+        val from = CloudFormat.chunkStart(kind, first)
+        val to = minOf(length, CloudFormat.chunkStart(kind, last) + chunk + CloudFormat.TAG) - 1
+        val answer = fetch(from, to)
+        if (answer.status != 206 || answer.contentRange != "bytes $from-$to/$length") throw CloudCryptoException("the server did not answer the range that was asked")
+        if (answer.bytes.size.toLong() != to - from + 1) throw CloudCryptoException("the range came back cut short")
         val key = keys.objectKey(kind, id, salt)
         val aad = CloudFormat.aad(header, id)
         try {
             val out = java.io.ByteArrayOutputStream()
             for (i in first..last) {
-                val from = CloudFormat.chunkStart(kind, i)
-                val to = minOf(length, from + chunk + CloudFormat.TAG) - 1
-                val sealed = fetch(from, to)
-                if (sealed.size.toLong() != to - from + 1) throw CloudCryptoException("the range came back cut short")
-                val isLast = i == total - 1
+                val at = (CloudFormat.chunkStart(kind, i) - from).toInt()
+                val size = (minOf(length, CloudFormat.chunkStart(kind, i) + chunk + CloudFormat.TAG) - CloudFormat.chunkStart(kind, i)).toInt()
                 val body = try {
-                    CloudFormat.gcm(Cipher.DECRYPT_MODE, key, CloudFormat.nonce(i, isLast), aad).doFinal(sealed)
+                    CloudFormat.gcm(Cipher.DECRYPT_MODE, key, CloudFormat.nonce(i, i == total - 1), aad).doFinal(answer.bytes, at, size)
                 } catch (e: GeneralSecurityException) {
                     throw CloudCryptoException("a chunk does not open", e)
                 }

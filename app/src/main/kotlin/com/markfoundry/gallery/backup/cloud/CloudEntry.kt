@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.vault.RecoveryCode
 import com.markfoundry.gallery.vault.hkdfSha256
 import java.util.Base64
 import javax.crypto.Mac
@@ -65,7 +64,10 @@ data class CloudEntry(
 
         fun fromJson(line: String): CloudEntry? = try {
             val o = JSONObject(line)
-            CloudEntry(
+            // A line of a newer format, or a segment's first line ({"seg":1,...}: no id), is not an entry of this one: skipped, never guessed at.
+            if (o.optInt("v", 1) > CloudFormat.VERSION) {
+                null
+            } else CloudEntry(
                 id = o.getString("id"),
                 name = o.getString("n"),
                 folder = o.optString("d"),
@@ -84,13 +86,43 @@ data class CloudEntry(
             null
         }
 
-        /** Entries as a segment's plaintext: one JSON line each. */
+        /** Entries as a plaintext of one JSON line each. */
         fun lines(entries: List<CloudEntry>): ByteArray = entries.joinToString("\n") { it.toJson() }.toByteArray(Charsets.UTF_8)
 
         fun parseLines(plain: ByteArray): List<CloudEntry> = String(plain, Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }.mapNotNull(::fromJson).toList()
 
-        /** The entries of several segments as a reader sees them: one per id, the latest write winning. */
-        fun merge(all: List<CloudEntry>): List<CloudEntry> = all.groupBy { it.id }.values.map { same -> same.maxByOrNull { it.atMs }!! }
+        /**
+         * A segment's plaintext: a first line `{"seg":1,"seq":N,"replaces":[...]}`, then the entries. [seq] counts the segments this repository
+         * ever wrote (1, 2, 3 ...), so a reader sees a gap where one is gone; [replaces] is for a later format's compaction (a segment that
+         * lists the sequence numbers it stands in for): version 1 writes it empty and a reader skips the segments named there. A version 1
+         * entry parser does not take the first line for an entry (it has no `id`).
+         */
+        fun segment(seq: Int, entries: List<CloudEntry>, replaces: List<Int> = emptyList()): ByteArray =
+            (JSONObject().put("seg", 1).put("seq", seq).put("replaces", org.json.JSONArray(replaces)).toString() + "\n" + String(lines(entries), Charsets.UTF_8))
+                .toByteArray(Charsets.UTF_8)
+
+        /** A segment as read: its sequence number (0 when it has none), the numbers it replaces, and its entries. */
+        class Segment(val seq: Int, val replaces: List<Int>, val entries: List<CloudEntry>)
+
+        fun parseSegment(plain: ByteArray): Segment {
+            val first = String(plain, Charsets.UTF_8).lineSequence().firstOrNull { it.isNotBlank() }
+            val head = try {
+                first?.let(::JSONObject)?.takeIf { it.has("seg") }
+            } catch (e: JSONException) {
+                null
+            }
+            val replaces = head?.optJSONArray("replaces")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty()
+            return Segment(head?.optInt("seq") ?: 0, replaces, parseLines(plain))
+        }
+
+        /**
+         * The entries of several segments as a reader sees them: one per id, the latest write winning, and the plaintext hash kept from
+         * whichever write had one (an entry written for a file found again after a lost ledger has none, and must not erase it).
+         */
+        fun merge(all: List<CloudEntry>): List<CloudEntry> = all.groupBy { it.id }.values.map { same ->
+            val latest = same.maxByOrNull { it.atMs }!!
+            if (latest.sha256 != null) latest else latest.copy(sha256 = same.sortedByDescending { it.atMs }.firstNotNullOfOrNull { it.sha256 })
+        }
     }
 }
 
@@ -101,7 +133,7 @@ object CloudRepo {
     fun newMaster(): ByteArray = com.markfoundry.gallery.vault.Rng.bytes(32)
 
     /** `HMAC(HKDF(code, "gcb1", "gcb1/check"), "gcb1 key check")`, base64url: proves a typed code is the right one. */
-    fun check(code: RecoveryCode): String {
+    fun check(code: CloudCode): String {
         val key = hkdfSha256(code.secret, "gcb1".toByteArray(), "gcb1/check".toByteArray(), 32)
         try {
             val mac = Mac.getInstance("HmacSHA256")
@@ -112,24 +144,24 @@ object CloudRepo {
         }
     }
 
-    fun repoJson(code: RecoveryCode): ByteArray = JSONObject().put("gcb", CloudFormat.VERSION).put("check", check(code)).toString().toByteArray()
+    fun repoJson(code: CloudCode): ByteArray = JSONObject().put("gcb", CloudFormat.VERSION).put("check", check(code)).toString().toByteArray()
 
-    /** What `repo.json` says: the check and the version, or null when it is not one of ours. */
+    /** What `repo.json` says: the check and the version, or null when it is not one of ours. A newer version is still read (the caller refuses it); fields it does not know are ignored. */
     data class Repo(val version: Int, val check: String)
 
     fun parseRepo(bytes: ByteArray): Repo? = try {
         val o = JSONObject(String(bytes, Charsets.UTF_8))
-        if (o.length() != 2) null else Repo(o.getInt("gcb"), o.getString("check"))
+        Repo(o.getInt("gcb"), o.getString("check"))
     } catch (e: JSONException) {
         null
     }
 
     /** The key object: [master] wrapped by a key made from [code]. */
-    fun wrapMaster(code: RecoveryCode, master: ByteArray): ByteArray =
+    fun wrapMaster(code: CloudCode, master: ByteArray): ByteArray =
         CloudSeal.seal(code.secret, CloudFormat.KIND_KEY, CloudFormat.NO_ID, byteArrayOf(CloudFormat.VERSION.toByte()) + master)
 
     /** The master key, or [CloudCryptoException] for a wrong code or a changed object. */
-    fun unwrapMaster(code: RecoveryCode, keyObject: ByteArray): ByteArray {
+    fun unwrapMaster(code: CloudCode, keyObject: ByteArray): ByteArray {
         val plain = CloudSeal.open(code.secret, CloudFormat.KIND_KEY, CloudFormat.NO_ID, keyObject)
         if (plain.size != 33 || plain[0].toInt() != CloudFormat.VERSION) throw CloudCryptoException("the key object is not one of ours")
         return plain.copyOfRange(1, 33)

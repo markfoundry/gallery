@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.vault.RecoveryCode
 import java.io.ByteArrayOutputStream
 import java.util.Random
 import javax.crypto.Cipher
@@ -24,14 +23,23 @@ class CloudFormatTest {
     private fun entry() = CloudEntry(CloudKeys.hex(id), "IMG_1.jpg", "DCIM/Camera/", "image/jpeg", 1234, 1_700_000_000_000, 1_699_999_999_000, 4000, 3000, false, null, true, 1_735_300_000_000)
 
     /** A whole original: header, metadata block, chunks. */
-    private fun sealOriginal(data: ByteArray, meta: CloudEntry = entry(), salt: ByteArray = ByteArray(16) { 9 }): ByteArray {
-        val header = CloudFormat.header(CloudFormat.KIND_ORIGINAL, salt)
-        val key = keys.objectKey(CloudFormat.KIND_ORIGINAL, id, salt)
-        val block = CloudFormat.sealMeta(master, id, header, meta.blockJson())
+    private fun sealOriginal(data: ByteArray, meta: CloudEntry = entry().copy(size = data.size.toLong()), salt: ByteArray = ByteArray(16) { 9 }): ByteArray {
+        val fresh = CloudFormat.withSalt(master, CloudFormat.KIND_ORIGINAL, id, salt)
+        val block = CloudFormat.sealMeta(master, id, fresh.header, meta.blockJson())
         val out = ByteArrayOutputStream()
-        SealingOutputStream(out, key, header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)).use { it.write(data) }
+        val stream = SealingOutputStream(out, fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), data.size.toLong())
+        stream.write(data)
+        stream.finishStream()
         return out.toByteArray()
     }
+
+    /** The answer a bucket that honours `Range` gives for bytes [from, to] of [sealed]. */
+    private fun honest(sealed: ByteArray) = { from: Long, to: Long ->
+        RangedAnswer(206, "bytes $from-$to/${sealed.size}", sealed.copyOfRange(from.toInt(), to.toInt() + 1))
+    }
+
+    private fun read(sealed: ByteArray, a: Long, b: Long, fetch: (Long, Long) -> RangedAnswer = honest(sealed)) =
+        CloudRanged.read(keys, id, sealed.copyOf(CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)), a, b, fetch)
 
     private fun openOriginal(bytes: ByteArray, forId: ByteArray = id, withKeys: CloudKeys = keys): ByteArray {
         val header = bytes.copyOf(CloudFormat.HEADER)
@@ -81,14 +89,11 @@ class CloudFormatTest {
         val c = CloudFormat.chunkSize(kind)
         val data = plain(c * 2 + 12345, 5)
         val sealed = sealOriginal(data)
-        val header = sealed.copyOf(CloudFormat.HEADER)
-        val fetch = { from: Long, to: Long -> sealed.copyOfRange(from.toInt(), to.toInt() + 1) }
         val windows = listOf(0L to 0L, 0L to 99L, (c - 10L) to (c + 10L), c.toLong() to (2L * c), (2L * c) to (data.size - 1L), 0L to (data.size - 1L), (data.size - 1L) to (data.size - 1L))
         for ((a, b) in windows) {
-            val got = CloudRanged.read(keys, id, header, sealed.size.toLong(), a, b, fetch)
-            assertArrayEquals("window $a..$b", data.copyOfRange(a.toInt(), b.toInt() + 1), got)
+            assertArrayEquals("window $a..$b", data.copyOfRange(a.toInt(), b.toInt() + 1), read(sealed, a, b))
         }
-        assertRejected("a range past the end") { CloudRanged.read(keys, id, header, sealed.size.toLong(), 0, data.size.toLong(), fetch) }
+        assertRejected("a range past the end") { read(sealed, 0, data.size.toLong()) }
     }
 
     @Test
@@ -97,11 +102,72 @@ class CloudFormatTest {
         val data = plain(c * 4, 6)
         val sealed = sealOriginal(data)
         var fetched = 0L
-        CloudRanged.read(keys, id, sealed.copyOf(CloudFormat.HEADER), sealed.size.toLong(), c * 2L + 5, c * 2L + 50) { from, to ->
+        var requests = 0
+        read(sealed, c * 2L + 5, c * 2L + 50) { from, to ->
             fetched += to - from + 1
-            sealed.copyOfRange(from.toInt(), to.toInt() + 1)
+            requests++
+            honest(sealed)(from, to)
         }
         assertEquals(c + CloudFormat.TAG.toLong(), fetched)
+        assertEquals("one ranged request per read", 1, requests)
+    }
+
+    @Test
+    fun aServerThatIgnoresTheRangeOrAnswersAnotherOneIsAnErrorNotSomethingToRead() {
+        val c = CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)
+        val data = plain(c * 2 + 10, 12)
+        val sealed = sealOriginal(data)
+        // 200 with the whole object (a provider that does not do Range)
+        assertRejected("a 200") { read(sealed, 5, 50) { _, _ -> RangedAnswer(200, null, sealed) } }
+        // 200 that even says the right range: still not a ranged answer
+        assertRejected("a 200 with the right header") { read(sealed, 5, 50) { f, t -> RangedAnswer(200, "bytes $f-$t/${sealed.size}", honest(sealed)(f, t).bytes) } }
+        // 206 for another range than the one asked, or with no Content-Range
+        assertRejected("another range") { read(sealed, 5, 50) { f, t -> RangedAnswer(206, "bytes ${f + 1}-${t + 1}/${sealed.size}", honest(sealed)(f, t).bytes) } }
+        assertRejected("no Content-Range") { read(sealed, 5, 50) { f, t -> RangedAnswer(206, null, honest(sealed)(f, t).bytes) } }
+        // the object is another length than the metadata says
+        assertRejected("another total") { read(sealed, 5, 50) { f, t -> RangedAnswer(206, "bytes $f-$t/${sealed.size + 1}", honest(sealed)(f, t).bytes) } }
+        assertRejected("cut short") { read(sealed, 5, 50) { f, t -> RangedAnswer(206, "bytes $f-$t/${sealed.size}", honest(sealed)(f, t).bytes.copyOf(10)) } }
+    }
+
+    @Test
+    fun theLengthOfARangedReadComesFromTheAuthenticatedMetadataNotFromTheServer() {
+        val c = CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)
+        val data = plain(c + 100, 13)
+        // Metadata that says a bigger file than the object holds: the last chunk is then asked for as a middle one and does not open.
+        val sealed = sealOriginal(data, entry().copy(size = data.size.toLong() + c))
+        assertRejected("a size that lies") { read(sealed, c + 10L, c + 20L) { f, t -> RangedAnswer(206, "bytes $f-$t/${CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, data.size + c.toLong())}", sealed.copyOfRange(f.toInt(), minOf(sealed.size, t.toInt() + 1))) } }
+        // The right metadata reads, whatever the server's headers say about other things.
+        val good = sealOriginal(data)
+        assertArrayEquals(data.copyOfRange(c + 10, c + 21), read(good, c + 10L, c + 20L))
+    }
+
+    @Test
+    fun aSealingStreamThatWasClosedOrCutShortNeverComesOutAsAValidObject() {
+        val fresh = CloudFormat.fresh(master, CloudFormat.KIND_THUMB, id)
+        // closed without finishing: poisoned, so finishing it later (or writing) throws and nothing valid was produced
+        val out = ByteArrayOutputStream()
+        val closed = SealingOutputStream(out, fresh.key, fresh.header, id, null, CloudFormat.chunkSize(CloudFormat.KIND_THUMB))
+        closed.write(plain(100))
+        closed.close()
+        try {
+            closed.finishStream()
+            fail("finished after close")
+        } catch (_: java.io.IOException) {
+        }
+        assertTrue("no last chunk was ever written", out.size() <= CloudFormat.HEADER)
+        // another length than promised
+        val short = SealingOutputStream(ByteArrayOutputStream(), fresh.key, fresh.header, id, null, CloudFormat.chunkSize(CloudFormat.KIND_THUMB), 200)
+        short.write(plain(100))
+        try {
+            short.finishStream()
+            fail("finished short")
+        } catch (_: java.io.IOException) {
+        }
+        try {
+            short.write(1)
+            fail("wrote after a refusal")
+        } catch (_: java.io.IOException) {
+        }
     }
 
     @Test
@@ -173,9 +239,34 @@ class CloudFormatTest {
         assertEquals("000000000000000000000500", CloudKeys.hex(CloudFormat.nonce(5, false)))
         assertNotEquals(CloudKeys.hex(CloudFormat.nonce(1, false)), CloudKeys.hex(CloudFormat.nonce(1, true)))
         assertNotEquals(CloudKeys.hex(CloudFormat.nonce(1, false)), CloudKeys.hex(CloudFormat.nonce(2, false)))
-        // JCA refuses to encrypt twice with one key and nonce, so the format could not even be written that way.
-        val cipher = CloudFormat.gcm(Cipher.ENCRYPT_MODE, ByteArray(32), CloudFormat.nonce(0, false), ByteArray(0))
-        assertEquals(16, cipher.doFinal(ByteArray(0)).size)
+        // JCA does NOT refuse a repeated key and nonce here: gcm() makes a new Cipher for every chunk. What keeps a key and a counter
+        // from ever being used twice is the fresh random salt of every object (the test below), not the library.
+        val a = CloudFormat.gcm(Cipher.ENCRYPT_MODE, ByteArray(32), CloudFormat.nonce(0, false), ByteArray(0)).doFinal(ByteArray(5))
+        val b = CloudFormat.gcm(Cipher.ENCRYPT_MODE, ByteArray(32), CloudFormat.nonce(0, false), ByteArray(0)).doFinal(ByteArray(5))
+        assertArrayEquals("the same key and nonce gave the same bytes: nothing stops a reuse but the salt", a, b)
+    }
+
+    @Test
+    fun everyObjectGetsAFreshSaltSoTwoSealsOfTheSameIdNeverShareAKeyOrAHeader() {
+        val a = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
+        val b = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
+        assertNotEquals(a.header.toList(), b.header.toList())
+        assertNotEquals(a.key.toList(), b.key.toList())
+        // The key is the one that header's salt gives: header and key are made together.
+        val salt = CloudFormat.parseHeader(a.header, CloudFormat.KIND_ORIGINAL)
+        assertArrayEquals(keys.objectKey(CloudFormat.KIND_ORIGINAL, id, salt), a.key)
+        // A whole object sealed twice (a thumbnail, an index segment, the key object) differs in its header too.
+        assertNotEquals(CloudSeal.seal(master, CloudFormat.KIND_THUMB, id, plain(10)).copyOf(24).toList(), CloudSeal.seal(master, CloudFormat.KIND_THUMB, id, plain(10)).copyOf(24).toList())
+    }
+
+    @Test
+    fun theIdInTheAssociatedDataIsZerosForAnIndexSegmentAndTheKeyObject() {
+        // Spec section 4: kinds 3 and 4 have no id; their AAD carries 32 zero bytes, and a segment opens only under that.
+        val sealed = CloudSeal.seal(master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, plain(50))
+        assertArrayEquals(plain(50), CloudSeal.open(master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, sealed))
+        assertRejected("a segment opened under an object's id") { CloudSeal.open(master, CloudFormat.KIND_INDEX, id, sealed) }
+        val header = sealed.copyOf(CloudFormat.HEADER)
+        assertArrayEquals("gcb1".toByteArray() + header + ByteArray(32), CloudFormat.aad(header, CloudFormat.NO_ID))
     }
 
     @Test
@@ -234,9 +325,49 @@ class CloudFormatTest {
     }
 
     @Test
+    fun aSegmentCarriesItsNumberAndAFirstLineThatThisVersionsEntryParserDrops() {
+        val a = entry()
+        val plain = CloudEntry.segment(7, listOf(a), replaces = listOf(1, 2, 3))
+        val first = String(plain, Charsets.UTF_8).lines().first()
+        val head = org.json.JSONObject(first)
+        assertEquals(setOf("seg", "seq", "replaces"), head.keys().asSequence().toSet())
+        assertEquals(1, head.getInt("seg"))
+        assertEquals(7, head.getInt("seq"))
+        assertNull("the first line is not an entry", CloudEntry.fromJson(first))
+        val seg = CloudEntry.parseSegment(plain)
+        assertEquals(7, seg.seq)
+        assertEquals(listOf(1, 2, 3), seg.replaces)
+        assertEquals(listOf(a), seg.entries)
+        // A segment with no first line (an older writer) is read with no number rather than refused.
+        val bare = CloudEntry.parseSegment(CloudEntry.lines(listOf(a)))
+        assertEquals(0, bare.seq)
+        assertEquals(listOf(a), bare.entries)
+    }
+
+    @Test
+    fun aLineOfANewerFormatIsSkippedAndNeverGuessedAt() {
+        val newer = org.json.JSONObject(entry().toJson()).put("v", 2).toString()
+        assertNull(CloudEntry.fromJson(newer))
+        assertNotNull(CloudEntry.fromJson(entry().toJson()))
+        val read = CloudEntry.parseLines((newer + "\n" + entry().toJson()).toByteArray())
+        assertEquals(1, read.size)
+    }
+
+    @Test
+    fun mergingKeepsAnyHashOfTheSameFileEvenWhenTheLatestWriteHasNone() {
+        val withHash = entry().copy(sha256 = "ab".repeat(32), atMs = 10)
+        val later = entry().copy(sha256 = null, atMs = 20, name = "renamed.jpg")
+        val merged = CloudEntry.merge(listOf(withHash, later)).single()
+        assertEquals("renamed.jpg", merged.name)
+        assertEquals("ab".repeat(32), merged.sha256)
+        // And with two hashes the latest one wins.
+        assertEquals("cd".repeat(32), CloudEntry.merge(listOf(withHash, later.copy(sha256 = "cd".repeat(32)))).single().sha256)
+    }
+
+    @Test
     fun aRepositoryOpensWithItsCodeAndNoOtherAndTheCheckSaysWhichIsWrong() {
-        val code = RecoveryCode.generate()
-        val other = RecoveryCode.generate()
+        val code = CloudCode.generate()
+        val other = CloudCode.generate()
         val m = CloudRepo.newMaster()
         val keyObject = CloudRepo.wrapMaster(code, m)
         assertArrayEquals(m, CloudRepo.unwrapMaster(code, keyObject))
@@ -248,8 +379,11 @@ class CloudFormatTest {
         assertEquals(CloudRepo.check(code), repo.check)
         // repo.json holds only the version and the check.
         assertEquals(setOf("gcb", "check"), org.json.JSONObject(String(CloudRepo.repoJson(code))).keys().asSequence().toSet())
-        assertNull(CloudRepo.parseRepo("{\"gcb\":1,\"check\":\"x\",\"extra\":2}".toByteArray()))
+        // A field this version does not know is ignored, and a newer version is still read (the caller refuses it).
+        assertEquals(CloudRepo.Repo(1, "x"), CloudRepo.parseRepo("{\"gcb\":1,\"check\":\"x\",\"extra\":2}".toByteArray()))
+        assertEquals(CloudRepo.Repo(2, "x"), CloudRepo.parseRepo("{\"gcb\":2,\"check\":\"x\",\"new\":{\"a\":1}}".toByteArray()))
         assertNull(CloudRepo.parseRepo("not json".toByteArray()))
+        assertNull(CloudRepo.parseRepo("{\"check\":\"x\"}".toByteArray()))
         // The key object is only the wrapped key: the master does not appear in it.
         assertFalse(String(keyObject, Charsets.ISO_8859_1).contains(String(m, Charsets.ISO_8859_1)))
     }
