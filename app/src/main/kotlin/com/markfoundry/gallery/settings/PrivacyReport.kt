@@ -186,8 +186,7 @@ object PrivacyReport {
                 "Each is deleted an hour after the edit was written, at the next start if the app was closed, or once a date change has checked out. " +
                 "One that could not be settled (the photo cannot be read, location access is off, or a copy could not be saved) stays until it can, " +
                 "or for 30 days when the photo cannot be read, after a copy of it is saved. " +
-                "After an unfinished change a copy of the photo as it was can be saved next to it, with its location, and after one an earlier version " +
-                "of the app left, what the photo held too (copied here for a moment on its way)",
+                "After an unfinished change a copy of the photo as it was can be saved next to it, with its location",
         ),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "date-write-*", "A photo while a new date is written into it and checked"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "location-*", "A photo while its location is removed and checked"),
