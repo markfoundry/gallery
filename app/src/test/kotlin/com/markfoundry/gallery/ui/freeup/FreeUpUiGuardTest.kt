@@ -133,6 +133,22 @@ class FreeUpUiGuardTest {
     }
 
     @Test
+    fun noNameOfAPhotoOrAFolderIsCutShort() {
+        // A long name wraps: an ellipsis would hide which photo or folder it is, on the screens that move or free them.
+        val cut = ui().flatMap { (rel, text) -> Regex("""maxLines\s*=\s*1\b|TextOverflow\.(Ellipsis|Clip)""").findAll(text).map { "$rel: ${it.value}" }.toList() }
+        assertEquals(emptyList<String>(), cut)
+    }
+
+    @Test
+    fun everyWayToFreeUpSpaceAndItsListOpensThemOnce() {
+        // A double tap on a card or a button must not push the screen twice (the Back button would then show the same screen again).
+        val root = SourceScan.code(File(SourceScan.main, "ui/AppRoot.kt"))
+        val calls = Regex("""nav\.navigate\(Route\.(FREEUP|FREED)\)([^\n]{0,40})""").findAll(root).map { it.groupValues[1] to it.groupValues[2] }.toList()
+        assertTrue("the routes are opened from somewhere", calls.size >= 3)
+        for ((route, rest) in calls) assertTrue("$route: $rest", rest.trimStart().startsWith("{ launchSingleTop = true }"))
+    }
+
+    @Test
     fun theEngineIsReachedThroughTheHostAndTheCardOnly() {
         val users = ui().filter { Regex("""\bFreeUp\.engine\(""").containsMatchIn(it.second) }.map { it.first.substringAfterLast('/') }.sorted()
         assertEquals(listOf("FreeUpCard.kt", "FreeUpHost.kt"), users)

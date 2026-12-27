@@ -828,6 +828,20 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun aMoveThatThrowsCountsOnlyWhatIsNewInTrash() {
+        engine.summaryAnswer = aSummary(verified = 100, verifiedBytes = 1, inTrash = 40, inTrashBytes = 4_000)
+        c.open()
+        engine.moveAnswer = { _, _, _ ->
+            engine.summaryAnswer = aSummary(verified = 75, verifiedBytes = 1, inTrash = 65, inTrashBytes = 6_500)
+            throw java.io.IOException("x")
+        }
+        c.askMove()
+        c.confirmMove()
+        assertEquals("65 in Trash now, 40 of them from before", 25, c.ui.value.result!!.moved)
+        assertEquals(2_500L, c.ui.value.result!!.movedBytes)
+    }
+
+    @Test
     fun aMoveWithNoAnswerAndNothingInTrashYetIsWaitingNotNothingMoved() {
         openReady()
         engine.moveAnswer = { _, _, _ ->

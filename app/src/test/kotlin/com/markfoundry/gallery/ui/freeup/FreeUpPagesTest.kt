@@ -587,6 +587,7 @@ class FreeUpPagesTest {
     fun howAMoveEndedIsAnnouncedWhenItShowsButTheChooseNumberIsNot() {
         assertTrue(resultPage(MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 3_000), inTrash = 3).headline().live)
         assertTrue(resultPage(MoveResult(MoveEnd.DECLINED, notMoved = 5), verified = 5).headline().live)
+        assertTrue(resultPage(MoveResult(MoveEnd.NO_ANSWER, waiting = 5)).headline().live)
         assertFalse(page(loaded()).headline().live)
         assertFalse(page(loaded(summary = aSummary(verified = 5, verifiedBytes = 5_000))).headline().live)
     }
