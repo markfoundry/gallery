@@ -378,6 +378,7 @@ class FreeUpPagesTest {
         assertEquals(FreeUpAction.STOP_MOVE, p.buttons()!!.primary!!.action)
         assertTrue(p.buttons()!!.primary!!.enabled)
         assertTrue(p.texts().contains(FreeUpText.MOVING_NOTE))
+        assertTrue("the user is told to leave the photos alone while they move", FreeUpText.MOVING_NOTE.endsWith("Leave these photos as they are until this is done."))
         assertNull(p.confirm)
     }
 
@@ -534,5 +535,30 @@ class FreeUpPagesTest {
             val p = page(loaded(summary = aSummary(verified = 5, verifiedBytes = 5_000)).copy(result = MoveResult(end, notMoved = 5)))
             assertEquals("$end", NoteTone.WARNING, p.notes().single().tone)
         }
+    }
+
+    @Test
+    fun theRowsForACopyJustWrittenAndForPhotosSharingACopyAreSaid() {
+        val kept = mapOf(KeptReason.COPY_JUST_WRITTEN to 40, KeptReason.SHARES_A_COPY to 3)
+        val rows = page(loaded(offer = anOffer(kept = kept))).blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows
+        assertEquals(
+            listOf(
+                "40 backed up very recently. Check again tomorrow, or after $DRIVE has been unplugged and plugged in again",
+                "3 identical to photos that have the same copy on $DRIVE. Only one of each is offered",
+            ),
+            rows,
+        )
+    }
+
+    @Test
+    fun aMoveWhoseEarlierRequestLandedLateOffersTrashAndSaysSo() {
+        val late = MoveResult(MoveEnd.DONE, moved = 0, landedEarlier = 200, notOffered = 4, batch = "")
+        val p = page(loaded(summary = aSummary(inTrash = 200, inTrashBytes = 1_000_000_000L, trashEndsSec = 1_800_000_000L)).copy(result = late))
+        assertEquals(FreeUpStep.RESULT, p.step)
+        assertTrue(p.texts().contains("4 are not offered any more (put in an album, tagged or given a date since the check) and stay on this phone."))
+        assertTrue(p.texts().contains("200 were moved by an earlier request and are in Trash too."))
+        assertTrue(p.texts().contains(FreeUpText.emptyTrashNow()))
+        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+        assertFalse("nothing of this request to put back", FreeUpAction.PUT_BACK in p.actions())
     }
 }

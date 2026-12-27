@@ -297,11 +297,10 @@ object FreeUpPages {
             add(FreeUpBlock.Note(ended, tone, endActions(r.end, s.verified, locale)))
         }
         FreeUpText.leftLines(r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
-        if (r.moved > 0) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
-        val primary = when {
-            r.moved > 0 -> act(FreeUpAction.OPEN_TRASH, locale = locale)
-            else -> null
-        }
+        // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
+        val inTrashNow = r.moved + r.landedEarlier > 0
+        if (inTrashNow) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
+        val primary = if (inTrashNow) act(FreeUpAction.OPEN_TRASH, locale = locale) else null
         val secondary = buildList {
             if (r.moved > 0 && r.batch.isNotEmpty() && s.inTrash > 0) add(act(FreeUpAction.PUT_BACK, locale = locale, enabled = !ui.busy))
             add(act(FreeUpAction.DONE, locale = locale))

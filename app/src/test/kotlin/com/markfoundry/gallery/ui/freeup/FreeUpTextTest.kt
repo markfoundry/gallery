@@ -26,7 +26,7 @@ class FreeUpTextTest {
 
     /** Every sentence the screens can say, for the sweeps below (one of each kind, none left out). */
     private fun everyText(): List<String> = buildList {
-        val r = MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 5_000_000, trashEndsSec = 1_800_000_000L, notMoved = 2, changed = 1, inUse = 1, copyMissing = 1, alreadyInTrash = 1, putBack = 1, waiting = 1, batch = "m1")
+        val r = MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 5_000_000, trashEndsSec = 1_800_000_000L, notMoved = 2, changed = 1, inUse = 1, copyMissing = 1, alreadyInTrash = 1, putBack = 1, waiting = 1, batch = "m1", notOffered = 1, landedEarlier = 1)
         for (reason in KeptReason.entries) add(FreeUpText.kept(reason, 5, drive, 30, US))
         for (reason in FreeUpRefusal.entries) add(FreeUpText.refusal(reason, drive))
         for (end in CheckEnd.entries) FreeUpText.checkEnded(end, 12, drive, US)?.let(::add)
@@ -146,6 +146,12 @@ class FreeUpTextTest {
         assertEquals("41 in private folders", FreeUpText.kept(KeptReason.PRIVATE_FOLDER, 41, drive, 30, US))
         assertEquals("18 not backed up as they are now", FreeUpText.kept(KeptReason.NOT_BACKED_UP_AS_NOW, 18, drive, 30, US))
         assertEquals("7 changed in the last day", FreeUpText.kept(KeptReason.CHANGED_TODAY, 7, drive, 30, US))
+        assertEquals(
+            "40 backed up very recently. Check again tomorrow, or after Backup SSD has been unplugged and plugged in again",
+            FreeUpText.kept(KeptReason.COPY_JUST_WRITTEN, 40, drive, 30, US),
+        )
+        assertEquals("1 identical to a photo that has the same copy on Backup SSD. Only one of them is offered", FreeUpText.kept(KeptReason.SHARES_A_COPY, 1, drive, 30, US))
+        assertEquals("12 identical to photos that have the same copy on Backup SSD. Only one of each is offered", FreeUpText.kept(KeptReason.SHARES_A_COPY, 12, drive, 30, US))
         assertEquals("5 from the last year", FreeUpText.kept(KeptReason.RECENT, 5, drive, 365, US))
         assertEquals("3 from the last 7 days", FreeUpText.kept(KeptReason.RECENT, 3, drive, 7, US))
     }
@@ -237,7 +243,7 @@ class FreeUpTextTest {
         assertEquals("Move 9,790 items to Trash?", FreeUpText.moveTitle(9_790, US))
         assertEquals("Move 1 item to Trash?", FreeUpText.moveTitle(1, US))
         val body = FreeUpText.moveBody(drive)
-        assertTrue(body.startsWith("Each one matched its copy on Backup SSD."))
+        assertTrue(body.startsWith("Each one was checked against its copy on Backup SSD."))
         assertTrue(body.contains("When Trash is emptied, Backup SSD holds the only copy. Keep it safe."))
         assertTrue(body.contains("you can put them back"))
         assertEquals("Move to Trash", FreeUpText.actionLabel(FreeUpAction.CONFIRM_MOVE))
@@ -296,20 +302,24 @@ class FreeUpTextTest {
 
     @Test
     fun whatWasLeftAloneIsCountedInPlainWords() {
-        val r = MoveResult(MoveEnd.DONE, moved = 10, changed = 18, inUse = 2, copyMissing = 3, alreadyInTrash = 3, putBack = 1, waiting = 4)
+        val r = MoveResult(MoveEnd.DONE, moved = 10, changed = 18, inUse = 2, copyMissing = 3, alreadyInTrash = 3, putBack = 1, waiting = 4, notOffered = 5, landedEarlier = 6)
         assertEquals(
             listOf(
                 "18 changed since the check and stay on this phone.",
+                "5 are not offered any more (put in an album, tagged or given a date since the check) and stay on this phone.",
                 "2 are in use by another change and stay on this phone.",
                 "3 did not match their copy on Backup SSD at the last look and stay on this phone.",
                 "Left alone: 3 were already in Trash or gone.",
                 "1 changed while it was moved and was put back.",
+                "6 were moved by an earlier request and are in Trash too.",
                 "4 are waiting for Android. Open Free up space again to see where they ended up.",
             ),
             FreeUpText.leftLines(r, drive, US),
         )
         assertEquals(emptyList<String>(), FreeUpText.leftLines(MoveResult(MoveEnd.DONE, moved = 10), drive, US))
-        assertEquals(10 + 18 + 2 + 3 + 3 + 1 + 4, FreeUpText.total(r))
+        assertEquals(10 + 18 + 2 + 3 + 3 + 1 + 4 + 5 + 6, FreeUpText.total(r))
+        assertEquals("1 is not offered any more (put in an album, tagged or given a date since the check) and stays on this phone.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, notOffered = 1), drive, US).single())
+        assertEquals("1 was moved by an earlier request and is in Trash too.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, landedEarlier = 1), drive, US).single())
     }
 
     @Test

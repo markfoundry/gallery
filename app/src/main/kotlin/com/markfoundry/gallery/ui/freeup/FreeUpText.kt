@@ -115,6 +115,10 @@ object FreeUpText {
             KeptReason.SAME_VOLUME -> "$c on the same storage as ${drive(drive)}"
             KeptReason.PARTNER_KEPT -> "$c kept because the photo they go with stays"
             KeptReason.IN_PROGRESS -> "$c already moving, in Trash or freed"
+            KeptReason.COPY_JUST_WRITTEN -> "$c backed up very recently. Check again tomorrow, or after ${drive(drive)} has been unplugged and plugged in again"
+            KeptReason.SHARES_A_COPY ->
+                if (count == 1) "1 identical to a photo that has the same copy on ${drive(drive)}. Only one of them is offered"
+                else "$c identical to photos that have the same copy on ${drive(drive)}. Only one of each is offered"
         }
     }
 
@@ -264,7 +268,7 @@ object FreeUpText {
     fun moveTitle(count: Int, locale: Locale = Locale.getDefault()): String = "Move ${items(count, locale)} to Trash?"
 
     fun moveBody(drive: String): String =
-        "Each one matched its copy on ${drive(drive)}. When Trash is emptied, ${drive(drive)} holds the only copy. Keep it safe. " +
+        "Each one was checked against its copy on ${drive(drive)}. When Trash is emptied, ${drive(drive)} holds the only copy. Keep it safe. " +
             "Until then you can put them back."
 
     /** What Android will ask, for the Ready screen. Null when it will not ask. */
@@ -287,7 +291,7 @@ object FreeUpText {
     fun moving(moved: Int, total: Int, locale: Locale = Locale.getDefault()): String =
         if (total <= 0) "Moving to Trash" else "Moving ${n(moved, locale)} of ${n(total, locale)} to Trash"
 
-    const val MOVING_NOTE = "Each photo is checked once more before it moves, so the number can drop. Android may ask you to allow it."
+    const val MOVING_NOTE = "Each photo is checked once more before it moves, so the number can drop. Android may ask you to allow it. Leave these photos as they are until this is done."
     const val STOPPING = "Stopping after this batch."
 
     // ---- Result (screen 5) ----
@@ -326,17 +330,19 @@ object FreeUpText {
     const val NO_ANSWER = "Android has not answered yet. Open Free up space again to see what moved."
 
     /** Everything a move saw, counted once (the total the "4,000 of 9,790" line uses). */
-    fun total(r: MoveResult): Int = r.moved + r.notMoved + r.changed + r.inUse + r.copyMissing + r.alreadyInTrash + r.putBack + r.waiting
+    fun total(r: MoveResult): Int = r.moved + r.landedEarlier + r.notMoved + r.changed + r.inUse + r.copyMissing + r.alreadyInTrash + r.putBack + r.waiting + r.notOffered
 
     /** The counts of what was left alone, each one only when it is not zero. */
     fun leftLines(r: MoveResult, drive: String, locale: Locale = Locale.getDefault()): List<String> {
         val d = drive(drive)
         return buildList {
             if (r.changed > 0) add("${n(r.changed, locale)} changed since the check and stay on this phone.")
+            if (r.notOffered > 0) add("${n(r.notOffered, locale)} ${if (r.notOffered == 1) "is" else "are"} not offered any more (put in an album, tagged or given a date since the check) and ${if (r.notOffered == 1) "stays" else "stay"} on this phone.")
             if (r.inUse > 0) add("${n(r.inUse, locale)} are in use by another change and stay on this phone.")
             if (r.copyMissing > 0) add("${n(r.copyMissing, locale)} did not match their copy on $d at the last look and stay on this phone.")
             if (r.alreadyInTrash > 0) add("Left alone: ${n(r.alreadyInTrash, locale)} ${if (r.alreadyInTrash == 1) "was" else "were"} already in Trash or gone.")
             if (r.putBack > 0) add("${n(r.putBack, locale)} changed while ${if (r.putBack == 1) "it was" else "they were"} moved and ${if (r.putBack == 1) "was" else "were"} put back.")
+            if (r.landedEarlier > 0) add("${n(r.landedEarlier, locale)} ${if (r.landedEarlier == 1) "was" else "were"} moved by an earlier request and ${if (r.landedEarlier == 1) "is" else "are"} in Trash too.")
             if (r.waiting > 0) add("${n(r.waiting, locale)} ${if (r.waiting == 1) "is" else "are"} waiting for Android. Open Free up space again to see where ${if (r.waiting == 1) "it" else "they"} ended up.")
         }
     }
