@@ -1272,18 +1272,97 @@ class ReplaceEngineTest {
         assertTrue(backups.dir.listFiles()!!.isEmpty())
     }
 
+    /** What an older build left on disk the moment it started writing [edit] over [photo]: the pending copy and the write note, no copy of the new bytes. */
+    private fun olderBuildsWriteNote(photo: ByteArray = old, edit: File = newFile, older: BackupNote? = null) {
+        backups.prepare(item.id)!!.writeBytes(photo)
+        backups.begin(BackupNote(item.id, false, item.mime, item.name, item.relativePath, Fingerprint.of(photo.inputStream()), Fingerprint.of(edit), BackupState.WRITING, 0, older = older))
+        assertFalse(backups.editFile(item.id).exists())
+    }
+
     @Test
-    fun aWriteNoteAnOlderBuildLeftWithoutTheNewBytesTakesWhatItCannotProveForAnotherAppsSave() {
-        // An older build kept no copy of the new bytes: a start of them cannot be proved ours, so the photo is left as it is and the original
-        // is saved next to it (nothing is lost, nothing is written over a photo that may be another app's).
-        backups.prepare(item.id)!!.writeBytes(old)
-        backups.begin(BackupNote(item.id, false, item.mime, item.name, item.relativePath, Fingerprint.of(phone.original), Fingerprint.of(newFile), BackupState.WRITING, 0))
+    fun aWriteNoteAnOlderBuildLeftSavesWhatThePhotoHeldAndThenPutsTheOriginalBack() {
+        // An older build kept no copy of the new bytes: a start of them cannot be proved ours, so what the photo holds is saved as a copy and
+        // the original goes back over it, as that build did (taking it for another app's save would leave the cut-short photo in place).
+        olderBuildsWriteNote()
         phone.original.writeBytes(new.copyOf(100))
-        assertEquals(0, runBlocking { engine.recover(now) })
-        assertArrayEquals(new.copyOf(100), phone.original.readBytes())
-        assertEquals(listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
-        assertArrayEquals(old, phone.copies.single().second)
+        assertEquals(1, runBlocking { engine.recover(now) })
+        assertArrayEquals("the original is back", old, phone.original.readBytes())
+        assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(new.copyOf(100), phone.copies.single().second)
+        assertTrue("the copy made on the way and the mark go with the note", backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aWriteNoteAnOlderBuildLeftOverAStartOfTheOriginalPutsItBackWithNoCopy() {
+        olderBuildsWriteNote()
+        phone.original.writeBytes(old.copyOf(1_000))
+        assertEquals(1, runBlocking { engine.recover(now) })
+        assertArrayEquals(old, phone.original.readBytes())
+        assertTrue(phone.copies.isEmpty())
         assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aWriteNoteAnOlderBuildLeftOverAPhotoLongerThanTheNewBytesIsAnotherAppsSave() {
+        olderBuildsWriteNote()
+        val other = ByteArray(4_000) { (it * 3 + 9).toByte() }
+        phone.original.writeBytes(other)
+        assertEquals(0, runBlocking { engine.recover(now) })
+        assertOriginalSavedAsACopyAndPhotoLeft(other)
+    }
+
+    @Test
+    fun aWriteNoteAnOlderBuildLeftWaitsWhileTheAppsFolderIsFullAndSavesThePhotoOnceThereIsRoom() {
+        // The likeliest way such a note is still there: that build's comparison copy failed on a full disk, and it waited.
+        olderBuildsWriteNote()
+        phone.original.writeBytes(new.copyOf(100))
+        phone.appFolderFull = true
+        assertEquals(0, runBlocking { engine.recover(now) })
+        assertTrue(phone.copies.isEmpty())
+        assertArrayEquals("nothing is written on a guess", new.copyOf(100), phone.original.readBytes())
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        assertFalse("the part of the copy that was written goes", backups.probeFile(item.id).exists())
+        phone.appFolderFull = false
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(old, phone.original.readBytes())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aWriteNoteAnOlderBuildLeftIsSavedOnceHoweverOftenItsSettleCannotFinishAndAgainWhenThePhotoChanged() {
+        olderBuildsWriteNote()
+        phone.original.writeBytes(new.copyOf(100))
+        // No media management, and the original cannot be saved as a copy yet: the note waits after the photo was saved.
+        phone.canManage = false
+        phone.refuseCopyNamed = "_original"
+        repeat(3) { runBlocking { restart().recover(now) } }
+        assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        // Another app saves something else over it meanwhile: that is saved too, it is not covered by the first copy.
+        val other = ByteArray(200) { (it * 3 + 9).toByte() }
+        phone.original.writeBytes(other)
+        repeat(2) { runBlocking { restart().recover(now) } }
+        assertEquals(2, phone.copies.size)
+        assertArrayEquals(other, phone.copies.last().second)
+        // The original can be saved now: it is, the photo stays as it is (it cannot be written back without asking), and the note is settled.
+        phone.refuseCopyNamed = null
+        runBlocking { restart().recover(now) }
+        assertEquals(listOf("IMG_7_unfinished.jpg", "IMG_7_unfinished.jpg", "IMG_7_original.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(other, phone.original.readBytes())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aChainedWriteNoteAnOlderBuildLeftPutsTheFirstEditBackAndKeepsTheCameraOriginal() {
+        val second = firstReplaceThenSecondBytes()
+        olderBuildsWriteNote(photo = new, edit = second, older = backups.kept(item.id)!!)
+        phone.original.writeBytes(second.readBytes().copyOf(100))
+        assertEquals(1, runBlocking { engine.recover(now) })
+        assertArrayEquals("the first edit is back", new, phone.original.readBytes())
+        assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
+        assertNoWriteLeftOver()
+        assertCameraOriginalStillUndoable()
     }
 
     /** A first replace that landed, whose pending copy became the kept file, and whose note could not be saved (a kill there leaves the same disk). */

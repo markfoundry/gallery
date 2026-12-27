@@ -115,8 +115,32 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
      */
     fun editFile(id: Long) = File(dir, "$id.new")
 
-    /** What an older build wrote for one comparison; this build writes none, and deletes one wherever it finds it. */
+    /**
+     * A copy of the photo for a moment: what it holds under a write note an older build left, on its way to the library as a copy
+     * ([ReplaceEngine]). Deleted at once, and wherever one is found (an older build wrote one for each comparison).
+     */
     fun probeFile(id: Long) = File(dir, "$id.probe")
+
+    /**
+     * Says that what the photo held under [id]'s write note an older build left was saved as a copy already, and names those bytes (their
+     * size and SHA-256): a settle that could not finish saves the same photo once, and a photo that changed since is saved again. It goes with
+     * the write note.
+     */
+    private fun heldMark(id: Long) = File(dir, "$id.held")
+
+    private fun heldText(print: Fingerprint) = "${print.size} ${print.sha256}"
+
+    /** What the photo held ([print]) under [id]'s write note was saved as a copy already ([heldMark]). */
+    fun heldSaved(id: Long, print: Fingerprint): Boolean = runCatching { heldMark(id).readText() == heldText(print) }.getOrDefault(false)
+
+    /** Records that [print] was saved as a copy under [id]'s write note; false when the mark could not be made. */
+    fun markHeldSaved(id: Long, print: Fingerprint): Boolean = try {
+        heldMark(id).writeText(heldText(print))
+        sync(heldMark(id))
+        true
+    } catch (_: Exception) {
+        false
+    }
 
     /**
      * An empty file that says the pending copy of [id]'s write note is already in the library as a verified copy ([ReplaceEngine]): a settle
@@ -164,11 +188,12 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         false
     }
 
-    /** The pending copy goes, and what goes with it ([editFile], [savedMark]): only once the note no longer says the write is unfinished. */
+    /** The pending copy goes, and what goes with it ([editFile], [savedMark], [heldMark]): only once the note no longer says the write is unfinished. */
     private fun endWrite(id: Long) {
         pendingFile(id).delete()
         editFile(id).delete()
         savedMark(id).delete()
+        heldMark(id).delete()
     }
 
     /** Records that [note]'s original (already copied into [pendingFile] and checked) is about to be overwritten. */
@@ -314,6 +339,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         pendingFile(id).delete()
         editFile(id).delete()
         savedMark(id).delete()
+        heldMark(id).delete()
         keptFile(id).delete()
         noteFile(id).delete()
         File(dir, "$id.json.tmp").delete()
