@@ -1085,6 +1085,21 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aProviderWhoseEtagIsAnotherOneEveryTimeEndsTheRunAtItsFirstFileInsteadOfFailingEveryFileOfTheLibrary() {
+        rig.server.randomEtags = true
+        val sources = (1L..6L).map { phone.add(it, size = 300) }
+        val r = engine().run(sources)
+        assertEquals(BackupEnd.Cloud(CloudWhy.UNVERIFIABLE_ETAG), r.end)
+        assertEquals(0, r.copied)
+        val keys = rig.server.requests("PUT").map { it.key }.filter { it.startsWith("o/") || it.startsWith("t/") }.toSet()
+        assertTrue("one file used its tries and the run ended: $keys", keys.size <= 2)
+        assertTrue("five tries and not five per file: ${rig.server.requests("PUT").size}", rig.server.requests("PUT").size <= 6)
+        val m = BackupMessages.cloud(CloudWhy.UNVERIFIABLE_ETAG, r)
+        assertEquals("This bucket's answers cannot be checked", m.title)
+        assertTrue(m.body, "ETag" in m.body && "another endpoint or another provider" in m.body && "bills for" in m.body)
+    }
+
+    @Test
     fun aRetryOfAWriteWaitsAtLeastASecondEvenWhenTheBucketSaysZero() {
         val a = phone.add(1, size = 300)
         rig.server.inject(times = 1, fault = Fault.Status(429, "SlowDown", headers = mapOf("Retry-After" to "0"))) { it.method == "PUT" && it.key == "o/" + rig.idOf(a) }

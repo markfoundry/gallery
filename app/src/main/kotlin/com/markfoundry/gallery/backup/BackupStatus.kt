@@ -277,6 +277,12 @@ object BackupMessages {
                 BackupMessage.Tone.ERROR, "This folder holds something else",
                 "The key file in this folder is not one ${AppInfo.NAME} wrote (it is far too big), so nothing was read or changed. Use another folder in the bucket.",
             )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.UNVERIFIABLE_ETAG -> BackupMessage(
+                BackupMessage.Tone.ERROR, "This bucket's answers cannot be checked",
+                before + "${AppInfo.NAME} compares the fingerprint (the ETag) a bucket answers with what it sent. This bucket answered a different one every time for the same bytes, though the copy it holds is the right size, " +
+                    "so a damaged copy could not be told from a good one and the backup stopped. The cause is this provider's fingerprint or something on the way that changes the data. " +
+                    "Try another endpoint or another provider. The tries may have left copies of the file in the bucket, which your provider bills for: delete them with its own tools.",
+            )
             com.markfoundry.gallery.backup.cloud.CloudWhy.NEWER_FORMAT -> BackupMessage(
                 BackupMessage.Tone.ERROR, "This backup was made by a newer ${AppInfo.NAME}",
                 "Update ${AppInfo.NAME} to read or add to it. Nothing was changed in the bucket.",

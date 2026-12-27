@@ -278,7 +278,28 @@ class S3Client(
 
     /** Writes [bytes] as [name] with `x-amz-meta-*` [meta]. */
     fun put(name: String, bytes: ByteArray, len: Int = bytes.size, meta: Map<String, String> = emptyMap(), sha256: String = SigV4.sha256Hex(bytes, 0, len)) {
-        exec(BucketCall("PUT", key(name), headers = meta + ("Content-Type" to OCTETS), body = body(bytes, len), payloadSha256 = sha256), verify = { r -> checkEtag(r, bytes, len) { head(name)?.length } }).close()
+        try {
+            exec(BucketCall("PUT", key(name), headers = meta + ("Content-Type" to OCTETS), body = body(bytes, len), payloadSha256 = sha256), verify = { r -> checkEtag(r, bytes, len) { head(name)?.length } }).close()
+        } catch (e: S3Error) {
+            throw whenEveryTryFailedItsEtag(e, len) { head(name)?.length }
+        }
+    }
+
+    /**
+     * A write whose every try came back with an ETag that is not the MD5 of what was sent ([CHECKSUM_MISMATCH] after the last try) is looked at once more: when the object the
+     * provider holds is **the right size**, the ETags were never the same twice (the same one twice is a form of its own, [checkEtag]), so this provider's ETag cannot tell a
+     * damaged copy from a good one, and every file would fail the same five times, each refused write left as a billed version. That ends the run
+     * ([CloudWhy.UNVERIFIABLE_ETAG]) instead. A wrong size is a damaged write of this file alone, as before. Anything else [e] says is passed on.
+     */
+    private fun whenEveryTryFailedItsEtag(e: S3Error, len: Int, storedLength: () -> Long?): IOException {
+        if (e.code != CHECKSUM_MISMATCH) return e
+        val stored = try {
+            storedLength()
+        } catch (x: IOException) {
+            if (x is InterruptedIOException || x is CloudFailure) throw x
+            null
+        }
+        return if (stored == len.toLong()) CloudUnavailable(CloudWhy.UNVERIFIABLE_ETAG, e) else e
     }
 
     /**
@@ -289,11 +310,12 @@ class S3Client(
      *
      * **The first ETag of 32 hex characters that is not the MD5 is an error**: the write is asked for again (a flipped bit of the right length looks the
      * same as a provider of another form until it is written twice). Only when **the same bytes are written again and come back with the same ETag again**,
-     * and [storedLength] (the object's length from a `HEAD`, a part's size from a listing of the parts) says what the provider holds is as long as what was sent,
-     * is it the provider's ETag that is of another form: ETags are then **not compared again for the rest of the run**. What stays is the length of every write
-     * (a `HEAD` or a listing on the first answer of that form) and the checks on what is read back; nothing here claims the signed hash is checked by the provider.
-     * A flipped bit that gives the same wrong ETag twice, of the right length, is not told from such a provider: the files' own seals (every object is
-     * authenticated when it is read) are what catches it.
+     * and [storedLength] (the object's length from a `HEAD`, a part's size from a listing of the parts: asked **on that second answer**, never on the first) says what the
+     * provider holds is as long as what was sent, is it the provider's ETag that is of another form: ETags are then **not compared again for the rest of the run**, and
+     * that one length is the only check of a write that is made of the kind. What stays are the checks on what is read back (every object is authenticated when it is read);
+     * nothing here claims the signed hash is checked by the provider. A flipped bit that gives the same wrong ETag twice, of the right length, is not told from such a
+     * provider. **ETags that are never the same twice** for the same bytes are no form of any provider: after the last try the length is asked once ([whenEveryTryFailedItsEtag]),
+     * and a right one ends the run in words of its own.
      */
     private fun checkEtag(r: HttpResponse, bytes: ByteArray, len: Int, storedLength: () -> Long?) {
         if (!etagsComparable) return
@@ -375,8 +397,12 @@ class S3Client(
 
     /** Uploads one part; returns its ETag. The server checks [sha256] (the real hash) against what arrived. */
     fun uploadPart(name: String, uploadId: String, number: Int, bytes: ByteArray, len: Int, sha256: String): String {
-        exec(BucketCall("PUT", key(name), listOf("partNumber" to number.toString(), "uploadId" to uploadId), mapOf("Content-Type" to OCTETS), body(bytes, len), sha256), verify = { r -> checkEtag(r, bytes, len) { partLength(name, uploadId, number) } }).use { r ->
-            return r.header("ETag") ?: throw S3Error(r.code, "NoETag")
+        try {
+            exec(BucketCall("PUT", key(name), listOf("partNumber" to number.toString(), "uploadId" to uploadId), mapOf("Content-Type" to OCTETS), body(bytes, len), sha256), verify = { r -> checkEtag(r, bytes, len) { partLength(name, uploadId, number) } }).use { r ->
+                return r.header("ETag") ?: throw S3Error(r.code, "NoETag")
+            }
+        } catch (e: S3Error) {
+            throw whenEveryTryFailedItsEtag(e, len) { partLength(name, uploadId, number) }
         }
     }
 

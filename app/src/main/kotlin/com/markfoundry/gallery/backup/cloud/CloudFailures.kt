@@ -43,6 +43,12 @@ enum class CloudWhy {
 
     /** The key object in the folder is not one this app wrote (it is far larger than a key object can be): nothing is read or changed. */
     BAD_REPOSITORY,
+
+    /**
+     * A write used all its tries and every answer carried an ETag that is not the MD5 of what was sent, never the same one twice, while the object the provider holds is the right
+     * size: the provider's ETag cannot be told from a damaged copy, so the run ends instead of failing every file of the library the same way.
+     */
+    UNVERIFIABLE_ETAG,
 }
 
 /** A [TargetUnavailable] or [TargetFull] that says why: the run ends, and the page names it. */

@@ -181,18 +181,59 @@ class S3ClientTest {
     }
 
     @Test
-    fun aBitFlipThatKeepsHappeningInAnotherPlaceEachTimeFailsTheWriteAndNeverSwitchesTheCheckOff() {
+    fun aBitFlipThatKeepsHappeningInAnotherPlaceEachTimeEndsTheRunAfterTheLastTryAndNeverSwitchesTheCheckOff() {
         rig.server.flipsBit = true
         val s3 = s3
         try {
             s3.put("o/flips", ByteArray(50) { 7 })
             fail("a damaged write was believed for its length")
-        } catch (e: S3Error) {
-            assertEquals("ChecksumMismatch", e.code)
+        } catch (e: CloudUnavailable) {
+            assertEquals(CloudWhy.UNVERIFIABLE_ETAG, e.why)
+            assertEquals("ChecksumMismatch", (e.cause as S3Error).code)
         }
         assertTrue(s3.etagsComparable)
         assertEquals("asked for again five times before it was given up", 5, rig.server.requests("PUT").count { it.key == "pre/o/flips" })
-        assertEquals("a different ETag each time is no provider's form: no HEAD", 0, rig.server.requests("HEAD").size)
+        assertEquals("a different ETag each time is no provider's form: the length is asked once, after the last try and not before", 1, rig.server.requests("HEAD").size)
+        assertEquals("and it is the one that tells", 5, rig.server.requests.indexOfFirst { it.method == "HEAD" })
+    }
+
+    @Test
+    fun aProviderWhoseEtagIsAnotherOneEveryTimeForTheSameBytesEndsTheRunWithOwnWordsAfterTheLastTryOfThePlainWriteAndOfAPart() {
+        rig.server.randomEtags = true
+        val s3 = s3
+        val bytes = ByteArray(50) { 7 }
+        try {
+            s3.put("o/random", bytes)
+            fail("an ETag that tells nothing was believed")
+        } catch (e: CloudUnavailable) {
+            assertEquals(CloudWhy.UNVERIFIABLE_ETAG, e.why)
+        }
+        assertEquals(5, rig.server.requests("PUT").count { it.key == "pre/o/random" })
+        assertEquals("the stored length was asked once", 1, rig.server.requests("HEAD").count { it.key == "pre/o/random" })
+        assertTrue("never the same twice, so never a form of its own: the comparison stays", s3.etagsComparable)
+        // A part: the same, with its size read from the listing of parts, once.
+        val upload = s3.createUpload("o/big", emptyMap())
+        try {
+            s3.uploadPart("o/big", upload, 1, bytes, bytes.size, com.markfoundry.gallery.net.SigV4.sha256Hex(bytes))
+            fail("an ETag that tells nothing was believed for a part")
+        } catch (e: CloudUnavailable) {
+            assertEquals(CloudWhy.UNVERIFIABLE_ETAG, e.why)
+        }
+        assertEquals(5, rig.server.requests("PUT").count { it.has("partNumber") })
+        assertEquals(1, rig.server.requests("GET").count { it.has("part-number-marker") })
+    }
+
+    @Test
+    fun aWrongLengthAfterTheLastTryIsOnlyThatFilesFailureAndNeverEndsTheRun() {
+        rig.server.storesWrong = true
+        try {
+            s3.put("o/short", ByteArray(50) { 7 })
+            fail("a wrong write was believed")
+        } catch (e: S3Error) {
+            assertEquals("ChecksumMismatch", e.code)
+        }
+        // The same wrong answer comes back each time, so the length is asked on every repeat (four times) and once more after the last try: and it is always wrong.
+        assertEquals(5, rig.server.requests("HEAD").size)
     }
 
     @Test

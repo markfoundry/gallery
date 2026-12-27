@@ -85,6 +85,10 @@ class FakeS3Server(
     /** The next this many plain PUTs and parts answer an ETag that is not the MD5, then the right one (the same provider, early on). */
     @Volatile var wrongEtagCount = 0
 
+    /** When set, every write answers an ETag of 32 hex characters that is **another one each time** (for the same bytes too) and is the MD5 of nothing: a provider whose ETag cannot tell anything. The bytes are stored right. */
+    @Volatile var randomEtags = false
+    private var randoms = 0
+
     /** When set, a `Range` header is ignored and the whole object comes back with `200` (a server that does not honour it). */
     @Volatile var ignoresRange = false
 
@@ -297,6 +301,7 @@ class FakeS3Server(
 
     /** What a write answers as its ETag: the right one, except for the bad answers a test asked for. */
     private fun answeredEtag(b: ByteArray): String {
+        if (randomEtags) return "\"" + hex(MessageDigest.getInstance("SHA-256").digest(b + (randoms++).toString().toByteArray())).take(32) + "\""
         if (wrongEtags) return etag(b + 1)
         if (wrongEtagCount > 0) {
             wrongEtagCount--
