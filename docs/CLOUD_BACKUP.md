@@ -307,6 +307,11 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
   keep it on Wi-Fi. Resuming a half-done multipart upload after such a cut is **out of version 1**; when it is built, the
   re-encryption **must reuse the same key and counters only if the file's size and modified time are unchanged, and take a
   fresh salt otherwise** (a key and counter reused for different bytes breaks AES-GCM).
+- **Android 15's time limit:** when the system cuts a `dataSync` foreground job it calls `onTimeout` on WorkManager's
+  `SystemForegroundService` (the manifest declares that service with `foregroundServiceType="dataSync"`, and the
+  library's version has `onTimeout`; read in the library, not run on a device). The worker is stopped, the streaming
+  `PUT` notices at its next body slice and ends with an `InterruptedIOException`, the engine ends the run as stopped, and
+  the job is retried by WorkManager. Nothing is left half-committed: an entry is written only after the object is complete.
 - One phone per prefix is assumed (two phones on one prefix both work and share ids, but see the upload-id rule above).
 - Wi-Fi only (an unmetered network); "charging only" is on by default and can be turned off.
 - A progress notification is counts only.
@@ -348,6 +353,12 @@ truncation, ranged reads, multipart, a kill mid-upload, a lost ledger, a lost st
 unreadable segment, a missing or foreign `k`, a repository of a newer format, a clock an hour off, retries and back-off, a
 refused key, a missing bucket, a redirect, consent withdrawn mid-run, and that no key, secret or name appears in any request
 or in the bucket. Every new test was run against a mutated copy of the code it guards (the code was edited, not reverted).
+
+**Screens checked on an emulator** (no real service, no real key; a host under `.invalid`, which never resolves): the cloud
+form and its messages for an empty form, a web address that is not https and an unreachable host; the consent sheet naming
+the exact host and bucket; the destination page with a saved bucket (consent, "only while charging", the screen-lock check
+before "Show the recovery code", the "Stop using this bucket" dialog and its reset). The recovery-code step and the
+"existing backup" step need a reachable bucket and are covered by unit tests, not seen on a screen.
 
 **What only a real bucket can confirm, and was not done here:** the whole B2 list above, a real first run with real
 credentials, a first backup of a 100 GB library, the Android 15 `dataSync` time limit on a device, and the phone's real
