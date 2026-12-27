@@ -169,13 +169,13 @@ object BackupMessages {
     /**
      * Two different things, each said only as far as it is true: files the bucket lacks (a file that is still on this phone is copied again by
      * the next backup; one that is not stays lost), and index parts that cannot be read (the files are still in the bucket; their list is rebuilt
-     * from the files' own records, a few hundred per run).
+     * from the files' own records, up to 500 per run, and the next run goes on until every file is back in it).
      */
     private fun lossWords(r: BackupResult): Pair<String, String> {
         val gone = if (r.lost > 0) "${r.lost} ${if (r.lost == 1) "file" else "files"} in the bucket ${if (r.lost == 1) "is" else "are"} missing or unreadable" else null
         val goneBody = "One that is still on this phone is copied again by the next backup, one that is not stays missing. Check the bucket in your provider's account: it may still hold older versions of what is missing."
         val list = if (r.damaged > 0) "The bucket's list of files is incomplete (${r.damaged} ${if (r.damaged == 1) "part of it" else "parts of it"} cannot be read)" else null
-        val listBody = "The files themselves are not affected: ${AppInfo.NAME} puts what the list lacks back into it from the files' own records, a few hundred at a time. This note stays, because the missing part cannot be replaced."
+        val listBody = "The files themselves are not affected: ${AppInfo.NAME} puts what the list lacks back into it from the files' own records, up to 500 each time you back up, until every file is back in it. This note stays, because the missing part cannot be replaced."
         return when {
             gone != null && list != null -> gone to "$goneBody $list. $listBody"
             gone != null -> gone to goneBody

@@ -132,6 +132,8 @@ class BackupMessagesTest {
         assertEquals(BackupMessage.Tone.WARNING, m.tone)
         assertEquals("The bucket's list of files is incomplete (2 parts of it cannot be read)", m.title)
         assertTrue(m.body, "files themselves are not affected" in m.body)
+        // A cloud run starts only when the user presses Back up now, so it is not said to go on by itself: 500 each time, until every file is back.
+        assertTrue(m.body, "up to 500 each time you back up, until every file is back in it" in m.body && "a few hundred" !in m.body)
         assertFalse("a part of a list is not copied again: ${m.body}", "copied again" in m.body)
         assertEquals("The bucket's list of files is incomplete (1 part of it cannot be read)", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, damaged = 1), "")!!.title)
         // Both together: the files first, then the list.

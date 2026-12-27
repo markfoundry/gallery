@@ -243,7 +243,7 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
     otherwise good run) until a later check finds it put right;
   - an object **no entry names** (a kill between the last byte and the entry, or an index segment that is gone) gets its entry
     rebuilt from its own metadata block, with one ranged read of its first 2088 bytes (an object that does not open, or that is
-    not the length its block says, is left alone; at most 500 per run, and when more are left the check is **not marked done**, so the next
+    not the length its block says, is left alone; at most 500 per run (the page says "up to 500 each time you back up, until every file is back in it": a cloud run starts only on a press), and when more are left the check is **not marked done**, so the next
     run reads again and adopts the next 500: the weekly pause starts only once every object is named or left alone);
   - a segment that does not open, or a number no segment carries, is counted as damage (the larger of the two counts, since an
     unreadable segment also leaves a gap) and said the same way. The objects it listed are rebuilt from their blocks; the
@@ -528,9 +528,16 @@ client and the real gateway against it: encryption and decryption of every size 
 truncation, ranged reads, multipart, a kill mid-upload, a lost ledger, a lost state file, a missing object, a gap and an
 unreadable segment, a missing or foreign `k`, a repository of a newer format, a clock an hour off, retries and back-off, a
 refused key, a missing bucket, a redirect, consent withdrawn mid-run, and that no key, secret or name appears in any request
-or in the bucket. The tests that guard a behaviour this document names were each run against a mutated copy of the code they guard (the copy was edited, the working tree never; a mutation that no test notices was either made visible by a stronger test or removed as dead code). Tests of wording, and a few that read the source to pin where a call is made (`*GuardTest`, `CloudSessionWiringTest`), were mutated by editing the text they read; the ones that prove an ordering of requests (the abort, the repository check) were mutated by moving the call.
+or in the bucket. The tests that guard a behaviour this document names were each run against a mutated copy of the code they guard (the copy was edited, the working tree never). A mutation that no test noticed was made visible by a stronger test, removed as dead code, or **kept as a survivor that no test can observe**, and each survivor known from the third round is listed here once: the zero check in `keepOpened` (it repeats the one in `keep`, which a test does kill), the choice between `Double` and `BigDecimal` in the entry's numbers (the same on the JVM), two defensive checks in `firstBytes` (the 206 and `Content-Range` checks before them already refuse the same answers), the `open.remove(connection)` of the transport's set of open connections (bookkeeping: a closed connection that stays in the set is disconnected again by `cancelAll`, harmlessly), and the two defensive wipes of the next paragraph. Tests of wording, and a few that read the source to pin where a call is made (`*GuardTest`, `CloudSessionWiringTest`), were mutated by editing the text they read; the ones that prove an ordering of requests (the abort, the repository check) were mutated by moving the call.
 
-**Screens checked on an emulator** (no real service, no real key; a host under `.invalid`, which never resolves): the cloud form
+**Screens checked on an emulator in the third round** (an emulator of its own, fake key and a host under `.invalid`): the consent sheet carrying the sentence that the folder name is
+part of every request's address and goes in clear; the page's privacy line carrying it too; "Only while charging" with its new words ("an unmetered network (usually Wi-Fi) and for the
+charger"); and **Back pressed while "Looking at the bucket" showed**, which closed the setup page at once and left the app running. **Not seen on a screen:** the card's retry line and
+its "Back up now" button, the run-end words (the saved key, the folder name, "This folder holds something else", the phone's date and time, "too big for a bucket") and the note after
+choosing a drive over a bucket, all of which need a run that has sealed secrets or a drive picked in the system's chooser; they are unit-tested words, pinned by tests that read the
+source where a call's place matters.
+
+**Screens checked on an emulator in the second round** (no real service, no real key; a host under `.invalid`, which never resolves): the cloud form
 (the Backblaze help text as the website offers keys, the Key ID field with a keyboard that shows no suggestion strip, a folder
 named `o` refused with its words, an unreachable host answered with "Could not reach the bucket"); the consent sheet naming the exact host
 and bucket and saying that the key ID goes in each request's signature; the destination page with a saved bucket (the consent switch, "Only
