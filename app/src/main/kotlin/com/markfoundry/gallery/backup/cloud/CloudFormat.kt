@@ -38,6 +38,9 @@ object CloudFormat {
 
     val NO_ID = ByteArray(ID_BYTES)
 
+    /** What the repository puts first in its folder: `o/`, `t/`, `x/`, `k` and `repo.json`. A folder of the same name at the top of a bucket would be read as part of the backup that has no folder. */
+    val TOP_NAMES = listOf("o", "t", "x", "k", "repo.json")
+
     fun chunkLog2(kind: Int): Int = if (kind == KIND_ORIGINAL) LOG2_ORIGINAL else LOG2_SMALL
 
     fun chunkSize(kind: Int): Int = 1 shl chunkLog2(kind)

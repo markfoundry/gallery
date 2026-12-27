@@ -297,4 +297,11 @@ class CloudSetupFlowTest {
         assertFalse(shown.contains(typedKey))
         assertTrue("the rest still helps a person reading a log", shown.contains("s3.example.com") && shown.contains("bucket=b"))
     }
+
+    @Test
+    fun aFolderNamedLikeTheBackupsOwnTopLevelNamesIsRefusedAndOthersAreNot() {
+        fun problem(prefix: String) = (CloudFormCheck.check(CloudForm(host = "s3.example.com", region = "r1", bucket = "bkt", keyId = "id", secret = "sk", prefix = prefix)) as? CloudFormCheck.Problems)?.byField?.get(CloudField.PREFIX)
+        for (name in listOf("o", "t/", "/x/", "k", "repo.json", "o/phone", "k/a/b")) assertTrue("$name is refused in the form with words", problem(name)?.contains("Choose another folder name") == true)
+        for (name in listOf("", "phone", "O", "other", "tt/", "xk", "phone/o/", "a/repo.json", "repo.json2")) assertNull("$name is a fine folder", problem(name))
+    }
 }

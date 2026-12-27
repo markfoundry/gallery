@@ -46,7 +46,10 @@ sealed interface CloudFormCheck {
                 BucketEndpoint.Host.AnAddress -> null.also { problems[CloudField.HOST] = "A number address cannot be used. Use the host name." }
             }
             val bucket = BucketEndpoint.bucket(form.bucket) ?: null.also { problems[CloudField.BUCKET] = "A bucket name has 3 to 63 letters, digits, dots or dashes" }
-            val prefix = BucketEndpoint.prefix(form.prefix) ?: null.also { problems[CloudField.PREFIX] = "A folder name cannot hold .. or a backslash" }
+            val prefix = BucketEndpoint.prefix(form.prefix)?.also { p ->
+                // The backup's own names at the top of a bucket: a folder of one of them would be read as part of the backup that has no folder.
+                if (p.substringBefore('/') in CloudFormat.TOP_NAMES) problems[CloudField.PREFIX] = "The names ${CloudFormat.TOP_NAMES.joinToString()} are used by the backup itself at the top of a bucket. Choose another folder name."
+            } ?: null.also { problems[CloudField.PREFIX] = "A folder name cannot hold .. or a backslash" }
             val region = if (form.region.isBlank()) {
                 host?.let { form.provider.regionFor(it) }
             } else {
