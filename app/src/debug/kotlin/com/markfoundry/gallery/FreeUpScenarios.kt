@@ -61,7 +61,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
     private val readyCounts = counts(verified = 9_790, verifiedBytes = 41_000_000_000L)
     private val refusalOf: FreeUpRefusal? = FreeUpRefusal.entries.firstOrNull { name == "blocked-" + it.name.lowercase().replace("_", "") }
     private var summaryNow: FreeUpSummary = when (name) {
-        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost",
+        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost", "result-putbackrest",
         "ready-android11", "ready-allowed",
         -> readyCounts
         "ready-mismatch" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
@@ -156,6 +156,11 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
     }
 
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {
+        // `result-putbackrest`: Android takes 200 at a time, so the rest are still in Trash and the result keeps its button.
+        if (name == "result-putbackrest") {
+            summaryNow = counts(inTrash = 9_590, inTrashBytes = 40_000_000_000L)
+            return PutBackResult(200, 9_790, 9_590)
+        }
         summaryNow = counts()
         return PutBackResult(9_790, 9_790, 0)
     }
@@ -166,6 +171,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         target = if (name == "freed-two-drives" && i % 3 == 0) "saf:content://harness-old" else "saf:harness", stamp = if (name == "freed-two-drives" && i % 3 == 0) "vol:old" else "vol:harness", mediaId = i.toLong(), key = "k$i", name = "IMG_20260${1 + (i % 9)}${10 + i % 18}_${1000 + i}.jpg", folder = "DCIM/Camera/",
         mime = "image/jpeg", video = false, untyped = false, sizeBytes = 3_200_000L + i * 17_000L, modifiedMs = 1, generation = 1, sha256 = "00", destPath = "2026/${10 + i % 3}/IMG_${1000 + i}.jpg", favorite = false,
         takenMs = 1, group = "", state = state, why = why, freedAt = System.currentTimeMillis() - monthsAgo * 31L * 24 * 60 * 60 * 1000 - i * 3_600_000L,
+        destName = if (name == "freed-two-drives" && i % 3 == 0) "Old memory card" else "",
     )
 
     override suspend fun noMatches(): List<FreeUpRecord> =

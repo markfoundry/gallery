@@ -61,12 +61,12 @@ import kotlin.concurrent.thread
  *   many landed;
  * - `tree [--es initial <authority>/<document id>]`: the system folder picker; of the tree picked, its provider, its root id, whether its id is a "raw:" path, how many
  *   folders deep it is, and what Free up space makes of it (nothing is granted or kept);
- * - `screens --es scenario <name> [--es then ask,confirm,check,stop,show]`: the Free up space screens (the real words, page and controller)
+ * - `screens --es scenario <name> [--es then ask,confirm,check,stop,putback,show]`: the Free up space screens (the real words, page and controller)
  *   over [ScenarioEngine], which answers a named scenario and never opens MediaStore, a drive or a backup file: `choose`, `choose-nothing`,
  *   `choose-empty`, `choose-freed`, `choose-intrash`, `choose-both`, `choose-gone`, `choose-hanging`, `blocked-<refusal>` (nodestination,
  *   onthisphone, unknownstorage, nogrant, notconnected, locationaccessoff, nophotoaccess, vaultimportopen, backuprunning), `checking`,
  *   `checking-queued`, `ready`, `ready-mismatch`, `ready-nomatch`, `ready-android11`, `ready-allowed`, `moving`, `result`, `result-declined`,
- *   `result-stopped`, `result-couldnotask`, `result-noanswer`, `result-changed`, `result-late`, `result-rest`, `result-locationlost`, `checking-resuming`,
+ *   `result-stopped`, `result-couldnotask`, `result-noanswer`, `result-changed`, `result-late`, `result-rest`, `result-putbackrest` (with `--es then confirm,putback`), `result-locationlost`, `checking-resuming`,
  *   `freed`, `freed-empty`, `freed-two-drives`, and `card-*` for the Cleanup card.
  *   `--es then` runs those buttons in order once the screen has read the engine (`confirm` only does anything after `ask`).
  * - `cleanup`: deletes this app's own photos in the probe folder (Trash included).
@@ -173,6 +173,7 @@ class FreeUpHarnessActivity : ComponentActivity() {
                         "stop" -> controller.perform(FreeUpAction.STOP_MOVE)
                         "choose" -> controller.perform(FreeUpAction.CHOOSE_AGAIN)
                         "tryagain" -> controller.perform(FreeUpAction.TRY_AGAIN)
+                        "putback" -> controller.perform(FreeUpAction.PUT_BACK)
                     }
                     Thread.sleep(800)
                 }
