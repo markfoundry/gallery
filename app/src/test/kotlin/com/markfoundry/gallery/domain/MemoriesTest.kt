@@ -86,12 +86,17 @@ class MemoriesTest {
             item(13, ms(2026, 12, 20), bucket = "Screenshots"),
         )
         val recent = build(lib).recentDays
-        assertEquals(listOf("Today", "Yesterday", "Tue 22", "Mon 21", "15 Dec", "10 Dec", "5 Dec"), recent.map { it.title })
+        assertEquals(listOf("Today", "Yesterday", "Tuesday", "Monday", "15 Dec", "10 Dec", "5 Dec"), recent.map { it.title })
         assertEquals(listOf("2 items", "1 item"), recent.take(2).map { it.subtitle })
         assertEquals("day-2026-12-24", recent[0].id)
         assertEquals("24 Dec 2026, 2 items", recent[0].detailLine)
         assertEquals("Today, 24 December 2026, 2 items", recent[0].spoken)
         assertEquals("Memory: Today, 24 December, 2 items", recent[0].stripSpoken)
+        // core-23 and core-27: a weekday title keeps the date after it; an older day's title is the date, said once.
+        assertEquals("Memory: Tuesday, 22 December, 1 item", recent[2].stripSpoken)
+        assertEquals("Tuesday, 22 December 2026, 1 item", recent[2].spoken)
+        assertEquals("Memory: 15 December, 1 item", recent[4].stripSpoken)
+        assertEquals("15 December 2026, 1 item", recent[4].spoken)
         assertEquals("story order", listOf(1L, 2L), recent[0].items.map { it.id })
     }
 
