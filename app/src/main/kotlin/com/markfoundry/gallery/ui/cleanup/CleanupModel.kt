@@ -17,6 +17,7 @@ import com.markfoundry.gallery.domain.MediaFormat
 import com.markfoundry.gallery.domain.Row
 import com.markfoundry.gallery.domain.ScreenshotAge
 import com.markfoundry.gallery.domain.SimilarSet
+import com.markfoundry.gallery.domain.Trash
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -107,12 +108,62 @@ object CleanupOverview {
     fun segments(report: CleanupReport?): List<Pair<CleanupKind, Long>> =
         if (report == null) emptyList() else CleanupKind.entries.filter { it in report.ready }.map { it to bytesOf(it, report) }.filter { it.second > 0 }
 
+    /**
+     * The summary card above the rows (design 5.34). The big number is [CleanupReport.total] (what the pre-selected duplicate copies free, or
+     * everything found when nothing is pre-selected); the bar and the rows hold every list. [Hero.moreBytes] is what the bar holds beyond the
+     * number, so the card says what its number counts and the two never read as one thing: [Hero.bytes] + [Hero.moreBytes] is the sum of
+     * [segments] whenever the number counts the duplicates only.
+     */
+    fun hero(report: CleanupReport?): Hero {
+        if (report == null || !report.complete) return Hero(checking = true, preselected = true, bytes = 0, moreBytes = 0)
+        val total = report.total
+        val more = if (total.preselected) segments(report).filter { it.first != CleanupKind.DUPLICATES }.sumOf { it.second } else 0L
+        return Hero(checking = false, preselected = total.preselected, bytes = total.bytes, moreBytes = more)
+    }
+
     /** Everything finished and nothing found anywhere: the "Nothing to clean up" state. */
     fun nothingAtAll(report: CleanupReport?): Boolean =
         report != null && report.complete && report.duplicates.isEmpty() && report.similar.isEmpty() &&
             report.screenshots.isEmpty() && report.large.isEmpty() && report.blurry.isEmpty()
 
     private const val PREVIEW_COUNT = 2
+}
+
+/** The Dot legend of the summary card: one name per dot row. Whole pixels, so it is unit tested. */
+object DotLegend {
+    /**
+     * True when the names must sit above their dot rows: the column of the longest name ([widestPx], measured on one line) and the gap
+     * would leave the dots less than half the card ([rowPx]). A name is never wrapped or cut, which is what a column of fixed share did at font 2.0.
+     */
+    fun stacked(widestPx: Int, rowPx: Int, gapPx: Int): Boolean = widestPx + gapPx > rowPx / 2
+}
+
+/** The summary card's numbers (see [CleanupOverview.hero]). */
+data class Hero(val checking: Boolean, val preselected: Boolean, val bytes: Long, val moreBytes: Long) {
+    /** The small line above the number. */
+    val lead: String get() = if (checking || preselected) "You could free up to" else "Found to review"
+
+    /** The line under the number that says what else the bar holds, or null when the number counts it all. */
+    fun moreLine(locale: Locale = Locale.getDefault()): String? =
+        if (checking || moreBytes <= 0) null else "Plus ${CleanupFormat.size(moreBytes, locale)} more to review in the lists below"
+
+    /** What a screen reader says for the whole card: the number, the line under it and both sentences of the promise. */
+    fun spoken(locale: Locale = Locale.getDefault()): String = buildString {
+        append(
+            when {
+                checking -> "Checking your library."
+                preselected -> "You could free up to ${CleanupFormat.spokenSize(bytes, locale)}."
+                else -> "Found ${CleanupFormat.spokenSize(bytes, locale)} to review."
+            },
+        )
+        if (!checking && moreBytes > 0) append(" Plus ${CleanupFormat.spokenSize(moreBytes, locale)} more to review in the lists below.")
+        append(' ').append(PROMISE)
+    }
+
+    companion object {
+        /** The promise under the bar, which the card is also read with. */
+        val PROMISE = "Nothing is removed until you review it. Removed items stay in Trash for ${Trash.RETENTION_DAYS} days."
+    }
 }
 
 /** Words shared by the review screens. */

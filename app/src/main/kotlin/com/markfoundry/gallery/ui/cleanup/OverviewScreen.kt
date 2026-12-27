@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -64,8 +66,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -86,7 +90,6 @@ import com.markfoundry.gallery.data.CleanupReport
 import com.markfoundry.gallery.perf.rememberScanStatusLine
 import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.domain.CleanupKind
-import com.markfoundry.gallery.domain.Trash
 import com.markfoundry.gallery.ui.albums.PushedTopBar
 import com.markfoundry.gallery.ui.albums.appear
 import com.markfoundry.gallery.ui.albums.barClearance
@@ -256,15 +259,10 @@ private const val RESCAN_LINE_AFTER_MS = 400L
 @Composable
 private fun SummaryCard(report: CleanupReport?, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    val checking = report?.complete != true
-    val headline = if (checking) null else report!!.total
-    val total = headline?.bytes ?: 0L
-    val lead = if (headline == null || headline.preselected) "You could free up to" else "Found to review"
-    val spoken = when {
-        checking -> "Checking your library. Nothing is removed until you review it."
-        headline!!.preselected -> "You could free up to ${CleanupFormat.spokenSize(total)}. Nothing is removed until you review it."
-        else -> "Found ${CleanupFormat.spokenSize(total)} to review. Nothing is removed until you review it."
-    }
+    val hero = CleanupOverview.hero(report)
+    val checking = hero.checking
+    val total = hero.bytes
+    val spoken = hero.spoken()
     // Dot: no fill and a 28 dp outline (the border below is the outline); Standard is tonal with 20 dp corners.
     Surface(
         color = containerFill(scheme.surfaceContainerLow),
@@ -278,7 +276,7 @@ private fun SummaryCard(report: CleanupReport?, modifier: Modifier = Modifier) {
                 .animateContentSize(LocalMotion.current.spatial())
                 .clearAndSetSemantics { contentDescription = spoken },
         ) {
-            Text(lead, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text(hero.lead, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             val motion = LocalMotion.current
             AnimatedContent(
                 targetState = checking,
@@ -304,11 +302,13 @@ private fun SummaryCard(report: CleanupReport?, modifier: Modifier = Modifier) {
             }
             // Why a check that has not moved is waiting ("Waiting: Smart search is scanning", "Paused: phone is warm").
             if (checking) rememberScanStatusLine(CleanupEngine.JOB)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
+            // What the bar holds beyond the number above it (the lists nothing pre-selects), so the number and the bar read as the two things they are.
+            hero.moreLine()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.xs)) }
             val segments = CleanupOverview.segments(report)
             val barPad = Modifier.padding(top = Spacing.sm + Spacing.xs / 2, bottom = Spacing.s + Spacing.xs / 2)
             if (LocalUiStyle.current.isDot) DotSegmentRows(segments, barPad) else SegmentBar(segments, barPad)
             Text(
-                "Nothing is removed until you review it. Removed items stay in Trash for ${Trash.RETENTION_DAYS} days.",
+                Hero.PROMISE,
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
             )
@@ -381,23 +381,42 @@ private fun SegmentBar(segments: List<Pair<CleanupKind, Long>>, modifier: Modifi
 
 private const val MIN_FRACTION = 0.001f
 
-/** Dot: the five-colour bar as one grey dot row per category, told apart by name, not hue (DESIGN-DOT 5, "Cleanup"). */
+/**
+ * Dot: the five-colour bar as one grey dot row per category, told apart by name, not hue (DESIGN-DOT 5, "Cleanup"). The names share one
+ * column as wide as the longest of them, so the dot rows line up and no name is ever broken; when that column would take more than half
+ * the card (large text) each name sits above its own dot row instead ([DotLegend.stacked]).
+ */
 @Composable
 private fun DotSegmentRows(segments: List<Pair<CleanupKind, Long>>, modifier: Modifier = Modifier) {
     val sum = segments.sumOf { it.second }.coerceAtLeast(1L)
     val ink = MaterialTheme.colorScheme.onSurface
-    Column(modifier.clearAndSetSemantics {}, verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        for ((kind, bytes) in segments) {
-            val fraction = bytes.toFloat() / sum
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                Text(kind.title.uppercase(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(DOT_LABEL_WEIGHT))
-                DotProgress({ fraction }, Modifier.weight(1f), lit = ink, head = ink)
+    val style = MaterialTheme.typography.labelSmall
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(modifier.clearAndSetSemantics {}) {
+        val names = segments.map { it.first.title.uppercase() }
+        val widest = remember(names, style, measurer) { names.maxOfOrNull { measurer.measure(it, style, maxLines = 1, softWrap = false).size.width } ?: 0 }
+        val gap = with(density) { Spacing.s.roundToPx() }
+        val stacked = DotLegend.stacked(widest, constraints.maxWidth, gap)
+        Column(verticalArrangement = Arrangement.spacedBy(if (stacked) Spacing.s else Spacing.xs)) {
+            for ((i, segment) in segments.withIndex()) {
+                val fraction = segment.second.toFloat() / sum
+                val name = @Composable { Text(names[i], style = style, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false) }
+                if (stacked) {
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                        name()
+                        DotProgress({ fraction }, Modifier.fillMaxWidth(), lit = ink, head = ink)
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                        Box(Modifier.width(with(density) { widest.toDp() })) { name() }
+                        DotProgress({ fraction }, Modifier.weight(1f), lit = ink, head = ink)
+                    }
+                }
             }
         }
     }
 }
-
-private const val DOT_LABEL_WEIGHT = 0.6f
 
 /**
  * One category (5.34): an 8 x 40 dp colour key, the name, "{count}, {size}", two 44 dp previews and a chevron; 72 dp.
