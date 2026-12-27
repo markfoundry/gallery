@@ -60,11 +60,13 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
     private val readyCounts = counts(verified = 9_790, verifiedBytes = 41_000_000_000L)
     private val refusalOf: FreeUpRefusal? = FreeUpRefusal.entries.firstOrNull { name == "blocked-" + it.name.lowercase().replace("_", "") }
     private var summaryNow: FreeUpSummary = when (name) {
-        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "ready-android11", "ready-allowed" -> readyCounts
+        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost",
+        "ready-android11", "ready-allowed",
+        -> readyCounts
         "ready-mismatch" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
         "ready-nomatch" -> counts(noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
         "choose-intrash", "result", "card-trash" -> counts(inTrash = 9_790, inTrashBytes = 41_000_000_000L)
-        "choose-freed", "freed", "card-offer-freed" -> counts(freed = 9_790, freedBytes = 41_000_000_000L)
+        "choose-freed", "freed", "freed-two-drives", "card-offer-freed" -> counts(freed = 9_790, freedBytes = 41_000_000_000L)
         "choose-both" -> counts(inTrash = 120, inTrashBytes = 480_000_000L, freed = 9_790, freedBytes = 41_000_000_000L)
         "choose-hanging" -> counts(moving = 200)
         "card-checked" -> readyCounts
@@ -86,6 +88,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         when (name) {
             "checking", "card-checking" -> FreeUpCheckState(running = true, done = 1_204, total = 9_812, bytesDone = 6_100_000_000L, bytesTotal = 41_200_000_000L)
             "checking-queued" -> FreeUpCheckState(queued = true)
+            "checking-resuming" -> FreeUpCheckState(queued = true, lastEnd = CheckEnd.PAUSED, done = 1_204, total = 9_812)
             "choose-gone" -> FreeUpCheckState(lastEnd = CheckEnd.DESTINATION_GONE)
             else -> FreeUpCheckState()
         },
@@ -99,6 +102,8 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         name == "result-noanswer" -> "noanswer"
         name == "result-changed" -> "changed"
         name == "result-late" -> "late"
+        name == "result-rest" -> "rest"
+        name == "result-locationlost" -> "locationlost"
         else -> "done"
     }
 
@@ -128,6 +133,11 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
                 MoveResult(MoveEnd.STOPPED, moved = 4_000, movedBytes = 17_000_000_000L, trashEndsSec = trashEnds, notMoved = 5_790, batch = "m1")
             }
             "couldnotask" -> MoveResult(MoveEnd.COULD_NOT_ASK, notMoved = 9_790)
+            "rest" -> {
+                summaryNow = counts(verified = 7_790, verifiedBytes = 32_000_000_000L, inTrash = 2_000, inTrashBytes = 9_000_000_000L)
+                MoveResult(MoveEnd.DONE, moved = 2_000, movedBytes = 9_000_000_000L, trashEndsSec = trashEnds, notMoved = 7_790, batch = "m1")
+            }
+            "locationlost" -> MoveResult(MoveEnd.LOCATION_ACCESS_LOST, notMoved = 9_790)
             "noanswer" -> MoveResult(MoveEnd.NO_ANSWER, waiting = 200, notMoved = 9_590)
             "late" -> {
                 summaryNow = counts(inTrash = 9_786, inTrashBytes = 40_900_000_000L)
@@ -152,8 +162,8 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
     override suspend fun recover(requests: TrashRequests?) = Unit
 
     private fun record(i: Int, state: FreeUpState, why: FreeUpWhy? = null, monthsAgo: Int = 0) = FreeUpRecord(
-        target = "saf:harness", stamp = "vol:harness", mediaId = i.toLong(), key = "k$i", name = "IMG_20260${1 + (i % 9)}${10 + i % 18}_${1000 + i}.jpg", folder = "DCIM/Camera/",
-        mime = "image/jpeg", video = false, untyped = false, sizeBytes = 3_200_000L + i * 17_000L, modifiedMs = 1, generation = 1, sha256 = "00", destPath = "p/$i", favorite = false,
+        target = if (name == "freed-two-drives" && i % 3 == 0) "saf:content://harness-old" else "saf:harness", stamp = if (name == "freed-two-drives" && i % 3 == 0) "vol:old" else "vol:harness", mediaId = i.toLong(), key = "k$i", name = "IMG_20260${1 + (i % 9)}${10 + i % 18}_${1000 + i}.jpg", folder = "DCIM/Camera/",
+        mime = "image/jpeg", video = false, untyped = false, sizeBytes = 3_200_000L + i * 17_000L, modifiedMs = 1, generation = 1, sha256 = "00", destPath = "2026/${10 + i % 3}/IMG_${1000 + i}.jpg", favorite = false,
         takenMs = 1, group = "", state = state, why = why, freedAt = System.currentTimeMillis() - monthsAgo * 31L * 24 * 60 * 60 * 1000 - i * 3_600_000L,
     )
 
