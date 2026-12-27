@@ -158,6 +158,8 @@ class FileDatesTest {
         // In the camera's own offset (+01:00), not the phone's.
         val want = ExifDateTags.values(newMs, ZoneOffset.of("+01:00"))
         assertTrue(ExifDateTags.holds(phone.tags(1), want))
+        assertEquals("IFD0's DateTime no longer says the old date", phone.tags(1)[ExifDateTags.ORIGINAL], phone.tags(1)[ExifDateTags.DATE_TIME])
+        assertEquals("+01:00", phone.tags(1)[ExifDateTags.OFFSET])
         assertEquals(newMs, ExifDateTags.instant(phone.tags(2)))
         assertEquals(before.size, phone.files.getValue(1).length().toInt())
         val undone = runBlocking { dates.undo(out.undo, zone) }
@@ -171,9 +173,28 @@ class FileDatesTest {
         val a = phone.add(testItem(1), DateFixtures.jpeg(bare))
         val out = write(listOf(a))
         assertEquals(1, phone.rewrites)
-        assertTrue(ExifDateTags.holds(phone.tags(1), ExifDateTags.values(newMs, zone)))
+        assertTrue(ExifDateTags.holds(phone.tags(1), ExifDateTags.values(newMs, zone).filterKeys { it in bare || it == ExifDateTags.OFFSET_ORIGINAL }))
+        assertEquals("only the offset Android needs is added", null, phone.tags(1)[ExifDateTags.OFFSET_DIGITIZED])
         runBlocking { dates.undo(out.undo, zone) }
         assertEquals(bare, phone.tags(1))
+    }
+
+    @Test
+    fun aJpegWithoutSomeOfTheDateTagsIsChangedInPlaceWithoutThemAndUndoPutsItBackByteForByte() {
+        // Some cameras write no DateTime offset or no CreateDate offset: the tags the file has are written in place, none is added.
+        val some = DateFixtures.CAMERA.filterKeys { it != ExifDateTags.OFFSET_DIGITIZED && it != ExifDateTags.OFFSET }
+        val a = phone.add(testItem(1), DateFixtures.jpeg(some))
+        val before = phone.files.getValue(1).readBytes()
+        val out = write(listOf(a))
+        assertEquals(listOf(a), out.written)
+        assertEquals("changed in place, not rewritten", 0, phone.rewrites)
+        assertEquals(some.keys, phone.tags(1).keys)
+        assertEquals(newMs, ExifDateTags.instant(phone.tags(1)))
+        assertEquals(phone.tags(1)[ExifDateTags.ORIGINAL], phone.tags(1)[ExifDateTags.DATE_TIME])
+        assertEquals(before.size, phone.files.getValue(1).length().toInt())
+        runBlocking { dates.undo(out.undo, zone) }
+        assertArrayEquals("Undo is exact: the same tags, written back in place", before, phone.files.getValue(1).readBytes())
+        assertEquals(0, phone.rewrites)
     }
 
     @Test
