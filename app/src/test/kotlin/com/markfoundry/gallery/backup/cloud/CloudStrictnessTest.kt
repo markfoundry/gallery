@@ -110,8 +110,15 @@ class CloudStrictnessTest {
         )
         for ((what, text) in quirks) {
             assertTrue("$what: $text", CloudEntry.parseLine(text) === malformed)
-            assertNull("$what as a header", CloudEntry.parseSegment(text.toByteArray()))
         }
+        // The same kinds of text where a segment's header should be (a header-shaped line, so only the quirk can make it unreadable).
+        val headers = listOf(
+            "single quotes" to "{'seg':1,'seq':2}", "bare key" to "{seg:1,\"seq\":2}", "semicolon" to "{\"seg\":1;\"seq\":2}", "trailing comma" to "{\"seg\":1,\"seq\":2,}",
+            "line comment" to "{\"seg\":1,\"seq\":2} // c", "block comment" to "{\"seg\":1,/* c */\"seq\":2}", "text after" to "{\"seg\":1,\"seq\":2} x", "key twice" to "{\"seg\":1,\"seq\":2,\"seq\":3}",
+            "bare word" to "{\"seg\":1,\"seq\":2,\"replaces\":none}", "unterminated" to "{\"seg\":1,\"seq\":2",
+        )
+        for ((what, text) in headers) assertNull("$what as a header", CloudEntry.parseSegment((text + "\n" + entryText("3")).toByteArray()))
+        assertEquals("a strict header of the same shape is read", 2, CloudEntry.parseSegment(("{\"seg\":1,\"seq\":2}\n" + entryText("3")).toByteArray())!!.seq)
         // The same quirks in a header's number and in a marker.
         for (n in listOf("010", "0x10", "+2", "two")) {
             assertNull("header seq $n", CloudEntry.parseSegment("""{"seg":1,"seq":$n}""".toByteArray()))
