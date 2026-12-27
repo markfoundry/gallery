@@ -291,6 +291,10 @@ If a paid version is ever added, "is free to use" must be reworded first.
 
 > `"No links, no update checks, no account. The only connection $name makes is a model download you allowed."`
 
+**Update, 28 Dec 2026:** the cloud backup (merged 27 Dec) is a second connection, so that sentence stopped being true. The row now reads (`PrivacyLinksTest` pins it):
+
+> `"No links, no update checks, no account. The only connections $name makes are a model download you allowed and, only if you set one up and allow it, a cloud backup to a bucket of your own."`
+
 **Settings > About, the "Working name" row**: delete it when the final name is chosen (it says the name is a working name).
 
 **`README.md`, section "Licence"** (the repository file, builders): keep the PolyForm summary, but make it about the code ("read the code", "share copies of the code"), and add one line: "The app on Google Play is free to use." Do not call the project "open source" anywhere, including the listing.
