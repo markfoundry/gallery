@@ -251,8 +251,8 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 | Music and audio | Only for Library > Audio | The first time you open Audio |
 | Media management (optional) | To move, delete and edit without a prompt each time | Offered once. You allow it in Android's settings |
 | Fingerprint or face | To open the Vault | No prompt |
-| Notifications | Only for a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start | When you tap Scan now, Back up now or Convert. A Free up space check, a copy from a drive and a model download do not ask for it; their notification shows only if notifications are allowed |
-| Work in the background | To finish a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start, with a notification | No prompt |
+| Notifications | To show the progress of a scan, a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model download | On Android 13 and newer, when you tap Scan now in People, Smart search or Live Text (or Resume in the last two), Convert in Cleanup > Save space, or Back up now. Each of those runs the same if you say no; only its notification is hidden. Convert to HEIC and Compress on photos you chose, an automatic backup, Back up again, a retry, a Free up space check, a copy from a drive and a model download never ask for it; their notification shows only if notifications are allowed |
+| Work in the background | To keep a scan, a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model download going after you leave the app, with a notification while it runs in the foreground | No prompt |
 | Internet | For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first | Nothing connects until you tap Download on a sheet, turn on Allow model downloads, or allow a cloud backup bucket |
 
 **What Photos keeps on the phone**
