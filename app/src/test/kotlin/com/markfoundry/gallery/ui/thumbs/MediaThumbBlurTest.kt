@@ -101,6 +101,7 @@ class MediaThumbBlurTest {
             "ui/viewer/ViewerPrint.kt" to "prints the photo the user opened",
             "ui/viewer/DetailLayer.kt" to "sharp zoom detail of the photo the user opened (a covered page is never a photo page)",
             "ui/audio/AudioDetails.kt" to "an audio file's own cover art, not a library photo",
+            "ui/components/AppMark.kt" to "the app's own launcher icon layers (resources inside the app), not a library photo",
         )
         val found = SourceScan.files()
             .filter { (rel, _) -> listOf("ui/editor/", "ui/vault/").none { rel.startsWith(it) } && rel.startsWith("ui/") }
@@ -149,6 +150,7 @@ class MediaThumbBlurTest {
             "ui/viewer/cutout/CutoutScreen.kt" to "Cut out: holds the secure window for a marked folder",
             "ui/editor/PreviewRender.kt" to "the editor preview: the editor holds the secure window for a marked folder",
             "ui/editor/MarkupTool.kt" to "drawn text labels, not a photo",
+            "ui/components/AppMark.kt" to "the app's own launcher icon layers (resources inside the app), not a photo",
             "ui/viewer/lift/LiftArt.kt" to "the lifted subject, drawn on the page of its own photo: any uncovered page the viewer shows holds the secure window for a marked folder, and a covered page never reaches the decoder or the model",
         )
         val found = SourceScan.files()

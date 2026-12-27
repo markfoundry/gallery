@@ -87,7 +87,7 @@ internal object MarkLayers {
         val layers = ArrayList<ImageBitmap>(2)
         for (id in of(launcher)) {
             layers += decode(resources, id, px) ?: run {
-                Log.w(TAG, "load: a layer of ${launcher.name} could not be decoded")
+                Log.w(TAG, "load: a layer of the icon could not be decoded")
                 return null
             }
         }
