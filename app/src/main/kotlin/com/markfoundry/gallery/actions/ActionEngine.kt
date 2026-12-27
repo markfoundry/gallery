@@ -170,7 +170,8 @@ class ActionEngine(
     /**
      * [refused] asked for in turns of [maxUris], each after the one before was answered. A turn counts the items that really left the
      * Trash (read from the library a moment after the answer); the first that is not whole (declined, not shown, no answer) ends it,
-     * and the user is told how many of [items] were done. [ActionUi.changed] runs once at the end.
+     * and the user is told how many of [items] were done. The engine calls [ActionUi.changed] once at the end; on the phone each
+     * answered (or unshown) turn has also called it through the dialog's answer, which only refreshes the screen again.
      */
     private suspend fun inTurns(kind: BulkKind, refused: List<MediaItem>, items: List<MediaItem>, done: MutableList<MediaItem>) {
         var whole = true

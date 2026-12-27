@@ -161,11 +161,10 @@ class FreeUpGuardsTest {
     }
 
     @Test
-    fun theShellOffersAtStartToPutBackWhatChangedWhileMovedOnceAProcess() {
+    fun theShellPutsBackAtStartWhatChangedWhileMovedAfterSayingWhyOnceAProcess() {
         val actions = source("actions/MediaActions.kt")
         assertTrue(actions.contains("freeUp.recoverAtStart { n ->"))
-        assertTrue(actions.contains("status.message(FreeUpTrashText.changedAtStart(n), FreeUpTrashText.PUT_BACK) {"))
-        assertTrue(actions.contains("startScope.launch { freeUp.putBackChanged(actions.freeUpRequests()) }"))
+        assertTrue(Regex("""status\.message\(FreeUpTrashText\.changedAtStart\(n\)\)\s*startScope\.launch \{\s*delay\(FREE_UP_LINE_MS\)\s*freeUp\.putBackChanged\(actions\.freeUpRequests\(\)\)""").containsMatchIn(actions))
         val service = source("freeup/FreeUp.kt")
         assertTrue(service.contains("startUp.run(offer)"))
         assertTrue(service.contains("StartUp(settle = { settle(destination().first) }, changedInTrash = { restorer().changedInTrash().size })"))

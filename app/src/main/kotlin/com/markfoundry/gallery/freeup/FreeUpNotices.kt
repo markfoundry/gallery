@@ -110,14 +110,12 @@ object FreeUpTrashText {
     const val UNKNOWN = "Free up space could not read its list, so it cannot say whether any of these were freed up."
 
     /**
-     * The shell's line at start when photos Free up space moved to Trash had changed since their check (design 3.3), with
-     * [PUT_BACK]: tapping it asks Android to take them out of Trash (its dialog follows unless media management is on).
+     * The shell's line at start when photos Free up space moved to Trash had changed since their check (design 3.3), shown a moment
+     * before it asks Android to take them out of Trash (Android's dialog follows unless media management is on).
      */
     fun changedAtStart(n: Int, locale: Locale = Locale.getDefault()): String =
-        if (n == 1) "A photo changed while Free up space moved it to Trash, so it has no checked copy."
-        else "${NumberFormat.getIntegerInstance(locale).format(n)} photos changed while Free up space moved them to Trash, so they have no checked copy."
-
-    const val PUT_BACK = "Put back"
+        if (n == 1) "A photo changed while Free up space moved it to Trash. It has no checked copy, so it is being put back."
+        else "${NumberFormat.getIntegerInstance(locale).format(n)} photos changed while Free up space moved them to Trash. They have no checked copy, so they are being put back."
 }
 
 /**

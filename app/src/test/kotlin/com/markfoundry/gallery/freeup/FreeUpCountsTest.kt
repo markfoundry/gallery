@@ -179,8 +179,8 @@ class FreeUpCountsTest {
         )
         assertEquals("It was moved here by Free up space after it changed: it has no checked copy.", line(FreeUpTrashNote(0, "", changed = 1), one = true))
         val start = FreeUpTrashText.changedAtStart(2, uk)
-        assertEquals("2 photos changed while Free up space moved them to Trash, so they have no checked copy.", start)
-        assertEquals("A photo changed while Free up space moved it to Trash, so it has no checked copy.", FreeUpTrashText.changedAtStart(1, uk))
+        assertEquals("2 photos changed while Free up space moved them to Trash. They have no checked copy, so they are being put back.", start)
+        assertEquals("A photo changed while Free up space moved it to Trash. It has no checked copy, so it is being put back.", FreeUpTrashText.changedAtStart(1, uk))
     }
 
     /** An engine for the confirm's decision: its note, or a failure reading the store. */

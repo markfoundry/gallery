@@ -576,6 +576,9 @@ class MediaActions internal constructor(
     }
 }
 
+/** The start-up line about changed photos (Free up space) is shown this long before Android's Restore dialog can cover it. */
+private const val FREE_UP_LINE_MS = 2_500L
+
 /**
  * [MediaActions.answered] and [MediaActions.unasked] of every MediaActions of the process: a wait that outlives its screen (the
  * activity recreated while Android asked) still sees the answer, which the new screen's launcher receives.
@@ -622,16 +625,18 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             onDispose { if (ShellActions.current === actions) ShellActions.current = null }
         }
         LaunchedEffect(actions) { actions.originals.recoverOnce() }
-        // Free up space settles what a kill left (design 3.3) from MediaStore and, once a process, offers to take out of Trash any
-        // photo that changed while it was moved, with a line that says why before Android's dialog (Android deletes Trash after 30
-        // days whether or not the Free up screen is ever opened again). No request goes out unless Put back is tapped.
+        // Free up space settles what a kill left (design 3.3) from MediaStore and, once a process, takes out of Trash any photo that
+        // changed while it was moved (it has no checked copy, and Android deletes Trash after 30 days whether or not the Free up screen
+        // is ever opened again), with a line that says why a moment before Android's dialog.
         val startScope = rememberCoroutineScope()
         LaunchedEffect(actions) {
             val freeUp = FreeUp.service(context)
             freeUp.recoverAtStart { n ->
                 val status = ActionStatus.shared ?: return@recoverAtStart false
-                status.message(FreeUpTrashText.changedAtStart(n), FreeUpTrashText.PUT_BACK) {
-                    startScope.launch { freeUp.putBackChanged(actions.freeUpRequests()) }
+                status.message(FreeUpTrashText.changedAtStart(n))
+                startScope.launch {
+                    delay(FREE_UP_LINE_MS)
+                    freeUp.putBackChanged(actions.freeUpRequests())
                 }
                 true
             }

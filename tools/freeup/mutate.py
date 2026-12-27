@@ -168,7 +168,7 @@ MUTATIONS = [
     ("R3a start offers every time", [(F + "FreeUpRecovery.kt", "if (settle().busy || offered.get()) return 0", "if (settle().busy) return 0"), (F + "FreeUpRecovery.kt", "if (n <= 0 || !offered.compareAndSet(false, true)) return 0", "if (n <= 0) return 0")], []),
     ("R3d a busy start uses up the offer", [(F + "FreeUpRecovery.kt", "if (settle().busy || offered.get()) return 0", "settle()\n        if (offered.get()) return 0")], []),
     ("R3b restore needs a destination", [(F + "FreeUp.kt", "        if (requests != null) restorer().putBackChanged(requests)\n", "        if (requests != null && dest != null) mover(dest).putBackChanged(requests)\n")], []),
-    ("R3c shell offers nothing to put back", [(A + "MediaActions.kt", "startScope.launch { freeUp.putBackChanged(actions.freeUpRequests()) }", "Unit")], []),
+    ("R3c shell puts nothing back at start", [(A + "MediaActions.kt", "                    freeUp.putBackChanged(actions.freeUpRequests())\n", "")], []),
     # Item 4: the permanent-delete note.
     ("R4a note looks at another drive", [(F + "FreeUpCounts.kt", "val seen = if (current != null) looks else null", "val seen = looks")], []),
     ("R4b note dated by no check", [(F + "FreeUpCounts.kt", "val checked = ours.map { it.verifiedAt }.filter { it > 0 }", "val checked = ours.map { it.verifiedAt }")], []),

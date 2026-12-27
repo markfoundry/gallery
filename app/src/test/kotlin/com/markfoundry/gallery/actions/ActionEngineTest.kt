@@ -452,7 +452,7 @@ class ActionEngineTest {
     }
 
     @Test
-    fun aRestoreOfMoreThanOneRequestTakesAsksInTurnsAndSaysChangedOnce() = runBlocking {
+    fun aRestoreOfMoreThanOneRequestTakesAsksInTurnsAndTheEngineSaysChangedOnceAtTheEnd() = runBlocking {
         val library = trashOf(4500)
         val screen = FakeScreen().apply { answer = allows(library) }
         engine(library, screen, scope).run(BulkKind.RESTORE, items(4500))!!.join()
