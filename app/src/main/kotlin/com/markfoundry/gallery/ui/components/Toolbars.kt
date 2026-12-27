@@ -51,7 +51,7 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
 
 /** The least width of a More menu: its longest label ("Convert to HEIC...") no longer touches the edge (core-15). */
-internal val MenuMinWidth: Dp = 232.dp
+internal val MenuMinWidth: Dp = Spacing.menuMinWidth
 
 /** One toolbar action. [destructive] draws it in the error colour ("Delete permanently"); moving to Trash is not. */
 @Immutable

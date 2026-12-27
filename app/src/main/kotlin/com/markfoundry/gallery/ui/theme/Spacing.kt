@@ -34,6 +34,9 @@ object Spacing {
     val touchTarget: Dp = xxl
     val icon: Dp = l
     val badgeIcon: Dp = sm
+
+    /** The least width of a More menu: its longest label ("Convert to HEIC...") no longer touches the edge. */
+    val menuMinWidth: Dp = 232.dp
 }
 
 /** [Spacing] as a composition local, as the design lists it (10.1). The values are the same everywhere. */
