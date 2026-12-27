@@ -87,6 +87,8 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
     var draft by remember { mutableStateOf<SetupDraft?>(null) }
     val creating = remember { OneAtATime() }
     var askStop by remember { mutableStateOf(false) }
+    // The PIN typed on the first step, kept here so Close can tell whether there is anything to lose.
+    val chooseEntry = remember { PinEntry() }
     val biometricReady = remember { controller.vault.hasBiometricHardware && strongBiometricReady(context) }
     var biometric by remember { mutableStateOf(true) }
     // Why the vault is gone (erased by wrong PINs, or deleted): the note can land just after this page appears.
@@ -98,10 +100,17 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
         }
     }
 
+    fun leave() {
+        if (VaultLogic.asksBeforeLeavingSetup(step == SetupStep.CHOOSE, chooseEntry.count)) askStop = true else onClose()
+    }
+
     fun back() {
         when (step) {
-            SetupStep.CHOOSE -> askStop = true
-            SetupStep.CONFIRM -> step = SetupStep.CHOOSE
+            SetupStep.CHOOSE -> leave()
+            SetupStep.CONFIRM -> {
+                chooseEntry.clear()
+                step = SetupStep.CHOOSE
+            }
             SetupStep.CODE -> if (!creating.busy) { // while Create Vault writes, Back would drop the draft it is finishing
                 draft = null
                 step = SetupStep.CONFIRM
@@ -115,7 +124,7 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
             nav = if (step == SetupStep.CODE) {
                 ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, ::back)
             } else {
-                ToolbarAction("Close", Icons.Outlined.Close, { askStop = true })
+                ToolbarAction("Close", Icons.Outlined.Close, ::leave)
             },
             counter = VaultCopy.step(step.ordinal + 1, SetupStep.entries.size),
             motion = motion,
@@ -154,6 +163,7 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
                     label = VaultCopy.CHOOSE_PIN,
                     helper = VaultCopy.SEPARATE_PIN,
                     startError = if (mismatch) VaultCopy.PIN_MISMATCH else null,
+                    entry = chooseEntry,
                 )
                 SetupStep.CONFIRM -> PinPrompt(
                     onPin = { pin ->
@@ -166,6 +176,7 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
                             SetupStart.Mismatch -> {
                                 first = ""
                                 mismatch = true
+                                chooseEntry.clear()
                                 step = SetupStep.CHOOSE
                                 PinVerdict.Accepted
                             }

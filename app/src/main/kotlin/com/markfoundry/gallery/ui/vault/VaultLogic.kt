@@ -59,6 +59,21 @@ internal object VaultLogic {
 
     const val KEY_ROWS = 4
 
+    /**
+     * The line of error under the dots once the keys go on or off: a lockout that has just ended takes the "Wrong PIN" that
+     * caused it, because nothing has been typed since. Any other change leaves it (a page can open already showing one).
+     */
+    fun errorAfterLockoutChange(wasLocked: Boolean, locked: Boolean, error: String?): String? = if (wasLocked && !locked) null else error
+
+    /** Where a header of [headerPx] starts in the [roomPx] above the dots: centred when it is shorter, else at the top (it scrolls). */
+    fun headerTop(roomPx: Int, headerPx: Int): Int = ((roomPx - headerPx) / 2).coerceAtLeast(0)
+
+    /**
+     * Whether leaving the vault setup asks first. Nothing is written until Create Vault, so on the first step with no PIN typed
+     * yet there is nothing to lose and the page just closes; from the second step on, or with digits in, the question stands.
+     */
+    fun asksBeforeLeavingSetup(onFirstStep: Boolean, typedDigits: Int): Boolean = !onFirstStep || typedDigits > 0
+
     /** The Dot shake (DESIGN-DOT 7.D12): right, left, right, left, right, rest, one hard step each. */
     fun dotShake(progress: Float): Float {
         val step = round(progress.coerceIn(0f, 1f) * DOT_SHAKE_STEPS).toInt()

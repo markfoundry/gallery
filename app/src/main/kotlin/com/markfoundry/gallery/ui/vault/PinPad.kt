@@ -375,7 +375,8 @@ internal sealed interface PinVerdict {
  * and [status] replaces the helper line (for example the countdown, which TalkBack hears as [statusSpeech] so it
  * speaks only when that changes). [startError] opens the page already shaking with that message (a PIN that did
  * not match sends setup back here). [compactHeader] replaces [header] when the header does not fit above the keys at
- * large text (see [PinLayout]).
+ * large text (see [PinLayout]). [entry] is the PIN being typed, for a page that needs to know whether anything has been
+ * typed (Close on the first setup step asks only then).
  */
 @Composable
 internal fun PinPrompt(
@@ -393,12 +394,12 @@ internal fun PinPrompt(
     startError: String? = null,
     footer: @Composable () -> Unit = {},
     compactHeader: (@Composable ColumnScope.() -> Unit)? = null,
+    entry: PinEntry = remember { PinEntry() },
 ) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
     val dot = LocalUiStyle.current.isDot
     val scope = rememberCoroutineScope()
-    val entry = remember { PinEntry() }
     val shake = remember { PinShake() }
     var error by remember { mutableStateOf(startError) }
     var busy by remember { mutableStateOf(false) }
