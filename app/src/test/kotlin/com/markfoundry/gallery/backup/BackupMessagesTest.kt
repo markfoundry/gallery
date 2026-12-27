@@ -98,7 +98,7 @@ class BackupMessagesTest {
         assertFalse(both.body, "FAT32" in both.body)
         val oneFailed = BackupMessages.finish(BackupResult(BackupEnd.Complete, 5, 0, 1, 0, 0, skipped = 1), "bucket", Locale.US, cloud = true)!!
         assertFalse(oneFailed.body, "FAT32" in oneFailed.body)
-        assertTrue(oneFailed.body, "500 GB" in oneFailed.body)
+        assertTrue(oneFailed.body, "604 GB" in oneFailed.body && "9,000 parts" in oneFailed.body && "500 GB" !in oneFailed.body && "limit of the app's and not of the bucket" in oneFailed.body)
     }
 
     @Test
@@ -154,7 +154,9 @@ class BackupMessagesTest {
         // A signature that does not match is the key, the endpoint or the phone's clock: all three are named.
         val key = BackupMessages.cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY, BackupResult(BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY), 0, 0, 0, 0, 0))
         assertTrue(key.body, "key ID" in key.body && "endpoint" in key.body && "date and time" in key.body)
-        assertTrue(BackupMessages.cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK, BackupResult(BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK), 0, 0, 0, 0, 0)).title.contains("date and time"))
+        val clock = BackupMessages.cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK, BackupResult(BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK), 0, 0, 0, 0, 0))
+        assertTrue(clock.title, clock.title.contains("date and time") && clock.title.contains("certificate"))
+        assertTrue("it is not blamed on the phone's clock alone, and says how to tell: ${clock.body}", "server's certificate" in clock.body && "To tell which" in clock.body && "browser" in clock.body && "automatic" in clock.body)
         for (why in com.markfoundry.gallery.backup.cloud.CloudWhy.entries) {
             val m = BackupMessages.cloud(why, BackupResult(BackupEnd.Cloud(why), 5, 0, 0, 0, 0))
             assertFalse("$why leaks a name", Regex("(?i)key id: |secret|\\bcode: ").containsMatchIn(m.title + m.body))

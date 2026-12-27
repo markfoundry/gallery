@@ -34,8 +34,11 @@ object CloudText {
 
     const val CONSENT_TITLE = "Send encrypted copies to this bucket?"
 
-    /** The folder name is part of every request's address, on every path a request takes, and is not encrypted: it must not hold anything private. */
-    const val FOLDER_IN_CLEAR = "The folder name you type is part of the address of every request and is sent in clear, not encrypted, so keep anything private out of it."
+    /**
+     * The folder name is part of every request's address, on every path a request takes. The connection is encrypted, so the network on the way does not see it, but the
+     * provider does, and the app does not encrypt it: it must not hold anything private.
+     */
+    const val FOLDER_IN_CLEAR = "The folder name you type is part of the address of every request. The provider sees it and the network on the way does not (the connection is encrypted), but the app does not encrypt it, so keep anything private out of it."
 
     fun consentBody(host: String, bucket: String): String =
         "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. " +

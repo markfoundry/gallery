@@ -40,10 +40,14 @@ class CloudTextTest {
     }
 
     @Test
-    fun theConsentAndThePageSayTheFolderNameGoesInClearInEveryRequestAndNobodyPromisesNoMobileData() {
+    fun theConsentAndThePageSayTheProviderSeesTheFolderNameInEveryRequestAndNobodyPromisesNoMobileData() {
         val body = CloudText.consentBody("h.example.com", "bkt")
         assertTrue(body, CloudText.FOLDER_IN_CLEAR in body)
-        assertTrue(CloudText.FOLDER_IN_CLEAR, "address of every request" in CloudText.FOLDER_IN_CLEAR && "in clear" in CloudText.FOLDER_IN_CLEAR && "not encrypted" in CloudText.FOLDER_IN_CLEAR)
+        assertTrue(
+            "the provider sees it, the network does not, and nothing says the connection is open: ${CloudText.FOLDER_IN_CLEAR}",
+            "address of every request" in CloudText.FOLDER_IN_CLEAR && "provider sees it" in CloudText.FOLDER_IN_CLEAR && "network on the way does not" in CloudText.FOLDER_IN_CLEAR &&
+                "in clear" !in CloudText.FOLDER_IN_CLEAR && "not encrypted" !in CloudText.FOLDER_IN_CLEAR,
+        )
         // The page's own privacy line is a composable: the line is pinned by reading the source.
         val entry = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
         assertTrue("the page's privacy line says it", entry.contains("\${CloudText.FOLDER_IN_CLEAR}"))

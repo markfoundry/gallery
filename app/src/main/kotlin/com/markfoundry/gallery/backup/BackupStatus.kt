@@ -142,7 +142,7 @@ data class BackupMessage(val tone: Tone, val title: String, val body: String) {
 object BackupMessages {
     const val VAULT_FIRST = "Finish adding to the Vault first"
     private const val TOO_BIG_BODY = "A drive formatted as FAT32 cannot hold a file over 4 GB. Format it as exFAT, or choose another drive for these."
-    private const val TOO_BIG_BODY_CLOUD = "A file over about 500 GB is more than a bucket takes in the parts ${AppInfo.NAME} sends it in. These stay on the phone."
+    private const val TOO_BIG_BODY_CLOUD = "A file over about 604 GB is more than ${AppInfo.NAME} sends to a bucket: it sends a file in at most 9,000 parts of 64 MiB, a limit of the app's and not of the bucket. These stay on the phone."
 
     /** Shown while an import into the Vault is unfinished, and when a run ended because of it. */
     fun vaultHold() = BackupMessage(
@@ -268,8 +268,10 @@ object BackupMessages {
                 "The folder name saved for this bucket has a part that ${AppInfo.NAME} uses for its own files (o, t, x, k or repo.json), so nothing was sent. Set up this bucket again in Back up photos with another folder name.",
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK -> BackupMessage(
-                BackupMessage.Tone.ERROR, "The phone's date and time are off",
-                before + "The bucket refuses requests from a clock that is minutes out, and a secure connection cannot be made at all with one that is days out. Set the phone's date and time to automatic, then back up again.",
+                BackupMessage.Tone.ERROR, "The date and time do not fit: the phone's, or the server's certificate",
+                before + "The bucket refuses requests from a clock that is minutes out, and a secure connection fails when the dates of the server's certificate do not fit the phone's date and time. " +
+                    "It is the phone's date and time or the server's certificate (out of date, or not valid yet). To tell which: the phone's is wrong if its clock shows the wrong time or date, so set the date and time to automatic and back up again. " +
+                    "If the clock is right, open the bucket's address in the phone's browser: a warning there about the certificate is the server's, and only its owner can renew it.",
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.BAD_REPOSITORY -> BackupMessage(
                 BackupMessage.Tone.ERROR, "This folder holds something else",

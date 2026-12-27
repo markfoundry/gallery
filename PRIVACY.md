@@ -4,7 +4,7 @@ Photos (working name), version 0.1. Written 25 December 2026.
 
 ## The short version
 
-- **Photos collects nothing.** Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent. There is no server of ours to send anything to.
+- **Photos collects nothing.** Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent. The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but Photos does not encrypt it, so keep anything private out of it. There is no server of ours to send anything to.
 - **Model downloads are off until you allow one.** Photos asks on a sheet that names the files, their sizes, where they come from and what is sent. After that the model runs on the phone without a connection.
 - **What it makes stays on your phone,** in the app's own storage. Android does not back it up, and uninstalling Photos removes it.
 - **No third party gets any data.** No account, no ads, no analytics, no crash reports.
