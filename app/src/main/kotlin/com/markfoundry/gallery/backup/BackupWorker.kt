@@ -360,15 +360,9 @@ object BackupScheduler {
                 .setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)
                 .addTag(TAG)
                 .build()
-            val wm = WorkManager.getInstance(app)
-            // A press while a run that lost its connection waits out its back-off starts now, instead of doing nothing until the wait is over.
-            val retrying = waitingToRetry(wm.getWorkInfosForUniqueWork(uniqueFor(auto)).get().map { it.state to it.runAttemptCount })
-            wm.enqueueUniqueWork(uniqueFor(auto), if (retrying) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, request)
+            WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request)
         }
     }
-
-    /** Whether any of the work with these (state, times run again) is queued only because it is waiting out the back-off after a run that must be tried again. */
-    internal fun waitingToRetry(work: List<Pair<WorkInfo.State, Int>>): Boolean = work.any { (state, again) -> state == WorkInfo.State.ENQUEUED && again > 0 }
 
     /** What a run waits for before it starts: a drive's run only a battery that is not low (automatic); the cloud's also Wi-Fi, and the charger when asked. */
     internal fun constraints(auto: Boolean, cloud: Boolean, chargingOnly: Boolean): Constraints = Constraints.Builder()

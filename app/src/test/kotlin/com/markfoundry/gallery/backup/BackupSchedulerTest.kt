@@ -84,13 +84,4 @@ class BackupSchedulerTest {
         assertTrue(retry.take(300).contains("Result.retry()"))
         assertFalse("nothing is shown while it will be tried again", retry.take(300).substringBefore("Result.retry()").contains("ended("))
     }
-
-    @Test
-    fun aPressReplacesWorkThatOnlyWaitsOutItsBackoffAndKeepsEveryOtherKind() {
-        assertTrue(BackupScheduler.waitingToRetry(listOf(WorkInfo.State.ENQUEUED to 1)))
-        assertTrue(BackupScheduler.waitingToRetry(listOf(WorkInfo.State.SUCCEEDED to 0, WorkInfo.State.ENQUEUED to 3)))
-        assertFalse("queued for the charger or the network, never run yet", BackupScheduler.waitingToRetry(listOf(WorkInfo.State.ENQUEUED to 0)))
-        assertFalse("a run that is going is never replaced", BackupScheduler.waitingToRetry(listOf(WorkInfo.State.RUNNING to 2)))
-        assertFalse(BackupScheduler.waitingToRetry(emptyList()))
-    }
 }
