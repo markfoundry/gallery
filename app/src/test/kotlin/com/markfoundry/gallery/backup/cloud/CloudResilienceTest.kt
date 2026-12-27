@@ -605,6 +605,30 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun restartingTheSequenceForgetsTheNumberTheDamageAndTheCursorButNotWhatWasLost() {
+        val state = rig.state()
+        state.setReconciled(1_000, 12, listOf("a".repeat(64)), 3, done = false, adoptedUpTo = "b".repeat(64))
+        assertEquals(12, state.nextSeq())
+        assertTrue(state.seqKnown())
+        state.restartSequence()
+        assertEquals(1, state.nextSeq())
+        assertFalse("the number is worked out from the bucket again before a segment is written", state.seqKnown())
+        assertEquals(0, state.damagedSegments())
+        assertEquals("", state.adoptedUpTo())
+        assertEquals("what is lost stays until a check says otherwise", setOf("a".repeat(64)), state.lostIds())
+        // It survives a restart of the app.
+        val again = rig.state()
+        assertEquals(1, again.nextSeq())
+        assertFalse(again.seqKnown())
+    }
+
+    @Test
+    fun aStateFileThatOnlyHoldsAnUploadIdDoesNotClaimToKnowTheNextSegmentNumber() {
+        rig.state().add("o/" + "a".repeat(64), "upload-id")
+        assertFalse("a number nobody worked out from the bucket is not believed after a restart", rig.state().seqKnown())
+    }
+
+    @Test
     fun aKeyObjectThatWasOnlyDeletedKeepsTheNumberingOfTheSegmentsThatAreStillThere() {
         val files = (1L..3L).map { phone.add(it, size = 300) }
         engine(rig.target(flushEvery = 1)).run(files)

@@ -50,7 +50,8 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
         val tmp = File(f.parentFile, f.name + ".tmp")
         FileOutputStream(tmp).use {
             it.write(
-                JSONObject().put("uploads", JSONArray(uploads.toList())).put("reconciledAt", reconciled).put("nextSeq", seq)
+                // The number is written only once it is known (the bucket's own segments were looked at): a file that says 1 for a number nobody worked out would be believed after a restart.
+                JSONObject().put("uploads", JSONArray(uploads.toList())).put("reconciledAt", reconciled).also { if (seqKnown) it.put("nextSeq", seq) }
                     .put("lost", JSONArray(lost.toList())).put("damaged", damaged).put("unreachable", unreachable).put("adoptFrom", adoptFrom).also { if (stamp != null) it.put("stamp", stamp) }.toString().toByteArray(),
             )
             it.fd.sync()
