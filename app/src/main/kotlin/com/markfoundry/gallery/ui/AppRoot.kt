@@ -221,7 +221,18 @@ object Route {
 
     /** The tab a screen belongs to, given the tab it was reached from: a tab root is its own; anything else keeps [previous]. */
     fun ownerTab(previous: String, route: String?): String = if (route != null && isTab(route)) route else previous
+
+    /** What a tap on the tab [target] does while the screen is [route], which belongs to the tab [ownerTab]. */
+    fun tabStep(target: String, route: String?, ownerTab: String): TabStep = when {
+        target == route -> TabStep.RESELECT
+        // From a screen pushed on this tab (rail): back to the tab root.
+        target == ownerTab -> TabStep.POP_TO_ROOT
+        else -> TabStep.SWITCH
+    }
 }
+
+/** The three things a tap on a bar or rail item can do (design 4.4). */
+enum class TabStep { RESELECT, POP_TO_ROOT, SWITCH }
 
 // polish4: StubScreen and stubScreens removed; every route is a built screen.
 
@@ -307,12 +318,14 @@ fun AppRoot(
         nav.navigate(Route.VIEWER)
     }
 
+    // The screen is read here, when the item is tapped, not from `route` and `ownerTab` above: the rail's `::selectTab` kept the
+    // values of an early composition (route null after a cold start), so Photos did nothing from Library or Search (core-1).
     fun selectTab(item: NavItem) {
-        when {
-            item.key == route -> reselects.emit(item.key)
-            // From a screen pushed on this tab (rail): back to the tab root.
-            item.key == ownerTab -> nav.popBackStack(item.key, inclusive = false)
-            else -> {
+        val current = nav.currentBackStackEntry?.destination?.route
+        when (Route.tabStep(item.key, current, Route.ownerTab(lastTab, current))) {
+            TabStep.RESELECT -> reselects.emit(item.key)
+            TabStep.POP_TO_ROOT -> nav.popBackStack(item.key, inclusive = false)
+            TabStep.SWITCH -> {
                 lastTab = item.key
                 nav.navigate(item.key) {
                     popUpTo(nav.graph.findStartDestination().id) { saveState = true }
@@ -325,7 +338,7 @@ fun AppRoot(
 
     // The Photos tab by the same rules as tapping it (from a screen pushed on Photos, such as Settings, that is a pop to its root).
     fun showPhotos() {
-        if (route != Route.PHOTOS) selectTab(navItems[0])
+        if (nav.currentBackStackEntry?.destination?.route != Route.PHOTOS) selectTab(navItems[0])
     }
 
     // The tour plays over the Photos grid (the effect below brings it there, from Settings too), and the Vault tip over the

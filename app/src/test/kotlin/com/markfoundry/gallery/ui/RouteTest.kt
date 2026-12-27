@@ -76,4 +76,26 @@ class RouteTest {
         assertEquals(Route.PHOTOS, Route.ownerTab(Route.PHOTOS, Route.SETTINGS))
         assertEquals(Route.SEARCH, Route.ownerTab(Route.SEARCH, null))
     }
+
+    @Test
+    fun aTabTapReselectsPopsToTheRootOrSwitches() {
+        // On the tab itself: scroll to top.
+        assertEquals(TabStep.RESELECT, Route.tabStep(Route.PHOTOS, Route.PHOTOS, Route.PHOTOS))
+        // On a screen pushed on that tab (rail): back to its root.
+        assertEquals(TabStep.POP_TO_ROOT, Route.tabStep(Route.ALBUMS, Route.ALBUM, Route.ALBUMS))
+        assertEquals(TabStep.POP_TO_ROOT, Route.tabStep(Route.PHOTOS, Route.SETTINGS, Route.PHOTOS))
+        // Another tab, from a tab root or from a screen pushed on a tab (core-1: Photos from Library and from Search).
+        assertEquals(TabStep.SWITCH, Route.tabStep(Route.PHOTOS, Route.ALBUMS, Route.ALBUMS))
+        assertEquals(TabStep.SWITCH, Route.tabStep(Route.PHOTOS, Route.SEARCH, Route.SEARCH))
+        assertEquals(TabStep.SWITCH, Route.tabStep(Route.SEARCH, Route.ALBUM, Route.ALBUMS))
+    }
+
+    @Test
+    fun theShellReadsTheScreenWhenATabIsTappedNotFromItsComposition() {
+        // core-1: the rail's `::selectTab` kept the route of an early composition, so Photos did nothing from Library or Search.
+        val src = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/AppRoot.kt").readText()
+        val body = src.substringAfter("fun selectTab(item: NavItem) {").substringBefore("\n    }\n")
+        assertTrue(body.contains("nav.currentBackStackEntry"))
+        assertFalse("selectTab must not read the composition's route: $body", Regex("""(?<![.\w])(route|ownerTab)\b""").containsMatchIn(body.replace("Route.ownerTab(", "").replace("Route.tabStep(", "")))
+    }
 }
