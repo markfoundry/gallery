@@ -307,7 +307,7 @@ UI = [
     ("M4 a hold taken again keeps its old place", [(U + "RequestHolder.kt", "        held.remove(token)\n        held[token] = requests", "        held[token] = requests")], []),
     ("M5 a put back with photos still being settled lets the result go after some came back", [(C, "(unsettled && r.back > 0)", "false")], []),
     ("M6 a move that threw says waiting whatever the journal shows", [(P, "moveStoppedHeadline(waitingNow = waitingNow), null, live = true))", "moveStoppedHeadline(waitingNow = true), null, live = true))")], []),
-    ("M7 the tap again is said when nothing was put back", [(X, "            r.back > 0 && r.stillInTrash <= 0 -> \" Some photos", "            r.stillInTrash <= 0 -> \" Some photos")], []),
+    ("M7 the tap again is said for photos being settled when nothing was put back", [(X, '            else -> " Some photos are still being settled."\n', '            else -> " Some photos are still being settled. Tap Put them back again for them."\n')], []),
     ("M8 the tap again is never said for photos being settled", [(X, "            r.back > 0 && r.stillInTrash <= 0 -> \" Some photos", "            false -> \" Some photos")], []),
     ("M9 a move that threw lists counts of its result", [(P, "        if (!ui.moveFailed) FreeUpText.leftLines(", "        if (true) FreeUpText.leftLines(")], []),
     ("M10 a move that threw says the way to empty Trash", [(P, "val inTrashNow = !ui.moveFailed && r.moved", "val inTrashNow = r.moved")], []),
