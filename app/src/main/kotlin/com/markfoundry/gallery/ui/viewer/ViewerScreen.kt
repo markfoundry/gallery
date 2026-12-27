@@ -56,11 +56,11 @@ import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.Compress
-import androidx.compose.material.icons.outlined.Transform
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -142,6 +142,7 @@ import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.BlurredCopies
 import com.markfoundry.gallery.domain.CopyNote
+import com.markfoundry.gallery.domain.Trash
 import com.markfoundry.gallery.domain.ViewerPaging
 import com.markfoundry.gallery.ml.cutout.CutoutSupport
 import com.markfoundry.gallery.settings.AppSettings
@@ -163,6 +164,7 @@ import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
 import com.markfoundry.gallery.ui.components.LocalSharedMediaTarget
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ViewerToolbar
+import com.markfoundry.gallery.ui.components.trashMessage
 import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -472,15 +474,15 @@ private fun ViewerContent(
                 Change.TRASHED -> scope.launch {
                     // 6 s with an action (design 5.46).
                     val r = withTimeoutOrNull(SNACK_WITH_ACTION_MS) {
-                        snackbars.showSnackbar("Moved to Trash", actionLabel = "Undo", duration = SnackbarDuration.Indefinite)
+                        snackbars.showSnackbar(trashMessage(1), actionLabel = "Undo", duration = SnackbarDuration.Indefinite)
                     }
                     if (r == SnackbarResult.ActionPerformed) {
                         undone = p
                         actions.restore(listOf(p.item))
                     }
                 }
-                Change.RESTORED -> say("Restored")
-                Change.DELETED -> say("Deleted permanently")
+                Change.RESTORED -> say(Trash.restoredMessage(1))
+                Change.DELETED -> say(Trash.deletedMessage(1))
             }
         }
     }
@@ -1141,7 +1143,7 @@ private fun moreMenu(
             add(MenuEntry("Save still as a copy", Icons.Outlined.Image) { onSaveStill(motionClip) })
         }
         if (onCutOut != null) add(MenuEntry(CutoutText.MENU, Icons.Outlined.ContentCut, onClick = onCutOut)) // cutout
-        if (onConvert != null) add(MenuEntry(SingleSheetText.CONVERT_MENU, Icons.Outlined.Transform, onClick = onConvert)) // heicsingle
+        if (onConvert != null) add(MenuEntry(SingleSheetText.CONVERT_MENU, Icons.Outlined.SwapHoriz, onClick = onConvert)) // heicsingle
         if (onCompress != null) add(MenuEntry(SingleSheetText.COMPRESS_MENU, Icons.Outlined.Compress, onClick = onCompress)) // heicsingle
     }
 }

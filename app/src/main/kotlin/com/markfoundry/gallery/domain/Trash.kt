@@ -38,6 +38,9 @@ object Trash {
     /** The confirm dialog title: "Delete 12 items permanently?". */
     fun deleteTitle(count: Int, locale: Locale = Locale.getDefault()): String = "Delete ${SizeFormat.items(count, locale)} permanently?"
 
+    /** The confirm dialog body, the viewer's order: what happens to it, then that it cannot be undone. */
+    fun deleteBody(count: Int): String = "${if (count == 1) "It" else "They"} will be removed from this phone. This cannot be undone."
+
     fun restoredMessage(count: Int, locale: Locale = Locale.getDefault()): String = "Restored ${SizeFormat.items(count, locale)}"
 
     fun deletedMessage(count: Int, locale: Locale = Locale.getDefault()): String = "Deleted ${SizeFormat.items(count, locale)} permanently"
