@@ -31,6 +31,9 @@ import java.util.Locale
  */
 object FreeUpText {
     const val TITLE = "Free up space"
+
+    /** The row under the status on the Back up page (a drive destination). */
+    const val BACKUP_PAGE_ROW = "Take photos that are backed up off this phone. They go to Trash first."
     const val FREED_TITLE = "Freed up"
 
     /** What the drive is called when the Back up page has no name for it. */

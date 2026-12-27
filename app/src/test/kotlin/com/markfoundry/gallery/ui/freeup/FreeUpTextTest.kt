@@ -55,6 +55,7 @@ class FreeUpTextTest {
         add(FreeUpText.nothingMatched(drive))
         add(FreeUpText.checkedUntil(1_800_000_000_000L, UTC, US))
         add(FreeUpText.willBeFree(41_000_000_000L, 1_800_000_000L, UTC, US))
+        add(FreeUpText.BACKUP_PAGE_ROW)
         add(FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 1_800_000_000L, UTC, US))
         add(FreeUpText.someOfThemStillInTrash(50, US))
         add(FreeUpText.emptyTrashNow())

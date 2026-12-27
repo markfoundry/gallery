@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -126,6 +127,7 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.drives.rememberOpenedStore
+import com.markfoundry.gallery.ui.freeup.FreeUpText
 import com.markfoundry.gallery.ui.drives.valueOr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -141,16 +143,16 @@ private data class Dest(val state: DestState, val freeBytes: Long? = null)
 /**
  * Settings > Back up photos (route `backup`): choose where copies go, what to copy and how to arrange it, then "Back
  * up now". A run is a foreground job that copies one file at a time, reads every copy back to check it, goes on from where it stopped,
- * and never deletes anything from this phone. The destination is a folder or drive the user picked with the system
- * picker; nothing is sent anywhere else.
+ * and never deletes anything from this phone (taking backed-up photos off the phone is the separate, user-started Free up space).
+ * The destination is a folder or drive the user picked with the system picker; nothing is sent anywhere else.
  */
 @Composable
-fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Unit) {
+fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Unit, onOpenFreeUp: () -> Unit) {
     var setup by rememberSaveable { mutableStateOf(false) }
     // After a cloud destination is set up the folders to back up are asked for, once.
     var askFolders by rememberSaveable { mutableStateOf(false) }
     if (!setup) {
-        BackupPage(vm, onBack, onOpenDrives, onOpenCloud = { setup = true }, askFolders = askFolders, onFoldersAsked = { askFolders = false })
+        BackupPage(vm, onBack, onOpenDrives, onOpenFreeUp, onOpenCloud = { setup = true }, askFolders = askFolders, onFoldersAsked = { askFolders = false })
         return
     }
     val cloudStore = rememberOpenedStore(CloudStores::config) ?: return
@@ -167,7 +169,7 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Unit, onOpenCloud: () -> Unit, askFolders: Boolean, onFoldersAsked: () -> Unit) {
+private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Unit, onOpenFreeUp: () -> Unit, onOpenCloud: () -> Unit, askFolders: Boolean, onFoldersAsked: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
@@ -337,6 +339,19 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                     )
                 }
             }
+            // Free up space works with a drive backup for now (a bucket gets its refusal there, so no row leads to it).
+            if (tree != null) {
+                item(key = "freeup") {
+                    NavRow(
+                        title = FreeUpText.TITLE,
+                        summary = FreeUpText.BACKUP_PAGE_ROW,
+                        shape = segmentShape(0, 1),
+                        onClick = onOpenFreeUp,
+                        icon = Icons.Outlined.SdStorage,
+                        modifier = Modifier.padding(top = Spacing.s),
+                    )
+                }
+            }
             item(key = "where") { GroupLabel("Where", Modifier.padding(top = Spacing.sm)) }
             if (isCloud) {
                 // The bucket is the destination: its name, the switch that allows sending, the charger rule, the code and forgetting it.
@@ -424,7 +439,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                 item(key = "forget") {
                     NavRow(
                         title = "Stop using this destination",
-                        summary = "Photos forgets it. Files already copied stay where they are.",
+                        summary = "${AppInfo.NAME} forgets it. Files already copied stay where they are.",
                         shape = segmentShape(2, whereRows),
                         onClick = { forget = true },
                         icon = Icons.AutoMirrored.Outlined.Undo,
@@ -485,10 +500,12 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                 Text(
                     if (isCloud) {
                         "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the bucket you chose, and only while you allow it. " +
-                            "${CloudText.WHAT_GOES_WITH_THEM} ${AppInfo.NAME} never deletes anything from this phone or from the bucket."
+                            "${CloudText.WHAT_GOES_WITH_THEM} Neither backup deletes anything from the phone, and this one never deletes anything from the bucket. " +
+                            "Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, which works with a drive backup for now."
                     } else {
                         "Backup copies go only to the folder or drive you choose. Nothing is sent anywhere else. " +
-                            "${AppInfo.NAME} never deletes anything from this phone."
+                            "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, " +
+                            "which you start yourself and which moves them to Trash first."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -528,7 +545,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
             text = {
                 Text(
                     if (isCloud) CloudText.forgetDialog(config.destName.ifBlank { "this bucket" })
-                    else "Photos forgets where to back up. Nothing is deleted, on the drive or on this phone. Choosing the same drive again goes on from where this one stopped.",
+                    else "${AppInfo.NAME} forgets where to back up. Nothing is deleted, on the drive or on this phone. Choosing the same drive again goes on from where this one stopped.",
                 )
             },
             confirmButton = {
@@ -637,8 +654,8 @@ private fun StatusCard(
                 IconWell(Icons.Outlined.Backup, size = WellSize.LARGE, tone = WellTone.PRIMARY)
                 Text("Copy new photos to a drive, a folder or the cloud", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    "Pick a USB drive, memory card or a folder. Photos copies each new photo and video there once, reads every copy back to check it, " +
-                        "and never deletes anything from this phone. Or back up to a bucket of your own in the cloud: everything is encrypted on this phone first.",
+                    "Pick a USB drive, memory card or a folder. ${AppInfo.NAME} copies each new photo and video there once, reads every copy back to check it, " +
+                        "and the backup never deletes anything from this phone. Or back up to a bucket of your own in the cloud: everything is encrypted on this phone first.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

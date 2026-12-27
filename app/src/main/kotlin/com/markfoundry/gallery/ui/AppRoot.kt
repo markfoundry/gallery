@@ -556,7 +556,14 @@ private fun Routes(
                         onStartUsed = { entry.savedStateHandle.remove<ArrayList<String>>(DRIVE_START) },
                     )
                 }
-                screen(Route.BACKUP) { BackupEntry(vm, onBack = { nav.popBackStack() }, onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } }) }
+                screen(Route.BACKUP) {
+                    BackupEntry(
+                        vm,
+                        onBack = { nav.popBackStack() },
+                        onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } },
+                        onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } },
+                    )
+                }
                 // freeup: the Trash requests of Free up space go through the shell's media actions, nothing else.
                 screen(Route.FREEUP) {
                     FreeUpEntry(

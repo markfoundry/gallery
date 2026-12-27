@@ -237,6 +237,10 @@ UI = [
     ("S35 a busy tap forgets the count of the tap before", [(C, "putBackLeft = if (r.busy) it.putBackLeft else r.stillInTrash,", "putBackLeft = if (r.busy) 0 else r.stillInTrash,")], []),
     ("S36 one of them says are", [(X, '${if (count == 1) "is" else "are"} still in Trash."', 'are still in Trash."')], []),
     ("S37 the count of them is not said", [(X, '"${n(count, locale)} of them ${if (count == 1)', '"Some of them ${if (count == 1)')], []),
+    # Round 5: the Back up page.
+    ("B2 the Back up page row leads from a cloud destination too", [(mutate.M + "ui/backup/BackupEntry.kt", 'if (tree != null) {\n                item(key = "freeup")', 'if (true) {\n                item(key = "freeup")')], []),
+    ("B3 the Back up page says the app never deletes", [(mutate.M + "ui/backup/BackupEntry.kt", '"Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, " +', '"${AppInfo.NAME} never deletes anything from this phone. Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, " +')], []),
+    ("B4 the Back up page row has no way to the screen", [(mutate.M + "ui/backup/BackupEntry.kt", "onClick = onOpenFreeUp,", "onClick = { },")], []),
 ]
 
 if __name__ == "__main__":
