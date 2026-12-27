@@ -46,7 +46,8 @@ class StatsTextTest {
         assertEquals("10:00 PM", StatsText.hourLabel(22, is24Hour = false, locale = us))
         assertEquals("12:00 AM", StatsText.hourLabel(0, is24Hour = false, locale = us))
         assertEquals("Busiest around 10:00 PM", StatsText.peakLine(List(24) { if (it == 22) 9 else 0 }, is24Hour = false, locale = us))
-        assertEquals("Counts only the 5 items that carry a time of day", StatsText.hoursNote(5, us))
+        assertEquals("Counts only the 5 of 23 items that carry a time of day", StatsText.hoursNote(5, 23, us))
+        assertEquals("All 23 items carry a time of day", StatsText.hoursNote(23, 23, us))
     }
 
     @Test

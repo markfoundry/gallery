@@ -65,9 +65,10 @@ object StatsText {
     fun peakLine(hours: List<Int>, is24Hour: Boolean = true, locale: Locale = Locale.getDefault()): String? =
         peakHour(hours)?.let { "Busiest around ${hourLabel(it, is24Hour, locale)}" }
 
-    /** The line under the hours chart: what is counted there, so it is not read against [undatedLine]. */
-    fun hoursNote(count: Int, locale: Locale = Locale.getDefault()): String =
-        "Counts only the ${SizeFormat.items(count, locale)} that carry a time of day"
+    /** The line under the hours chart: what is counted there, out of how many, so it is not read against [undatedLine]. */
+    fun hoursNote(count: Int, total: Int, locale: Locale = Locale.getDefault()): String =
+        if (count >= total) "All ${SizeFormat.items(total, locale)} carry a time of day"
+        else "Counts only the ${SizeFormat.count(count, locale)} of ${SizeFormat.items(total, locale)} that carry a time of day"
 
     fun days(n: Int, locale: Locale = Locale.getDefault()): String =
         "${NumberFormat.getIntegerInstance(locale).format(n)} ${if (n == 1) "day" else "days"}"

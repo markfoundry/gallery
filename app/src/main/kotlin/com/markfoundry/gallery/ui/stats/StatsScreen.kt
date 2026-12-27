@@ -200,7 +200,7 @@ private fun HoursCard(s: LibraryStats, onSlice: (StatsSlice) -> Unit) {
                 Modifier.padding(top = Spacing.xs), supporting = SizeFormat.items(s.hours[peak]), onClick = { onSlice(StatsSlice.Hour(peak)) },
             )
         }
-        Caption(StatsText.hoursNote(s.hours.sum()), Modifier.padding(top = Spacing.xs))
+        Caption(StatsText.hoursNote(s.hours.sum(), s.totals.count), Modifier.padding(top = Spacing.xs))
     }
 }
 
