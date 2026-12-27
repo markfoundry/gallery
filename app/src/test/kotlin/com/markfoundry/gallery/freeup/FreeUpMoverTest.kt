@@ -514,4 +514,16 @@ class FreeUpMoverTest {
         assertEquals(0, runBlocking { mover().putBack(requests, r.batch) })
         assertEquals(FreeUpState.IN_TRASH, stateOf(1))
     }
+
+    @Test
+    fun aRowOutOfViewAtTheGateIsUnknownNotGone() {
+        checked(1L..2L)
+        lib.absenceTells = false // a card taken out, or photo access made partial, since the check
+        lib.delete(1)
+        val r = move()
+        assertEquals(listOf(listOf(2L)), requests.trashCalls)
+        assertEquals(FreeUpState.VERIFIED, stateOf(1))
+        assertEquals(0, r.alreadyInTrash)
+        assertEquals(1, r.notMoved)
+    }
 }

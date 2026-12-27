@@ -162,7 +162,7 @@ class FreeUpGuardsTest {
         val actions = source("actions/MediaActions.kt")
         assertTrue(actions.contains("LaunchedEffect(actions) { FreeUp.service(context).recoverAtStart(actions.freeUpRequests()) }"))
         val service = source("freeup/FreeUp.kt")
-        assertTrue(service.contains("recover(requests.takeIf { restoredAtStart.compareAndSet(false, true) })"))
+        assertTrue(service.contains("recover(requests.takeIf { !FreeUpRunning.global.busy && restoredAtStart.compareAndSet(false, true) })"))
         // Taking out of Trash needs no drive: with the destination forgotten it still works.
         val recover = service.substring(service.indexOf("override suspend fun recover("))
         assertTrue(recover.substring(0, recover.indexOf("\n    }")).contains("if (requests != null) restorer().putBackChanged(requests)"))

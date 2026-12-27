@@ -208,7 +208,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     private fun settle(dest: FreeUpDestination?) {
         try {
             val out = recovery.recover(dest)
-            if (!out.busy) Log.i(TAG, "settle: back to candidate ${out.backToCandidate}, dropped ${out.dropped}, in Trash ${out.inTrash}, verified again ${out.backToVerified}, still moving ${out.stillMoving}, freed ${out.freed}, taken back ${out.takenBack}, left ${out.left}, changed ${out.changedWhileMoved}, unread ${out.unread}")
+            if (!out.busy) Log.i(TAG, "settle: back to candidate ${out.backToCandidate}, dropped ${out.dropped}, in Trash ${out.inTrash}, verified again ${out.backToVerified}, still moving ${out.stillMoving}, freed ${out.freed}, taken back ${out.takenBack}, left ${out.left}, changed ${out.changedWhileMoved}, unread ${out.unread}, not visible ${out.notVisible}")
         } catch (e: FreeUpStoreFull) {
             Log.w(TAG, "settle: the free-up list could not be written")
         }
@@ -230,9 +230,11 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     /**
      * At the shell's start (design 3.3): settles what a kill left and, the first time in a process, takes out of Trash any photo
      * that changed while it was moved, whether or not the Free up screen is opened again (Android deletes Trash after 30 days).
-     * Once a process, so a declined dialog is not asked again at every rotation; the Free up screen's [recover] asks again.
+     * Once a process, so a declined dialog is not asked again at every rotation; the Free up screen's [recover] asks again. A
+     * start while a check runs does not use the ask up: the next start of the shell in this process tries again.
      */
-    suspend fun recoverAtStart(requests: TrashRequests) = recover(requests.takeIf { restoredAtStart.compareAndSet(false, true) })
+    suspend fun recoverAtStart(requests: TrashRequests) =
+        recover(requests.takeIf { !FreeUpRunning.global.busy && restoredAtStart.compareAndSet(false, true) })
 
     private val restoredAtStart = AtomicBoolean(false)
 
