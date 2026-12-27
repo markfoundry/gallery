@@ -110,14 +110,41 @@ class BucketBackupTarget(
         }
     }
 
-    /** Aborts the uploads a kill left (they are billed as storage): ours by the id this phone kept, and anyone else's only when a day old. */
+    /**
+     * Aborts the uploads a kill left (they are billed as storage): ours by the id this phone kept, and anyone else's only when a day old.
+     * An upload that cannot be aborted is never a reason to stop: an answer in the 4xx range (not a rate limit) says the id is gone or
+     * not ours, so it is forgotten; a busy or unreachable bucket keeps it for the next run, [ABORT_TRIES] times at most. A stop, a
+     * withdrawn consent and a refused key still end the run.
+     */
     private fun abortStale() {
         for ((name, uploadId) in state.all()) {
-            s3.abort(name, uploadId)
-            state.remove(name, uploadId)
+            try {
+                s3.abort(name, uploadId)
+                state.remove(name, uploadId)
+            } catch (e: IOException) {
+                if (!refused(e)) endsTheRun(e)
+                if (refused(e) || state.abortFailed(name, uploadId) >= ABORT_TRIES) state.remove(name, uploadId)
+            }
         }
         val cutoff = now() - FOREIGN_UPLOAD_AGE_MS
-        for (u in s3.listUploads("o/")) if (u.initiatedMs in 1 until cutoff) s3.abort(u.key, u.uploadId)
+        try {
+            for (u in s3.listUploads("o/")) if (u.initiatedMs in 1 until cutoff) s3.abort(u.key, u.uploadId)
+        } catch (e: IOException) {
+            // Another phone's old upload that cannot be listed or aborted now is tried again by the next run.
+            if (!refused(e)) endsTheRun(e)
+        }
+    }
+
+    /**
+     * The bucket answered an abort or a listing of uploads with an error of the request's own (4xx, not a rate limit or a timeout): this key
+     * may not do it, or the id is gone. Not a reason to refuse the run: the key was already shown to work by the requests before this one.
+     */
+    private fun refused(e: IOException): Boolean = e is S3Error && e.status in 400..499 && e.status != 408 && e.status != 429
+
+    /** Rethrows [e] when it must end the run (a stop, a withdrawn consent); anything else is for the caller to weigh. */
+    private fun endsTheRun(e: IOException) {
+        val c = CloudErrors.classify(e)
+        if (c is CloudFailure || c is InterruptedIOException) throw c
     }
 
     // --------------------------------------------------------------------------------------------------------- reconcile
@@ -444,6 +471,9 @@ class BucketBackupTarget(
         const val MAX_PART = 64 * 1024 * 1024
         private const val BREAKER = 3
         private const val FOREIGN_UPLOAD_AGE_MS = 24L * 60 * 60 * 1000
+
+        /** Failed attempts to abort one of this phone's own stale uploads, over as many runs, before the id is let go. */
+        private const val ABORT_TRIES = 5
         const val RECONCILE_EVERY_MS = 7L * 24 * 60 * 60 * 1000
         private const val MAX_ADOPTED = 500
 

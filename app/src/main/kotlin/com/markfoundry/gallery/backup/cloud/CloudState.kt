@@ -64,15 +64,33 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
     @Synchronized
     fun remove(name: String, uploadId: String) {
         load()
-        if (uploads.remove("$name $uploadId")) save()
+        if (uploads.removeIf { isUpload(it, name, uploadId) }) save()
     }
 
     /** The uploads this phone began and has not finished: object name and upload id. */
     @Synchronized
     fun all(): List<Pair<String, String>> {
         load()
-        return uploads.map { it.substringBefore(' ') to it.substringAfter(' ') }
+        return uploads.map { it.split(' ').let { p -> p[0] to p[1] } }
     }
+
+    /**
+     * An attempt to abort this upload failed in a way that may pass (the bucket was busy or unreachable): counts it, kept with the entry, and
+     * answers how many attempts have failed so far, so a caller can give up on an upload that nothing will abort.
+     */
+    @Synchronized
+    fun abortFailed(name: String, uploadId: String): Int {
+        load()
+        val old = uploads.firstOrNull { isUpload(it, name, uploadId) } ?: return 0
+        val tries = (old.split(' ').getOrNull(2)?.toIntOrNull() ?: 0) + 1
+        uploads.remove(old)
+        uploads += "$name $uploadId $tries"
+        save()
+        return tries
+    }
+
+    /** An entry is `name uploadId` and, after a failed abort, `name uploadId tries`. */
+    private fun isUpload(entry: String, name: String, uploadId: String): Boolean = entry.split(' ').let { it.size >= 2 && it[0] == name && it[1] == uploadId }
 
     /** When the index was last checked against the bucket's objects (0: never). */
     @Synchronized

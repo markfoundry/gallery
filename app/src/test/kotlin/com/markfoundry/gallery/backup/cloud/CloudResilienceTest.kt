@@ -77,6 +77,60 @@ class CloudResilienceTest {
         assertEquals(400L, e.size)
     }
 
+    // ----------------------------------------------------------------------------------------------- a stale upload id
+
+    private fun staleIdOfOurs() = rig.state().add("o/" + "a".repeat(64), "stale-upload-id")
+
+    @Test
+    fun aStaleUploadIdTheBucketCallsBadIsLetGoAndTheRunGoesOn() {
+        staleIdOfOurs()
+        rig.server.inject(times = 100, fault = Fault.Status(400, "InvalidArgument")) { it.method == "DELETE" && it.has("uploadId") }
+        val r = engine().run(listOf(phone.add(1, size = 400)))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(1, r.copied)
+        assertTrue("the id is not kept to fail again", rig.state().all().isEmpty())
+    }
+
+    @Test
+    fun aKeyThatMayNotAbortLetsTheIdGoAndIsNotToldItIsRefused() {
+        staleIdOfOurs()
+        rig.server.inject(times = 100, fault = Fault.Status(403, "AccessDenied")) { it.method == "DELETE" && it.has("uploadId") }
+        val r = engine().run(listOf(phone.add(1, size = 400)))
+        assertEquals("the key works for everything else", BackupEnd.Complete, r.end)
+        assertEquals(1, r.copied)
+        assertTrue(rig.state().all().isEmpty())
+    }
+
+    @Test
+    fun aBucketThatIsBusyKeepsTheIdForAFewRunsAndThenLetsItGo() = busyBucketKeepsTheId(503)
+
+    @Test
+    fun aRateLimitIsNotTakenForAnIdThatIsGone() = busyBucketKeepsTheId(429)
+
+    private fun busyBucketKeepsTheId(status: Int) {
+        staleIdOfOurs()
+        rig.server.inject(times = 1000, fault = Fault.Status(status, "SlowDown")) { it.method == "DELETE" && it.has("uploadId") }
+        val files = ArrayList<com.markfoundry.gallery.domain.BackupSource>()
+        repeat(4) { n ->
+            files += phone.add(n + 1L, size = 400)
+            val r = engine().run(files.toList())
+            assertEquals("run $n goes on though the abort failed", BackupEnd.Complete, r.end)
+            assertEquals("kept for the next run (run $n)", 1, rig.state().all().size)
+            assertEquals("a run copies the new file", 1, r.copied)
+        }
+        files += phone.add(9, size = 400)
+        engine().run(files.toList())
+        assertTrue("after five failed tries the id is let go", rig.state().all().isEmpty())
+    }
+
+    @Test
+    fun anUploadListThatCannotBeReadDoesNotStopTheRun() {
+        rig.server.inject(times = 100, fault = Fault.Status(501, "NotImplemented")) { it.method == "GET" && it.has("uploads") }
+        val r = engine().run(listOf(phone.add(1, size = 400)))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(1, r.copied)
+    }
+
     // ------------------------------------------------------------------------------------------------------------ loss
 
     @Test
