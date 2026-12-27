@@ -83,6 +83,8 @@ UI = [
     ("P28 a stopped move has no Go on", [(P, "            MoveEnd.STOPPED -> FreeUpAction.GO_ON\n", "")], []),
     ("P29 no way to Trash after a result", [(P, "            r.moved > 0 -> act(FreeUpAction.OPEN_TRASH, locale = locale)\n", "            r.moved > 0 -> null\n")], []),
     ("P31 a wait is a warning", [(P, "val tone = if (refusal == FreeUpRefusal.BACKUP_RUNNING || refusal == FreeUpRefusal.VAULT_IMPORT_OPEN) NoteTone.INFO else NoteTone.WARNING", "val tone = NoteTone.WARNING")], []),
+    ("P32 a no is a warning", [(P, "                MoveEnd.DECLINED, MoveEnd.STOPPED -> NoteTone.NEUTRAL\n", "")], []),
+    ("P33 a failure is calm", [(P, "                else -> NoteTone.WARNING\n            }\n            add(FreeUpBlock.Note(ended", "                else -> NoteTone.NEUTRAL\n            }\n            add(FreeUpBlock.Note(ended")], []),
     ("P30 not backed up offers back up now when done", [(P, "            if (!done) add(FreeUpBlock.Buttons(act(FreeUpAction.BACK_UP_NOW, locale = locale)))\n", "            add(FreeUpBlock.Buttons(act(FreeUpAction.BACK_UP_NOW, locale = locale)))\n")], []),
 
     # The words.

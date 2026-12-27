@@ -428,6 +428,7 @@ class FreeUpPagesTest {
         assertEquals("200 items stay on this phone, checked until 15 Jan.", note.text)
         assertEquals(listOf(FreeUpAction.MOVE), note.actions.map { it.action })
         assertEquals("Move 200 to Trash", note.actions.single().label)
+        assertEquals("a no is the user's own answer, not a warning", NoteTone.NEUTRAL, note.tone)
         assertTrue(p.buttons()!!.primary == null)
     }
 
@@ -438,6 +439,7 @@ class FreeUpPagesTest {
         val note = p.notes().single()
         assertEquals("Stopped: 4,000 of 9,790 moved to Trash. The rest stay on this phone, checked until 15 Jan.", note.text)
         assertEquals(listOf(FreeUpAction.GO_ON), note.actions.map { it.action })
+        assertEquals(NoteTone.NEUTRAL, note.tone)
         assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
     }
 
@@ -524,5 +526,13 @@ class FreeUpPagesTest {
         val p = page(loaded())
         assertTrue(p.texts().contains(FreeUpText.ALWAYS_KEPT))
         for (word in listOf("albums", "tags", "memory cover", "date you set", "stay on this phone")) assertTrue(word, FreeUpText.ALWAYS_KEPT.contains(word))
+    }
+
+    @Test
+    fun whatWentWrongInAMoveIsAWarning() {
+        for (end in listOf(MoveEnd.COULD_NOT_ASK, MoveEnd.DESTINATION_GONE, MoveEnd.DESTINATION_CHANGED, MoveEnd.LOCATION_ACCESS_LOST, MoveEnd.NO_ROOM, MoveEnd.BUSY, MoveEnd.NOTHING_TO_MOVE)) {
+            val p = page(loaded(summary = aSummary(verified = 5, verifiedBytes = 5_000)).copy(result = MoveResult(end, notMoved = 5)))
+            assertEquals("$end", NoteTone.WARNING, p.notes().single().tone)
+        }
     }
 }

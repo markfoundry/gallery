@@ -288,7 +288,12 @@ object FreeUpPages {
         }
         val ended = FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
         if (ended != null) {
-            val tone = if (r.end == MoveEnd.NO_ANSWER) NoteTone.INFO else NoteTone.WARNING
+            // What the user chose (no, Stop) and what only needs time is not a warning; what went wrong is.
+            val tone = when (r.end) {
+                MoveEnd.NO_ANSWER -> NoteTone.INFO
+                MoveEnd.DECLINED, MoveEnd.STOPPED -> NoteTone.NEUTRAL
+                else -> NoteTone.WARNING
+            }
             add(FreeUpBlock.Note(ended, tone, endActions(r.end, s.verified, locale)))
         }
         FreeUpText.leftLines(r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
