@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""The mutation pass of docs/FREE_UP_SPACE.md (section 9): each edit is made in the working tree, the Free up space tests run,
+the original bytes are written back and `git diff --quiet` must hold for the file (never `git checkout`).
+
+    tools/freeup/mutate.py            every edit
+    tools/freeup/mutate.py M3 B9      only these
+    tools/freeup/mutate.py 'B*'       a family
+
+Prints one line per edit: KILLED with the tests that went red, SURVIVED, or NO TEST RAN. M17 is expected to survive: it drops
+one arm of a condition whose other arm is the same test (see the doc). Refuses to start when a file it edits has changes of its
+own. Needs JAVA_HOME (Android Studio's runtime by default) and the offline Gradle cache.
+"""
+import glob
+import os
+import re
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+M = "app/src/main/kotlin/com/markfoundry/gallery/"
+F = M + "freeup/"
+A = M + "actions/"
+T = "app/src/test/kotlin/com/markfoundry/gallery/freeup/"
+LOCKS = ["com.markfoundry.gallery.actions.PhotoWriteLocksTest"]
+IDS = ["com.markfoundry.gallery.NotificationIdsTest"]
+RESULTS = os.path.join(ROOT, "app/build/test-results/testDebugUnitTest")
+ENV = dict(os.environ)
+ENV.setdefault("JAVA_HOME", "/Applications/Android Studio.app/Contents/jbr/Contents/Home")
+FILTERS = ["com.markfoundry.gallery.freeup.*"]
+V = "return seen.copy(state = FreeUpState.VERIFIED, why = null, sha256 = print.sha256, verifiedAt = now())"
+
+MUTATIONS = [
+    ("M1 no setRequireOriginal", [(F + "LocalOriginals.kt", "val uri = MediaStore.setRequireOriginal(uriOf(ref))", "val uri = uriOf(ref)")], []),
+    ("M2 gate skips re-hash", [(F + "FreeUpMover.kt", "read is LocalRead.Read && read.row == row && read.print.size == r.sizeBytes && read.print.sha256 == r.sha256 ->", "read is LocalRead.Read && read.row == row ->")], []),
+    ("M3 checker sizes only", [(F + "FreeUpChecker.kt", "if (copied.size != print.size || copied.sha256 != print.sha256)", "if (copied.size != print.size)")], []),
+    ("M4 failed listing is there", [(F + "DriveCopyReader.kt", "entries == null -> CopyLook.NOT_CHECKED", "entries == null -> CopyLook.THERE")], []),
+    ("M5 size -1 is there", [(F + "DriveCopyReader.kt", "e.sizeBytes < 0 -> CopyLook.NOT_CHECKED", "e.sizeBytes < 0 -> CopyLook.THERE")], []),
+    ("M6a mover skips AfterMove", [(F + "FreeUpMover.kt", "row.trashed -> when (AfterMove.check(local, r, row, asked.before[r.mediaId])) {", "row.trashed -> when (AfterMove.Verdict.SAME) {")], []),
+    ("M6b recovery skips AfterMove", [(F + "FreeUpRecovery.kt", "row.trashed -> when (AfterMove.check(local, r, row, before = null)) {", "row.trashed -> when (AfterMove.Verdict.SAME) {")], []),
+    ("M6c row fallback always same", [(F + "FreeUpRecovery.kt", "if (trashedRow.sizeBytes == sizeThen && trashedRow.modifiedSec == modifiedThen) Verdict.SAME else Verdict.CHANGED", "Verdict.SAME")], []),
+    ("M7a trash note counts LEFT", [(F + "FreeUpCounts.kt", "val ours = records.filter { it.state == FreeUpState.IN_TRASH && it.mediaId in wanted }", "val ours = records.filter { (it.state == FreeUpState.IN_TRASH || it.state == FreeUpState.LEFT) && it.mediaId in wanted }")], []),
+    ("M7b gate takes trashed as ours", [(F + "FreeUpMover.kt", "row.trashed -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH)", "row.trashed -> settled += r.copy(state = FreeUpState.IN_TRASH, why = FreeUpWhy.ALREADY_IN_TRASH)")], []),
+    ("M7c summary counts LEFT in Trash", [(F + "FreeUpCounts.kt", "val inTrash = here.filter { it.state == FreeUpState.IN_TRASH }", "val inTrash = here.filter { it.state == FreeUpState.IN_TRASH || it.state == FreeUpState.LEFT }")], []),
+    ("M8a isValid ignores stamp", [(F + "FreeUpRules.kt", "r.target == destination.target && r.stamp == destination.stamp && r.sha256", "r.target == destination.target && r.sha256")], []),
+    ("M8b mover keeps other-stamp checks", [(F + "FreeUpMover.kt", "it.state == FreeUpState.VERIFIED && (it.target != dest.target || it.stamp != dest.stamp)", "it.state == FreeUpState.VERIFIED && it.target != dest.target")], []),
+    ("M9 batch 201", [(F + "FreeUpEngine.kt", "const val BATCH_SIZE = 200", "const val BATCH_SIZE = 201")], []),
+    ("M10 moved from the answer", [(F + "FreeUpMover.kt", "tally.moved += landed.size", "tally.moved += if (asked.wait.settlesAsAnswered) asked.sent.size else landed.size")], []),
+    ("M11 no 24h limit", [(F + "FreeUpRules.kt", "r.verifiedAt in 1..nowMs && nowMs - r.verifiedAt < FreeUpLimits.VALID_MS", "r.verifiedAt in 1..nowMs")], []),
+    ("M12 no wait timeout", [(F + "FreeUpMover.kt", "val wait = TrashWait(now())", "val wait = TrashWait(now(), timeoutMs = Long.MAX_VALUE)")], []),
+    ("M13 MOVING written after request", [(F + "FreeUpMover.kt",
+        "            store.put(moving)\n            val seen = requests.answered\n            val seenUnasked = requests.unasked\n            requests.trash(moving.map { it.item() })?.join()\n",
+        "            val seen = requests.answered\n            val seenUnasked = requests.unasked\n            requests.trash(moving.map { it.item() })?.join()\n            store.put(moving)\n")], []),
+    ("M14 recovery no 2 min wait", [(F + "FreeUpRecovery.kt", "t - appStartMs < waitMs && t >= appStartMs -> out.copy(stillMoving", "false -> out.copy(stillMoving")], []),
+    ("M15 lock waits", [(M + "actions/PhotoWriteLocks.kt",
+        "                if (mutex.tryLock()) {\n                    taken += mutex",
+        "                if (true) {\n                    mutex.lock()\n                    taken += mutex")], LOCKS),
+    ("M16a checker no volume", [(F + "FreeUpChecker.kt", "        if (FreeUpRules.sameVolume(row.volume, dest.volumeId)) return noMatch(seen, FreeUpWhy.SAME_VOLUME)\n", "")], []),
+    ("M16b rules no volume", [(F + "FreeUpRules.kt", "sameVolume(facts.volumes[item.id], destination.volumeId) -> KeptReason.SAME_VOLUME", "false -> KeptReason.SAME_VOLUME")], []),
+    ("M16c primary not mapped", [(F + "FreeUpRules.kt", "        if (photo == \"external_primary\" || photo == \"external\") return tree == \"primary\"\n", "")], []),
+    ("M17 phone destination allowed", [(F + "FreeUpRules.kt", "if (config.folderOnThisPhone != null || TreeIds.isPhoneStorage(tree)) return", "if (config.folderOnThisPhone != null) return")], []),
+    ("M18 no 7 day floor", [(F + "FreeUpEngine.kt", "ageDays.coerceAtLeast(FreeUpLimits.MIN_AGE_DAYS)", "ageDays")], []),
+    ("M19 checker no after row", [(F + "FreeUpChecker.kt", "        if (after != row) return noMatch(seen, FreeUpWhy.PHOTO_CHANGED)\n", "")], []),
+    ("M20 drive gone is one item", [(F + "FreeUpChecker.kt", "        } catch (e: TargetUnavailable) {\n            throw End(CheckEnd.DESTINATION_GONE)", "        } catch (e: TargetUnavailable) {\n            return noMatch(seen, FreeUpWhy.COPY_NOT_CHECKED)")], []),
+    ("M21 gate splits groups", [(F + "FreeUpMover.kt", "if (members.all { it.mediaId in ok }) sending += members else partners += members.count { it.mediaId in ok }", "sending += members.filter { it.mediaId in ok }")], []),
+    ("M22 no half-landed repair", [(F + "FreeUpMover.kt", "val repair = landed.values.filter { unitOf(it) in incomplete }", "val repair = emptyList<FreeUpRecord>()")], []),
+    ("M23 rules no partner kept", [(F + "FreeUpRules.kt", "if (stays) members.forEach", "if (false) members.forEach")], []),
+    ("M24 favourite moves", [(F + "FreeUpRules.kt", "item.favorite && !options.includeFavourites -> KeptReason.FAVOURITE", "false -> KeptReason.FAVOURITE")], []),
+    ("M25 private folder moves", [(F + "FreeUpRules.kt", "Albums.keyOf(item) in facts.privateFolders && !options.includePrivate -> KeptReason.PRIVATE_FOLDER", "false -> KeptReason.PRIVATE_FOLDER")], []),
+    ("M26 unknown id data moves", [(F + "FreeUpRules.kt", "facts.idDataUnknown || item.id in facts.idData -> KeptReason.ID_DATA", "item.id in facts.idData -> KeptReason.ID_DATA")], []),
+    ("M27 bracket not checked", [(F + "BracketedRead.kt", "if (after.row == row && print.size == row.sizeBytes) return LocalRead.Read(row, print)", "return LocalRead.Read(row, print)")], []),
+    ("M28 moving gone is freed", [(F + "FreeUpRecovery.kt", "            row == null -> {\n                changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.GONE)", "            row == null -> {\n                changes += r.copy(state = FreeUpState.FREED, freedAt = t)")], []),
+    ("M29 checker ignores ledger as now", [(F + "FreeUpChecker.kt", "        if (row.sizeBytes != c.record.sizeBytes || row.modifiedSec * 1000 != c.record.modifiedMs) return noMatch(seen, FreeUpWhy.NOT_BACKED_UP_AS_NOW)\n", "")], []),
+    ("M30 bracket ignores location", [(F + "BracketedRead.kt", "        if (!port.canReadOriginals) throw LocationAccessLost()\n", "")], []),
+    ("M31 mover double start", [(F + "FreeUpMover.kt", "        if (!running.tryEnter()) return MoveResult(MoveEnd.BUSY)\n", "        running.tryEnter()\n")], []),
+    ("M32 checker double start", [(F + "FreeUpChecker.kt", "        if (!running.tryEnter()) return CheckResult(CheckEnd.STOPPED, busy = true)\n", "        running.tryEnter()\n")], []),
+    ("M33 unasked waits out", [(F + "FreeUpMover.kt", "            if (!all && requests.unasked > seenUnasked) return TrashWait.End.NOT_ASKED\n", "")], []),
+    ("M34 gate ignores held", [(F + "FreeUpMover.kt", "                if (r.mediaId !in held) {", "                if (false) {")], []),
+    ("M35 recovery IN_TRASH gone stays", [(F + "FreeUpRecovery.kt",
+        "            row == null -> {\n                changes += r.copy(state = FreeUpState.FREED, freedAt = t)\n                out.copy(freed = out.freed + 1)\n            }\n            !row.trashed -> {\n                changes += r.copy(state = FreeUpState.PUT_BACK, why = FreeUpWhy.TAKEN_BACK)\n                out.copy(takenBack = out.takenBack + 1)\n            }\n            else -> out",
+        "            row == null -> out\n            !row.trashed -> {\n                changes += r.copy(state = FreeUpState.PUT_BACK, why = FreeUpWhy.TAKEN_BACK)\n                out.copy(takenBack = out.takenBack + 1)\n            }\n            else -> out")], []),
+    ("M36 recent rule dropped", [(F + "FreeUpRules.kt", "dated <= 0 || addedMs <= 0 || nowMs - dated < ageMs || nowMs - addedMs < ageMs -> KeptReason.RECENT", "dated <= 0 || nowMs - dated < ageMs -> KeptReason.RECENT")], []),
+    ("M37 changed today dropped", [(F + "FreeUpRules.kt", "modifiedMs <= 0 || nowMs - modifiedMs < FreeUpLimits.CHANGED_WITHIN_MS -> KeptReason.CHANGED_TODAY", "false -> KeptReason.CHANGED_TODAY")], []),
+    ("M38 not backed up moves", [(F + "FreeUpRules.kt", "!backedUp -> KeptReason.NOT_BACKED_UP_AS_NOW", "false -> KeptReason.NOT_BACKED_UP_AS_NOW")], []),
+    ("M17b no phone check at all", [(F + "FreeUpRules.kt", "        if (config.folderOnThisPhone != null || TreeIds.isPhoneStorage(tree)) return null to FreeUpRefusal.ON_THIS_PHONE\n", "")], []),
+    ("M39 no newline repair", [(F + "FreeUpStore.kt", "                if (needsBreak) append('\\n')\n", "")], []),
+    ("M41 back up again ignores why", [(F + "BackUpAgain.kt", "it.why?.backUpAgain == true && ", "")], []),
+    ("M42 copy read ignores stop", [(F + "DriveCopyReader.kt", "                    if (stop()) return CopyRead.Stopped\n", "")], []),
+
+    ("B1 quiet read done twice", [(F + "BracketedRead.kt", "if (after.row == row && print.size == row.sizeBytes) return LocalRead.Read(row, print)", "if (it > 0 && after.row == row && print.size == row.sizeBytes) return LocalRead.Read(row, print)")], []),
+    ("B2a Trash flag not compared", [(F + "BracketedRead.kt", "            if (row.trashed != trashed) return LocalRead.Gone\n", "")], []),
+    ("B2b no row is not read", [(F + "BracketedRead.kt", "val row = before.row ?: return LocalRead.Gone", "val row = before.row ?: return LocalRead.NotRead")], []),
+    ("B3 listing cached", [(F + "DriveCopyReader.kt", "    override fun prepare() {", "    private val seen = HashMap<List<String>, List<TargetEntry>?>()\n\n    override fun prepare() {"),
+                            (F + "DriveCopyReader.kt", "        val entries = listing(dir) ?: return CopyRead.NotChecked", "        val entries = seen.getOrPut(dir) { listing(dir) } ?: return CopyRead.NotChecked")], []),
+    ("B4 failed open while gone not thrown", [(F + "DriveCopyReader.kt",
+        "        } catch (e: IOException) {\n            if (!reachable()) throw TargetUnavailable(\"the drive went away\", e)\n            null\n        } catch (e: RuntimeException) {\n            if (!reachable()) throw TargetUnavailable(\"the drive went away\", e)\n            null\n        } ?: return CopyRead.NotChecked",
+        "        } catch (e: IOException) {\n            null\n        } catch (e: RuntimeException) {\n            null\n        } ?: return CopyRead.NotChecked")], []),
+    ("B5 first case match", [(F + "DriveCopyReader.kt", "entries.filter { it.name.equals(name, ignoreCase = true) }.singleOrNull()", "entries.firstOrNull { it.name.equals(name, ignoreCase = true) }")], []),
+    ("B6 unknown size is other size", [(F + "DriveCopyReader.kt", "if (entry.sizeBytes >= 0 && entry.sizeBytes != expectedSize)", "if (entry.sizeBytes != expectedSize)")], []),
+    ("B7 folder read as copy", [(F + "DriveCopyReader.kt", "        if (entry.isDir) return CopyRead.Missing\n", "")], []),
+    ("B8 no cache drop call", [(F + "DriveCopyReader.kt", "                runCatching { dropCache(stream) }\n", "")], []),
+    ("B9 missing copy verifies", [(F + "FreeUpChecker.kt", "CopyRead.Missing -> return noMatch(seen, FreeUpWhy.COPY_MISSING)", "CopyRead.Missing -> " + V)], []),
+    ("B10 other size verifies", [(F + "FreeUpChecker.kt", "is CopyRead.OtherSize -> return noMatch(seen, FreeUpWhy.COPY_DIFFERENT)", "is CopyRead.OtherSize -> " + V)], []),
+    ("B11 not checked verifies", [(F + "FreeUpChecker.kt", "CopyRead.NotChecked -> return noMatch(seen, FreeUpWhy.COPY_NOT_CHECKED)", "CopyRead.NotChecked -> " + V)], []),
+    ("B12 CHECKING not written", [(F + "FreeUpChecker.kt", "            try {\n                store.put(checking)\n", "            try {\n                Unit\n")], []),
+    ("B13 full store ignored", [(F + "FreeUpChecker.kt", "                store.put(checking)\n            } catch (e: FreeUpStoreFull) {\n                return result(CheckEnd.NO_ROOM)\n            }\n", "                store.put(checking)\n            } catch (e: FreeUpStoreFull) {\n            }\n")], []),
+    ("B14a no stop per item", [(F + "FreeUpChecker.kt", "            if (control.stop()) return result(CheckEnd.STOPPED)\n", "")], []),
+    ("B14b no hold per item", [(F + "FreeUpChecker.kt", "            control.hold()?.let { return result(it) }\n", "")], []),
+    ("B15 no pause between", [(F + "FreeUpChecker.kt", "            if (looked < todo.size && !control.between()) return result(control.hold() ?: if (control.stop()) CheckEnd.STOPPED else CheckEnd.PAUSED)\n", "")], []),
+    ("B16a checker no early location gate", [(F + "FreeUpChecker.kt", "        if (!local.canReadOriginals) return CheckResult(CheckEnd.LOCATION_ACCESS_LOST)\n", "")], []),
+    ("B16b no location gate at all", [(F + "FreeUpChecker.kt", "        if (!local.canReadOriginals) return CheckResult(CheckEnd.LOCATION_ACCESS_LOST)\n", ""),
+                                       (F + "BracketedRead.kt", "        if (!port.canReadOriginals) throw LocationAccessLost()\n", "")], []),
+    ("B17a verified time off", [(F + "FreeUpChecker.kt", "destPath = copyPath, verifiedAt = now())", "destPath = copyPath, verifiedAt = now() - 1)")], []),
+    ("B17b generation not taken", [(F + "FreeUpChecker.kt", "val seen = checking.copy(sizeBytes = row.sizeBytes, modifiedMs = row.modifiedSec * 1000, generation = row.generation)", "val seen = checking.copy(sizeBytes = row.sizeBytes, modifiedMs = row.modifiedSec * 1000)")], []),
+    ("B18a freed oldest first", [(F + "FreeUpCounts.kt", "sortedByDescending { it.freedAt }", "sortedBy { it.freedAt }")], []),
+    ("B18b show them any stamp", [(F + "FreeUpCounts.kt", "records.filter { it.state == FreeUpState.NO_MATCH && it.target == destination.target && it.stamp == destination.stamp }", "records.filter { it.state == FreeUpState.NO_MATCH && it.target == destination.target }")], []),
+    ("B19a missing copy moves", [(F + "FreeUpMover.kt", "CopyLook.MISSING -> changes += r.copy(state = FreeUpState.NO_MATCH, why = FreeUpWhy.COPY_MISSING, sha256 = \"\", verifiedAt = 0).also { tally.copyMissing++ }", "CopyLook.MISSING -> looked += r.mediaId")], []),
+    ("B19b look carries on when gone", [(F + "FreeUpMover.kt", "        } catch (e: TargetUnavailable) {\n            tally.notMoved += batch.size\n            return MoveEnd.DESTINATION_GONE\n        }", "        } catch (e: TargetUnavailable) {\n            batch.associate { it.destPath to CopyLook.THERE }\n        }")], []),
+    ("B19c gone ignored twice", [(F + "FreeUpMover.kt", "        } catch (e: TargetUnavailable) {\n            tally.notMoved += batch.size\n            return MoveEnd.DESTINATION_GONE\n        }", "        } catch (e: TargetUnavailable) {\n            batch.associate { it.destPath to CopyLook.THERE }\n        }"),
+                                  (F + "FreeUpMover.kt", "        } catch (e: TargetUnavailable) {\n            return MoveResult(MoveEnd.DESTINATION_GONE, notMoved = batches.sumOf { it.size })\n        }", "        } catch (e: TargetUnavailable) {\n        }")], []),
+    ("B20 counted only with an answer", [(F + "FreeUpMover.kt", "row.trashed -> when (AfterMove.check(local, r, row, asked.before[r.mediaId])) {", "row.trashed && requests.answered > 0 -> when (AfterMove.check(local, r, row, asked.before[r.mediaId])) {")], []),
+    ("B21 gate access loss sends on", [(F + "FreeUpMover.kt", "return@tryWithLocks Gated.AccessLost", "return@tryWithLocks null")], []),
+    ("B22 lock let go at once", [(A + "PhotoWriteLocks.kt", "                if (mutex.tryLock()) {\n                    taken += mutex\n", "                if (mutex.tryLock()) {\n                    mutex.unlock()\n")], LOCKS),
+    ("B23 put back exact batch only", [(F + "FreeUpMover.kt", "(it.batch == batch || it.batch.startsWith(\"$batch/\"))", "it.batch == batch")], []),
+    ("B24 no answer read as gone", [(F + "FreeUpRecovery.kt", "val all = rows ?: return Result.failure(IOException(\"MediaStore did not answer\"))", "val all = rows ?: return Result.success(null)")], []),
+    ("B25 emptying in Trash is freed", [(F + "FreeUpRecovery.kt", "            row.trashed -> {\n                changes += r.copy(state = FreeUpState.IN_TRASH)", "            row.trashed -> {\n                changes += r.copy(state = FreeUpState.FREED, freedAt = t)")], []),
+    ("B26 CHECKING kept", [(F + "FreeUpRecovery.kt", "                FreeUpState.CHECKING -> {\n                    removals += r.storeKey", "                FreeUpState.CHECKING -> {\n                    Unit")], []),
+    ("B27 recovery double start", [(F + "FreeUpRecovery.kt", "        if (!running.tryEnter()) return RecoveryOutcome(busy = true)\n", "        running.tryEnter()\n")], []),
+    ("B28 in progress offered", [(F + "FreeUpRules.kt", "record != null && record.state in busy -> KeptReason.IN_PROGRESS", "false -> KeptReason.IN_PROGRESS")], []),
+    ("B29 everything kept", [(F + "FreeUpRules.kt", "            else -> null\n        }\n    }\n\n    /** Taken, else modified", "            else -> KeptReason.NOT_CHOSEN\n        }\n    }\n\n    /** Taken, else modified")], []),
+    ("B30 folders not chosen offered", [(F + "FreeUpRules.kt", "!kindChosen || (folders != null && BackupSelection.normal(Albums.keyOf(item)) !in folders) -> KeptReason.NOT_CHOSEN", "!kindChosen -> KeptReason.NOT_CHOSEN")], []),
+    ("B31 in use offered", [(F + "FreeUpRules.kt", "facts.inUseUnknown || item.id in facts.inUse -> KeptReason.IN_USE", "false -> KeptReason.IN_USE")], []),
+    ("B32 recovery copy offered", [(F + "FreeUpRules.kt", "isRecoveryCopy(item.name) -> KeptReason.RECOVERY_COPY", "false -> KeptReason.RECOVERY_COPY")], []),
+    ("B33 vault offered", [(F + "FreeUpRules.kt", "item.id in facts.vaultOffered -> KeptReason.VAULT", "false -> KeptReason.VAULT")], []),
+    ("B34 unknown state guessed", [(F + "FreeUpStore.kt", "state = FreeUpState.valueOf(o.getString(\"state\")),", "state = runCatching { FreeUpState.valueOf(o.getString(\"state\")) }.getOrDefault(FreeUpState.VERIFIED),")], []),
+    ("B35 failed write swallowed", [(F + "FreeUpStore.kt", "        } catch (e: IOException) {\n            throw FreeUpStoreFull(e)\n        }", "        } catch (e: IOException) {\n        }")], []),
+    ("B36 a field dropped", [(F + "FreeUpStore.kt", ".put(\"expires\", r.expiresSec)", ".put(\"expires\", 0L)")], []),
+    ("B37 filed by id only", [(F + "FreeUpRecord.kt", "fun keyOf(target: String, mediaId: Long): String = \"$target|$mediaId\"", "fun keyOf(target: String, mediaId: Long): String = \"$mediaId\"")], []),
+    ("B38 files without a journal", [(F + "FreeUpStore.kt", "        if (!journal.exists()) return true\n", "")], []),
+    ("B39 replay not idempotent", [(F + "FreeUpStore.kt", "\"put\" -> decode(o.optJSONObject(\"r\"))?.let { out[it.storeKey] = it }", "\"put\" -> decode(o.optJSONObject(\"r\"))?.let { if (out.remove(it.storeKey) == null) out[it.storeKey] = it }")], []),
+    ("B40 notice id clash", [(F + "FreeUpNotices.kt", "const val DONE_ID = 4127", "const val DONE_ID = 4126")], IDS),
+    ("B41 locks never let go", [(A + "PhotoWriteLocks.kt", "            taken.asReversed().forEach { it.unlock() }", "            if (held.size < 0) taken.asReversed().forEach { it.unlock() }")], LOCKS),
+    ("G1 a delete call", [(F + "LocalOriginals.kt", "    private companion object {\n        /** Ids per query", "    private fun gone(ref: LocalRef) = resolver.delete(uriOf(ref), null, null)\n\n    private companion object {\n        /** Ids per query")], []),
+    ("G2 a name in a log", [(F + "FreeUp.kt", "Log.i(TAG, \"move: ended ${it.end}", "Log.i(TAG, \"move: ended ${it.end} at ${dest.name}")], []),
+    ("G3 exception passed to a log", [(F + "FreeUp.kt", "            Log.w(TAG, \"choice: the backup's list could not be read\")", "            Log.w(TAG, \"choice: the backup's list could not be read\", e)")], []),
+    ("G4a people words", [(F + "FreeUpNotices.kt", "const val STOP = \"Stop\"", "const val STOP = \"Stop finding faces\"")], []),
+    ("G4b ml import", [(F + "FreeUpWorker.kt", "import com.markfoundry.gallery.backup.VaultImportHold\n", "import com.markfoundry.gallery.backup.VaultImportHold\nimport com.markfoundry.gallery.ml.ScanPolicy\n")], []),
+    ("G5 android in the engine", [(F + "FreeUpRules.kt", "package com.markfoundry.gallery.freeup\n\nimport ", "package com.markfoundry.gallery.freeup\n\nimport android.net.Uri\nimport ")], []),
+    ("G6 journal name drifts", [(F + "FreeUpFactsReader.kt", "internal const val SINGLE_JOURNAL = \"single.jsonl\"", "internal const val SINGLE_JOURNAL = \"single2.jsonl\"")], []),
+    ("G7 a name in a notice", [(F + "FreeUpNotices.kt", "return FreeUpNotice(TITLE, \"${nf.format(done)} of ${nf.format(p.total)}$bytes\", done, p.total)", "return FreeUpNotice(TITLE, \"${nf.format(done)} of ${nf.format(p.total)}$bytes IMG/x\", done, p.total)")], []),
+    ("G8 a second Trash request", [(F + "FreeUpMover.kt", "    suspend fun putBack(requests: TrashRequests, batch: String): Int = locked {\n", "    suspend fun putBack(requests: TrashRequests, batch: String): Int = locked {\n        if (batch.isEmpty()) requests.trash(emptyList())\n")], []),
+    ("G9a not dataSync", [(F + "FreeUpWorker.kt", "ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)", "ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)")], []),
+    ("G9b no Stop", [(F + "FreeUpWorker.kt", "            .addAction(0, FreeUpNotices.STOP, stop)\n", "")], []),
+    ("B42 checker compares nothing", [(F + "FreeUpChecker.kt", "if (copied.size != print.size || copied.sha256 != print.sha256) return noMatch(seen, FreeUpWhy.COPY_DIFFERENT)", "if (false) return noMatch(seen, FreeUpWhy.COPY_DIFFERENT)")], []),
+    # The guard's own scanner, broken on purpose: its self-checks must see it.
+    ("T1 log scanner blind to names", [(T + "FreeUpGuardsTest.kt", "(name|relativePath|", "(relativePath|")], []),
+    ("T2 scan looks elsewhere", [(T + "FreeUpGuardsTest.kt", 'private val roots = listOf("freeup/", "ui/freeup/")', 'private val roots = listOf("freeupx/", "ui/freeup/")')], []),
+]
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, cwd=ROOT, env=ENV, capture_output=True, text=True, **kw)
+
+
+def failed_tests():
+    out = []
+    for path in glob.glob(os.path.join(RESULTS, "*.xml")):
+        text = open(path, encoding="utf-8").read()
+        for m in re.finditer(r'<testcase name="([^"]+)" classname="([^"]+)"[^>]*>\s*<(failure|error)', text):
+            out.append(m.group(2).rsplit(".", 1)[-1] + "." + m.group(1))
+    return out
+
+
+def main():
+    only = set(sys.argv[1:])
+    files = sorted({p for _, edits, _ in MUTATIONS for p, _, _ in edits})
+    dirty = [p for p in files if run(["git", "diff", "--quiet", "--", p]).returncode != 0]
+    if dirty:
+        sys.exit("these files have changes of their own: " + ", ".join(dirty))
+    for name, edits, extra in MUTATIONS:
+        tag = name.split()[0]
+        if only and tag not in only and not any(o.endswith("*") and tag.startswith(o[:-1]) for o in only):
+            continue
+        originals = {}
+        ok = True
+        for path, old, new in edits:
+            full = os.path.join(ROOT, path)
+            text = originals.get(path) or open(full, encoding="utf-8").read()
+            originals.setdefault(path, text)
+            current = open(full, encoding="utf-8").read()
+            if current.count(old) != 1:
+                print(f"{name}: SKIP, text found {current.count(old)} times in {path}", flush=True)
+                ok = False
+                break
+            open(full, "w", encoding="utf-8").write(current.replace(old, new, 1))
+        try:
+            if not ok:
+                continue
+            for p in glob.glob(os.path.join(RESULTS, "*.xml")):
+                os.remove(p)
+            cmd = ["./gradlew", "--offline", "-q", ":app:testDebugUnitTest"]
+            for f in FILTERS + extra:
+                cmd += ["--tests", f]
+            r = run(cmd, timeout=900)
+            fails = failed_tests()
+            if r.returncode != 0 and not fails:
+                tail = (r.stdout + r.stderr).strip().splitlines()[-6:]
+                print(f"{name}: rc={r.returncode} NO TEST RAN (compile?) " + " | ".join(tail), flush=True)
+            else:
+                verdict = "KILLED" if fails else "SURVIVED"
+                print(f"{name}: rc={r.returncode} {verdict} {sorted(set(fails))}", flush=True)
+        finally:
+            for path, text in originals.items():
+                open(os.path.join(ROOT, path), "w", encoding="utf-8").write(text)
+            for path in originals:
+                d = run(["git", "diff", "--quiet", "--", path])
+                if d.returncode != 0:
+                    print(f"{name}: RESTORE FAILED for {path}", flush=True)
+                    sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()
