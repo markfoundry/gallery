@@ -173,17 +173,25 @@ class BackupEngine(
             val records = ledger.records(target.id)
             // A bucket is believed, not listed (a request per file to look for the copy would cost more than the copy), except for what
             // it found missing when it checked its own index against its objects, a few days apart.
-            keyed?.prepare(records.size)
-            val isThere: (BackupRecord) -> Boolean = if (keyed != null) keyed::isThere else DrivePresence(target)::isThere
-            val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), isThere)
-            jobs = if (keyed != null) plan.pending.map { Job(it, Dir(emptyList()), it.name, check = false) } else resolve(plan.pending, records)
+            fun planJobs(): List<Job> {
+                keyed?.prepare(records.size)
+                val isThere: (BackupRecord) -> Boolean = if (keyed != null) keyed::isThere else DrivePresence(target)::isThere
+                val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), isThere)
+                return if (keyed != null) plan.pending.map { Job(it, Dir(emptyList()), it.name, check = false) } else resolve(plan.pending, records)
+            }
+            jobs = planJobs()
             // Listing the drive's folders can take long: a stop asked meanwhile ends the run before anything is written.
             if (control.hold()) return result(BackupEnd.VaultImportOpen)
             if (control.stop()) return result(BackupEnd.Stopped)
-            val toCopy = jobs.filterNot { it.check }
+            var toCopy = jobs.filterNot { it.check }
             var preflighted = toCopy.isNotEmpty()
             if (preflighted) {
                 target.preflight()
+                // A destination that found itself wiped (a bucket without its key object) was planned from rows that are not true: asked again, planned again.
+                if (keyed?.needsReplan() == true) {
+                    jobs = planJobs()
+                    toCopy = jobs.filterNot { it.check }
+                }
                 keyed?.planned(toCopy.size, records.size)
             }
             val needed = toCopy.sumOf { it.source.sizeBytes }

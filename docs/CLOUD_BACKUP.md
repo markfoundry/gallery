@@ -189,7 +189,9 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
 - **An orphan `t/<id>`.** A kill between the thumbnail `PUT` and the object leaves a thumbnail with no `o/<id>`. It is never
   listed or read in version 1 and never removed (it is a few tens of kilobytes); the file's next upload writes `t/<id>` again
   under the same name. Phase 2's compaction may prune them.
-- **Reconcile.** At most once in seven days, and the first time a phone uses a repository, a run starts by reading the index
+- **Reconcile.** At most once in seven days, the first time a phone uses a repository, and **in the same run that finds the key object gone** (a wiped or
+  replaced folder: the preflight writes `k` again, records that the check is due now before it writes, and the engine plans again, so the ledger's rows are not
+  believed over a bucket that is empty), a run starts by reading the index
   and listing `o/` (about one request per 1,000 objects plus one per segment: 20 + 100 for 20,000 photos):
   - an entry whose object is **missing or not the length the entry implies** is a **loss**: the file is queued again if it is
     still on the phone (it is then uploaded under the same id and the loss is gone), and otherwise the loss is **kept on the

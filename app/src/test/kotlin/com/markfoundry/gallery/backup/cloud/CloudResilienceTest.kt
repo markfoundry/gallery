@@ -473,6 +473,53 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aFolderThatWasWipedIsCheckedInTheSameRunNotAWeekLater() {
+        val a = phone.add(1, size = 300)
+        assertEquals(1, engine().run(listOf(a)).copied)
+        assertTrue("the index was checked a moment ago", rig.state().reconciledAtMs() > 0)
+        // The folder is emptied in the provider's own page: k, repo.json, the object, the index, all gone. A new photo makes the next run look at the bucket.
+        rig.server.objects.clear()
+        val b = phone.add(2, size = 300)
+        var due = -1L
+        // The check is due before the key object is written, not after: a run killed in between must leave it due.
+        rig.server.onRequest = { if (it.method == "PUT" && it.key == "k") due = rig.state().reconciledAtMs() }
+        val totals = ArrayList<Long>()
+        val r = engine().run(listOf(a, b), com.markfoundry.gallery.backup.BackupControl(progress = { totals += it.bytesTotal }))
+        assertEquals("due when the key object was written", 0L, due)
+        assertEquals("the bytes the run needs count the file that came back too", setOf(600L), totals.toSet())
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals("the new file and the one the ledger called backed up (it is not there any more): both in this run", 2, r.copied)
+        assertTrue(rig.server.objects.containsKey("o/" + rig.idOf(a)) && rig.server.objects.containsKey("o/" + rig.idOf(b)))
+        assertArrayEquals(rig.master, CloudRepo.unwrapMaster(rig.code, rig.objectBytes("k")))
+        assertEquals(setOf(rig.idOf(a), rig.idOf(b)), rig.indexEntries().map { it.id }.toSet())
+    }
+
+    @Test
+    fun aWipedFolderMakesTheCheckDueEvenWhenTheRunIsCutBeforeItsPlan() {
+        rig.state().setReconciled(rig.nowMs, 1, emptyList(), 0)
+        rig.server.objects.remove("k")
+        val target = rig.target()
+        target.preflight()
+        assertTrue("the engine is told to plan again", target.needsReplan())
+        assertEquals("due now: a run killed here leaves the next one to check", 0L, rig.state().reconciledAtMs())
+        target.prepare(5)
+        assertFalse("planned from the bucket's own list now", target.needsReplan())
+        assertEquals(rig.nowMs, rig.state().reconciledAtMs())
+    }
+
+    @Test
+    fun aFolderThatKeepsItsKeyObjectIsNotReplannedAndAnEmptyRunMakesNoRequest() {
+        rig.state().setReconciled(rig.nowMs, 1, emptyList(), 0)
+        val target = rig.target()
+        target.preflight()
+        assertFalse(target.needsReplan())
+        assertEquals(rig.nowMs, rig.state().reconciledAtMs())
+        val before = rig.server.requests.size
+        engine(rig.target()).run(emptyList())
+        assertEquals("nothing to copy and nothing due: no request at all", before, rig.server.requests.size)
+    }
+
+    @Test
     fun aKeyObjectThatWentMissingIsWrittenAgainFromThePhonesOwnKeyAndReadBack() {
         rig.server.objects.remove("k")
         val r = engine().run(listOf(phone.add(1)))

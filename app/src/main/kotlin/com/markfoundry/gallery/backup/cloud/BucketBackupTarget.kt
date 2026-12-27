@@ -80,6 +80,11 @@ class BucketBackupTarget(
         index.flush()
     }
 
+    /** The preflight wrote the key object again (the folder was wiped or replaced) after the plan was made from what the ledger said. */
+    private var replan = false
+
+    override fun needsReplan(): Boolean = replan
+
     /** The bucket's repository was looked at in this run, and is this phone's (see [verifyRepository]). */
     private var verified = false
 
@@ -127,6 +132,11 @@ class BucketBackupTarget(
             if (!CloudRepo.usable(master)) throw CloudUnavailable(CloudWhy.NO_SECRETS)
             var obj = s3.get("k", limit = 4096)
             if (obj == null) {
+                // The key object is gone: the folder was wiped or replaced, and the ledger and the index describe objects that may not be there. The check of the
+                // index against the bucket (weekly) is due **now**: the engine plans again once the preflight is done ([needsReplan]), and a kill before that keeps
+                // it due (recorded before the write).
+                state.clearReconciled()
+                replan = true
                 s3.put("k", CloudRepo.wrapMaster(code, master))
                 obj = s3.get("k", limit = 4096) ?: throw CloudUnavailable(CloudWhy.WRONG_CODE)
             }
@@ -219,6 +229,7 @@ class BucketBackupTarget(
         // A segment that does not open also leaves a gap (its number is unknown), so the larger of the two is the damage, not their sum.
         damagedSegments = maxOf(read.unreadable, read.gaps.size)
         listing = objects
+        replan = false
         state.setReconciled(now(), read.maxSeq + 1, lostIds, damagedSegments)
     }
 

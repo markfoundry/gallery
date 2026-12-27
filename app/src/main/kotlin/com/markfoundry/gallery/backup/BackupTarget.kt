@@ -126,6 +126,12 @@ interface KeyedTarget : BackupTarget {
      */
     fun prepare(ledgerRows: Int) {}
 
+    /**
+     * Asked after [BackupTarget.preflight]: the destination found out then that what [prepare] believed is stale (a bucket whose key object was gone
+     * had been wiped or replaced, so the ledger's rows may be untrue). The engine then calls [prepare] again and plans again, in the same run.
+     */
+    fun needsReplan(): Boolean = false
+
     /** A ledger row is still true: the file is at the destination. A drive is asked by listing its folders ([DrivePresence]); a bucket by what [prepare] found. */
     fun isThere(record: BackupRecord): Boolean = true
 

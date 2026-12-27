@@ -112,6 +112,15 @@ class CloudState(private val file: File?, private val stamp: String? = null) {
         save()
     }
 
+    /** The index is to be checked against the bucket again at the next chance (the bucket was found wiped or replaced): a check that was due in a week is due now. */
+    @Synchronized
+    fun clearReconciled() {
+        load()
+        if (reconciled == 0L) return
+        reconciled = 0L
+        save()
+    }
+
     /** What the last check found missing and not put right since (ids of files the index names and the bucket lacks), kept until a later check says otherwise. */
     @Synchronized
     fun lostIds(): Set<String> {
