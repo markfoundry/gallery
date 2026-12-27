@@ -184,6 +184,8 @@ private fun Fact(fact: FactText, index: Int, modifier: Modifier = Modifier) {
     }
     Row(
         horizontalArrangement = Arrangement.spacedBy(Spacing.m),
+        // A one-line fact sits level with the middle of its icon well, not at its top edge.
+        verticalAlignment = Alignment.CenterVertically,
         modifier = modifier.graphicsLayer {
             alpha = p.value
             translationY = (1f - p.value) * Spacing.s.toPx()
