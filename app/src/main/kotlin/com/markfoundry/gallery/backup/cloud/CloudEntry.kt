@@ -156,6 +156,12 @@ object CloudRepo {
 
     fun newMaster(): ByteArray = com.markfoundry.gallery.vault.Rng.bytes(32)
 
+    /**
+     * Whether [master] can be a master key at all. 32 zero bytes are what a wiped key looks like (a Back press during setup, an older build's
+     * half-made repository): a repository wrapping them has files sealed under a key anyone can derive, so such a key is never used, kept or written.
+     */
+    fun usable(master: ByteArray): Boolean = master.size == 32 && master.any { it != 0.toByte() }
+
     /** `HMAC(HKDF(code, "gcb1", "gcb1/check"), "gcb1 key check")`, base64url: proves a typed code is the right one. */
     fun check(code: CloudCode): String {
         val key = hkdfSha256(code.secret, "gcb1".toByteArray(), "gcb1/check".toByteArray(), 32)

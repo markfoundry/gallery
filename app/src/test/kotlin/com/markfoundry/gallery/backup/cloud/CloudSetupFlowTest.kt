@@ -218,16 +218,27 @@ class CloudSetupFlowTest {
     }
 
     @Test
-    fun aKeyOfZerosIsNeverWrittenOrKept() {
+    fun aKeyOfZerosIsNeverWrittenOrKeptAndIsAnAnswerNotAnException() {
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val code = flow.newCode(look).code
-        val s3 = look.attempt.s3
-        try {
-            CloudSetup.create(s3, code, ByteArray(32))
-            org.junit.Assert.fail("a zero key was accepted")
-        } catch (_: IllegalArgumentException) {
-        }
+        assertEquals(CloudSetup.Created.EmptyKey, CloudSetup.create(look.attempt.s3, code, ByteArray(32)))
+        assertEquals(CloudSetup.Created.EmptyKey, CloudSetup.create(look.attempt.s3, code, ByteArray(31) { 1 }))
         assertTrue(writes().isEmpty())
+    }
+
+    @Test
+    fun aSetupCutShortWhoseKeyObjectWrapsZerosIsToldSoAndWritesNoMarkerOrKeepsAnything() {
+        // The same older-build leftover with no repo.json: finishing it must not try to write a marker for a key of zeros (that threw into the page).
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, ByteArray(32)), emptyMap())
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        assertNull(look.check)
+        val r = flow.finishExisting(look, rig.code.text) as CloudSetupFlow.Finished.Problem
+        assertTrue(r.title, "cannot be used" in r.title)
+        assertTrue(r.body, "another" in r.body)
+        assertTrue("no marker was written: ${writes()}", writes().isEmpty())
+        assertFalse(secrets.exists())
+        assertEquals(0, forgotten)
+        assertEquals(emptyList<String>(), events)
     }
 
     @Test

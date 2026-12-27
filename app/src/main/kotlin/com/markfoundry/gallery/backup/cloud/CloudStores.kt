@@ -113,6 +113,8 @@ object CloudSession {
         !config.configured -> CloudWhy.WRONG_ENDPOINT
         !config.allowed -> CloudWhy.NOT_ALLOWED
         secrets == null -> CloudWhy.NO_SECRETS
+        // A master key of zeros (a setup an older build left half made) opens nothing and protects nothing: it is as good as no key.
+        !CloudRepo.usable(secrets.master) -> CloudWhy.NO_SECRETS
         else -> null
     }
 
@@ -121,7 +123,10 @@ object CloudSession {
         val app = context.applicationContext
         val config = CloudStores.config(app).flow.value
         val secrets = CloudStores.secrets(app).load()
-        cannotStart(config, secrets)?.let { return Made.Cannot(it) }
+        cannotStart(config, secrets)?.let {
+            secrets?.master?.fill(0)
+            return Made.Cannot(it)
+        }
         checkNotNull(secrets)
         val consent = BucketConsent { host, bucket -> CloudStores.config(app).flow.value.consents(host, bucket) }
         val s3 = client(config, { BucketCredentials(secrets.keyId, secrets.secret) }, consent, stop) ?: return Made.Cannot(CloudWhy.WRONG_ENDPOINT)

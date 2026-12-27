@@ -53,6 +53,9 @@ object CloudSetup {
 
         /** The setup was left while it ran: nothing is written after that. */
         data object Cancelled : Created
+
+        /** The key given is 32 zero bytes (wiped, or the key of a repository an older build left half made): nothing is read or written with it. */
+        data object EmptyKey : Created
     }
 
     /**
@@ -61,8 +64,8 @@ object CloudSetup {
      * ours only when [code] opens it (a setup that stopped half way is then finished); anything else is [Created.Occupied].
      */
     fun create(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created {
-        // A key of 32 zero bytes is what a wiped one looks like; wrapping it would make a repository nobody can open.
-        require(master.size == 32 && master.any { it != 0.toByte() }) { "the master key is empty" }
+        // A key of 32 zero bytes is what a wiped one looks like; wrapping it would make a repository whose files anyone can open.
+        if (!CloudRepo.usable(master)) return Created.EmptyKey
         try {
             if (s3.get("repo.json", limit = 4096) != null) return Created.Occupied
             val names = s3.list("", maxKeys = 2).objects.map { it.key }

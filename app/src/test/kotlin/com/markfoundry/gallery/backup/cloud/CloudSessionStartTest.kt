@@ -32,6 +32,16 @@ class CloudSessionStartTest {
     }
 
     @Test
+    fun aSavedMasterKeyOfZerosIsAsGoodAsNoKeyAndTheRunDoesNotStart() {
+        // What a phone that ran the first build holds when Back was pressed during Create: a master of 32 zero bytes, sealed like any other.
+        CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32))
+        val loaded = CloudSecrets(file, phoneKey).load()
+        assertNotNull(loaded)
+        assertEquals(CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, loaded))
+        assertEquals("a short one is no key either", CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, CloudSecrets.Saved("id", "secret", loaded!!.code, ByteArray(16) { 1 })))
+    }
+
+    @Test
     fun secretsThatOpenLetTheRunStart() {
         save()
         val loaded = CloudSecrets(file, phoneKey).load()

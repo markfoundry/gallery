@@ -182,6 +182,7 @@ class CloudSetupFlow(
                 // A repository made now holds none of the files a ledger of the same place remembers.
                 CloudSetup.Created.Done -> keep(a, pending.code, master, clearLedger = true)
                 CloudSetup.Created.Cancelled -> Finished.Cancelled
+                CloudSetup.Created.EmptyKey -> EMPTY_KEY
                 CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
                 is CloudSetup.Created.Failed -> words(made.why).let { Finished.Problem(it.title, it.body) }
             }
@@ -201,31 +202,40 @@ class CloudSetupFlow(
         }
         val a = look.attempt
         return when (val opened = CloudSetup.open(a.s3, code)) {
-            is CloudSetup.Opened.Ok -> {
-                if (look.check == null) {
-                    // A setup that was cut short: its marker is written now, with the same rules as a new one.
-                    val made = CloudSetup.create(a.s3, code, opened.master, live = { a.live })
-                    if (made == CloudSetup.Created.Cancelled) return Finished.Cancelled
-                    if (made is CloudSetup.Created.Failed) return words(made.why).let { Finished.Problem(it.title, it.body) }
-                    if (made == CloudSetup.Created.Occupied) return Finished.Problem("This folder is not empty any more", "Choose a folder name for the backup and test again.")
-                }
-                // The ledger is believed only for the repository it was made for: one whose key is not the one this phone holds is another.
-                val stored = secrets.load()
-                val same = stored != null && java.security.MessageDigest.isEqual(stored.master, opened.master)
-                stored?.master?.fill(0)
-                keep(a, code, opened.master, clearLedger = !same)
+            is CloudSetup.Opened.Ok -> try {
+                keepOpened(a, look, code, opened.master)
+            } finally {
+                opened.master.fill(0)
             }
             CloudSetup.Opened.WrongCode -> Finished.WrongCode("That is not the recovery code of this backup.")
             is CloudSetup.Opened.Failed -> words(opened.why).let { Finished.Problem(it.title, it.body) }
         }
     }
 
+    /** The master key an existing backup's key object opened to: refused when it is empty, the marker written when it was missing, then kept. The caller wipes [master]. */
+    private fun keepOpened(a: Attempt, look: Look.ExistingRepository, code: CloudCode, master: ByteArray): Finished {
+        // A key object that wraps zeros (a setup an older build cut short): its files are sealed under a key anyone can derive.
+        if (!CloudRepo.usable(master)) return EMPTY_KEY
+        if (look.check == null) {
+            // A setup that was cut short: its marker is written now, with the same rules as a new one.
+            val made = CloudSetup.create(a.s3, code, master, live = { a.live })
+            if (made == CloudSetup.Created.Cancelled) return Finished.Cancelled
+            if (made == CloudSetup.Created.EmptyKey) return EMPTY_KEY
+            if (made is CloudSetup.Created.Failed) return words(made.why).let { Finished.Problem(it.title, it.body) }
+            if (made == CloudSetup.Created.Occupied) return Finished.Problem("This folder is not empty any more", "Choose a folder name for the backup and test again.")
+        }
+        // The ledger is believed only for the repository it was made for: one whose key is not the one this phone holds is another.
+        val stored = secrets.load()
+        val same = stored != null && java.security.MessageDigest.isEqual(stored.master, master)
+        stored?.master?.fill(0)
+        return keep(a, code, master, clearLedger = !same)
+    }
+
     private fun keep(a: Attempt, code: CloudCode, master: ByteArray, clearLedger: Boolean): Finished {
-        // A key of 32 zero bytes is what a wiped one looks like: it is never kept (a destination that opens nothing). A repository made so by
-        // an older bug has a key object that wraps zeros: it is told apart here and not used.
-        if (master.all { it == 0.toByte() }) {
+        // A key of 32 zero bytes is what a wiped one looks like: it is never kept (a destination that opens nothing).
+        if (!CloudRepo.usable(master)) {
             master.fill(0)
-            return Finished.Problem("This backup cannot be used", "Its key is empty, so nothing in it can be opened. Make a new backup in another folder.")
+            return EMPTY_KEY
         }
         try {
             if (!a.live) return Finished.Cancelled
@@ -243,5 +253,12 @@ class CloudSetupFlow(
             master.fill(0)
         }
         return Finished.Done(a.config.withConsent(true))
+    }
+
+    private companion object {
+        val EMPTY_KEY = Finished.Problem(
+            "This backup cannot be used",
+            "Its key is empty (an earlier setup was cut short), so the files in it are not protected and nothing in it can be used. Choose another, empty folder and set up a new backup there.",
+        )
     }
 }

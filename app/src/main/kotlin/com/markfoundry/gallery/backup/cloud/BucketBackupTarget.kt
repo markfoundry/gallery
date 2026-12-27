@@ -113,6 +113,8 @@ class BucketBackupTarget(
     private fun checkKeyObject() {
         val master = keys.master()
         try {
+            // A master of zeros opens to a key anyone can derive: nothing is read, uploaded or written under it, and a key object that wraps it is not "the same".
+            if (!CloudRepo.usable(master)) throw CloudUnavailable(CloudWhy.NO_SECRETS)
             var obj = s3.get("k", limit = 4096)
             if (obj == null) {
                 s3.put("k", CloudRepo.wrapMaster(code, master))

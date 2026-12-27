@@ -284,7 +284,10 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
 - **Two writes of one name wait.** A second `PUT` of the same name is made at least a second after the first, and a retry
   of a write waits at least a second whatever `Retry-After` says (a provider can refuse two quick writes of one name).
 - **A key that cannot be read on this phone** (the file is there and the phone's own key does not open it, as after a reset or a restore) has **its own words** and no
-  request is made: it is not "the bucket refused the key".
+  request is made: it is not "the bucket refused the key". **A saved master key of 32 zero bytes counts as such a key** (an older build could
+  save one when Back was pressed during Create): a run refuses it before any request, and a run also refuses a key object that opens to
+  zeros (in the check of `k`, so a stored zero key and a key object wrapping zeros are never "the same key"). Setting up against such a
+  backup says "This backup cannot be used" and asks for another, empty folder; nothing is kept and no marker is written.
 - **Errors:** `401`, or `403` with `InvalidAccessKeyId`, `SignatureDoesNotMatch` or `AccessDenied`: the run ends
   (`TargetUnavailable`), worded as "the key, the endpoint **or the phone's date and time** is wrong" (a signature fails for
   all three); `RequestTimeTooSkewed` and `RequestExpired`: the phone's clock is off, the bucket's own `Date` header is used to

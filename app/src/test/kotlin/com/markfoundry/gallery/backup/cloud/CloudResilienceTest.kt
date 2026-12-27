@@ -428,6 +428,28 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aStoredMasterOfZerosAndAKeyObjectThatWrapsZerosUploadNothingAndNameTheKey() {
+        // A phone that ran the first build: the key object wraps 32 zero bytes and so does the phone's copy, so "they are equal".
+        val zeros = CloudKeys(ByteArray(32))
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, ByteArray(32)), emptyMap())
+        val a = phone.add(1, size = 300)
+        val r = engine(rig.target(keys = zeros)).run(listOf(a))
+        assertEquals(BackupEnd.Cloud(CloudWhy.NO_SECRETS), r.end)
+        assertEquals(0, r.copied)
+        assertTrue("nothing was written: ${rig.server.requests}", rig.server.requests.none { it.method == "PUT" || it.method == "POST" || it.method == "DELETE" })
+        assertTrue(rig.server.requests.none { it.key.startsWith("o/") || it.key.startsWith("x/") })
+        assertTrue("no file counts as backed up", ledger.records(rig.target(keys = zeros).id).isEmpty())
+    }
+
+    @Test
+    fun aStoredMasterOfZerosDoesNotWriteAKeyObjectAroundZerosWhenTheOneInTheBucketIsGone() {
+        rig.server.objects.remove("k")
+        val r = engine(rig.target(keys = CloudKeys(ByteArray(32)))).run(listOf(phone.add(1, size = 300)))
+        assertEquals(BackupEnd.Cloud(CloudWhy.NO_SECRETS), r.end)
+        assertFalse("no key object wrapping zeros was written", rig.server.objects.containsKey("k"))
+    }
+
+    @Test
     fun aKeyObjectThatWentMissingIsWrittenAgainFromThePhonesOwnKeyAndReadBack() {
         rig.server.objects.remove("k")
         val r = engine().run(listOf(phone.add(1)))
