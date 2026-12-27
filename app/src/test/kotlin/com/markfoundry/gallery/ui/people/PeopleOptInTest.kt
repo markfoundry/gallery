@@ -60,7 +60,9 @@ class PeopleOptInTest {
     /** Phrases that claim the app knows who someone is, in any user-facing string of the app. */
     private val identifying = Regex(
         "(?i)face recogni|facial recogni|recogni[sz](e|es|ed|ing|er) (a |the |your )?(face|people|person|who)|identif(y|ies|ied|ying) (a |the |your )?(face|people|person)|" +
-            "match(es|ed|ing)? (a |the |your )?(face|people|person)|who (this|they|he|she) (is|are)|verif(y|ies|ied|ying) (a |the |your )?(face|person|people)",
+            "match(es|ed|ing)? (a |the |your )?(face|people|person)|who (this|they|he|she) (is|are)|verif(y|ies|ied|ying) (a |the |your )?(face|person|people)|" +
+            // What recognition does, said about faces: "the numbers that tell faces apart", "distinguishes people".
+            "tell(s|ing)? ([a-z]+ ){0,3}apart|distinguish(es|ed|ing)? (between )?(a |the |your |each |one )?(face|people|person)|know(s|ing)? (who|whose)",
     )
     private val literal = Regex(""""(?:[^"\\\n]|\\.)*"""")
 
@@ -95,10 +97,16 @@ class PeopleOptInTest {
 
     @Test
     fun theWordingScannerSeesWhatItShould() {
-        for (bad in listOf("Face recognizer", "face recognition", "identify people", "Matches faces", "It recognises who is in a photo", "verify a person")) {
+        for (bad in listOf(
+            "Face recognizer", "face recognition", "identify people", "Matches faces", "It recognises who is in a photo", "verify a person",
+            "The numbers that tell faces apart", "It tells people apart", "telling one face apart", "distinguishes people", "knows who it is",
+        )) {
             assertTrue(bad, identifying.containsMatchIn(bad))
         }
-        for (fine in listOf("Group photos by who is in them", "Face grouping model", "Face detector", "It does not recognise what is in a photo.")) {
+        for (fine in listOf(
+            "Group photos by who is in them", "Face grouping model", "Face detector", "It does not recognise what is in a photo.",
+            "The numbers made from each face, and the names, are encrypted", "Tell me later", "Keep the two apart", "Is this the same person?",
+        )) {
             assertFalse(fine, identifying.containsMatchIn(fine))
         }
     }
