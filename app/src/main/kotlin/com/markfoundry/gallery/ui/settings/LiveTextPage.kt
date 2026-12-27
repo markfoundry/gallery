@@ -144,7 +144,7 @@ fun LiveTextModelRow(ctx: PageContext, shape: Shape, flash: Boolean) {
     val ui by rememberModelUi(model)
     val sizes by rememberModelSizes(model, ui)
     RowSurface(shape, highlight = flash) {
-        RowContent("Model files", ModelsText.stateLine(ui, model, sizes.onDisk, locale, sizes.partial), icon = Icons.Outlined.DataObject)
+        RowContent("Model files", ModelsText.stateLine(ui, model, sizes.onDisk, locale, sizes.partial), icon = Icons.Outlined.DataObject, alignTop = true)
         ModelProgress(ui, model)
         ModelActions(model, ui, downloads, sizes.partial)
     }
@@ -210,7 +210,8 @@ fun LiveTextIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
                     .semantics { contentDescription = LiveTextText.spokenProgress(ui.progress); liveRegion = LiveRegionMode.Polite },
             )
         }
-        FlowRow(
+        // No buttons, no band: a card with nothing to press ends under its text.
+        if (action != TextAction.NONE || ui.index.bytes > 0) FlowRow(
             Modifier.padding(start = Spacing.listItemHorizontal, end = Spacing.listItemHorizontal, top = Spacing.s, bottom = Spacing.sm),
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),
             verticalArrangement = Arrangement.spacedBy(Spacing.s),

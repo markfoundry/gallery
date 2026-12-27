@@ -182,6 +182,7 @@ fun SmartModelsRow(ctx: PageContext, shape: Shape, flash: Boolean) {
             "Model files",
             if (fetching) ModelsText.stateLine(download, ModelCatalog.CLIP, installed, locale, sizes.partial) else SmartSearchText.modelsLine(m, installed, locale),
             icon = Icons.Outlined.DataObject,
+            alignTop = true,
         ) {
             RollingText(SmartSearchText.modelState(m), MaterialTheme.typography.labelLarge, MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -286,7 +287,8 @@ fun SmartIndexRow(ctx: PageContext, shape: Shape, flash: Boolean) {
                     .semantics { contentDescription = SmartSearchText.spokenProgress(ui.progress); liveRegion = LiveRegionMode.Polite },
             )
         }
-        FlowRow(
+        // No buttons, no band: a card with nothing to press ends under its text.
+        if (action != SmartAction.NONE || index.bytes > 0 || index.newer) FlowRow(
             Modifier.padding(start = Spacing.listItemHorizontal, end = Spacing.listItemHorizontal, top = Spacing.s, bottom = Spacing.sm),
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),
             verticalArrangement = Arrangement.spacedBy(Spacing.s),
