@@ -273,7 +273,7 @@ object SettingsRegistry {
         { it.tileShape }, { s, v -> s.copy(tileShape = v) },
     )
     val headerStyle = ChoiceSetting(
-        "headerStyle", "Headers", "How the date headers in the timeline look", Page.LOOK, false,
+        "headerStyle", "Header style", "How the date headers in the timeline look", Page.LOOK, false,
         listOf("headers", "date", "title", "section", "large", "overline", "dot"),
         listOf(
             Option(HeaderStyle.STANDARD, "Standard"), Option(HeaderStyle.COMPACT, "Compact"),

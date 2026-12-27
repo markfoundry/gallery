@@ -144,7 +144,11 @@ fun LookPreviewTiles(
             Modifier.wrapContentHeight(Alignment.Top, unbounded = true).padding(horizontal = edge),
             verticalArrangement = Arrangement.spacedBy(gap),
         ) {
-            if (header) PreviewHeader(tokens, items.firstOrNull())
+            // The date header keeps the screen margin where the Look's grid edge is smaller (Compact, Minimal), so it never touches the card's corner.
+            if (header) {
+                val inset = if (tokens.headerStyle == HeaderStyle.DOT) 0.dp else (Spacing.sectionHeaderStart - edge).coerceAtLeast(0.dp)
+                Box(Modifier.padding(start = inset)) { PreviewHeader(tokens, items.firstOrNull()) }
+            }
             var index = 0
             fun item(i: Int) = if (real) items[i % items.size] else null
             if (tokens.sectionLead) {
