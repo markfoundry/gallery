@@ -60,6 +60,8 @@ class FreeUpTextTest {
         add(FreeUpText.movedHeadline(9_790, US))
         add(FreeUpText.nothingMoved())
         add(FreeUpText.putBackDone(PutBackResult(5, 8, 3), US))
+        add(FreeUpText.putBackDone(PutBackResult(5, 8, 0, gone = 3), US))
+        add(FreeUpText.putBackDone(PutBackResult(2, 8, 3, gone = 3), US))
         add(FreeUpText.backingUpAgain(5, US))
         add(FreeUpText.inTrash(41_000_000_000L, 1_800_000_000L, UTC, US))
         add(FreeUpText.freedLine(9_790, 41_000_000_000L, US))
@@ -305,13 +307,13 @@ class FreeUpTextTest {
         assertNull(line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 200)))
         // Every batch was asked and some were left (more than Android takes at once): said, never left as if all had moved.
         assertEquals(
-            "2,000 of 2,500 moved to Trash. 500 items stay on this phone, checked until 15 Jan, not moved yet.",
+            "2,000 moved to Trash. 500 items stay on this phone, checked until 15 Jan, not moved yet.",
             line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 2_000, notMoved = 500)),
         )
         assertEquals("200 items stay on this phone, checked until 15 Jan.", line(MoveEnd.DECLINED))
         assertEquals("The next batch was not allowed. 200 items stay on this phone, checked until 15 Jan.", line(MoveEnd.DECLINED, base.copy(moved = 400)))
         assertEquals(
-            "Stopped: 4,000 of 9,790 moved to Trash. The rest stay on this phone, checked until 15 Jan.",
+            "Stopped: 4,000 moved to Trash. 5,790 items stay on this phone, checked until 15 Jan, not moved yet.",
             line(MoveEnd.STOPPED, MoveResult(MoveEnd.STOPPED, moved = 4_000, notMoved = 5_790)),
         )
         assertEquals("Could not ask Android. Try again.", line(MoveEnd.COULD_NOT_ASK))
@@ -342,7 +344,6 @@ class FreeUpTextTest {
             FreeUpText.leftLines(r, drive, US),
         )
         assertEquals(emptyList<String>(), FreeUpText.leftLines(MoveResult(MoveEnd.DONE, moved = 10), drive, US))
-        assertEquals(10 + 18 + 2 + 3 + 3 + 1 + 4 + 5 + 6, FreeUpText.total(r))
         assertEquals("1 is not offered any more, so it was not moved: since the check it was put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, notOffered = 1), drive, US).single())
         assertEquals("1 was moved by an earlier request and is in Trash too.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, landedEarlier = 1), drive, US).single())
     }
@@ -416,8 +417,9 @@ class FreeUpTextTest {
     @Test
     fun aStoppedMoveCountsALateLandingAmongTheMoved() {
         val r = MoveResult(MoveEnd.STOPPED, moved = 3, landedEarlier = 2, notMoved = 5)
-        assertEquals("Stopped: 5 of 10 moved to Trash. The rest stay on this phone.", FreeUpText.moveEnded(r, drive, 0, UTC, US))
-        assertEquals(10, FreeUpText.total(r))
+        assertEquals("Stopped: 5 moved to Trash. 5 items stay on this phone, not moved yet.", FreeUpText.moveEnded(r, drive, 0, UTC, US))
+        // Nothing left over: no claim about the rest.
+        assertEquals("Stopped: 5 moved to Trash.", FreeUpText.moveEnded(r.copy(notMoved = 0), drive, 0, UTC, US))
     }
 
     @Test
@@ -437,8 +439,26 @@ class FreeUpTextTest {
         // Some are still in Trash (a request was declined, or Android takes 200 a time): said so, with the way to the rest.
         assertEquals("Put back 200 of 500 items. 300 are still in Trash. Tap Put them back again for them.", FreeUpText.putBackDone(PutBackResult(200, 500, 300), US))
         assertEquals("Put back 4 of 5 items. 1 is still in Trash. Tap Put them back again for it.", FreeUpText.putBackDone(PutBackResult(4, 5, 1), US))
-        // Some of the rest changed or are gone: only what is still in Trash is said to be in Trash.
-        assertEquals("Put back 200 of 500 items. 250 are still in Trash. Tap Put them back again for them.", FreeUpText.putBackDone(PutBackResult(200, 500, 250), US))
+        // Gone only (emptied or deleted before): said with its count, and nothing is said to be in Trash or put back again.
+        assertEquals("Put back 5 of 8 items. 3 were already gone from Trash.", FreeUpText.putBackDone(PutBackResult(5, 8, 0, gone = 3), US))
+        assertEquals("Put back 7 of 8 items. 1 was already gone from Trash.", FreeUpText.putBackDone(PutBackResult(7, 8, 0, gone = 1), US))
+        assertEquals("Nothing was put back. 8 were already gone from Trash.", FreeUpText.putBackDone(PutBackResult(0, 8, 0, gone = 8), US))
+        // Gone and still in Trash: both counts, and only the ones still in Trash get the way to put them back.
+        assertEquals(
+            "Nothing was put back yet. 3 were already gone from Trash. 5 items are still in Trash. Tap Put them back to try again.",
+            FreeUpText.putBackDone(PutBackResult(0, 8, 5, gone = 3), US),
+        )
+        // All three: what came back, what was gone, what is still in Trash. They add up to the total the engine asked for.
+        assertEquals(
+            "Put back 200 of 500 items. 50 were already gone from Trash. 250 are still in Trash. Tap Put them back again for them.",
+            FreeUpText.putBackDone(PutBackResult(200, 500, 250, gone = 50), US),
+        )
+        assertEquals(
+            "Put back 4 of 6 items. 1 was already gone from Trash. 1 is still in Trash. Tap Put them back again for it.",
+            FreeUpText.putBackDone(PutBackResult(4, 6, 1, gone = 1), US),
+        )
+        // Busy says only that: no count is claimed from a result that asked nothing.
+        assertEquals("Free up space is busy. Try again in a moment.", FreeUpText.putBackDone(PutBackResult(0, 0, 0, busy = true, gone = 2), US))
         assertEquals("Nothing was put back yet. 500 items are still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 500, 500), US))
         assertEquals("Nothing was put back yet. 1 item is still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 1, 1), US))
         // Fewer came out than were moved and none is left to put back (changed, gone): "of", never all.

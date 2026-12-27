@@ -358,10 +358,12 @@ object FreeUpText {
         val stay = r.notMoved
         return when (r.end) {
             MoveEnd.DONE ->
-                if (stay > 0) "${n(r.moved + r.landedEarlier, locale)} of ${n(total(r), locale)} moved to Trash. ${items(stay, locale)} ${stays(stay)} on this phone$until, not moved yet." else null
+                if (stay > 0) "${n(r.moved + r.landedEarlier, locale)} moved to Trash. ${items(stay, locale)} ${stays(stay)} on this phone$until, not moved yet." else null
             MoveEnd.DECLINED ->
                 if (r.moved == 0) "${items(stay, locale)} ${stays(stay)} on this phone$until." else "The next batch was not allowed. ${items(stay, locale)} ${stays(stay)} on this phone$until."
-            MoveEnd.STOPPED -> "Stopped: ${n(r.moved + r.landedEarlier, locale)} of ${n(total(r), locale)} moved to Trash. The rest stay on this phone$until."
+            MoveEnd.STOPPED ->
+                "Stopped: ${n(r.moved + r.landedEarlier, locale)} moved to Trash." +
+                    if (stay > 0) " ${items(stay, locale)} ${stays(stay)} on this phone$until, not moved yet." else ""
             MoveEnd.COULD_NOT_ASK -> "Could not ask Android. Try again."
             MoveEnd.NO_ANSWER -> NO_ANSWER
             MoveEnd.DESTINATION_GONE -> "Plug in $d. Each copy is looked at once more before its photo moves."
@@ -375,8 +377,8 @@ object FreeUpText {
 
     const val NO_ANSWER = "Android has not answered yet. Open Free up space again to see what moved."
 
-    /** Everything a move saw, counted once (the total the "4,000 of 9,790" line uses). */
-    fun total(r: MoveResult): Int = r.moved + r.landedEarlier + r.notMoved + r.changed + r.inUse + r.copyMissing + r.alreadyInTrash + r.putBack + r.waiting + r.notOffered
+    // No line here says "N of M": a photo whose Restore was declined after a late Allow is in no count of the result, so a total made
+    // of the counts could be one short. Each line says its own count.
 
     /** The counts of what was left alone, each one only when it is not zero. */
     fun leftLines(r: MoveResult, drive: String, locale: Locale = Locale.getDefault()): List<String> {
@@ -413,20 +415,25 @@ object FreeUpText {
         if (count <= 0) "Nothing to back up again." else "Backing up again: ${copies(count, locale)} will be made beside the old ${if (count == 1) "one" else "ones"}."
 
     /**
-     * What "Put them back" did: [PutBackResult.back] of [PutBackResult.total] came out of Trash. Some still there (a request was declined,
-     * and Android takes 200 at a time): said with their own count ([PutBackResult.stillInTrash], never "the rest", which may include items
-     * that changed or are gone), and how to put them back.
+     * What "Put them back" did: [PutBackResult.back] of [PutBackResult.total] came out of Trash, [PutBackResult.gone] were already gone
+     * (emptied or deleted), [PutBackResult.stillInTrash] are still there (a request was declined, and Android takes 200 at a time). Each
+     * is said with its own count, never as "the rest", and only the ones still in Trash get the way to put them back.
      */
-    fun putBackDone(r: PutBackResult, locale: Locale = Locale.getDefault()): String = when {
-        r.busy -> "Free up space is busy. Try again in a moment."
-        r.stillInTrash > 0 && r.back > 0 ->
-            "Put back ${n(r.back, locale)} of ${items(r.total, locale)}. ${n(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. " +
-                "Tap Put them back again for ${if (r.stillInTrash == 1) "it" else "them"}."
-        r.stillInTrash > 0 ->
-            "Nothing was put back yet. ${items(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back to try again."
-        r.back <= 0 -> "Nothing was put back."
-        r.back < r.total -> "Put back ${n(r.back, locale)} of ${items(r.total, locale)}."
-        else -> "Put back ${items(r.back, locale)}."
+    fun putBackDone(r: PutBackResult, locale: Locale = Locale.getDefault()): String {
+        if (r.busy) return "Free up space is busy. Try again in a moment."
+        val head = when {
+            r.back > 0 && r.back < r.total -> "Put back ${n(r.back, locale)} of ${items(r.total, locale)}."
+            r.back > 0 -> "Put back ${items(r.back, locale)}."
+            r.stillInTrash > 0 -> "Nothing was put back yet."
+            else -> "Nothing was put back."
+        }
+        val gone = if (r.gone > 0) " ${n(r.gone, locale)} ${if (r.gone == 1) "was" else "were"} already gone from Trash." else ""
+        val still = when {
+            r.stillInTrash <= 0 -> ""
+            r.back > 0 -> " ${n(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back again for ${if (r.stillInTrash == 1) "it" else "them"}."
+            else -> " ${items(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back to try again."
+        }
+        return head + gone + still
     }
 
     // ---- What is in Trash, what was freed (Choose, card, Freed up) ----
