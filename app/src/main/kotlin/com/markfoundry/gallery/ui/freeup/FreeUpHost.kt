@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
@@ -42,14 +41,12 @@ class FreeUpHost internal constructor(engine: FreeUpEngine, app: Context) : View
 
     internal val requests: TrashRequests get() = holder.current
 
-    /** The shell's requests, handed over by the composition that holds [token]. */
-    internal fun takeRequests(token: Any, from: MediaActions) = holder.take(token, from.freeUpRequests())
-
     /**
-     * The composition that holds [token] is gone: its activity must not be kept alive by what it handed over. Another screen's requests
-     * stay. Not while the activity is being made again ([changingConfigurations]) or a move runs: the next screen takes them over.
+     * The shell's requests, held by the screen that remembers the returned hold: taken now, let go when the screen is forgotten or its
+     * composition is abandoned (so its activity is not kept alive by them). Another screen's hold stays. Nothing drops to none while the
+     * activity is being made again ([changingConfigurations]) or a move runs.
      */
-    internal fun releaseRequests(token: Any, changingConfigurations: Boolean) = holder.release(token, changingConfigurations)
+    internal fun holdRequests(from: MediaActions, changingConfigurations: () -> Boolean): ShellHold = ShellHold(holder, from.freeUpRequests(), changingConfigurations)
 
     val controller: FreeUpController = FreeUpController(
         engine = engine,
@@ -93,9 +90,7 @@ fun rememberFreeUpHost(actions: MediaActions?, engine: FreeUpEngine? = null): Fr
     )
     // The shell's requests, handed over while this composes and not in a side effect after it: the screen's first read (in an effect of
     // its own) asks for them at once, and it must not find none. An activity made again has other actions, so hands its new ones over here.
-    // One token per composition and per set of actions: a screen lets go only of what it handed over itself.
-    val token = remember(host, actions) { Any() }
-    remember(token) { if (actions != null) host.takeRequests(token, actions) }
-    DisposableEffect(token) { onDispose { if (actions != null) host.releaseRequests(token, owner.isChangingConfigurations) } }
+    // One hold per composition and per set of actions, let go when it is forgotten or abandoned: a screen lets go only of its own.
+    remember(host, actions) { actions?.let { host.holdRequests(it) { owner.isChangingConfigurations } } }
     return host
 }

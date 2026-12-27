@@ -549,7 +549,7 @@ class FreeUpPagesTest {
             assertEquals(FreeUpStep.RESULT, p.step)
             assertEquals("The move stopped with an error.", p.headline().big)
             assertNull("no figure for how much will be free", p.headline().sub)
-            assertEquals(listOf("Some photos may be in Trash now. Open Trash to see where they are."), p.notes().map { it.text })
+            assertEquals(listOf("Some photos may be in Trash now. Open Trash to see which are there."), p.notes().map { it.text })
             assertEquals(NoteTone.WARNING, p.notes().single().tone)
             assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
             assertEquals(listOf(FreeUpAction.DONE), p.buttons()!!.secondary.map { it.action })
@@ -557,9 +557,14 @@ class FreeUpPagesTest {
             assertTrue(p.blocks.filterIsInstance<FreeUpBlock.Text>().none { it.text.any(Char::isDigit) })
         }
         // "Waiting for Android" only while the journal shows photos waiting now, whatever the result says it saw at the throw.
-        val waiting = page(loaded(summary = aSummary(moving = 30)).copy(result = MoveResult(MoveEnd.NO_ANSWER), moveFailed = true))
+        // ... and only once a read AFTER the move has succeeded (resultInTrash is set by it): the summary a page holds when both reads
+        // after a throw failed is the one from before the move, and photos waiting in it are not this move's to say are waiting now.
+        val beforeTheMove = page(loaded(summary = aSummary(moving = 30)).copy(result = MoveResult(MoveEnd.NO_ANSWER), moveFailed = true, resultInTrash = -1))
+        assertEquals(FreeUpText.MOVE_STOPPED, beforeTheMove.headline().big)
+        assertEquals(listOf(FreeUpText.moveStoppedNote(waitingNow = false)), beforeTheMove.notes().map { it.text })
+        val waiting = page(loaded(summary = aSummary(moving = 30)).copy(result = MoveResult(MoveEnd.NO_ANSWER), moveFailed = true, resultInTrash = 0))
         assertEquals(FreeUpText.WAITING_FOR_ANDROID, waiting.headline().big)
-        assertEquals(listOf("The move stopped with an error. Some photos may be in Trash now. Open Trash to see where they are."), waiting.notes().map { it.text })
+        assertEquals(listOf("The move stopped with an error. Some photos may be in Trash now. Open Trash to see which are there."), waiting.notes().map { it.text })
         val settled = page(loaded(summary = aSummary(inTrash = 30, inTrashBytes = 1)).copy(result = MoveResult(MoveEnd.NO_ANSWER, waiting = 30), moveFailed = true))
         assertEquals("a result that once saw 30 waiting no longer says so", FreeUpText.MOVE_STOPPED, settled.headline().big)
         // The same result without the flag is the answer Android has not given, said as before.

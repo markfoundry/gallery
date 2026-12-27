@@ -211,8 +211,13 @@ class FreeUpController(
                 it.move != null || it.moveFailed || ((r.moved == 0 || summary.inTrash > 0 || summary.moving > 0) && (summary.moving > 0 || !(r.end == MoveEnd.NO_ANSWER || r.waiting > 0)))
             }
             // What a put back said belongs to its result and to the journal as it was then.
+            // And to the photos that were being settled then: when that count has moved on (an Allow landed), its words are the past.
             val putBack = it.putBack?.takeIf { n ->
-                n.batch.isEmpty() || (result != null && result.batch == n.batch && (n.inTrashAt < 0 || n.inTrashAt == summary.inTrash))
+                val sameTrash = n.inTrashAt < 0 || n.inTrashAt == summary.inTrash
+                // A note that ended the result stays; one that says how many are still in Trash (a put back that changed nothing twice)
+                // goes when the journal's count in Trash moves, since it would be a claim about the past.
+                (n.movingAt < 0 || n.movingAt == summary.moving) &&
+                    (if (n.batch.isEmpty()) n.left <= 0 || sameTrash else result != null && result.batch == n.batch && sameTrash)
             }
             it.copy(
                 loaded = true,
@@ -430,17 +435,22 @@ class FreeUpController(
                 // not settle (that would be a button that never ends).
                 val summary = summaryOrNull()
                 val unsettled = (summary?.moving ?: 0) > 0
-                // Some still in Trash (a request declined, Android takes 200 a time), some put back with others unsettled, or the engine
-                // busy: the result stays, with its button, so a second tap puts back the rest.
-                val more = r.busy || r.stillInTrash > 0 || (unsettled && r.back > 0)
                 change { old ->
                     // A busy engine says nothing of the items: the last count it gave (and the journal it was about) is kept.
                     val before = old.putBack?.takeIf { it.batch == batch }
-                    val text = FreeUpText.putBackDone(r, unsettled = unsettled)
+                    val idle = r.back == 0
+                    // The same answer again (nothing came back, the same ones are left) with the journal as it was: a photo whose Trash row
+                    // cannot be read stays in Trash however often this is tapped. One idle tap is allowed (a request declined can be asked again).
+                    val stalled = !r.busy && idle && r.stillInTrash > 0 && before?.idle == true && before.left == r.stillInTrash
+                    // Some still in Trash (a request declined, Android takes 200 a time), some put back with others unsettled, or the engine
+                    // busy: the result stays, with its button, so a second tap puts back the rest.
+                    val more = r.busy || (r.stillInTrash > 0 && !stalled) || (unsettled && r.back > 0)
+                    val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled)
                     val note = if (r.busy) {
-                        PutBackNote(text, batch, before?.left ?: 0, before?.gone ?: 0, before?.inTrashAt ?: -1)
+                        PutBackNote(text, batch, before?.left ?: 0, before?.gone ?: 0, before?.inTrashAt ?: -1, before?.idle ?: false, before?.movingAt ?: -1)
                     } else {
-                        PutBackNote(text, if (more) batch else "", r.stillInTrash, r.gone)
+                        // Tied to the photos being settled now, with the words or without: it goes when that count moves on.
+                        PutBackNote(text, if (more) batch else "", r.stillInTrash, r.gone, idle = idle, movingAt = if (unsettled) summary?.moving ?: -1 else -1)
                     }
                     old.copy(result = if (more) old.result else null, choosing = if (more) old.choosing else false, putBack = note, summary = summary ?: old.summary)
                 }

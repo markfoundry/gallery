@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.freeup
 
+import androidx.compose.runtime.RememberObserver
 import com.markfoundry.gallery.actions.ProcessDialogs
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.freeup.TrashRequests
@@ -40,6 +41,29 @@ internal class RequestHolder(private val moveRuns: () -> Boolean = { false }) {
         val keep = changingConfigurations || moveRuns()
         current = held.values.lastOrNull() ?: if (keep) current else NoRequests
     }
+}
+
+/**
+ * A screen's hold on the shell's requests, as Compose remembers it: taken the moment it is made (while the screen composes, so its
+ * first read finds them), and let go when Compose forgets it (the screen left the composition) or abandons it (the composition was
+ * thrown away before it was ever applied). A hold taken in a `remember` calculation and let go only from a committed effect would
+ * stay in the holder when the composition is abandoned, and come back as [RequestHolder.current] from underneath later, keeping a
+ * dead activity alive. The hold is its own token.
+ */
+internal class ShellHold(
+    private val holder: RequestHolder,
+    requests: TrashRequests,
+    private val changingConfigurations: () -> Boolean,
+) : RememberObserver {
+    init {
+        holder.take(this, requests)
+    }
+
+    override fun onRemembered() = Unit
+
+    override fun onForgotten() = holder.release(this, changingConfigurations())
+
+    override fun onAbandoned() = holder.release(this, changingConfigurations())
 }
 
 /**

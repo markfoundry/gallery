@@ -196,14 +196,13 @@ class FreeUpUiGuardTest {
     }
 
     @Test
-    fun theHostHandsOverAndReleasesTheShellsRequestsWithATokenOfItsOwnPerComposition() {
+    fun theHostHandsOverAndReleasesTheShellsRequestsWithAHoldOfItsOwnPerComposition() {
         // The behaviour is in RequestHolderTest; this pins that the host and its Composable use it the way that test drives it.
         val host = ui().single { it.first == "ui/freeup/FreeUpHost.kt" }.second
-        assertTrue("one token per composition and per set of actions", host.contains("val token = remember(host, actions) { Any() }"))
-        assertTrue(host.contains("host.takeRequests(token, actions)"))
-        assertTrue("a release is told about a change of configuration", host.contains("host.releaseRequests(token, owner.isChangingConfigurations)"))
+        assertTrue("one hold per composition and per set of actions", host.contains("remember(host, actions) { actions?.let { host.holdRequests(it) { owner.isChangingConfigurations } } }"))
+        assertTrue("a release is told about a change of configuration", host.contains("owner.isChangingConfigurations"))
+        assertTrue("the hold is let go by Compose forgetting or abandoning it, not by a committed effect only", host.contains("ShellHold(holder, from.freeUpRequests(), changingConfigurations)") && !host.contains("DisposableEffect"))
         assertTrue("the holder is told when a move runs", host.contains("RequestHolder { controller.ui.value.move != null }"))
-        assertTrue(host.contains("holder.release(token, changingConfigurations)"))
         assertFalse("no request is compared with another: that is what cleared the live ones", host.contains("requestsFrom"))
         assertTrue("an engine call nobody caught is logged by class and does not end the app", host.contains("CoroutineExceptionHandler") && host.contains("javaClass.simpleName"))
         assertTrue("on the main thread, as the screen is; the engine moves its own work to IO", host.contains("SupervisorJob() + Dispatchers.Main.immediate"))
@@ -211,14 +210,18 @@ class FreeUpUiGuardTest {
 
     @Test
     fun aListThatCannotBeReadSaysNoTryAgainWhereThereIsNoButtonForIt() {
-        // Freed up and the no-match sheet read Free up space's own record and offer no button: they say to open the page again.
-        for (name in listOf("ui/freeup/FreedScreen.kt", "ui/freeup/FreeUpChoices.kt")) {
+        // Freed up and the no-match sheet read Free up space's own record and offer no button: Freed up says to open the page again, the
+        // sheet (which is not a page) says to close it and open it again.
+        for ((name, words) in listOf("ui/freeup/FreedScreen.kt" to "COULD_NOT_READ_LIST", "ui/freeup/FreeUpChoices.kt" to "COULD_NOT_READ_SHEET")) {
             val src = ui().single { it.first == name }.second
-            assertTrue(name, src.contains("FreeUpText.COULD_NOT_READ_LIST"))
+            assertTrue(name, src.contains("FreeUpText.$words"))
             assertFalse(name, Regex("""COULD_NOT_READ\b(?!_)""").containsMatchIn(src))
         }
-        assertFalse(FreeUpText.COULD_NOT_READ_LIST.contains("Try again"))
-        assertFalse(FreeUpText.COULD_NOT_READ_LIST.contains("backed-up"))
+        for (words in listOf(FreeUpText.COULD_NOT_READ_LIST, FreeUpText.COULD_NOT_READ_SHEET)) {
+            assertFalse(words.contains("Try again"))
+            assertFalse(words.contains("backed-up"))
+        }
+        assertFalse(FreeUpText.COULD_NOT_READ_SHEET.contains("page"))
     }
 
     @Test
