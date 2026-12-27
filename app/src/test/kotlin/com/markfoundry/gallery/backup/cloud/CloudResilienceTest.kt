@@ -459,6 +459,27 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aBucketThatEncryptsWithItsOwnKeyBacksUpEveryFileAndTheEngineNeverSeesAChecksumFailure() {
+        rig.server.kmsEncrypted = true
+        val sources = (1L..3L).map { phone.add(it, size = 300) }
+        val r = engine().run(sources)
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(3, r.copied)
+        assertEquals(0, r.failed)
+        assertArrayEquals(phone.content(2), rig.openOriginal(rig.idOf(sources[1])))
+    }
+
+    @Test
+    fun oneBadEtagAmongGoodOnesDoesNotFailTheFile() {
+        rig.server.wrongEtagCount = 1
+        val a = phone.add(1, size = 300)
+        val r = engine().run(listOf(a))
+        assertEquals(0, r.failed)
+        assertEquals(1, r.copied)
+        assertArrayEquals(phone.content(1), rig.openOriginal(rig.idOf(a)))
+    }
+
+    @Test
     fun anEtagThatIsNotTheMd5OfWhatWasSentFailsTheFileInsteadOfBelievingTheProvider() {
         rig.server.wrongEtags = true
         val a = phone.add(1, size = 300)

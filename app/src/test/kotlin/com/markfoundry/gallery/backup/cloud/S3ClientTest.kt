@@ -22,6 +22,62 @@ class S3ClientTest {
     fun stop() = rig.close()
 
     @Test
+    fun aBucketEncryptedWithKmsAnswersAnEtagThatIsNotTheMd5AndNothingIsFailedForIt() {
+        rig.server.kmsEncrypted = true
+        val bytes = ByteArray(1000) { it.toByte() }
+        s3.put("o/kms", bytes)
+        assertArrayEquals(bytes, s3.get("o/kms"))
+        // A part of a multipart upload too: its ETag (the KMS kind) goes into the completion as it came.
+        val upload = s3.createUpload("o/big", emptyMap())
+        val etag = s3.uploadPart("o/big", upload, 1, bytes, bytes.size, com.markfoundry.gallery.net.SigV4.sha256Hex(bytes))
+        assertTrue(etag.isNotEmpty())
+        assertEquals("no retry was made for an ETag that cannot be compared", 1, rig.server.requests("PUT").count { it.has("partNumber") })
+    }
+
+    @Test
+    fun anEtagThatIsAnMd5ButTheWrongOneIsStillAnErrorWhenTheBucketIsNotEncrypted() {
+        rig.server.wrongEtags = true
+        try {
+            s3.put("o/bad", ByteArray(10))
+            fail("a wrong ETag was believed")
+        } catch (e: S3Error) {
+            assertEquals("ChecksumMismatch", e.code)
+        }
+        assertEquals("asked for again five times before it was given up", 5, rig.server.requests("PUT", "pre/o/bad").size)
+    }
+
+    @Test
+    fun oneBadAnswerIsAskedForAgainInsideTheRequestAndTheCallSucceeds() {
+        rig.server.wrongEtagCount = 1
+        val bytes = ByteArray(50) { 7 }
+        s3.put("o/once", bytes)
+        assertEquals(2, rig.server.requests("PUT").count { it.key == "pre/o/once" })
+        assertArrayEquals(bytes, s3.get("o/once"))
+        // A part: the same, so one bad answer does not fail the whole file.
+        val upload = s3.createUpload("o/parts", emptyMap())
+        rig.server.wrongEtagCount = 1
+        val etag = s3.uploadPart("o/parts", upload, 1, bytes, bytes.size, com.markfoundry.gallery.net.SigV4.sha256Hex(bytes))
+        assertEquals(2, rig.server.requests("PUT").count { it.has("partNumber") })
+        val md5 = java.security.MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        assertEquals("\"$md5\"", etag)
+    }
+
+    @Test
+    fun answersWithAWrongChecksumDoNotCountAsAConnectionThatKeepsFailing() {
+        rig.server.wrongEtags = true
+        val client = s3
+        repeat(4) {
+            try {
+                client.put("o/bad$it", ByteArray(10))
+                fail("a wrong ETag was believed")
+            } catch (_: S3Error) {
+            }
+        }
+        // The target ends a run after three failed requests in a row: a bucket that answers, even wrongly, is reachable.
+        assertEquals(0, client.failedInARow)
+    }
+
+    @Test
     fun aListingPagesThroughEveryObjectUnderAPrefixAndHandsBackKeysWithoutIt() {
         for (n in 1..25) rig.server.objects["pre/o/%03d".format(n)] = FakeS3Server.Stored(ByteArray(n), emptyMap())
         rig.server.objects["pre/x/other"] = FakeS3Server.Stored(ByteArray(1), emptyMap())

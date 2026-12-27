@@ -76,6 +76,12 @@ class FakeS3Server(
     /** When set, a plain PUT answers an ETag that is not the MD5 of what arrived (a provider that stored something else). */
     @Volatile var wrongEtags = false
 
+    /** The next this many plain PUTs and parts answer a wrong ETag, then the right one (one bad answer among good ones). */
+    @Volatile var wrongEtagCount = 0
+
+    /** A bucket whose default encryption is SSE-KMS: every write answers `x-amz-server-side-encryption: aws:kms` and an ETag that looks like an MD5 and is not one. */
+    @Volatile var kmsEncrypted = false
+
     /** Called for every request as it arrives, before it is answered (a test that needs something to happen "in the middle" of a call). */
     @Volatile var onRequest: ((Seen) -> Unit)? = null
 
@@ -229,7 +235,21 @@ class FakeS3Server(
 
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
-    private fun etag(b: ByteArray) = "\"" + hex(MessageDigest.getInstance("MD5").digest(b)) + "\""
+    private fun etag(b: ByteArray) =
+        if (kmsEncrypted) "\"" + hex(MessageDigest.getInstance("SHA-256").digest(b)).take(32) + "\"" else "\"" + hex(MessageDigest.getInstance("MD5").digest(b)) + "\""
+
+    private fun writeHeaders(etag: String): List<Pair<String, String>> =
+        listOf("ETag" to etag) + if (kmsEncrypted) listOf("x-amz-server-side-encryption" to "aws:kms", "x-amz-server-side-encryption-aws-kms-key-id" to "arn:aws:kms:eu-central-1:000000000000:key/example") else emptyList()
+
+    /** What a write answers as its ETag: the right one, except for the bad answers a test asked for. */
+    private fun answeredEtag(b: ByteArray): String {
+        if (wrongEtags) return etag(b + 1)
+        if (wrongEtagCount > 0) {
+            wrongEtagCount--
+            return etag(b + 1)
+        }
+        return etag(b)
+    }
 
     // ------------------------------------------------------------------------------------------------------- the bucket
 
@@ -301,7 +321,7 @@ class FakeS3Server(
                 val n = r.param("partNumber")?.toIntOrNull() ?: return error(400, "InvalidArgument")
                 if (n !in 1..10_000) return error(400, "InvalidArgument", "part number")
                 u.parts[n] = r.body
-                Reply(200, listOf("ETag" to etag(r.body)))
+                Reply(200, writeHeaders(answeredEtag(r.body)))
             }
             r.method == "POST" && uploadId != null -> complete(r, key, uploadId)
             r.method == "DELETE" && uploadId != null -> if (uploads.remove(uploadId) != null) Reply(204) else error(404, "NoSuchUpload")
@@ -311,7 +331,7 @@ class FakeS3Server(
             }
             r.method == "PUT" -> {
                 objects[key] = Stored(r.body, metaOf(r))
-                Reply(200, listOf("ETag" to if (wrongEtags) etag(r.body + 1) else etag(r.body)))
+                Reply(200, writeHeaders(answeredEtag(r.body)))
             }
             r.method == "HEAD" || r.method == "GET" -> {
                 val o = objects[key] ?: return if (r.method == "HEAD") Reply(404) else error(404, "NoSuchKey")

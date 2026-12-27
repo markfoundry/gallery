@@ -48,8 +48,12 @@ class S3Client(
 
     private fun key(name: String) = prefix + name
 
-    /** Sends [call] and returns a 2xx answer (the caller closes it); anything else is thrown as [S3Error] or [NetError]. */
-    private fun exec(call: BucketCall, accept404: Boolean = false, urgent: Boolean = false): HttpResponse {
+    /**
+     * Sends [call] and returns a 2xx answer (the caller closes it); anything else is thrown as [S3Error] or [NetError]. [verify] looks at a
+     * 2xx answer before it is accepted: an [S3Error] from it is treated like an error answer, **inside the same retry loop**, so one bad answer
+     * is asked for again (a part, one request) and does not fail the file.
+     */
+    private fun exec(call: BucketCall, accept404: Boolean = false, urgent: Boolean = false, verify: ((HttpResponse) -> Unit)? = null): HttpResponse {
         var attempt = 0
         var clockFixed = false
         val tries = if (urgent) 1 else maxTries
@@ -67,11 +71,22 @@ class S3Client(
                     putAt.values.removeAll { at - it > MIN_REPUT_MS }
                     putAt[call.key ?: ""] = at
                 }
-                if (r.code in 200..299 || (accept404 && r.code == 404)) {
+                val accepted = r.code in 200..299 || (accept404 && r.code == 404)
+                val unfit = if (accepted && verify != null && r.code in 200..299) {
+                    try {
+                        verify(r)
+                        null
+                    } catch (e: S3Error) {
+                        e
+                    }
+                } else {
+                    null
+                }
+                if (accepted && unfit == null) {
                     failedInARow = 0
                     return r
                 }
-                val error = errorOf(r)
+                val error = unfit ?: errorOf(r)
                 r.close()
                 // The phone's clock is off: the bucket's own time (its `Date` header, which every answer has, a HEAD's too) is used for the
                 // signature from now on, and the request is made once more. The code says so when the provider does; when it only says
@@ -84,9 +99,11 @@ class S3Client(
                     continue
                 }
                 // A bucket that answers (even with a refusal) is reachable; only a request that kept failing counts against it.
-                if (!error.retryable) failedInARow = 0
+                // (An answer whose checksum is wrong was an answer: it says nothing about the connection.)
+                val counts = error.retryable && error.code != CHECKSUM_MISMATCH
+                if (!counts) failedInARow = 0
                 if (!error.retryable || attempt >= tries) {
-                    if (error.retryable) failedInARow++
+                    if (counts) failedInARow++
                     throw error
                 }
                 wait = maxOf(MIN_REPUT_MS, retryAfterMs(r) ?: backoffMs(attempt))
@@ -230,18 +247,23 @@ class S3Client(
 
     /** Writes [bytes] as [name] with `x-amz-meta-*` [meta]. */
     fun put(name: String, bytes: ByteArray, len: Int = bytes.size, meta: Map<String, String> = emptyMap(), sha256: String = SigV4.sha256Hex(bytes, 0, len)) {
-        exec(BucketCall("PUT", key(name), headers = meta + ("Content-Type" to OCTETS), body = body(bytes, len), payloadSha256 = sha256)).use { r -> checkEtag(r, bytes, len) }
+        exec(BucketCall("PUT", key(name), headers = meta + ("Content-Type" to OCTETS), body = body(bytes, len), payloadSha256 = sha256), verify = { r -> checkEtag(r, bytes, len) }).close()
     }
 
     /**
      * A provider is not known to check `x-amz-content-sha256`, so what came back is looked at too: an ETag that is a plain MD5 (32 hex
-     * characters; a provider that uses another form is not compared) must be the MD5 of what was sent.
+     * characters) must be the MD5 of what was sent. It is **not compared** when it cannot be an MD5: a bucket whose objects are encrypted
+     * with a key of its own (SSE-KMS, SSE-C, dual-layer) gives an ETag that is not the MD5 of the bytes, and so does any provider that
+     * uses another form.
      */
     private fun checkEtag(r: HttpResponse, bytes: ByteArray, len: Int) {
+        val encrypted = r.header("x-amz-server-side-encryption")?.let { !it.equals("AES256", ignoreCase = true) } == true ||
+            r.hasHeaderStartingWith("x-amz-server-side-encryption-customer") || r.header("x-amz-server-side-encryption-aws-kms-key-id") != null
+        if (encrypted) return
         val etag = r.header("ETag")?.trim('"', ' ') ?: return
         if (etag.length != 32 || !etag.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return
         val md5 = java.security.MessageDigest.getInstance("MD5").also { it.update(bytes, 0, len) }.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-        if (!etag.equals(md5, ignoreCase = true)) throw S3Error(500, "ChecksumMismatch")
+        if (!etag.equals(md5, ignoreCase = true)) throw S3Error(500, CHECKSUM_MISMATCH)
     }
 
     /**
@@ -290,8 +312,7 @@ class S3Client(
 
     /** Uploads one part; returns its ETag. The server checks [sha256] (the real hash) against what arrived. */
     fun uploadPart(name: String, uploadId: String, number: Int, bytes: ByteArray, len: Int, sha256: String): String {
-        exec(BucketCall("PUT", key(name), listOf("partNumber" to number.toString(), "uploadId" to uploadId), mapOf("Content-Type" to OCTETS), body(bytes, len), sha256)).use { r ->
-            checkEtag(r, bytes, len)
+        exec(BucketCall("PUT", key(name), listOf("partNumber" to number.toString(), "uploadId" to uploadId), mapOf("Content-Type" to OCTETS), body(bytes, len), sha256), verify = { r -> checkEtag(r, bytes, len) }).use { r ->
             return r.header("ETag") ?: throw S3Error(r.code, "NoETag")
         }
     }
@@ -334,6 +355,7 @@ class S3Client(
     companion object {
         const val OCTETS = "application/octet-stream"
         const val TAG_HEADER = "x-amz-meta-gcb-m"
+        private const val CHECKSUM_MISMATCH = "ChecksumMismatch"
         /** The codes a bucket gives for a request signed with a time too far from its own. */
         private val SKEW_CODES = setOf("RequestTimeTooSkewed", "RequestExpired")
 

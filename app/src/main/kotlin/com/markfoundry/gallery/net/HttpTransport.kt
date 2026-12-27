@@ -19,6 +19,9 @@ class HttpResponse(
 
     fun header(name: String): String? = headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
 
+    /** Whether the answer has any header whose name starts with [prefix] (matched without case). */
+    fun hasHeaderStartingWith(prefix: String): Boolean = headers.keys.any { it.startsWith(prefix, ignoreCase = true) }
+
     override fun close() {
         try {
             body?.close()
