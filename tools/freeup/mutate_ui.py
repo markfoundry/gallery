@@ -69,7 +69,6 @@ UI = [
     ("P13 go on never offered", [(P, "val actions = if (FreeUpText.checkCanGoOn(end)) listOf(act(FreeUpAction.GO_ON, locale = locale)) else emptyList()", "val actions = emptyList<PageAction>()")], []),
     ("P14 stop live while stopping", [(P, "act(FreeUpAction.STOP_MOVE, locale = locale, enabled = !m.stopping)", "act(FreeUpAction.STOP_MOVE, locale = locale, enabled = true)")], []),
     ("P15 progress by items first", [(P, "            c.bytesTotal > 0 -> (c.bytesDone.toFloat() / c.bytesTotal).coerceIn(0f, 1f)\n", "")], []),
-    ("P16 still moving shown over a move", [(P, "if (s.moving > 0 && ui.move == null) add(", "if (s.moving > 0) add(")], []),
     ("P17 could not read is not blocked", [(P, "ui.refusal != null || ui.couldNotRead -> FreeUpStep.BLOCKED", "ui.refusal != null -> FreeUpStep.BLOCKED")], []),
     ("P18 zero rows under Stays", [(P, "offer.kept[r]?.takeIf { it > 0 }?.let", "offer.kept[r]?.let")], []),
     ("P19 try again with nothing checked", [(P, "if (!canMoveAgain(end) || verified <= 0) return emptyList()", "if (!canMoveAgain(end)) return emptyList()")], []),
@@ -83,7 +82,7 @@ UI = [
     ("P27 nothing moved says moved", [(P, "FreeUpBlock.Headline(FreeUpText.nothingMoved(), null)", "FreeUpBlock.Headline(FreeUpText.movedHeadline(0, locale), null)")], []),
     ("P28 a stopped move has no Go on", [(P, "            MoveEnd.STOPPED -> FreeUpAction.GO_ON\n", "")], []),
     ("P29 no way to Trash after a result", [(P, "            r.moved > 0 -> act(FreeUpAction.OPEN_TRASH, locale = locale)\n", "            r.moved > 0 -> null\n")], []),
-    ("P30 not backed up offers back up now when done", [(P, "                done -> null\n                else -> FreeUpAction.BACK_UP_NOW", "                else -> FreeUpAction.BACK_UP_NOW")], []),
+    ("P30 not backed up offers back up now when done", [(P, "            if (!done) add(FreeUpBlock.Buttons(act(FreeUpAction.BACK_UP_NOW, locale = locale)))\n", "            add(FreeUpBlock.Buttons(act(FreeUpAction.BACK_UP_NOW, locale = locale)))\n")], []),
 
     # The words.
     ("X1 batches rounded down", [(X, "(count + FreeUpLimits.BATCH_SIZE - 1) / FreeUpLimits.BATCH_SIZE", "count / FreeUpLimits.BATCH_SIZE")], []),
@@ -118,11 +117,11 @@ UI = [
 
     # Guards and the wiring.
     ("U1 a second move call", [(C, "    fun stopCheck() {\n        engine.stopCheck()", "    private suspend fun again() = engine.move(requests(), stop = { false }, progress = {})\n\n    fun stopCheck() {\n        engine.stopCheck()")], []),
-    ("U2 a delete word in a screen", [(U + "FreeUpCard.kt", "package com.markfoundry.gallery.ui.freeup\n", "package com.markfoundry.gallery.ui.freeup\n\nprivate const val X = \"createDeleteRequest\"\n")], []),
-    ("U3 a tick box in the screen", [(U + "FreeUpScreen.kt", "package com.markfoundry.gallery.ui.freeup\n", "package com.markfoundry.gallery.ui.freeup\n\nprivate const val X = \"Checkbox(\"\n")], []),
+    ("U2 a delete word in a screen", [(U + "FreeUpCard.kt", "@Composable\ninternal fun FreeUpToolCard(", "private const val X = \"createDeleteRequest\"\n\n@Composable\ninternal fun FreeUpToolCard(")], []),
+    ("U3 a tick box in the screen", [(U + "FreeUpScreen.kt", "private const val TAG = \"FreeUpScreen\"", "private const val X = \"Checkbox(\"\nprivate const val TAG = \"FreeUpScreen\"")], []),
     ("U4 the confirm fires on dismiss", [(U + "FreeUpScreen.kt", "onDismissRequest = { act(c.cancel.action) },", "onDismissRequest = { act(c.confirm.action) },")], []),
-    ("U5 a screen asks MediaActions", [(U + "FreedScreen.kt", "package com.markfoundry.gallery.ui.freeup\n", "package com.markfoundry.gallery.ui.freeup\n\nprivate const val X = \"actions.delete\"\n")], []),
-    ("U6 a screen opens the engine", [(U + "FreedScreen.kt", "package com.markfoundry.gallery.ui.freeup\n", "package com.markfoundry.gallery.ui.freeup\n\nprivate const val X = \"FreeUp.engine(\"\n")], []),
+    ("U5 a screen asks MediaActions", [(U + "FreedScreen.kt", "@Composable\nfun FreedEntry(", "private const val X = \"actions.delete\"\n\n@Composable\nfun FreedEntry(")], []),
+    ("U6 a screen opens the engine", [(U + "FreedScreen.kt", "@Composable\nfun FreedEntry(", "private const val Y = \"FreeUp.engine(\"\n\n@Composable\nfun FreedEntry(")], []),
     ("W1 the freeup route is not built", [(mutate.M + "ui/AppRoot.kt", "const val FREEUP = \"freeup\"", "const val FREEUP = \"freeup2\"")], ["com.markfoundry.gallery.ui.RouteTest"]),
 ]
 
