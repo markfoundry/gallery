@@ -101,7 +101,7 @@ class PrivacyReportTest {
         assertEquals(PrivacyReport.Kind.INTERNET, internet.kind)
         assertEquals("Internet", internet.title)
         assertEquals(setOf(PrivacyReport.INTERNET, "android.permission.ACCESS_NETWORK_STATE"), internet.permissions.toSet())
-        assertEquals("Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data", internet.why)
+        assertEquals("For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, over Wi-Fi and encrypted on this phone first", internet.why)
         assertFalse(internet.other)
         assertEquals(1, rows.count { it.kind == PrivacyReport.Kind.INTERNET })
         assertFalse(PrivacyReport.offline(merged))
@@ -111,8 +111,8 @@ class PrivacyReportTest {
     @Test
     fun theStatementIsReadFromTheRealPermissionList() {
         val on = PrivacyReport.statement(merged)
-        assertEquals("Internet only for model downloads", on.title)
-        assertEquals("${AppInfo.NAME} can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier.", on.body)
+        assertEquals("Internet for model downloads and your own cloud backup", on.title)
+        assertEquals("${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.", on.body)
         assertTrue(on.connects)
         val off = PrivacyReport.statement(merged - PrivacyReport.INTERNET)
         assertEquals("No internet permission", off.title)
@@ -145,7 +145,7 @@ class PrivacyReportTest {
         assertEquals("2 models allowed", state(ModelConsent().accept(ModelCatalog.CUTOUT.consentKey).accept(ModelCatalog.OCR.consentKey)))
         assertEquals("Downloads on", state(ModelConsent().withAllowAll(true)))
         assertEquals("Off", state(ModelConsent().withAllowAll(true), perms = emptySet()))
-        assertTrue(internet.why, internet.why.startsWith("Only for model downloads you allow"))
+        assertTrue(internet.why, internet.why.startsWith("For model downloads you allow"))
         assertTrue(internet.why, "mobile data" in internet.why)
     }
 

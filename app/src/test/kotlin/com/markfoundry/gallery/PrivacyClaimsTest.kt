@@ -16,14 +16,15 @@ import org.junit.Test
  *  - something still says the app has no internet permission or cannot connect (the old promise);
  *  - the one honest sentence is missing from a user-facing page;
  *  - a user-facing page does not name every host the app may connect to, the fixed user agent and what is checked.
- * The wording was the owner's: "Photos can connect to the internet only to download model files you choose. It never sends
- * your photos, data or any identifier."
+ * The wording was the owner's (25 Dec 2026, widened by him on 27 Dec 2026 for the cloud backup): "Photos can connect to the internet to
+ * download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first.
+ * It never sends an identifier, and nothing else leaves the phone."
  */
 class PrivacyClaimsTest {
     private val repo = File("..")
     private val main = File("src/main")
 
-    private val sentence = "${AppInfo.NAME} can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
+    private val sentence = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone."
 
     /** Pages the user or a reviewer reads. Dated review records (docs/REVIEW-*) say what main was at that commit and are not here. */
     private val documents = listOf(

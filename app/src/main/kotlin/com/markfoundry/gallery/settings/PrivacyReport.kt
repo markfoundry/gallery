@@ -47,7 +47,7 @@ object PrivacyReport {
         put(P + "RECEIVE_BOOT_COMPLETED", Known(Kind.LIBRARY, "Run at start-up", "Added by a library to restart scheduled work after a reboot"))
     }
 
-    private const val INTERNET_WHY = "Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data"
+    private const val INTERNET_WHY = "For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, over Wi-Fi and encrypted on this phone first"
 
     private const val INTERNAL_SUFFIX = ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 
@@ -57,13 +57,16 @@ object PrivacyReport {
     /** The statement card on the Privacy page, from the installed app's real permission list. [connects]: it can reach the network. */
     data class Statement(val title: String, val body: String, val connects: Boolean)
 
-    const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
+    const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone."
+
+    /** What a model download itself does, for the sheets about downloads (the cloud backup is not part of them): the owner's sentence of 25 Dec 2026. */
+    const val DOWNLOAD_SENTENCE = "${AppInfo.NAME} can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
 
     fun statement(requested: List<String>): Statement =
         if (offline(requested)) {
             Statement("No internet permission", "This build cannot connect to anything. Model files can only be added from a folder.", connects = false)
         } else {
-            Statement("Internet only for model downloads", HONEST_SENTENCE, connects = true)
+            Statement("Internet for model downloads and your own cloud backup", HONEST_SENTENCE, connects = true)
         }
 
     /** The line under Privacy on the Settings home: what the consent says right now. */
@@ -223,6 +226,11 @@ object PrivacyReport {
         // Drives and Back up photos (usbbackup): the folders you pointed the app at, and what it copied there.
         Stored(StoreGroup.CHOICES, Folder.FILES, "drives.json", "Drives and folders you added to browse or back up to"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "backup.json", "Where Back up photos puts copies, which folders it takes and how it arranges them"),
+        // Cloud backup (27 Dec 2026, docs/CLOUD_BACKUP.md): the choices, and in no_backup the sealed key, the sealed index journal and the bookkeeping.
+        Stored(StoreGroup.CHOICES, Folder.FILES, "cloud.json", "Where the cloud backup goes (endpoint, region, bucket, folder), which bucket you allowed, and the charging rule. No key and no code"),
+        Stored(StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-secrets.bin", "The cloud backup's key ID, application key and recovery code, sealed with a key that never leaves this phone's secure hardware"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-index.journal", "Entries of files just sent to the cloud backup that are not in its encrypted list yet, each one encrypted"),
+        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-state.json", "The cloud backup's bookkeeping: unfinished uploads, when its list was last checked against the bucket, files found missing, the next list number. Nothing secret"),
         Stored(
             StoreGroup.INDEXES, Folder.NO_BACKUP, "backup-ledger.db",
             "Which photos and videos were copied to your backup folder, and when: names, sizes and where they went. The copies themselves are in the folder you chose",
