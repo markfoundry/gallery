@@ -182,7 +182,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                         item(VaultCopy.WIPE_ROW, VaultCopy.wipeLabel(config.wipeAfterFailures), Icons.Outlined.PhonelinkErase, onClick = { choose = Choice.WIPE })
                     }
                     SegmentedList {
-                        item(VaultCopy.DELETE_VAULT, VaultCopy.DELETE_VAULT_ROW_BODY, Icons.Outlined.DeleteForever, onClick = { page = SettingsPage.DeletePin })
+                        item(VaultCopy.DELETE_VAULT, VaultCopy.DELETE_VAULT_ROW_BODY, Icons.Outlined.DeleteForever, onClick = { page = SettingsPage.DeletePin }, destructive = true)
                     }
                 }
                 is SettingsPage.ChangePin -> when (p.step) {
