@@ -165,17 +165,17 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                         description = "Provider",
                         enabled = !working,
                     )
-                    Field("Endpoint", host, { host = it }, problems[CloudField.HOST], !working, keyboard = KeyboardType.Uri, supporting = "For example ${provider.exampleHost.ifEmpty { "s3.example.com" }}")
-                    Field("Region", region, { region = it }, problems[CloudField.REGION], !working, supporting = "Leave empty to take it from the endpoint (${provider.regionFor(host).ifEmpty { provider.exampleRegion }})")
-                    Field("Bucket", bucket, { bucket = it }, problems[CloudField.BUCKET], !working)
-                    Field("Key ID", keyId, { keyId = it }, problems[CloudField.KEY_ID], !working)
+                    Field("Endpoint", host, { host = it; problems = problems - CloudField.HOST }, problems[CloudField.HOST], !working, keyboard = KeyboardType.Uri, supporting = "For example ${provider.exampleHost.ifEmpty { "s3.example.com" }}")
+                    Field("Region", region, { region = it; problems = problems - CloudField.REGION }, problems[CloudField.REGION], !working, supporting = "Leave empty to take it from the endpoint (${provider.regionFor(host).ifEmpty { provider.exampleRegion }})")
+                    Field("Bucket", bucket, { bucket = it; problems = problems - CloudField.BUCKET }, problems[CloudField.BUCKET], !working)
+                    Field("Key ID", keyId, { keyId = it; problems = problems - CloudField.KEY_ID }, problems[CloudField.KEY_ID], !working)
                     Field(
-                        "Application key", secret, { secret = it }, problems[CloudField.SECRET], !working,
+                        "Application key", secret, { secret = it; problems = problems - CloudField.SECRET }, problems[CloudField.SECRET], !working,
                         keyboard = KeyboardType.Password,
                         transformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
                         trailing = { TextButton(onClick = { revealed = revealed.not() }) { Text(if (revealed) CloudText.HIDE_SECRET else CloudText.SHOW_SECRET) } },
                     )
-                    Field("Folder in the bucket (optional)", prefix, { prefix = it }, problems[CloudField.PREFIX], !working, supporting = "A name like phone. The backup goes in an empty folder only.")
+                    Field("Folder in the bucket (optional)", prefix, { prefix = it; problems = problems - CloudField.PREFIX }, problems[CloudField.PREFIX], !working, supporting = "A name like phone. The backup goes in an empty folder only.")
                     Text(CloudText.help(provider), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     message?.let { (title, body) ->
                         Text(
