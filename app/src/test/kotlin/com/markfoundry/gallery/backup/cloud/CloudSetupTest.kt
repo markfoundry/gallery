@@ -57,6 +57,39 @@ class CloudSetupTest {
     }
 
     @Test
+    fun aFolderMadeInTheProvidersWebPageIsEmptyAndABzEmptyThatHoldsBytesIsAFile() {
+        for (placeholder in listOf("phone/.bzEmpty", "phone/")) {
+            val r = CloudRig(tmp.newFolder(), prefix = "phone/")
+            try {
+                r.server.objects[placeholder] = FakeS3Server.Stored(ByteArray(0), emptyMap())
+                assertEquals(placeholder, CloudSetup.Probe.New, CloudSetup.probe(r.s3()))
+                assertEquals(placeholder, CloudSetup.Created.Done, CloudSetup.create(r.s3(), r.code, r.master))
+                assertTrue(placeholder, r.server.objects.containsKey("phone/k") && r.server.objects.containsKey("phone/repo.json"))
+                assertTrue("the placeholder is left as it was", r.server.objects.containsKey(placeholder))
+                assertTrue("and it does not hide the repository now", CloudSetup.probe(r.s3()) is CloudSetup.Probe.Existing)
+            } finally {
+                r.close()
+            }
+        }
+        val r = CloudRig(tmp.newFolder(), prefix = "phone/")
+        try {
+            r.server.objects["phone/.bzEmpty"] = FakeS3Server.Stored(ByteArray(5), emptyMap())
+            assertEquals("a file that happens to be called that", CloudSetup.Probe.NotEmpty, CloudSetup.probe(r.s3()))
+            assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(r.s3(), r.code, r.master))
+            r.server.objects["phone/.bzEmpty"] = FakeS3Server.Stored(ByteArray(0), emptyMap())
+            r.server.objects["phone/holiday.jpg"] = FakeS3Server.Stored(ByteArray(5), emptyMap())
+            assertEquals("a placeholder next to a real file does not make the folder empty", CloudSetup.Probe.NotEmpty, CloudSetup.probe(r.s3()))
+            // A placeholder does not use up the two names that are looked at: a key object and files behind it are still seen.
+            r.server.objects.remove("phone/holiday.jpg")
+            r.server.objects["phone/k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(r.code, r.master), emptyMap())
+            r.server.objects["phone/o/" + "a".repeat(64)] = FakeS3Server.Stored(ByteArray(5), emptyMap())
+            assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(r.s3(), r.code, r.master))
+        } finally {
+            r.close()
+        }
+    }
+
+    @Test
     fun aKeyObjectWithoutAUsableMarkerIsPartialWhateverElseTheFolderHoldsAndAMarkerWithoutAKeyObjectIsNotEmpty() {
         rig.writeRepo()
         // repo.json deleted: k and the objects that were uploaded are still there (a new phone must not be told "this folder already holds files").

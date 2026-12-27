@@ -213,7 +213,9 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
 2. **Test connection** = a `ListObjectsV2` of the prefix with at most two keys (the first request: no `HEAD` of the bucket, so
    no `listBuckets` right is needed, and an error text comes back that a clock or a key can be told from), then
    `GET repo.json`. Nothing is written.
-3. **A new repository is made only in a folder that holds nothing at all** (`repo.json`, `k`, `o/`, `x/`, anything). The app
+3. **A new repository is made only in a folder that holds nothing at all** (`repo.json`, `k`, `o/`, `x/`, anything; **a folder made in the provider's own web page is
+   still empty**: Backblaze fills it with a zero-length `.bzEmpty`, and the S3 and R2 consoles make an object whose key is the folder's own name; both are
+   ignored in the look and in the write, and a `.bzEmpty` that holds bytes is a file). The app
    makes `code` and `M`, shows the code once together with the endpoint, region, bucket and prefix ("write these down too"),
    and asks for the code's last four characters. Only then is anything written, and the folder is looked at again first:
    **`k` first, then it is read back and must open, with the code, to our `M`**; only then **`repo.json` last** (its

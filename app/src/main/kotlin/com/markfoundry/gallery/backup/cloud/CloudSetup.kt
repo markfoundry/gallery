@@ -27,7 +27,7 @@ object CloudSetup {
     /** The bucket can be reached with this key (a listing of the folder, then `repo.json`); what it holds of ours. Writes nothing. */
     fun probe(s3: S3Client): Probe {
         try {
-            val first = s3.list("", maxKeys = 2).objects.map { it.key }
+            val first = names(s3)
             val repo = s3.get("repo.json", limit = 4096)
             val parsed = repo?.let(CloudRepo::parseRepo)
             // A version above ours is a newer format whatever else the file holds.
@@ -66,7 +66,7 @@ object CloudSetup {
         if (!CloudRepo.usable(master)) return Created.EmptyKey
         try {
             if (s3.get("repo.json", limit = 4096) != null) return Created.Occupied
-            val names = s3.list("", maxKeys = 2).objects.map { it.key }
+            val names = names(s3)
             if (names.any { it != "k" }) return Created.Occupied
             // Before each write the setup is asked whether it is still wanted: a page that was left writes nothing more.
             if (names.isEmpty()) {
@@ -95,6 +95,13 @@ object CloudSetup {
             return Created.Failed((CloudErrors.classify(e) as? CloudFailure)?.why, e)
         }
     }
+
+    /**
+     * The first names in the folder that are the user's or ours: **a folder made in a provider's own web page is not a file**. Backblaze fills a new
+     * folder with a zero-length `.bzEmpty`, and the S3 and R2 consoles make an object whose key is the folder's own name (it lists as an empty name);
+     * a `.bzEmpty` that holds bytes is somebody's file and counts. At most two are of interest, three are asked for so that a placeholder does not hide one.
+     */
+    private fun names(s3: S3Client): List<String> = s3.list("", maxKeys = 3).objects.filterNot { it.key.isEmpty() || (it.key == ".bzEmpty" && it.size == 0L) }.map { it.key }
 
     /** `repo.json`, written (asking [live] first) and read back. */
     private fun putMarker(s3: S3Client, code: CloudCode, live: () -> Boolean): Created {
