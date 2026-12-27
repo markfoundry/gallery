@@ -9,6 +9,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -65,6 +66,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -75,6 +77,9 @@ import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Trash
+import com.markfoundry.gallery.freeup.FreeUp
+import com.markfoundry.gallery.freeup.FreeUpTrashNote
+import com.markfoundry.gallery.freeup.FreeUpTrashText
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerTone
@@ -144,6 +149,18 @@ internal fun TrashScreen(
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
     var confirm by remember { mutableStateOf<List<MediaItem>?>(null) }
+    // Items Free up space moved here have their only copy on the backup drive: the confirm says so (design 4.4).
+    val context = LocalContext.current
+    val freeUp = remember(context) { FreeUp.engine(context) }
+    var confirmNote by remember { mutableStateOf<FreeUpTrashNote?>(null) }
+
+    /** Asks before a permanent delete of [items], with the Free up space line when some of them were freed up. */
+    fun askToDelete(items: List<MediaItem>) {
+        scope.launch {
+            confirmNote = freeUp.trashNote(items.map { it.id })
+            confirm = items
+        }
+    }
     val selecting by remember(selection) { derivedStateOf { selection.active } }
     val key = remember { Any() }
 
@@ -187,7 +204,16 @@ internal fun TrashScreen(
     }
 
     fun deleteSelection(items: List<MediaItem>) {
-        if (settings.confirmPermanentDelete && canManage) confirm = items else deleteNow(items)
+        scope.launch {
+            // Freed-up items always get the confirm, so their only copy is named before they go.
+            val note = freeUp.trashNote(items.map { it.id })
+            if (note != null || (settings.confirmPermanentDelete && canManage)) {
+                confirmNote = note
+                confirm = items
+            } else {
+                deleteNow(items)
+            }
+        }
     }
 
     Scaffold(
@@ -265,7 +291,7 @@ internal fun TrashScreen(
                 actions = listOf(ToolbarAction("Delete permanently", Icons.Outlined.DeleteForever, { deleteSelection(selection.selected(shown)) }, destructive = true)),
             )
         } else {
-            TrashToolbar(onRestoreAll = { restore(shown) }, onEmpty = { confirm = shown })
+            TrashToolbar(onRestoreAll = { restore(shown) }, onEmpty = { askToDelete(shown) })
         }
     }
 
@@ -274,7 +300,12 @@ internal fun TrashScreen(
             onDismissRequest = { confirm = null },
             icon = { Icon(Icons.Outlined.DeleteForever, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             title = { Text(Trash.deleteTitle(items.size)) },
-            text = { Text("This cannot be undone. They will be removed from this phone.") },
+            text = {
+                Column {
+                    Text("This cannot be undone. They will be removed from this phone.")
+                    confirmNote?.let { Text(FreeUpTrashText.confirmLine(it), Modifier.padding(top = Spacing.s)) }
+                }
+            },
             confirmButton = {
                 Button(
                     onClick = {
