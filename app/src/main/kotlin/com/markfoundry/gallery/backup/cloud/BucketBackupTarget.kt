@@ -101,11 +101,19 @@ class BucketBackupTarget(
             // so a check that does not match (a changed or damaged repo.json) never blocks a backup: opening `k` with this phone's key is the test.
             if (repo != null && repo.version > CloudFormat.VERSION) throw CloudUnavailable(CloudWhy.NEWER_FORMAT)
             checkKeyObject()
+            // The key object opens to this phone's key, so this is our repository: a marker that is missing, hidden or damaged is written again (a new phone's
+            // look at the folder tells a repository from files of someone else's by it), and read back.
+            if (repo?.isFor(code) != true) writeMarker()
         } catch (e: CloudUnavailable) {
             if (e.why == CloudWhy.NEWER_FORMAT || e.why == CloudWhy.WRONG_CODE) repositoryRefused = true
             throw e
         }
         verified = true
+    }
+
+    private fun writeMarker() {
+        s3.put("repo.json", CloudRepo.repoJson(code))
+        if (s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)?.isFor(code) != true) throw CloudUnavailable(CloudWhy.WRONG_CODE)
     }
 
     /**

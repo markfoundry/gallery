@@ -443,6 +443,14 @@ class CloudFormatTest {
         assertEquals(CloudRepo.Repo(2, "x"), CloudRepo.parseRepo("{\"gcb\":2,\"check\":\"x\",\"new\":{\"a\":1}}".toByteArray()))
         assertNull(CloudRepo.parseRepo("not json".toByteArray()))
         assertNull(CloudRepo.parseRepo("{\"check\":\"x\"}".toByteArray()))
+        // A version above 1 is a newer format whatever else the file holds or lacks; a version that is not an integer is damage; a check of another type is no check.
+        assertEquals(CloudRepo.Repo(2, null), CloudRepo.parseRepo("{\"gcb\":2}".toByteArray()))
+        assertEquals(CloudRepo.Repo(7, null), CloudRepo.parseRepo("{\"gcb\":7,\"check\":5}".toByteArray()))
+        assertEquals(CloudRepo.Repo(1, null), CloudRepo.parseRepo("{\"gcb\":1,\"check\":null}".toByteArray()))
+        assertEquals(CloudRepo.Repo(1, null), CloudRepo.parseRepo("{\"gcb\":1,\"check\":[\"x\"]}".toByteArray()))
+        for (bad in listOf("{\"gcb\":\"1\",\"check\":\"x\"}", "{\"gcb\":1.5}", "{\"gcb\":null}", "{\"gcb\":true}", "{\"gcb\":[1]}", "[1]", "{\"gcb\":99999999999}")) {
+            assertNull(bad, CloudRepo.parseRepo(bad.toByteArray()))
+        }
         // The key object is only the wrapped key: the master does not appear in it.
         assertFalse(String(keyObject, Charsets.ISO_8859_1).contains(String(m, Charsets.ISO_8859_1)))
     }

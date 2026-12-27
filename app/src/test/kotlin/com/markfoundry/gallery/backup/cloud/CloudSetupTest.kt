@@ -57,6 +57,40 @@ class CloudSetupTest {
     }
 
     @Test
+    fun aKeyObjectWithoutAUsableMarkerIsPartialWhateverElseTheFolderHoldsAndAMarkerWithoutAKeyObjectIsNotEmpty() {
+        rig.writeRepo()
+        // repo.json deleted: k and the objects that were uploaded are still there (a new phone must not be told "this folder already holds files").
+        rig.server.objects.remove("repo.json")
+        rig.server.objects["o/" + "a".repeat(64)] = FakeS3Server.Stored(ByteArray(10), emptyMap())
+        assertEquals(CloudSetup.Probe.Partial, CloudSetup.probe(rig.s3()))
+        for (text in listOf("not json", "{\"gcb\":1}", "{\"gcb\":\"1\",\"check\":\"x\"}")) {
+            rig.server.objects["repo.json"] = FakeS3Server.Stored(text.toByteArray(), emptyMap())
+            assertEquals(text, CloudSetup.Probe.Partial, CloudSetup.probe(rig.s3()))
+        }
+        assertTrue(puts().isEmpty())
+        // A damaged marker and no key object: not ours.
+        rig.server.objects.remove("k")
+        assertEquals(CloudSetup.Probe.NotEmpty, CloudSetup.probe(rig.s3()))
+        // A newer version is refused whatever else is in the file.
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("{\"gcb\":2}".toByteArray(), emptyMap())
+        assertEquals(CloudWhy.NEWER_FORMAT, (CloudSetup.probe(rig.s3()) as CloudSetup.Probe.Failed).why)
+    }
+
+    @Test
+    fun writingTheMarkerWritesOnlyRepoJsonAndLeavesAGoodOneAlone() {
+        rig.writeRepo()
+        rig.server.objects.remove("repo.json")
+        rig.server.objects["o/" + "a".repeat(64)] = FakeS3Server.Stored(ByteArray(10), emptyMap())
+        assertEquals(CloudSetup.Created.Done, CloudSetup.writeMarker(rig.s3(), rig.code, rig.master))
+        assertEquals(listOf("repo.json"), puts().map { it.key })
+        assertEquals(CloudRepo.check(rig.code), CloudRepo.parseRepo(rig.objectBytes("repo.json"))!!.check)
+        assertEquals(CloudSetup.Created.Done, CloudSetup.writeMarker(rig.s3(), rig.code, rig.master))
+        assertEquals("a marker that is good is not written over", 1, puts().size)
+        assertEquals(CloudSetup.Created.EmptyKey, CloudSetup.writeMarker(rig.s3(), rig.code, ByteArray(32)))
+        assertEquals(CloudSetup.Created.Cancelled, run { rig.server.objects.remove("repo.json"); CloudSetup.writeMarker(rig.s3(), rig.code, rig.master, live = { false }) })
+    }
+
+    @Test
     fun aRepositoryWithItsMarkerIsExistingAndAKeyObjectAloneIsPartial() {
         rig.writeRepo()
         assertEquals(CloudSetup.Probe.Existing(CloudRepo.check(rig.code)), CloudSetup.probe(rig.s3()))

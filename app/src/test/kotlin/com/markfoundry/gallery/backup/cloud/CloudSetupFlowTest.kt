@@ -300,6 +300,21 @@ class CloudSetupFlowTest {
     }
 
     @Test
+    fun aRepositoryWhoseMarkerWasDeletedIsOpenedWithItsCodeAndOnlyTheMarkerIsWritten() {
+        rig.writeRepo()
+        rig.server.objects.remove("repo.json")
+        rig.server.objects["o/" + "a".repeat(64)] = FakeS3Server.Stored(ByteArray(10), emptyMap())
+        rig.server.objects["x/" + "b".repeat(32)] = FakeS3Server.Stored(ByteArray(10), emptyMap())
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        assertNull(look.check)
+        assertTrue(flow.finishExisting(look, CloudCode.generate().text) is CloudSetupFlow.Finished.WrongCode)
+        assertTrue(writes().isEmpty())
+        assertTrue(flow.finishExisting(look, rig.code.text) is CloudSetupFlow.Finished.Done)
+        assertEquals(listOf("repo.json"), writes().map { it.key })
+        assertArrayEquals(rig.master, secrets.load()!!.master)
+    }
+
+    @Test
     fun aFormNeverPrintsTheApplicationKeyOrTheKeyId() {
         val typedId = listOf("ab", "12", "cd").joinToString("")
         val typedKey = listOf("xy", "98", "zw").joinToString("")

@@ -505,6 +505,36 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aRepoJsonThatIsMissingHiddenOrDamagedIsWrittenAgainOnceTheKeyObjectOpensAndReadBack() {
+        val damaged = listOf(null, "not json at all", """{"gcb":1}""", """{"gcb":"1","check":"x"}""", """{"gcb":1,"check":"tampered"}""", "[]", """{"gcb":0,"check":"${CloudRepo.check(rig.code)}"}""")
+        for ((i, text) in damaged.withIndex()) {
+            if (text == null) rig.server.objects.remove("repo.json") else rig.server.objects["repo.json"] = FakeS3Server.Stored(text.toByteArray(), emptyMap())
+            val before = rig.server.requests.size
+            val r = engine().run(listOf(phone.add(10L + i, size = 200)))
+            assertEquals("$text", BackupEnd.Complete, r.end)
+            val mine = rig.server.requests.drop(before)
+            assertTrue("$text: repo.json was written", mine.any { it.method == "PUT" && it.key == "repo.json" })
+            assertTrue("$text: and read back after the write", mine.indexOfLast { it.method == "GET" && it.key == "repo.json" } > mine.indexOfFirst { it.method == "PUT" && it.key == "repo.json" })
+            assertTrue("$text: the key object was not touched", mine.none { it.method == "PUT" && it.key == "k" })
+            assertEquals(text, CloudRepo.check(rig.code), CloudRepo.parseRepo(rig.objectBytes("repo.json"))!!.check)
+        }
+        // A good one is left alone: no write, no second read.
+        val before = rig.server.requests.size
+        engine().run(listOf(phone.add(99, size = 200)))
+        assertTrue(rig.server.requests.drop(before).none { it.key == "repo.json" && it.method == "PUT" })
+    }
+
+    @Test
+    fun aRepoJsonOfANewerVersionIsRefusedWhateverElseItHoldsOrLacks() {
+        for (text in listOf("""{"gcb":2}""", """{"gcb":9,"check":5}""", """{"gcb":2,"check":"${CloudRepo.check(rig.code)}"}""")) {
+            rig.server.objects["repo.json"] = FakeS3Server.Stored(text.toByteArray(), emptyMap())
+            val r = engine().run(listOf(phone.add(text.length.toLong(), size = 200)))
+            assertEquals(text, BackupEnd.Cloud(CloudWhy.NEWER_FORMAT), r.end)
+        }
+        assertTrue("nothing was written to it", rig.server.requests.none { it.method == "PUT" || it.method == "DELETE" })
+    }
+
+    @Test
     fun aRepoJsonWithFieldsThisVersionDoesNotKnowIsStillOurs() {
         rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":1,"check":"${CloudRepo.check(rig.code)}","note":"x","list":[1,2]}""".toByteArray(), emptyMap())
         assertEquals(BackupEnd.Complete, engine().run(listOf(phone.add(1))).end)

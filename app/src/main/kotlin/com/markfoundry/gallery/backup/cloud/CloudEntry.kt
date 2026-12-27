@@ -176,12 +176,24 @@ object CloudRepo {
 
     fun repoJson(code: CloudCode): ByteArray = JSONObject().put("gcb", CloudFormat.VERSION).put("check", check(code)).toString().toByteArray()
 
-    /** What `repo.json` says: the check and the version, or null when it is not one of ours. A newer version is still read (the caller refuses it); fields it does not know are ignored. */
-    data class Repo(val version: Int, val check: String)
+    /**
+     * What `repo.json` says: the version, and the check when it has one. **Only a version** decides anything a reader must refuse (a number above 1 is a newer format,
+     * whatever else the file holds or lacks), so a file that has no `check` is still a [Repo]. Null when it is not a JSON object with an integer `gcb`: damage, not a
+     * newer format. Fields it does not know are ignored. Types are looked at, never coerced (Android's org.json turns a number into a string and a JSON null into "null").
+     */
+    data class Repo(val version: Int, val check: String?) {
+        /** It is the marker [code] writes. */
+        fun isFor(code: CloudCode): Boolean = version == CloudFormat.VERSION && check == check(code)
+    }
 
     fun parseRepo(bytes: ByteArray): Repo? = try {
         val o = JSONObject(String(bytes, Charsets.UTF_8))
-        Repo(o.getInt("gcb"), o.getString("check"))
+        val version = when (val g = o.opt("gcb")) {
+            is Int -> g
+            is Long -> if (g in Int.MIN_VALUE..Int.MAX_VALUE) g.toInt() else null
+            else -> null
+        }
+        version?.let { Repo(it, o.opt("check") as? String) }
     } catch (e: JSONException) {
         null
     }

@@ -15,7 +15,7 @@ object CloudSetup {
         /** `repo.json` is there: the recovery code of that backup is needed ([check] is what it must match). */
         data class Existing(val check: String) : Probe
 
-        /** Only a key object is there: a setup that was cut short. Its own recovery code finishes it ([open] with no check). */
+        /** A key object is there and no usable `repo.json`: a setup that was cut short, or a marker that was deleted, hidden or damaged. Its own recovery code finishes it ([open], then [writeMarker]). */
         data object Partial : Probe
 
         /** Files are there but no `repo.json`, or something that is not ours: nothing is made here (that would split a library in two, or bury one). */
@@ -29,16 +29,14 @@ object CloudSetup {
         try {
             val first = s3.list("", maxKeys = 2).objects.map { it.key }
             val repo = s3.get("repo.json", limit = 4096)
-            if (repo != null) {
-                val parsed = CloudRepo.parseRepo(repo) ?: return Probe.NotEmpty
-                if (parsed.version > CloudFormat.VERSION) return Probe.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
-                return Probe.Existing(parsed.check)
-            }
-            return when {
-                first.isEmpty() -> Probe.New
-                first == listOf("k") -> Probe.Partial
-                else -> Probe.NotEmpty
-            }
+            val parsed = repo?.let(CloudRepo::parseRepo)
+            // A version above ours is a newer format whatever else the file holds.
+            if (parsed != null && parsed.version > CloudFormat.VERSION) return Probe.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
+            if (parsed?.check != null) return Probe.Existing(parsed.check)
+            if (repo == null && first.isEmpty()) return Probe.New
+            // No usable marker (it is missing, hidden or damaged) next to a key object: a repository whose marker is to be written again, once its code opens the key object.
+            // Anything else is a folder that holds files of someone's, and nothing is made there.
+            return if (s3.get("k", limit = 4096) != null) Probe.Partial else Probe.NotEmpty
         } catch (e: IOException) {
             return Probe.Failed((CloudErrors.classify(e) as? CloudFailure)?.why, e)
         }
@@ -76,14 +74,35 @@ object CloudSetup {
                 s3.put("k", CloudRepo.wrapMaster(code, master))
             }
             if (!opensTo(s3, code, master)) return if (names.isEmpty()) Created.Failed(CloudWhy.WRONG_CODE, IOException("the key object does not read back")) else Created.Occupied
-            if (!live()) return Created.Cancelled
-            s3.put("repo.json", CloudRepo.repoJson(code))
-            val back = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
-            if (back == null || back.check != CloudRepo.check(code)) return Created.Failed(CloudWhy.WRONG_CODE, IOException("repo.json does not read back"))
-            return Created.Done
+            return putMarker(s3, code, live)
         } catch (e: IOException) {
             return Created.Failed((CloudErrors.classify(e) as? CloudFailure)?.why, e)
         }
+    }
+
+    /**
+     * Writes **only `repo.json`** for a repository whose key object [code] has just opened (to [master]): a setup that was cut short, or a marker that was
+     * deleted, hidden or damaged (what [Probe.Partial] says). Nothing else in the folder is looked at or touched, and a marker that is good by now is left.
+     */
+    fun writeMarker(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created {
+        if (!CloudRepo.usable(master)) return Created.EmptyKey
+        try {
+            val now = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
+            if (now != null && now.version > CloudFormat.VERSION) return Created.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
+            if (now?.isFor(code) == true) return Created.Done
+            return putMarker(s3, code, live)
+        } catch (e: IOException) {
+            return Created.Failed((CloudErrors.classify(e) as? CloudFailure)?.why, e)
+        }
+    }
+
+    /** `repo.json`, written (asking [live] first) and read back. */
+    private fun putMarker(s3: S3Client, code: CloudCode, live: () -> Boolean): Created {
+        if (!live()) return Created.Cancelled
+        s3.put("repo.json", CloudRepo.repoJson(code))
+        val back = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
+        if (back?.isFor(code) != true) return Created.Failed(CloudWhy.WRONG_CODE, IOException("repo.json does not read back"))
+        return Created.Done
     }
 
     private fun opensTo(s3: S3Client, code: CloudCode, master: ByteArray): Boolean {

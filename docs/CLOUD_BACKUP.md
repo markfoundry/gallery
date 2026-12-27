@@ -44,7 +44,9 @@ in the encrypted metadata, because it says what the file is.
 - `repo.json`'s `check` is `HMAC-SHA256(HKDF(code, salt = "gcb1", info = "gcb1/check", 32), "gcb1 key check")`, base64url
   without padding. It proves the code, not `M`, and it is **informational only, never a gate**: opening `k` is the only
   test, and a run, a setup and a new phone all do it. A `repo.json` whose check does not match, or one that is missing,
-  stops nothing (only a `gcb` above 1 does: "made by a newer version of the app").
+  stops nothing, and **a run writes it again** once `k` opens (section 6, step 7). **Only a `gcb` above 1 stops a run** ("made by a
+  newer version of the app"), **whatever else the file holds or lacks** (`{"gcb":2}` alone is refused). A `gcb` that is missing, or is not an
+  integer (a string, a float, `null`), is damage: a warning, not a refusal. Types are checked, never coerced.
 - Four keys come from `M` with `HKDF(M, salt = 32 zero bytes, info = ..., 32)`: `idKey` (`"gcb1/id"`) and `macKey`
   (`"gcb1/mac"`), which are in the bucket's format, and `journalKey` (`"gcb1/journal"`) and `stampKey` (`"gcb1/stamp"`),
   which are only on the phone (section 8).
@@ -215,10 +217,13 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
    **`k` first, then it is read back and must open, with the code, to our `M`**; only then **`repo.json` last** (its
    presence means the repository is complete), which is read back too. A write is never made over an existing `repo.json`
    or `k`. A folder that holds a key object alone is a setup that was cut short: it is finished only when the code opens it.
-4. **`repo.json` missing but anything else there** (`o/`, `x/`, a `k` with other files, the user's own files in a bucket's
-   root) **stops with a plain message** ("This folder already holds files. Choose a folder name for the backup, or an empty
-   one") and makes no master key: a second library in the same folder would split the first in two or bury it.
-5. `repo.json` present: **an existing repository**. A version above 1 is refused ("made by a newer version of the app"); fields
+4. **`repo.json` missing but anything else there** (`o/`, `x/`, the user's own files in a bucket's root, with no `k` that is ours) **stops
+   with a plain message** ("This folder already holds files. Choose a folder name for the backup, or an empty one") and makes no
+   master key: a second library in the same folder would split the first in two or bury it. **A key object `k` next to a `repo.json` that
+   is missing, hidden or not readable** (a marker that was deleted, or a setup cut short; the folder may hold `o/` and `x/` too) is not that:
+   it is **partial**, and asks for the recovery code. When the code opens `k`, **only `repo.json` is written** (and read back); nothing else
+   in the folder is looked at or touched. A `k` the code does not open is "not the recovery code of this backup" and nothing is written.
+5. `repo.json` present with a `check`: **an existing repository**. A version above 1 is refused ("made by a newer version of the app"); fields
    this version does not know are ignored. The app asks for the recovery code and **opens `k` to get `M`**: that is the only test.
    `check` is not compared (a wrong code fails the tag of `k` just as well, and a `repo.json` whose check differs stops
    nothing). It carries on without writing either file. The consent, the keys and
@@ -228,7 +233,8 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
 7. **Every run first reads `repo.json` only to refuse a newer format, and checks that `k` still opens to this phone's `M`**: this is done
    **once a run and before the index is read or `o/` is listed** (a bucket of someone else's costs a listing of one key and two reads, not hundreds
    of reads that cannot open), and a refused repository is **left exactly as found**: not even the index entries waiting in the journal are written.
-   A `repo.json` that is missing or whose check differs does not stop a run. One that does not (another backup, a changed
+   A `repo.json` that is missing, damaged or whose check differs does not stop a run, and **once `k` opens it is written again and read back** (so a new
+   phone's look at the folder still sees a repository, not "files that are not ours"). A `k` that does not open (another backup, a changed
    object) ends the run before anything is written ("This bucket holds a different backup"); one that is **gone** is written
    again from the phone's own `M` and read back, since nothing else can open the files without it.
 8. "Show the code again" is answered from the phone: the code is kept sealed by an Android Keystore key in

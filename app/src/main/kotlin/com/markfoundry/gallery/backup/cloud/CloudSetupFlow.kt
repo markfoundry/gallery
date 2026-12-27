@@ -217,8 +217,8 @@ class CloudSetupFlow(
         // A key object that wraps zeros (a setup an older build cut short): its files are sealed under a key anyone can derive.
         if (!CloudRepo.usable(master)) return EMPTY_KEY
         if (look.check == null) {
-            // A setup that was cut short: its marker is written now, with the same rules as a new one.
-            val made = CloudSetup.create(a.s3, code, master, live = { a.live })
+            // A setup that was cut short, or a marker that was deleted or damaged: only the marker is written now, once the code has opened the key object.
+            val made = CloudSetup.writeMarker(a.s3, code, master, live = { a.live })
             if (made == CloudSetup.Created.Cancelled) return Finished.Cancelled
             if (made == CloudSetup.Created.EmptyKey) return EMPTY_KEY
             if (made is CloudSetup.Created.Failed) return words(made.why).let { Finished.Problem(it.title, it.body) }
