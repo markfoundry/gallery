@@ -153,6 +153,17 @@ class FreeUpMoverTest {
     }
 
     @Test
+    fun aKillWhileTheDialogIsUpFindsTheBatchMovingOnDisk() {
+        checked(1L..2L)
+        var onDisk: List<FreeUpRecord?> = emptyList()
+        // What a process killed with the dialog up leaves behind: the journal as it was when the request went out.
+        requests.onAsk = { storeIn(tmp.root).let { s -> onDisk = listOf(s.get(dest.target, 1), s.get(dest.target, 2)) } }
+        move()
+        assertEquals(listOf(FreeUpState.MOVING, FreeUpState.MOVING), onDisk.map { it?.state })
+        assertTrue(onDisk.all { it != null && it.batch.isNotEmpty() && it.sentAt > 0 })
+    }
+
+    @Test
     fun noAnswerLeavesTheBatchMovingAfterTheWaitAndRecoverySettlesALateAllow() {
         checked(1L..2L)
         requests.defaultAnswer = FakeRequests.Answer.NOTHING
