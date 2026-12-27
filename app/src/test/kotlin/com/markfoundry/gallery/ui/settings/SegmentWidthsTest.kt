@@ -75,11 +75,60 @@ class SegmentWidthsTest {
     }
 
     @Test
-    fun theSegmentTextNeverWrapsAndTheRowCountsTheRoundedPadding() {
+    fun twoLabelsThatDoNotFitSideBySideStackInsteadOfBeingCutOrScrolled() {
+        // "By date | Like on this phone" at font 2.0: 400 and 760 px on a 900 px track (the cut "Like on this p" of the audit).
+        val plan = SegmentWidths.plan(listOf(400, 760), 900)
+        assertTrue(plan is SegmentPlan.Grid)
+        assertEquals(1, (plan as SegmentPlan.Grid).columns)
+    }
+
+    @Test
+    fun fourLabelsThatDoNotFitOneRowMakeTwoByTwoWhenTwoColumnsFitAndOneColumnWhenNot() {
+        // "7 days | 30 days | 90 days | 1 year" at font 2.0: 330 px each on 900 px does not fit a row (1320), but two columns of 450 do.
+        val plan = SegmentWidths.plan(listOf(330, 360, 360, 300), 900)
+        assertEquals(2, (plan as SegmentPlan.Grid).columns)
+        // A label too wide for half the track leaves one column.
+        assertEquals(1, (SegmentWidths.plan(listOf(330, 360, 560, 300), 900) as SegmentPlan.Grid).columns)
+        // The cell is never narrower than the widest label, except in a one-column cell where the label wraps.
+        for (widest in 100..900 step 25) {
+            val columns = (SegmentWidths.plan(listOf(widest, 100, 100, 100), 900) as? SegmentPlan.Grid)?.columns ?: continue
+            assertTrue("widest $widest, $columns columns", columns == 1 || columns * widest <= 900)
+            assertTrue("a grid of $columns columns holds 4 options in whole rows", 4 % columns == 0)
+        }
+    }
+
+    @Test
+    fun threeLabelsNeverMakeARowOfTwoAndARowOfOne() {
+        // 3 options that do not fit side by side stack, though two of them would fit a row: 3 does not divide by 2, so no ragged last row.
+        assertEquals(1, (SegmentWidths.plan(listOf(400, 400, 400), 900) as SegmentPlan.Grid).columns)
+    }
+
+    @Test
+    fun labelsThatFitKeepTheirOneRowLayoutAndOnlyMoreThanFourOptionsStillScroll() {
+        // Equal shares, and the shared-out spare of one long label: today's layout at font 1.0, unchanged.
+        assertEquals(SegmentPlan.Equal, SegmentWidths.plan(listOf(240, 180, 162), 900))
+        assertEquals(listOf(192, 210, 486), (SegmentWidths.plan(listOf(162, 180, 456), 888) as SegmentPlan.Shared).widths)
+        assertEquals(SegmentPlan.Equal, SegmentWidths.plan(emptyList(), 900))
+        // Five or more options that do not fit side by side keep the row that scrolls, with the chosen one brought into view.
+        assertEquals(SegmentPlan.Equal, SegmentWidths.plan(listOf(300, 300, 300, 300, 300), 900))
+    }
+
+    @Test
+    fun aSingleLabelWiderThanTheTrackIsAOneColumnCell() {
+        assertEquals(1, (SegmentWidths.plan(listOf(1200), 900) as SegmentPlan.Grid).columns)
+    }
+
+    @Test
+    fun theSegmentTextIsOneLineUnlessItIsInAOneColumnCellAndTheRowCountsTheRoundedPadding() {
         val text = SourceScan.code(File(SourceScan.main, "ui/settings/SettingRows.kt"))
-        val row = text.substring(text.indexOf("fun SegmentedChoice("), text.indexOf("internal object SegmentWidths"))
-        assertTrue(Regex("""Text\(shown\[i\], style = labelStyle, color = color, maxLines = 1, softWrap = false""").containsMatchIn(row))
+        val row = text.substring(text.indexOf("fun SegmentedChoice("), text.indexOf("internal sealed interface SegmentPlan"))
+        // One line everywhere a label fits; only a one-column cell (the label is wider than the track) lets it wrap, and then the cell grows.
+        assertTrue(Regex("""maxLines = if \(wrap\) WRAP_LINES else 1,\s*softWrap = wrap,""").containsMatchIn(row))
+        assertTrue(row.contains("val wrap = grid != null && grid.columns == 1"))
+        assertTrue(row.contains(".heightIn(min = Spacing.touchTarget)"))
         assertTrue(row.contains("SegmentWidths.paddingPx(Spacing.sm.value, density.density)"))
-        assertTrue(row.contains("SegmentWidths.fixed(natural, constraints.maxWidth)"))
+        assertTrue(row.contains("SegmentWidths.plan(natural, trackPx)"))
+        // The scroll-into-view of a control that still scrolls stays.
+        assertTrue(row.contains("StripLayout.scrollTarget(scroll.value, viewport, chosen.x, chosen.w, scroll.maxValue)"))
     }
 }

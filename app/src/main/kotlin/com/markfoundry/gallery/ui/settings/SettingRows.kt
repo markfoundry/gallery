@@ -35,6 +35,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
@@ -88,6 +89,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -599,8 +601,10 @@ private fun StepButton(icon: ImageVector, description: String, enabled: Boolean,
  * The segmented control of design 6.4: a `surfaceContainerHigh` track, the selected segment a `surface` thumb with a
  * 1 dp shadow that slides with the fast spatial spring. Segments share the width equally; when one label is too long for
  * its equal share but all of them fit side by side, the spare width is shared out instead (a long label next to two short
- * ones is not cut, and nothing scrolls); when they do not fit at all (large text, four options) the control scrolls
- * instead of clipping. Each segment is a 48 dp tall radio button.
+ * ones is not cut, and nothing scrolls); when they do not fit side by side (large text) up to four options are laid out in
+ * a grid of equal cells, down to one column, with the label of a one-column cell allowed to wrap, so every label is read
+ * whole; only a control with more options than that scrolls instead of clipping ([SegmentWidths.plan]). Each segment is a
+ * 48 dp tall radio button.
  * Dot (DESIGN-DOT 5, 7.D9): an outlined capsule, the selected segment inverted with no shadow, hopping in 3 steps.
  */
 @Composable
@@ -619,74 +623,110 @@ fun SegmentedChoice(
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelLarge
-    val bounds = remember(labels.size) { mutableStateListOf<Pair<Int, Int>>().apply { repeat(labels.size) { add(0 to 0) } } }
-    BoxWithConstraints(
-        modifier
-            .fillMaxWidth()
-            .clip(CircleShape)
-            .then(if (dot) Modifier.dotOutline(CircleShape) else Modifier.background(c.surfaceContainerHigh))
-            .alpha(if (enabled) 1f else DISABLED)
-            .padding(horizontal = Spacing.xs),
-    ) {
-        val min = maxWidth / labels.size.coerceAtLeast(1)
+    val bounds = remember(labels.size) { mutableStateListOf<SegmentBounds>().apply { repeat(labels.size) { add(SegmentBounds.NONE) } } }
+    BoxWithConstraints(modifier.fillMaxWidth()) {
         // What each label needs on one line, in whole pixels, with the padding as the box rounds it (each side on its own).
         val shown = labels.map { dotCase(it) }
         val padPx = SegmentWidths.paddingPx(Spacing.sm.value, density.density)
         val natural = remember(shown, labelStyle, density, measurer, padPx) {
             shown.map { measurer.measure(it, labelStyle, maxLines = 1).size.width + padPx }
         }
-        val fixed = SegmentWidths.fixed(natural, constraints.maxWidth)
-        // A control that scrolls opens with the chosen segment in view, and brings a newly chosen one into view.
-        val scroll = rememberScrollState()
-        val viewport = constraints.maxWidth
-        var placed by remember { mutableStateOf(false) }
-        val chosen = bounds.getOrNull(selected)
-        LaunchedEffect(selected, chosen, scroll.maxValue, viewport) {
-            if (chosen == null || chosen.second <= 0 || scroll.maxValue <= 0) return@LaunchedEffect
-            val goal = StripLayout.scrollTarget(scroll.value, viewport, chosen.first, chosen.second, scroll.maxValue)
-            if (goal != scroll.value) {
-                if (placed) scroll.animateScrollTo(goal) else scroll.scrollTo(goal)
+        // The track pads each side by Spacing.xs (each side rounded on its own), so the cells share what is left of the full width.
+        val trackPx = constraints.maxWidth - SegmentWidths.paddingPx(Spacing.xs.value, density.density)
+        val plan = SegmentWidths.plan(natural, trackPx)
+        val grid = plan as? SegmentPlan.Grid
+        val wrap = grid != null && grid.columns == 1
+        val trackShape = if (grid == null) CircleShape else RoundedCornerShape(Spacing.touchTarget / 2)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(trackShape)
+                .then(if (dot) Modifier.dotOutline(trackShape) else Modifier.background(c.surfaceContainerHigh))
+                .alpha(if (enabled) 1f else DISABLED)
+                .padding(horizontal = Spacing.xs),
+        ) {
+            // A control that scrolls opens with the chosen segment in view, and brings a newly chosen one into view.
+            val scroll = rememberScrollState()
+            val viewport = trackPx
+            var placed by remember { mutableStateOf(false) }
+            val chosen = bounds.getOrNull(selected)
+            LaunchedEffect(selected, chosen, scroll.maxValue, viewport) {
+                if (chosen == null || chosen.w <= 0 || scroll.maxValue <= 0) return@LaunchedEffect
+                val goal = StripLayout.scrollTarget(scroll.value, viewport, chosen.x, chosen.w, scroll.maxValue)
+                if (goal != scroll.value) {
+                    if (placed) scroll.animateScrollTo(goal) else scroll.scrollTo(goal)
+                }
+                placed = true
             }
-            placed = true
-        }
-        Box(Modifier.horizontalScroll(scroll), contentAlignment = Alignment.CenterStart) {
-            val target = bounds.getOrNull(selected)
-            if (target != null && target.second > 0) {
-                val hop = if (dot) motion.ratchet<Int>(HOP_STEPS, HOP_MS) else motion.spatialFast()
-                val x by animateIntAsState(target.first, hop, label = "thumbX")
-                val w by animateIntAsState(target.second, hop, label = "thumbW")
-                Box(
-                    Modifier
-                        .offset { IntOffset(x, 0) }
-                        .width(with(density) { w.coerceAtLeast(0).toDp() })
-                        .height(SettingsDimens.segmentThumb)
-                        .then(if (dot) Modifier.background(c.onSurface, CircleShape) else Modifier.shadow(1.dp, CircleShape).background(c.surface, CircleShape)),
-                )
-            }
-            Row(
-                Modifier
-                    .selectableGroup()
-                    .semantics { if (description != null) contentDescription = description },
-            ) {
-                labels.indices.forEach { i ->
+            Box(if (grid == null) Modifier.horizontalScroll(scroll) else Modifier, contentAlignment = Alignment.TopStart) {
+                val target = bounds.getOrNull(selected)
+                if (target != null && target.w > 0) {
+                    val hop = if (dot) motion.ratchet<Int>(HOP_STEPS, HOP_MS) else motion.spatialFast()
+                    val x by animateIntAsState(target.x, hop, label = "thumbX")
+                    val y by animateIntAsState(target.y, hop, label = "thumbY")
+                    val w by animateIntAsState(target.w, hop, label = "thumbW")
+                    // The thumb sits in the segment with the same inset above and below as a 48 dp row gives it.
+                    val inset = with(density) { (Spacing.touchTarget - SettingsDimens.segmentThumb).roundToPx() }
+                    Box(
+                        Modifier
+                            .offset { IntOffset(x, y + inset / 2) }
+                            .width(with(density) { w.coerceAtLeast(0).toDp() })
+                            .height(with(density) { (target.h - inset).coerceAtLeast(0).toDp() })
+                            .then(if (dot) Modifier.background(c.onSurface, CircleShape) else Modifier.shadow(1.dp, CircleShape).background(c.surface, CircleShape)),
+                    )
+                }
+                @Composable
+                fun Segment(i: Int, modifier: Modifier) {
                     val on = i == selected
                     val onColor = if (dot) c.surface else c.onSurface
                     val color by animateColorAsState(if (on) onColor else c.onSurfaceVariant, if (dot) motion.ratchet(HOP_STEPS, HOP_MS) else motion.effects(), label = "segment")
                     Box(
-                        Modifier
-                            .then(if (fixed == null) Modifier.widthIn(min = min) else Modifier.width(with(density) { fixed[i].toDp() }))
-                            .height(Spacing.touchTarget)
+                        modifier
+                            .heightIn(min = Spacing.touchTarget)
                             .onPlaced {
                                 // From the start edge (right in RTL), which is where scrolling and the offset of the thumb count from.
-                                val row = it.parentLayoutCoordinates?.size?.width ?: 0
-                                bounds[i] = StripLayout.fromStart(it.positionInParent().x.roundToInt(), it.size.width, row, rtl) to it.size.width
+                                val row = it.parentLayoutCoordinates
+                                val rowWidth = row?.size?.width ?: 0
+                                bounds[i] = SegmentBounds(
+                                    StripLayout.fromStart(it.positionInParent().x.roundToInt(), it.size.width, rowWidth, rtl),
+                                    (row?.positionInParent()?.y ?: 0f).roundToInt() + it.positionInParent().y.roundToInt(),
+                                    it.size.width,
+                                    it.size.height,
+                                )
                             }
                             .clip(CircleShape)
                             .selectable(selected = on, enabled = enabled, role = Role.RadioButton) { onSelect(i) }
                             .padding(horizontal = Spacing.sm),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(shown[i], style = labelStyle, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
+                        // A label is one line wherever it fits; a one-column cell lets a label that is wider than the track wrap.
+                        Text(
+                            shown[i],
+                            style = labelStyle,
+                            color = color,
+                            maxLines = if (wrap) WRAP_LINES else 1,
+                            softWrap = wrap,
+                            textAlign = TextAlign.Center,
+                            overflow = TextOverflow.Visible,
+                        )
+                    }
+                }
+                val group = Modifier
+                    .selectableGroup()
+                    .semantics { if (description != null) contentDescription = description }
+                if (grid == null) {
+                    Row(group) {
+                        val widths = (plan as? SegmentPlan.Shared)?.widths
+                        val share = with(density) { (trackPx / labels.size.coerceAtLeast(1)).toDp() }
+                        labels.indices.forEach { i ->
+                            Segment(i, if (widths == null) Modifier.widthIn(min = share) else Modifier.width(with(density) { widths[i].toDp() }))
+                        }
+                    }
+                } else {
+                    Column(group.fillMaxWidth()) {
+                        labels.indices.chunked(grid.columns).forEach { cells ->
+                            Row(Modifier.fillMaxWidth()) { cells.forEach { i -> Segment(i, Modifier.weight(1f)) } }
+                        }
                     }
                 }
             }
@@ -694,11 +734,33 @@ fun SegmentedChoice(
     }
 }
 
+/** Where a segment was placed, in pixels from the start edge and the top of the cells. [NONE] before the first layout. */
+private data class SegmentBounds(val x: Int, val y: Int, val w: Int, val h: Int) {
+    companion object {
+        val NONE = SegmentBounds(0, 0, 0, 0)
+    }
+}
+
+/** How a [SegmentedChoice] lays its segments out at the width it has (see [SegmentWidths.plan]). */
+internal sealed interface SegmentPlan {
+    /** One row of equal shares (a label that needs more grows its segment; with too many options for a grid the row scrolls). */
+    data object Equal : SegmentPlan
+
+    /** One row; each segment is its natural width plus an equal part of what is spare, so the row fills the track. */
+    class Shared(val widths: List<Int>) : SegmentPlan
+
+    /** Rows of [columns] equal cells (one column is a stacked list), for labels that do not fit side by side. */
+    class Grid(val columns: Int) : SegmentPlan
+}
+
 /**
  * How the segments of a [SegmentedChoice] share its width. Units are WHOLE PIXELS, because a segment's box is laid out in pixels and a
  * label that gets one pixel too little wraps ("Match phone theme" showed as "Match phone").
  */
 internal object SegmentWidths {
+    /** The most options that are laid out in a grid when they do not fit in one row; more of them scroll. */
+    const val MAX_GRID = 4
+
     /**
      * What a segment's padding takes on both sides, in pixels. A box rounds each side on its own: 12 dp is 31.5 px at density 2.625, so
      * each side takes 32 and both take 64, not the 63 that doubling the unrounded value gives.
@@ -707,10 +769,9 @@ internal object SegmentWidths {
 
     /**
      * [naturalPx]: what each label needs on one line, padding included; [availablePx]: the width of the track. Null means "equal shares,
-     * and a segment whose label needs more grows to fit" (labels that fit their share, or labels that do not fit at all: the control
-     * then scrolls). A list means one label is too long for its equal share but all of them fit side by side: every segment gets its
-     * natural width plus an equal part of what is spare (the odd pixels to the first ones), so the control fills the track to the last
-     * pixel and nothing is cut or scrolls.
+     * and a segment whose label needs more grows to fit" (labels that fit their share, or labels that do not fit at all). A list means one
+     * label is too long for its equal share but all of them fit side by side: every segment gets its natural width plus an equal part of
+     * what is spare (the odd pixels to the first ones), so the control fills the track to the last pixel and nothing is cut or scrolls.
      */
     fun fixed(naturalPx: List<Int>, availablePx: Int): List<Int>? {
         val n = naturalPx.size
@@ -720,7 +781,26 @@ internal object SegmentWidths {
         if (spare < 0) return null
         return naturalPx.mapIndexed { i, w -> w + spare / n + if (i < spare % n) 1 else 0 }
     }
+
+    /**
+     * The layout for these labels. Side by side when they fit ([fixed]); otherwise, for up to [MAX_GRID] options, the most columns that
+     * divide the options evenly and give each cell the width of the widest label (two options stack, four make two by two), and one
+     * column when not even that fits (the label then wraps); more options than that stay in one row that scrolls.
+     */
+    fun plan(naturalPx: List<Int>, availablePx: Int): SegmentPlan {
+        val n = naturalPx.size
+        val shared = fixed(naturalPx, availablePx)
+        if (n == 0 || (shared == null && naturalPx.all { it * n <= availablePx })) return SegmentPlan.Equal
+        if (shared != null) return SegmentPlan.Shared(shared)
+        if (n > MAX_GRID) return SegmentPlan.Equal
+        val widest = naturalPx.max()
+        val columns = (n downTo 1).first { n % it == 0 && (it == 1 || it * widest <= availablePx) }
+        return SegmentPlan.Grid(columns)
+    }
 }
+
+/** The most lines a label may take in a one-column [SegmentedChoice], where it is wider than the track. */
+private const val WRAP_LINES = 3
 
 /** The Dot hop of a segmented thumb (DESIGN-DOT 7.D9). */
 private const val HOP_STEPS = 3
