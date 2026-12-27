@@ -541,6 +541,20 @@ class FreeUpPagesTest {
     }
 
     @Test
+    fun aMoveThatEndedWithNoRoomToKeepTheListSaysSoWithItsCountsAndNeverDone() {
+        // The engine (round 6) goes on with a full disk, puts the changed photos back and ends NO_ROOM with what the batch did.
+        val r = MoveResult(MoveEnd.NO_ROOM, moved = 120, movedBytes = 120_000, notMoved = 30, changed = 2, putBack = 3, batch = "m1")
+        val p = page(loaded(summary = aSummary(verified = 30, verifiedBytes = 30_000, inTrash = 120, inTrashBytes = 120_000)).copy(result = r))
+        assertEquals("Moved 120 items to Trash.", p.headline().big)
+        assertEquals(listOf(FreeUpText.NO_ROOM), p.notes().map { it.text })
+        assertEquals(NoteTone.WARNING, p.notes().single().tone)
+        assertTrue("no button offers to move again", p.notes().single().actions.isEmpty())
+        assertTrue(p.texts().contains("3 changed while they were moved and were put back."))
+        val said = p.notes().map { it.text } + p.texts() + listOfNotNull(p.headline().big, p.headline().sub)
+        assertTrue("nothing says it is finished", said.none { it.contains("done", ignoreCase = true) || it.contains("all of", ignoreCase = true) })
+    }
+
+    @Test
     fun theRowsForACopyJustWrittenAndForPhotosSharingACopyAreSaid() {
         val kept = mapOf(KeptReason.COPY_JUST_WRITTEN to 40, KeptReason.SHARES_A_COPY to 3)
         val rows = page(loaded(offer = anOffer(kept = kept))).blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows
