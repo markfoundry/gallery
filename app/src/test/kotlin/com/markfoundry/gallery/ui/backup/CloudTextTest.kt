@@ -15,11 +15,15 @@ class CloudTextTest {
     }
 
     @Test
-    fun theBackblazeHelpAsksForTheRightsThatDoNotDeleteAndOneBucket() {
+    fun theBackblazeHelpSaysWhatTheWebsiteReallyOffersAndWhereANoDeleteKeyComesFrom() {
         val help = CloudText.help(CloudProvider.B2)
-        for (right in listOf("listFiles", "readFiles", "writeFiles")) assertTrue("$right is not asked for", right in help)
-        assertTrue("it says not to give deleteFiles", "Do not give it deleteFiles" in help)
-        assertTrue("one bucket", "for that one bucket" in help)
+        // The website's key form has three kinds only; none of them is "list, read and write".
+        assertTrue("the three kinds of the website: $help", "Read and Write, Read Only and Write Only" in help)
+        assertTrue("the one to choose, and for one bucket", "choose Read and Write and restrict it to that one bucket" in help)
+        assertTrue("it says that key can delete", "can also delete" in help)
+        assertTrue("a key that cannot delete is made on the command line", "needs the B2 command line" in help)
+        assertTrue("with the shape of the command and the three rights", "b2 key create --bucket <bucket> <name> listFiles,readFiles,writeFiles" in help)
+        assertFalse("no instruction the form cannot follow", "Do not give it deleteFiles" in help)
         assertTrue("versions", "keeps every version" in help && "hide files" in help)
         assertFalse("Backblaze help is only for Backblaze", "listFiles" in CloudText.help(CloudProvider.R2))
     }

@@ -161,8 +161,9 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
 
 1. The user fills in provider, endpoint, bucket, key id, application key and an optional prefix. **The consent sheet
    comes first**: it names the exact host and bucket and says what is sent. No request is made before it is accepted.
-2. **Test connection** = `HEAD` bucket, `GET repo.json`, and (when there is none) a `ListObjectsV2` of the prefix with at
-   most two keys. Nothing is written.
+2. **Test connection** = a `ListObjectsV2` of the prefix with at most two keys (the first request: no `HEAD` of the bucket, so
+   no `listBuckets` right is needed, and an error text comes back that a clock or a key can be told from), then
+   `GET repo.json`. Nothing is written.
 3. **A new repository is made only in a folder that holds nothing at all** (`repo.json`, `k`, `o/`, `x/`, anything). The app
    makes `code` and `M`, shows the code once together with the endpoint, region, bucket and prefix ("write these down too"),
    and asks for the code's last four characters. Only then is anything written, and the folder is looked at again first:
@@ -227,7 +228,9 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
 - **Errors:** `401`, or `403` with `InvalidAccessKeyId`, `SignatureDoesNotMatch` or `AccessDenied`: the run ends
   (`TargetUnavailable`), worded as "the key, the endpoint **or the phone's date and time** is wrong" (a signature fails for
   all three); `RequestTimeTooSkewed` and `RequestExpired`: the phone's clock is off, the bucket's own `Date` header is used to
-  sign the next try (once), and if that fails too the run ends worded as the clock; `403`/`507` that says a cap or quota: bucket
+  sign the next try (once), and if that fails too the run ends worded as the clock. **As a second line, any `403` whose `Date`
+  header is more than five minutes from the time the request was signed with** gets the same one retry with the bucket's time,
+  whatever code it carries (a provider may only say "forbidden", and an answer to a `HEAD` has no text at all); `403`/`507` that says a cap or quota: bucket
   full or over its limit (`TargetFull`); `404` `NoSuchBucket` on a bucket call: no such bucket (a `404` on an object is "not
   there", never "no bucket"); `429` and `503` `SlowDown`: wait (`Retry-After` when given, else 1, 2, 4 ... up to 64 seconds,
   in slices that look for Stop) and retry; other `5xx` and dropped connections: the same back-off, five tries, then this file
@@ -264,8 +267,13 @@ secret is a password field with a show toggle, never in a log (`LogHygieneTest`)
   - **An S3 delete by name needs only the `writeFiles` capability.** A key that has `writeFiles` and **no** `deleteFiles` can
     still hide every object, and can overwrite any name with other bytes. `deleteFiles` is needed only to delete a specific
     version for good. So "a key without delete cannot remove anything" is **false**: the key is a risk even without it.
-  - The app asks for a key with **`listFiles`, `readFiles` and `writeFiles`, no `deleteFiles`, restricted to the one bucket**
-    (help text in the form). That limits a stolen key to hiding and overwriting; it cannot erase versions.
+  - **What the app needs from a key is `listFiles`, `readFiles` and `writeFiles` on the one bucket.** It never lists buckets and never
+    sends a `HEAD` of the bucket (its first request is a `ListObjectsV2` of one key, section 7), so **no `listBuckets` and no
+    `deleteFiles` are needed**. **The Backblaze website cannot make such a key:** its key form offers Read and Write, Read Only
+    and Write Only, and Read and Write includes `deleteFiles`. The form's help therefore tells the user to make a Read and Write
+    key restricted to the one bucket, and says that a key without `deleteFiles` needs the B2 command line
+    (`b2 key create --bucket <bucket> <name> listFiles,readFiles,writeFiles`; the older command was `b2 create-key`) or the
+    `b2_create_key` call. A key without `deleteFiles` limits a stolen key to hiding and overwriting; it cannot erase versions.
   - **Changing the recovery code cannot revoke the old one.** A new `k` would be a new version of the same name: the old
     version still exists, and whoever holds the old code and a way to read old versions can open it. Version 1 has no "change
     the code"; it is not offered.

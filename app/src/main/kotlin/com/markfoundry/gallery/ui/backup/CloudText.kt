@@ -22,8 +22,9 @@ object CloudText {
     }
 
     /** Help under the form: what to create at Backblaze, in the order the website asks. */
-    const val B2_HELP = "At Backblaze, create a bucket (private), then an application key for that one bucket with the rights listFiles, readFiles and writeFiles. " +
-        "Do not give it deleteFiles. The endpoint is on the bucket's page and looks like s3.us-west-004.backblazeb2.com. " +
+    const val B2_HELP = "At Backblaze, create a bucket (private), then an application key. The website offers Read and Write, Read Only and Write Only: " +
+        "choose Read and Write and restrict it to that one bucket. That key can also delete. A key that cannot delete needs the B2 command line: " +
+        "b2 key create --bucket <bucket> <name> listFiles,readFiles,writeFiles. The endpoint is on the bucket's page and looks like s3.us-west-004.backblazeb2.com. " +
         "The key ID and the application key are shown only once: copy them here. A Backblaze bucket keeps every version of a file, " +
         "and a key that can write can also hide files, so keep the key to yourself."
 
