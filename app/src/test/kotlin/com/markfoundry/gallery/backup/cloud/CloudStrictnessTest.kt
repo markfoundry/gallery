@@ -52,6 +52,85 @@ class CloudStrictnessTest {
         assertTrue(CloudEntry.parseLine("""{"v":2,"id":5,"n":null}""") === CloudEntry.Companion.Line.Newer)
     }
 
+    private val malformed = CloudEntry.Companion.Line.Malformed
+
+    private fun base() = JSONObject().put("id", hexId).put("n", "a").put("s", 3)
+
+    /**
+     * Android's parser stores a number as an `Int`, a `Long` or a `Double`; the JVM library the tests parse with also makes a `BigDecimal` or a `BigInteger`, so a
+     * test that parses text never sees the `Double` the app sees. These objects **hold** the types, so what the type checks do with each is what they do on the phone.
+     */
+    @Test
+    fun aNumberThatIsNotAnIntOrALongIsDamageWhateverTypeAParserStoresItAs() {
+        val notWhole = listOf<Any>(5.5, 5.0, 5.5f, java.math.BigDecimal("5"), java.math.BigInteger.TEN, java.lang.Double.valueOf(1e20), "5", true)
+        for (key in listOf("s", "mod", "t", "w", "h", "at", "v")) {
+            for (value in notWhole) {
+                val o = base().put(key, value)
+                assertTrue("$key = $value (${value.javaClass.simpleName})", CloudEntry.entryOf(o) === malformed)
+            }
+            if (key != "v") for (value in listOf<Any>(5, 5L)) assertTrue("$key = $value", CloudEntry.entryOf(base().put(key, value)) is CloudEntry.Companion.Line.Entry)
+        }
+        for (key in listOf("p", "th", "rb")) {
+            for (value in listOf<Any>(1, 0L, 1.0, "true", java.math.BigDecimal.ONE)) assertTrue("$key = $value", CloudEntry.entryOf(base().put(key, value)) === malformed)
+            assertTrue(CloudEntry.entryOf(base().put(key, true)) is CloudEntry.Companion.Line.Entry)
+        }
+        // The fields that are text: a number, a null or a flag is damage.
+        for (key in listOf("id", "n", "d", "m")) for (value in listOf<Any>(5, 5.5, true, JSONObject.NULL)) assertTrue("$key = $value", CloudEntry.entryOf(base().put(key, value)) === malformed)
+    }
+
+    @Test
+    fun aSegmentHeaderAndAMarkerWithNumbersThatAreNotWholeAreNotRead() {
+        assertEquals(2 to emptyList<Int>(), CloudEntry.header(JSONObject().put("seg", 1).put("seq", 2)))
+        assertEquals(2 to listOf(1), CloudEntry.header(JSONObject().put("seg", 1L).put("seq", 2L).put("replaces", org.json.JSONArray(listOf(1)))))
+        for (bad in listOf<Any>(2.0, 2.5, java.math.BigDecimal("2"), "2", 0, -1, 2_147_483_648L)) assertNull("seq $bad", CloudEntry.header(JSONObject().put("seg", 1).put("seq", bad)))
+        for (bad in listOf<Any>(1.0, 2, "1", true)) assertNull("seg $bad", CloudEntry.header(JSONObject().put("seg", bad).put("seq", 2)))
+        for (bad in listOf<Any>(1.5, java.math.BigDecimal.ONE, "1", 0)) assertNull("replaces $bad", CloudEntry.header(JSONObject().put("seg", 1).put("seq", 2).put("replaces", org.json.JSONArray(listOf(bad)))))
+        assertNull(CloudEntry.header(JSONObject().put("seg", 1).put("seq", 2).put("replaces", 5)))
+        assertEquals(CloudRepo.Repo(1, "x"), CloudRepo.repoOf(JSONObject().put("gcb", 1).put("check", "x")))
+        for (bad in listOf<Any>(1.0, 1.5, java.math.BigDecimal.ONE, "1", true, 4_294_967_297L)) assertNull("gcb $bad", CloudRepo.repoOf(JSONObject().put("gcb", bad).put("check", "x")))
+        assertNull("a check that is not text is no check", CloudRepo.repoOf(JSONObject().put("gcb", 1).put("check", 5))?.check)
+    }
+
+    /**
+     * Android's `org.json` reads what the library the tests use refuses, or reads it differently: these texts are damage on every platform because they are not
+     * strict JSON ([StrictJson]), not because of the parser that happens to read them. Spec section 5: **only strict JSON is accepted** (RFC 8259, no key twice).
+     */
+    @Test
+    fun aTextThatIsNotStrictJsonIsDamageInALineAHeaderAndAMarkerWhateverAParserWouldMakeOfIt() {
+        fun entryText(sValue: String) = """{"id":"$hexId","n":"a","s":$sValue}"""
+        val quirks = listOf(
+            "octal" to entryText("010"), "hex" to entryText("0x10"), "plus sign" to entryText("+3"), "leading dot" to entryText(".5"), "trailing dot" to entryText("3."),
+            "leading zeros" to entryText("00"), "bare word" to entryText("three"), "bare key" to """{id:"$hexId","n":"a","s":3}""", "single quotes" to """{'id':'$hexId','n':'a','s':3}""",
+            "semicolon" to """{"id":"$hexId";"n":"a";"s":3}""", "arrow" to """{"id"=>"$hexId","n":"a","s":3}""", "equals" to """{"id"="$hexId","n":"a","s":3}""",
+            "line comment" to entryText("3") + " // c", "block comment" to """{"id":"$hexId",/* c */"n":"a","s":3}""", "hash comment" to entryText("3") + " # c",
+            "trailing comma" to """{"id":"$hexId","n":"a","s":3,}""", "key twice" to """{"id":"$hexId","n":"a","s":3,"s":4}""", "key twice by escape" to """{"id":"$hexId","n":"a","s":3,"\u0073":4}""",
+            "control character in a string" to "{\"id\":\"$hexId\",\"n\":\"a\tb\",\"s\":3}", "NaN" to entryText("NaN"), "Infinity" to entryText("Infinity"),
+            "text after the object" to entryText("3") + " x", "two objects" to entryText("3") + entryText("4"), "empty" to "", "unterminated" to """{"id":"$hexId","n":"a","s":3""",
+            "unterminated string" to """{"id":"$hexId","n":"a,"s":3}""", "bad escape" to """{"id":"$hexId","n":"\q","s":3}""", "short unicode escape" to """{"id":"$hexId","n":"\u12","s":3}""",
+        )
+        for ((what, text) in quirks) {
+            assertTrue("$what: $text", CloudEntry.parseLine(text) === malformed)
+            assertNull("$what as a header", CloudEntry.parseSegment(text.toByteArray()))
+        }
+        // The same quirks in a header's number and in a marker.
+        for (n in listOf("010", "0x10", "+2", "two")) {
+            assertNull("header seq $n", CloudEntry.parseSegment("""{"seg":1,"seq":$n}""".toByteArray()))
+            assertNull("marker gcb $n", CloudRepo.parseRepo("""{"gcb":$n,"check":"x"}""".toByteArray()))
+        }
+        for (text in listOf("""{"gcb":1,"gcb":1,"check":"x"}""", """{gcb:1,"check":"x"}""", """{'gcb':1}""", """{"gcb":1,"check":"x",}""", """{"gcb":1} // c""", "\u0000")) assertNull(text, CloudRepo.parseRepo(text.toByteArray()))
+        assertNull("a header with a key twice", CloudEntry.parseSegment("""{"seg":1,"seq":2,"seq":3}""".toByteArray()))
+        // What is strict JSON is read as before: white space around, escapes, any key order, a number written with an exponent is a number that is not whole.
+        assertEquals(3L, (CloudEntry.parseLine(" \n" + entryText("3") + "\t") as CloudEntry.Companion.Line.Entry).entry.size)
+        assertEquals("A", (CloudEntry.parseLine("""{"id":"$hexId","n":"\u0041","s":3}""") as CloudEntry.Companion.Line.Entry).entry.name)
+        assertEquals(0L, (CloudEntry.parseLine(entryText("0")) as CloudEntry.Companion.Line.Entry).entry.size)
+        assertTrue(CloudEntry.parseLine(entryText("1e2")) === malformed)
+        assertTrue(CloudEntry.parseLine(entryText("3.0")) === malformed)
+        assertEquals(CloudRepo.Repo(1, "x"), CloudRepo.parseRepo(""" { "check" : "x" , "gcb" : 1 } """.toByteArray()))
+        // Nesting past the limit is refused (no stack of a hostile depth).
+        assertFalse(StrictJson.isValid("[".repeat(StrictJson.MAX_DEPTH + 2) + "]".repeat(StrictJson.MAX_DEPTH + 2)))
+        assertTrue(StrictJson.isValid("[".repeat(StrictJson.MAX_DEPTH) + "]".repeat(StrictJson.MAX_DEPTH)))
+    }
+
     @Test
     fun anIdIs64CharactersOfLowerCaseHexAndNothingElse() {
         for (bad in listOf(hexId.uppercase(), hexId.dropLast(1), hexId + "0", "g" + hexId.drop(1), "", " $hexId")) {

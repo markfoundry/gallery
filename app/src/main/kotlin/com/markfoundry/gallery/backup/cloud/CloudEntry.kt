@@ -108,7 +108,18 @@ data class CloudEntry(
         private fun isId(text: String) = text.length == 64 && text.all { it in '0'..'9' || it in 'a'..'f' }
 
         fun parseLine(line: String): Line = try {
-            val o = JSONObject(line)
+            // Strict JSON only ([StrictJson]): what Android's lenient parser reads as something else is damage on every platform.
+            if (!StrictJson.isValid(line)) Line.Malformed else entryOf(JSONObject(line))
+        } catch (e: JSONException) {
+            Line.Malformed
+        }
+
+        /**
+         * The entry a parsed line holds. **Types are looked at on the object itself**: what a parser stores for a number depends on the platform (Android: an `Int`, a
+         * `Long` or a `Double`; the JVM library: also `BigInteger` and `BigDecimal`), and only an `Int` or a `Long` is a whole number here, so a fraction, an exponent
+         * or a number too big for a `Long` is damage on every platform (a test feeds an object that holds a `Double`).
+         */
+        internal fun entryOf(o: JSONObject): Line = try {
             val v = when (val x = o.opt("v")) {
                 null -> 1L
                 is Int -> x.toLong()
@@ -137,8 +148,6 @@ data class CloudEntry(
                     rebuilt = o.flag("rb") ?: false,
                 ),
             )
-        } catch (e: JSONException) {
-            Line.Malformed
         } catch (e: Damaged) {
             Line.Malformed
         }
@@ -179,10 +188,19 @@ data class CloudEntry(
         fun parseSegment(plain: ByteArray): Segment? {
             val lines = String(plain, Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }.toList()
             val head = try {
-                JSONObject(lines.firstOrNull() ?: return null)
+                val first = lines.firstOrNull() ?: return null
+                if (!StrictJson.isValid(first)) return null
+                JSONObject(first)
             } catch (e: JSONException) {
                 return null
             }
+            val (seq, replaces) = header(head) ?: return null
+            val parsed = lines.drop(1).map(::parseLine)
+            return Segment(seq, replaces, parsed.mapNotNull { (it as? Line.Entry)?.entry }, parsed.count { it === Line.Malformed })
+        }
+
+        /** A segment's number and the numbers it replaces, from its parsed first line (types looked at as in [entryOf]), or null when it is not a segment's header. */
+        internal fun header(head: JSONObject): Pair<Int, List<Int>>? {
             val seg = (head.opt("seg") as? Int)?.toLong() ?: (head.opt("seg") as? Long)
             val seq = ((head.opt("seq") as? Int)?.toLong() ?: (head.opt("seq") as? Long))?.takeIf { it in 1..Int.MAX_VALUE }?.toInt()
             if (seg != 1L || seq == null) return null
@@ -194,8 +212,7 @@ data class CloudEntry(
                 }
                 else -> return null
             }
-            val parsed = lines.drop(1).map(::parseLine)
-            return Segment(seq, replaces, parsed.mapNotNull { (it as? Line.Entry)?.entry }, parsed.count { it === Line.Malformed })
+            return seq to replaces
         }
 
         /**
@@ -247,15 +264,20 @@ object CloudRepo {
     }
 
     fun parseRepo(bytes: ByteArray): Repo? = try {
-        val o = JSONObject(String(bytes, Charsets.UTF_8))
+        val text = String(bytes, Charsets.UTF_8)
+        if (!StrictJson.isValid(text)) null else repoOf(JSONObject(text))
+    } catch (e: JSONException) {
+        null
+    }
+
+    /** The marker a parsed `repo.json` holds: `gcb` must be an `Int` or a `Long` in range (a fraction or a text is no version), `check` a string or nothing. */
+    internal fun repoOf(o: JSONObject): Repo? {
         val version = when (val g = o.opt("gcb")) {
             is Int -> g
             is Long -> if (g in Int.MIN_VALUE..Int.MAX_VALUE) g.toInt() else null
             else -> null
         }
-        version?.let { Repo(it, o.opt("check") as? String) }
-    } catch (e: JSONException) {
-        null
+        return version?.let { Repo(it, o.opt("check") as? String) }
     }
 
     /** The key object: [master] wrapped by a key made from [code]. */
