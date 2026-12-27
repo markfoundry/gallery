@@ -58,10 +58,10 @@ class SmartSearchTextTest {
 
     @Test
     fun theModelStateIsOneOfTheFourTheOwnerSees() {
-        assertEquals("Not installed", SmartSearchText.modelState(SmartModelState(ModelPhase.NOT_INSTALLED)))
+        assertEquals("Not downloaded", SmartSearchText.modelState(SmartModelState(ModelPhase.NOT_INSTALLED)))
         assertEquals("3 of 5", SmartSearchText.modelState(SmartModelState(ModelPhase.NOT_INSTALLED, missing = listOf("vocab.json", "merges.txt"))))
         assertEquals("50%", SmartSearchText.modelState(SmartModelState(ModelPhase.INSTALLING, copied = 50, total = 100)))
-        assertEquals("Installed", SmartSearchText.modelState(SmartModelState(ModelPhase.READY)))
+        assertEquals("Downloaded", SmartSearchText.modelState(SmartModelState(ModelPhase.READY)))
         assertEquals("Wrong file", SmartSearchText.modelState(SmartModelState(ModelPhase.WRONG_FILE)))
         val wrong = SmartSearchText.modelsLine(SmartModelState(ModelPhase.WRONG_FILE, problem = "vocab.json is not the expected file"), 0, Locale.US)
         assertEquals("vocab.json is not the expected file. It was not kept. Pick the files again.", wrong)
@@ -102,9 +102,9 @@ class SmartSearchTextTest {
     fun theModelFilesRowOffersTheDownloadFirstAndKeepsTheFolderPath() {
         val none = SmartModelState(ModelPhase.NOT_INSTALLED)
         assertEquals("Download (about 150 MB)", SmartSearchText.DOWNLOAD)
-        assertEquals("Not installed", SmartSearchText.modelState(none))
+        assertEquals("Not downloaded", SmartSearchText.modelState(none))
         val line = SmartSearchText.modelsLine(none, 0, Locale.US)
-        assertTrue(line, line.startsWith("Download the five CLIP files (about 150 MB), or pick a folder that has them"))
+        assertTrue(line, line == "Download the model files (about 150 MB), or pick a folder that has them")
     }
 
     @Test

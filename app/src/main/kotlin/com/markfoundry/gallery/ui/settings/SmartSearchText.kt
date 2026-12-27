@@ -32,15 +32,15 @@ object SmartSearchText {
             "A first scan takes a few minutes for every thousand photos, then new ones are added in moments."
         }
         return "Type what you are looking for, like bike, juice or Christmas tree, and ${AppInfo.NAME} finds the pictures that " +
-            "show it. A model on this phone looks at a small copy of each photo once and keeps 512 numbers that describe " +
-            "it. ${AppInfo.NAME} downloads the model files (about 150 MB) after you say yes, or you can add them from a folder. $scan"
+            "show it. A model on this phone looks at a small copy of each photo once and remembers what is in it. " +
+            "${AppInfo.NAME} downloads the model files (about 150 MB) after you say yes, or you can add them from a folder. $scan"
     }
 
     fun modelState(m: SmartModelState): String = when (m.phase) {
-        ModelPhase.READY -> "Installed"
+        ModelPhase.READY -> "Downloaded"
         ModelPhase.INSTALLING -> if (m.total > 0) "${(m.copied * 100 / m.total).coerceIn(0, 100)}%" else "Copying"
         ModelPhase.WRONG_FILE -> "Wrong file"
-        ModelPhase.NOT_INSTALLED -> if (m.missing.isNotEmpty()) "${SmartModelFiles.ALL.size - m.missing.size} of ${SmartModelFiles.ALL.size}" else "Not installed"
+        ModelPhase.NOT_INSTALLED -> if (m.missing.isNotEmpty()) "${SmartModelFiles.ALL.size - m.missing.size} of ${SmartModelFiles.ALL.size}" else "Not downloaded"
     }
 
     /** The line under "Model files". */
@@ -53,7 +53,7 @@ object SmartSearchText {
             if (m.missing.isNotEmpty()) {
                 append("Still needed: ").append(m.missing.joinToString(", "))
             } else {
-                append("Download the five CLIP files (about 150 MB), or pick a folder that has them (").append(SmartModelFiles.ALL.joinToString(", ") { it.name }).append(")")
+                append("Download the model files (about 150 MB), or pick a folder that has them")
             }
         }
     }

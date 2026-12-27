@@ -77,7 +77,7 @@ class ModelsTextTest {
             assertTrue("$s: $line", line.length in 8..200)
             assertFalse(line, line.contains("no internet", ignoreCase = true))
         }
-        assertEquals("Not downloaded. 155 MB", ModelsText.stateLine(ModelUi.Missing(0, 5), clip, 0, us))
+        assertEquals("Not downloaded. About 150 MB", ModelsText.stateLine(ModelUi.Missing(0, 5), clip, 0, us))
         assertEquals("2 of 5 files are here. Download gets the rest", ModelsText.stateLine(ModelUi.Missing(2, 5), clip, 0, us))
         assertEquals("Downloaded. 155 MB on this phone", ModelsText.stateLine(ModelUi.Ready, clip, 155_008_975, us))
         assertEquals("Waiting for Wi-Fi", ModelsText.stateLine(ModelUi.Waiting(false), clip, 0, us))
@@ -88,7 +88,7 @@ class ModelsTextTest {
 
     @Test
     fun anUnfinishedPartIsOfferedAsResume() {
-        assertEquals("Not downloaded. 155 MB. 52.7 MB of it is already here", ModelsText.stateLine(ModelUi.Missing(0, 5), clip, 0, us, partialBytes = 52_700_000))
+        assertEquals("Not downloaded. About 150 MB. 52.7 MB of it is already here", ModelsText.stateLine(ModelUi.Missing(0, 5), clip, 0, us, partialBytes = 52_700_000))
         assertEquals("Resume", ModelsText.downloadLabel(clip, partialBytes = 1))
         assertEquals("Download (about 150 MB)", ModelsText.downloadLabel(clip, partialBytes = 0))
         assertEquals(SmartSearchText.DOWNLOAD, ModelsText.downloadLabel(clip, partialBytes = 0))

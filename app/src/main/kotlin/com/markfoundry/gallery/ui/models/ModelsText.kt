@@ -77,7 +77,10 @@ object ModelsText {
         if (partialBytes > 0) "Resume" else downloadLabelRounded(model)
 
     /** "Download (about 150 MB)". */
-    fun downloadLabelRounded(model: CatalogModel): String = "Download (about ${roundedMb(model.totalBytes)} MB)"
+    fun downloadLabelRounded(model: CatalogModel): String = "Download (${aboutSize(model)})"
+
+    /** The model's size as a person says it, the one string every row and button uses for a model that is not here: "about 150 MB". */
+    fun aboutSize(model: CatalogModel): String = "about ${roundedMb(model.totalBytes)} MB"
 
     private fun roundedMb(bytes: Long): Long {
         val mb = bytes / 1_000_000.0
@@ -94,8 +97,8 @@ object ModelsText {
         ModelUi.Ready -> "Downloaded. ${SizeFormat.bytes(if (bytesOnDisk > 0) bytesOnDisk else model.totalBytes, locale)} on this phone"
         is ModelUi.Missing -> when {
             ui.have > 0 -> "${ui.have} of ${ui.of} files are here. Download gets the rest"
-            partialBytes > 0 -> "Not downloaded. ${SizeFormat.bytes(model.totalBytes, locale)}. ${SizeFormat.bytes(partialBytes, locale)} of it is already here"
-            else -> "Not downloaded. ${SizeFormat.bytes(model.totalBytes, locale)}"
+            partialBytes > 0 -> "Not downloaded. ${aboutSize(model).replaceFirstChar { it.uppercase() }}. ${SizeFormat.bytes(partialBytes, locale)} of it is already here"
+            else -> "Not downloaded. ${aboutSize(model).replaceFirstChar { it.uppercase() }}"
         }
         is ModelUi.Corrupt -> "A file is damaged (${ui.names.joinToString(", ")}). Delete the model and download it again"
         is ModelUi.Waiting -> if (ui.onMobile) "Waiting for a connection" else "Waiting for Wi-Fi"
