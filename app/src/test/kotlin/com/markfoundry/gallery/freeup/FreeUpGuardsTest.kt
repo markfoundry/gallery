@@ -190,7 +190,10 @@ class FreeUpGuardsTest {
     @Test
     fun theAnswersAWaitSeesAreTheWholeProcesss() {
         val actions = source("actions/MediaActions.kt")
-        assertTrue(Regex("""answered\+\+\s*ProcessDialogs\.ANSWERED\.incrementAndGet\(\)""").containsMatchIn(actions))
+        // The process's count, and only for a Trash, Restore, Favorites or Delete dialog: a write answered during a turn must not end it (OtherAnswersTest).
+        assertTrue(actions.contains("private val others = OtherAnswers()"))
+        assertTrue(actions.contains("internal class OtherAnswers(private val process: AtomicInteger = ProcessDialogs.ANSWERED)"))
+        assertTrue(Regex("""if \(kind != DialogAnswer\.Kind\.OTHER\) return false\s*own\.incrementAndGet\(\)\s*process\.incrementAndGet\(\)""").containsMatchIn(actions))
         assertTrue(Regex("""unasked\+\+\s*ProcessDialogs\.UNASKED\.incrementAndGet\(\)""").containsMatchIn(actions))
         val service = source("freeup/FreeUp.kt")
         assertTrue(service.contains("override val answered: Int get() = ProcessDialogs.ANSWERED.get()"))
