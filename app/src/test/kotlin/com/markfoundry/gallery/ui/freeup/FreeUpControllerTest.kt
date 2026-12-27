@@ -111,6 +111,23 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun openingAgainWhileAMoveRunsReadsButNeverSettlesItFromUnderneath() {
+        openReady()
+        val gate = CompletableDeferred<Unit>()
+        movesTo(MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 1, batch = "m"), gate)
+        c.askMove()
+        c.confirmMove()
+        assertTrue("the move runs", c.ui.value.move != null)
+        val settled = engine.recovered
+        val reads = engine.count("offer")
+        c.open()
+        assertTrue("the numbers are read again", engine.count("offer") > reads)
+        assertEquals("a recovery under a running move would settle its own journal", settled, engine.recovered)
+        gate.complete(Unit)
+        waitFor("the move ends") { c.ui.value.result != null }
+    }
+
+    @Test
     fun closingStopsWatchingTheCheckButKeepsWhatWasRead() {
         c.open()
         c.close()
