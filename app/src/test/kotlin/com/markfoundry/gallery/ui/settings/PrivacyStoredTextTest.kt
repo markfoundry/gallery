@@ -1,0 +1,115 @@
+package com.markfoundry.gallery.ui.settings
+
+import com.markfoundry.gallery.settings.PrivacyReport
+import com.markfoundry.gallery.settings.PrivacyReport.StoreGroup
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The three one-sentence summaries on "On this phone only" (Library index, your choices, temporary copies) are written by hand,
+ * so they could drift from [PrivacyReport.stored]. Every file kind of those groups is listed here with the words its group's
+ * sentence uses for it (its own name, or a catch-all such as "remembers its work"): a new kind in the report fails until someone
+ * decides what the sentence says about it, and a word taken out of a sentence fails for each kind it covered.
+ */
+class PrivacyStoredTextTest {
+    private val covered: Map<StoreGroup, Map<String, List<String>>> = mapOf(
+        StoreGroup.INDEXES to mapOf(
+            "library-index.db" to listOf("names", "sizes", "dates"),
+            "cleanup_index.db" to listOf("fingerprints", "finds duplicates"),
+            "places/locations.bin" to listOf("places"),
+            "androidx.work.workdb" to listOf("remembers its work"),
+            "tag-labels.bin" to listOf("remembers its work"),
+            "stats-index.db" to listOf("camera details"),
+            "stats-cache.json" to listOf("remembers its work"),
+            "cloud-index.journal" to listOf("backed up"),
+            "backup-ledger.db" to listOf("backed up", "drive names"),
+            "freeup" to listOf("freed up", "drive names"),
+        ),
+        StoreGroup.CHOICES to mapOf(
+            "settings.json" to listOf("settings"),
+            "album_prefs.json" to listOf("albums"),
+            "virtual_albums.json" to listOf("albums"),
+            "date_overrides.json" to listOf("dates you set"),
+            "recent_searches.json" to listOf("recent searches"),
+            "search_prefs.json" to listOf("what you set up"),
+            "memories.json" to listOf("hidden memories"),
+            "onboarding.json" to listOf("what you set up"),
+            "tags.db" to listOf("tags and ratings"),
+            "private_folders.json" to listOf("blurred folders"),
+            "drives.json" to listOf("drives"),
+            "backup.json" to listOf("backup folders"),
+            "cloud.json" to listOf("cloud backup goes", "never its keys"),
+        ),
+        StoreGroup.TEMPORARY to mapOf(
+            "share" to listOf("a share", "a shared copy"),
+            "motion" to listOf("copies and notes"),
+            "edit-save-*" to listOf("an edit"),
+            "originals" to listOf("undo", "30 days", "can be settled"),
+            "date-write-*" to listOf("an edit"),
+            "location-*" to listOf("an edit"),
+            "copy-*" to listOf("copies and notes"),
+            "rotate-*" to listOf("an edit"),
+            "perf/scan-state.json" to listOf("copies and notes"),
+            "rotate-journal" to listOf("undo", "an edit"),
+            "heic-convert" to listOf("a conversion"),
+            "heic-convert/single.jsonl" to listOf("a conversion"),
+            "heic-convert/single-preview" to listOf("a conversion"),
+            "heic-convert/single" to listOf("a conversion"),
+            "cloud-state.json" to listOf("cloud backup's notes", "as long as it runs"),
+            "drive-copy-request.json" to listOf("a backup", "copies and notes"),
+        ),
+    )
+
+    @Test
+    fun everyKindOfAGroupWithASentenceIsCoveredByIt() {
+        for ((group, kinds) in covered) {
+            val inReport = PrivacyReport.stored.filter { it.group == group }.map { it.path }.toSet()
+            assertEquals("$group: a file kind of the report with no words in its sentence (add them here, and to the sentence if it is new):", emptySet<String>(), inReport - kinds.keys)
+            assertEquals("$group: a kind listed here that the report no longer has:", emptySet<String>(), kinds.keys - inReport)
+        }
+    }
+
+    @Test
+    fun eachSentenceUsesTheWordsItIsListedWith() {
+        for ((group, kinds) in covered) {
+            val sentence = storedSummary(group).lowercase()
+            for ((path, words) in kinds) for (word in words) assertTrue("$group sentence should say \"$word\" for $path:\n$sentence", word in sentence)
+        }
+    }
+
+    @Test
+    fun theSummariesAreSentencesForTheThreeLongGroupsOnly() {
+        assertEquals(setOf(StoreGroup.INDEXES, StoreGroup.CHOICES, StoreGroup.TEMPORARY), covered.keys)
+        // The other groups are built from the report itself, so they cannot drift.
+        for (group in StoreGroup.entries - covered.keys) {
+            val first = PrivacyReport.stored.firstOrNull { it.group == group }?.what ?: continue
+            assertTrue("$group: $first", first in storedSummary(group))
+        }
+    }
+
+    @Test
+    fun theIndexGroupDoesNotClaimItHoldsOnlyNamesAndDates() {
+        val line = storedSummary(StoreGroup.INDEXES)
+        assertTrue(line, "places" in line && "camera" in line)
+        assertTrue(line.endsWith("never the photos"))
+    }
+
+    @Test
+    fun theSheetOfEachLongGroupNamesTheGroupItLists() {
+        assertEquals("What is in the library index", storedSheetTitle(StoreGroup.INDEXES))
+        assertEquals("What is in your settings and choices", storedSheetTitle(StoreGroup.CHOICES))
+        assertEquals("What is in the temporary copies", storedSheetTitle(StoreGroup.TEMPORARY))
+        // Every group that has a "What is in it" button (the three long ones) gets a title of its own, not the button's words.
+        for (group in covered.keys) assertTrue("$group", storedSheetTitle(group) != WHAT_IS_IN_IT)
+        assertEquals(covered.keys.size, covered.keys.map(::storedSheetTitle).toSet().size)
+    }
+
+    @Test
+    fun theSentencesPresentTheirListsAsExamplesNotAsTheWholeStory() {
+        for (group in covered.keys) {
+            val line = storedSummary(group).lowercase()
+            assertTrue("$group: $line", "for example" in line || "such as" in line)
+        }
+    }
+}

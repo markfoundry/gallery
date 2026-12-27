@@ -25,8 +25,8 @@ AVD `stax_test`: 1080 x 2400 px at 420 dpi, a 15,000-item synthetic library. The
 after each pass.
 
 - **Font scale.**
-  - At 100%: Photos, Library, Search, Settings, Privacy, About and Open source licences.
-  - At 150% and 200%: Photos, Library, Search, Settings, the viewer and the info sheet, plus Open source licences at
+  - At 100%: Photos, Library, Search, Settings, Privacy, About and Licences.
+  - At 150% and 200%: Photos, Library, Search, Settings, the viewer and the info sheet, plus Licences at
     200%.
   - At 200% two problems were fixed: the Favorites empty card's label overlapped its heart, and the Vault tool card's
     status was cut off.

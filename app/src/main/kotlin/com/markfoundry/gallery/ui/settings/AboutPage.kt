@@ -50,6 +50,7 @@ import com.markfoundry.gallery.icon.Launcher
 import com.markfoundry.gallery.ml.ModelRuntime
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.OpenSourceLicences
+import com.markfoundry.gallery.settings.Page
 import com.markfoundry.gallery.ui.components.AppMark
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.theme.LocalMotion
@@ -139,7 +140,8 @@ fun TakeTourRow(settings: AppSettings, shape: Shape, flash: Boolean, onStart: ()
 fun LicencesLink(shape: Shape, flash: Boolean, onOpen: () -> Unit) {
     val groups = remember { OpenSourceLicences.byLicence() }
     NavRow(
-        "Open source licences",
+        // The page's own title, so the row and the page it opens cannot be called two things.
+        Page.LICENCES.title,
         "${OpenSourceLicences.all.size} libraries under ${groups.size} licences, and ${OpenSourceLicences.models.size} models",
         shape,
         onClick = onOpen,
@@ -149,7 +151,7 @@ fun LicencesLink(shape: Shape, flash: Boolean, onOpen: () -> Unit) {
 }
 
 /**
- * Settings > About > Open source licences: each licence with the libraries under it (name and maker), and its full
+ * Settings > About > Licences: each licence with the libraries under it (name and maker), and its full
  * text one tap away. Texts are read from `res/raw` off the main thread; nothing here opens a link.
  */
 @Composable

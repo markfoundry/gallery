@@ -95,14 +95,14 @@ object PeopleText {
     // photos have faces, the face boxes, the grouping and the "Not X" links are plain SQLite so they can be queried.
 
     /** Consent (design 5.23), "Stays on this phone". */
-    const val CONSENT_STAYS_BODY = "Face data is stored only here and is never backed up or shared. The numbers that tell faces apart, and the names, are encrypted. " +
+    const val CONSENT_STAYS_BODY = "Face data is stored only here and is never backed up or shared. The numbers made from each face, and the names, are encrypted. " +
         "Where faces are in your photos and how they are grouped are not."
 
     /** Consent, "Works while charging": the background pass also waits for an idle phone (ScanPolicy.background). */
     const val CONSENT_SCAN_BODY = "Scanning runs in the background while the phone is charging and not in use."
 
     /** People settings, the note under the "Face data on this phone" group. */
-    const val SETTINGS_AT_REST = "The numbers that tell faces apart, and the names, are encrypted. Where faces are in your photos and how they are grouped are not."
+    const val SETTINGS_AT_REST = "The numbers made from each face, and the names, are encrypted. Where faces are in your photos and how they are grouped are not."
 
     /** Settings > Privacy, "People face data" while People is on. */
     const val PRIVACY_AT_REST = "Face numbers and names encrypted; face positions and groups are not"

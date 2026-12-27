@@ -55,12 +55,12 @@ class VaultLogicTest {
     }
 
     @Test
-    fun aLockoutThatEndsTakesItsWrongPinWithIt() {
-        assertNull(VaultLogic.errorAfterLockoutChange(wasLocked = true, locked = false, error = "Wrong PIN"))
-        assertEquals("Wrong PIN", VaultLogic.errorAfterLockoutChange(wasLocked = true, locked = true, error = "Wrong PIN"))
-        // A page that opens already showing a message (a PIN that did not match) keeps it.
-        assertEquals("PINs did not match", VaultLogic.errorAfterLockoutChange(wasLocked = false, locked = false, error = "PINs did not match"))
-        assertEquals("Wrong PIN", VaultLogic.errorAfterLockoutChange(wasLocked = false, locked = true, error = "Wrong PIN"))
+    fun aLockoutTakesTheWrongPinThatCausedItWhenItStarts() {
+        assertNull(VaultLogic.errorUnderLockout(locked = true, error = "Wrong PIN"))
+        assertNull(VaultLogic.errorUnderLockout(locked = true, error = null))
+        // Without a lockout the line stands: a page can open showing a message (a PIN that did not match).
+        assertEquals("PINs did not match", VaultLogic.errorUnderLockout(locked = false, error = "PINs did not match"))
+        assertNull(VaultLogic.errorUnderLockout(locked = false, error = null))
     }
 
     @Test

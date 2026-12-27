@@ -28,7 +28,7 @@ Section 11 lists what only the phone can confirm.
   Each file is copied to a `.part` file in `no_backup/smartsearch/models/`, hashed as it streams, capped at its
   pinned size, flushed to disk and only then renamed. A wrong or partial file is deleted. Cancel deletes the part
   files. The picker needs no permission: it grants access to the chosen folder only.
-- **Licence:** MIT, from OpenAI's CLIP repository, shown in About > Open source licences under "Models"
+- **Licence:** MIT, from OpenAI's CLIP repository, shown in About > Licences under "Models"
   (`res/raw/licence_mit_clip.txt`). **Unverified:** the text there is the standard MIT licence with the line
   "Copyright (c) 2021 OpenAI", written without fetching the upstream file (builders may not download). Compare it
   with `LICENSE` in github.com/openai/CLIP before any release. The Xenova export adds no licence of its own.

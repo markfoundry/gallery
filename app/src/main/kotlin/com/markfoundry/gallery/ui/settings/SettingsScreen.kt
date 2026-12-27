@@ -114,15 +114,14 @@ import com.markfoundry.gallery.settings.Availability
 import com.markfoundry.gallery.settings.Entry
 import com.markfoundry.gallery.settings.Env
 import com.markfoundry.gallery.settings.Look
+import com.markfoundry.gallery.settings.ModelHomeStates
 import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.LookSetting
 import com.markfoundry.gallery.settings.Page
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelRuntime
-import com.markfoundry.gallery.ml.ModelUi
-import com.markfoundry.gallery.ml.smart.ModelPhase
 import com.markfoundry.gallery.ml.smart.SmartRuntime
-import com.markfoundry.gallery.ui.models.rememberModelUi
+import com.markfoundry.gallery.ui.models.rememberModelUiOrNull
 import com.markfoundry.gallery.settings.PrivacyReport
 import com.markfoundry.gallery.settings.Setting
 import com.markfoundry.gallery.settings.SettingsBackup
@@ -200,7 +199,7 @@ fun SettingsScreen(
     onBack: (() -> Unit)? = null,
     startPage: String? = null,
     onOpenRoute: ((String) -> Unit)? = null,
-    onStartTour: (() -> Unit)? = null,
+    onStartTour: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -360,7 +359,8 @@ fun SettingsScreen(
                 snack("Recent searches cleared", "Undo") { searches.update { before } }
             },
             rebuildIndex = { dialog = SettingsDialog.RebuildIndex },
-            startTour = onStartTour,
+            // The page it was started from comes back when the tour ends; the stack is read at the tap.
+            startTour = onStartTour?.let { start -> { start(stack.last()) } },
         )
     }
     // index3: a rebuild says how it ended once it has (design 5.46 snackbar rules).
@@ -514,9 +514,11 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
     val consent by remember(context) { ModelRuntime.get(context).consent.flow }.collectAsStateWithLifecycle()
     val privacy = PrivacyReport.summary(ctx.facts.requested, consent)
     // A feature that is on without its model files says so on its row instead of "On".
-    val smartReady = remember(context) { SmartRuntime.get(context).models }.collectAsStateWithLifecycle().value.phase == ModelPhase.READY
-    val liveTextReady = rememberModelUi(ModelCatalog.OCR).value is ModelUi.Ready
-    fun page(p: Page, summary: String = SettingsIndex.summary(p, s, ctx.env, privacy, smartReady, liveTextReady)) =
+    // The download state is null until the work data has loaded, and a row then keeps its "On" instead of flashing a warning.
+    val smartPhase = remember(context) { SmartRuntime.get(context).models }.collectAsStateWithLifecycle().value.phase
+    val smart = ModelHomeStates.smart(smartPhase, rememberModelUiOrNull(ModelCatalog.CLIP).value)
+    val liveText = ModelHomeStates.of(rememberModelUiOrNull(ModelCatalog.OCR).value)
+    fun page(p: Page, summary: String = SettingsIndex.summary(p, s, ctx.env, privacy, smart, liveText)) =
         HomeRow(p.key, p.title, summary, p.icon) { ctx.actions.openPage(p, null) }
 
     val groups: List<List<HomeRow>> = buildList {

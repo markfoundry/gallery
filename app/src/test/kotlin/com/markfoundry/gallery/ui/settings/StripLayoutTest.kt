@@ -57,4 +57,15 @@ class StripLayoutTest {
     fun noPreviewsMeansNoPlan() {
         assertNull(StripLayout.lookTileWidth(1000, 8, 0, 230))
     }
+
+    @Test
+    fun aSegmentIsCountedFromTheStartEdgeAndMirroredInRightToLeftText() {
+        // A 300 px strip of three 100 px segments, laid out at 0, 100 and 200 from the left.
+        assertEquals(0, StripLayout.fromStart(0, 100, 300, rtl = false))
+        assertEquals(200, StripLayout.fromStart(200, 100, 300, rtl = false))
+        // In RTL the segment at the right end is the first one: it starts 0 from the start edge (the right), the leftmost starts 200 from it.
+        assertEquals(0, StripLayout.fromStart(200, 100, 300, rtl = true))
+        assertEquals(200, StripLayout.fromStart(0, 100, 300, rtl = true))
+        assertEquals(100, StripLayout.fromStart(100, 100, 300, rtl = true))
+    }
 }

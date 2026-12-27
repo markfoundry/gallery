@@ -9,7 +9,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -47,7 +46,6 @@ import com.markfoundry.gallery.ui.settings.RowContent
 import com.markfoundry.gallery.ui.settings.RowSurface
 import com.markfoundry.gallery.ui.settings.SettingSwitch
 import com.markfoundry.gallery.ui.theme.Spacing
-import java.util.Locale
 
 /**
  * Settings > Privacy > "Allow model downloads": the master switch. Off (the default), Photos asks on a sheet before each
@@ -55,7 +53,7 @@ import java.util.Locale
  * sent; turning it off withdraws every permission given on earlier sheets (the line under the switch says so).
  */
 @Composable
-fun AllowDownloadsRow(shape: Shape, flash: Boolean) {
+fun AllowDownloadsRow(shape: Shape, flash: Boolean, icon: ImageVector?) {
     val context = LocalContext.current
     val runtime = remember(context) { ModelRuntime.get(context) }
     val downloads = rememberModelDownloads()
@@ -65,7 +63,7 @@ fun AllowDownloadsRow(shape: Shape, flash: Boolean) {
         title = "Allow model downloads",
         supporting = ModelsText.allowLine(consent.allowAll, ModelCatalog.all.count { it.consentKey in consent.models }),
         checked = consent.allowAll,
-        icon = Icons.Outlined.CloudDownload,
+        icon = icon,
         shape = shape,
         flash = flash,
     ) { on -> if (on) confirm = true else downloads.setAllowAll(false) }
@@ -87,7 +85,7 @@ fun AllowDownloadsRow(shape: Shape, flash: Boolean) {
 
 /** "Download on mobile data": off, downloads wait for an unmetered network (Wi-Fi). */
 @Composable
-fun DownloadOnMobileRow(shape: Shape, flash: Boolean) {
+fun DownloadOnMobileRow(shape: Shape, flash: Boolean, icon: ImageVector?) {
     val context = LocalContext.current
     val runtime = remember(context) { ModelRuntime.get(context) }
     val downloads = rememberModelDownloads()
@@ -96,14 +94,14 @@ fun DownloadOnMobileRow(shape: Shape, flash: Boolean) {
         title = "Download on mobile data",
         supporting = ModelsText.mobileLine(consent.mobileData),
         checked = consent.mobileData,
-        icon = Icons.Outlined.SignalCellularAlt,
+        icon = icon,
         shape = shape,
         flash = flash,
     ) { on -> downloads.setMobileData(on) }
 }
 
 @Composable
-private fun SwitchRow(title: String, supporting: String, checked: Boolean, icon: ImageVector, shape: Shape, flash: Boolean, onToggle: (Boolean) -> Unit) {
+private fun SwitchRow(title: String, supporting: String, checked: Boolean, icon: ImageVector?, shape: Shape, flash: Boolean, onToggle: (Boolean) -> Unit) {
     val haptics = LocalHaptics.current
     RowSurface(
         shape,

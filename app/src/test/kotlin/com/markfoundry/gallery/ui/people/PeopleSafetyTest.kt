@@ -46,7 +46,8 @@ class PeopleSafetyTest {
     @Test
     fun everyEncryptionClaimSaysWhatIsNotEncryptedToo() {
         // FaceStore seals face vectors and names only; photo ids, face boxes, groups and "Not X" links are plain. The copy says
-        // "the numbers that tell faces apart" for the vectors, in plain words, and still names both things that are sealed.
+        // "the numbers made from each face" for the vectors, in plain words (not "that tell faces apart", which says what recognition
+        // does), and still names both things that are sealed.
         val claims = listOf(PeopleText.CONSENT_STAYS_BODY, PeopleText.SETTINGS_AT_REST, PeopleText.PRIVACY_AT_REST)
         for (c in claims) {
             assertTrue(c, c.contains("numbers", ignoreCase = true) && c.contains("names", ignoreCase = true))

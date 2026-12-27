@@ -24,6 +24,13 @@ class VaultCopyTest {
     }
 
     @Test
+    fun theUnlockPageShowsTheLockoutReasonUnderTheDotCounter() {
+        // The reason has no digit only to sit under the counter, so the page has to use exactly it there (and the seconds line elsewhere).
+        val page = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/vault/VaultUnlock.kt").readText()
+        assertTrue(page.contains(Regex("""isDot\)\s*VaultCopy\.LOCKOUT_REASON\s*else\s*VaultCopy\.waitText""")))
+    }
+
+    @Test
     fun waitsReadInSecondsThenWholeMinutes() {
         // Under the Dot counter the sentence gives the reason and has no number to count a second time.
         assertTrue(VaultCopy.LOCKOUT_REASON, VaultCopy.LOCKOUT_REASON.none { it.isDigit() })

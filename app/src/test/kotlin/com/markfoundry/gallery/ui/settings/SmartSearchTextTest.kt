@@ -58,10 +58,11 @@ class SmartSearchTextTest {
 
     @Test
     fun theModelStateIsOneOfTheFourTheOwnerSees() {
-        assertEquals("Not downloaded", SmartSearchText.modelState(SmartModelState(ModelPhase.NOT_INSTALLED)))
+        assertEquals("Not on this phone", SmartSearchText.modelState(SmartModelState(ModelPhase.NOT_INSTALLED)))
         assertEquals("3 of 5", SmartSearchText.modelState(SmartModelState(ModelPhase.NOT_INSTALLED, missing = listOf("vocab.json", "merges.txt"))))
         assertEquals("50%", SmartSearchText.modelState(SmartModelState(ModelPhase.INSTALLING, copied = 50, total = 100)))
-        assertEquals("Downloaded", SmartSearchText.modelState(SmartModelState(ModelPhase.READY)))
+        // Not "Downloaded": files added from a folder are ready too.
+        assertEquals("On this phone", SmartSearchText.modelState(SmartModelState(ModelPhase.READY)))
         assertEquals("Wrong file", SmartSearchText.modelState(SmartModelState(ModelPhase.WRONG_FILE)))
         val wrong = SmartSearchText.modelsLine(SmartModelState(ModelPhase.WRONG_FILE, problem = "vocab.json is not the expected file"), 0, Locale.US)
         assertEquals("vocab.json is not the expected file. It was not kept. Pick the files again.", wrong)
@@ -102,9 +103,13 @@ class SmartSearchTextTest {
     fun theModelFilesRowOffersTheDownloadFirstAndKeepsTheFolderPath() {
         val none = SmartModelState(ModelPhase.NOT_INSTALLED)
         assertEquals("Download (about 150 MB)", SmartSearchText.DOWNLOAD)
-        assertEquals("Not downloaded", SmartSearchText.modelState(none))
+        assertEquals("Not on this phone", SmartSearchText.modelState(none))
         val line = SmartSearchText.modelsLine(none, 0, Locale.US)
-        assertTrue(line, line == "Download the model files (about 150 MB), or pick a folder that has them")
+        // The folder path says which files it needs: all five, by name.
+        assertEquals(
+            "Download the model files (about 150 MB), or pick a folder that has all 5 of these: vision_model_quantized.onnx, text_model_quantized.onnx, vocab.json, merges.txt, preprocessor_config.json",
+            line,
+        )
     }
 
     @Test

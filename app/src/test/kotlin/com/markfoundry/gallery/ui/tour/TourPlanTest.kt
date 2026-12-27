@@ -3,6 +3,8 @@ package com.markfoundry.gallery.ui.tour
 import com.markfoundry.gallery.ml.CatalogModel
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.settings.Page
+import com.markfoundry.gallery.ui.Route
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -201,10 +203,29 @@ class TourPlanTest {
     }
 
     @Test
-    fun aTourStartedInSettingsIsRecognisedByItsRoute() {
-        assertTrue(TourFlow.startedFromSettings("settings"))
-        assertTrue(TourFlow.startedFromSettings("settings/{page}"))
-        assertFalse(TourFlow.startedFromSettings("photos"))
-        assertFalse(TourFlow.startedFromSettings(null))
+    fun aTourStartedInSettingsComesBackToThePageItStartedFrom() {
+        // Settings keeps its pages inside one route, so the page comes from Settings and the route says only that it was Settings.
+        assertEquals(Route.SETTINGS, TourFlow.returnTo(Route.SETTINGS, Page.HOME.key))
+        assertEquals("settings/about", TourFlow.returnTo(Route.SETTINGS, Page.ABOUT.key))
+        assertEquals("settings/privacy", TourFlow.returnTo(Route.SETTINGS_PAGE, Page.PRIVACY.key))
+        // No page known: the home screen, not a made-up page.
+        assertEquals(Route.SETTINGS, TourFlow.returnTo(Route.SETTINGS, null))
+        assertEquals(Route.SETTINGS, TourFlow.returnTo(Route.SETTINGS_PAGE, null))
+    }
+
+    @Test
+    fun aTourStartedAnywhereElseGoesBackNowhere() {
+        assertNull(TourFlow.returnTo(Route.PHOTOS, null))
+        assertNull(TourFlow.returnTo(Route.PHOTOS, Page.ABOUT.key))
+        assertNull(TourFlow.returnTo(Route.ALBUMS, null))
+        assertNull(TourFlow.returnTo(null, null))
+    }
+
+    @Test
+    fun theSkipButtonKeepsItsPlaceOnTheLastTipSoTheDotsStayPut() {
+        // Not a layout test (there is no UI test here): the card must not drop Skip from its row when it is not offered.
+        val card = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/tour/CoachMark.kt").readText()
+        assertFalse("Skip left out of the row", card.contains(Regex("""if \(TourFlow\.offersSkip\(state\)\)\s*TextButton""")))
+        assertTrue(card.contains("enabled = skip") && card.contains("alpha(0f)"))
     }
 }
