@@ -208,6 +208,24 @@ class CloudSetupTest {
     }
 
     @Test
+    fun aRepositoryThatIsThisOneAlreadyIsDoneAndNeverAFolderThatIsNotEmptyAnyMore() {
+        // A setup whose keep on the phone failed leaves the key object and the marker: Create again with the same code and key finds its own work.
+        assertEquals(CloudSetup.Created.Done, CloudSetup.create(rig.s3(), rig.code, rig.master))
+        val written = puts().size
+        assertEquals("the same code and key: done, nothing is written again", CloudSetup.Created.Done, CloudSetup.create(rig.s3(), rig.code, rig.master))
+        assertEquals(written, puts().size)
+        // Another code, or a key the key object does not open to, is somebody else's.
+        assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(rig.s3(), CloudCode.generate(), rig.master))
+        assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(rig.s3(), rig.code, CloudRepo.newMaster()))
+        // A marker for this code in front of a key object of another key: not this repository.
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, CloudRepo.newMaster()), emptyMap())
+        assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(rig.s3(), rig.code, rig.master))
+        // And a marker for this code with no key object at all is not either.
+        rig.server.objects.remove("k")
+        assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(rig.s3(), rig.code, rig.master))
+    }
+
+    @Test
     fun theRecoveryCodeOpensTheRepositoryAndOnlyTheKeyObjectDecides() {
         rig.writeRepo()
         val ok = CloudSetup.open(rig.s3(), rig.code) as CloudSetup.Opened.Ok

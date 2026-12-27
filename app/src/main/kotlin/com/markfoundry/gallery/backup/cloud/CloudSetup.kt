@@ -59,13 +59,18 @@ object CloudSetup {
     /**
      * Looks again (the folder may have changed since the probe), writes the key object, **reads it back and checks that it opens to
      * [master]**, and only then writes `repo.json` (its presence says the repository is complete). A key object that is already there is
-     * ours only when [code] opens it (a setup that stopped half way is then finished); anything else is [Created.Occupied].
+     * ours only when [code] opens it (a setup that stopped half way is then finished); anything else is [Created.Occupied], **except a repository that is
+     * this one already** (a marker for [code] and a key object that opens to [master]: a setup whose keep on the phone failed is confirmed again), which is [Created.Done].
      */
     fun create(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created {
         // A key of 32 zero bytes is what a wiped one looks like; wrapping it would make a repository whose files anyone can open.
         if (!CloudRepo.usable(master)) return Created.EmptyKey
         try {
-            if (s3.getMarker() != null) return Created.Occupied
+            s3.getMarker()?.let { marker ->
+                // This very repository, made a moment ago by a setup whose last step on the phone failed (no room, a Keystore that failed): the marker is for this code and
+                // the key object opens to this key, so there is nothing to make and nothing to refuse.
+                return if (CloudRepo.parseRepo(marker)?.isFor(code) == true && opensTo(s3, code, master)) Created.Done else Created.Occupied
+            }
             val names = names(s3)
             if (names.any { it != "k" }) return Created.Occupied
             // Before each write the setup is asked whether it is still wanted: a page that was left writes nothing more.

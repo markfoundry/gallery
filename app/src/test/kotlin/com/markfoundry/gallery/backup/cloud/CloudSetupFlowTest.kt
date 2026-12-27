@@ -260,6 +260,18 @@ class CloudSetupFlowTest {
     }
 
     @Test
+    fun aKeepThatFailedCanBeConfirmedAgainWithTheSameRecoveryCode() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        ledgerFull = true
+        assertTrue((flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Problem).title.contains("Could not keep"))
+        ledgerFull = false
+        // Create again: the repository was made by the first try, and it is this one.
+        assertTrue("not 'this folder is not empty any more'", flow.finishNew(pending, pending.code.lastFour) is CloudSetupFlow.Finished.Done)
+        assertArrayEquals(pending.copies()!!.second, secrets.load()!!.master)
+    }
+
+    @Test
     fun aBackPressWhileTheBackupIsBeingEndedOrTheLedgerClearedIsRefusedAtOnceAndTheSetupFinishes() {
         val ending = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
