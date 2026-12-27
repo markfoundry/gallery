@@ -71,6 +71,9 @@ class ReplaceEngineTest {
          * Media management is no write access by itself: a power cut takes the grants away (false), it or not.
          */
         var granted: Boolean? = null
+
+        /** Writes refused with SecurityException for want of a grant ([granted]). */
+        var refusedWrites = 0
         var answer: Boolean? = true
         var asked = 0
         val writes = ArrayList<ByteArray>()
@@ -177,7 +180,10 @@ class ReplaceEngineTest {
         }
 
         override fun overwrite(item: MediaItem, from: File) {
-            if (!(granted ?: canManage)) throw SecurityException("needs a write grant")
+            if (!(granted ?: canManage)) {
+                refusedWrites++
+                throw SecurityException("needs a write grant")
+            }
             onWrite?.invoke()
             val bytes = from.readBytes()
             if (dieMidWrite) {
@@ -1540,18 +1546,23 @@ class ReplaceEngineTest {
 
     @Test
     fun aWriteNoteAnOlderBuildLeftWithMediaManagementAndNoGrantSavesTheOriginalOnceAndWritesNothing() {
-        // A power cut: media management gives no write access by itself, so a write-back would throw SecurityException. None is tried, and
-        // the original is saved once however often the settle has to wait for it.
+        // A power cut stopped the older build's write at a start of the original (ours, the one case it still writes back). The restart
+        // dropped every grant and media management is no write access by itself: the write-back throws SecurityException, the photo stays,
+        // and the original is saved once however often the settle has to wait for that copy.
         olderBuildsWriteNote()
-        phone.original.writeBytes(new.copyOf(100))
+        val cut = old.copyOf(1_000)
+        phone.original.writeBytes(cut)
         phone.granted = false
         phone.refuseCopyNamed = "_original"
-        repeat(3) { assertEquals(0, runBlocking { restart().recover(now) }) }
+        repeat(3) { runBlocking { restart().recover(now) } }
+        assertEquals("the write-back was tried and refused each time", 3, phone.refusedWrites)
         assertTrue(phone.copies.isEmpty())
         assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
         phone.refuseCopyNamed = null
         repeat(2) { runBlocking { restart().recover(now) } }
         assertEquals(listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(old, phone.copies.single().second)
+        assertArrayEquals("not written over", cut, phone.original.readBytes())
         assertTrue(phone.writes.isEmpty())
         assertEquals(0, phone.asked)
         assertTrue(backups.dir.listFiles()!!.isEmpty())
