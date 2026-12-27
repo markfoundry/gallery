@@ -21,6 +21,16 @@ object CloudText {
         CloudProvider.CUSTOM -> "Custom"
     }
 
+    /** The key fields in the words of the provider: Backblaze says "key ID" and "application key", the S3 services "access key ID" and "secret access key". */
+    fun keyIdLabel(p: CloudProvider): String = if (p == CloudProvider.B2) "Key ID" else "Access key ID"
+    fun secretLabel(p: CloudProvider): String = if (p == CloudProvider.B2) "Application key" else "Secret access key"
+    fun keyIdNoun(p: CloudProvider): String = keyIdLabel(p).replaceFirstChar { it.lowercase() }
+    fun secretNoun(p: CloudProvider): String = secretLabel(p).replaceFirstChar { it.lowercase() }
+
+    /** The line under Region: Backblaze and AWS carry the region in the endpoint, the other two have one value to fall back on. */
+    fun regionHint(p: CloudProvider, host: String): String =
+        if (p == CloudProvider.B2 || p == CloudProvider.S3) "Leave empty to take it from the endpoint (${p.regionFor(host)})" else "Leave empty for ${p.exampleRegion}"
+
     /** Help under the form: what to create at Backblaze, in the order the website asks. */
     const val B2_HELP = "At Backblaze, create a bucket (private), then an application key. The website offers Read and Write, Read Only and Write Only: " +
         "choose Read and Write and restrict it to that one bucket. That key can also delete. A key that cannot delete needs the B2 command line: " +
@@ -89,7 +99,7 @@ object CloudText {
     const val SHOW_CODE_ROW = "Show the recovery code"
     const val SHOW_CODE_SUMMARY = "Asks for your screen lock first"
     const val FORGET_TITLE = "Stop using this bucket"
-    const val FORGET_SUMMARY = "Photos forgets the bucket, its key, the code and its list of copies on this phone. What is in the bucket stays there."
+    const val FORGET_SUMMARY = "${AppInfo.NAME} forgets the bucket, its key, the code and its list of copies on this phone. What is in the bucket stays there."
 
     fun forgetDialog(name: String): String =
         "${AppInfo.NAME} forgets $name on this phone: its key, the recovery code and the master key, the notes of what was copied, and what was waiting to be added to the bucket's index. " +

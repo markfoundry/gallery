@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,13 +31,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -124,6 +131,21 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
     // The stop button of the Test connection that is running (Step.Working): Back closes its connection.
     var testing by remember { mutableStateOf<CloudSetupFlow.Cancel?>(null) }
     val provider = CloudProvider.of(providerName)
+    // Each field can be brought into view and focused (the first one with a problem is, when Test connection finds some).
+    val handles = remember { CloudField.entries.associateWith { FieldHandles() } }
+    var reveal by remember { mutableStateOf<CloudField?>(null) }
+    LaunchedEffect(reveal) {
+        val field = reveal ?: return@LaunchedEffect
+        // One frame first, so the field has its error line (and its full height) when it is scrolled to.
+        withFrameNanos { }
+        handles.getValue(field).reveal()
+        reveal = null
+    }
+    fun form() = CloudForm(provider, host, region, bucket, keyId, secret, prefix)
+    // A field that holds something wrong is called wrong when the user leaves it; one left empty is not, until Test connection asks.
+    fun leave(field: CloudField) {
+        problems = problems - field + listOfNotNull(CloudFormRules.onLeaving(form(), field)?.let { field to it })
+    }
 
     // A code that was made and not confirmed goes when the page does, and so does a setup that is still being made on another thread:
     // it writes nothing more to the bucket and keeps nothing on the phone (CloudSetupFlow.Attempt.cancel).
@@ -179,26 +201,42 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                         selected = provider.ordinal,
                         onSelect = { i ->
                             val next = CloudText.providers[i]
-                            // The example host of the old choice is replaced; one the user typed stays.
-                            if (host.isBlank() || host == provider.exampleHost) host = next.exampleHost
+                            // An example is a hint, never text in the field: a tab leaves what was typed and clears a host that is only an example.
+                            host = CloudFormRules.hostAfterSwitch(host, provider, next)
                             region = ""
                             providerName = next.name
+                            // What was said about the old provider's endpoint or keys no longer applies.
+                            problems = emptyMap()
                         },
                         description = "Provider",
                         enabled = !working,
                     )
-                    Field("Endpoint", host, { host = it; problems = problems - CloudField.HOST }, problems[CloudField.HOST], !working, keyboard = KeyboardType.Uri, supporting = "For example ${provider.exampleHost.ifEmpty { "s3.example.com" }}")
-                    Field("Region", region, { region = it; problems = problems - CloudField.REGION }, problems[CloudField.REGION], !working, supporting = "Leave empty to take it from the endpoint (${provider.regionFor(host).ifEmpty { provider.exampleRegion }})")
-                    Field("Bucket", bucket, { bucket = it; problems = problems - CloudField.BUCKET }, problems[CloudField.BUCKET], !working)
-                    // A password keyboard is the one that shows no suggestion strip and keeps nothing it learns: a key ID is not a word, and is the user's own.
-                    Field("Key ID", keyId, { keyId = it; problems = problems - CloudField.KEY_ID }, problems[CloudField.KEY_ID], !working, keyboard = KeyboardType.Password)
+                    val example = CloudFormRules.exampleHost(provider)
                     Field(
-                        "Application key", secret, { secret = it; problems = problems - CloudField.SECRET }, problems[CloudField.SECRET], !working,
+                        "Endpoint", host, { host = it; problems = problems - CloudField.HOST }, problems[CloudField.HOST], !working, handles.getValue(CloudField.HOST),
+                        onLeave = { leave(CloudField.HOST) }, keyboard = KeyboardType.Uri, supporting = "For example $example", placeholder = example,
+                    )
+                    Field(
+                        "Region", region, { region = it; problems = problems - CloudField.REGION }, problems[CloudField.REGION], !working, handles.getValue(CloudField.REGION),
+                        onLeave = { leave(CloudField.REGION) }, supporting = CloudText.regionHint(provider, host),
+                    )
+                    Field("Bucket", bucket, { bucket = it; problems = problems - CloudField.BUCKET }, problems[CloudField.BUCKET], !working, handles.getValue(CloudField.BUCKET), onLeave = { leave(CloudField.BUCKET) })
+                    // A password keyboard is the one that shows no suggestion strip and keeps nothing it learns: a key ID is not a word, and is the user's own.
+                    Field(
+                        CloudText.keyIdLabel(provider), keyId, { keyId = it; problems = problems - CloudField.KEY_ID }, problems[CloudField.KEY_ID], !working, handles.getValue(CloudField.KEY_ID),
+                        onLeave = { leave(CloudField.KEY_ID) }, keyboard = KeyboardType.Password,
+                    )
+                    Field(
+                        CloudText.secretLabel(provider), secret, { secret = it; problems = problems - CloudField.SECRET }, problems[CloudField.SECRET], !working, handles.getValue(CloudField.SECRET),
+                        onLeave = { leave(CloudField.SECRET) },
                         keyboard = KeyboardType.Password,
                         transformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
                         trailing = { TextButton(onClick = { revealed = revealed.not() }) { Text(if (revealed) CloudText.HIDE_SECRET else CloudText.SHOW_SECRET) } },
                     )
-                    Field("Folder in the bucket (optional)", prefix, { prefix = it; problems = problems - CloudField.PREFIX }, problems[CloudField.PREFIX], !working, supporting = "A name like phone. The backup goes in an empty folder only.")
+                    Field(
+                        "Folder in the bucket (optional)", prefix, { prefix = it; problems = problems - CloudField.PREFIX }, problems[CloudField.PREFIX], !working, handles.getValue(CloudField.PREFIX),
+                        onLeave = { leave(CloudField.PREFIX) }, supporting = "A name like phone. The backup goes in an empty folder only.",
+                    )
                     Text(CloudText.help(provider), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     message?.let { (title, body) ->
                         Text(
@@ -215,8 +253,12 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                     Button(
                         onClick = {
                             message = null
-                            when (val c = CloudFormCheck.check(CloudForm(provider, host, region, bucket, keyId, secret, prefix))) {
-                                is CloudFormCheck.Problems -> problems = c.byField
+                            when (val c = CloudFormCheck.check(form())) {
+                                is CloudFormCheck.Problems -> {
+                                    // The first field with a problem, from the top, is scrolled to and focused, so the problem is not a screen away.
+                                    problems = CloudFormRules.describe(form(), c)
+                                    reveal = CloudFormRules.firstProblem(problems)
+                                }
                                 is CloudFormCheck.Ok -> {
                                     problems = emptyMap()
                                     asking = c
@@ -293,6 +335,24 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
     }
 }
 
+/** What a form field needs to be brought into view and focused from outside. */
+@OptIn(ExperimentalFoundationApi::class)
+private class FieldHandles {
+    val focus = FocusRequester()
+    val view = BringIntoViewRequester()
+
+    /** Scrolls the field into view and puts the cursor in it. A field that is not on the screen (disabled, or gone) is left alone. */
+    suspend fun reveal() {
+        view.bringIntoView()
+        try {
+            focus.requestFocus()
+        } catch (_: IllegalStateException) {
+            // Not attached to a field now; the scroll above is all there is to do.
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Field(
     label: String,
@@ -300,15 +360,21 @@ private fun Field(
     onChange: (String) -> Unit,
     error: String?,
     enabled: Boolean,
+    handles: FieldHandles,
+    onLeave: () -> Unit,
     keyboard: KeyboardType = KeyboardType.Text,
     supporting: String? = null,
+    placeholder: String? = null,
     transformation: VisualTransformation = VisualTransformation.None,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    // A field is checked when the user leaves it, not when it first shows as not focused.
+    var hadFocus by remember { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
+        placeholder = placeholder?.let { hint -> { Text(hint) } },
         singleLine = true,
         enabled = enabled,
         isError = error != null,
@@ -316,7 +382,14 @@ private fun Field(
         visualTransformation = transformation,
         trailingIcon = trailing,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = keyboard, imeAction = ImeAction.Next),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .bringIntoViewRequester(handles.view)
+            .focusRequester(handles.focus)
+            .onFocusChanged { state ->
+                if (hadFocus && !state.isFocused) onLeave()
+                hadFocus = state.isFocused
+            },
     )
 }
 
