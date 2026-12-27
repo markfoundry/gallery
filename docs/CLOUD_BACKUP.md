@@ -369,7 +369,7 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
 - A first backup is many hours of work: the foreground job is cut by Android 15's `dataSync` time limit and by the
   system's 10-minute limit for background work. **A big file restarts from zero after every cut**: a file that cannot
   finish inside one slice may never finish (a video that takes longer than a slice to upload). Plug the phone in and
-  keep it on Wi-Fi. Resuming a half-done multipart upload after such a cut is **out of version 1**; when it is built, the
+  keep it on an unmetered network. Resuming a half-done multipart upload after such a cut is **out of version 1**; when it is built, the
   re-encryption **must reuse the same key and counters only if the file's size and modified time are unchanged, and take a
   fresh salt otherwise** (a key and counter reused for different bytes breaks AES-GCM).
 - **Android 15's time limit:** when the system cuts a `dataSync` foreground job it calls `onTimeout` on WorkManager's
@@ -378,7 +378,7 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
   `PUT` notices at its next body slice and ends with an `InterruptedIOException`, the engine ends the run as stopped, and
   the job is retried by WorkManager. Nothing is left half-committed: an entry is written only after the object is complete.
 - One phone per prefix is assumed (two phones on one prefix both work and share ids, but see the upload-id rule above).
-- Wi-Fi only (an unmetered network); "charging only" is on by default and can be turned off.
+- A run waits for **an unmetered network** (usually Wi-Fi, never mobile data; WorkManager's `UNMETERED`) and, by default, the charger; "Only while charging" can be turned off. **Turning it on or off applies to work that is queued or running:** it is stopped and queued again under the new rule. Choosing a drive as the destination ends work that waited for the cloud's rules.
 - A progress notification is counts only.
 
 ## 12. What was checked, and what was not

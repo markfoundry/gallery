@@ -42,6 +42,12 @@ data class BackupConfig(
             return if (picked.isEmpty()) BackupLayout.FOLDER else "$picked/${BackupLayout.FOLDER}"
         }
 
+    /**
+     * Choosing the folder [tree] as the destination ends whatever was going or waiting for the old one: a run to another folder, and a
+     * run or a queued start for the cloud (which waits under the cloud's own rules and must not go on under a drive's).
+     */
+    fun endsWorkWhenChangedTo(tree: String): Boolean = (treeUri != null && treeUri != tree) || cloudTarget != null
+
     /** A new destination; the other choices stay. */
     fun withDestination(uri: String, name: String): BackupConfig = copy(treeUri = uri, destName = name, cloudTarget = null)
 

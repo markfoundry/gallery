@@ -250,8 +250,9 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
             val name = withContext(Dispatchers.IO) { DriveGrants.nameFor(chosen, DriveSource.rootName(context, chosen)) }
             val store = configState ?: return@launch
             val before = store.flow.value.treeUri
-            // A run going to the old destination ends first: it must not write on while the choice changes under it.
-            if (before != null && before != chosen) withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
+            // A run going to the old destination ends first: it must not write on while the choice changes under it, and work that waits
+            // for the cloud's rules (an unmetered network, the charger) must not be left to start for the drive.
+            if (store.flow.value.endsWorkWhenChangedTo(chosen)) withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
             store.update { it.withDestination(chosen, name) }
             if (before != null && before != chosen && DriveGrants.canRelease(before, drives, chosen)) {
                 withContext(Dispatchers.IO) { SafGrants.release(context, before) }
@@ -367,7 +368,11 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                 item(key = "cloud-charging") {
                     RowSurface(
                         segmentShape(2, CLOUD_ROWS),
-                        onClick = { cloudState?.update { it.copy(chargingOnly = !it.chargingOnly) } },
+                        onClick = {
+                            cloudState?.update { it.copy(chargingOnly = !it.chargingOnly) }
+                            // Work that is waiting or running was started under the old rule: it is started again under the new one.
+                            BackupScheduler.reapplyRules(context)
+                        },
                         role = Role.Switch,
                         semantics = { toggleableState = ToggleableState(cloud.chargingOnly) },
                     ) {
@@ -484,7 +489,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
             item(key = "privacy") {
                 Text(
                     if (isCloud) {
-                        "Photos and videos are encrypted on this phone, then sent over Wi-Fi to the bucket you chose, and only while you allow it. " +
+                        "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the bucket you chose, and only while you allow it. " +
                             "Only your key ID (in each request's signature) and the size and time of each copy go with them. ${AppInfo.NAME} never deletes anything from this phone or from the bucket."
                     } else {
                         "Backup copies go only to the folder or drive you choose. Nothing is sent anywhere else. " +

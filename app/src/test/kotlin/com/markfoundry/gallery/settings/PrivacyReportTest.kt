@@ -101,7 +101,7 @@ class PrivacyReportTest {
         assertEquals(PrivacyReport.Kind.INTERNET, internet.kind)
         assertEquals("Internet", internet.title)
         assertEquals(setOf(PrivacyReport.INTERNET, "android.permission.ACCESS_NETWORK_STATE"), internet.permissions.toSet())
-        assertEquals("For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, over Wi-Fi and encrypted on this phone first", internet.why)
+        assertEquals("For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first", internet.why)
         assertFalse(internet.other)
         assertEquals(1, rows.count { it.kind == PrivacyReport.Kind.INTERNET })
         assertFalse(PrivacyReport.offline(merged))

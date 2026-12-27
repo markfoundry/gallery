@@ -21,14 +21,14 @@ class BackupSchedulerTest {
     }
 
     @Test
-    fun aRunToADriveWaitsForNothingButAnAutomaticOneForTheBatteryAndACloudRunForWifiAndTheCharger() {
+    fun aRunToADriveWaitsForNothingButAnAutomaticOneForTheBatteryAndACloudRunForAnUnmeteredNetworkAndTheCharger() {
         val drive = BackupScheduler.constraints(auto = false, cloud = false, chargingOnly = true)
         assertEquals(NetworkType.NOT_REQUIRED, drive.requiredNetworkType)
         assertFalse(drive.requiresCharging())
         assertFalse(drive.requiresBatteryNotLow())
         assertTrue(BackupScheduler.constraints(auto = true, cloud = false, chargingOnly = true).requiresBatteryNotLow())
         val cloud = BackupScheduler.constraints(auto = false, cloud = true, chargingOnly = true)
-        assertEquals("Wi-Fi only: an unmetered network", NetworkType.UNMETERED, cloud.requiredNetworkType)
+        assertEquals("an unmetered network, never mobile data", NetworkType.UNMETERED, cloud.requiredNetworkType)
         assertTrue(cloud.requiresCharging())
         val onBattery = BackupScheduler.constraints(auto = false, cloud = true, chargingOnly = false)
         assertEquals(NetworkType.UNMETERED, onBattery.requiredNetworkType)
@@ -58,5 +58,22 @@ class BackupSchedulerTest {
         assertFalse(BackupScheduler.clearsLine(listOf(WorkInfo.State.ENQUEUED)))
         assertFalse(BackupScheduler.clearsLine(listOf(WorkInfo.State.BLOCKED)))
         assertFalse(BackupScheduler.clearsLine(listOf(WorkInfo.State.RUNNING)))
+    }
+
+    @Test
+    fun workIsActiveWhileItIsQueuedBlockedOrRunningAndNotOtherwise() {
+        assertTrue(BackupScheduler.anyActive(listOf(WorkInfo.State.ENQUEUED)))
+        assertTrue(BackupScheduler.anyActive(listOf(WorkInfo.State.BLOCKED)))
+        assertTrue("a running run is restarted too: it began under the old rule", BackupScheduler.anyActive(listOf(WorkInfo.State.RUNNING)))
+        assertFalse(BackupScheduler.anyActive(listOf(WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED, WorkInfo.State.FAILED)))
+        assertFalse(BackupScheduler.anyActive(emptyList()))
+    }
+
+    @Test
+    fun theChargerSwitchAndTheDrivePickerUseTheSchedulerAsTheyMust() {
+        val page = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        val toggle = page.substringAfter("it.copy(chargingOnly = !it.chargingOnly)")
+        assertTrue("the charger switch starts waiting work again under the new rule", toggle.take(400).contains("BackupScheduler.reapplyRules(context)"))
+        assertTrue("a new drive ends work that waited for the cloud", page.contains("store.flow.value.endsWorkWhenChangedTo(chosen)"))
     }
 }

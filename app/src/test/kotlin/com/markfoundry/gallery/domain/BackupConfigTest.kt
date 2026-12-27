@@ -132,4 +132,16 @@ class BackupConfigTest {
         val all = BackupSelection.sources(listOf(camera, pictures, ownRoot), setOf("DCIM/Camera/", "Pictures/Trips/", "Photos backup/DCIM/Camera/"), insideFolder = root.folderOnThisPhone)
         assertEquals(listOf(1L, 3L), all.map { it.mediaId })
     }
+
+
+    @Test
+    fun choosingAFolderEndsTheWorkOfTheOldDestinationWhetherItWasAnotherFolderOrTheCloud() {
+        val none = BackupConfig()
+        assertFalse("nothing was going", none.endsWorkWhenChangedTo("content://a"))
+        val drive = none.withDestination("content://a", "A")
+        assertFalse("the same folder again changes nothing", drive.endsWorkWhenChangedTo("content://a"))
+        assertTrue(drive.endsWorkWhenChangedTo("content://b"))
+        val cloud = none.withCloud("cloud:x", "bucket")
+        assertTrue("a cloud run, or one waiting for the charger and an unmetered network, must not go on for a drive", cloud.endsWorkWhenChangedTo("content://a"))
+    }
 }

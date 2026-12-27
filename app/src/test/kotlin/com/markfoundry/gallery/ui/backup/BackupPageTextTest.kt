@@ -17,10 +17,10 @@ class BackupPageTextTest {
     fun theCloudLinesSayWhatIsMissingWhatIsAllowedAndWhatTheRunWaitsFor() {
         assertEquals("The key is missing on this phone. Set it up again.", BackupPageText.cloudDestination(hasKey = false, allowed = true, chargingOnly = true))
         assertTrue(BackupPageText.cloudDestination(hasKey = true, allowed = false, chargingOnly = true).startsWith("Not allowed."))
-        assertEquals("Encrypted on this phone, then sent over Wi-Fi while charging", BackupPageText.cloudDestination(true, true, true))
-        assertEquals("Encrypted on this phone, then sent over Wi-Fi", BackupPageText.cloudDestination(true, true, false))
-        assertEquals("Waiting for Wi-Fi and the charger", BackupPageText.cloudQueued(true))
-        assertEquals("Waiting for Wi-Fi", BackupPageText.cloudQueued(false))
+        assertEquals("Encrypted on this phone, then sent on an unmetered network while charging", BackupPageText.cloudDestination(true, true, true))
+        assertEquals("Encrypted on this phone, then sent on an unmetered network", BackupPageText.cloudDestination(true, true, false))
+        assertEquals("Waiting for an unmetered network and the charger", BackupPageText.cloudQueued(true))
+        assertEquals("Waiting for an unmetered network", BackupPageText.cloudQueued(false))
     }
 
     @Test

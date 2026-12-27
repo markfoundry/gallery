@@ -389,6 +389,22 @@ object BackupScheduler {
         }
     }
 
+    /**
+     * The cloud's rules (the charger) were changed: work that is queued or running was started under the old ones, so it is stopped and
+     * started again under the new ones. Nothing is started when nothing was active. Off the main thread.
+     */
+    fun reapplyRules(context: Context) {
+        val app = context.applicationContext
+        scope.launch {
+            if (!anyActive(WorkManager.getInstance(app).getWorkInfosByTag(TAG).get().map { it.state })) return@launch
+            stopAndWait(app)
+            start(app)
+        }
+    }
+
+    /** Whether any piece of work with these [states] is queued, blocked or running. */
+    internal fun anyActive(states: List<WorkInfo.State>): Boolean = waiting(states) || states.any { it == WorkInfo.State.RUNNING }
+
     /** Whether any piece of work with these [states] is only waiting to start (queued, or blocked behind another). */
     internal fun waiting(states: List<WorkInfo.State>): Boolean = states.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.BLOCKED }
 

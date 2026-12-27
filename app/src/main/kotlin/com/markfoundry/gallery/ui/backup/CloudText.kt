@@ -72,7 +72,7 @@ object CloudText {
     const val CONSENT_ROW_TITLE = "Send to this bucket"
     fun consentRowSummary(allowed: Boolean): String = if (allowed) "Allowed. Turn it off to stop anything being sent." else "Off. Nothing is sent."
     const val CHARGING_TITLE = "Only while charging"
-    const val CHARGING_SUMMARY = "Cloud backups use Wi-Fi only. Turn this off to back up on battery as well."
+    const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network, usually Wi-Fi, so they never use mobile data. Turn this off to back up on battery as well."
     const val SHOW_CODE_ROW = "Show the recovery code"
     const val SHOW_CODE_SUMMARY = "Asks for your screen lock first"
     const val FORGET_TITLE = "Stop using this bucket"
