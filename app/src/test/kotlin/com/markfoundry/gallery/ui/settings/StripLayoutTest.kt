@@ -36,6 +36,7 @@ class StripLayoutTest {
     @Test
     fun aSegmentWiderThanTheWindowLinesUpItsStart() {
         assertEquals(50, StripLayout.scrollTarget(0, 300, 50, 300, 600))
+        assertEquals(50, StripLayout.scrollTarget(0, 300, 50, 400, 800))
     }
 
     @Test
