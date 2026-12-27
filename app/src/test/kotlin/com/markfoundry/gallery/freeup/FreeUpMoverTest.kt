@@ -136,6 +136,8 @@ class FreeUpMoverTest {
         assertEquals(listOf(listOf(2L)), requests.restoreCalls) // the changed photo still goes back: no checked copy
         assertEquals(false, lib.trashed(2))
         assertEquals(1, r.putBack)
+        assertEquals(MoveEnd.NO_ROOM, r.end) // not "done": the list could not be written
+        assertEquals(1, r.moved) // the batch's counts, from MediaStore
         assertEquals(FreeUpState.MOVING, stateOf(2)) // not written: recovery settles it, a delete confirm says it cannot tell
     }
 
