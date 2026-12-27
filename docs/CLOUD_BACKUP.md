@@ -28,18 +28,25 @@ in the encrypted metadata, because it says what the file is.
 
 ## 2. Keys
 
-- The **recovery code** is the vault's `RecoveryCode` (128 random bits and a 32-bit checksum, 32 Crockford base32
-  characters in groups of 4), reused as it is; its secret is `code`. The vault's labels (`pv1/...`) are not used: every
-  label here starts `gcb1/`.
+- The **recovery code** has the vault's shape (128 random bits and a 32-bit checksum, 32 Crockford base32 characters in
+  groups of 4, the same forgiving typing) but **its own checksum label**, `gcb1/recovery-check` (`CloudCode`): a Vault
+  code typed here is told so ("that is your Vault code") instead of being taken for a mistyped one, and the reverse. Its
+  secret is `code`. The vault's labels (`pv1/...`) are not used: every label here starts `gcb1/`.
 - The **master key** `M` is 256 random bits, made once at setup.
 - `k` holds `M`: kind 4, key `HKDF-SHA256(ikm = code, salt = header salt, info = "gcb1/obj" || 0x04 || 32 zero bytes)`,
   one chunk whose plaintext is `0x01 || M` (33 bytes). A wrong code fails the tag.
 - `repo.json`'s `check` is `HMAC-SHA256(HKDF(code, salt = "gcb1", info = "gcb1/check", 32), "gcb1 key check")`, base64url
-  without padding. It lets a new phone say "that code is wrong" before it reads anything else. It proves the code, not `M`.
+  without padding. It lets a new phone say "that code is wrong" before it reads anything else. It proves the code, not `M`,
+  and it is **informational only**: opening `k` is the real test, and a run, a setup and a new phone all do it.
 - Two keys come from `M` with `HKDF(M, salt = 32 zero bytes, info = ...)`: `idKey` (`"gcb1/id"`) and `macKey` (`"gcb1/mac"`).
 - Each object has its **own key**: `HKDF-SHA256(ikm = M, salt = the object's random 16-byte header salt, info = "gcb1/obj"
   || kind || id)`, 32 bytes, with `kind` one byte and `id` the 32 raw bytes. So `o/<id>` and `t/<id>` (same id) never
   share a key, an edited file and its older copy never share one, and a counter nonce can never repeat under a key.
+  **The salt is drawn fresh every time an object is written, even for the same id** (a file uploaded again after a lost
+  ledger gets a new salt, hence a new key): header and key are made together by one function (`CloudFormat.fresh`), and
+  nothing else builds them (a fixed salt exists for tests only). This is what keeps a key and a counter from ever being
+  used twice: the JCA does **not** refuse a repeated key and nonce (a new `Cipher` is made for every chunk), so the library
+  is no safety net here.
 - The metadata block of an original has its own key: the same HKDF with info `"gcb1/meta" || kind || id`.
 - Every key is wiped from memory after use where the JVM lets us; no key, code, secret or id is ever written to a log.
 
@@ -49,8 +56,9 @@ in the encrypted metadata, because it says what the file is.
 
 - `key` is the ledger's source key (the folder and name on the phone, with `#<library id>` when two files share one).
 - `size` and `modifiedMs` are what the backup planner already compares to say a file is unchanged. **Including them is
-  how a changed file is kept next to its older copy** (the drive backup's rule: never over the old copy). S3, R2 and B2
-  keep no versions by default, so a stable id would overwrite the old file silently.
+  how a changed file is kept next to its older copy** (the drive backup's rule: never over the old copy). Plain S3 and R2
+  keep no versions unless the bucket is set to; Backblaze B2 always does (see section 9). A stable id would overwrite
+  the old file silently on the first two and bury it as a hidden version on the third, so the id moves with the file.
 - The id is the same on every phone that has `M`, so **a lost ledger never makes duplicates**: before a file is
   uploaded the target asks whether `o/<id>` is there (section 7).
 
@@ -70,20 +78,27 @@ header (24 bytes)
   plaintext = u16 length || JSON || zero padding; nonce = 12 zero bytes (the key is used once)
 chunks: n = max(1, ceil(P / C)) chunks of AES-256-GCM, every one C plaintext bytes except the last (0..C)
   nonce  = 11-byte counter (0, 1, 2 ...) || flag byte (0 = more follow, 1 = the last chunk)
-  aad    = "gcb1" || header (24 bytes) || id (32 bytes; zeros for kind 4)
+  aad    = "gcb1" || header (24 bytes) || id (32 bytes; **32 zero bytes for kinds 3 and 4**, which have no id)
   output = ciphertext || 16-byte tag
 ```
 
 - **Length is a function of the plaintext length `P`:** `24 [+ 2064 for kind 1] + P + 16 * n`. A target can say what a
   complete object must weigh before it is uploaded, and `HEAD` can check it.
-- **Ranged reads:** chunk `i` of a kind 1 object starts at `24 + 2064 + i * (C + 16)`. To read bytes `[a, b]` of a video,
-  fetch whole chunks `a / C` to `b / C` (with `Range`), decrypt each with its own counter, drop the excess. The
-  last-chunk flag is only known by the reader once it knows the length: it asks `HEAD` for it.
+- **Ranged reads:** chunk `i` of a kind 1 object starts at `24 + 2064 + i * (C + 16)`. A reader first reads the object's
+  first 2088 bytes (header and metadata block: one ranged `GET`), whose block says the content size `s` **authenticated**
+  (a server's `Content-Length` is never trusted for it), so it knows the length and which chunk is the last. To read bytes
+  `[a, b]` of a video it then makes **one** ranged `GET` of whole chunks `a / C` to `b / C`, decrypts each with its own
+  counter, and drops the excess. The answer must be `206` with a `Content-Range` that says exactly the range asked and the
+  total the metadata implies, and the bytes must be that many: a server that ignores `Range` (a `200` with the whole
+  object) is an error, never something to read (`CloudRanged`).
 - **Truncation is detected:** a chunk is only valid with the flag the reader expects; a stream cut at a chunk boundary
   fails the tag of its final chunk (it was sealed with flag 0), and a stream cut inside a chunk fails that chunk.
 - **Reorder, swap or move is detected:** the counter is in the nonce, the header and the id are in the AAD, and the key
   is per object.
 - An empty file is one empty last chunk (16 bytes).
+- **A stream that is closed before it is finished is poisoned** (a `use { }` that ends early, an error path): it can never
+  produce a last chunk, and finishing it checks that exactly the promised number of plaintext bytes went in. A short or
+  long object therefore never comes out valid and authenticated.
 - AES-GCM from the JCA (`AES/GCM/NoPadding`), HMAC from the JCA (`HmacSHA256`), HKDF written by hand (RFC 5869, as the
   vault does). No new dependency; Tink (already in the app for the vault) is not used.
 
@@ -98,76 +113,127 @@ The metadata of one file is a JSON object (one line):
 
 `n` name, `d` folder on the phone, `m` mime type, `s` size, `mod` modified time, `t` date taken (0: none), `w`/`h`
 dimensions (0: unknown), `p` the file's folder was a private one when it was backed up (the blur-in-private-folders
-setting), `h256` the SHA-256 of the plaintext (absent for a file found by `HEAD` after a lost ledger, which is not read
-again), `th` a thumbnail exists at `t/<id>`, `at` the upload time.
+setting), `h256` the SHA-256 of the plaintext (absent in the object's own block, since the hash is only known after the
+last byte, and for a file found again after a lost ledger, which is not read again), `th` a thumbnail exists at `t/<id>`,
+`at` the upload time. A line whose `v` is more than 1 is skipped by a version 1 reader, never guessed at.
 
 It is written **twice**: in the object itself (the metadata block, padded to 2048 bytes; `d`, then `n`, are cut to fit
 if a very long path needs it) and in an **index segment**, so that listing a library does not cost one request per photo.
 
-- A segment `x/<32 hex random>` is kind 3: its plaintext is the entries, one JSON line each, in chunks of 64 KiB. A segment
-  holds up to 256 entries (about 80 KB). **A library of 20,000 photos is about 80 segments: one `ListObjectsV2` of `x/` and
-  about 80 small `GET`s**, not 20,000.
+- A segment `x/<32 hex random>` is kind 3: its plaintext is a **first line** and then the entries, one JSON line each, in
+  chunks of 64 KiB. A segment holds up to 256 entries (about 80 KB). **A library of 20,000 photos is about 100 segments:
+  one `ListObjectsV2` of `x/` and about 100 small `GET`s**, not 20,000.
+- **The first line** is `{"seg":1,"seq":<N>,"replaces":[...]}`. `seq` numbers the segments the repository ever wrote
+  (1, 2, 3 ...; a phone that has lost its state file reads the bucket's own numbers before it writes one, so a number is
+  never used twice), so a reader sees a **gap** where one is gone. `replaces` is empty in version 1; it is there so that
+  a later version can write a compacted segment that stands in for several old ones (a reader skips the numbers a segment
+  replaces, and a number it replaces is not a gap). A version 1 entry parser drops the first line (it has no `id`).
+  **No compaction is built in version 1**: segments grow with the number of runs (a run that copies one photo writes a
+  segment of one entry), not only with the number of files, and phase 2 compacts.
 - **Segments are written during a run, not only at its end.** Each finished file adds its entry to a local journal
   (`no_backup/cloud-index.journal`, every entry sealed with a key of its own made from `M`, so the file holds nothing
-  readable) **before** the object is completed. A segment is uploaded every 200 files and at the end of a run, and the
-  journal is emptied only after the upload. A run that is killed leaves its journal; the next run's preflight uploads it
-  first. An entry for an object whose completion never happened is **dangling** (the index names an object that is not
-  there): a reader skips an id it cannot `HEAD`, and the same file uploaded later under the same id makes it right.
-- **A reader reads all segments** and merges by id (the entry with the latest `at` wins; a repeated id is one photo). It
-  may reconcile with `ListObjectsV2` of `o/` (every key there should have an entry; one without can be rebuilt from the
-  object's own metadata block with one ranged `GET` of its first 2088 bytes).
+  readable). A segment is uploaded every 200 files and at the end of a run, and the journal is emptied only after the
+  upload. A run that is killed leaves its journal; the next run's preflight uploads it first.
+- **The entry is written after the object, never before.** The order of a commit is: thumbnail `PUT`, then the object
+  complete (or its single `PUT`), then a `HEAD` that must give exactly the expected length, and only then the journal
+  entry. A kill anywhere in between leaves, at worst, **an object that no entry names** (never an entry whose object is
+  not there). Such an object is found again from the `o/` listing and its own metadata block (see "Reconcile" below, and
+  section 7 for the lost ledger).
+- **A reader reads all segments** and merges by id: the entry with the latest `at` wins, **and any non-null `h256` of the same
+  id is kept** (an entry rewritten for a file found again has none, and must not erase the hash). A reader counts what it
+  could not read (a segment that does not open or does not parse) and every gap, and never skips either silently.
+- **Reconcile.** At most once in seven days, and the first time a phone uses a repository, a run starts by reading the index
+  and listing `o/` (about one request per 1,000 objects plus one per segment: 20 + 100 for 20,000 photos):
+  - an entry whose object is **missing or not the length the entry implies** is a **loss**: the file is queued again if it is
+    still on the phone (it is then uploaded under the same id and the loss is gone), and otherwise the loss is **kept on the
+    phone and said in the words of every run** ("N items in the bucket are missing or unreadable", a warning on an
+    otherwise good run) until a later check finds it put right;
+  - an object **no entry names** (a kill between the last byte and the entry, or an index segment that is gone) gets its entry
+    rebuilt from its own metadata block, with one ranged read of its first 2088 bytes (an object that does not open, or that is
+    not the length its block says, is left alone; at most 500 per run);
+  - a segment that does not open, or a number no segment carries, is counted as damage (the larger of the two counts, since an
+    unreadable segment also leaves a gap) and said the same way. The objects it listed are rebuilt from their blocks; the
+    warning stays until a compaction (phase 2) writes a segment that replaces it. Nothing is lost beyond the list.
+  A check that cannot be made now (offline) is skipped and tried again next run; one that finds the bucket unusable ends the run.
 - Nothing is ever removed from an index in version 1 (section 11).
 
 ## 6. Setup, and what a new phone does
 
 1. The user fills in provider, endpoint, bucket, key id, application key and an optional prefix. **The consent sheet
    comes first**: it names the exact host and bucket and says what is sent. No request is made before it is accepted.
-2. **Test connection** = `HEAD` bucket, `ListObjectsV2` with `max-keys=1`, `GET repo.json`. Nothing is written.
-3. `repo.json` absent and `k` absent: a **new repository**. The app makes `code` and `M`, shows the code once, and asks
-   for its last four characters. Only then is anything written: **`k` first, `repo.json` last** (its presence means the
-   repository is complete). A write is never made over an existing `repo.json` or `k`: both are read first. A `k`
-   without a `repo.json` is ours only if the pending code opens it (a setup that was cut short); otherwise the
-   prefix is refused ("This folder holds something else. Choose another prefix").
-4. `repo.json` present: **an existing repository**. The app asks for the recovery code, checks it against `check`,
-   opens `k` to get `M`, and carries on without writing either file. The consent, the keys and the folder choice are as for
-   a new one.
-5. A setup that is left before the last four characters are typed leaves **nothing** in the bucket and nothing on the phone
+2. **Test connection** = `HEAD` bucket, `GET repo.json`, and (when there is none) a `ListObjectsV2` of the prefix with at
+   most two keys. Nothing is written.
+3. **A new repository is made only in a folder that holds nothing at all** (`repo.json`, `k`, `o/`, `x/`, anything). The app
+   makes `code` and `M`, shows the code once together with the endpoint, region, bucket and prefix ("write these down too"),
+   and asks for the code's last four characters. Only then is anything written, and the folder is looked at again first:
+   **`k` first, then it is read back and must open, with the code, to our `M`**; only then **`repo.json` last** (its
+   presence means the repository is complete), which is read back too. A write is never made over an existing `repo.json`
+   or `k`. A folder that holds a key object alone is a setup that was cut short: it is finished only when the code opens it.
+4. **`repo.json` missing but anything else there** (`o/`, `x/`, a `k` with other files, the user's own files in a bucket's
+   root) **stops with a plain message** ("This folder already holds files. Choose a folder name for the backup, or an empty
+   one") and makes no master key: a second library in the same folder would split the first in two or bury it.
+5. `repo.json` present: **an existing repository**. A version above 1 is refused ("made by a newer version of the app"); fields
+   this version does not know are ignored. The app asks for the recovery code, checks it against `check` (that only saves a
+   request), **opens `k` to get `M`** (the real test), and carries on without writing either file. The consent, the keys and
+   the folder choice are as for a new one. A cloud code or a Vault code pasted in the wrong place is named as such.
+6. A setup that is left before the last four characters are typed leaves **nothing** in the bucket and nothing on the phone
    (the pending code and key are held in memory only).
-6. "Show the code again" is answered from the phone: the code is kept sealed by an Android Keystore key in
+7. **Every run's preflight checks that `k` still opens to this phone's `M`.** One that does not (another backup, a changed
+   object) ends the run before anything is written ("This bucket holds a different backup"); one that is **gone** is written
+   again from the phone's own `M` and read back, since nothing else can open the files without it.
+8. "Show the code again" is answered from the phone: the code is kept sealed by an Android Keystore key in
    `no_backup/` (section 8) and shown only after the phone's screen-lock check.
+9. **New phone** = endpoint, bucket, key id, application key and the recovery code (and the prefix, if one was used).
 
 ## 7. Uploading
 
 The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/kotlin/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt)).
 
 - **One file at a time, as the drive backup does.** The engine hands the target the source (a small `KeyedTarget` seam),
-  streams the plaintext into it, and the target encrypts it chunk by chunk and uploads it.
+  streams the plaintext into it, and the target encrypts it chunk by chunk and uploads it. Before the plan is made the
+  engine asks the target to `prepare` (the reconcile of section 5, when it is due) and asks it, for each ledger row, whether
+  the file is still there (`isThere`: false for what the reconcile found lost, so the planner queues it again).
 - **Part size** = `max(8 MiB, ceil(objectLength / 9000))`; a part is buffered in memory (one at a time) and uploaded
-  with its real SHA-256 in `x-amz-content-sha256` (never `UNSIGNED-PAYLOAD`), which the server checks. An object that fits
-  one part is one `PUT`; a bigger one is `CreateMultipartUpload`, `UploadPart` ..., `CompleteMultipartUpload`. A file whose
-  parts would pass 64 MiB each (over about 500 GB) is refused for its size.
-- `commit()` is, in this order: upload the thumbnail (`t/<id>`), write the journal entry, `CompleteMultipartUpload` (or the
-  single `PUT`). `discard()` is `AbortMultipartUpload`. S3's multipart is atomic: the object does not exist until Complete.
-- **Verified, honestly:** every part is checked by the server against the signed SHA-256, Complete must succeed (a `200`
-  that carries an `<Error>` is an error), and a `HEAD` of the finished object must give exactly the expected length.
-  There is **no full read-back** of a cloud copy (it would double the traffic); the drive backup's read-back stays for drives.
+  with its real SHA-256 in `x-amz-content-sha256` (never `UNSIGNED-PAYLOAD`), which the server is expected to check (not
+  confirmed for B2: section 12). An object that fits one part is one `PUT`; a bigger one is `CreateMultipartUpload`,
+  `UploadPart` ..., `CompleteMultipartUpload`. A file whose parts would pass 64 MiB each (over about 500 GB) is refused for
+  its size.
+- **`commit()` is, in this order:** the thumbnail `PUT` (`t/<id>`), the object (`CompleteMultipartUpload`, or the single
+  `PUT`), a `HEAD` that must give exactly the expected length, and **then** the journal entry (section 5). `discard()` is
+  `AbortMultipartUpload`. S3's multipart is atomic: the object does not exist until Complete.
+- **Verified, honestly:** every part is sent with its signed SHA-256, Complete must succeed (a `200` that carries an
+  `<Error>` is an error), and a `HEAD` of the finished object must give exactly the expected length. An `ETag` that is a plain
+  32-character MD5 must be the MD5 of what was sent (a provider that answers with another form is not compared; one that
+  answers a wrong MD5 fails the request, and it is retried). There is **no full read-back** of a cloud copy (it would double
+  the traffic); the drive backup's read-back stays for drives.
 - **Resume:** the ledger is per file, as for a drive. A half-done big file restarts from zero after a kill (a limit of
-  version 1). An upload id of ours that a kill left is aborted by the next run's preflight (the ids are kept in
-  `no_backup/cloud-uploads.json`); an unfinished upload of **anyone else's** is aborted only when it is more than 24 hours
-  old (billed as storage by the provider, and the run of another phone on the same prefix is not ours to kill).
-- **Lost ledger:** before a file with no ledger row is uploaded the target asks `HEAD o/<id>`: found, with the length the
-  file implies and, when the provider kept it, the `x-amz-meta-gcb-m` keyed tag, it is **recorded and not uploaded again**.
-  When the ledger has no rows at all, one listing of `o/` (about one request per 1,000 objects) answers instead of one `HEAD`
-  per file. A plaintext hash is **never** put in a header; the tag is `HMAC(macKey, id || size || modified time)`.
+  version 1; see section 11 for what a later version may do). An upload id of ours that a kill left is aborted by the next
+  run's preflight (the ids are kept in `no_backup/cloud-state.json`); an unfinished upload of **anyone else's** is aborted
+  only when it is more than 24 hours old (billed as storage by the provider, and the run of another phone on the same prefix
+  is not ours to kill).
+- **Lost ledger:** a file with no ledger row is looked for by its id, **not** trusted on its looks: an object of `o/<id>` of the
+  length the file implies counts as the copy only if its **own metadata block opens** (a ranged read of the first 2088 bytes
+  with our key) and names this id, size and modified time. The same length with anything else inside is uploaded again. It is
+  then recorded and **not uploaded again**, and its index entry is added if the index lacks it. When the ledger has no rows at
+  all (a new phone), one listing of `o/` (about one request per 1,000 objects) answers instead of one `HEAD` per file. A
+  plaintext hash is **never** put in a header. The keyed tag `x-amz-meta-gcb-m` is still sent but nothing depends on it (a
+  provider that drops metadata must not matter).
 - **Request headers:** `Authorization`, `x-amz-date`, `x-amz-content-sha256`, `x-amz-meta-gcb-m`, `Content-Type`
-  (`application/octet-stream`), `Range` and a fixed `User-Agent`. No cookie, referer or identifier. Any `3xx` is an error,
-  never followed (the `Authorization` header must not reach another host).
-- **Errors:** `401`, or `403` with `InvalidAccessKeyId`, `SignatureDoesNotMatch` or `AccessDenied`: wrong key (the run
-  ends, `TargetUnavailable`); `403`/`507` that says a cap or quota: bucket full or over its limit (`TargetFull`); `404`
-  `NoSuchBucket` on a bucket call: no such bucket (a `404` on an object is "not there", never "no bucket"); `429` and `503`
-  `SlowDown`: wait (`Retry-After` when given, else 1, 2, 4 ... up to 64 seconds, in slices that look for Stop) and retry; other
-  `5xx` and dropped connections: the same back-off, five tries, then this file fails and the run goes on. An error body is
-  read to a cap of 4 KiB, to find the `<Code>`, and is never logged.
+  (`application/octet-stream`; `application/xml` for the body of Complete), `Range` and a fixed `User-Agent`. No cookie,
+  referer or identifier. Any `3xx` is an error, never followed (the `Authorization` header must not reach another host).
+  `If-None-Match` and `x-amz-tagging` are **not** used (B2 documents the second as rejected, and the first is unconfirmed).
+- **Two writes of one name wait.** A second `PUT` of the same name is made at least a second after the first, and a retry
+  of a write waits at least a second whatever `Retry-After` says (a provider can refuse two quick writes of one name).
+- **Errors:** `401`, or `403` with `InvalidAccessKeyId`, `SignatureDoesNotMatch` or `AccessDenied`: the run ends
+  (`TargetUnavailable`), worded as "the key, the endpoint **or the phone's date and time** is wrong" (a signature fails for
+  all three); `RequestTimeTooSkewed` and `RequestExpired`: the phone's clock is off, the bucket's own `Date` header is used to
+  sign the next try (once), and if that fails too the run ends worded as the clock; `403`/`507` that says a cap or quota: bucket
+  full or over its limit (`TargetFull`); `404` `NoSuchBucket` on a bucket call: no such bucket (a `404` on an object is "not
+  there", never "no bucket"); `429` and `503` `SlowDown`: wait (`Retry-After` when given, else 1, 2, 4 ... up to 64 seconds,
+  in slices that look for Stop) and retry; other `5xx` and dropped connections: the same back-off, five tries, then this file
+  fails and the run goes on; three requests in a row that kept failing end the run as "could not reach the bucket". The first
+  requests of a run (and the reconcile) that fail for any reason other than a stop end the run the same way, and a repository
+  of a newer format ends it as such. An error body is read to a cap of 4 KiB, to find the `<Code>`, and is never logged.
 
 ## 8. On the phone
 
@@ -176,7 +242,7 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
 | `files/cloud.json` | Provider, endpoint host, region, bucket, prefix, path style, the consent (host and bucket it was given for), "charging only" |
 | `no_backup/cloud-secrets.bin` | Key id, application key and the recovery code, sealed by an Android Keystore AES-256-GCM key (no authentication needed, so a background run can open it) |
 | `no_backup/cloud-index.journal` | Index entries not yet uploaded, each sealed |
-| `no_backup/cloud-uploads.json` | Multipart upload ids this phone started and has not finished |
+| `no_backup/cloud-state.json` | Multipart upload ids this phone started and has not finished, when the index was last checked against the objects, what that check found lost (ids and a count), and the next segment number. Nothing in it is a secret |
 | `no_backup/backup-ledger.db` | As for a drive: one row per file (target id from endpoint, bucket and prefix) |
 
 The app already excludes every domain from cloud backup and device transfer (`allowBackup="false"`,
@@ -186,13 +252,28 @@ secret is a password field with a show toggle, never in a log (`LogHygieneTest`)
 ## 9. Threat model
 
 - **The provider, or anyone with a copy of the bucket, cannot read** a photo, a thumbnail, a name, a folder, a date, a
-  mime type, a dimension or a private flag: all encrypted. They **can see**: how many objects there are, each one's size
-  (so a video is told from a photo, and a size can be matched against a known file), when each was written, the prefix
-  you typed, and the request pattern.
-- **Anyone with the application key** (not the recovery code) can read the bucket's contents as ciphertext, delete or
-  overwrite objects (a restricted key can be given no delete right; the app does not need one), and fill it. They cannot
-  decrypt. They can make a backup unreadable by deleting it: that is why the bucket's own versioning or lifecycle is the
-  user's safety net.
+  mime type, a dimension or a private flag: all encrypted. They **can see**: how many objects there are, each one's size,
+  when each was written, the prefix you typed, and the request pattern. **Sizes are exact: no padding is added in version 1**
+  (the length of an object is its file size plus a fixed overhead, so a video is told from a photo and a size can be matched
+  against a known file). This is an **accepted leak**; a version 2 format can add a padded size (Padme) later.
+- **Backblaze B2 facts this design is built around** (Backblaze documents them; the first run on a real bucket is what
+  confirms them for this app):
+  - **A B2 bucket is always versioned and keeps every version by default.** Overwriting a name keeps the old bytes (and they
+    are billed); a delete by name through the S3 API only **hides** the file. So nothing the app writes over is ever really
+    gone, and a copy that was overwritten or hidden stays and costs storage until its version is removed.
+  - **An S3 delete by name needs only the `writeFiles` capability.** A key that has `writeFiles` and **no** `deleteFiles` can
+    still hide every object, and can overwrite any name with other bytes. `deleteFiles` is needed only to delete a specific
+    version for good. So "a key without delete cannot remove anything" is **false**: the key is a risk even without it.
+  - The app asks for a key with **`listFiles`, `readFiles` and `writeFiles`, no `deleteFiles`, restricted to the one bucket**
+    (help text in the form). That limits a stolen key to hiding and overwriting; it cannot erase versions.
+  - **Changing the recovery code cannot revoke the old one.** A new `k` would be a new version of the same name: the old
+    version still exists, and whoever holds the old code and a way to read old versions can open it. Version 1 has no "change
+    the code"; it is not offered.
+  - Phase 2 restore falls back to `ListObjectVersions` and a `versionId` when a `GET` fails or an object is hidden.
+- **Anyone with the application key** (not the recovery code) can read the bucket's contents as ciphertext, overwrite or hide
+  objects (see above; the app does not need delete), and fill it. They cannot decrypt. They can make a backup unreadable by
+  hiding or overwriting it: that is why the bucket's own versions are the user's safety net, and why the loss check of
+  section 5 exists (an entry whose object is gone or the wrong length is said, never skipped).
 - **Anyone with the recovery code and the bucket** can read everything. The code is 128 bits; guessing it is not a risk.
 - **Anyone with the unlocked phone** can read the key id, the application key and the code from the app (the code is
   shown only after the screen-lock check, but the files open without it: the Keystore key needs no user authentication so
@@ -211,20 +292,26 @@ destination**, after the user's consent for that host and that bucket. A changed
 the consent stops the very next request. It signs with AWS Signature Version 4 (`SigV4`), path style
 (`host/bucket/key`, which works with dotted bucket names), with the real payload hash.
 
-## 11. Limits of version 1
+## 11. Limits of version 1, and what is phase 2
 
 - No delete from the bucket, no restore, no browser (phase 2).
+- **Phase 2 (not built, the format supports it):** a cloud library to scroll, open and restore from (it reads `x/` and the
+  thumbnails; restore falls back to versions, section 9); **matching local files to index entries after a restore** (by date
+  taken, name and size, or by `h256`, so a restored phone does not upload what is in the bucket again under a different key);
+  **compaction** of index segments (first line `replaces`, section 5); **acknowledging a loss** (a note in the index that a
+  missing object is known and let go, so the warning of section 5 can end); changing the recovery code (needs versions, see
+  section 9); a padded size (a version 2 format).
 - A first backup is many hours of work: the foreground job is cut by Android 15's `dataSync` time limit and by the
   system's 10-minute limit for background work. **A big file restarts from zero after every cut**: a file that cannot
   finish inside one slice may never finish (a video that takes longer than a slice to upload). Plug the phone in and
-  keep it on Wi-Fi.
+  keep it on Wi-Fi. Resuming a half-done multipart upload after such a cut is **out of version 1**; when it is built, the
+  re-encryption **must reuse the same key and counters only if the file's size and modified time are unchanged, and take a
+  fresh salt otherwise** (a key and counter reused for different bytes breaks AES-GCM).
 - One phone per prefix is assumed (two phones on one prefix both work and share ids, but see the upload-id rule above).
 - Wi-Fi only (an unmetered network); "charging only" is on by default and can be turned off.
 - A progress notification is counts only.
 
 ## 12. What was checked, and what was not
-
-Filled in at the end of the work (section 12 of this file is rewritten when the build is done).
 
 **Provider documentation read on 27 Dec 2026** (public pages, no API call was made):
 
@@ -233,10 +320,35 @@ Filled in at the end of the work (section 12 of this file is rewritten when the 
   GetObject, PutObject, DeleteObject, CreateMultipartUpload, UploadPart, CompleteMultipartUpload, AbortMultipartUpload,
   ListMultipartUploads, ListParts. Parts 5 MB to 5 GB (all but the last at least 5 MB), 1 to 10,000 parts, at least two
   parts for a multipart upload, objects up to 10 TB. `503 SlowDown` may carry `Retry-After`. `x-amz-tagging` is rejected.
-  ETag is returned (not stated to be MD5: the app does not rely on it).
-- **Not found on the pages (so unverified until a real bucket answers):** `Range` on `GetObject` (the page is old and
-  lists no `Range`), `x-amz-meta-*` kept and returned, the S3 error code for a cap exceeded (the native docs say
-  `403 cap_exceeded`), the exact 401/403 code for a wrong key, whether the signing region must match the endpoint's.
+  Buckets are versioned; a delete by name hides the file; the capabilities are `listFiles`, `readFiles`, `writeFiles`,
+  `deleteFiles` (section 9).
 - AWS Signature Version 4 for S3: the four worked examples (GET with `Range`, PUT, GET `?lifecycle`, GET list with
   `prefix` and `max-keys`) were reproduced with an independent implementation before they were used as known-answer
-  tests.
+  tests, and a fifth, non-AWS vector (region `us-west-004`, an encoded path and query) was computed independently too.
+
+**B2 behaviours that are untrusted, in the code and here, until the owner's first real run** (the app does not depend on any of
+them being true, or fails loudly when one is false):
+
+- a `206` and a matching `Content-Range` on a ranged `GET` (the ranged reader refuses anything else; the lost-ledger check
+  and the reconcile read 2088 bytes this way and treat a `200` as "read only the first bytes", and a first-bytes read that
+  does not open as "not ours");
+- `x-amz-meta-*` kept and returned on `HEAD` (nothing depends on it);
+- the server checking `x-amz-content-sha256` against the body (the app sends the real hash and also compares a plain MD5
+  `ETag`);
+- `If-None-Match` on a `PUT` (**not used**);
+- the error code for a cap exceeded (three codes and a 403 whose text says a cap are all taken as "full");
+- whether the signing region must match the endpoint's (the form fills it from the host);
+- two `PUT`s of one name close together (the app waits a second between them).
+
+**What the tests in this repository cover:** an in-process S3 server (`FakeS3Server`) that verifies the Signature Version 4 of
+every request independently from what came over the wire, with fault injection (any status and error code, a dropped
+connection, a slow answer, a redirect, a clock check, a wrong ETag). The tests run the real engine, the real target, the real
+client and the real gateway against it: encryption and decryption of every size around a chunk boundary, tampering and
+truncation, ranged reads, multipart, a kill mid-upload, a lost ledger, a lost state file, a missing object, a gap and an
+unreadable segment, a missing or foreign `k`, a repository of a newer format, a clock an hour off, retries and back-off, a
+refused key, a missing bucket, a redirect, consent withdrawn mid-run, and that no key, secret or name appears in any request
+or in the bucket. Every new test was run against a mutated copy of the code it guards (the code was edited, not reverted).
+
+**What only a real bucket can confirm, and was not done here:** the whole B2 list above, a real first run with real
+credentials, a first backup of a 100 GB library, the Android 15 `dataSync` time limit on a device, and the phone's real
+network and Keystore behaviour.
