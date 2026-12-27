@@ -106,9 +106,9 @@ While Smart search is off and was never set up, none of these files exist.
 
 Settings > Privacy > Downloaded models lists each model with its size.
 
-## The only network use: model downloads
+## The only network use: model downloads and a cloud backup you set up
 
-Photos has the `INTERNET` permission for one reason: to fetch model files that are too big to ship inside the app. Nothing else in the app opens a connection. All of it goes through one piece of code (`net/`), and a test fails if code anywhere else uses a network class or a networking library is added.
+Photos has the `INTERNET` permission for two reasons: to fetch model files that are too big to ship inside the app, and, only if you set it up and allow it, to back up encrypted copies to a bucket of your own (see `docs/CLOUD_BACKUP.md`). Nothing else in the app opens a connection. All of it goes through one piece of code (`net/`), and a test fails if code anywhere else uses a network class or a networking library is added.
 
 **You decide first.**
 
@@ -181,8 +181,8 @@ Dates set with **In Photos only** never touch the file.
 - Nothing connects except a model download you chose (see above).
 - No account, no sign-in, no server of ours.
 - No ads, analytics, tracking or crash reports.
-- No cloud backup or device transfer of the app's data.
-- Your photos, faces, names, searches and settings are never sent anywhere.
+- No Android cloud backup or device transfer of the app's data.
+- Your face data, names, tags, searches and settings are never sent anywhere. Your photos and videos leave the phone only in a cloud backup you set up, encrypted on this phone first.
 
 A few more things the app does to keep data in place:
 

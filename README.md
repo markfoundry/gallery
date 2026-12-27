@@ -272,7 +272,7 @@ None of it is backed up by Android. Uninstalling Photos removes all of it. The f
 - No connection except a model download you chose and a cloud backup you set up. No account, no server of ours.
 - No cookies, no identifier and no photo data in any request.
 - No ads, analytics or crash reports.
-- Your photos, faces and searches are never sent anywhere.
+- Your faces, names, tags and searches are never sent anywhere. Your photos and videos leave the phone only in a cloud backup you set up, encrypted on this phone first.
 
 Inside the app, **Settings > Privacy** lists every permission (read from Android, not typed in) and every file the app keeps, with its size.
 
