@@ -114,15 +114,18 @@ class FreeUpStore(val dir: File) {
     }
 
     /**
-     * Keeps [options] for the move that follows the check. The previous choices are deleted first, so a write that fails leaves
-     * none (the move then moves nothing) and never the choices of an earlier check. False when either step failed.
+     * Keeps [options] for the move that follows the check. A marker ([OPTIONS_SAVING]) is made first and taken away only once the new
+     * choices are in place (written through a temporary file and renamed over the old ones): while it is there, after a failed write
+     * or a kill in between and after a restart too, no choices are believed and the move moves nothing, never by an earlier check's
+     * choices. False when any step failed. A folder that cannot be written at all keeps the old file and no marker; the worker then
+     * starts no check whose choices are not the ones kept ([FreeUpRules.choicesEnd]), so the old choices only meet old records.
      */
     @Synchronized
     fun saveOptions(options: FreeUpOptions): Boolean {
-        val optionsFile = File(dir, OPTIONS)
-        val ok = (!optionsFile.exists() || optionsFile.delete()) && (dir.mkdirs() || dir.isDirectory) &&
-            DurableJson.write(optionsFile, encodeOptions(options).toString())
-        // A file that could not be deleted holds an earlier check's choices: none are believed in this process.
+        val saving = File(dir, OPTIONS_SAVING)
+        val ok = (dir.mkdirs() || dir.isDirectory) && (saving.exists() || runCatching { saving.createNewFile() }.getOrDefault(false)) &&
+            DurableJson.write(File(dir, OPTIONS), encodeOptions(options).toString()) && saving.delete()
+        // Not saved: none are believed in this process either (the marker may not have been made).
         optionsLost = !ok
         return ok
     }
@@ -131,12 +134,15 @@ class FreeUpStore(val dir: File) {
     private var optionsLost = false
 
     /**
-     * The choices of the last check; null when there are none or they cannot be read whole. Never the defaults: they can offer
-     * more than the last check chose (every folder, an age under the one chosen), and the move must offer no more than that.
+     * The choices of the last check; null when there are none, they cannot be read whole, or a save of new ones did not finish. Never
+     * the defaults: they can offer more than the last check chose (every folder, an age under the one chosen), and the move must offer
+     * no more than that.
      */
     @Synchronized
-    fun options(): FreeUpOptions? =
-        if (optionsLost) null else DurableJson.load(File(dir, OPTIONS), DurableJson::isObject).text?.let { decodeOptions(JSONObject(it)) }
+    fun options(): FreeUpOptions? {
+        if (optionsLost || File(dir, OPTIONS_SAVING).exists()) return null
+        return DurableJson.load(File(dir, OPTIONS), DurableJson::isObject).text?.let { decodeOptions(JSONObject(it)) }
+    }
 
     /** When the drive with [volumeId] was last seen unplugged, and in which boot; null when never (or written by round 2, no boot). */
     @Synchronized
@@ -190,6 +196,9 @@ class FreeUpStore(val dir: File) {
         const val JOURNAL = "journal.jsonl"
         const val SNAPSHOT = "items.json"
         const val OPTIONS = "options.json"
+
+        /** There while new choices are being saved, and left after a save that failed: no choices are believed then. */
+        const val OPTIONS_SAVING = "options.saving"
         const val AWAY = "away.json"
         const val VERSION = 1
 

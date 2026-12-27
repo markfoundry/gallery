@@ -57,29 +57,31 @@ class FreeUpCountsTest {
             rec(4, FreeUpState.IN_TRASH).copy(verifiedAt = now - 3 * day),
             rec(5, FreeUpState.IN_TRASH).copy(verifiedAt = 0),
         )
-        val one = FreeUpCounts.trashNote(records, listOf(1L, 2L), dest)!!
+        // Every row in Trash as Free up space left it (the rows are what MediaStore says: theNoteVouchesOnlyForRowsStill...).
+        val rows: Map<Long, LocalRow?> = records.associate { it.mediaId to trashedRow(it) }
+        val one = FreeUpCounts.trashNote(records, listOf(1L, 2L), dest, rows = rows)!!
         assertEquals(1, one.count)
         assertEquals(now - 3_600_000, one.firstCheckedMs)
         assertEquals(now - 3_600_000, one.lastCheckedMs)
         assertEquals("Stick", one.destination)
         assertFalse(one.looked)
-        assertNull(FreeUpCounts.trashNote(records, listOf(2L), dest))
+        assertNull(FreeUpCounts.trashNote(records, listOf(2L), dest, rows = rows))
         // Of another drive: not named, and never looked at, whatever a look says.
-        val other = FreeUpCounts.trashNote(records, listOf(1L, 3L), dest, mapOf("p1" to CopyLook.THERE, "p3" to CopyLook.THERE))!!
+        val other = FreeUpCounts.trashNote(records, listOf(1L, 3L), dest, mapOf("p1" to CopyLook.THERE, "p3" to CopyLook.THERE), rows)!!
         assertEquals(2, other.count)
         assertEquals("", other.destination)
         assertFalse(other.looked)
-        assertTrue(FreeUpCounts.trashCopies(records, listOf(1L, 3L), dest).isEmpty())
+        assertTrue(FreeUpCounts.trashCopies(records, listOf(1L, 3L), dest, rows).isEmpty())
         // Of the current drive: what the listing found now, and the oldest and newest check (a record with no time dates nothing).
-        assertEquals(mapOf("p1" to 1000L, "p4" to 4000L, "p5" to 5000L), FreeUpCounts.trashCopies(records, listOf(1L, 4L, 5L), dest))
-        val looked = FreeUpCounts.trashNote(records, listOf(1L, 4L, 5L), dest, mapOf("p1" to CopyLook.THERE, "p4" to CopyLook.OTHER_SIZE, "p5" to CopyLook.NOT_CHECKED))!!
+        assertEquals(mapOf("p1" to 1000L, "p4" to 4000L, "p5" to 5000L), FreeUpCounts.trashCopies(records, listOf(1L, 4L, 5L), dest, rows))
+        val looked = FreeUpCounts.trashNote(records, listOf(1L, 4L, 5L), dest, mapOf("p1" to CopyLook.THERE, "p4" to CopyLook.OTHER_SIZE, "p5" to CopyLook.NOT_CHECKED), rows)!!
         assertTrue(looked.looked)
         assertEquals(1, looked.notFound)
         assertEquals(1, looked.notListed)
         assertEquals(now - 3 * day, looked.firstCheckedMs)
         assertEquals(now - 3_600_000, looked.lastCheckedMs)
         // A listing that failed for every copy is not a look.
-        assertFalse(FreeUpCounts.trashNote(records, listOf(1L), dest, mapOf("p1" to CopyLook.NOT_CHECKED))!!.looked)
+        assertFalse(FreeUpCounts.trashNote(records, listOf(1L), dest, mapOf("p1" to CopyLook.NOT_CHECKED), rows)!!.looked)
     }
 
     @Test
@@ -153,8 +155,13 @@ class FreeUpCountsTest {
         assertEquals(1, onlyChanged.changed)
         // None of them as Free up space left them: no note at all.
         assertNull(FreeUpCounts.trashNote(records, listOf(2L, 3L, 5L), dest, rows = rows))
-        // MediaStore did not answer: the records are counted as they are.
-        assertEquals(3, FreeUpCounts.trashNote(records, ids, dest, rows = null)!!.count)
+        // MediaStore did not answer: nothing is counted and nothing looked at; the note says it cannot tell, and the confirm asks.
+        val unknown = FreeUpCounts.trashNote(records, ids, dest, rows = null)!!
+        assertTrue(unknown.unknown)
+        assertEquals(0, unknown.count)
+        assertEquals(FreeUpTrashText.UNKNOWN, FreeUpTrashText.confirmLine(unknown))
+        assertTrue(FreeUpCounts.trashCopies(records, ids, dest, null).isEmpty())
+        assertNull(FreeUpCounts.trashNote(records, listOf(99L), dest, rows = null)) // nothing of Free up space's among them
     }
 
     @Test
@@ -210,6 +217,10 @@ class FreeUpCountsTest {
         assertTrue(broken.unknown)
         assertTrue(DeleteNote.ask(broken, setting = false)) // a store that cannot be read never deletes without asking
         assertEquals(FreeUpTrashText.UNKNOWN, broken.line())
+        val rowsUnread = DeleteNote.of(NoteOnly(FreeUpTrashNote(0, "", unknown = true)), listOf(1L))
+        assertTrue(rowsUnread.unknown) // the Trash could not be read: asked, and said so
+        assertTrue(DeleteNote.ask(rowsUnread, setting = false))
+        assertEquals(FreeUpTrashText.UNKNOWN, rowsUnread.line())
         val engine = NoteOnly(freed)
         assertTrue(DeleteNote.of(engine, listOf(1L), look = true).note!!.looked)
         assertEquals(1, engine.looks)

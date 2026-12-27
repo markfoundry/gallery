@@ -2,6 +2,7 @@ package com.markfoundry.gallery.freeup
 
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.delay
 
 /**
  * One Free up job at a time for the whole process (design 3.5): a check, a move or a recovery. It does not share the backup's
@@ -50,9 +51,9 @@ data class RecoveryOutcome(
 
 /**
  * The shell's start (design 3.3): [settle] what a kill left, then, once a process, how many photos that changed while they were moved
- * are still in their trash ([changedInTrash]), handed to the shell's offer to put them back (a line of its own before Android's
- * dialog). A start while another job holds the engine ([RecoveryOutcome.busy]) looks at nothing and does not use the offer up; nor
- * does a start with nothing to offer, or one whose offer could not be shown. It never sends a request itself.
+ * are still in their trash ([changedInTrash]), handed to the shell, which says why and then puts them back ([putBackAfter]). A start
+ * while another job holds the engine ([RecoveryOutcome.busy]) looks at nothing and does not use the offer up; nor does a start with
+ * nothing to offer, one whose line could not be shown, or one whose put back did not run. It never sends a request itself.
  */
 class StartUp(private val settle: () -> RecoveryOutcome, private val changedInTrash: () -> Int) {
     private val offered = AtomicBoolean(false)
@@ -65,6 +66,21 @@ class StartUp(private val settle: () -> RecoveryOutcome, private val changedInTr
         if (offer(n)) return n
         offered.set(false)
         return 0
+    }
+
+    /**
+     * The put back after [run] showed its line, [delayMs] later so the line can be read before Android's dialog covers it. The offer
+     * is given back, so the next start offers again, unless [putBack] ran (true): not when another job held the engine, the request
+     * could not be shown or had no answer, or the wait was cancelled (the screen closed first).
+     */
+    suspend fun putBackAfter(delayMs: Long, putBack: suspend () -> Boolean) {
+        var ran = false
+        try {
+            delay(delayMs)
+            ran = putBack()
+        } finally {
+            if (!ran) offered.set(false)
+        }
     }
 }
 

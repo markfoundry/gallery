@@ -2,7 +2,9 @@ package com.markfoundry.gallery.freeup
 
 import com.markfoundry.gallery.actions.Fingerprint
 import java.io.File
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -422,5 +424,27 @@ class FreeUpRecoveryTest {
         assertEquals(2, start.run { offers += it; shows })
         assertEquals(0, start.run { offers += it; shows }) // once a process
         assertEquals(listOf(2, 2), offers)
+    }
+
+    @Test
+    fun theStartOffersAgainWhenItsPutBackDidNotRunOrTheScreenClosedFirst() = runBlocking {
+        val start = StartUp(settle = { RecoveryOutcome() }, changedInTrash = { 2 })
+        val offers = mutableListOf<Int>()
+        fun shown(n: Int): Boolean { offers += n; return true }
+        assertEquals(2, start.run(::shown))
+        start.putBackAfter(0) { false } // the engine was held, or Android could not ask
+        assertEquals(2, start.run(::shown)) // so the next start offers again
+        // The screen closed during the line: the put back never ran.
+        var ran = false
+        val waiting = launch { start.putBackAfter(60_000) { ran = true; true } }
+        yield()
+        waiting.cancel()
+        waiting.join()
+        assertFalse(ran)
+        assertEquals(2, start.run(::shown))
+        // It ran: used up for this process.
+        start.putBackAfter(0) { true }
+        assertEquals(0, start.run(::shown))
+        assertEquals(listOf(2, 2, 2), offers)
     }
 }
