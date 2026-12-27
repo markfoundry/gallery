@@ -3,6 +3,8 @@ package com.markfoundry.gallery.ui.tour
 import com.markfoundry.gallery.ml.CatalogModel
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.settings.Page
+import com.markfoundry.gallery.ui.Route
 
 /** The four tips of the app tour, in the order they are shown. */
 enum class TourStop { LIFT, ZOOM, SEARCH, VAULT }
@@ -80,8 +82,16 @@ object TourFlow {
     /** The last tip has Done, which ends the tour exactly as Skip does, so only the tips before it offer Skip. */
     fun offersSkip(state: TourState): Boolean = !state.isLast
 
-    /** Whether a tour started on [route] was started from Settings (About's row), so its end brings that page back. */
-    fun startedFromSettings(route: String?): Boolean = route != null && (route == "settings" || route.startsWith("settings/"))
+    /**
+     * Where a tour started on [route] goes back to when it ends: null when it was not started in Settings (the Photos card), else
+     * the Settings page it was started from ([settingsPage], a page key; Settings keeps its pages inside one route, so the route
+     * alone cannot say), the home screen when none is given. The route is the destination's pattern, as the nav controller names it.
+     */
+    fun returnTo(route: String?, settingsPage: String?): String? = when {
+        route != Route.SETTINGS && route != Route.SETTINGS_PAGE -> null
+        settingsPage == null || settingsPage == Page.HOME.key -> Route.SETTINGS
+        else -> Route.SETTINGS_PAGE.replace("{page}", settingsPage)
+    }
 
     /** The settings once the tour is over, however it ended. */
     fun ended(settings: AppSettings): AppSettings = settings.copy(tourSeen = true, tourOfferDismissed = true)

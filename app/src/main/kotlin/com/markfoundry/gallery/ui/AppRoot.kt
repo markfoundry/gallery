@@ -331,20 +331,21 @@ fun AppRoot(
     // The tour plays over the Photos grid (the effect below brings it there, from Settings too), and the Vault tip over the
     // Library tab where the Vault is; it leaves you on Photos.
     val scope = rememberCoroutineScope()
-    // Started from Settings > About: Done and Skip bring About back (the tour itself plays over Photos).
-    var tourFromSettings by rememberSaveable { mutableStateOf(false) }
-    fun startTour() {
-        tourFromSettings = TourFlow.startedFromSettings(route)
+    // Started from a Settings page (About's row, or a search result for it): Done and Skip bring that page back. The page comes
+    // from Settings itself and the route from the nav controller at the moment of the tap, not from a callback it remembered.
+    var tourReturn by rememberSaveable { mutableStateOf<String?>(null) }
+    fun startTour(settingsPage: String? = null) {
+        tourReturn = TourFlow.returnTo(nav.currentDestination?.route, settingsPage)
         scope.launch { tour.start(tourStopsNow(context, settings)) }
     }
 
     fun endTour() {
         onSettings(TourFlow::ended)
         showPhotos()
-        if (tourFromSettings) {
-            tourFromSettings = false
+        tourReturn?.let { target ->
+            tourReturn = null
             nav.navigate(Route.SETTINGS) { launchSingleTop = true }
-            nav.navigate("settings/${Page.ABOUT.key}")
+            if (target != Route.SETTINGS) nav.navigate(target)
         }
     }
     val tourStop = (tour.phase as? TourPhase.On)?.state?.stop
@@ -396,7 +397,7 @@ fun AppRoot(
                             Routes(
                                 nav, startRoute, settings, onSettings, vm, actions, ::open,
                                 messages = messages,
-                                onStartTour = ::startTour,
+                                onStartTour = { startTour(it) },
                                 photosTopContent = {
                                     Column {
                                         SmartFeaturesRow(onOpen = { nav.navigate("settings/${Page.PRIVACY.key}") })
@@ -409,7 +410,7 @@ fun AppRoot(
                                         )
                                         TourOfferRow(
                                             visible = onboarding.state.offerTourCard(gridShown = items != null),
-                                            onTake = ::startTour,
+                                            onTake = { startTour() },
                                             onClose = { onSettings(TourFlow::cardClosed) },
                                         )
                                         MemoryStrip(
@@ -487,7 +488,7 @@ private fun Routes(
     open: (List<MediaItem>, Int) -> Unit,
     photosTopContent: @Composable () -> Unit,
     messages: SnackbarHostState,
-    onStartTour: () -> Unit,
+    onStartTour: (String?) -> Unit,
     modifier: Modifier,
 ) {
     val motion = LocalMotion.current

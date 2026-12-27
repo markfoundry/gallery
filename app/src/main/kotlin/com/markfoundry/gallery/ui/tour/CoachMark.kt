@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.RectangleShape
@@ -87,8 +88,14 @@ internal fun CoachCard(
                     .clearAndSetSemantics { contentDescription = spoken },
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                // The last tip has Done: Skip would do the same thing, so it is not offered there.
-                if (TourFlow.offersSkip(state)) TextButton(onClick = onSkip, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(TourCopy.SKIP)) }
+                // The last tip has Done: Skip would do the same thing, so it is not offered there. Its place stays (unseen, unheard,
+                // not pressable) so the dots do not move when it goes.
+                val skip = TourFlow.offersSkip(state)
+                TextButton(
+                    onClick = onSkip,
+                    enabled = skip,
+                    modifier = Modifier.heightIn(min = Spacing.touchTarget).then(if (skip) Modifier else Modifier.alpha(0f).clearAndSetSemantics {}),
+                ) { Text(dotCase(TourCopy.SKIP)) }
                 Spacer(Modifier.weight(1f))
                 TourDots(state.index, state.count)
                 Spacer(Modifier.weight(1f))

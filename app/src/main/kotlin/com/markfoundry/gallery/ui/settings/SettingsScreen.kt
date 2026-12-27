@@ -199,7 +199,7 @@ fun SettingsScreen(
     onBack: (() -> Unit)? = null,
     startPage: String? = null,
     onOpenRoute: ((String) -> Unit)? = null,
-    onStartTour: (() -> Unit)? = null,
+    onStartTour: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -359,7 +359,8 @@ fun SettingsScreen(
                 snack("Recent searches cleared", "Undo") { searches.update { before } }
             },
             rebuildIndex = { dialog = SettingsDialog.RebuildIndex },
-            startTour = onStartTour,
+            // The page it was started from comes back when the tour ends; the stack is read at the tap.
+            startTour = onStartTour?.let { start -> { start(stack.last()) } },
         )
     }
     // index3: a rebuild says how it ended once it has (design 5.46 snackbar rules).
