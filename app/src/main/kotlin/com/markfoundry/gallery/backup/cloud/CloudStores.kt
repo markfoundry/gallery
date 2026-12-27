@@ -1,0 +1,106 @@
+package com.markfoundry.gallery.backup.cloud
+
+import android.content.Context
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.util.Size
+import com.markfoundry.gallery.backup.MediaStoreReader
+import com.markfoundry.gallery.data.JsonFileState
+import com.markfoundry.gallery.data.PrivateFoldersStore
+import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.net.BucketConsent
+import com.markfoundry.gallery.net.BucketCredentials
+import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.BucketPolicy
+import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.vault.android.KeystoreDeviceKey
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.Executor
+
+/** The cloud destination's files: `files/cloud.json` (the choices and the consent) and, in `no_backup/`, the sealed secrets, the index journal and the state (open uploads, last check, segment number). */
+object CloudStores {
+    @Volatile private var config: JsonFileState<CloudConfig>? = null
+
+    fun config(context: Context): JsonFileState<CloudConfig> = config ?: synchronized(this) {
+        config ?: configAt(File(context.applicationContext.filesDir, "cloud.json")).also { config = it }
+    }
+
+    internal fun configAt(file: File, writer: Executor = JsonFileState.SHARED_WRITER): JsonFileState<CloudConfig> =
+        JsonFileState.ofObject(file, CloudConfig::fromJsonObject, CloudConfig::toJson, "version", CloudConfig.VERSION, writer)
+
+    fun secrets(context: Context): CloudSecrets = CloudSecrets(File(context.applicationContext.noBackupFilesDir, SECRETS_FILE), KeystoreDeviceKey(KEY_ALIAS))
+
+    fun journal(context: Context): File = File(context.applicationContext.noBackupFilesDir, JOURNAL_FILE)
+
+    fun state(context: Context): CloudState = CloudState(File(context.applicationContext.noBackupFilesDir, STATE_FILE))
+
+    const val SECRETS_FILE = "cloud-secrets.bin"
+    const val JOURNAL_FILE = "cloud-index.journal"
+    const val STATE_FILE = "cloud-state.json"
+    const val KEY_ALIAS = "photos_cloud_device"
+}
+
+/** A thumbnail of about 320 px from the library's own cache (`ContentResolver.loadThumbnail`: a frame for a video), as JPEG. Null when the system cannot make one. */
+class AndroidThumbnails(context: Context) : ThumbnailMaker {
+    private val resolver: ContentResolver = context.applicationContext.contentResolver
+
+    override fun make(source: BackupSource): ByteArray? {
+        val bitmap = try {
+            resolver.loadThumbnail(MediaStoreReader.uriOf(source), Size(SIDE, SIDE), null)
+        } catch (e: IOException) {
+            return null
+        } catch (e: SecurityException) {
+            return null
+        }
+        try {
+            val out = ByteArrayOutputStream(32 * 1024)
+            return if (bitmap.compress(Bitmap.CompressFormat.JPEG, QUALITY, out)) out.toByteArray() else null
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private companion object {
+        const val SIDE = 320
+        const val QUALITY = 80
+    }
+}
+
+/**
+ * Makes the pieces of a cloud run from what is saved. **The one place in the app that builds a [BucketGateway]**: with the
+ * destination's own policy ([BucketPolicy.forDestination]) and the real transport ([JdkTransport]); `NetworkOnlyInNetTest` pins it.
+ */
+object CloudSession {
+    /** An S3 client for [config] with [credentials], that asks [consent] before every request. Null when the saved host or bucket is not a valid destination. */
+    fun client(config: CloudConfig, credentials: () -> BucketCredentials, consent: BucketConsent, stop: () -> Boolean = { false }): S3Client? {
+        val policy = BucketPolicy.forDestination(config.host, config.bucket) ?: return null
+        return S3Client(BucketGateway(policy, JdkTransport(), consent, credentials, config.region), config.prefix, stop)
+    }
+
+    sealed interface Made {
+        class Ready(val target: BucketBackupTarget) : Made
+        class Cannot(val why: CloudWhy) : Made
+    }
+
+    /** The target of a run, from the saved choices and secrets; or why there is none. Consent is read again before every request, so withdrawing it stops the run. */
+    fun target(context: Context, stop: () -> Boolean): Made {
+        val app = context.applicationContext
+        val config = CloudStores.config(app).flow.value
+        if (!config.configured) return Made.Cannot(CloudWhy.WRONG_ENDPOINT)
+        if (!config.allowed) return Made.Cannot(CloudWhy.NOT_ALLOWED)
+        val secrets = CloudStores.secrets(app).load() ?: return Made.Cannot(CloudWhy.WRONG_KEY)
+        val consent = BucketConsent { host, bucket -> CloudStores.config(app).flow.value.consents(host, bucket) }
+        val s3 = client(config, { BucketCredentials(secrets.keyId, secrets.secret) }, consent, stop) ?: return Made.Cannot(CloudWhy.WRONG_ENDPOINT)
+        val keys = CloudKeys(secrets.master)
+        val privateFolders = PrivateFoldersStore.of(app)
+        val state = CloudStores.state(app)
+        val target = BucketBackupTarget(
+            s3, keys, secrets.code, CloudIndex(s3, keys, CloudStores.journal(app), state), state,
+            AndroidThumbnails(app), { source -> privateFolders.flow.value.isMarked(source.relativePath) }, CloudDestination(config.host, config.bucket, config.prefix),
+        )
+        return Made.Ready(target)
+    }
+}

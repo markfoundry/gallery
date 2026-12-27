@@ -105,15 +105,55 @@ class CloudIndexTest {
     }
 
     @Test
-    fun theUploadLogKeepsOurUploadIdsAcrossARestart() {
-        val log = UploadLog(File(tmp.root, "u.json"))
-        log.add("o/a", "id1")
-        log.add("o/b", "id2")
-        assertEquals(listOf("o/a" to "id1", "o/b" to "id2"), UploadLog(File(tmp.root, "u.json")).all())
-        log.remove("o/a", "id1")
-        assertEquals(listOf("o/b" to "id2"), UploadLog(File(tmp.root, "u.json")).all())
-        log.remove("o/b", "id2")
-        assertFalse(File(tmp.root, "u.json").exists())
-        assertTrue(UploadLog(null).all().isEmpty())
+    fun aGapIsASequenceNumberNoSegmentCarriesUnlessAnotherSegmentSaysItStandsInForIt() {
+        fun put(seq: Int, replaces: List<Int> = emptyList()) {
+            val sealed = CloudSeal.seal(rig.master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, CloudEntry.segment(seq, listOf(entry(seq)), replaces))
+            rig.server.objects["x/" + "%032x".format(seq)] = com.markfoundry.gallery.net.FakeS3Server.Stored(sealed, emptyMap())
+        }
+        put(1)
+        put(3)
+        val gap = rig.index().read()
+        assertEquals(listOf(2), gap.gaps)
+        assertEquals(3, gap.maxSeq)
+        put(4, replaces = listOf(2))
+        val covered = rig.index().read()
+        assertEquals("a later segment says it stands in for number 2", emptyList<Int>(), covered.gaps)
+        assertEquals(4, covered.maxSeq)
+        assertEquals(0, covered.unreadable)
+        assertEquals(3, covered.entries.size)
+    }
+
+    @Test
+    fun theStateKeepsOurUploadIdsTheLastCheckAndTheSegmentNumberAcrossARestart() {
+        val f = File(tmp.root, "s.json")
+        val state = CloudState(f)
+        state.add("o/a", "id1")
+        state.add("o/b", "id2")
+        state.setReconciled(1234, 7, listOf("a".repeat(64)), 2)
+        assertEquals(listOf("o/a" to "id1", "o/b" to "id2"), CloudState(f).all())
+        assertEquals(1234L, CloudState(f).reconciledAtMs())
+        assertEquals(7, CloudState(f).nextSeq())
+        assertEquals(setOf("a".repeat(64)), CloudState(f).lostIds())
+        assertEquals(2, CloudState(f).damagedSegments())
+        state.setLoss(emptyList(), 0)
+        assertEquals(emptySet<String>(), CloudState(f).lostIds())
+        state.remove("o/a", "id1")
+        assertEquals(listOf("o/b" to "id2"), CloudState(f).all())
+        // The number only goes up, and a state that was never saved does not know the bucket's numbers.
+        state.setNextSeq(3)
+        assertEquals(7, CloudState(f).nextSeq())
+        assertTrue(CloudState(f).seqKnown())
+        assertFalse(CloudState(File(tmp.root, "none.json")).seqKnown())
+        assertTrue(CloudState(null).all().isEmpty())
+        assertEquals(0L, CloudState(null).reconciledAtMs())
+    }
+
+    @Test
+    fun aDamagedStateFileIsAFreshOneAndNeverACrash() {
+        val f = File(tmp.root, "bad.json").also { it.writeText("{not json") }
+        val state = CloudState(f)
+        assertTrue(state.all().isEmpty())
+        assertEquals(0L, state.reconciledAtMs())
+        assertFalse(state.seqKnown())
     }
 }

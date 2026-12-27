@@ -4,26 +4,33 @@ import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.JdkTransport
-import com.markfoundry.gallery.vault.RecoveryCode
 import java.io.File
 
 /** A cloud destination wired to a [FakeS3Server]: keys, the S3 client, the index, and a target that can be made again (a "restart"). */
 class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val prefix: String = "") : AutoCloseable {
-    val code: RecoveryCode = RecoveryCode.generate()
+    val code: CloudCode = CloudCode.generate()
     val master: ByteArray = CloudRepo.newMaster()
     val keys = CloudKeys(master)
     @Volatile var consent = true
     @Volatile var stopped = false
     val sleeps = java.util.concurrent.CopyOnWriteArrayList<Long>()
     val journal = File(dir, "cloud-index.journal")
-    val uploadsFile = File(dir, "cloud-uploads.json")
+    val stateFile = File(dir, "cloud-state.json")
     var nowMs = 1_700_000_000_000L + 30L * 24 * 3_600_000
     private val transport = JdkTransport(allowCleartext = true)
 
-    fun gateway(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials) =
-        BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", server.bucket, server.port), transport, { _, _ -> consent }, { credentials }, server.region)
+    /** The phone's clock as the gateway sees it: the real one, unless a test sets [clockOffsetMs]. */
+    @Volatile var clockOffsetMs = 0L
 
-    fun s3(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials) = S3Client(gateway(credentials), prefix, stop = { stopped }, sleep = { sleeps += it })
+    fun gateway(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials) =
+        BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", server.bucket, server.port), transport, { _, _ -> consent }, { credentials }, server.region, { System.currentTimeMillis() + clockOffsetMs })
+
+    /** The client's time is the real one plus every wait it asked for: a retry that waits does not make a second request "quick". */
+    fun s3(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials) =
+        S3Client(gateway(credentials), prefix, stop = { stopped }, sleep = { sleeps += it }, now = { System.currentTimeMillis() + sleeps.sum() })
+
+    /** What a run's state file holds, read fresh (a "restart" reads it again). */
+    fun state() = CloudState(stateFile)
 
     /** What setup writes: `repo.json` and the key object. */
     fun writeRepo() {
@@ -31,15 +38,19 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         server.objects[prefix + "k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(code, master), emptyMap())
     }
 
-    fun index(s3: S3Client = s3()) = CloudIndex(s3, keys, journal)
+    fun index(s3: S3Client = s3(), state: CloudState = state()) = CloudIndex(s3, keys, journal, state)
 
     fun target(
         thumbnails: ThumbnailMaker = ThumbnailMaker { byteArrayOf(1, 2, 3, 4, 5) },
-        repoCheck: String = CloudRepo.check(code),
+        code: CloudCode = this.code,
         flushEvery: Int = CloudIndex.FLUSH_EVERY,
         isPrivate: (com.markfoundry.gallery.domain.BackupSource) -> Boolean = { false },
         s3: S3Client = s3(),
-    ) = BucketBackupTarget(s3, keys, repoCheck, index(s3), UploadLog(uploadsFile), thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery)
+        keys: CloudKeys = this.keys,
+    ): BucketBackupTarget {
+        val state = state()
+        return BucketBackupTarget(s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery)
+    }
 
     override fun close() = server.close()
 

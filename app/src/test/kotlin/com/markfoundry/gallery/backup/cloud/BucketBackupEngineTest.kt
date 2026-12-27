@@ -200,11 +200,15 @@ class BucketBackupEngineTest {
         assertEquals(1, rig.server.requests("POST").count { it.has("uploads") })
         assertEquals(1, rig.server.requests("POST").count { it.has("uploadId") })
         assertTrue(rig.server.uploads.isEmpty())
-        assertTrue(rig.uploadsFile.length() == 0L)
+        assertTrue(rig.state().all().isEmpty())
         assertArrayEquals(phone.content(7), rig.openOriginal(id))
         // A ranged read of the middle of the video through the bucket's own Range support.
         val bytes = rig.objectBytes("o/$id")
-        val got = CloudRanged.read(rig.keys, CloudKeys.fromHex(id)!!, bytes.copyOf(CloudFormat.HEADER), bytes.size.toLong(), 5_000_000L, 5_000_099L) { a, b -> bytes.copyOfRange(a.toInt(), b.toInt() + 1) }
+        val s3 = rig.s3()
+        val head = s3.firstBytes("o/$id", CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL))!!
+        val before = rig.server.requests("GET").size
+        val got = CloudRanged.read(rig.keys, CloudKeys.fromHex(id)!!, head, 5_000_000L, 5_000_099L) { a, b -> s3.getRanged("o/$id", a, b) }
+        assertEquals("one ranged request for the read", 1, rig.server.requests("GET").size - before)
         assertArrayEquals(phone.content(7).copyOfRange(5_000_000, 5_000_100), got)
         assertEquals(CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, size.toLong()), bytes.size.toLong())
     }
@@ -243,7 +247,7 @@ class BucketBackupEngineTest {
         } catch (_: SimulatedKill) {
         }
         assertEquals("one part was sent and the upload is still open", 1, rig.server.uploads.size)
-        assertEquals(1, rig.uploadsFile.readLines().size)
+        assertEquals(1, rig.state().all().size)
         assertTrue(rig.objectKeys().isEmpty())
         // The next run (a new process: new target, same files) aborts it first and then uploads the whole file again.
         val r = engine(rig.target()).run(listOf(v))
@@ -251,7 +255,7 @@ class BucketBackupEngineTest {
         assertTrue(rig.server.requests("DELETE").any { it.has("uploadId") })
         assertTrue(rig.server.uploads.isEmpty())
         assertArrayEquals(phone.content(9), rig.openOriginal(rig.idOf(v)))
-        assertEquals(0L, rig.uploadsFile.length())
+        assertTrue(rig.state().all().isEmpty())
     }
 
     @Test
@@ -320,7 +324,7 @@ class BucketBackupEngineTest {
                 com.markfoundry.gallery.net.BucketPolicy.forLocalTests("127.0.0.1", "missing-bucket", other.port), com.markfoundry.gallery.net.JdkTransport(allowCleartext = true),
                 { _, _ -> true }, { other.credentials }, other.region,
             )
-            val target = BucketBackupTarget(S3Client(gateway, ""), noBucket.keys, CloudRepo.check(noBucket.code), noBucket.index(), UploadLog(null), { null }, { false }, CloudDestination("127.0.0.1", "missing-bucket", ""))
+            val target = BucketBackupTarget(S3Client(gateway, ""), noBucket.keys, noBucket.code, noBucket.index(), CloudState(null), { null }, { false }, CloudDestination("127.0.0.1", "missing-bucket", ""))
             val r = engine(target).run(listOf(phone.add(1)))
             assertEquals(BackupEnd.Cloud(CloudWhy.NO_BUCKET), r.end)
         } finally {
@@ -332,7 +336,7 @@ class BucketBackupEngineTest {
 
     @Test
     fun aBucketThatHoldsAnotherBackupIsRefusedAndOneWithoutAMarkerToo() {
-        val r = engine(rig.target(repoCheck = CloudRepo.check(com.markfoundry.gallery.vault.RecoveryCode.generate()))).run(listOf(phone.add(1)))
+        val r = engine(rig.target(code = CloudCode.generate())).run(listOf(phone.add(1)))
         assertEquals(BackupEnd.Cloud(CloudWhy.WRONG_CODE), r.end)
         assertTrue(rig.server.requests.none { it.method == "PUT" })
         rig.server.objects.remove("repo.json")

@@ -6,20 +6,32 @@ import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.security.GeneralSecurityException
+
+/** What reading the bucket's index found: the merged entries, and what is wrong with it (docs/CLOUD_BACKUP.md section 5). */
+class IndexRead(
+    val entries: List<CloudEntry>,
+    /** Segments listed in the bucket. */
+    val segments: Int,
+    /** Segments that did not open or did not parse: entries may be missing with them. */
+    val unreadable: Int,
+    /** Sequence numbers from 1 to the highest seen that no segment carries (a segment is gone), minus those another segment replaces. */
+    val gaps: List<Int>,
+    val maxSeq: Int,
+)
 
 /**
  * The index of what is in the bucket, written as small encrypted segments (docs/CLOUD_BACKUP.md section 5). An entry is put in a
- * local journal, sealed, **before** its object is completed, so a run that dies after uploading loses none: the next run's
- * [flush] writes what the journal holds. A segment is up to [SEGMENT] entries; [flush] is asked every [FLUSH_EVERY] files and
- * at the end of a run. The journal holds nothing readable (each entry is sealed with a key made from the master key).
- * [journal] null: no file (a reader, or a test that does not need one).
+ * local journal, sealed, **after** its object is complete and its length checked, and a run that dies in between is recovered from the
+ * bucket's own object list and the object's metadata block. A segment is up to [SEGMENT] entries, numbered from 1 ([CloudState.nextSeq]);
+ * [flush] is asked every [FLUSH_EVERY] files and at the end of a run. The journal holds nothing readable (each entry is sealed with a key
+ * made from the master key). [journal] null: no file (a test that does not need one).
  */
 class CloudIndex(
     private val s3: S3Client,
     private val keys: CloudKeys,
     private val journal: File?,
+    private val state: CloudState = CloudState(null),
     private val random: () -> ByteArray = { Rng.bytes(16) },
 ) {
     private val pending = ArrayList<CloudEntry>()
@@ -64,7 +76,7 @@ class CloudIndex(
         return pending.size
     }
 
-    /** Puts [entry] in the journal (and makes it durable) before its object is completed. */
+    /** Puts [entry] in the journal (and makes it durable). */
     @Synchronized
     fun add(entry: CloudEntry) {
         load()
@@ -91,48 +103,74 @@ class CloudIndex(
 
     private fun rewrite() {
         val file = journal ?: return
-        if (pending.isEmpty()) {
-            file.delete()
-            return
-        }
         file.delete()
         for (e in pending) append(e)
     }
 
     /**
-     * Uploads what the journal holds as segments (256 entries at most each) and empties the journal as each is stored. A
+     * Uploads what the journal holds as numbered segments (256 entries at most each) and empties the journal as each is stored. A
      * failure leaves the rest in the journal for the next time, and throws.
      */
     @Synchronized
     fun flush() {
         load()
+        if (pending.isEmpty()) return
+        // A phone that never looked at the bucket's own segments (a new phone, or a lost state file) must not number from 1.
+        if (!state.seqKnown()) state.setNextSeq(read().maxSeq + 1)
         while (pending.isNotEmpty()) {
             val batch = pending.take(SEGMENT)
-            val plain = CloudEntry.lines(batch)
-            val sealed = CloudSeal.seal(keys.master(), CloudFormat.KIND_INDEX, CloudFormat.NO_ID, plain)
+            val seq = state.nextSeq()
+            val sealed = CloudSeal.seal(keys.master(), CloudFormat.KIND_INDEX, CloudFormat.NO_ID, CloudEntry.segment(seq, batch))
             s3.put("x/" + CloudKeys.hex(random()), sealed)
+            // The number is spent only once the segment is stored: a failed upload leaves no gap.
+            state.setNextSeq(seq + 1)
             repeat(batch.size) { pending.removeAt(0) }
             rewrite()
         }
     }
 
-    /** Every entry of every segment, merged by id (a reader's view). A segment that does not open is skipped. */
-    fun readAll(): List<CloudEntry> {
+    /** Every segment of the bucket, read: the merged entries and what is wrong. Nothing is skipped without being counted. */
+    fun read(): IndexRead {
         val all = ArrayList<CloudEntry>()
+        val seqs = HashSet<Int>()
+        val replaced = HashSet<Int>()
+        var unreadable = 0
+        val listed = s3.listAll("x/")
         val master = keys.master()
         try {
-            for (o in s3.listAll("x/")) {
-                val bytes = s3.get(o.key) ?: continue
-                try {
-                    all += CloudEntry.parseLines(CloudSeal.open(master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, bytes))
-                } catch (_: CloudCryptoException) {
+            for (o in listed) {
+                val bytes = s3.get(o.key)
+                if (bytes == null) {
+                    unreadable++
                     continue
+                }
+                try {
+                    val seg = CloudEntry.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, bytes))
+                    all += seg.entries
+                    if (seg.seq > 0) seqs += seg.seq
+                    replaced += seg.replaces
+                } catch (_: CloudCryptoException) {
+                    unreadable++
                 }
             }
         } finally {
             master.fill(0)
         }
-        return CloudEntry.merge(all)
+        val max = seqs.maxOrNull() ?: 0
+        val gaps = (1..max).filter { it !in seqs && it !in replaced }
+        return IndexRead(CloudEntry.merge(all), listed.size, unreadable, gaps, max)
+    }
+
+    /** The merged entries of the bucket's index (a reader's view); see [read] for what it could not read. */
+    fun readAll(): List<CloudEntry> = read().entries
+
+    /** The ids a reader of the bucket already found (a reconcile read them): [ensureIndexed] need not read the segments again. */
+    @Synchronized
+    fun seed(ids: Collection<String>) {
+        load()
+        val set = known ?: HashSet<String>().also { known = it }
+        set.addAll(ids)
+        pending.mapTo(set) { it.id }
     }
 
     /** Adds [entry] unless the bucket's index (or this run's journal) has its id already. Reads the segments once. */
@@ -152,48 +190,5 @@ class CloudIndex(
         const val FLUSH_EVERY = 200
         private const val MAX_RECORD = 64 * 1024
         private val AD = "gcb1/journal".toByteArray()
-    }
-}
-
-/** The multipart uploads this phone began and has not finished, so a run after a kill can abort them (`no_backup/cloud-uploads.json`). */
-class UploadLog(private val file: File?) {
-    private val lines = LinkedHashSet<String>()
-    private var loaded = false
-
-    private fun load() {
-        if (loaded) return
-        loaded = true
-        file?.takeIf { it.isFile }?.readLines()?.filter { it.isNotBlank() }?.let(lines::addAll)
-    }
-
-    private fun save() {
-        val f = file ?: return
-        f.parentFile?.mkdirs()
-        if (lines.isEmpty()) {
-            f.delete()
-            return
-        }
-        val tmp = File(f.parentFile, f.name + ".tmp")
-        FileOutputStream(tmp).use { it.write(lines.joinToString("\n").toByteArray()); it.fd.sync() }
-        if (!tmp.renameTo(f)) throw IOException("could not save the upload list")
-    }
-
-    @Synchronized
-    fun add(name: String, uploadId: String) {
-        load()
-        lines += "$name $uploadId"
-        save()
-    }
-
-    @Synchronized
-    fun remove(name: String, uploadId: String) {
-        load()
-        if (lines.remove("$name $uploadId")) save()
-    }
-
-    @Synchronized
-    fun all(): List<Pair<String, String>> {
-        load()
-        return lines.map { it.substringBefore(' ') to it.substringAfter(' ') }
     }
 }

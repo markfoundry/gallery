@@ -7,9 +7,10 @@ import com.markfoundry.gallery.backup.TargetFile
 import com.markfoundry.gallery.backup.TargetFileTooBig
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.net.SigV4
-import com.markfoundry.gallery.vault.Rng
+import com.markfoundry.gallery.domain.BackupRecord
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.security.MessageDigest
 
@@ -31,9 +32,9 @@ class CloudDestination(val host: String, val bucket: String, val prefix: String)
 class BucketBackupTarget(
     private val s3: S3Client,
     private val keys: CloudKeys,
-    private val repoCheck: String,
+    private val code: CloudCode,
     private val index: CloudIndex,
-    private val uploads: UploadLog,
+    private val state: CloudState,
     private val thumbnails: ThumbnailMaker,
     private val isPrivate: (BackupSource) -> Boolean,
     destination: CloudDestination,
@@ -56,57 +57,168 @@ class BucketBackupTarget(
 
     override fun delete(dir: List<String>, name: String): Boolean = false
 
-    /** Ids found by one listing of `o/` when the ledger is empty (a first run, or a lost ledger): answers "already there" without one request per file. */
+    /** Ids and sizes found by one listing of `o/` (a reconcile, or a first run with no ledger row at all): answers "already there" without one request per file. */
     private var listing: Map<String, Long>? = null
     private var partBuffer = ByteArray(0)
 
+    /** Ids the index lists whose object is missing or the wrong length, and not written again by this run. */
+    private val lostIds = HashSet<String>()
+
+    /** Index segments that cannot be read, or numbers no segment carries: files may be missing from the list with them. */
+    private var damagedSegments = 0
+
     // ------------------------------------------------------------------------------------------------------ preflight
 
-    override fun preflight() = guarded {
+    override fun preflight() = startOfRun {
         s3.headBucket()
         val repo = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
-        if (repo == null || repo.check != repoCheck) throw CloudUnavailable(CloudWhy.WRONG_CODE)
+        if (repo == null || repo.version > CloudFormat.VERSION || repo.check != CloudRepo.check(code)) {
+            throw CloudUnavailable(if (repo != null && repo.version > CloudFormat.VERSION) CloudWhy.NEWER_FORMAT else CloudWhy.WRONG_CODE)
+        }
+        checkKeyObject()
         abortStale()
         index.flush()
     }
 
+    /**
+     * The key object must still open to **this phone's** master key. One that does not (a different backup, a changed object) ends the run;
+     * one that is gone is written again from the phone's own master and read back, since nothing else can open the files without it.
+     */
+    private fun checkKeyObject() {
+        val master = keys.master()
+        try {
+            var obj = s3.get("k", limit = 4096)
+            if (obj == null) {
+                s3.put("k", CloudRepo.wrapMaster(code, master))
+                obj = s3.get("k", limit = 4096) ?: throw CloudUnavailable(CloudWhy.WRONG_CODE)
+            }
+            val opened = try {
+                CloudRepo.unwrapMaster(code, obj)
+            } catch (_: CloudCryptoException) {
+                throw CloudUnavailable(CloudWhy.WRONG_CODE)
+            }
+            val same = MessageDigest.isEqual(opened, master)
+            opened.fill(0)
+            if (!same) throw CloudUnavailable(CloudWhy.WRONG_CODE)
+        } finally {
+            master.fill(0)
+        }
+    }
+
     /** Aborts the uploads a kill left (they are billed as storage): ours by the id this phone kept, and anyone else's only when a day old. */
     private fun abortStale() {
-        for ((name, uploadId) in uploads.all()) {
+        for ((name, uploadId) in state.all()) {
             s3.abort(name, uploadId)
-            uploads.remove(name, uploadId)
+            state.remove(name, uploadId)
         }
         val cutoff = now() - FOREIGN_UPLOAD_AGE_MS
         for (u in s3.listUploads("o/")) if (u.initiatedMs in 1 until cutoff) s3.abort(u.key, u.uploadId)
     }
 
-    override fun planned(pending: Int, ledgerRows: Int) {
+    // --------------------------------------------------------------------------------------------------------- reconcile
+
+    /**
+     * Once in a while (never yet, or [RECONCILE_EVERY_MS] since the last time) the index is read and set beside the bucket's own list of
+     * objects: what the index names and the bucket no longer holds is **lost** (the planner then queues the file again, if it is still
+     * on the phone; [lostCount] says what stays missing), and an object the index does not name (a kill between the last byte and the
+     * entry, or a segment that is gone) is added back from its own metadata block. Costs about one request per 1,000 files plus one per
+     * segment. A bucket that cannot be asked right now (offline) only means it is not done this time.
+     */
+    override fun prepare(ledgerRows: Int) {
+        // What an earlier check found missing stays in the words (and in the plan) until a later check or a new copy says otherwise.
+        lostIds.clear()
+        lostIds += state.lostIds()
+        damagedSegments = state.damagedSegments()
         listing = null
-        if (ledgerRows > 0 || pending == 0) return
+        val last = state.reconciledAtMs()
+        if (last != 0L && now() - last in 0 until RECONCILE_EVERY_MS) return
+        try {
+            reconcile()
+        } catch (e: IOException) {
+            // A bucket that refuses (a wrong key, a missing bucket) or a stop ends the run; one that cannot be reached right now is only not looked at this time.
+            val c = CloudErrors.classify(e)
+            if (c is CloudFailure || c is InterruptedIOException) throw c
+        }
+    }
+
+    private fun reconcile() {
+        val objects = s3.listAll("o/").associate { it.key.removePrefix("o/") to it.size }
+        val read = index.read()
+        val named = read.entries.mapTo(HashSet()) { it.id }
+        val missing = read.entries.filter { objects[it.id] != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, it.size) }.mapTo(LinkedHashSet()) { it.id }
+        index.seed(named)
+        for (hex in objects.keys.filter { it !in named }.take(MAX_ADOPTED)) adopt(hex, objects.getValue(hex))
+        lostIds.clear()
+        lostIds += missing
+        // A segment that does not open also leaves a gap (its number is unknown), so the larger of the two is the damage, not their sum.
+        damagedSegments = maxOf(read.unreadable, read.gaps.size)
+        listing = objects
+        state.setReconciled(now(), read.maxSeq + 1, lostIds, damagedSegments)
+    }
+
+    /** An object of `o/` that no index entry names: its own metadata block says what it is (an object of someone else's, or one that does not open, is left alone). */
+    private fun adopt(hex: String, length: Long) {
+        val id = CloudKeys.fromHex(hex)?.takeIf { it.size == CloudFormat.ID_BYTES } ?: return
+        val entry = metaOf(id, hex) ?: return
+        if (CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, entry.size) != length) return
+        index.add(entry.copy(atMs = now()))
+    }
+
+    /** What the object's authenticated metadata block says (one ranged read of its first [CloudFormat.dataStart] bytes), or null when it is not there or does not open. */
+    private fun metaOf(id: ByteArray, hex: String): CloudEntry? {
+        val first = s3.firstBytes("o/$hex", CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)) ?: return null
+        val master = keys.master()
+        return try {
+            CloudEntry.fromJson(String(CloudFormat.openMeta(master, id, first), Charsets.UTF_8))?.takeIf { it.id == hex }
+        } catch (_: CloudCryptoException) {
+            null
+        } finally {
+            master.fill(0)
+        }
+    }
+
+    override fun isThere(record: BackupRecord): Boolean = record.destPath.removePrefix("o/") !in lostIds
+
+    override fun lostCount(): Int = lostIds.size + damagedSegments
+
+    override fun planned(pending: Int, ledgerRows: Int) {
+        if (ledgerRows > 0 || pending == 0 || listing != null) return
         // No row at all: every id is looked for. One listing of the objects answers for all of them.
         listing = try {
-            guarded { s3.listAll("o/").associate { it.key.removePrefix("o/") to it.size } }
+            startOfRun { s3.listAll("o/").associate { it.key.removePrefix("o/") to it.size } }
         } catch (e: IOException) {
-            if (e is CloudFailure) throw e
+            if (e is CloudFailure || e is InterruptedIOException) throw e
             null
         }
     }
 
     // --------------------------------------------------------------------------------------------------- lost ledger
 
-    override fun alreadyHas(source: BackupSource): Boolean = guarded {
+    /**
+     * Is this file's object in the bucket already (a lost ledger, or a kill after the last byte and before the ledger write)? Its length
+     * must be the one this file makes, **and** its own metadata block must open to this file's id, size and modified time: a same-length
+     * object is not taken on its looks. A bucket that cannot be asked right now answers "no" (the file is then uploaded, which the same
+     * id makes harmless); one that cannot be used at all ends the run.
+     */
+    override fun alreadyHas(source: BackupSource): Boolean {
         val id = keys.id(source.key, source.sizeBytes, source.modifiedMs)
         val hex = CloudKeys.hex(id)
         val expected = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, source.sizeBytes)
-        val known = listing
-        val found = if (known != null) {
-            known[hex] == expected
-        } else {
-            val head = s3.head("o/$hex")
-            head != null && head.length == expected && (head.tag == null || head.tag == keys.tag(id, source.sizeBytes, source.modifiedMs))
+        try {
+            return guarded {
+                val known = listing
+                val sameLength = if (known != null) known[hex] == expected else s3.head("o/$hex")?.length == expected
+                val meta = if (sameLength) metaOf(id, hex)?.takeIf { it.size == source.sizeBytes && it.modifiedMs == source.modifiedMs } else null
+                if (meta != null) {
+                    index.ensureIndexed(entryOf(source, hex, thumbnail = meta.thumbnail, sha256 = null))
+                    lostIds.remove(hex)
+                }
+                meta != null
+            }
+        } catch (e: IOException) {
+            if (e is CloudFailure || e is InterruptedIOException) throw e
+            return false
         }
-        if (found) index.ensureIndexed(entryOf(source, hex, thumbnail = s3.head("t/$hex") != null, sha256 = null))
-        found
     }
 
     override fun pathFor(source: BackupSource): String = "o/" + CloudKeys.hex(keys.id(source.key, source.sizeBytes, source.modifiedMs))
@@ -152,16 +264,14 @@ class BucketBackupTarget(
         init {
             if (partBuffer.size < capacity) partBuffer = ByteArray(maxOf(capacity, MIN_PART))
             buf = partBuffer
-            val salt = Rng.bytes(CloudFormat.SALT)
-            val header = CloudFormat.header(CloudFormat.KIND_ORIGINAL, salt)
             val master = keys.master()
-            val key = keys.objectKey(CloudFormat.KIND_ORIGINAL, id, salt)
+            val fresh = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
             val block = try {
-                CloudFormat.sealMeta(master, id, header, entry.blockJson())
+                CloudFormat.sealMeta(master, id, fresh.header, entry.blockJson())
             } finally {
                 master.fill(0)
             }
-            sealing = SealingOutputStream(Sink(), key, header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL))
+            sealing = SealingOutputStream(Sink(), fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), source.sizeBytes)
         }
 
         private fun sealThumb(bytes: ByteArray): ByteArray {
@@ -197,7 +307,7 @@ class BucketBackupTarget(
         private fun sendPart() {
             val upload = uploadId ?: s3.createUpload(objectName, meta).also {
                 uploadId = it
-                uploads.add(objectName, it)
+                state.add(objectName, it)
             }
             val number = etags.size + 1
             etags += number to guarded { s3.uploadPart(objectName, upload, number, buf, filled, SigV4.sha256Hex(buf, 0, filled)) }
@@ -228,19 +338,21 @@ class BucketBackupTarget(
 
         override fun commit(name: String, modifiedMs: Long) {
             guarded {
+                // The order is the point: thumbnail, then the object, then its length, and only then the entry. A kill in between leaves an
+                // object no entry names (found again from the object list and its metadata block), never an entry whose object is not there.
                 thumbSealed?.let { s3.put("t/$hex", it) }
-                // The entry is in the journal before the object exists: a kill after this leaves a dangling entry, never a lost one.
-                index.add(entry.copy(sha256 = CloudKeys.hex(sha.digest()), atMs = now()))
                 val upload = uploadId
                 if (upload == null) {
                     s3.put(objectName, buf, filled, meta, SigV4.sha256Hex(buf, 0, filled))
                 } else {
                     s3.complete(objectName, upload, etags)
-                    uploads.remove(objectName, upload)
+                    state.remove(objectName, upload)
                 }
                 closed = true
                 val head = s3.head(objectName)
                 if (head == null || head.length != total) throw IOException("the stored object is not the length it should be")
+                index.add(entry.copy(sha256 = CloudKeys.hex(sha.digest()), atMs = now()))
+                lostIds.remove(hex)
                 if (index.pendingCount() >= flushEvery) flushQuietly()
             }
         }
@@ -250,7 +362,7 @@ class BucketBackupTarget(
             if (upload != null && !closed) {
                 try {
                     s3.abort(objectName, upload)
-                    uploads.remove(objectName, upload)
+                    state.remove(objectName, upload)
                 } catch (_: IOException) {
                     // It stays in the upload list: the next run's preflight aborts it.
                 }
@@ -271,11 +383,27 @@ class BucketBackupTarget(
 
     override fun finishRun() {
         try {
+            state.setLoss(lostIds, damagedSegments)
+        } catch (_: IOException) {
+            // Kept in memory for this run's words; the next check finds it again.
+        }
+        try {
             index.flush()
         } catch (_: IOException) {
             // Kept in the journal; the next run's preflight stores it.
         } catch (_: RuntimeException) {
         }
+    }
+
+    /**
+     * The first requests of a run (and the look at the bucket's records): whatever stops them for any reason other than a stop ends the run
+     * as "cannot be used", since nothing else of the run can go on either. A stop is passed on.
+     */
+    private inline fun <T> startOfRun(block: () -> T): T = try {
+        guarded(block)
+    } catch (e: IOException) {
+        if (e is CloudFailure || e is InterruptedIOException) throw e
+        throw CloudUnavailable(CloudWhy.NO_CONNECTION, e)
     }
 
     /** Turns what the bucket or the network said into the engine's failure classes, and ends a run once three requests in a row have kept failing. */
@@ -296,6 +424,8 @@ class BucketBackupTarget(
         const val MAX_PART = 64 * 1024 * 1024
         private const val BREAKER = 3
         private const val FOREIGN_UPLOAD_AGE_MS = 24L * 60 * 60 * 1000
+        const val RECONCILE_EVERY_MS = 7L * 24 * 60 * 60 * 1000
+        private const val MAX_ADOPTED = 500
 
         /** `max(8 MiB, ceil(length / 9000))`: stays under every provider's 10,000-part limit. */
         fun partSize(objectLength: Long): Int {

@@ -1,0 +1,133 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.net.BucketCredentials
+import com.markfoundry.gallery.net.FakeS3Server
+import com.markfoundry.gallery.net.FakeS3Server.Fault
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** The setup form's steps against a bucket: look first, make a repository only in an empty folder, never write over what is there. */
+class CloudSetupTest {
+    @get:Rule val tmp = TemporaryFolder()
+    private val rig by lazy { CloudRig(tmp.newFolder()) }
+
+    @After
+    fun stop() = rig.close()
+
+    private fun puts() = rig.server.requests.filter { it.method == "PUT" || it.method == "POST" || it.method == "DELETE" }
+
+    @Test
+    fun anEmptyFolderIsNewAndProbingWritesNothing() {
+        assertEquals(CloudSetup.Probe.New, CloudSetup.probe(rig.s3()))
+        assertTrue(puts().isEmpty())
+    }
+
+    @Test
+    fun aFolderWithOtherFilesButNoMarkerIsNotEmptyAndNothingIsMadeThere() {
+        rig.server.objects["o/" + "a".repeat(64)] = FakeS3Server.Stored(ByteArray(10), emptyMap())
+        assertEquals(CloudSetup.Probe.NotEmpty, CloudSetup.probe(rig.s3()))
+        assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(rig.s3(), rig.code, rig.master))
+        assertTrue(puts().isEmpty())
+        // Only the user's own photos in the bucket root are just as much "not empty".
+        rig.server.objects.clear()
+        rig.server.objects["holiday.jpg"] = FakeS3Server.Stored(ByteArray(10), emptyMap())
+        assertEquals(CloudSetup.Probe.NotEmpty, CloudSetup.probe(rig.s3()))
+    }
+
+    @Test
+    fun aRepositoryWithItsMarkerIsExistingAndAKeyObjectAloneIsPartial() {
+        rig.writeRepo()
+        assertEquals(CloudSetup.Probe.Existing(CloudRepo.check(rig.code)), CloudSetup.probe(rig.s3()))
+        rig.server.objects.remove("repo.json")
+        assertEquals(CloudSetup.Probe.Partial, CloudSetup.probe(rig.s3()))
+        rig.server.objects.remove("k")
+        rig.server.objects["x/" + "0".repeat(32)] = FakeS3Server.Stored(ByteArray(10), emptyMap())
+        assertEquals("data without a marker or a key", CloudSetup.Probe.NotEmpty, CloudSetup.probe(rig.s3()))
+    }
+
+    @Test
+    fun aRepoJsonOfANewerFormatIsRefusedAndOneThatIsNotOursIsNotEmpty() {
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":2,"check":"x"}""".toByteArray(), emptyMap())
+        val probe = CloudSetup.probe(rig.s3()) as CloudSetup.Probe.Failed
+        assertEquals(CloudWhy.NEWER_FORMAT, probe.why)
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("hello".toByteArray(), emptyMap())
+        assertEquals(CloudSetup.Probe.NotEmpty, CloudSetup.probe(rig.s3()))
+    }
+
+    @Test
+    fun creatingWritesTheKeyObjectReadsItBackAndThenTheMarkerLast() {
+        assertEquals(CloudSetup.Created.Done, CloudSetup.create(rig.s3(), rig.code, rig.master))
+        assertArrayEquals(rig.master, CloudRepo.unwrapMaster(rig.code, rig.objectBytes("k")))
+        assertEquals(CloudRepo.check(rig.code), CloudRepo.parseRepo(rig.objectBytes("repo.json"))!!.check)
+        val order = rig.server.requests.filter { it.method == "PUT" }.map { it.key }
+        assertEquals(listOf("k", "repo.json"), order)
+        val getK = rig.server.requests.indexOfFirst { it.method == "GET" && it.key == "k" }
+        val putMarker = rig.server.requests.indexOfFirst { it.method == "PUT" && it.key == "repo.json" }
+        assertTrue("k was read back before repo.json was written", getK in 0 until putMarker)
+    }
+
+    @Test
+    fun aKeyObjectThatCannotBeReadBackStopsSetupBeforeTheMarker() {
+        // The write was acknowledged and the object is not there when asked for: nothing is built on it.
+        rig.server.inject(times = 1, fault = Fault.Status(404, "NoSuchKey")) { it.method == "GET" && it.key == "k" }
+        val result = CloudSetup.create(rig.s3(), rig.code, rig.master)
+        assertTrue(result is CloudSetup.Created.Failed)
+        assertFalse(rig.server.objects.containsKey("repo.json"))
+    }
+
+    @Test
+    fun aKeyObjectThatIsNotOursIsNeverWrittenOverAndNoMarkerIsMade() {
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, CloudRepo.newMaster()), emptyMap())
+        val before = rig.objectBytes("k")
+        assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(rig.s3(), rig.code, rig.master))
+        assertArrayEquals(before, rig.objectBytes("k"))
+        assertFalse(rig.server.objects.containsKey("repo.json"))
+    }
+
+    @Test
+    fun aHalfMadeSetupIsFinishedOnlyWithItsOwnCodeAndAnotherCodeIsOccupied() {
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, rig.master), emptyMap())
+        assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(rig.s3(), CloudCode.generate(), rig.master))
+        assertFalse(rig.server.objects.containsKey("repo.json"))
+        assertEquals(CloudSetup.Created.Done, CloudSetup.create(rig.s3(), rig.code, rig.master))
+        assertTrue(rig.server.objects.containsKey("repo.json"))
+    }
+
+    @Test
+    fun aMarkerThatAppearedBetweenTheProbeAndTheWriteIsNeverWrittenOver() {
+        rig.writeRepo()
+        val before = rig.objectBytes("repo.json")
+        assertEquals(CloudSetup.Created.Occupied, CloudSetup.create(rig.s3(), CloudCode.generate(), CloudRepo.newMaster()))
+        assertArrayEquals(before, rig.objectBytes("repo.json"))
+        assertTrue(puts().isEmpty())
+    }
+
+    @Test
+    fun theRecoveryCodeOpensTheRepositoryAndAWrongCodeIsToldBeforeAnyRequest() {
+        rig.writeRepo()
+        val ok = CloudSetup.open(rig.s3(), rig.code, CloudRepo.check(rig.code)) as CloudSetup.Opened.Ok
+        assertArrayEquals(rig.master, ok.master)
+        val before = rig.server.requests.size
+        assertEquals(CloudSetup.Opened.WrongCode, CloudSetup.open(rig.s3(), CloudCode.generate(), CloudRepo.check(rig.code)))
+        assertEquals("a wrong code is known from the marker alone", before, rig.server.requests.size)
+        // With the marker's check equal, the key object is still the real test: a key object of another code does not open.
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(CloudCode.generate(), rig.master), emptyMap())
+        assertEquals(CloudSetup.Opened.WrongCode, CloudSetup.open(rig.s3(), rig.code, CloudRepo.check(rig.code)))
+        // A half-made repository has no marker: its key object alone is tried.
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, rig.master), emptyMap())
+        assertTrue(CloudSetup.open(rig.s3(), rig.code, null) is CloudSetup.Opened.Ok)
+    }
+
+    @Test
+    fun aKeyThatMayNotListOrAnUnknownBucketComesBackAsWhatIsWrong() {
+        val wrong = rig.s3(BucketCredentials("WRONGKEYID000001", "wrong" + "secretvalue"))
+        assertEquals(CloudWhy.WRONG_KEY, (CloudSetup.probe(wrong) as CloudSetup.Probe.Failed).why)
+        assertTrue(rig.server.requests.none { it.method == "PUT" })
+    }
+}

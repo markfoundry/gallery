@@ -1,0 +1,370 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.backup.BackupEnd
+import com.markfoundry.gallery.backup.BackupEngine
+import com.markfoundry.gallery.backup.BackupMessage
+import com.markfoundry.gallery.backup.BackupMessages
+import com.markfoundry.gallery.backup.MemoryLedger
+import com.markfoundry.gallery.backup.Phone
+import com.markfoundry.gallery.domain.BackupArrangement
+import com.markfoundry.gallery.net.FakeS3Server
+import com.markfoundry.gallery.net.FakeS3Server.Fault
+import java.time.ZoneId
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * What the cloud destination does when its records and the bucket disagree, when the key object is not what the phone expects, and when
+ * the phone's clock or a provider's answers are not as hoped. Everything runs the real engine and target against the signature-checking fake.
+ */
+class CloudResilienceTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+    private val phone = Phone()
+    private val ledger = MemoryLedger()
+    private var clock = 1_800_000_000_000L
+    private val day = 24L * 3_600_000
+
+    @After
+    fun stop() = rig.close()
+
+    private fun engine(target: BucketBackupTarget = rig.target()) = BackupEngine(target, ledger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }
+
+    // ------------------------------------------------------------------------------------------------ the order of a commit
+
+    @Test
+    fun aKillBetweenTheLastByteAndTheEntryLeavesAnObjectTheNextRunFindsAgain() {
+        val a = phone.add(1, size = 400)
+        var headsDead = true
+        // The length check after the object is complete never gets an answer: the object is stored, no entry names it, the ledger has no row.
+        rig.server.inject(times = 1000, fault = Fault.Drop) { headsDead && it.method == "HEAD" && it.key == "o/" + rig.idOf(a) }
+        val first = engine().run(listOf(a))
+        assertEquals(1, first.failed)
+        assertTrue(rig.objectKeys().contains("o/" + rig.idOf(a)))
+        assertTrue("no entry before the length is known", rig.indexEntries().isEmpty())
+        assertTrue(ledger.records(rig.target().id).isEmpty())
+        headsDead = false
+        val putsOfObjects = rig.server.requests("PUT", "o/").size
+        val second = engine().run(listOf(a))
+        assertEquals(1, second.alreadyThere)
+        assertEquals(0, second.copied)
+        assertEquals("the object is not uploaded again", putsOfObjects, rig.server.requests("PUT", "o/").size)
+        assertEquals(listOf(rig.idOf(a)), rig.indexEntries().map { it.id })
+    }
+
+    @Test
+    fun anObjectNoEntryNamesIsAddedBackFromItsOwnMetadataBlockEvenWhenTheFileIsGoneFromThePhone() {
+        val a = phone.add(1, name = "IMG_77.jpg", size = 400)
+        rig.server.inject(times = 1000, fault = Fault.Drop) { it.method == "HEAD" && it.key == "o/" + rig.idOf(a) }
+        assertEquals(1, engine().run(listOf(a)).failed)
+        assertTrue(rig.indexEntries().isEmpty())
+        rig.server.objects.keys.removeAll { it.startsWith("t/") }
+        rig.nowMs += 8 * day
+        val r = engine().run(emptyList())
+        assertEquals(BackupEnd.Complete, r.end)
+        val e = rig.indexEntries().single()
+        assertEquals("IMG_77.jpg", e.name)
+        assertEquals(rig.idOf(a), e.id)
+        assertEquals(400L, e.size)
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ loss
+
+    @Test
+    fun anEntryWhoseObjectIsGoneIsUploadedAgainWhileTheFileIsStillOnThePhone() {
+        val a = phone.add(1, size = 400)
+        val b = phone.add(2, size = 400)
+        assertEquals(2, engine().run(listOf(a, b)).copied)
+        rig.server.objects.remove("o/" + rig.idOf(a))
+        rig.nowMs += 8 * day
+        val r = engine().run(listOf(a, b))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(1, r.copied)
+        assertEquals("nothing is missing any more", 0, r.lost)
+        assertArrayEquals(phone.content(1), rig.openOriginal(rig.idOf(a)))
+        assertNull(BackupMessages.finish(r, ""))
+        assertTrue("the repair is written down: the phone no longer holds the id as lost", rig.state().lostIds().isEmpty())
+        assertEquals("and it stays put on the next run", 0, engine().run(listOf(a, b)).lost)
+    }
+
+    @Test
+    fun anEntryWhoseObjectIsGoneAndWhoseFileIsGoneTooIsAReportedLossEveryRunUntilACheckSaysOtherwise() {
+        val a = phone.add(1, size = 400)
+        val b = phone.add(2, size = 400)
+        engine().run(listOf(a, b))
+        rig.server.objects.remove("o/" + rig.idOf(a))
+        rig.nowMs += 8 * day
+        val r = engine().run(listOf(b))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(1, r.lost)
+        val words = BackupMessages.finish(r, "")!!
+        assertEquals(BackupMessage.Tone.WARNING, words.tone)
+        assertTrue(words.title, "missing" in words.title)
+        // Days before the next check the run still says so: the loss is kept on the phone, not found once and forgotten.
+        rig.nowMs += day
+        assertEquals(1, engine().run(listOf(b)).lost)
+        // The file comes back on the phone (restored from somewhere): the next run copies it and the loss is gone.
+        val back = engine().run(listOf(a, b))
+        assertEquals(1, back.copied)
+        assertEquals(0, back.lost)
+    }
+
+    @Test
+    fun anObjectOfTheWrongLengthIsLostToo() {
+        val a = phone.add(1, size = 400)
+        engine().run(listOf(a))
+        val key = "o/" + rig.idOf(a)
+        rig.server.objects[key] = FakeS3Server.Stored(rig.server.objects.getValue(key).bytes.copyOf(500), emptyMap())
+        rig.nowMs += 8 * day
+        val r = engine().run(emptyList())
+        assertEquals(1, r.lost)
+    }
+
+    @Test
+    fun aSegmentThatIsGoneShowsAsAGapAndOneThatDoesNotOpenIsCountedAndTheFilesAreStillFound() {
+        val sources = (1L..4L).map { phone.add(it, size = 300) }
+        engine(rig.target(flushEvery = 1)).run(sources)
+        val numbers = rig.segments().associateBy { seqOf(it) }
+        assertEquals(setOf(1, 2, 3, 4), numbers.keys)
+        // Take away the segment with number 2: its entry is rebuilt from the object's metadata block, but a gap is a loss of the list.
+        rig.server.objects.remove(numbers.getValue(2))
+        // And ruin another one.
+        rig.server.objects[numbers.getValue(3)] = FakeS3Server.Stored(ByteArray(80), emptyMap())
+        rig.nowMs += 8 * day
+        val read = rig.index().read()
+        assertEquals("2 is gone, and 3 cannot be read so its number is not seen either", listOf(2, 3), read.gaps)
+        assertEquals(1, read.unreadable)
+        assertEquals(4, read.maxSeq)
+        val r = engine().run(sources)
+        assertEquals(2, r.lost)
+        assertEquals("every file is in the list again", 4, rig.indexEntries().size)
+        assertEquals(0, r.copied)
+    }
+
+    private fun seqOf(segmentKey: String): Int {
+        val read = CloudEntry.parseSegment(CloudSeal.open(rig.master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, rig.server.objects.getValue(segmentKey).bytes))
+        return read.seq
+    }
+
+    @Test
+    fun aNewPhoneContinuesTheSegmentNumbersOfTheBucketAndNeverStartsFromOne() {
+        val sources = (1L..3L).map { phone.add(it, size = 300) }
+        engine(rig.target(flushEvery = 1)).run(sources)
+        // The phone lost its state file (a reinstall, a new phone with the same key and code).
+        rig.stateFile.delete()
+        rig.journal.delete()
+        val later = phone.add(9, size = 300)
+        engine(rig.target(flushEvery = 1)).run(sources + later)
+        val read = rig.index().read()
+        assertEquals(emptyList<Int>(), read.gaps)
+        assertEquals(0, read.unreadable)
+        val seqs = rig.segments().map { seqOf(it) }
+        assertEquals("every number once", seqs.size, seqs.toSet().size)
+        assertEquals(4, read.maxSeq)
+    }
+
+    @Test
+    fun aPhoneThatCouldNotCheckTheBucketStillNumbersItsSegmentsFromTheBucketsOwn() {
+        val sources = (1L..3L).map { phone.add(it, size = 300) }
+        engine(rig.target(flushEvery = 1)).run(sources)
+        rig.stateFile.delete()
+        rig.journal.delete()
+        // The listing of the objects fails, so the check is skipped: the segments are still read before one is written.
+        rig.server.inject(times = 1000, fault = Fault.Drop) { it.method == "GET" && it.has("list-type") && "o%2F" in it.query }
+        engine(rig.target(flushEvery = 1)).run(sources + phone.add(9, size = 300))
+        val seqs = rig.segments().map { seqOf(it) }
+        assertEquals("every number once", seqs.size, seqs.toSet().size)
+        assertEquals(listOf(1, 2, 3, 4), seqs.sorted())
+    }
+
+    @Test
+    fun theCheckIsMadeEveryFewDaysAndNotEveryRunAndAnOfflineCheckDoesNotEndTheRun() {
+        val a = phone.add(1, size = 300)
+        engine().run(listOf(a))
+        fun lists() = rig.server.requests("GET").count { it.has("list-type") }
+        assertEquals("the first run listed the objects and the segments", 2, lists())
+        val checked = rig.state().reconciledAtMs()
+        engine().run(listOf(a))
+        assertEquals("a second run the same day lists nothing", 2, lists())
+        // Offline for the listings after the week is over: the run goes on, and the check is tried again next time.
+        rig.nowMs += 8 * day
+        var offline = true
+        rig.server.inject(times = 1000, fault = Fault.Drop) { offline && it.method == "GET" && it.has("list-type") }
+        val b = phone.add(2, size = 300)
+        val r = engine().run(listOf(a, b))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(1, r.copied)
+        assertEquals("not done, so not marked as done", checked, rig.state().reconciledAtMs())
+        offline = false
+        engine().run(listOf(a, b))
+        assertEquals(rig.nowMs, rig.state().reconciledAtMs())
+    }
+
+    @Test
+    fun aBucketThatCannotBeAskedAtTheStartEndsTheRunAsNoConnectionAndAStopIsAStop() {
+        val a = phone.add(1, size = 300)
+        rig.server.inject(times = 1000, fault = Fault.Drop) { it.method == "HEAD" && it.key.isEmpty() }
+        assertEquals(BackupEnd.Cloud(CloudWhy.NO_CONNECTION), engine().run(listOf(a)).end)
+        rig.stopped = true
+        assertEquals("a stop asked while the bucket is looked at", BackupEnd.Stopped, engine().run(listOf(a)).end)
+    }
+
+    // ------------------------------------------------------------------------------------------- the key object and the repo
+
+    @Test
+    fun aKeyObjectThatOpensToAnotherMasterKeyEndsTheRunBeforeAnythingIsWritten() {
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, CloudRepo.newMaster()), emptyMap())
+        val r = engine().run(listOf(phone.add(1)))
+        assertEquals(BackupEnd.Cloud(CloudWhy.WRONG_CODE), r.end)
+        assertTrue(rig.server.requests.none { it.method == "PUT" })
+    }
+
+    @Test
+    fun aKeyObjectThatDoesNotOpenAtAllEndsTheRunToo() {
+        val bytes = rig.objectBytes("k").also { it[it.size - 1] = (it[it.size - 1].toInt() xor 1).toByte() }
+        rig.server.objects["k"] = FakeS3Server.Stored(bytes, emptyMap())
+        assertEquals(BackupEnd.Cloud(CloudWhy.WRONG_CODE), engine().run(listOf(phone.add(1))).end)
+        assertTrue(rig.server.requests.none { it.method == "PUT" })
+    }
+
+    @Test
+    fun aKeyObjectThatWentMissingIsWrittenAgainFromThePhonesOwnKeyAndReadBack() {
+        rig.server.objects.remove("k")
+        val r = engine().run(listOf(phone.add(1)))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(1, r.copied)
+        assertArrayEquals(rig.master, CloudRepo.unwrapMaster(rig.code, rig.objectBytes("k")))
+        assertTrue("it was read back before the first upload", rig.server.requests.indexOfFirst { it.method == "PUT" && it.key == "k" } < rig.server.requests.indexOfFirst { it.method == "PUT" && it.key.startsWith("o/") })
+    }
+
+    @Test
+    fun aRepositoryOfANewerFormatIsRefusedAndNothingIsChanged() {
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":2,"check":"${CloudRepo.check(rig.code)}","future":true}""".toByteArray(), emptyMap())
+        val r = engine().run(listOf(phone.add(1)))
+        assertEquals(BackupEnd.Cloud(CloudWhy.NEWER_FORMAT), r.end)
+        assertTrue(rig.server.requests.none { it.method == "PUT" })
+    }
+
+    @Test
+    fun aRepoJsonWithFieldsThisVersionDoesNotKnowIsStillOurs() {
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":1,"check":"${CloudRepo.check(rig.code)}","note":"x","list":[1,2]}""".toByteArray(), emptyMap())
+        assertEquals(BackupEnd.Complete, engine().run(listOf(phone.add(1))).end)
+    }
+
+    // ------------------------------------------------------------------------------------------------ is it really ours
+
+    @Test
+    fun anObjectOfTheRightLengthThatIsNotThisFilesIsNotTakenForItAndIsReplaced() {
+        val a = phone.add(1, size = 400)
+        val b = phone.add(2, size = 400)
+        engine().run(listOf(a))
+        // b's name holds a's whole object: the same length, a valid object, but its metadata block belongs to another id.
+        rig.server.objects["o/" + rig.idOf(b)] = rig.server.objects.getValue("o/" + rig.idOf(a))
+        val lostLedger = MemoryLedger()
+        val r = BackupEngine(rig.target(), lostLedger, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(b))
+        assertEquals(1, r.copied)
+        assertEquals(0, r.alreadyThere)
+        assertArrayEquals(phone.content(2), rig.openOriginal(rig.idOf(b)))
+    }
+
+    @Test
+    fun anObjectOfTheRightLengthWithGarbageInsideIsNotTakenForTheCopy() {
+        val a = phone.add(1, size = 400)
+        rig.server.objects["o/" + rig.idOf(a)] = FakeS3Server.Stored(ByteArray(CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 400).toInt()), emptyMap())
+        val r = engine().run(listOf(a))
+        assertEquals(1, r.copied)
+        assertArrayEquals(phone.content(1), rig.openOriginal(rig.idOf(a)))
+    }
+
+    @Test
+    fun theSameFileUploadedTwiceNeverSharesAHeaderOrAKey() {
+        val a = phone.add(1, size = 400)
+        engine().run(listOf(a))
+        val first = rig.objectBytes("o/" + rig.idOf(a)).copyOf(CloudFormat.HEADER)
+        rig.server.objects.remove("o/" + rig.idOf(a))
+        val r = BackupEngine(rig.target(), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(a))
+        assertEquals(1, r.copied)
+        val second = rig.objectBytes("o/" + rig.idOf(a)).copyOf(CloudFormat.HEADER)
+        assertNotEquals("the header holds the random salt: a repeated header means a repeated key with the same counters", first.toList(), second.toList())
+        assertArrayEquals(phone.content(1), rig.openOriginal(rig.idOf(a)))
+    }
+
+    @Test
+    fun twoUploadsOfOneIdInARowGiveTwoHeadersAndTheSecondWaitsASecond() {
+        val a = phone.add(1, size = 400)
+        val target = rig.target()
+        fun upload(): ByteArray {
+            val file = target.startFile(a)
+            file.output.write(phone.content(1))
+            file.finish()
+            file.commit("x", 0)
+            return rig.objectBytes("o/" + rig.idOf(a)).copyOf(CloudFormat.HEADER)
+        }
+        val one = upload()
+        val two = upload()
+        assertNotEquals(one.toList(), two.toList())
+        assertTrue("a provider can refuse two quick writes of a name: ${rig.sleeps.sum()} ms", rig.sleeps.sum() >= 800)
+        assertArrayEquals(phone.content(1), rig.openOriginal(rig.idOf(a)))
+    }
+
+    // ----------------------------------------------------------------------------------------------- clock and provider
+
+    @Test
+    fun aPhoneClockAnHourOffIsCorrectedFromTheBucketsOwnTimeAndTheRunGoesOn() {
+        rig.server.maxSkewMs = 15 * 60_000L
+        rig.clockOffsetMs = -3_600_000L
+        val r = engine().run(listOf(phone.add(1, size = 300)))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(1, r.copied)
+        val format = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+        val wrong = rig.server.requests.count {
+            val at = java.time.LocalDateTime.parse(it.headers.getValue("x-amz-date"), format).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+            Math.abs(System.currentTimeMillis() - at) > 15 * 60_000L
+        }
+        assertEquals("only the first request was signed with the phone's own clock", 1, wrong)
+    }
+
+    @Test
+    fun aClockThatStaysWrongEndsTheRunAsTheClock() {
+        // A bucket that refuses every request, whatever time it is signed with, and says the time is the phone's own.
+        rig.server.inject(times = 1000, fault = Fault.Status(403, "RequestTimeTooSkewed", "too far apart")) { true }
+        val r = engine().run(listOf(phone.add(1, size = 300)))
+        assertEquals(BackupEnd.Cloud(CloudWhy.CLOCK), r.end)
+        val words = BackupMessages.finish(r, "")!!
+        assertTrue(words.title, "date and time" in words.title)
+    }
+
+    @Test
+    fun aSignatureThatDoesNotMatchIsWordedAsKeyOrClockOrAddress() {
+        val words = BackupMessages.finish(com.markfoundry.gallery.backup.BackupResult(BackupEnd.Cloud(CloudWhy.WRONG_KEY), 0, 0, 0, 0L, 0), "")!!
+        assertTrue(words.body, "key ID" in words.body && "date and time" in words.body && "endpoint" in words.body)
+    }
+
+    @Test
+    fun anEtagThatIsNotTheMd5OfWhatWasSentFailsTheFileInsteadOfBelievingTheProvider() {
+        rig.server.wrongEtags = true
+        val a = phone.add(1, size = 300)
+        val r = engine().run(listOf(a))
+        assertEquals(1, r.failed)
+        assertEquals(0, r.copied)
+        assertFalse(rig.indexEntries().any { it.id == rig.idOf(a) })
+    }
+
+    @Test
+    fun aRetryOfAWriteWaitsAtLeastASecondEvenWhenTheBucketSaysZero() {
+        val a = phone.add(1, size = 300)
+        rig.server.inject(times = 1, fault = Fault.Status(429, "SlowDown", headers = mapOf("Retry-After" to "0"))) { it.method == "PUT" && it.key == "o/" + rig.idOf(a) }
+        val r = engine().run(listOf(a))
+        assertEquals(1, r.copied)
+        assertTrue("slept ${rig.sleeps.sum()} ms", rig.sleeps.sum() >= 1000)
+    }
+}
