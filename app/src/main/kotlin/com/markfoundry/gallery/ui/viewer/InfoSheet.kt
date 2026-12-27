@@ -17,6 +17,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -404,7 +405,8 @@ private fun DotDateLines(item: MediaItem, dateLine: String?, zone: ZoneId, local
     )
     val time = ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)
     if (time != null || onEditDate != null) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // A flow, not a row: at a large font the time line takes the whole width and Edit goes under it (core-2) instead of off the screen.
+        FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
             if (time != null) {
                 Text(
                     ViewerText.dotTime(item.takenMs, zone, locale, is24h).orEmpty(),
@@ -530,6 +532,7 @@ private fun InfoRow(
 @Composable
 private fun DotInfoRow(r: InfoRowData, shape: Shape) {
     val scheme = MaterialTheme.colorScheme
+    val stacked = stacksTrailing(LocalDensity.current.fontScale)
     Box(r.modifier.fillMaxWidth().dotSegmentOutline(shape).clip(shape.forDot())) {
         Row(
             Modifier
@@ -548,11 +551,17 @@ private fun DotInfoRow(r: InfoRowData, shape: Shape) {
                     val style = if (r.subtitleIsValue) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall
                     Text(r.subtitle, style = style, color = scheme.onSurfaceVariant)
                 }
+                if (stacked) r.trailing?.invoke()
             }
-            r.trailing?.invoke()
+            if (!stacked) r.trailing?.invoke()
         }
     }
 }
+
+/** From this font scale the mono capitals of a row's button take most of the row, so it goes under the text (core-3). */
+internal const val STACK_TRAILING_FROM_SCALE = 1.5f
+
+internal fun stacksTrailing(fontScale: Float): Boolean = fontScale >= STACK_TRAILING_FROM_SCALE
 
 /** Tap (show in folder) and long press (copy) on a details row, or nothing. */
 @OptIn(ExperimentalFoundationApi::class)
