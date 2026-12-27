@@ -102,6 +102,30 @@ class CloudIndexTest {
         assertEquals(10, rig.index().pendingCount())
     }
 
+    /** A journal file that fails the test if anything deletes it: the entries in it are the only record of objects already in the bucket. */
+    private class NeverDeleted(path: String) : java.io.File(path) {
+        override fun delete(): Boolean = throw AssertionError("the journal was deleted before its replacement was in place")
+    }
+
+    @Test
+    fun theJournalIsReplacedWholeNeverDeletedFirstAndALeftoverTempFileIsNotRead() {
+        val journal = NeverDeleted(rig.journal.path)
+        val index = CloudIndex(rig.s3(), rig.keys, journal, CloudState(null))
+        for (n in 1..300) index.add(entry(n))
+        // A kill in the middle of an earlier rewrite left a half-written temp file beside the journal.
+        java.io.File(journal.path + ".tmp").writeBytes(ByteArray(40) { 7 })
+        index.flush()
+        assertEquals(2, rig.segments().size)
+        assertEquals("everything was stored and nothing is kept twice", 0, CloudIndex(rig.s3(), rig.keys, rig.journal, CloudState(null)).pendingCount())
+        for (n in 301..310) index.add(entry(n))
+        rig.server.inject(times = 100, fault = com.markfoundry.gallery.net.FakeS3Server.Fault.Status(403, "AccessDenied")) { it.method == "PUT" }
+        try {
+            index.flush()
+        } catch (_: java.io.IOException) {
+        }
+        assertEquals("the ten that were not stored are all still in the journal", 10, CloudIndex(rig.s3(), rig.keys, rig.journal, CloudState(null)).pendingCount())
+    }
+
     @Test
     fun theSameFileWrittenTwiceIsOneEntryAndTheLatestWins() {
         val index = rig.index()

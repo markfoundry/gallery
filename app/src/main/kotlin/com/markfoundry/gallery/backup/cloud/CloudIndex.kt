@@ -6,6 +6,7 @@ import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import java.security.GeneralSecurityException
 
 /** What reading the bucket's index found: the merged entries, and what is wrong with it (docs/CLOUD_BACKUP.md section 5). */
@@ -89,15 +90,19 @@ class CloudIndex(
         known?.add(entry.id)
     }
 
+    /** One record: its length, then the entry's JSON sealed with the journal key. */
+    private fun record(entry: CloudEntry, key: ByteArray): ByteArray {
+        val blob = Gcm.seal(key, entry.toJson().toByteArray(Charsets.UTF_8), ad)
+        return java.nio.ByteBuffer.allocate(4).putInt(blob.size).array() + blob
+    }
+
     private fun append(entry: CloudEntry) {
         val file = journal ?: return
         file.parentFile?.mkdirs()
         val key = keys.journal()
         try {
-            val blob = Gcm.seal(key, entry.toJson().toByteArray(Charsets.UTF_8), ad)
             FileOutputStream(file, true).use { out ->
-                out.write(java.nio.ByteBuffer.allocate(4).putInt(blob.size).array())
-                out.write(blob)
+                out.write(record(entry, key))
                 out.fd.sync()
             }
         } finally {
@@ -105,10 +110,24 @@ class CloudIndex(
         }
     }
 
+    /**
+     * The journal as [pending] now holds it, put in place whole: written beside it, made durable, then renamed over it, so a kill at any
+     * moment leaves the old journal or the new one and never a missing or half-written one (the entries it holds are the only record of
+     * files whose objects are already in the bucket).
+     */
     private fun rewrite() {
         val file = journal ?: return
-        file.delete()
-        for (e in pending) append(e)
+        val next = File(file.parentFile, file.name + ".tmp")
+        val key = keys.journal()
+        try {
+            FileOutputStream(next).use { out ->
+                for (e in pending) out.write(record(e, key))
+                out.fd.sync()
+            }
+        } finally {
+            key.fill(0)
+        }
+        if (!next.renameTo(file)) throw IOException("could not replace the index journal")
     }
 
     /**
