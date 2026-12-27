@@ -980,6 +980,16 @@ screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,s
 which answers a named scenario and never opens MediaStore, a drive or a backup file; its scenario names are in the activity's
 header. A guard test checks that neither file is in `src/main` and that the manifest entry is the debug one.
 
+**Seen on the emulator in round 5** (emulator-5556, the debug build, harness, light, normal font): `result-putbackgone` with `then
+ask,confirm,putback`: "Put back 9,000 of 9,790 items. 200 are no longer in Trash as Free up space left them (deleted, or moved there
+again), so they stay as they are. 590 are still in Trash. Tap Put them back again for them.", one Open Trash (the primary button, none on
+the note), Put them back, Done, and "2.4 GB is in Trash now. It will be free when Trash is emptied, on 26 Jan." under the headline; and
+`result-changed`: "18 changed since the check and have no checked copy now. They are on this phone or in Trash." with Open Trash. The
+real app (not the harness) was started and then sent `am start` with the launch intent's flags, in front and behind: the old flags left two
+`MainActivity` entries in one task, SINGLE_TOP left one ("intent has been delivered to currently running top-most instance"). Not seen:
+the Moving page again (the run stopped at the confirm; the trailing spoken progress is Compose-only), the Back up page row (it needs a
+drive backup, and the real app on the emulator has none), TalkBack, the new lines in dark or at a large font.
+
 **Seen on the emulator in round 4** (emulator-5556, debug build, harness, light, normal font): `result-rest` ("2,000 moved to Trash. 7,790 items
 stay on this phone, checked until 28 Dec, not moved yet." with "Move 7,790 to Trash"), `result-stopped` ("Stopped: 4,000 moved to Trash.
 5,790 items stay on this phone, checked until 28 Dec, not moved yet." with "Go on"), and `result-putbackgone` (back 9,000, gone 200, still in
