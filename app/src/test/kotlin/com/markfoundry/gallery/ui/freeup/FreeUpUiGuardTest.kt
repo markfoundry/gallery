@@ -211,14 +211,18 @@ class FreeUpUiGuardTest {
 
     @Test
     fun aListThatCannotBeReadSaysNoTryAgainWhereThereIsNoButtonForIt() {
-        // Freed up and the no-match sheet read Free up space's own record and offer no button: they say to open the page again.
-        for (name in listOf("ui/freeup/FreedScreen.kt", "ui/freeup/FreeUpChoices.kt")) {
+        // Freed up and the no-match sheet read Free up space's own record and offer no button: Freed up says to open the page again, the
+        // sheet (which is not a page) says to close it and open it again.
+        for ((name, words) in listOf("ui/freeup/FreedScreen.kt" to "COULD_NOT_READ_LIST", "ui/freeup/FreeUpChoices.kt" to "COULD_NOT_READ_SHEET")) {
             val src = ui().single { it.first == name }.second
-            assertTrue(name, src.contains("FreeUpText.COULD_NOT_READ_LIST"))
+            assertTrue(name, src.contains("FreeUpText.$words"))
             assertFalse(name, Regex("""COULD_NOT_READ\b(?!_)""").containsMatchIn(src))
         }
-        assertFalse(FreeUpText.COULD_NOT_READ_LIST.contains("Try again"))
-        assertFalse(FreeUpText.COULD_NOT_READ_LIST.contains("backed-up"))
+        for (words in listOf(FreeUpText.COULD_NOT_READ_LIST, FreeUpText.COULD_NOT_READ_SHEET)) {
+            assertFalse(words.contains("Try again"))
+            assertFalse(words.contains("backed-up"))
+        }
+        assertFalse(FreeUpText.COULD_NOT_READ_SHEET.contains("page"))
     }
 
     @Test
