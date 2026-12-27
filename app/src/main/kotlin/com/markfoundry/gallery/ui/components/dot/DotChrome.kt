@@ -99,15 +99,20 @@ fun TabTitle(title: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Pushed screens: dot.header for 12 characters or fewer that the sheet has, else mono labelLarge (DESIGN-DOT 5); a heading. */
+/**
+ * Whether a pushed screen's [title] is drawn from dots: it is short enough for dot text ([DotType.MAX_CHARS], the pitch
+ * shrinks to fit the bar) and every letter is on the dot sheet. One rule for every pushed screen, so the title of a page
+ * never changes family from the page next to it; a title that breaks it (a long album name, another script) is mono.
+ */
+fun pushedTitleInDots(title: String): Boolean = title.length <= DotType.MAX_CHARS && DotFont.supports(title)
+
+/** Pushed screens: dot.header when [pushedTitleInDots], else mono labelLarge (DESIGN-DOT 5); a heading. */
 @Composable
 fun PushedTitle(title: String, modifier: Modifier = Modifier) {
     when {
         !LocalUiStyle.current.isDot -> Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.semantics { heading() })
-        title.length <= PUSHED_DOT_CHARS && DotFont.supports(title) ->
+        pushedTitleInDots(title) ->
             DotText(title, DotType.header, modifier, spoken = title, heading = true, fallback = MaterialTheme.typography.titleMedium)
         else -> Text(title.uppercase(), style = MaterialTheme.typography.labelLarge.mono(), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier.semantics { heading() })
     }
 }
-
-private const val PUSHED_DOT_CHARS = 12
