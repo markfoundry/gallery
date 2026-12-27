@@ -221,6 +221,7 @@ class SealingOutputStream(
         emit(last = true)
         finished = true
         hold.fill(0)
+        key.fill(0)
     }
 
     private fun emit(last: Boolean) {
@@ -236,6 +237,7 @@ class SealingOutputStream(
         if (!finished) {
             poisoned = true
             hold.fill(0)
+            key.fill(0)
         }
     }
 }
@@ -308,6 +310,7 @@ class OpeningInputStream(
 /** The keys made from the master key: ids, tags, the object keys and the journal's. */
 class CloudKeys(master: ByteArray) {
     private val master = master.also { require(it.size == 32) }.copyOf()
+    private var wiped = false
     private val idKey = hkdfSha256(master, ByteArray(32), "gcb1/id".toByteArray(), 32)
     private val macKey = hkdfSha256(master, ByteArray(32), "gcb1/mac".toByteArray(), 32)
     private val journalKey = hkdfSha256(master, ByteArray(32), "gcb1/journal".toByteArray(), 32)
@@ -322,6 +325,7 @@ class CloudKeys(master: ByteArray) {
 
     /** The id of a file as it was on the phone: the same for the same key, size and modified time, on every phone with this master key. */
     fun id(sourceKey: String, size: Long, modifiedMs: Long): ByteArray {
+        live()
         val k = sourceKey.toByteArray(Charsets.UTF_8)
         require(k.size <= 0xFFFF)
         return hmac(idKey, "gcb1/id".toByteArray(), byteArrayOf((k.size ushr 8).toByte(), k.size.toByte()), k, u64(size), u64(modifiedMs))
@@ -329,22 +333,27 @@ class CloudKeys(master: ByteArray) {
 
     /** The keyed tag kept in `x-amz-meta-gcb-m`: proves the object is ours for this size and time without a plaintext hash. */
     fun tag(id: ByteArray, size: Long, modifiedMs: Long): String =
-        Base64.getUrlEncoder().withoutPadding().encodeToString(hmac(macKey, "gcb1/m".toByteArray(), id, u64(size), u64(modifiedMs)).copyOf(16))
+        live().let { Base64.getUrlEncoder().withoutPadding().encodeToString(hmac(macKey, "gcb1/m".toByteArray(), id, u64(size), u64(modifiedMs)).copyOf(16)) }
 
     /**
      * What the phone's own records of one destination (the index journal, the state file) are stamped with: a keyed hash of the destination's
      * ledger id ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]), so a record is only read for the repository (this master key) and
      * the place (host, bucket, folder) it was written for. Not reversible: nothing of the key or the place can be got from it.
      */
-    fun stamp(targetId: String): String = hex(hmac(stampKey, "gcb1/stamp".toByteArray(), targetId.toByteArray(Charsets.UTF_8)).copyOf(16))
+    fun stamp(targetId: String): String = live().let { hex(hmac(stampKey, "gcb1/stamp".toByteArray(), targetId.toByteArray(Charsets.UTF_8)).copyOf(16)) }
 
-    internal fun objectKey(kind: Int, id: ByteArray, salt: ByteArray): ByteArray = CloudFormat.objectKey(master, kind, id, salt)
+    internal fun objectKey(kind: Int, id: ByteArray, salt: ByteArray): ByteArray = live().let { CloudFormat.objectKey(master, kind, id, salt) }
 
-    internal fun master(): ByteArray = master.copyOf()
+    internal fun master(): ByteArray = live().let { master.copyOf() }
 
-    internal fun journal(): ByteArray = journalKey.copyOf()
+    internal fun journal(): ByteArray = live().let { journalKey.copyOf() }
 
+    /** A wiped set of keys is all zeros: it must never be used (an id or a seal made with it would be wrong, and silently). */
+    private fun live() = check(!wiped) { "the keys were wiped" }
+
+    /** Zeroes every key held (the end of a run). Using this object afterwards throws. */
     fun wipe() {
+        wiped = true
         master.fill(0)
         idKey.fill(0)
         macKey.fill(0)

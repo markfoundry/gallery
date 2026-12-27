@@ -398,6 +398,8 @@ class BucketBackupTarget(
         }
     }
 
+    override fun release() = keys.wipe()
+
     override fun finishRun() {
         // A run that ended before it looked (a stop, a hold) writes down what it started with: nothing changes.
         try {

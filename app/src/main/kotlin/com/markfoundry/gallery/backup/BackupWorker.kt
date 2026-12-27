@@ -61,6 +61,9 @@ import kotlinx.coroutines.withContext
  * file, so a long backup goes on in slices.
  */
 class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    /** The run's target, when it is one that holds keys: released (zeroed) however the run ends. */
+    private var keyed: KeyedTarget? = null
+
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         // One run at a time. "Back up now" and an automatic start are two pieces of work, and neither replaces the other: one
         // that finds a run going ends at once, so a press can never cancel a run that has just begun.
@@ -71,6 +74,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         try {
             runBackup()
         } finally {
+            keyed?.release()
             BackupRunning.global.exit()
         }
     }
@@ -127,7 +131,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         val target: BackupTarget = if (cloud != null) {
             when (val made = CloudSession.target(app, stop)) {
-                is CloudSession.Made.Ready -> made.target
+                is CloudSession.Made.Ready -> made.target.also { keyed = it }
                 is CloudSession.Made.Cannot -> {
                     Log.w(TAG, "doWork: the cloud destination cannot be used, why=${made.why}")
                     nothing(BackupEnd.Cloud(made.why))

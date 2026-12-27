@@ -464,4 +464,39 @@ class CloudFormatTest {
         val future = CloudFormat.header(CloudFormat.KIND_ORIGINAL, ByteArray(16)).also { it[3] = 2 }
         assertRejected("a newer version") { CloudFormat.parseHeader(future, CloudFormat.KIND_ORIGINAL) }
     }
+
+    @Test
+    fun anObjectsKeyIsZeroedWhenItsStreamIsFinishedOrClosedEarly() {
+        val finished = CloudFormat.fresh(master, CloudFormat.KIND_THUMB, id)
+        SealingOutputStream(ByteArrayOutputStream(), finished.key, finished.header, id, null, CloudFormat.chunkSize(CloudFormat.KIND_THUMB)).also {
+            it.write(plain(10))
+            assertTrue("held while the stream is open", finished.key.any { b -> b.toInt() != 0 })
+            it.finishStream()
+        }
+        assertTrue("zeroed once finished", finished.key.all { it.toInt() == 0 })
+        val cut = CloudFormat.fresh(master, CloudFormat.KIND_THUMB, id)
+        SealingOutputStream(ByteArrayOutputStream(), cut.key, cut.header, id, null, CloudFormat.chunkSize(CloudFormat.KIND_THUMB)).close()
+        assertTrue("zeroed when closed unfinished", cut.key.all { it.toInt() == 0 })
+    }
+
+    @Test
+    fun wipedKeysRefuseToWorkInsteadOfMakingWrongOnes() {
+        val mine = CloudKeys(ByteArray(32) { 5 })
+        val before = mine.id("DCIM/a.jpg", 1, 2).toList()
+        mine.wipe()
+        assertRejectedState { mine.id("DCIM/a.jpg", 1, 2) }
+        assertRejectedState { mine.master() }
+        assertRejectedState { mine.tag(id, 1, 2) }
+        assertRejectedState { mine.stamp("x") }
+        assertRejectedState { mine.journal() }
+        assertEquals("a key set that works makes real ids", 32, before.size)
+    }
+
+    private fun assertRejectedState(block: () -> Unit) {
+        try {
+            block()
+            fail("a wiped key set was used")
+        } catch (_: IllegalStateException) {
+        }
+    }
 }

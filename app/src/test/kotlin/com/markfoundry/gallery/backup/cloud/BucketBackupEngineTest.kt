@@ -295,6 +295,19 @@ class BucketBackupEngineTest {
     }
 
     @Test
+    fun aReleasedTargetHoldsNoKeyAndWillNotWorkAgain() {
+        val target = rig.target()
+        val a = phone.add(1)
+        engine(target).run(listOf(a))
+        target.release()
+        try {
+            target.startFile(phone.add(2))
+            fail("a released target started a file")
+        } catch (_: IllegalStateException) {
+        }
+    }
+
+    @Test
     fun noConsentAtAllSendsNothing() {
         rig.consent = false
         val r = engine(rig.target()).run(listOf(phone.add(1)))

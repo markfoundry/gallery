@@ -143,6 +143,9 @@ interface KeyedTarget : BackupTarget {
 
     /** The end of a run, however it ended: the target puts down what it holds (the index). Must not throw. */
     fun finishRun() {}
+
+    /** The worker is done with this target for good: it zeroes the keys it holds. The target is not used again. Must not throw. */
+    fun release() {}
 }
 
 /** Reads a file of this phone. Null when it cannot be read now. Backup only ever reads. */
