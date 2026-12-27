@@ -46,7 +46,6 @@ import com.markfoundry.gallery.ui.settings.RowContent
 import com.markfoundry.gallery.ui.settings.RowSurface
 import com.markfoundry.gallery.ui.settings.SettingSwitch
 import com.markfoundry.gallery.ui.theme.Spacing
-import java.util.Locale
 
 /**
  * Settings > Privacy > "Allow model downloads": the master switch. Off (the default), Photos asks on a sheet before each
