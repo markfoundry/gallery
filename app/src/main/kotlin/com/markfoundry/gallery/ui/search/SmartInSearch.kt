@@ -1,19 +1,8 @@
 package com.markfoundry.gallery.ui.search
 
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ImageSearch
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.SearchOrder
 import com.markfoundry.gallery.domain.SizeFormat
@@ -21,15 +10,6 @@ import com.markfoundry.gallery.ml.smart.SmartHit
 import com.markfoundry.gallery.ml.smart.SmartProgress
 import com.markfoundry.gallery.ml.smart.SmartQuery
 import com.markfoundry.gallery.settings.Page
-import com.markfoundry.gallery.ui.components.IconWell
-import com.markfoundry.gallery.ui.components.ToolbarAction
-import com.markfoundry.gallery.ui.components.ToolbarIconButton
-import com.markfoundry.gallery.ui.components.dot.containerFill
-import com.markfoundry.gallery.ui.components.dot.containerShape
-import com.markfoundry.gallery.ui.components.dot.dotCase
-import com.markfoundry.gallery.ui.components.dot.dotOutlined
-import com.markfoundry.gallery.ui.theme.GalleryShape
-import com.markfoundry.gallery.ui.theme.Spacing
 
 /** What a search showed: [items], and whether Smart search found them (by what they show, not by name). */
 internal data class Found(val items: List<MediaItem>, val smart: Boolean = false)
@@ -87,23 +67,8 @@ internal object SmartInSearch {
     }
 }
 
-/** The one-line hint on the Search start (like People's card, but one row): its button opens Smart search's page. */
+/** The hint on the Search start, in the set-up card layout People's card has: its button opens Smart search's page. */
 @Composable
 internal fun SmartHintRow(hint: SmartHint, onAction: () -> Unit, onClose: () -> Unit) {
-    Surface(
-        color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
-        shape = containerShape(GalleryShape.l),
-        modifier = Modifier.padding(horizontal = Spacing.screenMargin).fillMaxWidth().dotOutlined(),
-    ) {
-        Row(Modifier.padding(start = Spacing.m), verticalAlignment = Alignment.CenterVertically) {
-            IconWell(Icons.Outlined.ImageSearch)
-            Text(
-                hint.text,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f).padding(start = Spacing.sm, top = Spacing.s, bottom = Spacing.s),
-            )
-            TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = Spacing.sm)) { Text(dotCase(hint.action)) }
-            ToolbarIconButton(ToolbarAction("Close", Icons.Outlined.Close, onClose))
-        }
-    }
+    SearchSetupCard(Icons.Outlined.ImageSearch, hint.text, hint.action, onAction, onClose)
 }

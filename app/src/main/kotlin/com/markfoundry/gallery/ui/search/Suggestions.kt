@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -309,18 +310,32 @@ private fun RecentChip(query: String, onClick: () -> Unit, onRemove: () -> Unit)
 /** Shown once while People is off, until closed for good (design 5.21). Never shows a face. */
 @Composable
 private fun PeopleCard(onSetUp: () -> Unit, onClose: () -> Unit) {
-    // Dot: an outlined container with no fill; titleSmall is mono there, so the sentence is bodyLarge.
-    val sentence = if (LocalUiStyle.current.isDot) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall
+    SearchSetupCard(Icons.Outlined.Face, PeopleCardText.SENTENCE, PeopleCardText.ACTION, onSetUp, onClose)
+}
+
+/** The words of the People card: grouping by names the user gives, never finding or knowing who someone is. */
+internal object PeopleCardText {
+    const val SENTENCE = "Group photos by the people you name"
+    const val ACTION = "Set up People"
+}
+
+/**
+ * The one layout of the set-up cards on the Search start (People, Smart search): an icon, the sentence, the action under it
+ * and a close button. Dot: an outlined container with no fill; titleSmall is mono there, so the sentence is bodyLarge.
+ */
+@Composable
+internal fun SearchSetupCard(icon: ImageVector, sentence: String, action: String, onAction: () -> Unit, onClose: () -> Unit) {
+    val style = if (LocalUiStyle.current.isDot) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleSmall
     Surface(
         color = containerFill(MaterialTheme.colorScheme.surfaceContainer),
         shape = containerShape(GalleryShape.l),
         modifier = Modifier.padding(horizontal = Spacing.screenMargin).fillMaxWidth().dotOutlined(),
     ) {
         Row(Modifier.padding(start = Spacing.m, top = Spacing.sm, bottom = Spacing.xs), verticalAlignment = Alignment.Top) {
-            IconWell(Icons.Outlined.Face, Modifier.padding(top = Spacing.xs))
+            IconWell(icon, Modifier.padding(top = Spacing.xs))
             Column(Modifier.weight(1f).padding(start = Spacing.sm, top = Spacing.xs)) {
-                Text("Find photos by who is in them", style = sentence)
-                TextButton(onClick = onSetUp, contentPadding = PaddingValues(0.dp)) { Text(dotCase("Set up People")) }
+                Text(sentence, style = style)
+                TextButton(onClick = onAction, contentPadding = PaddingValues(0.dp)) { Text(dotCase(action)) }
             }
             ToolbarIconButton(ToolbarAction("Close", Icons.Outlined.Close, onClose))
         }
