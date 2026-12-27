@@ -572,7 +572,8 @@ screen, turning the phone or a second visit finds the same state and never cuts 
 `FreeUpScreen`, `FreeUpChoices` (age, kinds, folders, the two Keep switches, the folder sheet and the no-match sheet),
 `FreedScreen`, `FreeUpCard`. The journal stays the truth: every step ends by reading the engine again, a result seen in this
 process is dropped when nothing of it is in Trash any more, and a new process rebuilds from `recover` and `summary`
-(`recover(null)` at start-up is in `MediaActions`; the screen's own `recover(requests)` runs when it opens).
+(`recover(null)` at start-up is in `MediaActions`, which is also where a Restore for an item that changed in Trash is asked, with its
+words; the screen's own `recover(null)` runs on each open and never sends a request).
 
 **What the code holds to** (guards in `FreeUpUiGuardTest`, controller and page tests):
 - The only call that can move a photo is `engine.move`, inside `confirmMove`, which does nothing unless the confirm is up, no
@@ -615,8 +616,8 @@ process is dropped when nothing of it is in Trash any more, and a new process re
 Trash and the Empty Trash line, and both count in "N of M" of a stopped move), the Moving line "Leave these photos as they are
 until this is done", and the confirm's "Each one was checked against its copy on <drive>" (a past check, never a promise that
 the copy is there now). The check starts with the same options the Choose page shows (`state.options`), which `move()` needs
-saved. No second start-up `recover(requests)` anywhere in the screens: the one in `rememberMediaActions` is the only one, and the
-screen's own `recover(requests)` runs once when it opens. *Not done, on purpose*: a notice before the start-up Restore dialog (shown
+saved. No second start-up `recover(requests)` anywhere in the screens: the one in `rememberMediaActions` is the only one (and the
+screen's own `recover` is `recover(null)` since round 3). *Not done, on purpose*: a notice before the start-up Restore dialog (shown
 with media management off, only when an item's bytes changed in Trash). It would have to live in `actions/` (`rememberMediaActions`),
 which this branch does not touch, and Android's dialog already names the app and the count; if one is wanted, it is a short plain
 line there ("An item you moved to Trash changed since. Android asks to put it back.") shown once, before the request.
@@ -625,18 +626,17 @@ line there ("An item you moved to Trash changed since. Android asks to put it ba
 - *P1, Freed up named the wrong drive.* `engine.freed()` returns the records of every target, and the screen passed the current
   drive's name for all of them. `FreedList.page` now groups by the record's own `target` and `stamp`: the current backup drive first,
   with its name; every other drive is "the drive they were backed up to" in its title, its only-copy line and its way back, and its own
-  days of checking. A record carries no name for its drive (`FreeUpRecord` keeps `target`, `stamp`, `destPath`, `verifiedAt`,
-  `freedAt`; `FreeUpDestination.name` is the current one only), so nothing else can be said of an old drive: **a `destName` on the
-  record, written when its check passes, would let the screen name each drive** (a request for the engine side).
+  days of checking. A record had no name for its drive then; the engine's round 3 adds `FreeUpRecord.destName`
+  (below), which names each group.
 - *P2, "Go on", "Try again" and "Move N to Trash" on a result did nothing visible.* `askMove` now lets the result go (and `choosing`),
   so the Ready page builds the confirm through its one path. `confirming` is kept only while that page is in front
   (`FreeUpController.change`), so a confirm hidden by a check, a refusal, a result or copies that ran out does not come back later.
-- *P2, recovery once per activity.* Every `open()` settles again (`recover(null)`, from MediaStore and the bytes, no request); the
-  first one of the process also gives `recover` the requests for a Restore. While `summary.moving > 0` the page reads again every 4 s,
+- *P2, recovery once per activity.* Every `open()` settles again (`recover(null)`, from MediaStore and the bytes, no request; the
+  first one of the process gave `recover` the requests for a Restore in round 2, and does not any more, see round 3). While `summary.moving > 0` the page reads again every 4 s,
   at most 45 times, and not after the screen is left.
 - *P2, "Go on" after a restart checked with the defaults.* On Ready "Go on" opens Choose (the choices are shown, then "Go on" there
-  starts the check with them). Until the engine offers a getter for the saved `options.json`, this is the safe way; with one, Ready
-  could continue straight away.
+  starts the check with them). Round 3: the engine's `savedOptions()` prefills those choices, so Choose shows what the last check was
+  started with; Ready's "Go on" still opens Choose (one more tap, the choices in front of the user).
 - *P2, a move that threw said "Nothing was moved."* It builds its result from the summary after the move (what is in Trash now that was
   not before, and what waits), says "Android has not answered yet", and a headline of "Waiting for Android" when nothing is in Trash
   yet; "Nothing new was moved." when only earlier requests landed.
@@ -657,11 +657,9 @@ line there ("An item you moved to Trash changed since. Android asks to put it ba
 - *P2, README and the Play text said the app never deletes anything.* README.md (the Back up line and the FAQ) and
   docs/play/PERMISSIONS.md (the usage text and Script F) now say the backup never deletes, and that Free up space is a separate step the
   user starts, that moves only photos whose copy was read back and matched, to Trash first, with 30 days. `BackupEntry` (its two
-  lines) is left for the cloud merge. For a cloud destination: `FreeUpRefusal` has **no cloud value** (`FreeUpRules` returns
-  `NO_DESTINATION` when `treeUri` is null), so a screen cannot say it; its words are ready, "Free up space works with a drive backup
-  for now", for when the engine adds `FreeUpRefusal.CLOUD_DESTINATION`. Meanwhile the `NO_DESTINATION` line no longer says "Back up
-  first", which a bucket user would have read as false: "Back up to a USB drive or a memory card first. Free up space removes only photos
-  with a checked copy on one."
+  lines) is left for the cloud merge. For a cloud destination the engine had no value in round 2 (round 3 added `FreeUpRefusal.CLOUD_DESTINATION`, below). The
+  `NO_DESTINATION` line no longer says "Back up first", which a bucket user would have read as false: "Back up to a USB drive or a
+  memory card first. Free up space removes only photos with a checked copy on one."
 - *P2, put back from the copy.* Not built (the engine has no call). Each Freed up row shows the folder and name of its copy
   (`FreeUpText.freedCopyAt`, on that screen only) and "Open <drive>", which opens the Drives browser at that folder:
   `DriveLocation.inside(tree, folder)` writes the folder's document ids for the system's storage provider and falls back to the
@@ -681,8 +679,9 @@ line there ("An item you moved to Trash changed since. Android asks to put it ba
   `freedAt` is when recovery saw the row gone, not when Trash was emptied), the stopped count (a late landing counts in both numbers),
   the busy line (another window), a resumed check ("Android paused the check. It starts again by itself.", not "if a backup is
   running"), "Checking moves nothing." on Choose, and what the confirm says of favorites and private folders: from what the check was
-  started with in this process, or after a restart "Favorites and photos in private folders are moved too if you chose to check them."
-  (**a count of verified favorites and private items on `FreeUpSummary` would let it say what is true after a restart**).
+  started with in this process, or after a restart from the engine's saved choices (round 3, `savedOptions()`); only when none were saved "Favorites and photos in
+  private folders are moved too if you chose to check them." (**a count of verified favorites and private items on `FreeUpSummary`
+  would let it say what is true when neither is known**).
   Layout: the confirm scrolls, names wrap, a disabled banner action looks disabled (`BannerAction.disabled`), the Cleanup card is
   also there when the analysis failed, leads when there is nothing to clean up and reads its line once for the screen, the card and
   Freed up open once (`launchSingleTop`), and the check's two notifications open Free up space (`AppLaunch.intent(context, route)`,
@@ -691,23 +690,65 @@ line there ("An item you moved to Trash changed since. Android asks to put it ba
   once. *Not changed*: "Put them back" is shown while the summary has something in Trash (`s.inTrash > 0`) and the move moved
   something; a count of this move's items still in Trash would make it exact, and the engine has none.
 
-**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 141): `FreeUpTextTest` (22, every sentence and plural),
-`FreeUpPagesTest` (51, every step, refusal and failure state), `FreeUpControllerTest` (50, on `FakeFreeUpEngine` which records
-every call), `FreeUpFoldersTest` (5), `FreedListTest` (5), `FreeUpUiGuardTest` (8), plus the new routes in `RouteTest`.
-**Mutation pass** (`tools/freeup/mutate_ui.py`, 110 edits in the controller, pages, words, folders, freed list, guards and the
-route, same method as `mutate.py`): the first pass (94 edits) left 11 loose (an old stop stopping the next move, the move's starting
+**Round 3 adaptations** (27 Dec, after the merge of `feat/freeup` at fa384010; the engine's list is section 8.2). Each item, what the
+screens do now:
+1. *`putBack` returns `PutBackResult(back, total, stillInTrash, busy)`.* `FreeUpController.putBack` keeps the result and its "Put them
+   back" button while `stillInTrash > 0` or the engine was busy, so a second tap puts back the rest (200 a request); otherwise the
+   result is let go as before. The words are `FreeUpText.putBackDone(r)`: "Put back 120 of 200 items. The rest are still in Trash. Tap Put
+   them back again for them." / "Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again." / "Put back
+   120 of 200 items." (the rest changed or are gone) / "Free up space is busy. Try again in a moment." They show on the Result page
+   (an INFO note under the headline) and on Choose.
+2. *`recover(restoreWith)` raised Android's Restore dialog with no explanation.* The screen passes `null` on every settle, the first
+   too (the `recovered` flag and the requests are gone from the controller). The shell's start-up step (`MediaActions`) is the only
+   place that asks, and it says why first. `settle()` still skips the call while this process's move runs, which a test pins.
+3. *Two new `FreeUpRefusal` values.* `IN_ANDROID_FOLDER`: the engine's words ("This backup folder is inside Android/ on the drive, which
+   Android empties with the app it belongs to. Choose another folder for the backup."). `CLOUD_DESTINATION`: "Free up space works with
+   a drive backup for now, not with the cloud. Back up to a USB drive or a memory card to use it." Both end in "Back up photos".
+4. *`notOffered` covers more.* "N are not offered any more, so they were not moved: since the check they were put in an album, tagged,
+   given a date, changed, deleted or put in Trash, or the choices are not the same." (singular and plural).
+5. *Freed up names each group by its records' own `destName`.* The newest non-blank `destName` of a group names it, so a renamed or a
+   swapped drive is said as it was when its copies were checked. A record from before has "": the backup drive now is named by its
+   name now (same target and same volume, so it is the same drive), any other group is "the drive they were backed up to". Never
+   today's name for another drive.
+6. *Put back left some in Trash: the figure under the headline.* Found on the emulator: after "Put back 200 of 9,790 items" the result
+   still said "41.0 GB will be free when Trash is emptied". When fewer items are in Trash than the move put there (`summary.inTrash` in
+   `1 until moved`) the line under "Moved N items to Trash." is "40.0 GB is in Trash now. It will be free when Trash is emptied, on
+   26 Jan." (`FreeUpText.inTrashNowWillBeFree`, from the journal's own summary). If the engine's round 4 adds a count of items gone for
+   good (`gone`), the put back words can say it; they use only the counts `PutBackResult` carries, never an assumed "still in Trash".
+7. *Fixtures and the saved choices.* `FakeFreeUpEngine.putBack` returns a `PutBackResult` (`putBackAnswer`, `putBackStill`,
+   `putBackTotal`, `putBackBusy`) and has `savedOptions()` (with a gate to test a read that is slow). `trashLook` has a default body and
+   the screens do not call it. The controller reads `savedOptions()` once per process, at the first read: it prefills `options` when
+   the user has not chosen anything yet, and is what the confirm says was included until a check of this process says otherwise. The
+   debug harness's `ScenarioEngine.putBack` returns a `PutBackResult`.
+
+**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 205 after round 3): `FreeUpTextTest` (28, every sentence and
+plural), `FreeUpPagesTest` (60, every step, refusal and failure state), `FreeUpControllerTest` (79, on `FakeFreeUpEngine` which records
+every call), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (12), `ProgressSpeechTest` (5), plus the new routes in
+`RouteTest`, `AppLaunchTest` and `BannerActionTest`. Whole suite at round 3: 466 result files, 4,794 tests, 0 failures, 10 skipped.
+**Mutation pass** (`tools/freeup/mutate_ui.py`, 193 edits after round 3 in the controller, pages, words, folders, freed list, guards,
+the launch route and the wiring, same method as `mutate.py`; 110 of them were the first pass): the first pass (94 edits) left 11 loose (an old stop stopping the next move, the move's starting
 total, `Done` not closing the confirm, the Move button live while busy, Put back after a move that moved nothing, the "always
 stay" line, the Back up now button when only Trash is left, "albums" in that line, a redundant condition on the still-moving
 note, and two equivalent ones); each got a test or a simplification and was killed on the second pass. The emulator walk then found
 three things the tests did not (a duplicate Freed up button, a waiting note and a user's own "no" shown as warnings); each got a
-test and a mutation (P31 to P33). Round 2 added P34 and X21 to X27; the review of this work added C32 (the check starts with the options the page shows), X28, X29, F8 and F9 (Freed up says the day their copies were checked, never that the copy is there now). Still alive, by reading: C9 (`requestStop` with no move sets a
+test and a mutation (P31 to P33). Round 2 added P34 and X21 to X27; the review of this work added C32 (the check starts with the options the page shows), X28, X29, F8 and F9 (Freed up says the day their copies were checked, never that the copy is there now). Round 3 changed or added R1 to R22, C18, C25, C35, C47, X24, X31, X37 and P36: one survivor of the first run (C35, `settle` under our
+own move) got a test, and R21 (`0 B is in Trash now`) got one. Still alive, by reading: C9 (`requestStop` with no move sets a
 flag that `confirmMove` resets before the next move), P8 (`MoveEnd.DONE` in `canMoveAgain` is never asked, the DONE ending has no
-line), and C2 (`move != null` inside the confirm: the confirm cannot be up while a move runs; the guard test pins the line).
+line), R8 (`checkedWith = it.checkedWith ?: saved`: a check cannot have started before the first read, which is what seeds it, so the
+`?:` is a guard that cannot be reached today), and C2 (`move != null` inside the confirm: the confirm cannot be up while a move runs; the guard test pins the line).
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,
 which answers a named scenario and never opens MediaStore, a drive or a backup file; its scenario names are in the activity's
 header. A guard test checks that neither file is in `src/main` and that the manifest entry is the debug one.
+
+**Seen on the emulator in round 3** (API 35, emulator-5556, the debug build, harness scenarios, light, normal font): the two new
+refusals (`blocked-clouddestination`, `blocked-inandroidfolder`: the words fit, one button "Back up photos"), a result with items no longer
+offered and a late landing (`result-late`), a put back that leaves 9,590 in Trash (`result-putbackrest` with `then ask,confirm,putback`: the
+note under the headline, "Put them back" still there, the headline's figure is what is in Trash now; the first walk showed the stale
+"41.0 GB will be free" and led to item 6), and Freed up with two drives (`freed-two-drives`: "On Backup SSD" from the current drive
+for records with no name, "On Old memory card" from the records' own `destName`, "Open Old memory card" on its rows). Not driven: dark
+and large-font renders of these, the engine's real `putBack` and `savedOptions` (the harness has no saved choices), TalkBack.
 
 **Seen on the emulator** (API 35, `stax_test`, the debug build): the harness walked 42 scenarios in light and dark at normal and 1.3x font
 scale (168 screenshots, later re-shot for the states that changed). I looked at about 65 of them as contact sheets (every state in light at
