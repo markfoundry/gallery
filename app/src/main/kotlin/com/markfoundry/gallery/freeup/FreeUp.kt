@@ -328,7 +328,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     private fun note(ids: Collection<Long>, look: Boolean): FreeUpTrashNote? {
         val all = store.all()
         val wanted = ids.toHashSet()
-        val asked = all.filter { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft) }
+        // MOVING too: one a full disk or a kill left unsettled makes the note unknown (FreeUpCounts.trashNote).
+        val asked = all.filter { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft || it.state == FreeUpState.MOVING) }
         if (asked.isEmpty()) return null
         val rows = try {
             local.rows(asked.map { it.ref })

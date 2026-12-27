@@ -124,6 +124,22 @@ class FreeUpMoverTest {
     }
 
     @Test
+    fun aFileEditedWhileTheDialogIsUpIsPutBackEvenWhenThePhoneRunsOutOfRoom() {
+        checked(1L..2L)
+        requests.onAsk = {
+            lib.edit(2)
+            val journal = File(store.dir, FreeUpStore.JOURNAL)
+            journal.delete()
+            assertTrue(journal.mkdirs()) // the disk fills while the dialog is up: no write of the list works from here
+        }
+        val r = move()
+        assertEquals(listOf(listOf(2L)), requests.restoreCalls) // the changed photo still goes back: no checked copy
+        assertEquals(false, lib.trashed(2))
+        assertEquals(1, r.putBack)
+        assertEquals(FreeUpState.MOVING, stateOf(2)) // not written: recovery settles it, a delete confirm says it cannot tell
+    }
+
+    @Test
     fun whenTrashCannotBeReadTheRowValuesDecideAfterTheMove() {
         lib.trashReadable = false
         checked(1L..2L)

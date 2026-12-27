@@ -320,9 +320,9 @@ data class MoveProgress(val moved: Int, val total: Int)
 /**
  * What a move did, every count read back from MediaStore after the last batch settled (never from a dialog answer). [moved] and
  * [movedBytes] are in Trash now, [trashEndsSec] the earliest day Android empties them. [notMoved] stay checked (declined, stopped,
- * could not ask). [changed] dropped at the last look before the request, [inUse] held by another write, [copyMissing] whose copy
- * was not there at the last look, [alreadyInTrash] put there by something else, [putBack] changed while moved and put back,
- * [waiting] with no answer yet. [batch] names the move, for "Put them back". [notOffered]: checked, but the rules no longer offer
+ * could not ask). [changed] dropped at the last look before the request, or changed while moved and still in Trash after a declined
+ * Restore (no checked copy), [inUse] held by another write, [copyMissing] whose copy was not there at the last look,
+ * [alreadyInTrash] put there by something else, [putBack] changed while moved and put back, [waiting] with no answer yet. [batch] names the move, for "Put them back". [notOffered]: checked, but the rules no longer offer
  * them: put in an album, tagged or given a date since, changed, deleted, out of view, already in Trash (a late Allow, settled by
  * recovery), or the choices of the check were others; they are not moved. [landedEarlier]: an earlier request of ours whose
  * Allow landed between the rules' read of the library and the gate, their bytes in Trash the checked ones (in Trash now, not in

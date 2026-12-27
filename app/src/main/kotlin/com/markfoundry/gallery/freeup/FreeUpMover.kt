@@ -155,7 +155,8 @@ class FreeUpMover(
         var changedEarlier: List<FreeUpRecord> = emptyList()
         val asked = FreeUpGate.release(candidates, local, now()) { sending, before ->
             tally.inUse += before.inUse
-            // A late Allow that trashed a photo changed since its check is counted once, as put back (below), not also as changed.
+            // A late Allow that trashed a photo changed since its check is counted once (below): as put back, or as changed when its
+            // Restore is declined; never in both.
             tally.changed += before.changed
             tally.alreadyInTrash += before.left
             tally.landedEarlier += before.landedEarlier
@@ -236,7 +237,9 @@ class FreeUpMover(
         val incomplete = asked.sent.filter { it.mediaId !in landed }.mapTo(HashSet(), ::unitOf)
         val repair = landed.values.filter { unitOf(it) in incomplete }
         repair.forEach { landed.remove(it.mediaId) }
-        store.put(updates + stayed + changed + landed.values + repair)
+        // With no room this is not written and the changed ones are still put back: on disk they stay MOVING, which recovery
+        // settles again and a delete confirm treats as unknown.
+        putIfRoom(updates + stayed + changed + landed.values + repair)
         tally.waiting += waiting
         tally.notMoved += stayed.size
         if (changed.isNotEmpty() || repair.isNotEmpty()) {
@@ -301,8 +304,9 @@ class FreeUpMover(
     }
 
     /**
-     * Writes [records] after a put back, or not when the phone has no room: what Android did stands either way, and the next settle
-     * files it again from MediaStore (a photo out of Trash is put back). Putting back is the safe way, so a full disk never stops it.
+     * Writes [records] after a batch's answer or a put back, or not when the phone has no room: what Android did stands either way,
+     * and the next settle files it again from MediaStore (a photo out of Trash is put back). Putting back is the safe way, so a full
+     * disk never stops it.
      */
     private fun putIfRoom(records: List<FreeUpRecord>) {
         try {
