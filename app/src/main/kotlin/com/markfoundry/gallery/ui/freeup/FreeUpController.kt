@@ -213,8 +213,11 @@ class FreeUpController(
             // What a put back said belongs to its result and to the journal as it was then.
             // And to the photos that were being settled then: when that count has moved on (an Allow landed), its words are the past.
             val putBack = it.putBack?.takeIf { n ->
+                val sameTrash = n.inTrashAt < 0 || n.inTrashAt == summary.inTrash
+                // A note that ended the result stays; one that says how many are still in Trash (a put back that changed nothing twice)
+                // goes when the journal's count in Trash moves, since it would be a claim about the past.
                 (n.movingAt < 0 || n.movingAt == summary.moving) &&
-                    (n.batch.isEmpty() || (result != null && result.batch == n.batch && (n.inTrashAt < 0 || n.inTrashAt == summary.inTrash)))
+                    (if (n.batch.isEmpty()) n.left <= 0 || sameTrash else result != null && result.batch == n.batch && sameTrash)
             }
             it.copy(
                 loaded = true,

@@ -1806,12 +1806,33 @@ class FreeUpControllerTest {
         assertFalse(FreeUpAction.PUT_BACK in pageActions())
         assertTrue(FreeUpAction.OPEN_TRASH in pageActions())
         assertTrue(pageText(), pageText().contains("Open Trash to see which are there."))
-        // And the note stays with the next reads, as the other end-of-result notes do.
+        // And the note stays with the next reads while the journal holds the same 200 in Trash.
         val reads = engine.count("summary")
         c.refresh()
         waitFor("the read") { engine.count("summary") > reads && !c.ui.value.busy }
         assertNotNull(c.ui.value.putBack)
         assertNull(c.ui.value.result)
+        // The user follows it: opens Trash and restores them. The sentence says how many are in Trash, so it is the past now.
+        engine.summaryAnswer = aSummary(inTrash = 0)
+        c.refresh()
+        waitFor("the read") { c.ui.value.summary.inTrash == 0 }
+        assertNull("a note that says how many are in Trash goes when that count moves", c.ui.value.putBack)
+        assertFalse(pageText(), pageText().contains("still in Trash"))
+    }
+
+    @Test
+    fun aPutBackNoteThatEndedTheResultAndSaysNoCountStaysWhateverIsInTrashAfterwards() {
+        movedTwoHundred()
+        engine.putBackAnswer = 200
+        engine.summaryAnswer = aSummary()
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("not busy") { !c.ui.value.busy && c.ui.value.putBack != null }
+        assertEquals("Put back 200 items.", c.ui.value.putBack?.text)
+        // Something else lands in Trash (another move): the note says nothing of a count in Trash, and stays as it did.
+        engine.summaryAnswer = aSummary(inTrash = 40, inTrashBytes = 1)
+        c.refresh()
+        waitFor("the read") { c.ui.value.summary.inTrash == 40 }
+        assertEquals("Put back 200 items.", c.ui.value.putBack?.text)
     }
 
     @Test

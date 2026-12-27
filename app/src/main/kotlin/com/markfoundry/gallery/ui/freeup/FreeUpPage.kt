@@ -75,7 +75,10 @@ data class FreeUpUi(
     val notice: String? = null,
     /** What the last "Put them back" said, while it is still true (see [PutBackNote]). */
     val putBack: PutBackNote? = null,
-    /** The move threw: its result carries no counts (the page says it stopped and where to look, from the journal as it is at each read) and stays until Done. */
+    /**
+     * The move threw: its result carries no counts and stays until Done. The page says it stopped and where to look, and "Waiting for
+     * Android" only while a read after the move ([resultInTrash] is 0 or more) shows photos waiting.
+     */
     val moveFailed: Boolean = false,
     /** What the journal held in Trash when the result was first read after the move (-1: not read yet): a later difference means the figure under the headline is no longer the move's. */
     val resultInTrash: Int = -1,
