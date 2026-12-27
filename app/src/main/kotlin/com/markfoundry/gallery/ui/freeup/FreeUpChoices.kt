@@ -162,7 +162,7 @@ internal fun FreeUpFoldersSheet(folders: List<FolderChoice>, chosen: Set<String>
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 ) {
                     Checkbox(checked = on, onCheckedChange = null)
-                    Text(folder.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 1)
+                    Text(folder.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Text(SizeFormat.count(folder.count), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
@@ -195,7 +195,7 @@ internal fun NoMatchSheet(controller: FreeUpController, drive: String, canBackUp
         LazyColumn(Modifier.navigationBarsPadding().padding(top = Spacing.s)) {
             items(rows.orEmpty(), key = { it.storeKey }) { r ->
                 Column(Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget).padding(horizontal = Spacing.screenMargin, vertical = Spacing.xs)) {
-                    Text(r.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                    Text(r.name, style = MaterialTheme.typography.bodyLarge)
                     Text(r.why?.let { FreeUpText.why(it, drive) }.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }

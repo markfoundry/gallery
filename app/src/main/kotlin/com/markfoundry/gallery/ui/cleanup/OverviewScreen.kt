@@ -98,6 +98,7 @@ import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.segmentShape
 import com.markfoundry.gallery.ui.freeup.FreeUpToolCard
+import com.markfoundry.gallery.ui.freeup.rememberFreeUpCardStatus
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.GalleryShape
@@ -129,6 +130,8 @@ internal fun CleanupOverviewScreen(
 ) {
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val complete = report?.complete == true
+    // The card's line is read here, for the screen, so scrolling the card in and out of the list does not read the library again.
+    val freeUpStatus by rememberFreeUpCardStatus(enabled = onOpenFreeUp != null)
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
         contentWindowInsets = WindowInsets(0),
@@ -147,7 +150,7 @@ internal fun CleanupOverviewScreen(
             else -> Body.LIST
         }
         AnimatedContent(body, transitionSpec = { fadeIn(motion.effects()) togetherWith fadeOut(motion.effects()) }, label = "overview") { shown ->
-            OverviewBody(shown, report, rows, padding, onOpen, onRetry, tools, onOpenFreeUp)
+            OverviewBody(shown, report, rows, padding, onOpen, onRetry, tools, onOpenFreeUp, freeUpStatus)
         }
     }
 }
@@ -164,25 +167,30 @@ private fun OverviewBody(
     onRetry: () -> Unit,
     tools: @Composable () -> Unit,
     onOpenFreeUp: (() -> Unit)?,
+    freeUpStatus: String?,
 ) {
     when (body) {
-        Body.ERROR -> EmptyState(
-            Icons.Outlined.ErrorOutline,
-            "Could not finish checking",
-            Modifier.padding(padding).appear(),
-            actionLabel = "Try again",
-            onAction = onRetry,
-            tone = EmptyTone.ERROR,
-        )
-        // heicconv: the tool cards stay reachable when there is nothing else to clean up.
+        // The tool cards need nothing of the analysis: they stay reachable when it could not finish, and when there is nothing to clean up.
+        // They lead, so the card for freeing space is not read as an afterthought to "Nothing to clean up".
+        Body.ERROR -> Column(Modifier.padding(padding)) {
+            Box(Modifier.padding(start = Spacing.screenMargin, end = Spacing.screenMargin, top = Spacing.s)) { ToolCards(onOpenFreeUp, freeUpStatus, tools) }
+            EmptyState(
+                Icons.Outlined.ErrorOutline,
+                "Could not finish checking",
+                Modifier.weight(1f).appear(),
+                actionLabel = "Try again",
+                onAction = onRetry,
+                tone = EmptyTone.ERROR,
+            )
+        }
         Body.NOTHING -> Column(Modifier.padding(padding)) {
+            Box(Modifier.padding(start = Spacing.screenMargin, end = Spacing.screenMargin, top = Spacing.s)) { ToolCards(onOpenFreeUp, freeUpStatus, tools) }
             EmptyState(
                 Icons.Outlined.CheckCircle,
                 "Nothing to clean up",
                 Modifier.weight(1f).appear(),
                 body = "No duplicates, similar shots or large files found.",
             )
-            Box(Modifier.padding(start = Spacing.screenMargin, end = Spacing.screenMargin, bottom = barClearance() + Spacing.m)) { ToolCards(onOpenFreeUp, tools) }
         }
         Body.LIST -> LazyColumn(
             Modifier.fillMaxSize(),
@@ -202,7 +210,7 @@ private fun OverviewBody(
             }
             // heicconv
             item(key = "tools", contentType = "tools") {
-                Box(Modifier.padding(top = Spacing.groupGap - Spacing.groupItemGap)) { ToolCards(onOpenFreeUp, tools) }
+                Box(Modifier.padding(top = Spacing.groupGap - Spacing.groupItemGap)) { ToolCards(onOpenFreeUp, freeUpStatus, tools) }
             }
         }
     }
@@ -210,9 +218,9 @@ private fun OverviewBody(
 
 /** The cards under the categories: "Free up space" (freeup), then the tools of the other builders ("Save space: JPG to HEIC"). */
 @Composable
-private fun ToolCards(onOpenFreeUp: (() -> Unit)?, tools: @Composable () -> Unit) {
+private fun ToolCards(onOpenFreeUp: (() -> Unit)?, freeUpStatus: String?, tools: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
-        if (onOpenFreeUp != null) FreeUpToolCard(onOpenFreeUp)
+        if (onOpenFreeUp != null) FreeUpToolCard(onOpenFreeUp, freeUpStatus)
         tools()
     }
 }

@@ -5,9 +5,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -20,35 +22,49 @@ import com.markfoundry.gallery.freeup.FreeUpOptions
 import com.markfoundry.gallery.freeup.FreeUpSummary
 import com.markfoundry.gallery.ui.components.ToolCard
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 
 /** What the card needs of the engine: the Choose numbers and the store's counts, both read without touching the drive. */
-private data class CardFacts(val offer: FreeUpOffer?, val summary: FreeUpSummary)
+internal data class CardFacts(val offer: FreeUpOffer?, val summary: FreeUpSummary)
 
 /**
- * The Cleanup card (design 2.2): "Free up space" and one line of where things stand. It asks the engine for [FreeUpEngine.offer],
+ * The line of the Cleanup card, read for the screen that holds the card and not for the card itself: a list that scrolls the card out
+ * and in does not read the whole library again, only a check that starts or ends does. It asks the engine for [FreeUpEngine.offer],
  * [FreeUpEngine.summary] and [FreeUpEngine.checkState] only, never [FreeUpEngine.refusal], so showing it never wakes the drive.
+ * [enabled] false reads nothing (no card is shown).
  */
 @Composable
-internal fun FreeUpToolCard(onOpen: () -> Unit, modifier: Modifier = Modifier, engine: FreeUpEngine? = null) {
+internal fun rememberFreeUpCardStatus(enabled: Boolean = true, engine: FreeUpEngine? = null): State<String?> {
     val context = LocalContext.current
-    val e = remember(context, engine) { engine ?: FreeUp.engine(context) }
-    val check by remember(e) { e.checkState() }.collectAsStateWithLifecycle(FreeUpCheckState())
+    val e = remember(context, engine, enabled) { if (enabled) engine ?: FreeUp.engine(context) else null }
+    val check by remember(e) { e?.checkState() ?: emptyFlow() }.collectAsStateWithLifecycle(FreeUpCheckState())
     // Read again when a check starts or ends, not at every step of its progress.
     val facts by produceState<CardFacts?>(null, e, check.active) {
-        value = withContext(Dispatchers.IO) { CardFacts(e.offer(FreeUpOptions()), e.summary()) }
+        value = e?.let { withContext(Dispatchers.IO) { CardFacts(it.offer(FreeUpOptions()), it.summary()) } }
     }
-    val f = facts
-    val status = if (f == null) {
-        null
-    } else {
-        FreeUpText.cardStatus(
-            checking = if (check.active && check.total > 0) check.done to check.total else null,
-            checkedBytes = f.summary.verifiedBytes,
-            inTrashBytes = f.summary.inTrashBytes,
-            offerBytes = f.offer?.bytes ?: 0L,
-            drive = f.offer?.destination?.name ?: f.summary.destination?.name.orEmpty(),
-        )
-    }
+    return rememberUpdatedState(
+        facts?.let { f ->
+            FreeUpText.cardStatus(
+                checking = if (check.active && check.total > 0) check.done to check.total else null,
+                checkedBytes = f.summary.verifiedBytes,
+                inTrashBytes = f.summary.inTrashBytes,
+                offerBytes = f.offer?.bytes ?: 0L,
+                drive = f.offer?.destination?.name ?: f.summary.destination?.name.orEmpty(),
+            )
+        },
+    )
+}
+
+/** The Cleanup card (design 2.2): "Free up space" and one line of where things stand ([status], from [rememberFreeUpCardStatus]). */
+@Composable
+internal fun FreeUpToolCard(onOpen: () -> Unit, status: String?, modifier: Modifier = Modifier) {
     ToolCard(Icons.Outlined.SdStorage, FreeUpText.TITLE, onOpen, modifier.fillMaxWidth().testTag("freeup-card-open-btn"), status = status)
+}
+
+/** The card with its own line, for a place that has no screen holding it (the debug harness gives an [engine]). */
+@Composable
+internal fun FreeUpToolCard(onOpen: () -> Unit, modifier: Modifier = Modifier, engine: FreeUpEngine? = null) {
+    val status by rememberFreeUpCardStatus(engine = engine)
+    FreeUpToolCard(onOpen, status, modifier)
 }
