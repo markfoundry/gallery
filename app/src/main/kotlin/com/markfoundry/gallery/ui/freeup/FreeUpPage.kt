@@ -73,11 +73,20 @@ data class FreeUpUi(
     val locationAsked: Boolean = false,
     val checkedWith: FreeUpOptions? = null,
     val notice: String? = null,
-    /** The last put back of [putBackBatch]: how many of its items the engine found still in Trash (0 when it did not say). */
-    val putBackBatch: String = "",
-    val putBackLeft: Int = 0,
+    /** What the last "Put them back" said, while it is still true (see [PutBackNote]). */
+    val putBack: PutBackNote? = null,
+    /** What the journal held in Trash when the result was first read after the move (-1: not read yet): a later difference means the figure under the headline is no longer the move's. */
+    val resultInTrash: Int = -1,
     val nowMs: Long = 0,
 )
+
+/**
+ * What "Put them back" said. [batch] ties it to the result it was said about (empty: the put back ended the result, and the words stay
+ * until they are let go): it is dropped with that result, or when the journal's count in Trash is no longer [inTrashAt] (the items were
+ * deleted or restored since, so "50 are still in Trash" would be a claim about the past). [left] is the engine's count of the move's
+ * own items still in Trash, [gone] of those no longer in Trash as Free up space left them.
+ */
+data class PutBackNote(val text: String, val batch: String, val left: Int, val gone: Int, val inTrashAt: Int = -1)
 
 enum class NoteTone { INFO, NEUTRAL, WARNING }
 
@@ -146,6 +155,17 @@ object FreeUpPages {
         }
         if (s.freed > 0) {
             add(FreeUpBlock.Note(FreeUpText.freedLine(s.freed, s.freedBytes, locale), NoteTone.NEUTRAL, listOf(act(FreeUpAction.FREED_UP, locale = locale))))
+        }
+        addAll(notices(ui, locale, trashAction = s.inTrash == 0))
+    }
+
+    /**
+     * What a put back said, then any other notice. When some of the items are no longer in Trash as Free up space left them the way to
+     * Trash is offered with it, unless the page has one already ([trashAction] false).
+     */
+    private fun notices(ui: FreeUpUi, locale: Locale, trashAction: Boolean): List<FreeUpBlock> = buildList {
+        ui.putBack?.let { n ->
+            add(FreeUpBlock.Note(n.text, NoteTone.INFO, if (n.gone > 0 && trashAction) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
         }
         ui.notice?.let { add(FreeUpBlock.Note(it, NoteTone.INFO)) }
     }
@@ -302,13 +322,17 @@ object FreeUpPages {
         when {
             r.moved > 0 -> {
                 // Some of them left Trash since (put back, or emptied): what is said to be freed is what is there now, not the move's figure.
-                // The engine's count for this move's own items when a put back of it said one, else the journal's whole count.
-                // The journal's bytes are this move's only when the journal holds no more than its own items left; with older items in
-                // Trash too the figure would be theirs as well (it could even grow), so the count is said and no bytes.
-                val ownLeft = ui.putBackLeft.takeIf { r.batch.isNotEmpty() && ui.putBackBatch == r.batch && it > 0 }
+                // The engine's count for this move's own items when a put back of it said one (the note is dropped when the journal changes
+                // after it). The journal's bytes are this move's only when the journal holds no more than its own items left; with older
+                // items in Trash too the figure would be theirs as well (it could even grow), so the count is said and no bytes. With no
+                // put back, a journal that is not what it was when the move ended (a Restore or a delete in the Trash screen) says nothing
+                // of how much will be free: the headline stands alone.
+                val ownLeft = ui.putBack?.takeIf { r.batch.isNotEmpty() && it.batch == r.batch && it.left > 0 }?.left
+                val changedSince = ui.resultInTrash >= 0 && ui.resultInTrash != s.inTrash
                 val sub = when {
                     ownLeft != null && ownLeft < r.moved ->
                         if (s.inTrash in 1..ownLeft) FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale) else FreeUpText.someOfThemStillInTrash(ownLeft, locale)
+                    changedSince -> null
                     ownLeft == null && s.inTrash in 1 until r.moved -> FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale)
                     else -> FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale)
                 }
@@ -320,7 +344,8 @@ object FreeUpPages {
             else -> add(FreeUpBlock.Headline(FreeUpText.nothingMoved(), null, live = true))
         }
         // What "Put them back" said when some are still in Trash (the result stays, with its button, for the rest).
-        ui.notice?.let { add(FreeUpBlock.Note(it, NoteTone.INFO)) }
+        val inTrashNow = r.moved + r.landedEarlier > 0
+        addAll(notices(ui, locale, trashAction = !inTrashNow))
         val ended = FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
         if (ended != null) {
             // What the user chose (no, Stop) and what only needs time is not a warning; what went wrong is.
@@ -329,11 +354,10 @@ object FreeUpPages {
                 MoveEnd.DECLINED, MoveEnd.STOPPED -> NoteTone.NEUTRAL
                 else -> NoteTone.WARNING
             }
-            add(FreeUpBlock.Note(ended, tone, endActions(r, s.verified, locale)))
+            add(FreeUpBlock.Note(ended, tone, endActions(r, s.verified, ui.busy, locale)))
         }
         FreeUpText.leftLines(r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
-        val inTrashNow = r.moved + r.landedEarlier > 0
         if (inTrashNow) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
         val primary = if (inTrashNow) act(FreeUpAction.OPEN_TRASH, locale = locale) else null
         val secondary = buildList {
@@ -344,14 +368,15 @@ object FreeUpPages {
     }
 
     /** The button on an ending line that can be tried again: "Move to Trash" after a no, "Go on" after Stop, "Try again" when Android could not be asked. */
-    private fun endActions(r: MoveResult, verified: Int, locale: Locale): List<PageAction> {
-        if (r.end == MoveEnd.LOCATION_ACCESS_LOST) return listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale))
+    private fun endActions(r: MoveResult, verified: Int, busy: Boolean, locale: Locale): List<PageAction> {
+        if (r.end == MoveEnd.LOCATION_ACCESS_LOST) return listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale, enabled = !busy))
         if (!canMoveAgain(r) || verified <= 0) return emptyList()
         val a = when (r.end) {
             MoveEnd.DECLINED, MoveEnd.DONE -> FreeUpAction.MOVE
             MoveEnd.STOPPED -> FreeUpAction.GO_ON
             else -> FreeUpAction.TRY_AGAIN
         }
-        return listOf(PageAction(a, if (a == FreeUpAction.MOVE) FreeUpText.actionLabel(a, verified, locale) else FreeUpText.actionLabel(a, 0, locale)))
+        // A second tap while something runs does nothing: the button looks it.
+        return listOf(PageAction(a, if (a == FreeUpAction.MOVE) FreeUpText.actionLabel(a, verified, locale) else FreeUpText.actionLabel(a, 0, locale), enabled = !busy))
     }
 }

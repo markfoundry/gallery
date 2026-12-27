@@ -138,20 +138,37 @@ internal class FakeFreeUpEngine : FreeUpEngine {
     var recovered = 0
     val recoveredWith = ArrayList<TrashRequests?>()
 
+    /** The calls (by name: "refusal", "offer", "startCheck", "summary", "putBack", "backUpAgain", "savedOptions") that throw. */
+    val throwOn = HashSet<String>()
+
+    /** An answer that depends on the choices, and a wait that depends on them (a slow read of some choices, a fast one of others). */
+    var offerFor: ((FreeUpOptions) -> FreeUpOffer?)? = null
+    var offerGateFor: ((FreeUpOptions) -> kotlinx.coroutines.CompletableDeferred<Unit>?)? = null
+
+    private fun boom(call: String) {
+        if (call in throwOn) throw IllegalStateException("the engine failed in $call")
+    }
+
     override suspend fun refusal(): FreeUpRefusal? {
         calls += "refusal"
+        boom("refusal")
         return refusalAnswer
     }
 
     override suspend fun offer(options: FreeUpOptions): FreeUpOffer? {
         calls += "offer"
         offeredFor += options
-        return offerAnswer
+        boom("offer")
+        offerGateFor?.invoke(options)?.await()
+        return offerFor?.invoke(options) ?: offerAnswer
     }
 
     override fun startCheck(options: FreeUpOptions) {
         calls += "startCheck"
+        boom("startCheck")
         startedWith = options
+        // The engine keeps the choices a check is started with: they are what a move uses.
+        savedOptionsAnswer = options
     }
 
     override fun stopCheck() {
@@ -162,6 +179,7 @@ internal class FakeFreeUpEngine : FreeUpEngine {
 
     override suspend fun summary(): FreeUpSummary {
         calls += "summary"
+        boom("summary")
         return summaryAnswer
     }
 
@@ -172,11 +190,13 @@ internal class FakeFreeUpEngine : FreeUpEngine {
 
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {
         calls += "putBack:$batch"
+        boom("putBack")
         putBackGate?.await()
         return PutBackResult(putBackAnswer, putBackTotal ?: (putBackAnswer + putBackStill + putBackGone), putBackStill, putBackBusy, putBackGone)
     }
 
     override suspend fun savedOptions(): FreeUpOptions? {
+        boom("savedOptions")
         savedOptionsGate?.await()
         return savedOptionsAnswer
     }
@@ -191,6 +211,7 @@ internal class FakeFreeUpEngine : FreeUpEngine {
 
     override suspend fun backUpAgain(): Int {
         calls += "backUpAgain"
+        boom("backUpAgain")
         backUpAgainGate?.await()
         return backUpAgainAnswer
     }

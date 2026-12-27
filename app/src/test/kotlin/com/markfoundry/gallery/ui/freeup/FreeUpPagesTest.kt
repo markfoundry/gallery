@@ -179,7 +179,7 @@ class FreeUpPagesTest {
     fun whatIsInTrashAndWhatWasFreedStandAtTheTop() {
         val p = page(loaded(summary = aSummary(inTrash = 5, inTrashBytes = 5_000_000_000L, trashEndsSec = 1_800_000_000L, freed = 9_790, freedBytes = 41_000_000_000L)))
         val notes = p.notes()
-        assertEquals("5.0 GB in Trash. Empty Trash to get the space. Android empties it by itself on 15 Jan.", notes[0].text)
+        assertEquals("5.0 GB in Trash. Empty Trash to get the space. Android starts emptying it by itself from 15 Jan.", notes[0].text)
         assertEquals(listOf(FreeUpAction.OPEN_TRASH), notes[0].actions.map { it.action })
         assertEquals("9,790 items freed, 41.0 GB. See what left this phone.", notes[1].text)
         assertEquals(listOf(FreeUpAction.FREED_UP), notes[1].actions.map { it.action })
@@ -582,18 +582,61 @@ class FreeUpPagesTest {
         val done = MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 1_000_000_000L, trashEndsSec = 1_800_000_000L, batch = "m1")
         // Older items are in Trash too (the journal counts 260 and 1.3 GB), yet 150 of this move's own were put back: 50 are left. The
         // journal's bytes are not this move's (they are more than the move's 1.0 GB), so only the count is said.
-        val ui = loaded(summary = aSummary(inTrash = 260, inTrashBytes = 1_300_000_000L, trashEndsSec = 1_800_000_000L)).copy(result = done, putBackBatch = "m1", putBackLeft = 50)
+        val ui = loaded(summary = aSummary(inTrash = 260, inTrashBytes = 1_300_000_000L, trashEndsSec = 1_800_000_000L)).copy(result = done, putBack = PutBackNote("words", "m1", left = 50, gone = 0))
         assertEquals("50 of them are still in Trash.", page(ui).headline().sub)
-        assertEquals("1 of them is still in Trash.", page(ui.copy(putBackLeft = 1)).headline().sub)
+        assertEquals("1 of them is still in Trash.", page(ui.copy(putBack = PutBackNote("words", "m1", left = 1, gone = 0))).headline().sub)
         // The journal reads nothing in Trash though the engine found 50: no "0 B is in Trash now".
         assertEquals("50 of them are still in Trash.", page(ui.copy(summary = aSummary(inTrash = 0, inTrashBytes = 0))).headline().sub)
         // The journal holds no more than the 50 left: its bytes are theirs, and the figure is never more than the move's own.
         val only = ui.copy(summary = aSummary(inTrash = 50, inTrashBytes = 250_000_000L, trashEndsSec = 1_800_000_000L))
         assertEquals("250 MB is in Trash now. It will be free when Trash is emptied, on 15 Jan.", page(only).headline().sub)
         // The count of another move's put back says nothing of this one.
-        assertEquals("1.0 GB will be free when Trash is emptied, on 15 Jan.", page(ui.copy(putBackBatch = "m0")).headline().sub)
+        assertEquals("1.0 GB will be free when Trash is emptied, on 15 Jan.", page(ui.copy(putBack = PutBackNote("words", "m0", left = 50, gone = 0))).headline().sub)
         // A put back that left all of them: nothing fewer.
-        assertEquals("1.0 GB will be free when Trash is emptied, on 15 Jan.", page(ui.copy(putBackLeft = 200)).headline().sub)
+        assertEquals("1.0 GB will be free when Trash is emptied, on 15 Jan.", page(ui.copy(putBack = PutBackNote("words", "m1", left = 200, gone = 0))).headline().sub)
+    }
+
+    // ---- Round 5 ----
+
+    private val goneWords = "3 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are."
+
+    @Test
+    fun whenSomeAreNoLongerInTrashAsTheyWereLeftThePutBackNoteOffersTheWayToTrash() {
+        val note = PutBackNote("Put back 5 of 8 items. $goneWords", batch = "", left = 0, gone = 3)
+        // Choose, nothing of Free up space in Trash any more: the note carries the button.
+        val choose = page(loaded().copy(putBack = note))
+        val n = choose.notes().single { it.text.contains("no longer in Trash") }
+        assertEquals(listOf(FreeUpAction.OPEN_TRASH), n.actions.map { it.action })
+        // Something is in Trash and the page already has its note and button: no second Open Trash.
+        val withTrash = page(loaded(summary = aSummary(inTrash = 4, inTrashBytes = 4_000)).copy(putBack = note))
+        assertEquals(1, withTrash.notes().count { n -> n.actions.any { it.action == FreeUpAction.OPEN_TRASH } })
+        assertTrue(withTrash.notes().single { it.text.contains("no longer in Trash") }.actions.isEmpty())
+        // The words of nobody's "gone" alone: a put back that lost nothing has no button on its note.
+        assertTrue(page(loaded().copy(putBack = PutBackNote("Put back 8 items.", "", 0, 0))).notes().single().actions.isEmpty())
+    }
+
+    @Test
+    fun onTheResultPageTheWayToTrashIsTheButtonItAlreadyHasNotASecondOne() {
+        val r = MoveResult(MoveEnd.DONE, moved = 8, movedBytes = 8_000, batch = "m1")
+        val ui = loaded(summary = aSummary(inTrash = 5, inTrashBytes = 5_000)).copy(result = r, putBack = PutBackNote("words $goneWords", "m1", left = 5, gone = 3, inTrashAt = 5))
+        val p = page(ui)
+        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+        assertTrue(p.notes().single { it.text.contains("no longer in Trash") }.actions.isEmpty())
+        // A result with nothing in Trash of its own (an earlier request's items): the note itself leads there.
+        val none = page(ui.copy(result = MoveResult(MoveEnd.DONE, moved = 0, notMoved = 0, batch = "m1"), putBack = PutBackNote("words", "m1", 0, 3)))
+        assertEquals(FreeUpAction.OPEN_TRASH, none.notes().single { it.text == "words" }.actions.single().action)
+    }
+
+    @Test
+    fun aButtonUnderAnEndingLineLooksDisabledWhileSomethingRuns() {
+        val declined = MoveResult(MoveEnd.DECLINED, notMoved = 50, batch = "")
+        val ready = loaded(summary = aSummary(verified = 50, verifiedBytes = 50_000)).copy(result = declined)
+        val note = page(ready).notes().single { it.actions.any { a -> a.action == FreeUpAction.MOVE } }
+        assertTrue(note.actions.single().enabled)
+        val busy = page(ready.copy(busy = true)).notes().single { it.actions.any { a -> a.action == FreeUpAction.MOVE } }
+        assertFalse("a second tap while busy does nothing, and the button says so", busy.actions.single().enabled)
+        val lost = MoveResult(MoveEnd.LOCATION_ACCESS_LOST, notMoved = 50)
+        assertFalse(page(ready.copy(result = lost, busy = true)).notes().first { it.actions.isNotEmpty() }.actions.single().enabled)
     }
 
     // ---- Round 2 of the review ----

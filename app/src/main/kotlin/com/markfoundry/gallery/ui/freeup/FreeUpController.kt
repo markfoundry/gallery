@@ -54,6 +54,7 @@ class FreeUpController(
     private var watch: Job? = null
     private var loading: Job? = null
     private var seeded = false
+    private var seeding = false
     private var settling: Job? = null
     private var following: Job? = null
     private val stopMove = AtomicBoolean(false)
@@ -73,10 +74,42 @@ class FreeUpController(
      */
     fun open() {
         if (watch == null) {
-            watch = scope.launch { engine.checkState().collect { onCheck(it) } }
+            watch = launchSafely("open", onFailure = {}) { engine.checkState().collect { onCheck(it) } }
         }
         if (settling?.isActive == true) return
-        settling = scope.launch { settle() }
+        settling = launchSafely("open", onFailure = ::readFailed) { settle() }
+    }
+
+    /**
+     * Whatever an engine call throws is logged by its class only (never its text: it can name a file) and the state is put right: no
+     * button stays busy for ever and no read leaves the page loading, so no engine failure ends the app. [onFailure] says what the
+     * user then sees: by default one calm line, for reads the page that offers Try again.
+     */
+    private fun launchSafely(what: String, onFailure: () -> Unit = ::actionFailed, block: suspend () -> Unit): Job = scope.launch {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "$what: failed ${e.javaClass.simpleName}")
+            onFailure()
+        }
+    }
+
+    private fun actionFailed() = change { it.copy(busy = false, starting = false, notice = FreeUpText.DID_NOT_WORK) }
+
+    private fun readFailed() = change { it.copy(loaded = true, couldNotRead = it.offer == null && it.refusal == null) }
+
+    /** A read after a button that worked: if the read fails the page shows what it knew, or offers Try again when it knew nothing. */
+    private suspend fun loadQuietly() {
+        try {
+            load()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "load: failed ${e.javaClass.simpleName}")
+            readFailed()
+        }
     }
 
     /** One settle and one read. A move of this process is left to itself: the engine answers busy to a recovery then. */
@@ -90,7 +123,7 @@ class FreeUpController(
                 Log.w(TAG, "settle: recover failed ${e.javaClass.simpleName}")
             }
         }
-        load()
+        loadQuietly()
     }
 
     /**
@@ -100,11 +133,11 @@ class FreeUpController(
     private fun followMoving() {
         val s = state.value
         if (s.summary.moving <= 0 || s.move != null || following?.isActive == true || watch == null) return
-        following = scope.launch {
+        following = launchSafely("followMoving", onFailure = {}) {
             repeat(maxSettleReads) {
                 delay(settleEveryMs)
                 settle()
-                if (state.value.summary.moving <= 0) return@launch
+                if (state.value.summary.moving <= 0) return@launchSafely
             }
         }
     }
@@ -120,7 +153,7 @@ class FreeUpController(
     /** Reads the engine again (latest read wins). */
     fun refresh() {
         loading?.cancel()
-        loading = scope.launch { load() }
+        loading = launchSafely("refresh", onFailure = ::readFailed) { load() }
     }
 
     /**
@@ -129,26 +162,39 @@ class FreeUpController(
      * made on the screen before this read stays.
      */
     private suspend fun seedOptions() {
-        if (seeded) return
-        seeded = true
+        if (seeded || seeding) return
+        // In flight, not done: a read that is cancelled before it answers (a newer one replaced it) leaves the next one to fill them in.
+        seeding = true
         val saved = try {
-            engine.savedOptions()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "seedOptions: the last choices could not be read ${e.javaClass.simpleName}")
-            null
-        } ?: return
+            savedChoices()
+        } finally {
+            seeding = false
+        }
+        seeded = true
+        if (saved == null) return
         change { it.copy(options = if (it.options == FreeUpOptions()) saved else it.options, checkedWith = it.checkedWith ?: saved) }
+    }
+
+    /** The choices the engine kept at the last check's start: the ones a move uses. Null when there are none or they cannot be read. */
+    private suspend fun savedChoices(): FreeUpOptions? = try {
+        engine.savedOptions()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "savedChoices: the last choices could not be read ${e.javaClass.simpleName}")
+        null
     }
 
     private suspend fun load() {
         seedOptions()
         val options = state.value.options
+        // A move of this process holds the engine and the library: the choices are not read again under it, the numbers wait for its end.
+        val running = state.value.move != null
         // The Choose numbers come from the ledger and the library: the drive is asked only when they cannot be had, or on the Check tap.
-        val offer = engine.offer(options)
+        val offer = if (running) state.value.offer else engine.offer(options)
         val keep = state.value.refusal == FreeUpRefusal.NOT_CONNECTED
         val refusal = when {
+            running -> state.value.refusal
             offer == null -> engine.refusal()
             keep -> FreeUpRefusal.NOT_CONNECTED
             else -> null
@@ -157,7 +203,17 @@ class FreeUpController(
         val name = driveName()
         val manageNow = manage()
         change {
-            val result = it.result?.takeIf { r -> it.move != null || r.moved == 0 || summary.inTrash > 0 || summary.moving > 0 }
+            // A read that was slower than a newer choice ends here: the newer read applies its own numbers, and this one's would be for
+            // choices that are no longer the page's (the 30 days landing after the 90).
+            if (it.options != options) return@change it
+            // A result stays while something of it is in Trash or waits for Android; one that ended with no answer is over once nothing waits.
+            val result = it.result?.takeIf { r ->
+                it.move != null || ((r.moved == 0 || summary.inTrash > 0 || summary.moving > 0) && (summary.moving > 0 || !(r.end == MoveEnd.NO_ANSWER || r.waiting > 0)))
+            }
+            // What a put back said belongs to its result and to the journal as it was then.
+            val putBack = it.putBack?.takeIf { n ->
+                n.batch.isEmpty() || (result != null && result.batch == n.batch && (n.inTrashAt < 0 || n.inTrashAt == summary.inTrash))
+            }
             it.copy(
                 loaded = true,
                 driveName = name,
@@ -167,6 +223,8 @@ class FreeUpController(
                 summary = summary,
                 manage = manageNow,
                 result = result,
+                putBack = putBack,
+                resultInTrash = if (result == null) -1 else if (it.resultInTrash < 0) summary.inTrash else it.resultInTrash,
                 nowMs = clock(),
             )
         }
@@ -227,13 +285,13 @@ class FreeUpController(
         val s = state.value
         if (s.busy || s.starting || s.check.active || s.move != null) return
         if ((s.offer?.count ?: 0) <= 0) return
-        change { it.copy(busy = true, notice = null) }
-        scope.launch {
+        change { it.copy(busy = true, notice = null, putBack = null) }
+        launchSafely("check") {
             try {
                 val refusal = engine.refusal()
                 if (refusal != null) {
                     change { it.copy(refusal = refusal, couldNotRead = false) }
-                    return@launch
+                    return@launchSafely
                 }
                 // What the check is started with is what its copies are checked for: the confirm says it (favorites, private folders).
                 change { it.copy(starting = true, checkedWith = it.options) }
@@ -259,11 +317,11 @@ class FreeUpController(
     fun tryAgain() {
         if (state.value.busy) return
         change { it.copy(busy = true) }
-        scope.launch {
+        launchSafely("tryAgain") {
             try {
                 val refusal = engine.refusal()
                 change { it.copy(refusal = refusal, couldNotRead = false) }
-                if (refusal == null) load()
+                if (refusal == null) loadQuietly()
             } finally {
                 change { it.copy(busy = false) }
             }
@@ -278,8 +336,19 @@ class FreeUpController(
      * the confirm is about, and it comes up only for a tap, never by itself later.
      */
     fun askMove() {
-        change {
-            if (it.busy || it.move != null || it.summary.verified <= 0) it else it.copy(confirming = true, result = null, choosing = false, notice = null)
+        val s = state.value
+        if (s.busy || s.move != null || s.summary.verified <= 0) return
+        launchSafely("askMove") {
+            // What the move will use is what the engine kept at the last check's start, which another window of the app may have changed
+            // since this one chose: the confirm says what that includes, not this window's memory of it.
+            val saved = savedChoices()
+            change {
+                if (it.busy || it.move != null || it.summary.verified <= 0) {
+                    it
+                } else {
+                    it.copy(confirming = true, result = null, choosing = false, notice = null, putBack = null, resultInTrash = -1, checkedWith = saved ?: it.checkedWith)
+                }
+            }
         }
     }
 
@@ -292,7 +361,7 @@ class FreeUpController(
         val s = state.value
         if (!s.confirming || s.move != null || s.busy) return
         stopMove.set(false)
-        change { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, choosing = false, notice = null) }
+        change { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, choosing = false, notice = null, putBack = null, resultInTrash = -1) }
         scope.launch {
             val result = try {
                 engine.move(forwarding, stop = { stopMove.get() }, progress = { p -> change { it.copy(move = it.move?.copy(moved = p.moved, total = p.total)) } })
@@ -303,8 +372,8 @@ class FreeUpController(
                 Log.w(TAG, "confirmMove: the move failed ${e.javaClass.simpleName}")
                 afterFailure(s.summary)
             }
-            change { it.copy(move = null, result = result) }
-            load()
+            change { it.copy(move = null, result = result, resultInTrash = -1) }
+            loadQuietly()
         }
     }
 
@@ -321,7 +390,8 @@ class FreeUpController(
             MoveEnd.NO_ANSWER,
             moved = (now.inTrash - before.inTrash).coerceAtLeast(0),
             movedBytes = (now.inTrashBytes - before.inTrashBytes).coerceAtLeast(0),
-            trashEndsSec = now.trashEndsSec,
+            // The journal's earliest date belongs to the oldest of everything in Trash, not to these: no date is better than a wrong one.
+            trashEndsSec = 0,
             waiting = now.moving,
         )
     }
@@ -349,23 +419,25 @@ class FreeUpController(
         val batch = s.result?.batch.orEmpty()
         if (batch.isEmpty() || s.busy || s.move != null) return
         change { it.copy(busy = true) }
-        scope.launch {
+        launchSafely("putBack") {
             try {
                 val r = engine.putBack(forwarding, batch)
                 // Some still in Trash (a request declined, Android takes 200 a time) or the engine busy: the result stays, with its button,
                 // so a second tap puts back the rest.
                 val more = r.busy || r.stillInTrash > 0
-                change {
-                    it.copy(
-                        result = if (more) it.result else null,
-                        choosing = if (more) it.choosing else false,
-                        notice = FreeUpText.putBackDone(r),
-                        // A busy engine says nothing of the items: the last count it gave is kept.
-                        putBackBatch = batch,
-                        putBackLeft = if (r.busy) it.putBackLeft else r.stillInTrash,
-                    )
+                change { old ->
+                    // A busy engine says nothing of the items: the last count it gave (and the journal it was about) is kept.
+                    val before = old.putBack?.takeIf { it.batch == batch }
+                    val note = if (r.busy) {
+                        PutBackNote(FreeUpText.putBackDone(r), batch, before?.left ?: 0, before?.gone ?: 0, before?.inTrashAt ?: -1)
+                    } else {
+                        PutBackNote(FreeUpText.putBackDone(r), if (more) batch else "", r.stillInTrash, r.gone)
+                    }
+                    old.copy(result = if (more) old.result else null, choosing = if (more) old.choosing else false, putBack = note)
                 }
-                load()
+                loadQuietly()
+                // The journal as this put back left it: when it is not that any more (the items were deleted or restored), its words go.
+                change { it.copy(putBack = it.putBack?.let { n -> if (n.inTrashAt < 0) n.copy(inTrashAt = it.summary.inTrash) else n }) }
             } finally {
                 change { it.copy(busy = false) }
             }
@@ -384,11 +456,11 @@ class FreeUpController(
     fun backUpAgain() {
         if (state.value.busy) return
         change { it.copy(busy = true) }
-        scope.launch {
+        launchSafely("backUpAgain") {
             try {
                 val n = engine.backUpAgain()
                 change { it.copy(notice = FreeUpText.backingUpAgain(n)) }
-                load()
+                loadQuietly()
             } finally {
                 change { it.copy(busy = false) }
             }
@@ -400,7 +472,7 @@ class FreeUpController(
     fun seeChecked() = change { it.copy(choosing = false) }
 
     /** "Done" on the result. */
-    fun dismiss() = change { it.copy(result = null, choosing = false, notice = null, confirming = false) }
+    fun dismiss() = change { it.copy(result = null, choosing = false, notice = null, putBack = null, resultInTrash = -1, confirming = false) }
 
     suspend fun noMatches(): List<FreeUpRecord> = engine.noMatches()
 
