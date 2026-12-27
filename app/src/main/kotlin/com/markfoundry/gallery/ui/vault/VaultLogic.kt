@@ -42,10 +42,20 @@ internal object VaultLogic {
      * scrolling, smaller (down to [minPx]) when it would not, so the warning on setup stays on screen (5.28). Below
      * [minPx] the explanation scrolls instead.
      */
-    fun keySize(availablePx: Int, aboveKeypadPx: Int, rowGapPx: Int, footerPx: Int, minPx: Int, maxPx: Int): Int {
-        val room = availablePx - aboveKeypadPx - footerPx - rowGapPx * (KEY_ROWS - 1)
-        return (room / KEY_ROWS).coerceIn(minPx, maxPx)
-    }
+    fun keySize(availablePx: Int, aboveKeypadPx: Int, rowGapPx: Int, footerPx: Int, minPx: Int, maxPx: Int): Int =
+        (keyRoom(availablePx, aboveKeypadPx, rowGapPx, footerPx) / KEY_ROWS).coerceIn(minPx, maxPx)
+
+    /** What is left for the four rows of keys once the text above, the footer and the gaps between the rows have their share. */
+    private fun keyRoom(availablePx: Int, aboveKeypadPx: Int, rowGapPx: Int, footerPx: Int): Int =
+        availablePx - aboveKeypadPx - footerPx - rowGapPx * (KEY_ROWS - 1)
+
+    /**
+     * Whether the explanation ([aboveKeypadPx], with the PIN dots) fits above the keypad even with the smallest keys
+     * ([minPx]). When it does not it scrolls, and a page whose first lines matter (the setup's data-loss warning) puts
+     * them first and shows that there is more below.
+     */
+    fun headerFits(availablePx: Int, aboveKeypadPx: Int, rowGapPx: Int, footerPx: Int, minPx: Int): Boolean =
+        keyRoom(availablePx, aboveKeypadPx, rowGapPx, footerPx) >= minPx * KEY_ROWS
 
     const val KEY_ROWS = 4
 

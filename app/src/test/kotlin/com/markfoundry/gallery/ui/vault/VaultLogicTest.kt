@@ -34,6 +34,18 @@ class VaultLogicTest {
     }
 
     @Test
+    fun theTextAboveFitsOnlyWhileTheSmallestKeysStillHaveRoom() {
+        // 780 - 400 - 60 - 3 * 14 = 278 left for four rows: 69 each, more than the minimum of 56.
+        assertTrue(VaultLogic.headerFits(availablePx = 780, aboveKeypadPx = 400, rowGapPx = 14, footerPx = 60, minPx = 56))
+        // The exact edge: 4 * 56 = 224 left.
+        assertTrue(VaultLogic.headerFits(780, 454, 14, 60, 56))
+        assertFalse(VaultLogic.headerFits(780, 455, 14, 60, 56))
+        // Large text: the explanation alone is taller than the page. Agrees with keySize, which is at its minimum then.
+        assertFalse(VaultLogic.headerFits(500, 480, 14, 60, 56))
+        assertEquals(56, VaultLogic.keySize(500, 480, 14, 60, 56, 76))
+    }
+
+    @Test
     fun theShakeRunsThreeCyclesAndEndsAtRest() {
         assertEquals(0f, VaultLogic.shake(0f), 0f)
         assertEquals(0f, VaultLogic.shake(1f), 0f)

@@ -142,6 +142,12 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
                         VaultHeadline(Icons.Outlined.Lock, VaultCopy.SETUP_TITLE, body = VaultCopy.SETUP_BODY)
                         WarningCard(VaultCopy.uninstallWarning(appName), Modifier.padding(top = Spacing.l))
                     },
+                    // Large text: the explanation scrolls, so the warning that must not be missed comes first.
+                    compactHeader = {
+                        notice?.let { Banner(it, icon = Icons.Outlined.Info, tone = BannerTone.NEUTRAL, modifier = Modifier.padding(bottom = Spacing.l)) }
+                        WarningCard(VaultCopy.uninstallWarning(appName))
+                        VaultHeadline(Icons.Outlined.Lock, VaultCopy.SETUP_TITLE, Modifier.padding(top = Spacing.l), body = VaultCopy.SETUP_BODY)
+                    },
                     label = VaultCopy.CHOOSE_PIN,
                     helper = VaultCopy.SEPARATE_PIN,
                     startError = if (mismatch) VaultCopy.PIN_MISMATCH else null,
