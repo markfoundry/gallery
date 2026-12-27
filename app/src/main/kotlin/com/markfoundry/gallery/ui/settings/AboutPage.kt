@@ -172,9 +172,10 @@ fun LicenceTexts(flash: Boolean) {
             }
         }
         // Smart search's model: not in the app (downloaded after the user agrees, or added from a folder), listed with its own licence.
-        for ((licence, models) in OpenSourceLicences.models.groupBy { it.licence }) {
+        // One Models header above the first group; the groups under it differ by licence, which each row names.
+        OpenSourceLicences.models.groupBy { it.licence }.entries.forEachIndexed { gi, (licence, models) ->
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
-                GroupLabel("Models")
+                if (gi == 0) GroupLabel("Models")
                 val rows = models.size + 1
                 models.forEachIndexed { i, m -> RowSurface(segmentShape(i, rows)) { RowContent(m.name, "${m.by}. ${licence.title}") } }
                 LicenceText(licence, segmentShape(rows - 1, rows))
