@@ -168,14 +168,15 @@ object FreeUpPages {
     /** What is in Trash and what was freed, at the top of the pages that are not busy: the state the engine's journal holds. */
     private fun standing(ui: FreeUpUi, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
         val s = ui.summary
-        if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.STILL_MOVING, NoteTone.WARNING))
+        // The way to Trash is this note's button unless the Trash note below has it (photos in Trash too).
+        if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.stillMoving(s.moving, locale), NoteTone.WARNING, if (s.inTrash == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
         if (s.inTrash > 0) {
             add(FreeUpBlock.Note(FreeUpText.inTrash(s.inTrashBytes, s.trashEndsSec, zone, locale), NoteTone.INFO, listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))
         }
         if (s.freed > 0) {
             add(FreeUpBlock.Note(FreeUpText.freedLine(s.freed, s.freedBytes, locale), NoteTone.NEUTRAL, listOf(act(FreeUpAction.FREED_UP, locale = locale))))
         }
-        addAll(notices(ui, locale, trashAction = s.inTrash == 0))
+        addAll(notices(ui, locale, trashAction = s.inTrash == 0 && s.moving == 0))
     }
 
     /**
@@ -347,6 +348,8 @@ object FreeUpPages {
         // Trash after a late Allow, and what the move said (the counts it saw, "Waiting for Android") no longer says how it ended.
         val waited = r.end == MoveEnd.NO_ANSWER || r.waiting > 0
         val settledLate = waited && nothingWaits
+        // Put them back is offered while the journal holds photos of a move that has a batch, in Trash or still with Android.
+        val putBackOffered = r.batch.isNotEmpty() && (r.moved > 0 || waited) && (s.inTrash > 0 || s.moving > 0)
         // The headline is a live region: a person using a screen reader hears how the move ended without looking for it.
         when {
             // A move that threw says that it stopped and where to look, with no count (a difference of two reads of the journal is not
@@ -374,7 +377,13 @@ object FreeUpPages {
             }
             // Android has not answered, or photos are still with it: they may be in Trash already, so "nothing was moved" would be a claim.
             // Once a read shows that nothing waits any more they have settled, and where to look is all that is known.
-            waited -> add(FreeUpBlock.Headline(if (settledLate) FreeUpText.MAY_BE_IN_TRASH else FreeUpText.WAITING_FOR_ANDROID, null, live = true))
+            waited -> add(
+                if (settledLate) {
+                    FreeUpBlock.Headline(FreeUpText.MAY_BE_IN_TRASH, FreeUpText.PUT_BACK_FINDS_THEM.takeIf { putBackOffered }, live = true)
+                } else {
+                    FreeUpBlock.Headline(FreeUpText.WAITING_FOR_ANDROID, null, live = true)
+                },
+            )
             r.landedEarlier > 0 -> add(FreeUpBlock.Headline(FreeUpText.NOTHING_NEW_MOVED, null, live = true))
             else -> add(FreeUpBlock.Headline(FreeUpText.nothingMoved(), null, live = true))
         }
@@ -387,7 +396,7 @@ object FreeUpPages {
         val trashHoldsSome = inTrashNow || r.changed > 0 || ui.moveFailed || settledLate
         addAll(notices(ui, locale, trashAction = !trashHoldsSome))
         val ended = when {
-            ui.moveFailed -> FreeUpText.moveStoppedNote(waitingNow = waitingNow)
+            ui.moveFailed -> FreeUpText.MOVE_STOPPED_NOTE
             r.end == MoveEnd.NO_ANSWER && nothingWaits -> null
             else -> FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
         }
@@ -403,7 +412,7 @@ object FreeUpPages {
         // A move that threw has no counts to list: nothing of what it says is a figure of its own.
         // What waits for Android is what the journal holds now: after an Allow that landed, "has not answered" and "N are waiting" are false.
         if (!ui.moveFailed) FreeUpText.leftLines(if (nothingWaits) r.copy(waiting = 0) else r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
-        if (settledLate && r.moved > 0) add(FreeUpBlock.Text(FreeUpText.WAITING_SETTLED))
+        if (settledLate && r.moved > 0 && putBackOffered) add(FreeUpBlock.Text(FreeUpText.WAITING_SETTLED))
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
         // Not after a put back (the owner just undid it: the way to delete is no news), and not beside changed photos (the page asks for Restore).
         if (inTrashNow && r.changed == 0 && ui.putBack == null) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
@@ -417,7 +426,7 @@ object FreeUpPages {
         }
         val secondary = buildList {
             if (trashHoldsSome && !leadsToTrash) add(act(FreeUpAction.OPEN_TRASH, locale = locale))
-            if (r.batch.isNotEmpty() && (r.moved > 0 || waited) && (s.inTrash > 0 || s.moving > 0)) {
+            if (putBackOffered) {
                 add(act(FreeUpAction.PUT_BACK, locale = locale, enabled = !ui.busy && ui.putBack?.takeIf { it.batch == r.batch }?.waits != true))
             }
             if (primary?.action != FreeUpAction.DONE) add(act(FreeUpAction.DONE, locale = locale))

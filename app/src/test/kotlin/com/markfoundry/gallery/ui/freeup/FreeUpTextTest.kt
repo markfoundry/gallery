@@ -91,9 +91,9 @@ class FreeUpTextTest {
             listOf(
                 FreeUpText.TITLE, FreeUpText.FREED_TITLE, FreeUpText.CHECK_NOTE, FreeUpText.STAYS_HEADING, FreeUpText.CHOICES_HEADING, FreeUpText.KINDS_TITLE,
                 FreeUpText.FOLDERS_TITLE, FreeUpText.FOLDERS_SHEET_TITLE, FreeUpText.FOLDERS_SHEET_BODY, FreeUpText.KEEP_FAVORITES, FreeUpText.KEEP_FAVORITES_BODY,
-                FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, FreeUpText.ALWAYS_KEPT, FreeUpText.COULD_NOT_READ, FreeUpText.COULD_NOT_READ_LIST, FreeUpText.COULD_NOT_READ_SHEET, FreeUpText.MAY_BE_IN_TRASH, FreeUpText.WAITING_SETTLED, FreeUpText.MOVE_STOPPED, FreeUpText.moveStoppedNote(true), FreeUpText.moveStoppedNote(false), FreeUpText.LOCATION_FIRST, FreeUpText.BACKUP_WAIT,
-                FreeUpText.CHECKING_NOTE, FreeUpText.CHECK_QUEUED, FreeUpText.CHECK_PAUSED, FreeUpText.NO_ROOM, FreeUpText.MOVING_NOTE, FreeUpText.STOPPING, FreeUpText.NO_ANSWER,
-                FreeUpText.STILL_MOVING, FreeUpText.NO_MATCH_TITLE, FreeUpText.NO_MATCH_BODY, FreeUpText.FREED_EMPTY,
+                FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, FreeUpText.ALWAYS_KEPT, FreeUpText.COULD_NOT_READ, FreeUpText.COULD_NOT_READ_LIST, FreeUpText.COULD_NOT_READ_SHEET, FreeUpText.MAY_BE_IN_TRASH, FreeUpText.WAITING_SETTLED, FreeUpText.MOVE_STOPPED, FreeUpText.MOVE_STOPPED_NOTE, FreeUpText.PUT_BACK_FINDS_THEM, FreeUpText.LOCATION_FIRST, FreeUpText.BACKUP_WAIT,
+                FreeUpText.CHECKING_NOTE, FreeUpText.CHECK_QUEUED, FreeUpText.CHECK_PAUSED, FreeUpText.CHECK_NO_ROOM, FreeUpText.MOVE_NO_ROOM, FreeUpText.MOVING_NOTE, FreeUpText.STOPPING, FreeUpText.NO_ANSWER,
+                FreeUpText.stillMoving(200, US), FreeUpText.stillMoving(1, US), FreeUpText.NO_MATCH_TITLE, FreeUpText.NO_MATCH_BODY, FreeUpText.FREED_EMPTY,
             ),
         )
         for (reason in Reason.entries) FreeUpText.pausedLine(ScanCondition.Paused(reason))?.let(::add)
@@ -245,7 +245,7 @@ class FreeUpTextTest {
         assertTrue(FreeUpText.checkCanGoOn(CheckEnd.DESTINATION_GONE))
         assertEquals(listOf(CheckEnd.DESTINATION_GONE), CheckEnd.entries.filter { FreeUpText.checkCanGoOn(it) })
         assertEquals("The backup destination changed. Check again.", FreeUpText.checkEnded(CheckEnd.DESTINATION_CHANGED, 0, drive, US))
-        assertEquals("Not enough room on this phone to keep the list.", FreeUpText.checkEnded(CheckEnd.NO_ROOM, 0, drive, US))
+        assertEquals("The check stopped: Free up space could not save its record. If this phone is low on room, free some, then check again.", FreeUpText.checkEnded(CheckEnd.NO_ROOM, 0, drive, US))
         // The endings that need no note.
         for (end in listOf(null, CheckEnd.DONE, CheckEnd.STOPPED, CheckEnd.PAUSED, CheckEnd.BACKUP_RUNNING, CheckEnd.REFUSED)) assertNull("$end", FreeUpText.checkEnded(end, 0, drive, US))
     }
@@ -322,13 +322,27 @@ class FreeUpTextTest {
 
     @Test
     fun theRoundSixWordsAreSaidAsWritten() {
-        assertEquals("Some photos are still being settled. Android has not answered yet. Free up space settles them when it opens.", FreeUpText.STILL_MOVING)
-        assertEquals("The move stopped with an error.", FreeUpText.moveStoppedHeadline(waitingNow = false))
+        assertEquals(
+            "200 photos are waiting for Android's answer. If its dialog is open, answer it. This page looks again by itself for a few minutes. They are on this phone or in Trash.",
+            FreeUpText.stillMoving(200, US),
+        )
+        assertEquals(
+            "1 photo is waiting for Android's answer. If its dialog is open, answer it. This page looks again by itself for a few minutes. It is on this phone or in Trash.",
+            FreeUpText.stillMoving(1, US),
+        )
+        assertEquals("The move stopped.", FreeUpText.moveStoppedHeadline(waitingNow = false))
         assertEquals("Waiting for Android", FreeUpText.moveStoppedHeadline(waitingNow = true))
-        assertEquals("Some photos may be in Trash now. Open Trash to see which are there.", FreeUpText.moveStoppedNote(waitingNow = false))
-        assertEquals(FreeUpText.MAY_BE_IN_TRASH, FreeUpText.moveStoppedNote(waitingNow = false))
-        assertEquals("The ones that were waiting for Android are settled now. Open Trash to see which are there.", FreeUpText.WAITING_SETTLED)
-        assertEquals("The move stopped with an error. Some photos may be in Trash now. Open Trash to see which are there.", FreeUpText.moveStoppedNote(waitingNow = true))
+        // The engine's move id is not known here, so no sentence promises that Trash shows which photos are the move's.
+        assertEquals(
+            "An error stopped the move. Some photos may be in Trash now, but this page cannot tell which. Open Trash to look: Restore there puts photos back.",
+            FreeUpText.MOVE_STOPPED_NOTE,
+        )
+        assertEquals("Some photos may be in Trash now.", FreeUpText.MAY_BE_IN_TRASH)
+        assertEquals("Put them back puts back this move's photos that are in Trash.", FreeUpText.PUT_BACK_FINDS_THEM)
+        assertEquals("The ones that were waiting for Android may be in Trash too. Put them back puts back this move's photos that are in Trash.", FreeUpText.WAITING_SETTLED)
+        for (said in listOf(FreeUpText.MOVE_STOPPED_NOTE, FreeUpText.MAY_BE_IN_TRASH, FreeUpText.WAITING_SETTLED, FreeUpText.NO_ANSWER)) {
+            assertFalse(said, said.contains("to see which") || said.contains("settled"))
+        }
         assertEquals("Could not read the list. Leave this page and open it again.", FreeUpText.COULD_NOT_READ_LIST)
         assertEquals("Could not read the list. Close this and open it again.", FreeUpText.COULD_NOT_READ_SHEET)
         // Photos still being settled are not said to be "of this move" (the journal can hold others'), and the way to tap again is
@@ -372,15 +386,15 @@ class FreeUpTextTest {
         assertEquals("Put back 200 items.", FreeUpText.putBackDone(PutBackResult(200, 200, 0), US))
         // The same answer twice running: no way to put them back again, and where they are instead.
         assertEquals(
-            "Nothing was put back. 3 items are still in Trash. Open Trash to see which are there.",
+            "Nothing was put back. 3 items are still in Trash. Restore in Trash puts them back.",
             FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, stalled = true),
         )
         assertEquals(
-            "Nothing was put back. 1 item is still in Trash. Open Trash to see which is there.",
+            "Nothing was put back. 1 item is still in Trash. Restore in Trash puts it back.",
             FreeUpText.putBackDone(PutBackResult(0, 1, 1), US, stalled = true),
         )
         assertEquals(
-            "Nothing was put back. 3 items are still in Trash. Open Trash to see which are there. Some photos are still being settled.",
+            "Nothing was put back. 3 items are still in Trash. Restore in Trash puts them back. Some photos are still being settled.",
             FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, unsettled = true, stalled = true),
         )
         assertFalse(FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, stalled = true).contains("Tap Put them back"))
@@ -413,11 +427,11 @@ class FreeUpTextTest {
             line(MoveEnd.STOPPED, MoveResult(MoveEnd.STOPPED, moved = 4_000, notMoved = 5_790)),
         )
         assertEquals("Could not ask Android. Try again.", line(MoveEnd.COULD_NOT_ASK))
-        assertEquals("Android has not answered yet. Open Free up space again to see what moved.", line(MoveEnd.NO_ANSWER))
+        assertEquals("Android has not answered yet. This page looks again by itself for a few minutes.", line(MoveEnd.NO_ANSWER))
         assertEquals("Plug in Backup SSD. Each copy is looked at once more before its photo moves.", line(MoveEnd.DESTINATION_GONE))
         assertEquals("The backup destination changed. Check again.", line(MoveEnd.DESTINATION_CHANGED))
         assertEquals(FreeUpText.LOCATION_FIRST, line(MoveEnd.LOCATION_ACCESS_LOST))
-        assertEquals("Not enough room on this phone to keep the list.", line(MoveEnd.NO_ROOM))
+        assertEquals("The move stopped: Free up space could not save its record. The photos not moved stay on this phone. Free some room, then move again.", line(MoveEnd.NO_ROOM))
         assertEquals("Nothing checked is waiting. Check the copies first.", line(MoveEnd.NOTHING_TO_MOVE))
         assertTrue(line(MoveEnd.BUSY).orEmpty().contains("maybe in another window"))
         for (end in MoveEnd.entries) if (end != MoveEnd.DONE) assertTrue("$end", line(end) != null)
@@ -447,7 +461,7 @@ class FreeUpTextTest {
                 "Left alone: 3 were already in Trash or are no longer on this phone.",
                 "1 changed while it was moved and was put back.",
                 "6 were moved by an earlier request and are in Trash too.",
-                "4 are waiting for Android. Open Free up space again to see where they ended up.",
+                "4 are waiting for Android. If its dialog is open, answer it. They are on this phone or in Trash.",
             ),
             FreeUpText.leftLines(r, drive, US),
         )

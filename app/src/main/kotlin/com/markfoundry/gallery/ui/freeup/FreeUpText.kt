@@ -268,7 +268,7 @@ object FreeUpText {
             "Stopped: ${drive(drive)} was disconnected. ${copiesWere(checked, locale)} checked. Plug it back in to go on."
         CheckEnd.DESTINATION_CHANGED -> "The backup destination changed. Check again."
         CheckEnd.LOCATION_ACCESS_LOST -> "Photo locations were turned off, so the check stopped. $LOCATION_FIRST"
-        CheckEnd.NO_ROOM -> NO_ROOM
+        CheckEnd.NO_ROOM -> CHECK_NO_ROOM
         CheckEnd.VAULT_IMPORT_OPEN -> "Stopped: finish adding to the Vault first."
     }
 
@@ -277,7 +277,11 @@ object FreeUpText {
     /** Whether [end] leaves a note that the check can go on from ("Go on"). */
     fun checkCanGoOn(end: CheckEnd?): Boolean = end == CheckEnd.DESTINATION_GONE
 
-    const val NO_ROOM = "Not enough room on this phone to keep the list."
+    /** A check that could not write its list: usually no room, and the words do not say which (an unreadable saved choice ends it the same way). */
+    const val CHECK_NO_ROOM = "The check stopped: Free up space could not save its record. If this phone is low on room, free some, then check again."
+
+    /** A move that could not write its record stops before the next batch: what it moved is in Trash, the rest has not been touched. */
+    const val MOVE_NO_ROOM = "The move stopped: Free up space could not save its record. The photos not moved stay on this phone. Free some room, then move again."
 
     // ---- Ready (screen 3) ----
 
@@ -357,18 +361,25 @@ object FreeUpText {
      * while the journal shows photos still waiting for Android NOW is the headline "Waiting for Android"; the headline is read again
      * with each read of the journal.
      */
-    const val MOVE_STOPPED = "The move stopped with an error."
+    const val MOVE_STOPPED = "The move stopped."
 
-    /** Where to look when a move left photos in Trash that it cannot count: after an error, and after a late Allow of a move that got no answer. */
-    const val MAY_BE_IN_TRASH = "Some photos may be in Trash now. Open Trash to see which are there."
+    /**
+     * The warning under that headline. The move's id is made inside the engine and is not known here, so Put them back cannot be offered
+     * for a move that threw, and Trash does not mark which photos Free up space put there: the words say that and where Restore is.
+     */
+    const val MOVE_STOPPED_NOTE =
+        "An error stopped the move. Some photos may be in Trash now, but this page cannot tell which. Open Trash to look: Restore there puts photos back."
 
-    /** Under "Moved N items to Trash." when photos that were waiting for Android have settled since: the headline counts only what was seen. */
-    const val WAITING_SETTLED = "The ones that were waiting for Android are settled now. Open Trash to see which are there."
+    /** The headline of a move that got no answer once a read shows that nothing waits any more: the photos may be in Trash, which is all that is known. */
+    const val MAY_BE_IN_TRASH = "Some photos may be in Trash now."
+
+    /** Under that headline, and under "Moved N items to Trash." when photos that were waiting for Android have an answer since: the way to the ones of this move. */
+    const val PUT_BACK_FINDS_THEM = "Put them back puts back this move's photos that are in Trash."
+
+    /** Under "Moved N items to Trash." when photos that were waiting for Android have an answer since: the headline counts only what was seen. */
+    const val WAITING_SETTLED = "The ones that were waiting for Android may be in Trash too. $PUT_BACK_FINDS_THEM"
 
     fun moveStoppedHeadline(waitingNow: Boolean): String = if (waitingNow) WAITING_FOR_ANDROID else MOVE_STOPPED
-
-    /** The warning under that headline: the headline says the error itself, except under "Waiting for Android". */
-    fun moveStoppedNote(waitingNow: Boolean): String = if (waitingNow) "$MOVE_STOPPED $MAY_BE_IN_TRASH" else MAY_BE_IN_TRASH
 
     /** "41.0 GB will be free when Trash is emptied, on 26 Jan." */
     fun willBeFree(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
@@ -416,13 +427,13 @@ object FreeUpText {
             MoveEnd.DESTINATION_GONE -> "Plug in $d. Each copy is looked at once more before its photo moves."
             MoveEnd.DESTINATION_CHANGED -> "The backup destination changed. Check again."
             MoveEnd.LOCATION_ACCESS_LOST -> LOCATION_FIRST
-            MoveEnd.NO_ROOM -> NO_ROOM
+            MoveEnd.NO_ROOM -> MOVE_NO_ROOM
             MoveEnd.BUSY -> "Another move or check of Free up space is running, maybe in another window, or the backup or the Vault is busy. Try again in a moment."
             MoveEnd.NOTHING_TO_MOVE -> "Nothing checked is waiting. Check the copies first."
         }
     }
 
-    const val NO_ANSWER = "Android has not answered yet. Open Free up space again to see what moved."
+    const val NO_ANSWER = "Android has not answered yet. This page looks again by itself for a few minutes."
 
     // No line here says "N of M": a photo whose Restore was declined after a late Allow is in no count of the result, so a total made
     // of the counts could be one short. Each line says its own count.
@@ -455,7 +466,7 @@ object FreeUpText {
             if (r.alreadyInTrash > 0) add("Left alone: ${n(r.alreadyInTrash, locale)} ${if (r.alreadyInTrash == 1) "was" else "were"} already in Trash or ${if (r.alreadyInTrash == 1) "is" else "are"} no longer on this phone.")
             if (r.putBack > 0) add("${n(r.putBack, locale)} changed while ${if (r.putBack == 1) "it was" else "they were"} moved and ${if (r.putBack == 1) "was" else "were"} put back.")
             if (r.landedEarlier > 0) add("${n(r.landedEarlier, locale)} ${if (r.landedEarlier == 1) "was" else "were"} moved by an earlier request and ${if (r.landedEarlier == 1) "is" else "are"} in Trash too.")
-            if (r.waiting > 0) add("${n(r.waiting, locale)} ${if (r.waiting == 1) "is" else "are"} waiting for Android. Open Free up space again to see where ${if (r.waiting == 1) "it" else "they"} ended up.")
+            if (r.waiting > 0) add("${n(r.waiting, locale)} ${if (r.waiting == 1) "is" else "are"} waiting for Android. If its dialog is open, answer it. ${if (r.waiting == 1) "It is" else "They are"} on this phone or in Trash.")
         }
     }
 
@@ -512,7 +523,7 @@ object FreeUpText {
         }
         val still = when {
             r.stillInTrash <= 0 -> ""
-            stalled -> " ${items(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Open Trash to see which ${if (r.stillInTrash == 1) "is" else "are"} there."
+            stalled -> " ${items(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Restore in Trash puts ${if (r.stillInTrash == 1) "it" else "them"} back."
             r.back > 0 -> " ${n(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back again for ${if (r.stillInTrash == 1) "it" else "them"}."
             else -> " ${items(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back to try again."
         }
@@ -536,8 +547,15 @@ object FreeUpText {
     fun freedLine(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =
         "${items(count, locale)} freed, ${SizeFormat.bytes(bytes, locale)}. See what left this phone."
 
-    /** Something moved while Android had not answered: settled when the screen opens. */
-    const val STILL_MOVING = "Some photos are still being settled. Android has not answered yet. Free up space settles them when it opens."
+    /**
+     * Photos whose Trash request Android has not answered (a move that was left, or one whose dialog is still up): how many, where they may
+     * be, and what to do. The page reads again by itself for a few minutes ([FreeUpController.followMoving]), not for ever, so it says so.
+     */
+    fun stillMoving(count: Int, locale: Locale = Locale.getDefault()): String {
+        val one = count == 1
+        return "${n(count, locale)} ${if (one) "photo is" else "photos are"} waiting for Android's answer. If its dialog is open, answer it. " +
+            "This page looks again by itself for a few minutes. ${if (one) "It is" else "They are"} on this phone or in Trash."
+    }
 
     // ---- The Cleanup card ----
 

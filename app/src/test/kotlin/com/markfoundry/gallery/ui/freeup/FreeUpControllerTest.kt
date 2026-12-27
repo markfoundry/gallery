@@ -910,7 +910,7 @@ class FreeUpControllerTest {
         assertEquals(0, r.moved)
         assertEquals(0, r.waiting)
         assertEquals("30 are waiting for Android now", FreeUpText.WAITING_FOR_ANDROID, headline())
-        assertEquals(FreeUpText.moveStoppedNote(waitingNow = true), c.ui.value.let { FreeUpPages.of(it, US, UTC).blocks.filterIsInstance<FreeUpBlock.Note>().single().text })
+        assertEquals(FreeUpText.MOVE_STOPPED_NOTE, c.ui.value.let { FreeUpPages.of(it, US, UTC).blocks.filterIsInstance<FreeUpBlock.Note>().single().text })
         // The user taps Allow: the records go IN_TRASH and nothing waits. The page must not go on saying it does.
         engine.summaryAnswer = aSummary(inTrash = 150, inTrashBytes = 6_000, moving = 0)
         c.refresh()
@@ -931,7 +931,7 @@ class FreeUpControllerTest {
         c.confirmMove()
         assertEquals(FreeUpText.MOVE_STOPPED, headline())
         assertFalse(pageText(), pageText().contains("120"))
-        assertTrue(pageText(), pageText().contains("Some photos may be in Trash now. Open Trash to see which are there."))
+        assertTrue(pageText(), pageText().contains(FreeUpText.MOVE_STOPPED_NOTE))
         // The user opens Trash and restores or empties: the journal now holds nothing in Trash, and the words are as true as before.
         engine.summaryAnswer = aSummary(inTrash = 0, moving = 0)
         c.refresh()
@@ -986,7 +986,7 @@ class FreeUpControllerTest {
         assertTrue(c.ui.value.moveFailed)
         assertEquals("no read after the move has succeeded", -1, c.ui.value.resultInTrash)
         assertEquals(FreeUpText.MOVE_STOPPED, headline())
-        assertTrue(pageText(), pageText().contains(FreeUpText.moveStoppedNote(waitingNow = false)))
+        assertTrue(pageText(), pageText().contains(FreeUpText.MOVE_STOPPED_NOTE))
         assertFalse(pageText(), pageText().contains("Waiting for Android"))
         // The next read that works shows photos waiting now, and the page says so.
         engine.throwOn.clear()
@@ -994,7 +994,7 @@ class FreeUpControllerTest {
         c.refresh()
         waitFor("the read") { c.ui.value.resultInTrash >= 0 && c.ui.value.summary.moving == 12 }
         assertEquals(FreeUpText.WAITING_FOR_ANDROID, headline())
-        assertTrue(pageText(), pageText().contains(FreeUpText.moveStoppedNote(waitingNow = true)))
+        assertTrue(pageText(), pageText().contains(FreeUpText.MOVE_STOPPED_NOTE))
     }
 
     @Test
@@ -1716,7 +1716,7 @@ class FreeUpControllerTest {
         assertNotNull("the result is still there after the next read", c.ui.value.result)
         val page = FreeUpPages.of(c.ui.value, US, UTC)
         assertEquals(FreeUpText.MOVE_STOPPED, page.blocks.filterIsInstance<FreeUpBlock.Headline>().single().big)
-        assertEquals(listOf(FreeUpText.moveStoppedNote(waitingNow = false)), page.blocks.filterIsInstance<FreeUpBlock.Note>().map { it.text })
+        assertEquals(listOf(FreeUpText.MOVE_STOPPED_NOTE), page.blocks.filterIsInstance<FreeUpBlock.Note>().map { it.text })
         c.dismiss()
         assertNull(c.ui.value.result)
         assertFalse(c.ui.value.moveFailed)
@@ -1998,7 +1998,7 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("put back 7") { engine.count("putBack:m1") == 7 && !c.ui.value.busy }
         assertNull(c.ui.value.result)
-        assertEquals("Nothing was put back. 200 items are still in Trash. Open Trash to see which are there.", c.ui.value.putBack?.text)
+        assertEquals("Nothing was put back. 200 items are still in Trash. Restore in Trash puts them back.", c.ui.value.putBack?.text)
         assertEquals("the note says nothing of photos being settled, so it is not tied to them", -1, c.ui.value.putBack?.movingAt)
     }
 
@@ -2122,11 +2122,11 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the second answer") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
         assertNull("the same answer twice running: no button that never ends", c.ui.value.result)
-        assertEquals("Nothing was put back. 200 items are still in Trash. Open Trash to see which are there.", c.ui.value.putBack?.text)
+        assertEquals("Nothing was put back. 200 items are still in Trash. Restore in Trash puts them back.", c.ui.value.putBack?.text)
         // Where they are: the page says it, with the way to Trash, and nothing offers a third tap.
         assertFalse(FreeUpAction.PUT_BACK in pageActions())
         assertTrue(FreeUpAction.OPEN_TRASH in pageActions())
-        assertTrue(pageText(), pageText().contains("Open Trash to see which are there."))
+        assertTrue(pageText(), pageText().contains("Restore in Trash puts them back."))
         // And the note stays with the next reads while the journal holds the same 200 in Trash.
         val reads = engine.count("summary")
         c.refresh()
@@ -2217,7 +2217,7 @@ class FreeUpControllerTest {
         waitFor("the third call") { engine.count("putBack:m1") == 3 && !c.ui.value.busy }
         // Busy says nothing of the items: the second real answer is the second one that changed nothing.
         assertNull(c.ui.value.result)
-        assertEquals("Nothing was put back. 200 items are still in Trash. Open Trash to see which are there.", c.ui.value.putBack?.text)
+        assertEquals("Nothing was put back. 200 items are still in Trash. Restore in Trash puts them back.", c.ui.value.putBack?.text)
     }
 
     @Test

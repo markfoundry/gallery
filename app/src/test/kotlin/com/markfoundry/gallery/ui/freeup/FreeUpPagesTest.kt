@@ -193,9 +193,25 @@ class FreeUpPagesTest {
     @Test
     fun aMoveThatWasLeftHangingIsSaid() {
         val p = page(loaded(summary = aSummary(moving = 12)))
-        assertTrue(p.notes().any { it.text == FreeUpText.STILL_MOVING })
+        assertTrue(p.notes().any { it.text == FreeUpText.stillMoving(12, US) })
         // Not while this very process is moving them.
         assertTrue(page(loaded(summary = aSummary(moving = 12)).copy(move = MoveRun(0, 12))).blocks.none { it is FreeUpBlock.Note })
+    }
+
+    @Test
+    fun photosWaitingForAndroidAreCountedAndOfferTheWayToTrashOnceNotTwice() {
+        fun trashButtons(ui: FreeUpUi) = page(ui).actions().count { it == FreeUpAction.OPEN_TRASH }
+        // Only photos waiting: the note has the button.
+        val alone = page(loaded(summary = aSummary(moving = 12)))
+        assertEquals(FreeUpText.stillMoving(12, US), alone.notes().single().text)
+        assertEquals(listOf(FreeUpAction.OPEN_TRASH), alone.notes().single().actions.map { it.action })
+        // Photos in Trash too: the Trash note has it, the waiting note has none.
+        val both = loaded(summary = aSummary(moving = 12, inTrash = 5, inTrashBytes = 1))
+        assertEquals(1, trashButtons(both))
+        assertTrue(page(both).notes().first { it.text == FreeUpText.stillMoving(12, US) }.actions.isEmpty())
+        // A put back note that names photos no longer in Trash leads there too: still one button.
+        val note = PutBackNote("words", "", 0, 3, inTrashAt = 0, movingAt = 12)
+        assertEquals(1, trashButtons(loaded(summary = aSummary(moving = 12)).copy(putBack = note)))
     }
 
     @Test
@@ -532,6 +548,16 @@ class FreeUpPagesTest {
         assertTrue(FreeUpAction.PUT_BACK in landed.actions())
         assertTrue(landed.notes().none { it.text == FreeUpText.NO_ANSWER })
         assertTrue("the headline says it already", FreeUpText.WAITING_SETTLED !in landed.texts())
+        // What the headline offers is true: Put them back is under it, and the line says what it puts back. A move with no batch offers neither.
+        assertEquals(FreeUpText.PUT_BACK_FINDS_THEM, landed.headline().sub)
+        val noBatch = page(loaded(summary = aSummary(inTrash = 200, moving = 0)).copy(result = MoveResult(MoveEnd.NO_ANSWER, waiting = 200), resultInTrash = 0))
+        assertEquals(FreeUpText.MAY_BE_IN_TRASH, noBatch.headline().big)
+        assertNull(noBatch.headline().sub)
+        // The line under "Moved N" says where the late ones are only while Put them back, which it names, is there.
+        val moved = MoveResult(MoveEnd.NO_ANSWER, moved = 200, movedBytes = 2_000, waiting = 200, batch = "m1")
+        val inTrash = aSummary(inTrash = 400, inTrashBytes = 4_000, moving = 0)
+        assertTrue(FreeUpText.WAITING_SETTLED in page(loaded(summary = inTrash).copy(result = moved, resultInTrash = 0)).texts())
+        assertFalse(FreeUpText.WAITING_SETTLED in page(loaded(summary = inTrash).copy(result = moved.copy(batch = ""), resultInTrash = 0)).texts())
         // Before any read after the move nothing is known: still waiting. And a move with no batch has nothing to put back.
         assertEquals(FreeUpText.WAITING_FOR_ANDROID, page(loaded(summary = aSummary(inTrash = 200, moving = 0)).copy(result = r, resultInTrash = -1)).headline().big)
         assertFalse(FreeUpAction.PUT_BACK in page(loaded(summary = aSummary(inTrash = 200, moving = 0)).copy(result = MoveResult(MoveEnd.NO_ANSWER, waiting = 200), resultInTrash = 0)).actions())
@@ -656,9 +682,9 @@ class FreeUpPagesTest {
         for (r in listOf(withCounts, MoveResult(MoveEnd.NO_ANSWER))) {
             val p = page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 120_000)).copy(result = r, moveFailed = true))
             assertEquals(FreeUpStep.RESULT, p.step)
-            assertEquals("The move stopped with an error.", p.headline().big)
+            assertEquals("The move stopped.", p.headline().big)
             assertNull("no figure for how much will be free", p.headline().sub)
-            assertEquals(listOf("Some photos may be in Trash now. Open Trash to see which are there."), p.notes().map { it.text })
+            assertEquals(listOf("An error stopped the move. Some photos may be in Trash now, but this page cannot tell which. Open Trash to look: Restore there puts photos back."), p.notes().map { it.text })
             assertEquals(NoteTone.WARNING, p.notes().single().tone)
             assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
             assertEquals(listOf(FreeUpAction.DONE), p.buttons()!!.secondary.map { it.action })
@@ -670,10 +696,10 @@ class FreeUpPagesTest {
         // after a throw failed is the one from before the move, and photos waiting in it are not this move's to say are waiting now.
         val beforeTheMove = page(loaded(summary = aSummary(moving = 30)).copy(result = MoveResult(MoveEnd.NO_ANSWER), moveFailed = true, resultInTrash = -1))
         assertEquals(FreeUpText.MOVE_STOPPED, beforeTheMove.headline().big)
-        assertEquals(listOf(FreeUpText.moveStoppedNote(waitingNow = false)), beforeTheMove.notes().map { it.text })
+        assertEquals(listOf(FreeUpText.MOVE_STOPPED_NOTE), beforeTheMove.notes().map { it.text })
         val waiting = page(loaded(summary = aSummary(moving = 30)).copy(result = MoveResult(MoveEnd.NO_ANSWER), moveFailed = true, resultInTrash = 0))
         assertEquals(FreeUpText.WAITING_FOR_ANDROID, waiting.headline().big)
-        assertEquals(listOf("The move stopped with an error. Some photos may be in Trash now. Open Trash to see which are there."), waiting.notes().map { it.text })
+        assertEquals(listOf(FreeUpText.MOVE_STOPPED_NOTE), waiting.notes().map { it.text })
         val settled = page(loaded(summary = aSummary(inTrash = 30, inTrashBytes = 1)).copy(result = MoveResult(MoveEnd.NO_ANSWER, waiting = 30), moveFailed = true))
         assertEquals("a result that once saw 30 waiting no longer says so", FreeUpText.MOVE_STOPPED, settled.headline().big)
         // The same result without the flag is the answer Android has not given, said as before.
@@ -697,8 +723,8 @@ class FreeUpPagesTest {
         val p = page(loaded(summary = aSummary(verified = 30, verifiedBytes = 30_000, inTrash = 80, inTrashBytes = 80_000, moving = 40)).copy(result = r))
         assertEquals("Moved 120 items to Trash.", p.headline().big)
         // The changed photos come first, straight under the headline; the ending after them.
-        assertEquals(listOf(FreeUpText.changedAfterCheck(2, US), FreeUpText.NO_ROOM), p.notes().map { it.text })
-        val ending = p.notes().single { it.text == FreeUpText.NO_ROOM }
+        assertEquals(listOf(FreeUpText.changedAfterCheck(2, US), FreeUpText.MOVE_NO_ROOM), p.notes().map { it.text })
+        val ending = p.notes().single { it.text == FreeUpText.MOVE_NO_ROOM }
         assertEquals(NoteTone.WARNING, ending.tone)
         assertTrue("no button offers to move again", ending.actions.isEmpty())
         assertTrue(p.texts().contains("3 changed while they were moved and were put back."))
