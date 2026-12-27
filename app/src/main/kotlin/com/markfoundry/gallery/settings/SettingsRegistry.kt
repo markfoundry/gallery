@@ -561,7 +561,7 @@ object SettingsRegistry {
         availability = hidden,
     )
     val confirmPermanentDelete = ToggleSetting(
-        "confirmPermanentDelete", "Ask before deleting permanently", "Off skips the question for one item in Trash. Empty trash always asks",
+        "confirmPermanentDelete", "Ask before deleting permanently", "Off skips the question for one item in Trash. Empty Trash always asks",
         Page.DELETE_SHARE, true, listOf("confirm", "dialog", "delete", "warning", "ask", "forever", "permanently"),
         { it.confirmPermanentDelete }, { s, v -> s.copy(confirmPermanentDelete = v) },
     )
