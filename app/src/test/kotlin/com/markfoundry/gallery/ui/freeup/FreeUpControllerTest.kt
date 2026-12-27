@@ -1818,6 +1818,28 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun aSecondPutBackThatPutNothingBackButLeavesFewerInTrashIsNotTheSameAnswerAndKeepsTheButton() {
+        movedTwoHundred()
+        engine.putBackAnswer = 0
+        engine.putBackStill = 200
+        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 1)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the first answer") { c.ui.value.putBack != null && !c.ui.value.busy }
+        // Nothing came back, but 50 left Trash by other means (deleted, or restored in the Trash screen): the answer is not the same.
+        engine.putBackStill = 150
+        engine.putBackGone = 50
+        engine.summaryAnswer = aSummary(inTrash = 150, inTrashBytes = 1)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the second answer") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertEquals(
+            "Nothing was put back yet. 50 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are. " +
+                "150 items are still in Trash. Tap Put them back to try again.",
+            c.ui.value.putBack?.text,
+        )
+    }
+
+    @Test
     fun aBusyEngineBetweenTwoPutBacksThatChangedNothingKeepsWhatTheFirstOneSaid() {
         movedTwoHundred()
         engine.putBackAnswer = 0
