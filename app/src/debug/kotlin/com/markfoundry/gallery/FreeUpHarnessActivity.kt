@@ -9,13 +9,35 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.Fingerprint
 import com.markfoundry.gallery.freeup.BracketedRead
 import com.markfoundry.gallery.freeup.LocalOriginals
 import com.markfoundry.gallery.freeup.LocalRead
 import com.markfoundry.gallery.freeup.LocalRef
+import com.markfoundry.gallery.settings.SettingsStore
+import com.markfoundry.gallery.ui.freeup.FreeUpAction
+import com.markfoundry.gallery.ui.freeup.FreeUpController
+import com.markfoundry.gallery.ui.freeup.FreeUpNav
+import com.markfoundry.gallery.ui.freeup.FreeUpScreen
+import com.markfoundry.gallery.ui.freeup.FreeUpToolCard
+import com.markfoundry.gallery.ui.freeup.FreedScreen
+import com.markfoundry.gallery.ui.theme.GalleryTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -30,8 +52,15 @@ import kotlin.concurrent.thread
  * - `trash --el id N --ez to true|false`: one Trash or Restore request for the item, its answer and the row after;
  * - `bulk --ei n N`: N tiny photos of this app's own, then one Trash request for all of them: whether it can be made, the answer, how
  *   many landed;
- * - `cleanup`: deletes this app's own photos in the probe folder (Trash included).
- * It only ever writes the probe folder's own photos, and sends Trash requests only for the item it is given.
+ * - `cleanup`: deletes this app's own photos in the probe folder (Trash included);
+ * - `screens --es scenario <name> [--es then ask,confirm,check,stop,show]`: the Free up space screens (the real words, page and controller)
+ *   over [ScenarioEngine], which answers a named scenario and never opens MediaStore, a drive or a backup file: `choose`, `choose-nothing`,
+ *   `choose-empty`, `choose-freed`, `choose-intrash`, `choose-both`, `choose-gone`, `choose-hanging`, `blocked-<refusal>` (nodestination,
+ *   onthisphone, unknownstorage, nogrant, notconnected, locationaccessoff, nophotoaccess, vaultimportopen, backuprunning), `checking`,
+ *   `checking-queued`, `ready`, `ready-mismatch`, `ready-nomatch`, `ready-android11`, `ready-allowed`, `moving`, `result`, `result-declined`,
+ *   `result-stopped`, `result-couldnotask`, `result-noanswer`, `result-changed`, `freed`, `freed-empty`, and `card-*` for the Cleanup card.
+ *   `--es then` runs those buttons in order once the screen has read the engine (`confirm` only does anything after `ask`).
+ * The measuring probes only ever write the probe folder's own photos, and send Trash requests only for the item they are given.
  */
 class FreeUpHarnessActivity : ComponentActivity() {
     private var answer: CountDownLatch? = null
@@ -42,8 +71,13 @@ class FreeUpHarnessActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val probe = intent.getStringExtra("probe").orEmpty()
+        if (probe == "screens") {
+            showScreens()
+            return
+        }
         val id = intent.getLongExtra("id", -1L)
         val to = intent.getBooleanExtra("to", true)
         val n = intent.getIntExtra("n", 0)
@@ -60,6 +94,56 @@ class FreeUpHarnessActivity : ComponentActivity() {
                 Log.i(TAG, "run: $probe failed ${e.javaClass.name}")
             }
             Log.i(TAG, "run: $probe end")
+        }
+    }
+
+    /** The screens of Free up space over a scenario: the real composables, a scripted engine, nothing sent anywhere. */
+    private fun showScreens() {
+        val scenario = intent.getStringExtra("scenario") ?: "choose"
+        val then = intent.getStringExtra("then").orEmpty().split(',').filter { it.isNotBlank() }
+        val engine = ScenarioEngine(scenario)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val controller = FreeUpController(engine, { HarnessRequests }, scope, driveName = { "Backup SSD" }, manage = { engine.manage })
+        val store = SettingsStore(applicationContext)
+        val nav = FreeUpNav(
+            openTrash = { Log.i(TAG, "screens: nav trash") },
+            openBackup = { Log.i(TAG, "screens: nav backup") },
+            openVault = { Log.i(TAG, "screens: nav vault") },
+            openFreed = { Log.i(TAG, "screens: nav freed") },
+            openDrives = { Log.i(TAG, "screens: nav drives") },
+            startBackup = { Log.i(TAG, "screens: nav start backup") },
+            openLocationSettings = { Log.i(TAG, "screens: nav location settings") },
+            allowMediaManagement = { Log.i(TAG, "screens: nav media management") },
+        )
+        setContent {
+            val settings by store.flow.collectAsStateWithLifecycle()
+            GalleryTheme(settings) {
+                when {
+                    scenario.startsWith("freed") -> FreedScreen(controller, onBack = ::finish, onOpenTrash = nav.openTrash, onOpenDrives = nav.openDrives, phoneFree = { 63_000_000_000L })
+                    scenario.startsWith("card") -> Box(Modifier.padding(WindowInsets.systemBars.asPaddingValues()).padding(16.dp)) {
+                        FreeUpToolCard(onOpen = { Log.i(TAG, "screens: card opened") }, engine = engine)
+                    }
+                    else -> FreeUpScreen(controller, nav, onBack = ::finish, showNoMatches = "show" in then)
+                }
+            }
+        }
+        // The buttons the scenario asks for, in order, once the screen has read the engine.
+        thread(name = "freeup-harness-then") {
+            runCatching {
+                Thread.sleep(1_500)
+                for (step in then) {
+                    when (step) {
+                        "check" -> controller.perform(FreeUpAction.CHECK)
+                        "ask" -> controller.perform(FreeUpAction.MOVE)
+                        "confirm" -> controller.perform(FreeUpAction.CONFIRM_MOVE)
+                        "stop" -> controller.perform(FreeUpAction.STOP_MOVE)
+                        "choose" -> controller.perform(FreeUpAction.CHOOSE_AGAIN)
+                        "tryagain" -> controller.perform(FreeUpAction.TRY_AGAIN)
+                    }
+                    Thread.sleep(800)
+                }
+            }
+            Log.i(TAG, "screens: $scenario ready")
         }
     }
 

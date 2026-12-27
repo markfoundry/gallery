@@ -1,0 +1,172 @@
+package com.markfoundry.gallery
+
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.freeup.CheckEnd
+import com.markfoundry.gallery.freeup.FreeUpCheckState
+import com.markfoundry.gallery.freeup.FreeUpDestination
+import com.markfoundry.gallery.freeup.FreeUpEngine
+import com.markfoundry.gallery.freeup.FreeUpOffer
+import com.markfoundry.gallery.freeup.FreeUpOptions
+import com.markfoundry.gallery.freeup.FreeUpRecord
+import com.markfoundry.gallery.freeup.FreeUpRefusal
+import com.markfoundry.gallery.freeup.FreeUpState
+import com.markfoundry.gallery.freeup.FreeUpSummary
+import com.markfoundry.gallery.freeup.FreeUpTrashNote
+import com.markfoundry.gallery.freeup.FreeUpWhy
+import com.markfoundry.gallery.freeup.KeptReason
+import com.markfoundry.gallery.freeup.MoveEnd
+import com.markfoundry.gallery.freeup.MoveProgress
+import com.markfoundry.gallery.freeup.MoveResult
+import com.markfoundry.gallery.freeup.TrashRequests
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/**
+ * Debug builds only: the Free up space screens on the emulator without a real drive, a real backup or a real photo. [ScenarioEngine]
+ * answers what a named scenario says and nothing else: it never opens MediaStore, a drive or the backup's files, and it moves
+ * nothing. Started from `FreeUpHarnessActivity` (probe `screens`), see its header. The words, the page and the controller on screen
+ * are the real ones.
+ */
+internal class ScenarioEngine(val name: String) : FreeUpEngine {
+    private val dest = FreeUpDestination("saf:harness", "vol:harness", "content://harness", "Backup SSD", "HARNESS")
+
+    private fun offer(
+        count: Int = 9_812,
+        bytes: Long = 41_200_000_000L,
+        backedUp: Int = 11_000,
+        kept: Map<KeptReason, Int> = mapOf(
+            KeptReason.RECENT to 1_340, KeptReason.FAVOURITE to 212, KeptReason.ID_DATA to 96, KeptReason.PRIVATE_FOLDER to 41,
+            KeptReason.NOT_BACKED_UP_AS_NOW to 18, KeptReason.CHANGED_TODAY to 7,
+        ),
+    ) = FreeUpOffer(dest, count, bytes, 0, 0, kept, backedUp)
+
+    private val checkedUntil = System.currentTimeMillis() + 20L * 60 * 60 * 1000
+    private val trashEnds = System.currentTimeMillis() / 1000 + 30L * 24 * 60 * 60
+
+    private fun counts(
+        verified: Int = 0,
+        verifiedBytes: Long = 0,
+        noMatch: Map<FreeUpWhy, Int> = emptyMap(),
+        backUpAgain: Int = 0,
+        inTrash: Int = 0,
+        inTrashBytes: Long = 0,
+        freed: Int = 0,
+        freedBytes: Long = 0,
+        moving: Int = 0,
+    ) = FreeUpSummary(dest, verified, verifiedBytes, if (verified > 0) checkedUntil else 0L, noMatch, backUpAgain, moving, inTrash, inTrashBytes, if (inTrash > 0) trashEnds else 0L, freed, freedBytes, 0)
+
+    private val readyCounts = counts(verified = 9_790, verifiedBytes = 41_000_000_000L)
+    private val refusalOf: FreeUpRefusal? = FreeUpRefusal.entries.firstOrNull { name == "blocked-" + it.name.lowercase().replace("_", "") }
+    private var summaryNow: FreeUpSummary = when (name) {
+        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "ready-android11", "ready-allowed" -> readyCounts
+        "ready-mismatch" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
+        "ready-nomatch" -> counts(noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
+        "choose-intrash", "result", "card-trash" -> counts(inTrash = 9_790, inTrashBytes = 41_000_000_000L)
+        "choose-freed", "freed", "card-offer-freed" -> counts(freed = 9_790, freedBytes = 41_000_000_000L)
+        "choose-both" -> counts(inTrash = 120, inTrashBytes = 480_000_000L, freed = 9_790, freedBytes = 41_000_000_000L)
+        "choose-hanging" -> counts(moving = 200)
+        "card-checked" -> readyCounts
+        else -> counts()
+    }
+
+    val manage = if (name == "ready-android11") com.markfoundry.gallery.data.ManageStatus.UNSUPPORTED else if (name == "ready-allowed") com.markfoundry.gallery.data.ManageStatus.ALLOWED else com.markfoundry.gallery.data.ManageStatus.NOT_ALLOWED
+
+    private val offerNow: FreeUpOffer? = when {
+        refusalOf != null && refusalOf != FreeUpRefusal.NOT_CONNECTED -> null
+        name == "choose-nothing" -> offer(count = 0, bytes = 0, kept = mapOf(KeptReason.RECENT to 1_340, KeptReason.FAVOURITE to 212, KeptReason.ID_DATA to 96))
+        name == "choose-empty" -> offer(count = 0, bytes = 0, backedUp = 0, kept = emptyMap())
+        name == "choose-freed" || name == "result" || name == "choose-intrash" || name == "freed" -> offer(count = 0, bytes = 0, backedUp = 0, kept = emptyMap())
+        name == "choose-unreadable" -> null
+        else -> offer()
+    }
+
+    private val check = MutableStateFlow(
+        when (name) {
+            "checking", "card-checking" -> FreeUpCheckState(running = true, done = 1_204, total = 9_812, bytesDone = 6_100_000_000L, bytesTotal = 41_200_000_000L)
+            "checking-queued" -> FreeUpCheckState(queued = true)
+            "choose-gone" -> FreeUpCheckState(lastEnd = CheckEnd.DESTINATION_GONE)
+            else -> FreeUpCheckState()
+        },
+    )
+
+    private val moveMode = when {
+        name == "moving" -> "hang"
+        name == "result-declined" -> "declined"
+        name == "result-stopped" -> "stopped"
+        name == "result-couldnotask" -> "couldnotask"
+        name == "result-noanswer" -> "noanswer"
+        name == "result-changed" -> "changed"
+        else -> "done"
+    }
+
+    override suspend fun refusal(): FreeUpRefusal? = refusalOf
+
+    override suspend fun offer(options: FreeUpOptions): FreeUpOffer? = offerNow
+
+    override fun startCheck(options: FreeUpOptions) {
+        check.value = FreeUpCheckState(running = true, done = 1_204, total = 9_812, bytesDone = 6_100_000_000L, bytesTotal = 41_200_000_000L)
+    }
+
+    override fun stopCheck() {
+        check.value = FreeUpCheckState()
+    }
+
+    override fun checkState(): Flow<FreeUpCheckState> = check
+
+    override suspend fun summary(): FreeUpSummary = summaryNow
+
+    override suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
+        progress(MoveProgress(2_000, 9_790))
+        return when (moveMode) {
+            "hang" -> awaitCancellation()
+            "declined" -> MoveResult(MoveEnd.DECLINED, notMoved = 9_790)
+            "stopped" -> {
+                summaryNow = counts(verified = 5_790, verifiedBytes = 24_000_000_000L, inTrash = 4_000, inTrashBytes = 17_000_000_000L)
+                MoveResult(MoveEnd.STOPPED, moved = 4_000, movedBytes = 17_000_000_000L, trashEndsSec = trashEnds, notMoved = 5_790, batch = "m1")
+            }
+            "couldnotask" -> MoveResult(MoveEnd.COULD_NOT_ASK, notMoved = 9_790)
+            "noanswer" -> MoveResult(MoveEnd.NO_ANSWER, waiting = 200, notMoved = 9_590)
+            "changed" -> {
+                summaryNow = counts(inTrash = 9_770, inTrashBytes = 40_900_000_000L)
+                MoveResult(MoveEnd.DONE, moved = 9_770, movedBytes = 40_900_000_000L, trashEndsSec = trashEnds, changed = 18, alreadyInTrash = 2, putBack = 1, batch = "m1")
+            }
+            else -> {
+                summaryNow = counts(inTrash = 9_790, inTrashBytes = 41_000_000_000L)
+                MoveResult(MoveEnd.DONE, moved = 9_790, movedBytes = 41_000_000_000L, trashEndsSec = trashEnds, batch = "m1")
+            }
+        }
+    }
+
+    override suspend fun putBack(requests: TrashRequests, batch: String): Int {
+        summaryNow = counts()
+        return 9_790
+    }
+
+    override suspend fun recover(requests: TrashRequests?) = Unit
+
+    private fun record(i: Int, state: FreeUpState, why: FreeUpWhy? = null, monthsAgo: Int = 0) = FreeUpRecord(
+        target = "saf:harness", stamp = "vol:harness", mediaId = i.toLong(), key = "k$i", name = "IMG_20260${1 + (i % 9)}${10 + i % 18}_${1000 + i}.jpg", folder = "DCIM/Camera/",
+        mime = "image/jpeg", video = false, untyped = false, sizeBytes = 3_200_000L + i * 17_000L, modifiedMs = 1, generation = 1, sha256 = "00", destPath = "p/$i", favorite = false,
+        takenMs = 1, group = "", state = state, why = why, freedAt = System.currentTimeMillis() - monthsAgo * 31L * 24 * 60 * 60 * 1000 - i * 3_600_000L,
+    )
+
+    override suspend fun noMatches(): List<FreeUpRecord> =
+        (1..6).map { record(it, FreeUpState.NO_MATCH, if (it % 2 == 0) FreeUpWhy.COPY_MISSING else FreeUpWhy.COPY_DIFFERENT) }
+
+    override suspend fun backUpAgain(): Int = 22
+
+    override suspend fun freed(): List<FreeUpRecord> = if (name == "freed-empty") emptyList() else (1..24).map { record(it, FreeUpState.FREED, monthsAgo = it / 9) }
+
+    override suspend fun trashNote(ids: Collection<Long>): FreeUpTrashNote? = null
+}
+
+/** The requests of a harness: nothing is ever sent, a move is the scenario's own answer. */
+internal object HarnessRequests : TrashRequests {
+    override val answered: Int get() = 0
+
+    override fun trash(items: List<MediaItem>): Job? = null
+
+    override fun restore(items: List<MediaItem>): Job? = null
+}
