@@ -124,8 +124,9 @@ class BackupSchedulerTest {
     @Test
     fun aStartAskedForABucketDoesNothingWhenAnotherDestinationIsChosenAndStopCountsAsAStop() {
         val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
-        val check = worker.substringAfter("BackupScheduler.isAskedFor(inputData.getString(KEY_FOR_TARGET), BackupScheduler.destinationOf(config))").substringBefore("val auto = ")
-        assertTrue("a start for another destination ends without a run", check.contains("return Result.success()"))
+        val ask = "if (!BackupScheduler.isAskedFor(inputData.getString(KEY_FOR_TARGET), BackupScheduler.destinationOf(config))) {"
+        assertTrue("the worker asks before it does anything", worker.contains(ask))
+        assertTrue("a start for another destination ends without a run", worker.substringAfter(ask).substringBefore("val auto = ").contains("return Result.success()"))
         assertTrue("the re-application's start is bound to the bucket it was asked for", worker.contains("start(app, forTarget = target)"))
         assertTrue("the check after the stop looks at the stop count and the target again", worker.contains("startsAfterReapply(stopsSeen, stops.get(), target, BackupStores.config(app).flow.value.cloudTarget)"))
     }
