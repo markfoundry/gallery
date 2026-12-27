@@ -836,7 +836,7 @@ private fun ViewerContent(
                     visible = current.isVideo && video.loadedId == current.id && !video.failed,
                     enter = fadeIn(motion.effects()) + expandVertically(motion.spatial(IntSize.VisibilityThreshold), Alignment.Top),
                     exit = fadeOut(motion.effectsFast()) + shrinkVertically(motion.spatialFast(IntSize.VisibilityThreshold), Alignment.Top),
-                ) { VideoControls(video, colors) }
+                ) { VideoControls(video, colors, Modifier.videoControlsBacking(colors)) }
                 stripSlot?.let { PreviewStripSlot(it, stripShown, items, colors) }
                 // Room for the toolbar in the shell's bottom slot.
                 Spacer(Modifier.height(inset + Spacing.barHeight + Spacing.barBottom + Spacing.xs))
