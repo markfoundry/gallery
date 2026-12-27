@@ -659,6 +659,23 @@ class ReplaceEngineTest {
     }
 
     @Test
+    fun anUndoKilledHalfWayKeepsTheKeptFileItWasWritingPastItsHourUntilItIsSettled() {
+        replace()
+        phone.dieMidWrite = true
+        died { runBlocking { engine.undo(item) } }
+        phone.dieMidWrite = false
+        now += OriginalBackups.KEEP_MS + 60_000L
+        // The hour job runs before the app starts again. The kept file is what the Undo was writing: the proof that the cut-short photo is ours.
+        assertNull("not on the timer, like the write's own pending copy", backups.nextExpiryMs())
+        runBlocking { ExpirySweeper.sweepOnce(backups) }
+        assertTrue(backups.keptFile(item.id).isFile)
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals("the edit is back", new, phone.original.readBytes())
+        assertTrue("no cut-short camera original is published", phone.copies.isEmpty())
+        assertTrue("settled, and past its hour the kept original goes", backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
     fun aCopyOfTheNewBytesThatIsNotWhatTheNoteSaysProvesNothing() {
         phone.dieMidWrite = true
         died { replace() }

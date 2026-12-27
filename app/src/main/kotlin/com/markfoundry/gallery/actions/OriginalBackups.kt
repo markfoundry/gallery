@@ -261,7 +261,8 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     /**
      * When [id]'s original, kept in `{id}.orig`, is to go: the hour of a kept backup; of a keep that was interrupted (a write note with no
      * pending copy, whose kept file is what the write backed up); of the earlier original under an unfinished write ([BackupNote.older]).
-     * Null when there is no such file. A write note's own pending copy is never on a timer: it may be the only complete photo.
+     * Null when there is no such file. A write note's own pending copy is never on a timer: it may be the only complete photo. Nor is the
+     * kept file an unfinished Undo was writing ([undoTarget]).
      */
     private fun expiryOf(id: Long): Long? {
         val note = note(id) ?: return null
@@ -269,7 +270,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         return when {
             note.state == BackupState.KEPT -> note.atMs + KEEP_MS
             !pendingFile(id).isFile && note.keep -> note.atMs + KEEP_MS
-            note.older != null && pendingFile(id).isFile -> note.older.atMs + KEEP_MS
+            note.older != null && pendingFile(id).isFile && !undoTarget(note) -> note.older.atMs + KEEP_MS
             else -> null
         }
     }
@@ -429,9 +430,15 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
             !pendingFile(id).isFile && note.keep && hourOver(note.atMs) -> finishKeep(id)
             // With the pending copy there, the kept file is the earlier original; without it the kept file is this write's own backup
             // (a recovery made it the kept file and could not write the note), and that one has its own hour.
-            note.older != null && pendingFile(id).isFile && keptFile(id).isFile && hourOver(note.older.atMs) -> keptFile(id).delete()
+            note.older != null && pendingFile(id).isFile && keptFile(id).isFile && hourOver(note.older.atMs) && !undoTarget(note) -> keptFile(id).delete()
         }
     }
+
+    /**
+     * The kept file is what [note]'s write was putting over the photo (an Undo writes the kept file itself): it is the proof that what an Undo
+     * cut short left is ours ([ReplaceEngine.recover]), so it stays past its hour until the write is settled, like the write's own pending copy.
+     */
+    private fun undoTarget(note: BackupNote): Boolean = note.older?.original == note.target
 
     /** Bytes the folder holds now. */
     fun sizeBytes(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0L

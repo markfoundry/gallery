@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The mutation pass of the recovery and date-write fixes (#1595 #1596 #1598 #1599; round 2: L, U, D7-D12, P): each edit is made in the
+"""The mutation pass of the recovery and date-write fixes (#1595 #1596 #1598 #1599; round 2: L, U, D7-D12, P, E): each edit is made in the
 working tree, ONE test class runs, the original bytes are written back and `git diff --quiet` must hold for the file (never `git checkout`).
 
     tools/recovery/mutate.py            every edit
@@ -86,6 +86,9 @@ MUTATIONS = [
     ("P2 pages counted from each read", [(A + "ReplaceEngine.kt", "if (s == ZEROS && at % PAGE == 0L) s = SAME", "if (s == ZEROS && (i == 0 || at % PAGE == 0L)) s = SAME")], ENGINE),
     ("P3 nothing after the first difference looked at", [(A + "ReplaceEngine.kt", "            if (state[k] == NO) continue\n", "            if (state[k] != SAME) continue\n")], ENGINE),
     ("P4 files left open when one cannot be opened", [(A + "ReplaceEngine.kt", "    private val streams = ArrayList<InputStream>(files.size)\n\n    init {\n        try {\n            for (f in files) streams += f.inputStream()\n        } catch (e: Exception) {\n            close()\n            throw e\n        }\n    }\n", "    private val streams = files.map { it.inputStream() }\n")], ENGINE),
+    # Round 2. The kept file an unfinished Undo was writing is its proof: no timer deletes it before the settle.
+    ("E1 an unfinished Undo's kept file deleted at its hour", [(A + "OriginalBackups.kt", "hourOver(note.older.atMs) && !undoTarget(note) -> keptFile(id).delete()", "hourOver(note.older.atMs) -> keptFile(id).delete()")], ENGINE),
+    ("E2 an unfinished Undo's kept file on the timer", [(A + "OriginalBackups.kt", "note.older != null && pendingFile(id).isFile && !undoTarget(note) -> note.older.atMs + KEEP_MS", "note.older != null && pendingFile(id).isFile -> note.older.atMs + KEEP_MS")], ENGINE),
 ]
 
 
