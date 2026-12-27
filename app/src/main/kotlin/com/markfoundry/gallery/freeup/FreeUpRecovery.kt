@@ -1,0 +1,203 @@
+package com.markfoundry.gallery.freeup
+
+import java.io.IOException
+
+/**
+ * One Free up job at a time for the whole process (design 3.5): a check, a move or a recovery. It does not share the backup's
+ * lock: a backup worker that found it taken would end quietly, and a "Back up now" pressed during a check would be lost.
+ */
+class FreeUpRunning {
+    private var inside = false
+
+    /** False when another job is inside: the caller ends at once. */
+    @Synchronized
+    fun tryEnter(): Boolean {
+        if (inside) return false
+        inside = true
+        return true
+    }
+
+    @Synchronized
+    fun exit() {
+        inside = false
+    }
+
+    @get:Synchronized
+    val busy: Boolean get() = inside
+
+    companion object {
+        /** The process's one. */
+        val global = FreeUpRunning()
+    }
+}
+
+/** What a recovery did, counted. [busy]: another job was running, so nothing was looked at. */
+data class RecoveryOutcome(
+    val busy: Boolean = false,
+    val backToCandidate: Int = 0,
+    val dropped: Int = 0,
+    val inTrash: Int = 0,
+    val backToVerified: Int = 0,
+    val stillMoving: Int = 0,
+    val freed: Int = 0,
+    val takenBack: Int = 0,
+    val left: Int = 0,
+    val changedWhileMoved: Int = 0,
+    val unread: Int = 0,
+)
+
+/**
+ * Settles what a kill, a power cut or a late answer left in the store (design 3.3), from MediaStore and the bytes. It never sends a
+ * request: an item whose bytes in Trash are not the checked ones is marked [FreeUpState.LEFT] with [FreeUpWhy.CHANGED_WHILE_MOVED],
+ * and the screen's mover puts it back ([FreeUpMover.putBackChanged]). A row that cannot be read is left exactly as it is.
+ *
+ * [appStartMs]: when this process first ran a recovery. A [FreeUpState.MOVING] item that is not in Trash stays so for
+ * [com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS] after it (the system dialog may still be up and answered), then is checked again.
+ */
+class FreeUpRecovery(
+    private val store: FreeUpStore,
+    private val local: LocalPort,
+    private val running: FreeUpRunning,
+    private val appStartMs: Long,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val waitMs: Long = com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS,
+) {
+    /** Settles every record; [destination] is the current one (null: none), and checks of any other are dropped. */
+    fun recover(destination: FreeUpDestination?): RecoveryOutcome {
+        if (!running.tryEnter()) return RecoveryOutcome(busy = true)
+        try {
+            return settle(destination)
+        } finally {
+            running.exit()
+        }
+    }
+
+    private fun settle(destination: FreeUpDestination?): RecoveryOutcome {
+        var out = RecoveryOutcome()
+        val t = now()
+        val removals = ArrayList<String>()
+        val changes = ArrayList<FreeUpRecord>()
+        for (r in store.all()) {
+            val here = destination != null && r.target == destination.target && r.stamp == destination.stamp
+            when (r.state) {
+                // A check the process died in: the item is a candidate again, checked from the start of its file.
+                FreeUpState.CHECKING -> {
+                    removals += r.storeKey
+                    out = out.copy(backToCandidate = out.backToCandidate + 1)
+                }
+                // A check of another destination, or one whose time ran out, proves nothing now.
+                FreeUpState.VERIFIED -> if (!here || destination == null || !FreeUpRules.isValid(r, destination, t)) {
+                    removals += r.storeKey
+                    out = out.copy(dropped = out.dropped + 1)
+                }
+                FreeUpState.NO_MATCH -> if (!here) {
+                    removals += r.storeKey
+                    out = out.copy(dropped = out.dropped + 1)
+                }
+                FreeUpState.MOVING -> out = moving(r, t, changes, out)
+                FreeUpState.IN_TRASH -> out = inTrash(r, t, changes, out)
+                FreeUpState.EMPTYING -> out = emptying(r, t, changes, out)
+                FreeUpState.PUT_BACK, FreeUpState.FREED, FreeUpState.LEFT, FreeUpState.RESTORED -> Unit
+            }
+        }
+        store.put(changes)
+        store.remove(removals)
+        return out
+    }
+
+    /** null: MediaStore did not answer, so the record is left as it is. */
+    private fun rowOf(r: FreeUpRecord): Result<LocalRow?> = try {
+        Result.success(local.row(r.ref))
+    } catch (e: IOException) {
+        Result.failure(e)
+    }
+
+    private fun moving(r: FreeUpRecord, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
+        val row = rowOf(r).getOrElse { return out.copy(unread = out.unread + 1) }
+        return when {
+            // Our request only moves to Trash: a row that is gone was deleted by something else.
+            row == null -> {
+                changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.GONE)
+                out.copy(left = out.left + 1)
+            }
+            row.trashed -> when (AfterMove.check(local, r, row, before = null)) {
+                AfterMove.Verdict.SAME -> {
+                    changes += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = t, expiresSec = row.expiresSec)
+                    out.copy(inTrash = out.inTrash + 1)
+                }
+                AfterMove.Verdict.CHANGED -> {
+                    changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.CHANGED_WHILE_MOVED, trashedAt = t, expiresSec = row.expiresSec)
+                    out.copy(changedWhileMoved = out.changedWhileMoved + 1)
+                }
+                AfterMove.Verdict.UNKNOWN -> out.copy(unread = out.unread + 1)
+            }
+            // Not in Trash: the dialog may still be up. Once the wait after this start is over, nothing landed: checked again before any move.
+            t - appStartMs < waitMs && t >= appStartMs -> out.copy(stillMoving = out.stillMoving + 1)
+            else -> {
+                changes += r.copy(state = FreeUpState.VERIFIED, batch = "", sentAt = 0)
+                out.copy(backToVerified = out.backToVerified + 1)
+            }
+        }
+    }
+
+    private fun inTrash(r: FreeUpRecord, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
+        val row = rowOf(r).getOrElse { return out.copy(unread = out.unread + 1) }
+        return when {
+            row == null -> {
+                changes += r.copy(state = FreeUpState.FREED, freedAt = t)
+                out.copy(freed = out.freed + 1)
+            }
+            !row.trashed -> {
+                changes += r.copy(state = FreeUpState.PUT_BACK, why = FreeUpWhy.TAKEN_BACK)
+                out.copy(takenBack = out.takenBack + 1)
+            }
+            else -> out
+        }
+    }
+
+    private fun emptying(r: FreeUpRecord, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
+        val row = rowOf(r).getOrElse { return out.copy(unread = out.unread + 1) }
+        return when {
+            row == null -> {
+                changes += r.copy(state = FreeUpState.FREED, freedAt = t)
+                out.copy(freed = out.freed + 1)
+            }
+            row.trashed -> {
+                changes += r.copy(state = FreeUpState.IN_TRASH)
+                out.copy(inTrash = out.inTrash + 1)
+            }
+            else -> {
+                changes += r.copy(state = FreeUpState.PUT_BACK, why = FreeUpWhy.TAKEN_BACK)
+                out.copy(takenBack = out.takenBack + 1)
+            }
+        }
+    }
+}
+
+/**
+ * The check after the move (design 3.4): a trashed item's bytes, read once more, against the ones the check recorded. When they
+ * cannot be read in Trash, the row values are compared instead (size and DATE_MODIFIED, against [before], the values just before
+ * the request, or the record's own): a mismatch is a change.
+ */
+object AfterMove {
+    enum class Verdict { SAME, CHANGED, UNKNOWN }
+
+    fun check(local: LocalPort, r: FreeUpRecord, trashedRow: LocalRow, before: LocalRow?): Verdict {
+        val read = try {
+            BracketedRead.read(local, r.ref, trashed = true)
+        } catch (e: LocationAccessLost) {
+            // Without the original bytes nothing is known: it stays as it is until it can be read.
+            return Verdict.UNKNOWN
+        }
+        return when (read) {
+            is LocalRead.Read -> if (read.print.size == r.sizeBytes && read.print.sha256 == r.sha256) Verdict.SAME else Verdict.CHANGED
+            LocalRead.Changing -> Verdict.CHANGED
+            LocalRead.Gone -> Verdict.UNKNOWN
+            LocalRead.NotRead -> {
+                val sizeThen = before?.sizeBytes ?: r.sizeBytes
+                val modifiedThen = before?.modifiedSec ?: (r.modifiedMs / 1000)
+                if (trashedRow.sizeBytes == sizeThen && trashedRow.modifiedSec == modifiedThen) Verdict.SAME else Verdict.CHANGED
+            }
+        }
+    }
+}
