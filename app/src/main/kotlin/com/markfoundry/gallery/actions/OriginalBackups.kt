@@ -135,15 +135,8 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     /** What the photo held ([print]) under [id]'s write note was saved as a copy already ([heldMark]). */
     fun heldSaved(id: Long, print: Fingerprint): Boolean = runCatching { heldMark(id).readText() == heldText(print) }.getOrDefault(false)
 
-    /** Records that [print] was saved as a copy under [id]'s write note; false when the mark could not be made. */
-    fun markHeldSaved(id: Long, print: Fingerprint): Boolean = try {
-        heldMark(id).writeText(heldText(print))
-        sync(heldMark(id))
-        syncDir(dir)
-        true
-    } catch (_: Exception) {
-        false
-    }
+    /** Records that [print] was saved as a copy under [id]'s write note (whole or not at all: a synced temp file and a rename); false when it could not be. */
+    fun markHeldSaved(id: Long, print: Fingerprint): Boolean = DurableJson.write(heldMark(id), heldText(print)).also { if (it) syncDir(dir) }
 
     /**
      * An empty file that says the pending copy of [id]'s write note is already in the library as a verified copy ([ReplaceEngine]): a settle
@@ -168,13 +161,16 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
     fun note(id: Long): BackupNote? = noteFile(id).takeIf { it.isFile }?.let { runCatching { BackupNote.fromJson(it.readText()) }.getOrNull() }
 
     /**
-     * Where [pendingFile] is about to be filled; null when the folder cannot be made, or when a mark that a pending copy was saved, left by
-     * a settled write, cannot be removed (it would let this write's original go without a copy).
+     * Where [pendingFile] is about to be filled, with nothing of an earlier write beside it ([editFile], [heldMark]); null when the folder
+     * cannot be made, or when a mark that a pending copy was saved, left by a settled write, cannot be removed (it would let this write's
+     * original go without a copy).
      */
     @Synchronized
     fun prepare(id: Long): File? {
         if (!dir.isDirectory && !dir.mkdirs()) return null
         if (!savedMark(id).delete() && savedMark(id).exists()) return null
+        editFile(id).delete()
+        heldMark(id).delete()
         return pendingFile(id).also { it.delete() }
     }
 
@@ -347,6 +343,7 @@ class OriginalBackups(val dir: File, private val now: () -> Long = System::curre
         keptFile(id).delete()
         noteFile(id).delete()
         File(dir, "$id.json.tmp").delete()
+        File(dir, "$id.held.tmp").delete()
     }
 
     /** [kept] that deletes nothing: for readers that do not hold the photo's lock ([sweepExpired] and the writes delete the old ones). */

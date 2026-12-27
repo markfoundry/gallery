@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""The mutation pass of the recovery and date-write fixes (#1595 #1596 #1598 #1599; round 2: L, U, D7-D12, P, E): each edit is made in the
-working tree, ONE test class runs, the original bytes are written back and `git diff --quiet` must hold for the file (never `git checkout`).
+"""The mutation pass of the recovery and date-write fixes (#1595 #1596 #1598 #1599; round 2: L, U, D7-D12, P, E; round 3: V, W):
+each edit is made in the working tree, ONE test class runs, the original bytes are written back and `git diff --quiet` must hold for the
+file (never `git checkout`).
 
     tools/recovery/mutate.py            every edit
     tools/recovery/mutate.py R1 C3      only these
     tools/recovery/mutate.py 'D*'       a family
 
 Prints one line per edit: KILLED with the tests that went red, SURVIVED, or NO TEST RAN. Refuses to start when a file it edits has changes
-of its own. Needs JAVA_HOME (Android Studio's runtime by default) and the offline Gradle cache.
+of its own, and waits before each run while the machine is busy (load 8, a second Gradle test executor). Needs JAVA_HOME (Android Studio's
+runtime by default) and the offline Gradle cache.
 """
 import glob
 import os
 import re
 import subprocess
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 A = "app/src/main/kotlin/com/markfoundry/gallery/actions/"
@@ -71,9 +74,9 @@ MUTATIONS = [
     # Round 2. Undo writes the kept file: no second copy, no room for one, and its recovery compares with the kept file.
     ("U1 Undo copies the kept file", [(A + "ReplaceEngine.kt", "(!fromKept && !backups.keepEdit(item.id, newFile, target))", "!backups.keepEdit(item.id, newFile, target)")], ENGINE),
     ("U2 Undo asks room for a copy", [(A + "ReplaceEngine.kt", "(if (fromKept) 0L else target.size)", "target.size")], ENGINE),
-    ("U3 kept file not compared", [(A + "ReplaceEngine.kt", "\n                    ?: backups.keptFile(note.id).takeIf { note.older?.original == note.target && holdsTarget(it) }", "")], ENGINE),
-    ("U4 kept file trusted unchecked", [(A + "ReplaceEngine.kt", "note.older?.original == note.target && holdsTarget(it)", "note.older != null")], ENGINE),
-    ("U5 kept file compared only within its hour", [(A + "ReplaceEngine.kt", "backups.keptFile(note.id).takeIf { note.older?.original == note.target && holdsTarget(it) }", "backups.keptFile(note.id).takeIf { older?.original == note.target }")], ENGINE),
+    ("U3 an Undo cut short not finished forward", [(A + "ReplaceEngine.kt", "val undoing = note.older?.original == note.target && holdsTarget(backups.keptFile(note.id))", "val undoing = false")], ENGINE),
+    ("U4 a damaged kept file written over the photo", [(A + "ReplaceEngine.kt", "&& holdsTarget(backups.keptFile(note.id))", "&& backups.keptFile(note.id).isFile")], ENGINE),
+    ("U5 an Undo finished forward only within its hour", [(A + "ReplaceEngine.kt", "val undoing = note.older?.original == note.target && holdsTarget(backups.keptFile(note.id))", "val undoing = older?.original == note.target")], ENGINE),
     # Round 2. The DateTime ExifInterface makes up from DateTimeOriginal.
     ("D7 made-up DateTime moved", [(A + "FileDates.kt", "return (if (madeUp) read - ExifDateTags.DATE_TIME else read) to madeUp", "return read to madeUp")], DATES),
     ("D8 rewrite writes the made-up DateTime in", [(A + "FileDates.kt", "port.rewriteTags(file, if (madeUp && ExifDateTags.DATE_TIME !in tags) tags + (ExifDateTags.DATE_TIME to null) else tags)", "port.rewriteTags(file, tags)")], DATES),
@@ -89,7 +92,29 @@ MUTATIONS = [
     # Round 2. The kept file an unfinished Undo was writing is its proof: no timer deletes it before the settle.
     ("E1 an unfinished Undo's kept file deleted at its hour", [(A + "OriginalBackups.kt", "hourOver(note.older.atMs) && !undoTarget(note) -> keptFile(id).delete()", "hourOver(note.older.atMs) -> keptFile(id).delete()")], ENGINE),
     ("E2 an unfinished Undo's kept file on the timer", [(A + "OriginalBackups.kt", "note.older != null && pendingFile(id).isFile && !undoTarget(note) -> note.older.atMs + KEEP_MS", "note.older != null && pendingFile(id).isFile -> note.older.atMs + KEEP_MS")], ENGINE),
+    # Round 3. An Undo cut short is finished forward, and its kept file goes only once it is safe somewhere else.
+    ("V1 the kept file not saved when the Undo cannot be written", [(A + "ReplaceEngine.kt", "if (done || saveKept(item)) backups.forget(note.id)", "backups.forget(note.id)")], ENGINE),
+    ("V2 the kept file goes before it is safe", [(A + "ReplaceEngine.kt", "if (done || saveKept(item)) backups.forget(note.id)", "if (done || saveKept(item) || true) backups.forget(note.id)")], ENGINE),
+    ("V3 another app's save under an Undo written over", [(A + "ReplaceEngine.kt", "        if (judgment != Judgment.OURS) {\n            if (saveKept(item))", "        if (false) {\n            if (saveKept(item))")], ENGINE),
+    ("V4 an abandoned Undo saves the edit, not the original", [(A + "ReplaceEngine.kt", "(if (undoing) saveKept(item) else (", "(if (false) saveKept(item) else (")], ENGINE),
+    ("V5 an Undo writes a kept file that is gone", [(A + "ReplaceEngine.kt", "        if (fromKept && runCatching { Fingerprint.of(newFile) }.getOrNull() != target) return ReplaceOutcome.Failed(ReplaceProblem.GONE)\n", "")], ENGINE),
+    # Round 3. An older build's note without media management: no duplicate, and nothing written over the unsaved photo.
+    ("W1 older build's note without media management saves what it held", [(A + "ReplaceEngine.kt", "Judgment.UNPROVEN -> if (!port.canManage) {", "Judgment.UNPROVEN -> if (false) {")], ENGINE),
+    ("W2 ...and is written back on a leftover grant", [(A + "ReplaceEngine.kt", "settleBroken(note.id, older, now)\n                        return false\n                    } else if", "settleBroken(note.id, older, now)\n                    } else if")], ENGINE),
+    ("W3 a new write keeps a stale .new", [(A + "OriginalBackups.kt", "        editFile(id).delete()\n        heldMark(id).delete()\n        return pendingFile(id)", "        heldMark(id).delete()\n        return pendingFile(id)")], ENGINE),
+    ("W4 a new write keeps a stale .held", [(A + "OriginalBackups.kt", "        editFile(id).delete()\n        heldMark(id).delete()\n        return pendingFile(id)", "        editFile(id).delete()\n        return pendingFile(id)")], ENGINE),
 ]
+
+
+def quiet():
+    """Waits (2 minutes at a time) until the 1-minute load is under 8 and at most one Gradle test executor runs."""
+    while True:
+        load = os.getloadavg()[0]
+        execs = len(run(["pgrep", "-f", "Gradle Test Executo[r]"]).stdout.split())
+        if load < 8 and execs <= 1:
+            return
+        print(f"waiting: load={load:.2f} executors={execs}", flush=True)
+        time.sleep(120)
 
 
 def run(cmd, **kw):
@@ -131,6 +156,7 @@ def main():
                 continue
             for p in glob.glob(os.path.join(RESULTS, "*.xml")):
                 os.remove(p)
+            quiet()
             cmd = ["nice", "-n", "15", "./gradlew", "--offline", "-q", "--max-workers=2", ":app:testDebugUnitTest", "--tests", test]
             r = run(cmd, timeout=1200)
             fails = failed_tests()
