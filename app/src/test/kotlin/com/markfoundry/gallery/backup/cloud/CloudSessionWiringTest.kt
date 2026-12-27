@@ -53,6 +53,23 @@ class CloudSessionWiringTest {
     }
 
     @Test
+    fun aRunThatCannotMakeAClientWipesTheKeyAndTheCodeItLoaded() {
+        val master = ByteArray(32) { (it + 1).toByte() }
+        val code = CloudCode.generate()
+        val saved = CloudSecrets.Saved("id", "secret", code, master, "cloud:x/y/")
+        val bad = com.markfoundry.gallery.domain.CloudConfig(com.markfoundry.gallery.domain.CloudProvider.CUSTOM, "not a host", "us-east-1", "bkt", "")
+        assertNull("no policy for that host", CloudSession.clientFor(bad, saved, { _, _ -> true }, { false }))
+        assertTrue("the key is zeroed", master.all { it == 0.toByte() })
+        assertTrue("and so is the code", code.secret.all { it == 0.toByte() })
+        // One that can be made leaves them alone: the caller still needs them.
+        val master2 = ByteArray(32) { (it + 1).toByte() }
+        val code2 = CloudCode.generate()
+        val good = com.markfoundry.gallery.domain.CloudConfig(com.markfoundry.gallery.domain.CloudProvider.B2, "s3.us-west-004.backblazeb2.com", "us-west-004", "bkt", "")
+        assertNotNull(CloudSession.clientFor(good, CloudSecrets.Saved("id", "secret", code2, master2, "cloud:x/y/"), { _, _ -> true }, { false }))
+        assertTrue(master2.any { it != 0.toByte() } && code2.secret.any { it != 0.toByte() })
+    }
+
+    @Test
     fun forgettingABucketAlsoClearsTheLedgerRowsOfItsTarget() {
         assertTrue(session.contains("targetId?.let { forgetLedger(context, it) }"))
         assertTrue(session.contains("BackupStores.ledger(context.applicationContext).clear(targetId)"))

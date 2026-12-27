@@ -110,6 +110,15 @@ object CloudSession {
         return S3Client(BucketGateway(policy, JdkTransport(), consent, credentials, config.region), config.prefix, stop)
     }
 
+    /** The client for [config] with the saved [secrets]; when there is none the **loaded key and recovery code are wiped** (nothing keeps them after the run cannot start). */
+    internal fun clientFor(config: CloudConfig, secrets: CloudSecrets.Saved, consent: BucketConsent, stop: () -> Boolean): S3Client? =
+        client(config, { BucketCredentials(secrets.keyId, secrets.secret) }, consent, stop).also {
+            if (it == null) {
+                secrets.master.fill(0)
+                secrets.code.wipe()
+            }
+        }
+
     sealed interface Made {
         class Ready(val target: BucketBackupTarget) : Made
         class Cannot(val why: CloudWhy) : Made
@@ -141,7 +150,7 @@ object CloudSession {
         }
         checkNotNull(secrets)
         val consent = BucketConsent { host, bucket -> CloudStores.config(app).flow.value.consents(host, bucket) }
-        val s3 = client(config, { BucketCredentials(secrets.keyId, secrets.secret) }, consent, stop) ?: return Made.Cannot(CloudWhy.WRONG_ENDPOINT)
+        val s3 = clientFor(config, secrets, consent, stop) ?: return Made.Cannot(CloudWhy.WRONG_ENDPOINT)
         val keys = CloudKeys(secrets.master)
         secrets.master.fill(0) // CloudKeys holds its own copy
         val privateFolders = PrivateFoldersStore.of(app)

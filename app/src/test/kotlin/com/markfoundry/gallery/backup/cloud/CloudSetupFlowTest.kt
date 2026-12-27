@@ -353,6 +353,33 @@ class CloudSetupFlowTest {
     }
 
     @Test
+    fun aSecretsFileFromAnEarlierBuildThatNamesNoPlaceKeepsItsJournalWhenSetUpAgainWithTheSameKey() {
+        rig.writeRepo()
+        // Rounds 1 and 2 wrote no destination in the secrets file.
+        secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, rig.master, "")
+        val existing = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        assertTrue(flow.finishExisting(existing, rig.code.text) is CloudSetupFlow.Finished.Done)
+        assertEquals("the pending index entries of this phone are still true and stay", 0, forgotten)
+        assertEquals(emptyList<String>(), ledgerCleared)
+        assertEquals("and the file now names its place", targetId, secrets.load()!!.targetId)
+        // Another key under such a file is another repository: its records go.
+        secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, CloudRepo.newMaster(), "")
+        val again = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        assertTrue(flow.finishExisting(again, rig.code.text) is CloudSetupFlow.Finished.Done)
+        assertEquals(1, forgotten)
+    }
+
+    @Test
+    fun theWordsForAKeyOfZerosSayThatWhatWasUploadedIsReadableAndWhatToDo() {
+        // A repository an older build left half made: its key object wraps 32 zero bytes, and files were sealed under what anyone can derive from that.
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, ByteArray(32)), emptyMap())
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        val problem = flow.finishExisting(look, rig.code.text) as CloudSetupFlow.Finished.Problem
+        assertTrue(problem.body, "readable by anyone who can read the bucket" in problem.body && "Delete those objects" in problem.body && "set up a new backup" in problem.body)
+        assertFalse("nothing was kept", secrets.exists())
+    }
+
+    @Test
     fun aKeyOfZerosIsNeverWrittenOrKeptAndIsAnAnswerNotAnException() {
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val code = flow.newCode(look).code

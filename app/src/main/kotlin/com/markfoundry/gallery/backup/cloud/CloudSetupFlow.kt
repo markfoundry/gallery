@@ -297,8 +297,10 @@ class CloudSetupFlow(
         val stored = secrets.load()
         val sameKey = stored != null && java.security.MessageDigest.isEqual(stored.master, master)
         // What the phone holds of this very repository at this very place (its pending index entries, the uploads it began) stays true and stays: only another
-        // key or another place makes it somebody else's.
-        val samePlace = sameKey && stored?.targetId == targetIdOf(a)
+        // key or another place makes it somebody else's. A secrets file an earlier build wrote names no place ([CloudSecrets.Saved.targetId] is empty): the records are
+        // stamped for their place and key themselves, so with the same key they stay too. (The one thing that must go with such a file, a key of zeros, never gets here:
+        // it is refused above, and a master that is not usable is not the same key.)
+        val samePlace = sameKey && stored != null && (stored.targetId.isEmpty() || stored.targetId == targetIdOf(a))
         stored?.master?.fill(0)
         stored?.code?.wipe()
         return keep(a, code, master, clearLedger = !sameKey, clearLocal = !samePlace)
@@ -347,7 +349,8 @@ class CloudSetupFlow(
 
         val EMPTY_KEY = Finished.Problem(
             "This backup cannot be used",
-            "Its key is empty (an earlier setup was cut short), so the files in it are not protected and nothing in it can be used. Choose another, empty folder and set up a new backup there.",
+            "Its key is empty (an earlier setup was cut short), so nothing in it can be used, and any file that was already uploaded to it is readable by anyone who can read the bucket. " +
+                "Delete those objects in the bucket (with your provider's own tools), or choose another, empty folder, and set up a new backup.",
         )
     }
 }

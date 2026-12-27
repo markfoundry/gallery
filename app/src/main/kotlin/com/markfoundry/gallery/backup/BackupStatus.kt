@@ -261,7 +261,7 @@ object BackupMessages {
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.NO_SECRETS -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The saved key cannot be used",
-                "${AppInfo.NAME} cannot use the key and the recovery code it saved on this phone for this bucket (a phone that was reset or restored loses them, and a setup that was cut short can leave an empty key), so nothing was sent. Set up this bucket again in Back up photos, with your key and the recovery code. If it says the backup's key is empty, set up a new backup in another, empty folder.",
+                "${AppInfo.NAME} cannot use the key and the recovery code it saved on this phone for this bucket (a phone that was reset or restored loses them, and a setup that was cut short can leave an empty key), so nothing was sent. Set up this bucket again in Back up photos, with your key and the recovery code. If it says the backup's key is empty, delete what it uploaded (anyone who can read the bucket can read those files) or choose another, empty folder, and set up a new backup.",
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.BAD_FOLDER -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The folder name cannot be used",
