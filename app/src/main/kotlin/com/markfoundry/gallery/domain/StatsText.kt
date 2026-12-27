@@ -2,6 +2,7 @@ package com.markfoundry.gallery.domain
 
 import java.text.NumberFormat
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -25,15 +26,48 @@ object StatsText {
 
     fun percent(part: Int, whole: Int): String = percent(part.toLong(), whole.toLong())
 
+    /**
+     * The shares of [counts] in a whole that is their sum, as whole percents that add up to 100 (largest remainder: the
+     * parts with the biggest fractions take the left-over points). A share is never "0%" for something that is there, so
+     * a part under 1% reads "<1%" and the list then adds up to a little under 100 (core-28: 73% + 23% + 5% was 101%).
+     */
+    fun percents(counts: List<Long>): List<String> {
+        val whole = counts.sum()
+        if (whole <= 0) return counts.map { "0%" }
+        val exact = counts.map { if (it <= 0) 0.0 else it * 100.0 / whole }
+        val points = exact.map { it.toInt() }.toIntArray()
+        var left = 100 - points.sum()
+        // A part short of the whole is never "100%", as in [percent].
+        val cap = if (counts.count { it > 0 } > 1) 99 else 100
+        for (i in exact.indices.sortedByDescending { exact[it] - points[it] }) {
+            if (left <= 0) break
+            // A part under 1% stays "<1%": it is not rounded up to a point it does not have.
+            if (exact[i] >= 1.0 && points[i] < cap) {
+                points[i]++
+                left--
+            }
+        }
+        return counts.indices.map { i -> if (counts[i] <= 0) "0%" else if (points[i] < 1) "<1%" else "${points[i]}%" }
+    }
+
     /** The hour with the most items; the first of equal hours. Null when no item has a time. */
     fun peakHour(hours: List<Int>): Int? {
         val max = hours.maxOrNull() ?: return null
         return if (max <= 0) null else hours.indexOf(max)
     }
 
-    fun hourLabel(hour: Int): String = "%02d:00".format(Locale.ROOT, hour)
+    /** "22:00", or "10:00 PM" when the phone shows a 12 hour clock (as the viewer does). */
+    fun hourLabel(hour: Int, is24Hour: Boolean = true, locale: Locale = Locale.getDefault()): String {
+        val h = hour.coerceIn(0, 23)
+        return if (is24Hour) "%02d:00".format(Locale.ROOT, h) else DateTimeFormatter.ofPattern("h:mm a", locale).format(LocalTime.of(h, 0))
+    }
 
-    fun peakLine(hours: List<Int>): String? = peakHour(hours)?.let { "Busiest around ${hourLabel(it)}" }
+    fun peakLine(hours: List<Int>, is24Hour: Boolean = true, locale: Locale = Locale.getDefault()): String? =
+        peakHour(hours)?.let { "Busiest around ${hourLabel(it, is24Hour, locale)}" }
+
+    /** The line under the hours chart: what is counted there, so it is not read against [undatedLine]. */
+    fun hoursNote(count: Int, locale: Locale = Locale.getDefault()): String =
+        "Counts only the ${SizeFormat.items(count, locale)} that carry a time of day"
 
     fun days(n: Int, locale: Locale = Locale.getDefault()): String =
         "${NumberFormat.getIntegerInstance(locale).format(n)} ${if (n == 1) "day" else "days"}"
