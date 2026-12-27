@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -131,9 +132,10 @@ fun TagsInfoRow(item: MediaItem, modifier: Modifier = Modifier) {
         }
         // No icon here: a star in the gutter reads as a sixth star of the rating.
         InfoLine(null) {
-            Column {
+            // The star and swatch glyphs start on the text column of the rows above, one swatch under each star (core-14).
+            Column(Modifier.offset(x = -STAR_GLYPH_INSET)) {
                 StarRating(stars, { n -> scope.launch { store.edit { it.setStars(listOf(item), n) } } }, Modifier.semantics { contentDescription = TagText.ratingSpoken(stars) })
-                LabelPicker(label, { n -> scope.launch { store.edit { it.setLabel(listOf(item), n) } } })
+                LabelPicker(label, { n -> scope.launch { store.edit { it.setLabel(listOf(item), n) } } }, spread = false)
             }
         }
     }

@@ -95,6 +95,9 @@ internal fun StarRating(stars: Int?, onSet: (Int) -> Unit, modifier: Modifier = 
 
 private const val MAX_STARS = 5
 
+/** How far a star's 28 dp glyph sits inside its 48 dp target: the Info sheet pulls the rows left by it so the glyphs start on the text column. */
+internal val STAR_GLYPH_INSET = (Spacing.touchTarget - (Spacing.l + Spacing.xs)) / 2
+
 @Composable
 private fun Star(n: Int, on: Boolean, current: Boolean, onClick: () -> Unit) {
     val motion = LocalMotion.current
@@ -125,9 +128,13 @@ private const val OFF_SCALE = 0.86f
  * Each swatch is a 48 dp target with the label's name for TalkBack.
  */
 @Composable
-internal fun LabelPicker(label: Int?, onSet: (Int) -> Unit, modifier: Modifier = Modifier) {
+internal fun LabelPicker(label: Int?, onSet: (Int) -> Unit, modifier: Modifier = Modifier, spread: Boolean = true) {
     val haptics = LocalHaptics.current
-    Row(modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceBetween) {
+    // [spread]: across the whole width (the sheets); otherwise from the start, one swatch under each star (the Info sheet).
+    Row(
+        modifier.then(if (spread) Modifier.fillMaxWidth() else Modifier).selectableGroup(),
+        horizontalArrangement = if (spread) Arrangement.SpaceBetween else Arrangement.Start,
+    ) {
         for (n in 1..ColourLabels.COUNT) {
             val chosen = label == n
             Box(
