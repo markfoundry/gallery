@@ -11,10 +11,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentCopy
@@ -25,14 +28,18 @@ import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -54,6 +62,7 @@ import com.markfoundry.gallery.ml.ModelStore
 import com.markfoundry.gallery.ml.PeoplePrefs
 import com.markfoundry.gallery.settings.PrivacyReport
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
+import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.containerShape
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.dotOutlined
@@ -233,9 +242,22 @@ fun readOnDevice(context: Context): OnDevice {
     )
 }
 
-/** What a group of [PrivacyReport.stored] holds, for its row: "Settings, pinned and hidden albums, ..." */
-internal fun storedSummary(group: PrivacyReport.StoreGroup): String =
-    (PrivacyReport.stored.filter { it.group == group }.map { it.what } + listOfNotNull(PrivacyReport.groupNote(group))).joinToString(". ")
+/**
+ * What a group of [PrivacyReport.stored] holds, for its row. The groups with a long list say one sentence; the whole list is
+ * behind "What is in it" ([storedItems]), so a row never runs over two screens.
+ */
+internal fun storedSummary(group: PrivacyReport.StoreGroup): String = when (group) {
+    PrivacyReport.StoreGroup.INDEXES ->
+        "Lists made on this phone so ${AppInfo.NAME} starts fast, finds duplicates and remembers its work. They hold names, sizes, dates and fingerprints, never the photos"
+    PrivacyReport.StoreGroup.CHOICES ->
+        "Your settings and what you set up: albums, tags and ratings, recent searches, backup folders"
+    PrivacyReport.StoreGroup.TEMPORARY ->
+        "Copies and notes kept while a share, an edit, a conversion or a backup is under way, or so Undo can put a change back. They are removed when no longer needed"
+    else -> (storedItems(group).map { it.what } + listOfNotNull(PrivacyReport.groupNote(group))).joinToString(". ")
+}
+
+/** Every file or folder of [group], for the "What is in it" sheet. */
+internal fun storedItems(group: PrivacyReport.StoreGroup): List<PrivacyReport.Stored> = PrivacyReport.stored.filter { it.group == group }
 
 /**
  * "On this phone only" (design 5.44): face data, the Vault, the indexes, your choices and temporary copies, every one
@@ -270,9 +292,11 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
             InfoRow("People face data", faceWhy, face, Icons.Outlined.Face, segmentShape(0, rows), flash)
             InfoRow("Vault", "Encrypted, in the app's own storage", vault, Icons.Outlined.Lock, segmentShape(1, rows), false)
         }
+        var details by remember { mutableStateOf<PrivacyReport.StoreGroup?>(null) }
         InfoRow(
             "Library index", storedSummary(PrivacyReport.StoreGroup.INDEXES),
             size(PrivacyReport.StoreGroup.INDEXES), Icons.Outlined.Storage, segmentShape(2, rows), false,
+            onDetails = { details = PrivacyReport.StoreGroup.INDEXES },
         )
         // Smart search (owner request 12-25): the model folder and the index, each with its size; a tap opens its page.
         val smartWhy = when {
@@ -308,10 +332,12 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
         InfoRow(
             "Settings and your choices", storedSummary(PrivacyReport.StoreGroup.CHOICES),
             size(PrivacyReport.StoreGroup.CHOICES), Icons.Outlined.Tune, segmentShape(6, rows), false,
+            onDetails = { details = PrivacyReport.StoreGroup.CHOICES },
         )
         InfoRow(
             "Temporary copies", storedSummary(PrivacyReport.StoreGroup.TEMPORARY),
             size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(7, rows), false,
+            onDetails = { details = PrivacyReport.StoreGroup.TEMPORARY },
         )
         Text(
             "Not backed up by Android. Uninstalling ${AppInfo.NAME} removes all of it.",
@@ -319,14 +345,55 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = Spacing.xs, top = Spacing.xs),
         )
+        details?.let { StoredSheet(it, onDismiss = { details = null }) }
     }
 }
 
+/** A row of "On this phone only": icon and size level with the title; [onDetails] adds "What is in it" under the sentence. */
 @Composable
-private fun InfoRow(title: String, why: String, value: String, icon: androidx.compose.ui.graphics.vector.ImageVector, shape: Shape, flash: Boolean) {
+private fun InfoRow(
+    title: String,
+    why: String,
+    value: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    shape: Shape,
+    flash: Boolean,
+    onDetails: (() -> Unit)? = null,
+) {
     RowSurface(shape, highlight = flash) {
-        RowContent(title, why, icon = icon) {
+        RowContent(
+            title, why, icon = icon, alignTop = true,
+            below = onDetails?.let { open ->
+                {
+                    TextButton(onClick = open, contentPadding = PaddingValues(horizontal = 0.dp)) { Text(dotCase(WHAT_IS_IN_IT)) }
+                }
+            },
+        ) {
             RollingText(value, MaterialTheme.typography.labelLarge, MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+internal const val WHAT_IS_IN_IT = "What is in it"
+
+/** The whole list of [group]: each file or folder the app keeps, in words, with its name under it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StoredSheet(group: PrivacyReport.StoreGroup, onDismiss: () -> Unit) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(start = Spacing.l, end = Spacing.l, bottom = Spacing.l),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+        ) {
+            Text(WHAT_IS_IN_IT, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            for (item in storedItems(group)) {
+                Column {
+                    Text(item.what, style = MaterialTheme.typography.bodyMedium)
+                    Text(item.path, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            PrivacyReport.groupNote(group)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 }

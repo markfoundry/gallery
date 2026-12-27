@@ -202,7 +202,11 @@ fun RowSurface(
     }
 }
 
-/** The inside of a standard row: optional icon well, title, supporting text, a trailing part. */
+/**
+ * The inside of a standard row: optional icon well, title, supporting text, a trailing part. [alignTop] puts the icon and
+ * the trailing part level with the title instead of the middle of the row, for a row whose text runs long. [below] sits
+ * under the supporting text, in the text column (a "Details" link).
+ */
 @Composable
 fun RowContent(
     title: String,
@@ -210,6 +214,8 @@ fun RowContent(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
+    alignTop: Boolean = false,
+    below: (@Composable ColumnScope.() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val motion = LocalMotion.current
@@ -219,7 +225,7 @@ fun RowContent(
             .heightIn(min = LocalLookTokens.current.listItemMinHeight)
             .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)
             .alpha(enabledAlpha(enabled)),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = if (alignTop) Alignment.Top else Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
         if (icon != null) IconWell(icon)
@@ -229,6 +235,7 @@ fun RowContent(
             if (!supporting.isNullOrEmpty()) {
                 Text(supporting, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            below?.invoke(this)
         }
         trailing?.invoke()
     }
