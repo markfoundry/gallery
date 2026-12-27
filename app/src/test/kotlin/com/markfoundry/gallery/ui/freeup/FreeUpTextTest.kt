@@ -64,7 +64,7 @@ class FreeUpTextTest {
         add(FreeUpText.putBackDone(PutBackResult(5, 8, 3), US))
         add(FreeUpText.putBackDone(PutBackResult(5, 8, 0, gone = 3), US))
         add(FreeUpText.putBackDone(PutBackResult(2, 8, 3, gone = 3), US))
-        add(FreeUpText.putBackDone(PutBackResult(0, 8, 3), US, stalled = true))
+        add(FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, stalled = true))
         add(FreeUpText.backingUpAgain(5, US))
         add(FreeUpText.inTrash(41_000_000_000L, 1_800_000_000L, UTC, US))
         add(FreeUpText.freedLine(9_790, 41_000_000_000L, US))
@@ -334,7 +334,7 @@ class FreeUpTextTest {
         // Nothing came back but some are still in Trash: the result stays, and the journal is said.
         assertEquals(
             "Nothing was put back yet. 3 items are still in Trash. Tap Put them back to try again. Some photos are still being settled.",
-            FreeUpText.putBackDone(PutBackResult(0, 8, 3), US, unsettled = true),
+            FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, unsettled = true),
         )
         assertEquals(
             "Put back 100 of 300 items. 200 are still in Trash. Tap Put them back again for them. Some photos are still being settled.",
@@ -345,7 +345,7 @@ class FreeUpTextTest {
         // The same answer twice running: no way to put them back again, and where they are instead.
         assertEquals(
             "Nothing was put back. 3 items are still in Trash. Open Trash to see which are there.",
-            FreeUpText.putBackDone(PutBackResult(0, 8, 3), US, stalled = true),
+            FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, stalled = true),
         )
         assertEquals(
             "Nothing was put back. 1 item is still in Trash. Open Trash to see which is there.",
@@ -353,9 +353,9 @@ class FreeUpTextTest {
         )
         assertEquals(
             "Nothing was put back. 3 items are still in Trash. Open Trash to see which are there. Some photos are still being settled.",
-            FreeUpText.putBackDone(PutBackResult(0, 8, 3), US, unsettled = true, stalled = true),
+            FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, unsettled = true, stalled = true),
         )
-        assertFalse(FreeUpText.putBackDone(PutBackResult(0, 8, 3), US, stalled = true).contains("Tap Put them back"))
+        assertFalse(FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, stalled = true).contains("Tap Put them back"))
         assertEquals(
             "Left alone: 1 was already in Trash or is no longer on this phone.",
             FreeUpText.leftLines(MoveResult(MoveEnd.DONE, alreadyInTrash = 1), drive, US).single(),
@@ -534,8 +534,6 @@ class FreeUpTextTest {
         assertEquals("Free up space is busy. Try again in a moment.", FreeUpText.putBackDone(PutBackResult(0, 0, 0, busy = true, gone = 2), US))
         assertEquals("Nothing was put back yet. 500 items are still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 500, 500), US))
         assertEquals("Nothing was put back yet. 1 item is still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 1, 1), US))
-        // Fewer came out than were moved and none is left to put back (changed, gone): "of", never all.
-        assertEquals("Put back 5 of 8 items.", FreeUpText.putBackDone(PutBackResult(5, 8, 0), US))
         assertEquals("Nothing was put back.", FreeUpText.putBackDone(PutBackResult(0, 0, 0), US))
         assertEquals("Free up space is busy. Try again in a moment.", FreeUpText.putBackDone(PutBackResult(0, 0, 0, busy = true), US))
     }

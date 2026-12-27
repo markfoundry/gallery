@@ -1088,11 +1088,14 @@ class FreeUpControllerTest {
     fun aPutBackOfFewerThanWereMovedAndNoneLeftInTrashSaysHowManyAndNeverAll() {
         movedTwoHundred()
         engine.putBackAnswer = 120
-        engine.putBackTotal = 200
+        engine.putBackGone = 80
         engine.summaryAnswer = aSummary()
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the notice") { c.ui.value.putBack != null }
-        assertEquals("Put back 120 of 200 items.", c.ui.value.putBack?.text)
+        assertEquals(
+            "Put back 120 of 200 items. 80 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are.",
+            c.ui.value.putBack?.text,
+        )
         // None is left in Trash to put back (the rest changed or are gone), so there is nothing to offer again.
         assertNull(c.ui.value.result)
     }
@@ -1880,10 +1883,16 @@ class FreeUpControllerTest {
             waitFor("put back ${n + 4}") { engine.count("putBack:m1") == n + 4 && !c.ui.value.busy }
             assertEquals("m1", c.ui.value.result?.batch)
         }
-        // No request went out this time and the answer is the one before: nothing can come of another tap.
+        // No request went out this time. The tap before sent one, so this is not the same answer as it, and a third tap may raise a
+        // working dialog (a dialog left unanswered through the engine's wait is one that moved no count).
         engine.onPutBack = {}
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("put back 6") { engine.count("putBack:m1") == 6 && !c.ui.value.busy }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertTrue(putBackButton()!!.enabled)
+        // Two taps with no request and the same answer: nothing can come of another tap.
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("put back 7") { engine.count("putBack:m1") == 7 && !c.ui.value.busy }
         assertNull(c.ui.value.result)
         assertEquals("Nothing was put back. 200 items are still in Trash. Open Trash to see which are there.", c.ui.value.putBack?.text)
         assertEquals("the note says nothing of photos being settled, so it is not tied to them", -1, c.ui.value.putBack?.movingAt)

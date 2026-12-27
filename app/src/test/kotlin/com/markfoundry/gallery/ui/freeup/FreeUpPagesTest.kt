@@ -463,8 +463,12 @@ class FreeUpPagesTest {
         val waiting = page(loaded(summary = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 200)).copy(result = r))
         assertEquals(listOf(FreeUpText.NO_ANSWER), waiting.notes().map { it.text })
         assertTrue(waiting.texts().any { it.contains("200 are waiting for Android") })
-        // An Allow landed: all 400 are in Trash and nothing waits, so neither line is true. The result keeps Put them back.
-        val landed = page(loaded(summary = aSummary(inTrash = 400, inTrashBytes = 4_000, moving = 0)).copy(result = r))
+        // Before any read after the move (the summary is the one from before it) nothing is known of what waits: the lines are said.
+        val unread = page(loaded(summary = aSummary(moving = 0)).copy(result = r, resultInTrash = -1))
+        assertEquals(listOf(FreeUpText.NO_ANSWER), unread.notes().map { it.text })
+        assertTrue(unread.texts().any { it.contains("200 are waiting for Android") })
+        // An Allow landed and a read after the move shows it: all 400 are in Trash and nothing waits, so neither line is true.
+        val landed = page(loaded(summary = aSummary(inTrash = 400, inTrashBytes = 4_000, moving = 0)).copy(result = r, resultInTrash = 400))
         assertEquals("Moved 200 items to Trash.", landed.headline().big)
         assertTrue(landed.notes().none { it.text == FreeUpText.NO_ANSWER })
         assertTrue(landed.texts().none { it.contains("waiting for Android") })

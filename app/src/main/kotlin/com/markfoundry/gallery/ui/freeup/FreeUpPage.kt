@@ -92,7 +92,8 @@ data class FreeUpUi(
  * still being settled when it was said, and only when the words say so (-1: they do not): when that count is no longer the journal's,
  * the note is dropped, since an Allow that landed since makes "still being settled" a statement about the past. [left] is the
  * engine's count of the move's own items still in Trash, [gone] of those no longer in Trash as Free up space left them, [back] how
- * many this tap put back: a tap that gives the same three counts again with no request sent changes nothing. [waits]: there is
+ * many this tap put back (-1 when it sent a request): a tap that gives the same three counts again with no request sent by either
+ * tap changes nothing. [waits]: there is
  * nothing for another tap to do until the journal changes, so the button looks it (and the note going with [movingAt] gives it back).
  */
 data class PutBackNote(
@@ -339,6 +340,8 @@ object FreeUpPages {
         val s = ui.summary
         // Photos waiting for Android, as the journal shows them now, once a read after the move has succeeded (-1: none has).
         val waitingNow = s.moving > 0 && ui.resultInTrash >= 0
+        // Nothing waits for Android any more: a read after the move shows none (the summary from before the move is not a read of it).
+        val nothingWaits = s.moving == 0 && ui.resultInTrash >= 0
         // The headline is a live region: a person using a screen reader hears how the move ended without looking for it.
         when {
             // A move that threw says that it stopped and where to look, with no count (a difference of two reads of the journal is not
@@ -375,7 +378,7 @@ object FreeUpPages {
         addAll(notices(ui, locale, trashAction = !trashHoldsSome))
         val ended = when {
             ui.moveFailed -> FreeUpText.moveStoppedNote(waitingNow = waitingNow)
-            r.end == MoveEnd.NO_ANSWER && s.moving == 0 -> null
+            r.end == MoveEnd.NO_ANSWER && nothingWaits -> null
             else -> FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
         }
         if (ended != null) {
@@ -389,7 +392,7 @@ object FreeUpPages {
         }
         // A move that threw has no counts to list: nothing of what it says is a figure of its own.
         // What waits for Android is what the journal holds now: after an Allow that landed, "has not answered" and "N are waiting" are false.
-        if (!ui.moveFailed) FreeUpText.leftLines(if (s.moving > 0) r else r.copy(waiting = 0), drive, locale).forEach { add(FreeUpBlock.Text(it)) }
+        if (!ui.moveFailed) FreeUpText.leftLines(if (nothingWaits) r.copy(waiting = 0) else r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
         if (inTrashNow) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
         val primary = if (trashHoldsSome) act(FreeUpAction.OPEN_TRASH, locale = locale) else null

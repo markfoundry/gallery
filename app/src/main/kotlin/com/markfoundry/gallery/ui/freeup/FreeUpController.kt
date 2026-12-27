@@ -447,9 +447,10 @@ class FreeUpController(
                     val before = old.putBack?.takeIf { it.batch == batch }
                     // Tied to the photos being settled only when the words say so: it goes when that count moves on.
                     val movingAt = if (unsettled) moving else -1
-                    // The same answer again (back, left, photos being settled) and no request went out for it: a photo whose Trash row cannot
-                    // be read stays in Trash, and a full disk puts nothing in the journal, however often this is tapped. A declined Restore or
-                    // a dialog that could not open sent a request, and the next tap may raise a working one: never the same answer.
+                    // The same answer again (back, left, photos being settled) and no request went out for either tap: a photo whose Trash
+                    // row cannot be read stays in Trash, and a full disk puts nothing in the journal, however often this is tapped. A declined
+                    // Restore or a dialog that could not open sent a request, and the next tap may raise a working one: never the same answer
+                    // (the note of a tap that sent a request has no back count, so no tap after it equals it).
                     val stalled = !r.busy && !asked && before != null && before.back == r.back && before.left == r.stillInTrash && before.movingAt == movingAt
                     // Some still in Trash, or photos being settled (the last batch of a move that ended with no room or got no answer, or
                     // another move's): the result stays, so what settles into Trash has its button, and a second tap puts back the rest.
@@ -460,7 +461,7 @@ class FreeUpController(
                     val note = if (r.busy) {
                         (before ?: PutBackNote(text, batch, 0, 0, inTrashAt = old.summary.inTrash)).copy(text = text)
                     } else {
-                        PutBackNote(text, if (more) batch else "", r.stillInTrash, r.gone, old.summary.inTrash, r.back, movingAt, waits)
+                        PutBackNote(text, if (more) batch else "", r.stillInTrash, r.gone, old.summary.inTrash, if (asked) -1 else r.back, movingAt, waits)
                     }
                     old.copy(result = if (more) old.result else null, choosing = if (more) old.choosing else false, putBack = note)
                 }
