@@ -260,6 +260,50 @@ class CloudSetupFlowTest {
     }
 
     @Test
+    fun aBackPressWhileTheBackupIsBeingEndedOrTheLedgerClearedIsRefusedAtOnceAndTheSetupFinishes() {
+        val ending = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val blocking = CloudSetupFlow(
+            newClient = { config, creds, consent, stop ->
+                S3Client(BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), JdkTransport(allowCleartext = true), consent, { creds }, config.region), config.prefix, stop)
+            },
+            secrets = secrets,
+            forgetLocal = {},
+            forgetLedger = {},
+            stopRun = {
+                events += "stop"
+                ending.countDown()
+                release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            },
+        )
+        val look = blocking.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = blocking.newCode(look)
+        var finished: CloudSetupFlow.Finished? = null
+        val worker = Thread { finished = blocking.finishNew(pending, pending.code.lastFour) }
+        worker.start()
+        assertTrue("the backup is being ended", ending.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        // The page's Back press, on the main thread: answered at once (the setup is about to finish), and never waits for the backup to end.
+        var answered: Boolean? = null
+        val back = Thread { answered = look.attempt.cancel() }
+        back.start()
+        back.join(3_000)
+        assertFalse("Back waited for the end of the backup", back.isAlive)
+        assertEquals(false, answered)
+        release.countDown()
+        worker.join(10_000)
+        assertTrue("the setup was not cancelled after the user's backup was stopped", finished is CloudSetupFlow.Finished.Done)
+    }
+
+    @Test
+    fun aSetupThatIsLeftBeforeItKeepsAnythingNeverEndsTheUsersBackup() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        assertTrue(look.attempt.cancel())
+        assertEquals(CloudSetupFlow.Finished.Cancelled, flow.finishNew(pending, pending.code.lastFour))
+        assertFalse("the backup was not stopped for a setup that kept nothing", events.contains("stop"))
+    }
+
+    @Test
     fun aKeystoreThatFailsEndsInWordsAndTheOldSecretsJournalAndStateStay() {
         secrets.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()

@@ -120,15 +120,21 @@ class CloudSetupFlow(
             if (now) action()
         }
 
-        /** Runs [block] (local work only) unless cancelled, and from then on [cancel] refuses; null when it was cancelled. */
-        internal fun <T> commitIfLive(block: () -> T): T? = synchronized(lock) {
-            if (cancelled) return null
-            committing = true
+        /**
+         * Runs [block] unless cancelled, and from then on [cancel] refuses (at once: it never waits for [block]); null when it was cancelled. The decision is made under
+         * the lock and [block] runs **outside it**: it can take a while (it ends the backup that is going on, clears the ledger, seals the key with the Keystore), and a
+         * Back press on the main thread must not wait for it.
+         */
+        internal fun <T> commitIfLive(block: () -> T): T? {
+            synchronized(lock) {
+                if (cancelled) return null
+                committing = true
+            }
             try {
-                block()
+                return block()
             } catch (t: Throwable) {
                 // Nothing was kept (the step failed in words): the setup can still be left.
-                committing = false
+                synchronized(lock) { committing = false }
                 throw t
             }
         }
@@ -314,10 +320,11 @@ class CloudSetupFlow(
         }
         try {
             if (!a.live) return Finished.Cancelled
-            // A run that is going on ends first (it blocks), so nothing writes the old destination's records on after they were cleared.
-            stopRun()
-            // Local work only (a few milliseconds), done only while the attempt is alive: a page that is gone keeps nothing.
+            // Done only while the attempt is alive: a page that is gone keeps nothing. This is the point of no return (Back is refused from here), and **the backup that is
+            // going on is ended here and not before**: ended earlier, a Back press during its wait (it can take up to 30 s) would cancel the setup after the user's
+            // backup was already stopped. It ends first (it blocks), so nothing writes the old destination's records on after they were cleared; the rest is local work.
             a.commitIfLive {
+                stopRun()
                 if (clearLedger) forgetLedger(targetIdOf(a))
                 secrets.save(a.keyId, a.secret, code, master, targetIdOf(a))
                 if (clearLocal) forgetLocal()
