@@ -9,7 +9,8 @@ Paths are under `app/src/main/kotlin/com/markfoundry/gallery/` unless they start
 (section 9). The screens (`ui/freeup/`, the Cleanup card, the Back up page row, the Settings search entry, the routes in
 `AppRoot`) are another builder's work, against `FreeUpEngine` (section 8). Three unknowns were measured on the emulator
 (section 10). None of it has run against a real drive, a memory card or a Samsung phone (section 11). Round 2 (27 Dec,
-after the Opus review: 1 P1, 8 P2, 12 P3) is in sections 2 to 9 and listed with its interface changes in section 8.1.
+after the Opus review: 1 P1, 8 P2, 12 P3) is in sections 2 to 9 and listed with its interface changes in section 8.1; round 3
+(27 Dec, after the second review: 1 P1, 6 P2 and P3s) likewise, its interface changes in section 8.2.
 
 ## 1. Owner decisions this is built to
 
@@ -33,16 +34,22 @@ doubt of any kind (an error, a timeout, a missing size, an answer that is not kn
 
 ### 2.1 Before anything starts (`FreeUpEngine.refusal`, `FreeUpRefusal`)
 
-In this order: a destination exists (`NO_DESTINATION`); it is not on this phone's own storage (`ON_THIS_PHONE`:
-`BackupConfig.folderOnThisPhone`, `TreeIds.isPhoneStorage`, or a tree root of `primary` or `home`, the phone's own storage and
-its Documents root); it is a tree of Android's own storage provider with a root id, so its volume is known (`UNKNOWN_STORAGE`
-otherwise: any other provider, a Downloads tree, a `raw:` or `msf:` id, a document Uri, a blank root); its root id is the uuid
-of a storage volume Android lists (`StorageManager.storageVolumes`) that is **not primary** (`ON_THIS_PHONE` if it is primary)
-and is mounted now, read-write or read-only (`NOT_CONNECTED` otherwise), in `FreeUpRules.volumeRefusal`; photo access
-(`NO_PHOTO_ACCESS`); `ACCESS_MEDIA_LOCATION` (`LOCATION_ACCESS_OFF`: a hard gate, as `ReplaceEngine` has); the grant
-(`NO_GRANT`, `SafGrants.canWrite`); no Vault import open and no photo waiting in the Vault's inbox (`VAULT_IMPORT_OPEN`); no
-backup running (`BACKUP_RUNNING`); the drive's root answers (`NOT_CONNECTED`, asked once, never listed). `offer` uses the
-same list without the last step and without `NOT_CONNECTED`, so the Choose numbers never wake the drive. The tree shapes
+In this order (`FreeUpRules.refusalOf`, each step asked only when the ones before passed): a destination exists
+(`NO_DESTINATION`); it is not on this phone's own storage (`ON_THIS_PHONE`: `BackupConfig.folderOnThisPhone`,
+`TreeIds.isPhoneStorage`, or a tree root of `primary` or `home`, the phone's own storage and its Documents root); it is a tree
+of Android's own storage provider with a root id, so its volume is known (`UNKNOWN_STORAGE` otherwise: any other provider, a
+Downloads tree, a `raw:` or `msf:` id, a document Uri, a blank root); the tree is not inside `Android/` of its volume
+(`IN_ANDROID_FOLDER`, any case: `Android/data` and `Android/media` go with the app they belong to); its root id is not the
+primary volume's (`ON_THIS_PHONE`, from `FreeUpRules.volumeRefusal`); photo access (`NO_PHOTO_ACCESS`);
+`ACCESS_MEDIA_LOCATION` (`LOCATION_ACCESS_OFF`: a hard gate, as `ReplaceEngine` has); the grant (`NO_GRANT`,
+`SafGrants.canWrite`); no Vault import open and no photo waiting in the Vault's inbox (`VAULT_IMPORT_OPEN`); no backup running
+(`BACKUP_RUNNING`); then the volume is one Android lists (`StorageManager.storageVolumes`) and mounted now, read-write or
+read-only (`NOT_CONNECTED` otherwise, and when the list could not be read at all); last the drive's root answers
+(`NOT_CONNECTED`, asked once, never listed). So `NOT_CONNECTED` comes after `BACKUP_RUNNING`. `offer` uses the same list
+without the last step and without `NOT_CONNECTED`, so the Choose numbers never wake the drive. A tree from ChromeOS's My files
+(or a drive plugged into a Chromebook) was not seen: refused as `UNKNOWN_STORAGE` if it is not Android's own provider, not
+verified (section 11). A backup to the cloud (after `feat/cloud-backup` merges: no tree, `hasDestination` true) is
+`CLOUD_DESTINATION` first of all ("Free up space works with a drive backup for now"), never `NO_DESTINATION`. The tree shapes
 were read on the emulator (section 10, table 2). The backup's own `BackupConfig.folderOnThisPhone` does not know the `home`
 root either; Free up space refuses it on its own, and the backup side is left as it is (not this branch's file).
 
@@ -97,8 +104,11 @@ instead of the drive. The cache is the system's, not the process's: a process re
 "or the process restarted" is wrong, so it is not used). It goes with an unmount (the drive unplugged) or a reboot. So a copy
 counts only when its `BackupRecord.atMs` is over 24 hours old (`FreeUpLimits.COPY_SETTLE_MS`) **and** older than
 `FreeUpFacts.copiesSettledBeforeMs`, the later of the phone's start (`now - SystemClock.elapsedRealtime()`) and the last time
-the drive was seen unplugged (`away.json`, noted whenever a refusal or the mover finds its volume not mounted, at most once a
-minute). Else `COPY_JUST_WRITTEN`; the screens say "Unplug the drive and plug it in again, or restart the phone, then check
+the drive was seen unplugged (`away.json`, `FreeUpRules.settledBefore`). An unplug is noted only when a refusal or the mover
+finds the volume not mounted **and** Android's volume list answered with the phone's own storage in it (`unplugSeen`: a list
+that could not be read, or one without the primary volume, notes nothing), at most once a minute in a boot. The note keeps the
+boot count (`Settings.Global.BOOT_COUNT`) and counts only in the boot it was made in and only when it is not dated after now
+(a wall clock set back or ahead in between); a phone that gives no boot count counts only its start. Else `COPY_JUST_WRITTEN`; the screens say "Unplug the drive and plug it in again, or restart the phone, then check
 again". An unplug while the app was not looking is not seen, so then only a restart counts. The 24 hours alone would not do:
 a phone that stays on and a drive that stays plugged in can keep a file cached for days.
 
@@ -124,8 +134,14 @@ What the damaged snapshot held is not known to the app from then on: those recor
 wherever they are; one in Trash has no note). A second damage would let `DurableJson` rename over the first `.bak` (shared
 code, left as it is). Records keep `volume` (the photo's `VOLUME_NAME` at the check) and `groupSize`; records from before
 have `""` and 0: a missing row of such a record is never taken as gone, and it never moves as part of a group (both keep).
-Beside the store: `options.json` (the choices of the last check, which the move uses again; any field missing or unknown
-reads as none, never as the defaults) and `away.json` (2.4).
+Records also keep `destName`, the drive's name as the backup showed it at the check, for the Freed up list after a drive
+change (`""` for records from before; shown, never logged). Beside the store: `options.json` (the choices of the last check,
+which the move uses again, and `savedOptions()` gives the screens) and `away.json` (2.4). In
+`options.json` a missing or unknown age, kinds, favourites or private field makes the whole file unreadable (nothing moves,
+never the defaults); `folders` is written only when the check chose some, so a file without it reads as every folder, as that
+check chose. `saveOptions` deletes the old file before it writes the new one: a delete that fails, or a write that fails, is a
+failed save, and the store then answers no choices for the rest of the process (a move moves nothing). A file the delete could
+not remove is still there after a restart; the next `startCheck` tries again.
 
 ### 3.1 Stores it reads to keep photos
 
@@ -152,15 +168,31 @@ is lost by freeing.
 | `RESTORED` | put back on the phone from the copy (the screens' Freed up list, later) | the screens |
 
 Recovery (`FreeUpRecovery`, at the shell's start in `rememberMediaActions` and when the screen opens) reads MediaStore and
-the bytes; it never sends a Trash request. `MOVING` in Trash is checked there (below) and becomes `IN_TRASH`, or `LEFT` with
-"changed while moved"; `MOVING` not in Trash waits two minutes (a dialog may still be answered), then is `VERIFIED` again
-with its `sentAt` and `batch` kept; `MOVING` whose row is gone is `LEFT`; `IN_TRASH` gone is `FREED`, back in the library is
-`PUT_BACK`; a MediaStore that does not answer changes nothing. A kill with the dialog up leaves the batch `MOVING` on disk
+the bytes; it never sends a Trash request. It reads the rows of the records that can still change only (`MOVING`, `IN_TRASH`,
+`EMPTYING`, `VERIFIED` asked for once, and `LEFT` changed while moved), in one query. `MOVING` in Trash is checked there (below)
+and becomes `IN_TRASH`, or `LEFT` with "changed while moved"; `MOVING` not in Trash waits two minutes (a dialog may still be
+answered), then is `VERIFIED` again with its `sentAt` and `batch` kept; `MOVING` whose row is gone is `LEFT`; a MediaStore
+that does not answer changes nothing.
+
+- **`IN_TRASH` is checked every time** against its row: it stays ours only while the row is in Trash with the checked size and
+  `DATE_MODIFIED` (trashing changes neither, measurement 2) and, when one was kept, the same `DATE_EXPIRES` (a second trash
+  sets a new one): `FreeUpRules.stillAsMoved`. Anything else in Trash (taken out, edited or not, and trashed again by this app,
+  the Vault or another app) is `LEFT` / `PHOTO_CHANGED` for good: never counted, named or `FREED`. Gone is `FREED`, back in the
+  library is `PUT_BACK`, out of view stays unknown (below). The delete confirm does the same check (5).
+- **`LEFT` / changed while moved** (no checked copy) is checked too: back in the library is `PUT_BACK`; in Trash with another
+  `DATE_EXPIRES` is `LEFT` / `ALREADY_IN_TRASH` (not ours to put back); deleted from Trash is `LEFT` / `GONE`, so it is not looked
+  up again. A kill with the dialog up leaves the batch `MOVING` on disk
 before the request is out (tested by reading the journal from the request itself).
 
-- **A late Allow.** A `VERIFIED` record with `sentAt > 0` (`askedOnce`: a request went out once) that is found in Trash, here
-  or at the gate (5), runs the check after the move: same bytes is `IN_TRASH`, changed is `LEFT` / `CHANGED_WHILE_MOVED` and
-  is taken out of Trash. It is never taken as something else trashed it.
+- **A late Allow.** A `VERIFIED` (or `MOVING`) record with `sentAt > 0` (`askedOnce`: a request went out once) that is found in
+  Trash is that request's Allow only when it was trashed from 5 seconds before the request to 10 minutes after it
+  (`FreeUpRules.answers`, `FreeUpLimits.LATE_ALLOW_MS`; the trash time is `DATE_EXPIRES` less 30 days, as measured on Android 15;
+  no expiry date is never an answer). Then it runs the check after the move: same bytes is `IN_TRASH`, changed is `LEFT` /
+  `CHANGED_WHILE_MOVED`. A trash outside the window (a day later, by the user or the Vault) is `LEFT` / `ALREADY_IN_TRASH`:
+  something else's. A re-check writes a fresh record (`sentAt` 0) and a check expires after 24 hours (dropped), so an Allow of
+  a request older than that belongs to no record: that photo in Trash is not Free up space's. A phone whose Trash keeps items
+  for another length than 30 days gets no late Allow at all (its trashes fall outside the window): they stay, in Trash or not,
+  and are never counted as freed.
 - **The two minutes** run on `SystemClock.elapsedRealtime`, never the wall clock (which can be set back or ahead), from the
   later of the process start and this process's own request (`SentTimes`, in memory: a request of a dead process is older
   than this process). `TrashWait` in the mover uses the same clock.
@@ -169,31 +201,42 @@ before the request is out (tested by reading the journal from the request itself
   volume) the record stays as it is and is counted (`RecoveryOutcome.notVisible`). The same holds in the mover's settle,
   restore and gate, and a wait ends when a row leaves the view.
 - **A row without a size** is skipped (`LocalOriginals.rows`): that item is unknown and stays, the others are settled.
-- **At start**, `FreeUpService.recoverAtStart` (from `rememberMediaActions`, once a process) also takes out of Trash any photo
-  that changed while it was moved, with the screen's `TrashRequests`, whether or not the Free up screen is ever opened again
-  (Android deletes Trash after 30 days). It needs no destination (`NoDrive`): it works with the drive forgotten. Once a
-  process, so a declined Restore dialog is not asked again at every rotation; the Free up screen's `recover(requests)` asks
-  again. A start while a check runs does not use the ask up (the next shell start in the process tries again). While that
-  dialog is up the engine is held (`FreeUpRunning`, up to `TrashWait`), so a check or move started then ends `BUSY`.
+- **At start**, `FreeUpService.recoverAtStart(offer)` (from `rememberMediaActions`, through `StartUp`) settles what a kill
+  left and counts the photos that changed while they were moved and are still in their Trash (`FreeUpMover.changedInTrash`).
+  When there are any, the shell first says why in its message bar, "A photo changed while Free up space moved it to Trash. It
+  has no checked copy, so it is being put back." (or "N photos changed while Free up space moved them to Trash. They have no
+  checked copy, so they are being put back.", `FreeUpTrashText.changedAtStart`), and 2.5 seconds later sends the Restore
+  request (`putBackChanged`, which needs no destination: `NoDrive`); Android's dialog follows unless media management is on.
+  It is used up once a process, and only when the line was shown: a start while a check or move holds the engine, or with no
+  message bar, tries again at the next shell start in the process. A declined dialog is not asked again in that process; the
+  next process asks again. While Android's dialog is up
+  the engine is held (`FreeUpRunning`, up to `TrashWait`), so a check or move started then ends `BUSY`.
+- **The worker** that finds the engine held (`RecoveryOutcome.busy`) returns retry, never success; recovery takes the lock
+  before it reads anything.
 
 ## 5. The move to Trash (`FreeUpMover`, `FreeUpGate`), from the screen
 
 First the rules run again (`choice`) with the choices of the last check (`options.json`; when it is missing or cannot be
 read whole nothing moves, `NOTHING_TO_MOVE`: the defaults could offer more than the check chose, such as every folder or a
 younger age, and an earlier check's records could then move): only what they offer now moves, so an item checked on Monday and put in an
-album, tagged or given a date on Tuesday stays (`MoveResult.notOffered`). A group moves only with every member checked at the
+album, tagged or given a date on Tuesday stays (`MoveResult.notOffered`; it also counts what was deleted, changed, went out of
+view or is in Trash already, since the rules read only the library). A group moves only with every member checked at the
 size the group has in the library now (`groupSize`): a check that stopped between a still and its clip moves neither.
 Batches of at most 200, groups whole, oldest first, each after the destination is asked again (`FreeUpService.current`:
 `backup.json` and the mounted volumes; gone is `DESTINATION_GONE`, another one `DESTINATION_CHANGED`):
 1. the quick look: each copy listed again with the checked size (`CopyReader.look`, strict as in 2.4);
 2. `FreeUpGate`, under the photos' locks (`PhotoWriteLocks.tryWithLocks`, an item another write holds is "in use" and the gate
    never waits for it): each row read again (in the library, same size, `DATE_MODIFIED` and `GENERATION_MODIFIED`) and the
-   whole file hashed again; it must be the checked bytes; a group with one member out stays whole on the phone; a record
-   asked for once and found in Trash is checked there (4, "a late Allow"), counted `landedEarlier`, and not asked again;
+   whole file hashed again; it must be the checked bytes; a group with one member out stays whole on the phone. A record
+   asked for once and found in Trash within the window (4, "a late Allow") is checked there, counted `landedEarlier`, and not
+   asked again. That path is rare in a move from the screen: `move()` passes the rules' offer, and the rules read only the
+   library, so a late Allow that landed before the move is not offered (`notOffered`) and is settled by recovery (the move's
+   own start, or the next one). The gate sees one only when the Allow lands between the rules' read and the gate
+   (`FreeUpMoverTest.withTheOfferedMapALateAllowIsLeftToRecoveryNotMovedAgain`);
 3. `MOVING` written, the request sent through `MediaActions.trash` (its `Job`), waited for with `TrashWait` (two minutes, or
    three seconds after an answer); the locks go when the wait ends;
 4. settled from MediaStore, never from the answer: in Trash and its bytes in Trash are the checked ones: `IN_TRASH`;
-   changed: `LEFT` and taken out of Trash; still in the library after an answer: declined (`VERIFIED` again, its `sentAt` and
+   changed: `LEFT` and taken out of Trash (an `IN_TRASH` row gone by then was deleted from Trash: `FREED`, never `LEFT`); still in the library after an answer: declined (`VERIFIED` again, its `sentAt` and
    `batch` kept so an Allow that still comes is checked in Trash); no answer: stays
    `MOVING` for recovery; a request Android could not show: `COULD_NOT_ASK` at once. A group with a member that did not
    land is put back whole.
@@ -204,31 +247,60 @@ phone: an id opens the same in Trash, measurement 2). When they cannot be read i
 fallback is weaker: another app that edits the photo while the dialog is up, keeps its size and saves within the same second
 would not be seen (this app's own writes are held off by the locks). Measurement 2 says Android 15 reads Trash, so the
 fallback is for phones that do not; the Moving screen must say "Leave these photos as they are until this is done".
+**Taking out of Trash** (Put them back, a group that landed half, a photo that changed while moved, the start-up put back) goes
+in requests of at most 200 (`FreeUpLimits.BATCH_SIZE`; Android 16 takes no more than 2,000 in one), groups whole
+(`FreeUpRules.putBackChunks`), one after the other. The first request that does not bring all of its items back (declined, no
+answer, not shown) stops it: the rest stay in Trash under their records. `putBack` returns `PutBackResult(back, total,
+stillInTrash, busy)`, read from MediaStore; calling it again puts the rest back. The Trash screen's own Restore and Empty go
+through `ActionEngine`, which asks in turns of 2,000 (`ActionEngine.MAX_URIS`) for a Restore or a permanent delete bigger than
+that, counts what really left the Trash after each answer, stops at the first turn that did not all happen and says how far it
+got ("Restored 2,000 of 4,500 items", "Deleted ..."); up to 2,000 it is one request, as before. A Trash request of more than
+2,000 (the Vault's move) is still one request, not changed here.
+
 A batch that does not end `DONE` ends the move. `MoveResult` counts only what MediaStore holds afterwards: `moved`,
 `movedBytes`, `trashEndsSec` (the earliest date Android empties them), what was not moved and why, and the move's `batch`
 for Put them back. `freeup/` never calls a delete, never writes `IS_TRASHED` and never sends a delete request.
 
-Every permanent delete of an item Free up space moved asks first, with one more line (`FreeUpTrashText.confirmLine`): the
-Trash screen's Empty trash and Delete permanently, and the viewer's Delete permanently (`ViewerScreen`, even with the confirm
-setting off). The line states a past check, never that a copy is there now: "9,790 of these were freed up. They were checked
+Every permanent delete in Trash of an item Free up space moved asks first, with one more line (`DeleteNote`,
+`FreeUpTrashText.confirmLine`): the Trash screen's Empty trash and Delete permanently, and the viewer's Delete permanently
+(`ViewerScreen`), whatever the confirm setting says. The decision is `DeleteNote.ask`: the confirm shows when Free up space
+moved any of them there, when its list could not be read (`FreeUpTrashText.UNKNOWN`: "Free up space could not read its list,
+so it cannot say whether any of these were freed up."), or when the setting asks. The viewer's "Remove from library" (5.46) is
+a permanent delete too, but it is offered only when the file itself is gone, so no bytes are left to lose and it has no line;
+an `IN_TRASH` record of such an item becomes `FREED` once its row goes (other states keep theirs).
+
+The confirm opens at once (`trashNote`: the store and one MediaStore query, never the drive), with the past check and, while
+the drive is read, "Looking at Stick now."; the drive's line replaces it when `trashLook` ends (`DeleteNote.after`; a look that
+fails gives the not-connected line). A tap while a note is made does nothing, and a sleeping drive never holds the confirm.
+Both run off the main thread (`withContext(IO)` in the service) and `DeleteNote.of` turns any failure but a cancel into
+`unknown`. The line states a past check, never that a copy is there now: "9,790 of these were freed up. They were checked
 against their copies on Stick between 20 Dec 2026 and 27 Dec 2026." and then what the drive says now. When the drive is
 mounted (`FreeUpService.current`) its listing is read (`CopyReader.look`, nothing read in full): "Just now Stick listed every
 copy with the same size.", or how many were missing or of another size, or could not be looked at. Else: "Stick is not
 connected or could not be read, so the copies were not looked at now." (for another drive: "The copies were not looked at
-now."). The dates come from the records' `verifiedAt` (a record with none dates nothing). This replaces the design's quick
+now."). For one photo (the viewer) it says "Free up space moved this here. It was checked against its copy on Stick on
+20 Dec 2026." and "its copy", "the copy". Items it moved after they changed (`LEFT` / changed while moved, still in the trash it
+saw) are counted too, and the confirm always shows for them: "M of these were moved here by Free up space after they changed:
+they have no checked copy." (one photo: "It was moved here by Free up space after it changed: it has no checked copy."). The
+dates come from the records' `verifiedAt` (a record with none dates nothing). This replaces the design's quick
 look before emptying (1.6), which cannot exist here: Free up space has no Empty, and the Trash screen deletes without it, so
-the confirm is the last look. Android's own empty after 30 days has none (design 7, accepted). Only `IN_TRASH` items count;
-`LEFT` items never do.
+the confirm is the last look. Android's own empty after 30 days has none (design 7, accepted). Only `IN_TRASH` items whose
+row is still the one moved count as freed (4, `stillAsMoved`); one that is not is made `LEFT` by the note itself. Other `LEFT`
+items never count.
 
 ## 6. The check worker (`FreeUpWorker`, `FreeUpScheduler`)
 
 A `CoroutineWorker`, unique work `free-up-check` (KEEP), a `dataSync` foreground service with notification 4126 (channel
 `free_up`, counts only, Stop) and 4127 when a check ends with something checked and **no screen of the app showing**
-(`FreeUpNotices.doneWanted`, `Perf.appVisible`: any activity between start and stop, not only the Free up screen; someone in
-the app sees the card or the screen instead) ("41 GB checked. Open <app> to finish", the name from `AppInfo.NAME`). Paced and paused as the backup
+(`FreeUpNotices.doneWanted`, `Perf.appVisible`: any activity of the app between start and stop, any screen, not only the Free
+up screen; someone in the app is meant to see the card or the screen instead. A check that ends while the viewer, or any
+screen other than the Free up screens, is open leaves no notice; what shows it then is the Cleanup card, which is the screens'
+work and not on this branch) ("41 GB checked. Open <app> to finish", the name from `AppInfo.NAME`). Paced and paused as the backup
 (`BackupPass`, `Perf.runner`: heat, low battery). It stops at the next item when a backup starts, the Vault holds, the
 destination changes or Stop is pressed; a stop by Android (Android 15's `dataSync` time, Android 16's job quota) leaves what
-was checked and retries after 2 minutes; `WorkInfo.getStopReason` is logged as a count. Moving needs the screen: a request
+was checked and retries after 2 minutes; `WorkInfo.getStopReason` is logged as a count. A check that finds the engine held
+returns retry. `startCheck` saves the choices and starts the worker off the main thread (a scope of its own on IO, with an
+exception handler that logs the class name only). Moving needs the screen: a request
 is an `IntentSender` started from an Activity.
 
 ## 7. Choices made while building
@@ -252,19 +324,36 @@ is an `IntentSender` started from an Activity.
 
 `refusal()`, `offer(options)` (the Choose numbers and the kept counts), `startCheck(options)`, `stopCheck()`, `checkState()`
 (a Flow), `summary()` (Ready, Result and card numbers), `move(requests, stop, progress)` (`MediaActions.freeUpRequests()`
-makes the `TrashRequests`), `putBack(requests, batch)`, `recover(requests)`, `noMatches()` (Show them), `backUpAgain()`,
-`freed()` (the Freed up list), `trashNote(ids)`. Every suspend function moves off the main thread itself. Limits in
+makes the `TrashRequests`), `putBack(requests, batch)` (a `PutBackResult`), `recover(requests)`, `noMatches()` (Show them),
+`backUpAgain()`, `freed()` (the Freed up list; each record's `destName` names the drive its copy is on), `trashNote(ids)` and
+`trashLook(ids)` (through `DeleteNote`, section 5), `savedOptions()` (the last check's choices, null when none or unreadable,
+to seed Choose and Ready in a new process). Every suspend function moves off the main thread itself. Limits in
 `FreeUpLimits`, choices in `FreeUpOptions`, words for notices in `FreeUpNotices`, the Trash line in `FreeUpTrashText`.
 
-The start-up recovery is wired already (`rememberMediaActions` calls `FreeUpService.recoverAtStart` with the screen's
-requests, once a process). The screens must **not** add a second start-up `recover(requests)` in `AppRoot`: it would raise a
-second Restore dialog. `recover(requests)` when the Free up screen opens is right (once per opening).
+**Start-up and openings.** The start-up put back is wired already (`rememberMediaActions` calls `FreeUpService.recoverAtStart`,
+section 4): the screens must **not** add a start-up recovery in `AppRoot`. `recover(null)` only settles (no request, no
+dialog, nothing while a check or move holds the engine): call it on every opening of the Free up screens. `recover(requests)`
+also sends the Restore request for photos that changed while moved, so Android's dialog may come up at once; a screen that
+uses it must first show why, with `FreeUpTrashText.changedAtStart(n)`, or pass null and leave it to the shell's start.
 
-Words the screens need (round 2): `COPY_JUST_WRITTEN` "Backed up in the last day, or since the phone last started: unplug
-the drive and plug it in again, or restart the phone, then check again"; `SHARES_A_COPY` "Identical to another photo that
-has the one copy on the drive"; `MoveResult.notOffered` "changed since the check (an album, a tag or a date), kept";
-`MoveResult.landedEarlier` "moved by an earlier request" (they count with what is in Trash); the Moving screen's "Leave these
-photos as they are until this is done" (5).
+Words the screens need:
+- `COPY_JUST_WRITTEN`: "Backed up in the last day, or since the phone last started: unplug the drive and plug it in again,
+  or restart the phone, then check again".
+- `SHARES_A_COPY`: "Identical to another photo that has the one copy on the drive".
+- `MoveResult.notOffered` (round 3, replaces "changed since the check"): "No longer offered: put in an album, tagged or given a
+  date, changed, deleted, already in Trash or chosen differently since the check, so not moved".
+- `MoveResult.landedEarlier` (round 3): "Moved by an earlier request" (rare: only an Allow that lands while this move starts;
+  they count with what is in Trash).
+- The Moving screen: "Leave these photos as they are until this is done" (5).
+- The start-up line, shown before Android's Restore dialog (wired, section 4): "A photo changed while Free up space moved it
+  to Trash. It has no checked copy, so it is being put back." or "N photos changed while Free up space moved them to Trash.
+  They have no checked copy, so they are being put back."
+- `PutBackResult` with `stillInTrash > 0`: "Put back B of T. The rest are still in Trash: Put them back again for them."; with
+  `busy`: "Free up space is busy. Try again in a moment."
+- `IN_ANDROID_FOLDER`: "This backup folder is inside Android/ on the drive, which Android empties with the app it belongs to.
+  Choose another folder for the backup."
+- `CLOUD_DESTINATION`: "Free up space works with a drive backup for now."
+- The Freed up list, a record with `destName` `""` (checked before round 3): "on the drive it was backed up to".
 
 ### 8.1 Interface changes in round 2 (off 950ca831)
 
@@ -291,9 +380,46 @@ No `FreeUpEngine` signature changed; `TrashRequests` and `MediaActions.freeUpReq
 | shared files | `JsonFileState.readOnly` now public, `movedAside`, `healthy`; `DateOverrideStore.healthy`; `Perf.appVisible`; internal `ProcessDialogs` (actions/MediaActions.kt, the process's dialog answers); `DeletePermanentlyDialog(..., freedUp: String? = null)` |
 | behaviour | `move()` runs the rules again with the last check's choices, saved by `startCheck` (none saved or unreadable: `NOTHING_TO_MOVE`); `putBack` and the start-up restore work without a destination; 4127 only while no screen shows |
 
+### 8.2 Interface changes in round 3 (off 4c1b286a, addendum included)
+
+Breaking for a caller: `putBack` returns `PutBackResult` (was `Int`); two new enum constants; `ActionUi.ask` is a new abstract
+member. Everything else is added with defaults. `TrashRequests` and `MediaActions.freeUpRequests()` are as they were.
+
+| Where | What |
+|---|---|
+| `FreeUpEngine.putBack` | returns `PutBackResult(back, total, stillInTrash, busy = false)` (was the count) |
+| `FreeUpEngine` | new members with default bodies: `trashLook(ids)` (= `trashNote` by default), `savedOptions(): FreeUpOptions? = null` |
+| `FreeUpEngine.recover(null)` | unchanged signature; now does nothing while another job holds the engine (settle only, as before) |
+| `FreeUpRefusal` | `IN_ANDROID_FOLDER`, `CLOUD_DESTINATION` at the end: an exhaustive `when` needs both |
+| `FreeUpTrashNote` | `changed: Int = 0` (at the end) |
+| `FreeUpTrashText` | `confirmLine(..., ofOne = false, looking = false)` (and new words for one photo: "its copy", "the copy"); `UNKNOWN`, `changedAtStart(n)` |
+| new `DeleteNote` | `DeleteNote(note, unknown = false, looking = false)`, `line(ofOne)`, `of(engine, ids, look)`, `ask(note, setting)`, `looks(note)`, `after(quick, looked)` |
+| `FreeUpRecord` | `destName: String = ""` (at the end), `isChangedLeft` (read-only) |
+| `FreeUpLimits` | `TRASH_KEEPS_MS`, `LATE_ALLOW_MS`, `TRASH_TIME_SLACK_MS` |
+| `FreeUpRules` | `volumeRefusal(dest, volumes: List<StorageVolumeInfo>?)` (nullable); new `refusalOf`, `unplugSeen`, `settledBefore`, `inAndroidFolder`, `isCloud`, `trashedAtMs`, `answers`, `stillAsMoved`, `sameTrash`, `putBackChunks`; new `AwayNote(atMs, boot)` |
+| `FreeUpCounts` | `trashNote(..., rows = null)`, `trashCopies(..., rows = null)`; new `notOursAnyMore` |
+| `FreeUpStore` | `awayAt` returns `AwayNote?`; `markAway(volumeId, atMs, boot)`; a failed `saveOptions` leaves no choices |
+| `FreeUpMover` | `putBack` returns `PutBackResult`; new `tryPutBackChanged`, `changedInTrash` |
+| `FreeUpRecovery` | new `StartUp(settle, changedInTrash)` |
+| `LocalPort` | new `Absence.isGone(volume, fullAccess, mounted)` (the phone port's rule, testable) |
+| `FreeUpService` (internal) | `recoverAtStart(offer: (Int) -> Boolean): Int` (was `(requests)`), new `putBackChanged(requests)`, `volumes()` nullable, `boot()` |
+| `actions/ActionUi` | new abstract `suspend fun ask(kind, items): Boolean` (an implementation outside this branch must add it) |
+| `actions/ActionEngine` | constructor `maxUris = MAX_URIS`, `landPollMs` (defaults); `MAX_URIS = 2000` |
+| shell | `rememberMediaActions` shows the start-up line, then puts back 2.5 s later (was: the Restore request at once) |
+| shared screens | `TrashScreen` and `ViewerScreen` ask `DeleteNote` (confirm at once, the look later, taps ignored while a note is made) |
+
+What `feat/freeup-ui` (76b93a5f) must change when it merges this branch (the textual merge is clean, `git merge-tree`):
+`FreeUpController.kt:337` (`putBack` gives a `PutBackResult`: say "B of T", and the rest when `stillInTrash > 0`, or busy);
+`FreeUpController.kt:89` (`recover(restoreWith)` on every settle now raises Android's Restore dialog with no line: pass null,
+the shell's start does it with its line); `FreeUpText.kt:170-178` and `:187-193` (exhaustive `when`s need
+`IN_ANDROID_FOLDER` and `CLOUD_DESTINATION`); `FreeUpText.kt:372` (the `notOffered` words, 8); `FreeUpHost.kt:44` (the Freed
+up list names today's drive: use each record's `destName`); `FreeUpUiFixtures.kt` `FakeFreeUpEngine.putBack` (the new return
+type).
+| merge with `feat/cloud-backup` | textually clean (`git merge-tree` at 2b38a654), not compiled. `BackupConfig` is not touched here; `isCloud` reads `treeUri == null && hasDestination`, which the cloud branch's `hasDestination` makes true for a bucket. After the merge `config.isCloud` may replace it; nothing else to reconcile in Free up space |
+
 ## 9. Tests
 
-JVM tests in `app/src/test/kotlin/com/markfoundry/gallery/freeup/` (144) on fakes (`FreeUpFixtures.kt`: a library with real
+JVM tests in `app/src/test/kotlin/com/markfoundry/gallery/freeup/` (169) on fakes (`FreeUpFixtures.kt`: a library with real
 bytes, hooks at named moments, a redacted view without location access; requests that Allow, Deny, give no answer, cannot
 be shown, say yes but move nothing, or move with no answer seen; a drive over `FakeDocumentProvider`), plus
 `PhotoWriteLocksTest`, `NotificationIdsTest`, `DateConsumersTest` and `JsonFileStateTest` for the shared files.
@@ -308,7 +434,7 @@ be shown, say yes but move nothing, or move with no answer seen; a drive over `F
 | 8 a kill or a lost answer | `FreeUpRecoveryTest` (every kill point, `aJournalCutAnywhereInAMoveIsSettledRight`); `FreeUpStoreTest.aJournalCutAtAnyByteReadsAsTheLinesBeforeItAndTakesTheNextLine`; `FreeUpMoverTest.aKillWhileTheDialogIsUpFindsTheBatchMovingOnDisk`, `noAnswerLeavesTheBatchMovingAfterTheWaitAndRecoverySettlesALateAllow`, `aDialogThatSaysYesButMovedNothingMovedNothing`, `itemsThatMovedWithNoAnswerSeenAreCountedFromMediaStore`; `FreeUpCheckerTest.aKillMidCheckLeavesCheckingWhichRecoveryMakesACandidate` |
 | 9 the destination changes | `FreeUpMoverTest.aDestinationChangedBetweenTheCheckAndTheMoveMovesNothing`, `aCopyGoneFromTheDriveOrADriveUnpluggedMovesNothingOfIt`; `FreeUpRulesTest.aCheckIsValidADayAtTheDestinationAndStampItWasMadeAt`; `FreeUpCheckerTest.aDriveThatVanishesMidCheckEndsItAndTheItemItWasOnIsACandidateAgain` |
 | 10 Android empties Trash on its own | `FreeUpCountsTest.onlyWhatCanReallyMoveCountsAsCheckedAndTrashEndsAtTheEarliest` (the date the card shows) |
-| 11 a read from the cache | `FreeUpRulesTest.aCopyWrittenInTheLastDayOrSinceThePhoneLastStartedStays`, `FreeUpStoreTest.aDriveSeenUnpluggedIsRememberedByItsVolumeAtMostOnceAMinute`; the cache itself is not testable on a JVM (section 11) |
+| 11 a read from the cache | `FreeUpRulesTest.aCopyWrittenInTheLastDayOrSinceThePhoneLastStartedStays`, `copiesSettleAtTheStartOfThePhoneOrAnUnplugOfThisBoot`, `anUnplugIsNotedOnlyWhenAndroidAnsweredWithTheWholeList`; `FreeUpStoreTest.aDriveSeenUnpluggedIsRememberedByItsVolumeAndBootAtMostOnceAMinute`; the cache itself is not testable on a JVM (section 11) |
 | 12 half a pair | `FreeUpRulesTest.aPairIsAllOrNoneAndHalfEligibleKeepsBoth`, `aBurstIsOneGroupAndAPartnerNotBackedUpKeepsIt`, `batchesAreNeverOverTwoHundredAndKeepGroupsWhole`, `aCandidateKnowsItsGroupsSizeAndABatchNeedsTheWholeGroupCheckedAndOffered`; `FreeUpMoverTest.aPairGoesWholeOrNotAtAll`, `aPairThatLandsHalfIsPutBackWhole`, `aPairWithOnlyOneHalfCheckedDoesNotMove`; `FreeUpCheckerTest.aRecordKeepsHowManyItsGroupHadSoAHalfCheckedGroupNeverMoves` |
 | 13 data only the app has | `FreeUpRulesTest.aFavouriteStaysUnlessIncluded`, `aPrivateFolderStaysEvenWhileRevealedUnlessIncluded`, `idKeyedDataAlwaysStaysAndAStoreThatCannotBeReadKeepsEverything`, `inUseRecoveryCopiesAndTheVaultStay`, `privateFoldersThatCannotBeReadKeepEveryPhotoUnlessPrivateIsIncluded`, `aStoreIsReadWholeOnlyWhenItsLoaderSaysSoAndNoDamagedCopyIsNewerThanIt`; `JsonFileStateTest.aStoreSaysWhenItHoldsLessThanItsFileDid`; `FreeUpMoverTest.anItemTheRulesNoLongerOfferIsNotMoved` |
 | 14 too many Uris, the wrong batch | `FreeUpMoverTest.neverMoreThanTwoHundredInOneRequestAndADenyOnTheThirdLeavesExactlyFourHundred`; `FreeUpRulesTest.batchesAreNeverOverTwoHundredAndKeepGroupsWhole` |
@@ -318,6 +444,15 @@ be shown, say yes but move nothing, or move with no answer seen; a drive over `F
 | a destination on the phone (review P1) | `FreeUpRulesTest.everyTreeShapeIsToldApart`, `onlyAMountedVolumeThatIsNotThePhonesOwnLetsItGoOn` |
 | a damaged store (review P2 8, P3 12) | `FreeUpStoreTest.aSnapshotThatCannotBeReadIsKeptAsideAndNeverCompactedOver`, `aRecordANewerVersionWroteIsNeverCompactedAway`, `aHealthyStoreCompactsEveryTimeAndADamagedCopyPutAsideEarlierStopsNothing` |
 | one copy, two items (review P3 17) | `FreeUpRulesTest.ofItemsThatShareOneCopyOnlyOneIsOfferedAndNoneOnceTheCopyFreedAnother` |
+| a record in Trash that is no longer the photo moved (review 3 P1) | `FreeUpRulesTest.aRecordInTrashIsStillOursOnlyWhileItsRowIsTheOneItPutThere`; `FreeUpRecoveryTest.aPhotoPutBackAndTrashedAgainIsNeverOursAgainNorFreed`; `FreeUpCountsTest.theNoteVouchesOnlyForRowsStillAsFreeUpSpaceLeftThem` |
+| a changed photo in Trash at delete time (review 3 P2 2) | `FreeUpCountsTest.theLineSaysWhichHaveNoCheckedCopyAndSpeaksOfOnePhotoInTheViewer`, `aDeleteAsksForWhatFreeUpSpaceMovedOrCannotTellWhateverTheSetting`; `FreeUpRecoveryTest.theStartOffersOnceAProcessAndOnlyWhatItCouldShow` |
+| old records taking later trashes (review 3 P2 3) | `FreeUpRulesTest.aTrashIsALateAllowOnlyWithinTenMinutesOfTheRequest`; `FreeUpRecoveryTest.aTrashLongAfterTheRequestIsSomethingElsesNotALateAllow`, `aChangedPhotoTakenOutByHandIsPutBackAndOneTrashedAgainIsNeverRestored`; `FreeUpMoverTest.aTrashLongAfterAnEarlierRequestIsNotTakenAsItsAllowAtTheGate` |
+| a failed save of the choices (review 3 P2 4) | `FreeUpStoreTest.aFailedSaveLeavesNoEarlierChoicesBehind` |
+| the confirm waiting on a drive (review 3 P2 5) | `FreeUpCountsTest.theConfirmOpensWithThePastCheckAndSaysTheDriveIsBeingLookedAtUntilTheLookEnds`; the screens' wiring by `FreeUpGuardsTest.everyPermanentDeleteOfAnItemItMovedAsksWithWhenItsCopyWasChecked` only |
+| the gate's late Allow with the rules' offer (review 3 P2 7) | `FreeUpMoverTest.withTheOfferedMapALateAllowIsLeftToRecoveryNotMovedAgain` |
+| review 3 P3 9, 10, 14, 15 | `FreeUpRecoveryTest.onlyRecordsThatCanStillChangeAreLookedUp`; `FreeUpMoverTest.aPutBackThatMeetsAnEmptyTrashIsFreed`; `FreeUpRulesTest.aFolderInsideAndroidIsRefusedWhereverItIs`, `aMissingRowIsGoneOnlyWithFullAccessAndItsVolumeMounted`, `theRefusalsComeInTheirOrderAndEachIsAskedOnlyWhenTheOnesBeforePassed` |
+| a big put back or Restore, Android 16's cap (addendum A) | `FreeUpMoverTest.aBigMoveIsPutBackTwoHundredARequestAndADeclineLeavesTheRestForTheNextTry`, `aPutBackRequestNeverSplitsAPairAndABusyEngineSaysSo`; `ActionEngineTest.aRestoreOfMoreThanOneRequestTakesAsksInTurnsAndSaysChangedOnce`, `aTurnDeclinedOrNotShownEndsItAndSaysHowFarItGot`, `emptyingABigTrashDeletesInTurnsOfWhatIsStillInIt` |
+| the screens' getters (addendum B) | `FreeUpStoreTest.everyFieldComesBackAfterARestartAndAfterCompaction`, `aRecordFromBeforeTheVolumeAndGroupSizeWereKeptHasNeither` (`destName`); `FreeUpCheckerTest.anEqualCopyVerifiesTheItemBoundToTheDestinationAndTheTime`; `FreeUpRulesTest.aDestinationOnThisPhoneOrOfAnotherProviderIsRefused` (`isCloud`); `savedOptions` and the cloud line in `destinationOf` by `FreeUpGuardsTest.theScreensGettersAndTheCloudRuleAreWired` only |
 | 1, 2, 16 the cloud | not built here |
 
 Also: double start (`aSecondCheckWhileOneRunsDoesNothing`, `aSecondMoveWhileOneRunsAndAStoreThatCannotBeWrittenMoveNothing`,
@@ -349,6 +484,19 @@ taken as gone), and `FreeUpMoverTest.aRowOutOfViewAtTheGateIsUnknownNotGone` was
 first pass no longer found their text after round 2 changed those lines (M7a, M8b, M12, M13, M14, M25, M38, B17b, B29);
 they were pointed at the new code and all went red again. The other edits of the first pass were not run again (each
 still finds its text once). 164 edits in the file.
+
+**Round 3** (27 Dec, same tool, Gradle under `nice -n 15` with `--max-workers=2`, nothing else running). 47 `S*` edits, at
+least one per round-3 fix and addendum item, each putting the old behaviour back, and the 53 `R*` edits of round 2 run again
+(ten of their texts, and four first-pass edits M7a, M35, B23 and G8, were pointed at the changed code first; R3c again after
+the start-up change). All 104
+turned a test red. One stayed green the first time, S3c (the mover's put-back of changed photos in any trash): recovery had
+always filed the record again before the mover looked, so `FreeUpMoverTest.aChangedPhotoTrashedAgainBeforeRecoveryRanIsNeverPutBack`
+was added until it went red; SB3 did not compile at first and was reworded. **Caught only by a guard** (`FreeUpGuardsTest` the
+only red class: Android wiring a JVM test cannot run): R3b, R3c, R4e, R4f, R7c, R8a, R11, R15 and R19 (9 of the 53 `R` edits;
+R1e, R3a and R3d are caught by behaviour now, through `refusalOf` and `StartUp`), S11 (a held check succeeds), S12 (choices
+saved on the main thread), SB3 (a held `recover(null)` compacts), SB4b (the cloud line of `destinationOf`) and G8. Every other
+edit is caught by at least one test of behaviour. `MediaActions.ask` (the wait for each answer of a request in turns) has no
+test: it is Android code, and the turns are tested through `ActionEngine` with a fake. 211 edits in the file.
 
 ## 10. Measured on the emulator
 
@@ -392,11 +540,17 @@ by `FreeUpRulesTest.everyTreeShapeIsToldApart`. The old code gave the same resul
 - A real USB drive and a memory card: that an unmount and a reboot really drop the page cache for a SAF read (2.4), a drive
   pulled mid-read, exFAT and FAT32 limits, a 4 GiB video.
 - The `home` (Documents) root of a phone whose picker offers it (refused by the rule; not seen on this image).
+- ChromeOS: which provider My files and a drive plugged into a Chromebook come through, and so which refusal they get.
+- Android 16's 2,000-Uri cap for a Restore or a delete sent in turns (`ActionEngine`, `MediaActions.ask`): unit tests on fakes
+  only; the wait for each answer reads the process's dialog counts, which was not driven on a device.
 - A card's `VOLUME_NAME` and its tree's volume id match on a real phone (the same-volume rule).
 - Samsung One UI: media management silences the requests, its Recycle bin is Android's Trash, the 30-day expiry.
 - Android 16: the 2,000-Uri cap, the job quota beside the foreground service; Android 15 on a phone: the 6-hour `dataSync`
   budget shared with the backup.
 - A real kill (battery, reboot) between Allow and the row update; the time 200 re-fingerprints take on a phone (their locks
   are held that long).
-- The screens, which are not built yet; the viewer's forced confirm and the Trash screen's line were not driven on the emulator
-  in round 2 (unit and guard tests only).
+- The screens, which are not built yet; the viewer's forced confirm, the Trash screen's line, the "Looking at" line and the
+  start-up put back were not driven on the emulator in rounds 2 and 3 (unit and guard tests only; in round 3 another agent held
+  the emulator, and nothing of round 3 needed a measurement).
+- That `DATE_EXPIRES` is 30 days after the trash on other phones (measured on the emulator only): the late-Allow window and the
+  start-up put back rely on it; a phone with another length keeps its photos (4).

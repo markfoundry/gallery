@@ -71,7 +71,8 @@ interface ActionUi {
  * (review P1 #6): the work runs on [io] in chunks of [CHUNK], one bulk action at a time for the whole app, with a
  * progress line and Cancel (design 5.6). Rules every path keeps:
  * - [ActionUi.changed] runs exactly once per call: after the direct writes, after the system dialog answers, or after
- *   a Cancel. `MediaStoreTrasher` (the Vault) waits for it.
+ *   a Cancel. `MediaStoreTrasher` (the Vault) waits for it. A Restore or delete asked in turns (below) is the exception: each
+ *   answer calls it on the phone and the engine once more at the end (only a refresh; the Vault's Trash never goes in turns).
  * - Without media management, or for items the system refused, there is ONE system dialog for all of them; a Restore or a
  *   permanent delete of more than [maxUris] (Android 16 takes no more in one request) asks in turns of that many instead, one
  *   after the other, and stops at the first turn that did not all happen, saying how far it got ([ActionUi.stopped]).
