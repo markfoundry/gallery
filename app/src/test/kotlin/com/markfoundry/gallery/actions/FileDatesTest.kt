@@ -66,9 +66,17 @@ class FileDatesTest {
 
         override fun temp(): File = File(dir, "temp-${n++}")
         override fun copyOriginal(item: MediaItem, to: File): Boolean = files[item.id]?.copyTo(to, overwrite = true) != null
-        override fun readTags(file: File): Map<String, String> = FileSource(file).use { ExifDatePatch.read(it) }
+        /**
+         * ExifInterface's read, as far as the dates go: a file with DateTimeOriginal and no DateTime reports the first as the second too
+         * (exifinterface 1.4.2, checked against the real one in ExifDatePatchTest).
+         */
+        override fun readTags(file: File): Map<String, String> {
+            val own = FileSource(file).use { ExifDatePatch.read(it) }
+            val original = own[ExifDateTags.ORIGINAL]
+            return if (original != null && ExifDateTags.DATE_TIME !in own) own + (ExifDateTags.DATE_TIME to original) else own
+        }
 
-        /** ExifInterface's rewrite, as far as the dates go: a new EXIF block holding the merged tags (the file's length moves). */
+        /** ExifInterface's rewrite, as far as the dates go: a new EXIF block holding the merged tags, a made-up DateTime included (the file's length moves). */
         override fun rewriteTags(file: File, tags: Map<String, String?>): Boolean {
             rewrites++
             val merged = LinkedHashMap(readTags(file))
@@ -199,6 +207,52 @@ class FileDatesTest {
         write(listOf(a), mode = DateSaveMode.COPY)
         assertEquals(0, phone.rewrites)
         assertEquals(some.keys, ExifDatePatch.read(ArraySource(phone.inserted.single().second)).keys)
+    }
+
+    @Test
+    fun aJpegWithoutDateTimeIsChangedInPlaceAndGainsNoneThoughTheReaderReportsOne() {
+        // The reader reports DateTimeOriginal as DateTime for this file; the file has no DateTime entry to move, and gets none.
+        val noDateTime = DateFixtures.CAMERA.filterKeys { it != ExifDateTags.DATE_TIME }
+        val a = phone.add(testItem(1), DateFixtures.jpeg(noDateTime))
+        val before = phone.files.getValue(1).readBytes()
+        val out = write(listOf(a))
+        assertEquals(listOf(a), out.written)
+        assertEquals("changed in place, not rewritten", 0, phone.rewrites)
+        assertEquals(noDateTime.keys, phone.tags(1).keys)
+        runBlocking { dates.undo(out.undo, zone) }
+        assertArrayEquals(before, phone.files.getValue(1).readBytes())
+        write(listOf(a), mode = DateSaveMode.COPY)
+        assertEquals(0, phone.rewrites)
+        assertEquals(noDateTime.keys, ExifDatePatch.read(ArraySource(phone.inserted.single().second)).keys)
+    }
+
+    @Test
+    fun aJpegWithoutDateTimeThatMustBeRewrittenGainsNoneAndNeitherDoesItsUndo() {
+        // No offsets either: the write adds OffsetTimeOriginal, so the EXIF block is rewritten, and a rewrite writes in what the reader made up.
+        val bare = DateFixtures.CAMERA.filterKeys { it == ExifDateTags.ORIGINAL || it == ExifDateTags.DIGITIZED }
+        val a = phone.add(testItem(1), DateFixtures.jpeg(bare))
+        val out = write(listOf(a))
+        assertEquals(1, phone.rewrites)
+        assertEquals(newMs, ExifDateTags.instant(phone.tags(1)))
+        assertEquals("no DateTime, old or new, in the file", null, phone.tags(1)[ExifDateTags.DATE_TIME])
+        runBlocking { dates.undo(out.undo, zone) }
+        assertEquals(bare, phone.tags(1))
+    }
+
+    @Test
+    fun aFileWithoutDateTimeOriginalGetsItAndItsUndoRemovesTheDateTimeTheReaderMakesUpFromIt() {
+        // A WhatsApp photo or a stripped JPEG (and a PNG or WebP the same way): no date tags at all.
+        val a = phone.add(testItem(1), DateFixtures.jpeg(emptyMap()))
+        val out = write(listOf(a))
+        assertEquals(setOf(ExifDateTags.ORIGINAL, ExifDateTags.OFFSET_ORIGINAL), phone.tags(1).keys)
+        val undo = out.undo.single() as DateUndo.Tags
+        assertEquals(
+            "Undo names DateTime too, as it was (not there): for a PNG or WebP nothing else would keep the made-up one out",
+            mapOf(ExifDateTags.ORIGINAL to null, ExifDateTags.OFFSET_ORIGINAL to null, ExifDateTags.DATE_TIME to null),
+            undo.before,
+        )
+        runBlocking { dates.undo(out.undo, zone) }
+        assertEquals(emptyMap<String, String>(), phone.tags(1))
     }
 
     @Test

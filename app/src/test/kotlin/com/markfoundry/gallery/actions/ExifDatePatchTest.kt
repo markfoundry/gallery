@@ -2,6 +2,8 @@ package com.markfoundry.gallery.actions
 
 import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.nio.file.Files
 import java.time.ZoneId
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
@@ -100,6 +102,64 @@ class ExifDatePatchTest {
         // Such a file is still changed in place: only the slots it has are written.
         val patches = ExifDatePatch.plan(ArraySource(jpeg(DateFixtures.tiff(little = true, tags = some))), ExifDateTags.forFile(ms, zone, some))
         assertEquals(3, patches?.size)
+    }
+
+    /** A big-endian TIFF block: IFD0 with Make, then IFD1 (a thumbnail's) with [ifd1] entries (tag, type, count, 4 value bytes inline). */
+    private fun tiffWithIfd1(vararg ifd1: Triple<Int, Int, Long>): ByteArray {
+        val o = MetadataFixtures.Out().ascii("MM").u16(42).u32(8)
+        val ifd1At = 8L + 2 + 12 + 4
+        o.u16(1).u16(0x010F).u16(2).u32(4).ascii("Pix\u0000").u32(ifd1At)
+        o.u16(ifd1.size)
+        for ((tag, type, count) in ifd1) o.u16(tag).u16(type).u32(count).u32(0)
+        return o.u32(0).toByteArray()
+    }
+
+    @Test
+    fun aDateTimeEntryIsFoundWhereverExifInterfaceReadsOne() {
+        assertEquals(true, ExifDatePatch.hasDateTime(ArraySource(jpeg(tiff(little = true)))))
+        assertEquals(true, ExifDatePatch.hasDateTime(ArraySource(jpeg(tiff(little = false)))))
+        val noDateTime = DateFixtures.CAMERA.filterKeys { it != ExifDateTags.DATE_TIME }
+        assertEquals(false, ExifDatePatch.hasDateTime(ArraySource(DateFixtures.jpeg(noDateTime, little = true))))
+        assertEquals(false, ExifDatePatch.hasDateTime(ArraySource(DateFixtures.jpeg(emptyMap()))))
+        // Only in the thumbnail's IFD1, and of any type: it is there, and ExifInterface reports it.
+        assertEquals(true, ExifDatePatch.hasDateTime(ArraySource(jpeg(tiffWithIfd1(Triple(0x0132, 3, 1L))))))
+        assertEquals(false, ExifDatePatch.hasDateTime(ArraySource(jpeg(tiffWithIfd1(Triple(0x0100, 3, 1L))))))
+        // No EXIF block this can read: it cannot say.
+        assertNull(ExifDatePatch.hasDateTime(ArraySource(MetadataFixtures.jpeg(exif = null))))
+        assertNull(ExifDatePatch.hasDateTime(ArraySource(MetadataFixtures.png())))
+    }
+
+    /** What the phone's rewrite of the date tags does ([OriginalWrites], DatePort.rewriteTags), with the real ExifInterface. */
+    private fun rewrite(file: File, tags: Map<String, String?>) = ExifInterface(file).apply {
+        for ((tag, value) in tags) setAttribute(tag, value)
+        saveAttributes()
+    }
+
+    @Test
+    fun exifInterfaceMakesUpADateTimeFromDateTimeOriginalAndItsRewriteWritesItInUnlessItIsNamed() {
+        // A file as a first DateTimeOriginal leaves it: the date and its offset, no DateTime. (Setting a value cannot run on the JVM, removing can.)
+        val noDateTime = DateFixtures.CAMERA.filterKeys { it != ExifDateTags.DATE_TIME }
+        val bytes = DateFixtures.jpeg(noDateTime)
+        assertEquals(false, ExifDatePatch.hasDateTime(ArraySource(bytes)))
+        assertEquals("the reader reports DateTimeOriginal as DateTime", noDateTime[ExifDateTags.ORIGINAL], exifOf(bytes).getAttribute(ExifInterface.TAG_DATETIME))
+        val file = Files.createTempFile("dates", ".jpg").toFile()
+        try {
+            // An Undo that removes only the two tags it added: the rewrite writes the made-up DateTime into the file, with the date undone.
+            file.writeBytes(bytes)
+            rewrite(file, mapOf(ExifDateTags.ORIGINAL to null, ExifDateTags.OFFSET_ORIGINAL to null))
+            assertEquals(true, FileSource(file).use { ExifDatePatch.hasDateTime(it) })
+            assertEquals(noDateTime[ExifDateTags.ORIGINAL], FileSource(file).use { ExifDatePatch.read(it) }[ExifDateTags.DATE_TIME])
+            // Naming DateTime as well keeps it out.
+            file.writeBytes(bytes)
+            rewrite(file, mapOf(ExifDateTags.ORIGINAL to null, ExifDateTags.OFFSET_ORIGINAL to null, ExifDateTags.DATE_TIME to null))
+            assertEquals(false, FileSource(file).use { ExifDatePatch.hasDateTime(it) })
+            val left = FileSource(file).use { ExifDatePatch.read(it) }
+            assertNull(left[ExifDateTags.DATE_TIME])
+            assertNull(left[ExifDateTags.ORIGINAL])
+            assertNull(ExifInterface(file).getAttribute(ExifInterface.TAG_DATETIME))
+        } finally {
+            file.delete()
+        }
     }
 
     @Test

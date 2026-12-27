@@ -18,6 +18,10 @@ import java.util.Locale
  * the EXIF DateTime. So a set date moves every one of them the file holds ([forFile]), as ExifTool's AllDates does: any of
  * them left behind would be a second date in the file that says otherwise. Only DateTimeOriginal and its offset are added
  * when missing; DateTime is never given the time of the edit. The sub-seconds and the GPS time stamp stay as they are.
+ * ExifInterface (1.4.2) reports DateTimeOriginal as DateTime too when a file has no DateTime, and its rewrite writes that one into the
+ * file: a JPEG's own EXIF block says whether DateTime is really there ([ExifDatePatch.hasDateTime]), and one that is not is neither moved
+ * nor left behind by a rewrite ([FileDates]). A PNG's or a WebP's cannot be told apart from a real one: such a file that has
+ * DateTimeOriginal and no DateTime gains a DateTime with the new date when it is rewritten, and keeps one with the old date after Undo.
  */
 object ExifDateTags {
     const val ORIGINAL = "DateTimeOriginal"
@@ -130,8 +134,30 @@ object ExifDatePatch {
         return out
     }
 
+    /**
+     * Whether the first EXIF block has a DateTime entry of any kind, in IFD0, the Exif IFD or the thumbnail's IFD1 (every place ExifInterface
+     * reads one from); null when there is no EXIF block this can read. ExifInterface reports DateTimeOriginal as DateTime for a file that has
+     * none, and writes it into any file it rewrites ([FileDates]).
+     */
+    fun hasDateTime(src: ByteSource): Boolean? {
+        val t = tiff(src) ?: return null
+        val ifd0 = entries(src, t.t0, t.ifd0, t.limit, t.little) ?: return null
+        fun has(ifd: List<ByteArray>, tag: Int = DATE_TIME) = ifd.any { u16(it, 0, t.little) == tag }
+        val exif = if (has(ifd0, EXIF_IFD)) exifIfd(src, t, ifd0) ?: return null else emptyList()
+        if (has(ifd0) || has(exif)) return true
+        val next = src.read(t.ifd0 + 2 + 12L * ifd0.size, 4).takeIf { it.size == 4 }?.let { u32(it, 0, t.little) } ?: return null
+        if (next == 0L) return false
+        return has(entries(src, t.t0, t.t0 + next, t.limit, t.little) ?: return null)
+    }
+
+    /** A TIFF block: where it starts ([t0]) and ends, its byte order, and where IFD0 is. */
+    private class Tiff(val t0: Long, val limit: Long, val little: Boolean, val ifd0: Long)
+
     /** The out-of-line ASCII date entries of the first EXIF block (DateTime in IFD0, the rest in the Exif IFD), by tag; null when it has none. */
-    private fun slots(src: ByteSource): Map<Int, Slot>? {
+    private fun slots(src: ByteSource): Map<Int, Slot>? = tiff(src)?.let { inTiff(src, it) }
+
+    /** The TIFF block of the first EXIF block of a JPEG; null when there is none. */
+    private fun tiff(src: ByteSource): Tiff? {
         val start = src.read(0, 2)
         if (start.size < 2 || start[0] != 0xFF.toByte() || start[1] != 0xD8.toByte()) return null
         var pos = 2L
@@ -152,13 +178,13 @@ object ExifDatePatch {
             if (len < 2) return null
             if (marker == 0xE1) {
                 val head = src.read(pos + 4, 6)
-                if (head.size == 6 && String(head, Charsets.ISO_8859_1) == "Exif\u0000\u0000") return inTiff(src, pos + 10, pos + 2 + len)
+                if (head.size == 6 && String(head, Charsets.ISO_8859_1) == "Exif\u0000\u0000") return header(src, pos + 10, pos + 2 + len)
             }
             pos += 2 + len
         }
     }
 
-    private fun inTiff(src: ByteSource, t0: Long, limit: Long): Map<Int, Slot>? {
+    private fun header(src: ByteSource, t0: Long, limit: Long): Tiff? {
         val h = src.read(t0, 8)
         if (h.size < 8) return null
         val little = when (String(h, 0, 2, Charsets.ISO_8859_1)) {
@@ -167,9 +193,19 @@ object ExifDatePatch {
             else -> return null
         }
         if (u16(h, 2, little) != 42) return null
-        val ifd0 = entries(src, t0, t0 + u32(h, 4, little), limit, little) ?: return null
-        val pointer = ifd0.firstOrNull { u16(it, 0, little) == EXIF_IFD && u16(it, 2, little) == LONG && u32(it, 4, little) == 1L } ?: return null
-        val exif = entries(src, t0, t0 + u32(pointer, 8, little), limit, little) ?: return null
+        return Tiff(t0, limit, little, t0 + u32(h, 4, little))
+    }
+
+    /** The entries of the Exif IFD [ifd0] points to; null when there is no pointer or it leads nowhere. */
+    private fun exifIfd(src: ByteSource, t: Tiff, ifd0: List<ByteArray>): List<ByteArray>? {
+        val pointer = ifd0.firstOrNull { u16(it, 0, t.little) == EXIF_IFD && u16(it, 2, t.little) == LONG && u32(it, 4, t.little) == 1L } ?: return null
+        return entries(src, t.t0, t.t0 + u32(pointer, 8, t.little), t.limit, t.little)
+    }
+
+    private fun inTiff(src: ByteSource, t: Tiff): Map<Int, Slot>? {
+        val little = t.little
+        val ifd0 = entries(src, t.t0, t.ifd0, t.limit, little) ?: return null
+        val exif = exifIfd(src, t, ifd0) ?: return null
         val out = HashMap<Int, Slot>()
         for ((e, inIfd0) in ifd0.map { it to true } + exif.map { it to false }) {
             val tag = u16(e, 0, little)
@@ -177,8 +213,8 @@ object ExifDatePatch {
             val count = u32(e, 4, little)
             // Values of 4 bytes or fewer sit inside the entry; none of these tags is that short.
             if (count <= 4 || count > 64) continue
-            val at = t0 + u32(e, 8, little)
-            if (at < t0 || at + count > limit) continue
+            val at = t.t0 + u32(e, 8, little)
+            if (at < t.t0 || at + count > t.limit) continue
             out[tag] = Slot(at, count.toInt())
         }
         return out
