@@ -1562,18 +1562,24 @@ class FreeUpControllerTest {
     @Test
     fun theResultAndTheJournalItWasReadAgainstArriveInOneChange() {
         openReady()
-        val seen = ArrayList<Triple<MoveResult?, Int, Int>>()
-        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { c.ui.collect { seen += Triple(it.result, it.summary.inTrash, it.resultInTrash) } }
-        movesTo(MoveResult(MoveEnd.DONE, moved = 9_790, movedBytes = 41_000_000_000L, batch = "m1"))
+        // What the page shows each time the journal is read (a flow collector would be handed only the last of two quick changes).
+        val seen = java.util.Collections.synchronizedList(ArrayList<Triple<MoveResult?, Int, Int>>())
+        engine.onSummary = { c.ui.value.let { seen += Triple(it.result, it.summary.inTrash, it.resultInTrash) } }
+        engine.moveAnswer = { _, _, _ ->
+            // The move changes the journal: what it moved is in Trash now.
+            engine.summaryAnswer = aSummary(inTrash = 9_790, inTrashBytes = 41_000_000_000L)
+            MoveResult(MoveEnd.DONE, moved = 9_790, movedBytes = 41_000_000_000L, batch = "m1")
+        }
         c.askMove()
         c.confirmMove()
-        waitFor("the result") { c.ui.value.result != null }
-        job.cancel()
-        // No state ever showed the new result beside the journal from before the move.
-        assertTrue(seen.any { it.first != null })
-        assertTrue(seen.filter { it.first != null }.all { it.second == 9_790 })
+        waitFor("the result and the read after it") { c.ui.value.result != null && seen.any { it.first != null } }
+        // The read that ends the move is made before the result is set, and the read after it sees the result already set beside that journal.
+        val withResult = seen.filter { it.first != null }
+        assertTrue("the journal is read again after the result", withResult.isNotEmpty())
+        assertTrue("no state shows the result beside the journal from before the move", withResult.all { it.second == 9_790 })
         // And the figure's baseline is that same journal, not read later.
-        assertTrue(seen.filter { it.first != null }.all { it.third == 9_790 })
+        assertTrue(withResult.all { it.third == 9_790 })
+        assertTrue("the page showed the journal from before the move until the result came", seen.filter { it.first == null }.any { it.second == 0 })
     }
 
     @Test

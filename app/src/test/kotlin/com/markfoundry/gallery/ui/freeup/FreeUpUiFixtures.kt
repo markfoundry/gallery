@@ -177,8 +177,12 @@ internal class FakeFreeUpEngine : FreeUpEngine {
 
     override fun checkState(): Flow<FreeUpCheckState> = check
 
+    /** Runs at every read of the journal, before it answers: what the page shows at that moment. */
+    var onSummary: () -> Unit = {}
+
     override suspend fun summary(): FreeUpSummary {
         calls += "summary"
+        onSummary()
         boom("summary")
         return summaryAnswer
     }
