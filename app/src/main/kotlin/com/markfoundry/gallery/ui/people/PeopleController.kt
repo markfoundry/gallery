@@ -171,7 +171,8 @@ class PeopleController(app: Application) : AndroidViewModel(app) {
             rt.deleteAll()
             _notice.value = PeopleNotice(message)
         } finally {
-            withContext(NonCancellable + Dispatchers.Main) { onDone() }
+            // NonCancellable first, the dispatcher inside it (the same shape as ActionEngine.finish).
+            withContext(NonCancellable) { withContext(Dispatchers.Main) { onDone() } }
         }
     }
 
