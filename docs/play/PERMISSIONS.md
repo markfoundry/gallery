@@ -98,7 +98,7 @@ Text to keep ready (if a declaration form or a reviewer asks):
 
 ### How the app uses it (code read 25 Dec 2026)
 
-All six run through one WorkManager service declared as `dataSync` in the manifest. Each is started by the user tapping a button. Automatic runs of 1 to 5 show no notification and are not foreground services. The Free up space check (6) has no automatic start of its own: once the user has started it, it carries on by itself after a pause or a stop by the phone or by Android, and each of those runs goes in the foreground too (`goForeground()` in `FreeUpWorker`).
+All six run through one WorkManager service declared as `dataSync` in the manifest. Each runs in the foreground only as part of a job the user started with a tap on a button. Automatic runs of 1 to 5 show no notification and are not foreground services. The Free up space check (6) has no automatic start of its own: once the user has started it, it carries on by itself after a pause or a stop by the phone or by Android, and each of those runs goes in the foreground too (`goForeground()` in `FreeUpWorker`).
 
 | # | Feature | Trigger | Code | Foreground only when |
 |---|---|---|---|---|
