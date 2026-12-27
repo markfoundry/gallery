@@ -28,6 +28,15 @@ object FreeUpCounts {
     }
 
     /**
+     * The records of [ids] a permanent delete's note is made of: [FreeUpState.IN_TRASH], changed while moved and left in Trash, and
+     * [FreeUpState.MOVING] (not settled: it makes the note unknown). The service reads their rows; [trashNote] takes the same set.
+     */
+    fun atDelete(records: List<FreeUpRecord>, ids: Collection<Long>): List<FreeUpRecord> {
+        val wanted = ids.toHashSet()
+        return records.filter { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft || it.state == FreeUpState.MOVING) }
+    }
+
+    /**
      * For a permanent delete's confirm: of [ids] about to be deleted for good, those Free up space moved there itself (whose check
      * after the move passed) and whose row in Trash is still the one it put there ([rows], one query: [FreeUpRules.stillAsMoved]),
      * and those it moved there after they changed and that are still in that trash ([FreeUpRules.sameTrash]): no checked copy.
@@ -46,8 +55,7 @@ object FreeUpCounts {
     ): FreeUpTrashNote? {
         // MediaStore did not answer, left out a row it could not give a size for, or a record is still MOVING: whether that one is the
         // photo moved and checked (or a changed one with no checked copy) cannot be told, so the note says so and the confirm asks.
-        val wanted = ids.toHashSet()
-        val asked = records.filter { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft || it.state == FreeUpState.MOVING) }
+        val asked = atDelete(records, ids)
         if (rows == null || asked.any { it.mediaId !in rows || it.state == FreeUpState.MOVING }) {
             return if (asked.isEmpty()) null else FreeUpTrashNote(0, "", unknown = true)
         }

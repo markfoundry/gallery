@@ -53,6 +53,7 @@ data class RecoveryOutcome(
     val changedWhileMoved: Int = 0,
     val unread: Int = 0,
     val notVisible: Int = 0,
+    val changedSinceCheck: Int = 0,
 )
 
 /**
@@ -161,7 +162,7 @@ class FreeUpRecovery(
         val all = store.all()
         // The rows recovery looks at, in a few queries; a MediaStore that does not answer leaves every record as it is.
         rows = try {
-            local.rows(all.filter { it.state in looked || (it.state == FreeUpState.VERIFIED && it.askedOnce) || it.isChangedLeft }.map { it.ref })
+            local.rows(all.filter { it.state in looked || (it.state == FreeUpState.VERIFIED && it.askedOnce) || it.changedAfterAsking || it.isChangedLeft }.map { it.ref })
         } catch (e: IOException) {
             null
         }
@@ -183,7 +184,10 @@ class FreeUpRecovery(
                     removals += r.storeKey
                     out = out.copy(dropped = out.dropped + 1)
                 }
-                FreeUpState.NO_MATCH -> if (!here) {
+                // One whose photo changed after its request went out: a late Allow is checked in Trash (it is put back), as above.
+                FreeUpState.NO_MATCH -> if (r.changedAfterAsking && rowOf(r).getOrNull()?.trashed == true) {
+                    out = trashedAfterAsking(r, rowOf(r).getOrThrow()!!, t, changes, out)
+                } else if (!here) {
                     removals += r.storeKey
                     out = out.copy(dropped = out.dropped + 1)
                 }
@@ -224,6 +228,12 @@ class FreeUpRecovery(
             // Not in Trash: the dialog may still be up. Once the wait is over, nothing landed: checked again before any move, and its
             // request remembered (a late Allow is checked in Trash, never taken as something else's).
             elapsed() - maxOf(appStartMs, sent.of(r.storeKey) ?: appStartMs) < waitMs -> out.copy(stillMoving = out.stillMoving + 1)
+            // The row is not the one checked (edited while the dialog was up, or put back after it changed and that write failed):
+            // its check proves nothing now. Kept with its request remembered, so a late Allow is still checked in Trash.
+            row.sizeBytes != r.sizeBytes || row.modifiedSec * 1000 != r.modifiedMs || row.generation != r.generation -> {
+                changes += r.copy(state = FreeUpState.NO_MATCH, why = FreeUpWhy.PHOTO_CHANGED)
+                out.copy(changedSinceCheck = out.changedSinceCheck + 1)
+            }
             else -> {
                 changes += r.copy(state = FreeUpState.VERIFIED)
                 out.copy(backToVerified = out.backToVerified + 1)

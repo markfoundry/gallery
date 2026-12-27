@@ -254,6 +254,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     }
 
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult = withContext(Dispatchers.IO) {
+        // What a full disk or a kill left MOVING is settled first, so a photo in Trash is under its record when Put them back looks.
+        settle(destination().first)
         restorer().putBack(requests, batch).also { store.compact() }
     }
 
@@ -328,8 +330,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     private fun note(ids: Collection<Long>, look: Boolean): FreeUpTrashNote? {
         val all = store.all()
         val wanted = ids.toHashSet()
-        // MOVING too: one a full disk or a kill left unsettled makes the note unknown (FreeUpCounts.trashNote).
-        val asked = all.filter { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft || it.state == FreeUpState.MOVING) }
+        // The records the note is made of, as FreeUpCounts.trashNote takes them (MOVING too: it makes the note unknown).
+        val asked = FreeUpCounts.atDelete(all, ids)
         if (asked.isEmpty()) return null
         val rows = try {
             local.rows(asked.map { it.ref })

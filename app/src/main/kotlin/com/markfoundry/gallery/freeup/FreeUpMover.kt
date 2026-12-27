@@ -46,7 +46,7 @@ class FreeUpMover(
     private val current: () -> Pair<FreeUpDestination?, FreeUpRefusal?> = { copies.destination to null },
     private val offered: Map<Long, Int>? = null,
 ) {
-    private class Tally(
+    private data class Tally(
         var end: MoveEnd = MoveEnd.DONE,
         var moved: Int = 0,
         var movedBytes: Long = 0,
@@ -95,7 +95,7 @@ class FreeUpMover(
         }
         val total = batches.sumOf { it.size }
         val moveId = "m${now()}"
-        val tally = Tally(notOffered = notOffered)
+        var tally = Tally(notOffered = notOffered)
         for ((n, batch) in batches.withIndex()) {
             if (stop()) {
                 tally.end = MoveEnd.STOPPED
@@ -109,7 +109,15 @@ class FreeUpMover(
                 tally.notMoved += batches.drop(n).sumOf { it.size }
                 break
             }
-            val end = one(batch, "$moveId/$n", requests, tally)
+            val before = tally.copy()
+            val end = try {
+                one(batch, "$moveId/$n", requests, tally)
+            } catch (e: FreeUpStoreFull) {
+                // No room for the list before this batch's request (every later write is guarded): none of it went. The batches
+                // before it stay counted, with the move's id, so the screen can say what is in Trash and put it back.
+                tally = before.copy(end = MoveEnd.NO_ROOM, notMoved = before.notMoved + batches.drop(n).sumOf { it.size })
+                break
+            }
             progress(MoveProgress(tally.moved, total))
             if (end != MoveEnd.DONE) {
                 tally.end = end
