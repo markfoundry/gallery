@@ -132,6 +132,13 @@ interface BackupLedger {
 
     /** Forgets everything about [target]. */
     fun clear(target: String)
+
+    /**
+     * Forgets the one row of [key] at [target] ("Back up again" of Free up space: a copy that does not match the photo), so the next
+     * run copies the file again beside the old copy, never over it. No default on purpose: a ledger that kept the row would keep a bad
+     * copy trusted.
+     */
+    fun forget(target: String, key: String)
 }
 
 /** The ledger key of a destination, the same wherever it is worked out. */

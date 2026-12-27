@@ -184,6 +184,11 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
         db.delete("finish", "target = ?", arrayOf(target))
     }
 
+    @Synchronized
+    override fun forget(target: String, key: String): Unit = guarded {
+        db().delete("copied", "target = ? AND key = ?", arrayOf(target, key))
+    }
+
     companion object {
         const val FILE_NAME = "backup-ledger.db"
         private const val SCHEMA = 2

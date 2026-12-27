@@ -223,6 +223,10 @@ class MemoryLedger : BackupLedger {
         runs[target] = run
     }
 
+    override fun forget(target: String, key: String) {
+        records[target]?.remove(key)
+    }
+
     override fun clear(target: String) {
         records.remove(target)
         runs.remove(target)
