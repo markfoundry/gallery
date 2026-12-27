@@ -604,7 +604,7 @@ class ActionEngineTest {
     }
 
     @Test
-    fun aTrashThatCannotBeReadBeforeTheDialogSendsNothingAndSaysWhy() = runBlocking {
+    fun aTrashThatCannotBeReadBeforeTheDialogStopsThereAndSaysWhy() = runBlocking {
         val library = bigTrash(refuse = setOf(7L))
         var reads = 0
         // The first look and one read per chunk of 50; the read before the dialog fails.
