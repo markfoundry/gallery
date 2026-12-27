@@ -21,6 +21,9 @@ object SmartSearchText {
     const val PRIVACY = "Smart search never sends a photo or a search. ${AppInfo.NAME} goes online for it only to download the model files, and only after you say yes."
     const val DOWNLOAD = "Download (about 150 MB)"
 
+    /** The files a folder must hold, by name, for "pick a folder": all of them, as the model state checks. */
+    val FOLDER_FILES: String = "all ${SmartModelFiles.ALL.size} of these: " + SmartModelFiles.ALL.joinToString(", ") { it.name }
+
     /** The honest paragraph at the top of the page, with how long a first scan of [photos] takes. */
     fun about(photos: Int): String {
         val time = SmartNotices.estimate(photos, slow = SmartTuning.SCAN_RATE_SLOW, fast = SmartTuning.SCAN_RATE_FAST)
@@ -37,10 +40,11 @@ object SmartSearchText {
     }
 
     fun modelState(m: SmartModelState): String = when (m.phase) {
-        ModelPhase.READY -> "Downloaded"
+        // Not "Downloaded": the files may have come from a folder.
+        ModelPhase.READY -> "On this phone"
         ModelPhase.INSTALLING -> if (m.total > 0) "${(m.copied * 100 / m.total).coerceIn(0, 100)}%" else "Copying"
         ModelPhase.WRONG_FILE -> "Wrong file"
-        ModelPhase.NOT_INSTALLED -> if (m.missing.isNotEmpty()) "${SmartModelFiles.ALL.size - m.missing.size} of ${SmartModelFiles.ALL.size}" else "Not downloaded"
+        ModelPhase.NOT_INSTALLED -> if (m.missing.isNotEmpty()) "${SmartModelFiles.ALL.size - m.missing.size} of ${SmartModelFiles.ALL.size}" else "Not on this phone"
     }
 
     /** The line under "Model files". */
@@ -53,7 +57,7 @@ object SmartSearchText {
             if (m.missing.isNotEmpty()) {
                 append("Still needed: ").append(m.missing.joinToString(", "))
             } else {
-                append("Download the model files (about 150 MB), or pick a folder that has them")
+                append("Download the model files (about 150 MB), or pick a folder that has $FOLDER_FILES")
             }
         }
     }
