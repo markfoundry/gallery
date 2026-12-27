@@ -117,8 +117,8 @@ class FreeUpStore(val dir: File) {
      * Keeps [options] for the move that follows the check. A marker ([OPTIONS_SAVING]) is made first and taken away only once the new
      * choices are in place (written through a temporary file and renamed over the old ones): while it is there, after a failed write
      * or a kill in between and after a restart too, no choices are believed and the move moves nothing, never by an earlier check's
-     * choices. False when any step failed. A folder that cannot be written at all keeps the old file and no marker; the check that
-     * follows cannot write its records there either.
+     * choices. False when any step failed. A folder that cannot be written at all keeps the old file and no marker; the worker then
+     * starts no check whose choices are not the ones kept ([FreeUpRules.choicesEnd]), so the old choices only meet old records.
      */
     @Synchronized
     fun saveOptions(options: FreeUpOptions): Boolean {

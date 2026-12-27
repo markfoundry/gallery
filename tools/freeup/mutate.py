@@ -266,7 +266,7 @@ MUTATIONS = [
     ("T1b a closed screen uses the offer up", [(F + "FreeUpRecovery.kt", "        try {\n            delay(delayMs)\n            ran = putBack()\n        } finally {\n            if (!ran) offered.set(false)\n        }", "        delay(delayMs)\n        ran = putBack()\n        if (!ran) offered.set(false)")], []),
     ("T1c any start-up put back ran", [(F + "FreeUpMover.kt", "        requests.answered > answered || changedInTrash().isEmpty()\n    } ?: false", "        true\n    } ?: false")], []),
     ("T1d a held start-up put back ran", [(F + "FreeUpMover.kt", "        requests.answered > answered || changedInTrash().isEmpty()\n    } ?: false", "        requests.answered > answered || changedInTrash().isEmpty()\n    } ?: true")], []),
-    ("T2 request time not taken again", [(F + "FreeUpMover.kt", "            val out = moving.map { it.copy(sentAt = now()) }\n", "            val out = moving\n")], []),
+    ("T2a request time not taken again", [(F + "FreeUpMover.kt", "            val out = moving.map { it.copy(sentAt = now()) }\n", "            val out = moving\n")], []),
     ("T2b slack back to five seconds", [(F + "FreeUpEngine.kt", "const val TRASH_TIME_SLACK_MS = 30_000L", "const val TRASH_TIME_SLACK_MS = 5_000L")], []),
     ("T3a unread rows counted as they are", [(F + "FreeUpCounts.kt", "        if (rows == null) {\n            val wanted = ids.toHashSet()\n            return if (records.any { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft) }) FreeUpTrashNote(0, \"\", unknown = true) else null\n        }\n        val ours = inTrash(records, ids, rows)\n        val changed = changedInTrash(records, ids, rows)", "        val ours = if (rows == null) records.filter { it.state == FreeUpState.IN_TRASH && it.mediaId in ids } else inTrash(records, ids, rows)\n        val changed = if (rows == null) emptyList() else changedInTrash(records, ids, rows)")], []),
     ("T3b an unknown note is a note", [(F + "FreeUpNotices.kt", "if (note?.unknown == true) DeleteNote(null, unknown = true) else DeleteNote(note)", "DeleteNote(note)")], []),
@@ -280,6 +280,8 @@ MUTATIONS = [
     ("T8a the saving marker not believed", [(F + "FreeUpStore.kt", "if (optionsLost || File(dir, OPTIONS_SAVING).exists()) return null", "if (optionsLost) return null")], []),
     ("T8b no marker before the write", [(F + "FreeUpStore.kt", "(saving.exists() || runCatching { saving.createNewFile() }.getOrDefault(false)) &&", "")], []),
     ("T8c the marker never taken away", [(F + "FreeUpStore.kt", ".toString()) && saving.delete()", ".toString())")], []),
+    ("T9a any kept choices start a check", [(F + "FreeUpRules.kt", "        saved != asked -> CheckEnd.STOPPED\n", "")], []),
+    ("T9b the worker starts whatever is kept", [(F + "FreeUpWorker.kt", "FreeUpRules.choicesEnd(service.store.options(), options)?.let { end ->", "FreeUpRules.choicesEnd(options, options)?.let { end ->")], []),
 ]
 
 def run(cmd, **kw):

@@ -285,4 +285,11 @@ class FreeUpGuardsTest {
         assertTrue(of.substringBefore("val tree = config.treeUri").contains("if (isCloud(config.treeUri, config.hasDestination)) return null to FreeUpRefusal.CLOUD_DESTINATION"))
         assertTrue(source("freeup/FreeUpChecker.kt").contains("destName = dest.name"))
     }
+
+    @Test
+    fun aCheckStartsOnlyWhenTheStoreKeepsItsChoices() {
+        val worker = source("freeup/FreeUpWorker.kt")
+        val start = worker.substring(worker.indexOf("override suspend fun doWork()"), worker.indexOf("val checker = FreeUpChecker("))
+        assertTrue(Regex("""FreeUpRules\.choicesEnd\(service\.store\.options\(\), options\)\?\.let \{ end ->[\s\S]{0,160}return@withContext Result\.success\(FreeUpScheduler\.ended\(end, null\)\)""").containsMatchIn(start))
+    }
 }

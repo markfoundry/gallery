@@ -99,6 +99,18 @@ object FreeUpRules {
     }
 
     /**
+     * Whether a check asked with [asked] may start against the choices the store keeps ([saved], the ones the move runs the rules
+     * with again): only when they are the same, so every record a check writes was checked under the choices the move will use,
+     * after a restart too. None kept (a save that did not finish, no room) is [CheckEnd.NO_ROOM]; others kept (a later check's,
+     * saved while this one waited) is [CheckEnd.STOPPED]. Null: it may start.
+     */
+    fun choicesEnd(saved: FreeUpOptions?, asked: FreeUpOptions): CheckEnd? = when {
+        saved == null -> CheckEnd.NO_ROOM
+        saved != asked -> CheckEnd.STOPPED
+        else -> null
+    }
+
+    /**
      * The backup has a destination that is not a folder: the cloud (a bucket has no tree; `BackupConfig.hasDestination` counts its
      * cloud target). Free up space works with a drive backup only for now, so it says so rather than "Back up first". Never true
      * before the cloud backup is merged, where a destination is always a tree.

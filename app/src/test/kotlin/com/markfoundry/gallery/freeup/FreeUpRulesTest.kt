@@ -490,4 +490,12 @@ class FreeUpRulesTest {
         assertFalse(Absence.isGone("external_primary", fullAccess = true, mounted = null)) // MediaStore did not answer
         assertFalse(Absence.isGone("", fullAccess = true, mounted = listOf(""))) // a record from before the volume was kept
     }
+
+    @Test
+    fun aCheckStartsOnlyUnderTheChoicesTheMoveWillUse() {
+        val asked = FreeUpOptions(ageDays = 90, folders = setOf("DCIM/Camera/"), includeFavourites = true)
+        assertNull(FreeUpRules.choicesEnd(asked.copy(), asked))
+        assertEquals(CheckEnd.NO_ROOM, FreeUpRules.choicesEnd(null, asked)) // the save did not finish: none are kept
+        assertEquals(CheckEnd.STOPPED, FreeUpRules.choicesEnd(FreeUpOptions(), asked)) // an earlier check's are kept
+    }
 }

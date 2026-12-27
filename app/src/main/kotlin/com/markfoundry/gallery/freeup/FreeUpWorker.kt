@@ -63,6 +63,12 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 return@withContext Result.success(FreeUpScheduler.ended(CheckEnd.REFUSED, refusal))
             }
         }
+        // Every record a check writes must be checked under the choices the move uses again: when the store does not keep this
+        // check's choices (a save that did not finish, or a later check's), it does not start, so old choices never meet new records.
+        FreeUpRules.choicesEnd(service.store.options(), options)?.let { end ->
+            Log.i(TAG, "doWork: the kept choices are not this check's, ended $end")
+            return@withContext Result.success(FreeUpScheduler.ended(end, null))
+        }
         val dest = service.destination().first ?: return@withContext Result.success(FreeUpScheduler.ended(CheckEnd.REFUSED, FreeUpRefusal.NO_DESTINATION))
         val stop = { isStopped || service.destination().first?.target != dest.target }
         val job = ScanJob(JOB, JobPriority.MANUAL, unattended = true)

@@ -268,4 +268,13 @@ class FreeUpStoreTest {
         File(store.dir, FreeUpStore.AWAY).writeText("""{"1234-abcd": 5000}""")
         assertNull(storeIn(tmp.root).awayAt("1234-ABCD"))
     }
+
+    @Test
+    fun theChoicesKeptAreTheOnesACheckWasAskedWithSoItMayStart() {
+        val asked = FreeUpOptions(ageDays = 90, folders = setOf("DCIM/Camera/", "Pictures/Trips/"), includeFavourites = true)
+        assertTrue(storeIn(tmp.root).saveOptions(asked))
+        assertNull(FreeUpRules.choicesEnd(storeIn(tmp.root).options(), asked)) // after a restart too
+        File(storeIn(tmp.root).dir, FreeUpStore.OPTIONS_SAVING).createNewFile() // a save that did not finish
+        assertEquals(CheckEnd.NO_ROOM, FreeUpRules.choicesEnd(storeIn(tmp.root).options(), asked))
+    }
 }
