@@ -1273,7 +1273,7 @@ class FreeUpControllerTest {
         engine.offerGateFor = { o -> if (o.ageDays == 30) first else second }
         engine.offerFor = { anOffer(count = 5) }
         engine.summaryAnswer = ready
-        c.open()
+        c.refresh()
         // The first read waits; the user picks 90 days, which replaces it (it is cancelled, not failed).
         c.setAge(90)
         assertFalse("nothing was read yet and nothing failed", c.ui.value.loaded)
