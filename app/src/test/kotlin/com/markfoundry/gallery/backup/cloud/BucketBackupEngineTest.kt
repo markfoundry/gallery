@@ -335,12 +335,13 @@ class BucketBackupEngineTest {
     }
 
     @Test
-    fun aBucketThatHoldsAnotherBackupIsRefusedAndOneWithoutAMarkerToo() {
+    fun aBucketThatHoldsAnotherBackupIsRefusedAndAMissingMarkerIsNotWhatDecides() {
         val r = engine(rig.target(code = CloudCode.generate())).run(listOf(phone.add(1)))
         assertEquals(BackupEnd.Cloud(CloudWhy.WRONG_CODE), r.end)
         assertTrue(rig.server.requests.none { it.method == "PUT" })
+        // No repo.json, but the key object opens to this phone's key: it is this phone's repository, and the run goes on.
         rig.server.objects.remove("repo.json")
-        assertEquals(BackupEnd.Cloud(CloudWhy.WRONG_CODE), engine(rig.target()).run(listOf(phone.add(2))).end)
+        assertEquals(BackupEnd.Complete, engine(rig.target()).run(listOf(phone.add(2))).end)
     }
 
     @Test

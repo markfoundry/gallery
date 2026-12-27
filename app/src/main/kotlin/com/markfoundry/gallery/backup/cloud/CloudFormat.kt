@@ -426,7 +426,7 @@ internal object CloudRanged {
         val from = CloudFormat.chunkStart(kind, first)
         val to = minOf(length, CloudFormat.chunkStart(kind, last) + chunk + CloudFormat.TAG) - 1
         val answer = fetch(from, to)
-        if (answer.status != 206 || answer.contentRange != "bytes $from-$to/$length") throw CloudCryptoException("the server did not answer the range that was asked")
+        if (answer.status != 206 || !contentRangeIs(answer.contentRange, from, to, length)) throw CloudCryptoException("the server did not answer the range that was asked")
         if (answer.bytes.size.toLong() != to - from + 1) throw CloudCryptoException("the range came back cut short")
         val key = keys.objectKey(kind, id, salt)
         val aad = CloudFormat.aad(header, id)
@@ -450,6 +450,15 @@ internal object CloudRanged {
             key.fill(0)
         }
     }
+}
+
+/**
+ * Whether a `Content-Range` header says exactly bytes [from] to [to] of [total]. Equivalent spellings are accepted (the unit in any case,
+ * more than one space, spaces around the header); the numbers must be exactly right, and an unknown total (`*`) is not accepted.
+ */
+internal fun contentRangeIs(header: String?, from: Long, to: Long, total: Long): Boolean {
+    val m = Regex("""(?i)bytes +(\d+)-(\d+)/(\d+)""").matchEntire(header?.trim() ?: return false) ?: return false
+    return m.groupValues[1].toLongOrNull() == from && m.groupValues[2].toLongOrNull() == to && m.groupValues[3].toLongOrNull() == total
 }
 
 /** `sha256` of [data], for a part's `x-amz-content-sha256`. */

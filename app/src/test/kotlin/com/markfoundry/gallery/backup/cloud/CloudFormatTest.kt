@@ -130,6 +130,61 @@ class CloudFormatTest {
     }
 
     @Test
+    fun aSegmentIsBoundToItsOwnNameAndOpensUnderNoOther() {
+        val a = CloudIndex.segmentId("00112233445566778899aabbccddeeff")!!
+        val b = CloudIndex.segmentId("ffeeddccbbaa99887766554433221100")!!
+        assertEquals(32, a.size)
+        assertArrayEquals("the name, then 16 zero bytes", ByteArray(16), a.copyOfRange(16, 32))
+        val sealed = CloudSeal.seal(master, CloudFormat.KIND_INDEX, a, plain(40))
+        assertArrayEquals(plain(40), CloudSeal.open(master, CloudFormat.KIND_INDEX, a, sealed))
+        assertRejected("another segment's name") { CloudSeal.open(master, CloudFormat.KIND_INDEX, b, sealed) }
+        assertRejected("no name at all") { CloudSeal.open(master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, sealed) }
+        // The key and the authentication each carry the name (the other half of the same change is checked by the first rejection): a name of
+        // another length is refused when it is made.
+        try {
+            CloudIndex.segmentId(ByteArray(15))
+            fail("a name of 15 bytes was accepted")
+        } catch (_: IllegalArgumentException) {
+        }
+        assertNull(CloudIndex.segmentId("not-hex-not-hex-not-hex-not-hex!"))
+        assertNull(CloudIndex.segmentId("0011"))
+    }
+
+    @Test
+    fun equivalentSpellingsOfAContentRangeAreAcceptedAndNothingThatIsNotTheRangeAsked() {
+        val c = CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)
+        val data = plain(c * 2 + 10, 14)
+        val sealed = sealOriginal(data)
+        fun withHeader(h: (Long, Long) -> String): ByteArray = read(sealed, 5, 50) { f, t -> RangedAnswer(206, h(f, t), honest(sealed)(f, t).bytes) }
+        val n = sealed.size
+        for (ok in listOf<(Long, Long) -> String>({ f, t -> "Bytes $f-$t/$n" }, { f, t -> "BYTES  $f-$t/$n" }, { f, t -> "  bytes $f-$t/$n  " })) {
+            assertArrayEquals(data.copyOfRange(5, 51), withHeader(ok))
+        }
+        assertRejected("an unknown total") { withHeader { f, t -> "bytes $f-$t/*" } }
+        assertRejected("a wrong end") { withHeader { f, t -> "bytes $f-${t - 1}/$n" } }
+        assertRejected("a wrong start") { withHeader { f, t -> "bytes ${f + 1}-$t/$n" } }
+        assertRejected("a wrong total") { withHeader { f, t -> "bytes $f-$t/${n - 1}" } }
+        assertRejected("an equals sign") { withHeader { f, t -> "bytes=$f-$t/$n" } }
+        assertRejected("another unit") { withHeader { f, t -> "items $f-$t/$n" } }
+        assertRejected("trailing text") { withHeader { f, t -> "bytes $f-$t/${n}x" } }
+        assertRejected("a list of ranges") { withHeader { f, t -> "bytes $f-$t/$n, bytes 0-1/$n" } }
+    }
+
+    @Test
+    fun aNameIsCutOnWholeCodePointsAndNeverInTheMiddleOfAPair() {
+        // 900 emoji (two chars, four bytes each) and one plain letter at the end: cutting eight chars would split a pair.
+        val long = "\uD83D\uDE00".repeat(900) + "a"
+        val json = entry().copy(name = long).blockJson()
+        assertTrue(json.size <= CloudEntry.MAX_BLOCK_JSON)
+        val back = CloudEntry.fromJson(String(json, Charsets.UTF_8))!!
+        assertFalse("no lone half of a pair became a question mark", back.name.contains('?'))
+        assertEquals("what is left is a whole beginning of the name", long.substring(0, back.name.length), back.name)
+        assertTrue(back.name.isNotEmpty())
+        assertEquals("a cut on code points", "\uD83D\uDE00\uD83D\uDE00", CloudEntry.dropCodePoints("\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00", 2))
+        assertEquals("", CloudEntry.dropCodePoints("ab", 8))
+    }
+
+    @Test
     fun theLengthOfARangedReadComesFromTheAuthenticatedMetadataNotFromTheServer() {
         val c = CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)
         val data = plain(c + 100, 13)
@@ -262,8 +317,9 @@ class CloudFormatTest {
     @Test
     fun theIdInTheAssociatedDataIsZerosForAnIndexSegmentAndTheKeyObject() {
         // Spec section 4: kinds 3 and 4 have no id; their AAD carries 32 zero bytes, and a segment opens only under that.
-        val sealed = CloudSeal.seal(master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, plain(50))
-        assertArrayEquals(plain(50), CloudSeal.open(master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, sealed))
+        val name = CloudIndex.segmentId("00112233445566778899aabbccddeeff")!!
+        val sealed = CloudSeal.seal(master, CloudFormat.KIND_INDEX, name, plain(50))
+        assertArrayEquals(plain(50), CloudSeal.open(master, CloudFormat.KIND_INDEX, name, sealed))
         assertRejected("a segment opened under an object's id") { CloudSeal.open(master, CloudFormat.KIND_INDEX, id, sealed) }
         val header = sealed.copyOf(CloudFormat.HEADER)
         assertArrayEquals("gcb1".toByteArray() + header + ByteArray(32), CloudFormat.aad(header, CloudFormat.NO_ID))
@@ -315,8 +371,8 @@ class CloudFormatTest {
         val a = entry()
         val b = entry().copy(id = "f".repeat(64), name = "IMG_2.jpg")
         val newer = a.copy(atMs = a.atMs + 5, sha256 = "cd".repeat(32))
-        val segment = CloudSeal.seal(master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, CloudEntry.lines(listOf(a, b, newer)))
-        val read = CloudEntry.parseLines(CloudSeal.open(master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, segment))
+        val segment = CloudSeal.seal(master, CloudFormat.KIND_INDEX, CloudIndex.segmentId("00112233445566778899aabbccddeeff")!!, CloudEntry.lines(listOf(a, b, newer)))
+        val read = CloudEntry.parseLines(CloudSeal.open(master, CloudFormat.KIND_INDEX, CloudIndex.segmentId("00112233445566778899aabbccddeeff")!!, segment))
         assertEquals(3, read.size)
         val merged = CloudEntry.merge(read)
         assertEquals(2, merged.size)
@@ -347,6 +403,9 @@ class CloudFormatTest {
     @Test
     fun aLineOfANewerFormatIsSkippedAndNeverGuessedAt() {
         val newer = org.json.JSONObject(entry().toJson()).put("v", 2).toString()
+        // A JSON null is "no hash", never the text "null".
+        assertNull(CloudEntry.fromJson(org.json.JSONObject(entry().toJson()).put("h256", org.json.JSONObject.NULL).toString())!!.sha256)
+        assertEquals("ab".repeat(32), CloudEntry.fromJson(entry().copy(sha256 = "ab".repeat(32)).toJson())!!.sha256)
         assertNull(CloudEntry.fromJson(newer))
         assertNotNull(CloudEntry.fromJson(entry().toJson()))
         val read = CloudEntry.parseLines((newer + "\n" + entry().toJson()).toByteArray())

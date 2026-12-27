@@ -77,9 +77,9 @@ class BucketBackupTarget(
         // from (a HEAD of the bucket has none), and tells a missing bucket from a missing object.
         s3.list("", maxKeys = 1)
         val repo = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
-        if (repo == null || repo.version > CloudFormat.VERSION || repo.check != CloudRepo.check(code)) {
-            throw CloudUnavailable(if (repo != null && repo.version > CloudFormat.VERSION) CloudWhy.NEWER_FORMAT else CloudWhy.WRONG_CODE)
-        }
+        // Only the repository's version is a reason to stop here. Its `check` says nothing that opening the key object does not say better, so
+        // a check that does not match (a changed or damaged repo.json) never blocks a backup: opening `k` with this phone's key is the test.
+        if (repo != null && repo.version > CloudFormat.VERSION) throw CloudUnavailable(CloudWhy.NEWER_FORMAT)
         checkKeyObject()
         abortStale()
         index.flush()

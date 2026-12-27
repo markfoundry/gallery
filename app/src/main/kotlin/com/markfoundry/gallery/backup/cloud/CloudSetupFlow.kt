@@ -194,7 +194,7 @@ class CloudSetupFlow(
             is CloudCode.Parsed.BadCharacter -> return Finished.WrongCode("\"${p.char}\" is not used in a code.")
         }
         val a = look.attempt
-        return when (val opened = CloudSetup.open(a.s3, code, look.check)) {
+        return when (val opened = CloudSetup.open(a.s3, code)) {
             is CloudSetup.Opened.Ok -> {
                 if (look.check == null) {
                     // A setup that was cut short: its marker is written now, with the same rules as a new one.

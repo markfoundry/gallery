@@ -125,19 +125,22 @@ class CloudSetupTest {
     }
 
     @Test
-    fun theRecoveryCodeOpensTheRepositoryAndAWrongCodeIsToldBeforeAnyRequest() {
+    fun theRecoveryCodeOpensTheRepositoryAndOnlyTheKeyObjectDecides() {
         rig.writeRepo()
-        val ok = CloudSetup.open(rig.s3(), rig.code, CloudRepo.check(rig.code)) as CloudSetup.Opened.Ok
+        val ok = CloudSetup.open(rig.s3(), rig.code) as CloudSetup.Opened.Ok
         assertArrayEquals(rig.master, ok.master)
-        val before = rig.server.requests.size
-        assertEquals(CloudSetup.Opened.WrongCode, CloudSetup.open(rig.s3(), CloudCode.generate(), CloudRepo.check(rig.code)))
-        assertEquals("a wrong code is known from the marker alone", before, rig.server.requests.size)
-        // With the marker's check equal, the key object is still the real test: a key object of another code does not open.
+        // A wrong code: the key object does not open.
+        assertEquals(CloudSetup.Opened.WrongCode, CloudSetup.open(rig.s3(), CloudCode.generate()))
+        // A repo.json whose check was changed does not lock the owner out of a backup their code opens.
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":1,"check":"changed"}""".toByteArray(), emptyMap())
+        assertTrue(CloudSetup.open(rig.s3(), rig.code) is CloudSetup.Opened.Ok)
+        // A key object of another code does not open, whatever repo.json says.
         rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(CloudCode.generate(), rig.master), emptyMap())
-        assertEquals(CloudSetup.Opened.WrongCode, CloudSetup.open(rig.s3(), rig.code, CloudRepo.check(rig.code)))
+        assertEquals(CloudSetup.Opened.WrongCode, CloudSetup.open(rig.s3(), rig.code))
         // A half-made repository has no marker: its key object alone is tried.
+        rig.server.objects.remove("repo.json")
         rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, rig.master), emptyMap())
-        assertTrue(CloudSetup.open(rig.s3(), rig.code, null) is CloudSetup.Opened.Ok)
+        assertTrue(CloudSetup.open(rig.s3(), rig.code) is CloudSetup.Opened.Ok)
     }
 
     @Test

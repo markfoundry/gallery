@@ -138,10 +138,57 @@ class CloudIndexTest {
     }
 
     @Test
+    fun segmentsSwappedOrMovedToAnotherNameDoNotOpenAndAreCounted() {
+        val index = rig.index()
+        index.add(entry(1))
+        index.flush()
+        index.add(entry(2))
+        index.flush()
+        val (first, second) = rig.segments()
+        assertEquals(2, rig.indexEntries().size)
+        // Swapped: each name now holds the other's bytes.
+        val a = rig.server.objects.getValue(first)
+        val b = rig.server.objects.getValue(second)
+        rig.server.objects[first] = b
+        rig.server.objects[second] = a
+        val swapped = rig.index().read()
+        assertEquals("neither opens under the name it is at", 2, swapped.unreadable)
+        assertTrue(swapped.entries.isEmpty())
+        // Put back, then copy one to a name of its own: the copy does not open, the original still does.
+        rig.server.objects[first] = a
+        rig.server.objects[second] = b
+        rig.server.objects["x/" + "ab".repeat(16)] = a
+        val copied = rig.index().read()
+        assertEquals(1, copied.unreadable)
+        assertEquals(2, copied.entries.size)
+        // An object under x/ that has no segment's name (not 16 bytes in hex) is counted too.
+        rig.server.objects["x/readme.txt"] = a
+        assertEquals(2, rig.index().read().unreadable)
+    }
+
+    @Test
+    fun aLineThatIsNotAnEntryIsDamageLikeAnUnreadableSegmentAndOneOfANewerFormatIsNot() {
+        fun put(seq: Int, vararg extra: String) {
+            val name = "%032x".format(seq)
+            val plain = CloudEntry.segment(seq, listOf(entry(seq))) + extra.joinToString("") { "\n$it" }.toByteArray()
+            rig.server.objects["x/$name"] = com.markfoundry.gallery.net.FakeS3Server.Stored(CloudSeal.seal(rig.master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, plain), emptyMap())
+        }
+        put(1, """{"v":2,"id":"future","n":"x","s":1}""")
+        val newerOnly = rig.index().read()
+        assertEquals("a line of a newer format is skipped on purpose", 0, newerOnly.unreadable)
+        assertEquals(1, newerOnly.entries.size)
+        put(2, "this is not json", """{"id":"no-name-and-size"}""")
+        val damaged = rig.index().read()
+        assertEquals("one segment with damaged lines counts once", 1, damaged.unreadable)
+        assertEquals("the lines that are entries are kept", 2, damaged.entries.size)
+    }
+
+    @Test
     fun aGapIsASequenceNumberNoSegmentCarriesUnlessAnotherSegmentSaysItStandsInForIt() {
         fun put(seq: Int, replaces: List<Int> = emptyList()) {
-            val sealed = CloudSeal.seal(rig.master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, CloudEntry.segment(seq, listOf(entry(seq)), replaces))
-            rig.server.objects["x/" + "%032x".format(seq)] = com.markfoundry.gallery.net.FakeS3Server.Stored(sealed, emptyMap())
+            val name = "%032x".format(seq)
+            val sealed = CloudSeal.seal(rig.master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, CloudEntry.segment(seq, listOf(entry(seq)), replaces))
+            rig.server.objects["x/$name"] = com.markfoundry.gallery.net.FakeS3Server.Stored(sealed, emptyMap())
         }
         put(1)
         put(3)

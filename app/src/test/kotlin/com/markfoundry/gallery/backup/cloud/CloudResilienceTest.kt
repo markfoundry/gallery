@@ -223,7 +223,7 @@ class CloudResilienceTest {
     }
 
     private fun seqOf(segmentKey: String): Int {
-        val read = CloudEntry.parseSegment(CloudSeal.open(rig.master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, rig.server.objects.getValue(segmentKey).bytes))
+        val read = CloudEntry.parseSegment(CloudSeal.open(rig.master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(segmentKey.removePrefix("x/"))!!, rig.server.objects.getValue(segmentKey).bytes))
         return read.seq
     }
 
@@ -325,6 +325,20 @@ class CloudResilienceTest {
         val r = engine().run(listOf(phone.add(1)))
         assertEquals(BackupEnd.Cloud(CloudWhy.NEWER_FORMAT), r.end)
         assertTrue(rig.server.requests.none { it.method == "PUT" })
+    }
+
+    @Test
+    fun aRepoJsonWhoseCheckDoesNotMatchNeverBlocksABackupWhoseKeyObjectOpens() {
+        for (text in listOf("""{"gcb":1,"check":"tampered"}""", """{"gcb":1}""", "not json at all")) {
+            rig.server.objects["repo.json"] = FakeS3Server.Stored(text.toByteArray(), emptyMap())
+            val r = engine().run(listOf(phone.add(text.length.toLong(), size = 200)))
+            assertEquals(text, BackupEnd.Complete, r.end)
+            assertEquals(text, 1, r.copied)
+        }
+        // The key object is what decides: another one ends the run, whatever repo.json says.
+        rig.server.objects["repo.json"] = FakeS3Server.Stored("""{"gcb":1,"check":"${CloudRepo.check(rig.code)}"}""".toByteArray(), emptyMap())
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, CloudRepo.newMaster()), emptyMap())
+        assertEquals(BackupEnd.Cloud(CloudWhy.WRONG_CODE), engine().run(listOf(phone.add(99, size = 200))).end)
     }
 
     @Test

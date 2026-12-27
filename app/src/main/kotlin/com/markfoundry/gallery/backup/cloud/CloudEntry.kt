@@ -53,7 +53,7 @@ data class CloudEntry(
             json = e.toJson().toByteArray(Charsets.UTF_8)
         }
         while (json.size > MAX_BLOCK_JSON && e.name.isNotEmpty()) {
-            e = e.copy(name = e.name.dropLast(e.name.length.coerceAtMost(8)))
+            e = e.copy(name = dropCodePoints(e.name, 8))
             json = e.toJson().toByteArray(Charsets.UTF_8)
         }
         return json
@@ -62,28 +62,51 @@ data class CloudEntry(
     companion object {
         const val MAX_BLOCK_JSON = CloudFormat.META_PLAIN - 2
 
-        fun fromJson(line: String): CloudEntry? = try {
+        /** What one line of a segment is. */
+        sealed interface Line {
+            class Entry(val entry: CloudEntry) : Line
+
+            /** A line of a newer format: skipped, never guessed at, and not damage. */
+            data object Newer : Line
+
+            /** Not JSON, or without the fields every entry has (`id`, `n`, `s`): damage. */
+            data object Malformed : Line
+        }
+
+        fun parseLine(line: String): Line = try {
             val o = JSONObject(line)
-            // A line of a newer format, or a segment's first line ({"seg":1,...}: no id), is not an entry of this one: skipped, never guessed at.
+            // A line of a newer format is not an entry of this one: skipped, never guessed at.
             if (o.optInt("v", 1) > CloudFormat.VERSION) {
-                null
-            } else CloudEntry(
-                id = o.getString("id"),
-                name = o.getString("n"),
-                folder = o.optString("d"),
-                mime = o.optString("m"),
-                size = o.getLong("s"),
-                modifiedMs = o.optLong("mod"),
-                takenMs = o.optLong("t"),
-                width = o.optInt("w"),
-                height = o.optInt("h"),
-                privateFolder = o.optBoolean("p"),
-                sha256 = o.optString("h256").takeIf { it.isNotEmpty() },
-                thumbnail = o.optBoolean("th"),
-                atMs = o.optLong("at"),
+                Line.Newer
+            } else Line.Entry(
+                CloudEntry(
+                    id = o.getString("id"),
+                    name = o.getString("n"),
+                    folder = o.optString("d"),
+                    mime = o.optString("m"),
+                    size = o.getLong("s"),
+                    modifiedMs = o.optLong("mod"),
+                    takenMs = o.optLong("t"),
+                    width = o.optInt("w"),
+                    height = o.optInt("h"),
+                    privateFolder = o.optBoolean("p"),
+                    // A JSON null is "no hash", never the text "null".
+                    sha256 = if (o.isNull("h256")) null else o.getString("h256").takeIf { it.isNotEmpty() },
+                    thumbnail = o.optBoolean("th"),
+                    atMs = o.optLong("at"),
+                ),
             )
         } catch (e: JSONException) {
-            null
+            Line.Malformed
+        }
+
+        /** The entry of [line], or null for a line of a newer format and for one that is damaged (see [parseLine] to tell them apart). */
+        fun fromJson(line: String): CloudEntry? = (parseLine(line) as? Line.Entry)?.entry
+
+        /** [text] without its last [n] code points: never half of a surrogate pair. */
+        internal fun dropCodePoints(text: String, n: Int): String {
+            val keep = (text.codePointCount(0, text.length) - n).coerceAtLeast(0)
+            return text.substring(0, text.offsetByCodePoints(0, keep))
         }
 
         /** Entries as a plaintext of one JSON line each. */
@@ -101,8 +124,8 @@ data class CloudEntry(
             (JSONObject().put("seg", 1).put("seq", seq).put("replaces", org.json.JSONArray(replaces)).toString() + "\n" + String(lines(entries), Charsets.UTF_8))
                 .toByteArray(Charsets.UTF_8)
 
-        /** A segment as read: its sequence number (0 when it has none), the numbers it replaces, and its entries. */
-        class Segment(val seq: Int, val replaces: List<Int>, val entries: List<CloudEntry>)
+        /** A segment as read: its sequence number (0 when it has none), the numbers it replaces, its entries, and how many of its lines were damaged. */
+        class Segment(val seq: Int, val replaces: List<Int>, val entries: List<CloudEntry>, val malformed: Int = 0)
 
         fun parseSegment(plain: ByteArray): Segment {
             val first = String(plain, Charsets.UTF_8).lineSequence().firstOrNull { it.isNotBlank() }
@@ -112,7 +135,8 @@ data class CloudEntry(
                 null
             }
             val replaces = head?.optJSONArray("replaces")?.let { a -> (0 until a.length()).map { a.optInt(it) } }.orEmpty()
-            return Segment(head?.optInt("seq") ?: 0, replaces, parseLines(plain))
+            val parsed = String(plain, Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }.drop(if (head != null) 1 else 0).map(::parseLine).toList()
+            return Segment(head?.optInt("seq") ?: 0, replaces, parsed.mapNotNull { (it as? Line.Entry)?.entry }, parsed.count { it === Line.Malformed })
         }
 
         /**

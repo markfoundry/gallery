@@ -124,8 +124,15 @@ class CloudIndex(
         while (pending.isNotEmpty()) {
             val batch = pending.take(SEGMENT)
             val seq = state.nextSeq()
-            val sealed = CloudSeal.seal(keys.master(), CloudFormat.KIND_INDEX, CloudFormat.NO_ID, CloudEntry.segment(seq, batch))
-            s3.put("x/" + CloudKeys.hex(random()), sealed)
+            // The segment's own name goes into its key and its authentication: a segment moved to another name, or two swapped, does not open.
+            val name = random()
+            val master = keys.master()
+            val sealed = try {
+                CloudSeal.seal(master, CloudFormat.KIND_INDEX, segmentId(name), CloudEntry.segment(seq, batch))
+            } finally {
+                master.fill(0)
+            }
+            s3.put("x/" + CloudKeys.hex(name), sealed)
             // The number is spent only once the segment is stored: a failed upload leaves no gap.
             state.setNextSeq(seq + 1)
             repeat(batch.size) { pending.removeAt(0) }
@@ -148,11 +155,19 @@ class CloudIndex(
                     unreadable++
                     continue
                 }
+                // An object under x/ whose name is not a segment's name (16 bytes in hex) is not ours: it cannot open, and is counted.
+                val id = segmentId(o.key.removePrefix("x/"))
+                if (id == null) {
+                    unreadable++
+                    continue
+                }
                 try {
-                    val seg = CloudEntry.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, CloudFormat.NO_ID, bytes))
+                    val seg = CloudEntry.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, id, bytes))
                     all += seg.entries
                     if (seg.seq > 0) seqs += seg.seq
                     replaced += seg.replaces
+                    // A line that is not an entry (not a newer one: that is skipped on purpose) is damage, as an unreadable segment is.
+                    if (seg.malformed > 0) unreadable++
                 } catch (_: CloudCryptoException) {
                     unreadable++
                 }
@@ -190,6 +205,12 @@ class CloudIndex(
     }
 
     companion object {
+        /** What a segment's name binds in its key and its authentication: the 16 bytes of the name, then 16 zero bytes (32, as every object's id field). */
+        fun segmentId(name: ByteArray): ByteArray = name.copyOf(CloudFormat.ID_BYTES).also { require(name.size == 16) }
+
+        /** [segmentId] of a name in hex (`x/<32 hex>` without `x/`), or null when it is not one. */
+        fun segmentId(nameHex: String): ByteArray? = CloudKeys.fromHex(nameHex)?.takeIf { it.size == 16 }?.let(::segmentId)
+
         const val SEGMENT = 256
         const val FLUSH_EVERY = 200
         private const val MAX_RECORD = 64 * 1024

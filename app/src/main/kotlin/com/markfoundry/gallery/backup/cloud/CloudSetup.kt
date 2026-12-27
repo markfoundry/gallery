@@ -100,12 +100,10 @@ object CloudSetup {
     }
 
     /**
-     * A typed [code] for an existing repository: checked against `repo.json`'s check (when [expectedCheck] is given; a half-made one has
-     * no `repo.json`), then the key object is opened. Writes nothing. **Opening the key object is the real test**; the check only
-     * says "that is not the code" without a request.
+     * A typed [code] for an existing repository: the key object is opened with it. Writes nothing. **Opening the key object is the only test**:
+     * `repo.json`'s check is not consulted (a changed or damaged one must not lock the owner out of a backup the code opens).
      */
-    fun open(s3: S3Client, code: CloudCode, expectedCheck: String?): Opened {
-        if (expectedCheck != null && CloudRepo.check(code) != expectedCheck) return Opened.WrongCode
+    fun open(s3: S3Client, code: CloudCode): Opened {
         return try {
             val keyObject = s3.get("k", limit = 4096) ?: return Opened.Failed(CloudWhy.WRONG_CODE, IOException("the key object is gone"))
             try {
