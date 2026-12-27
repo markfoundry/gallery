@@ -263,9 +263,7 @@ MUTATIONS = [
     ("SB4b cloud rule not asked", [(F + "FreeUpRules.kt", "        if (isCloud(config.treeUri, config.hasDestination)) return null to FreeUpRefusal.CLOUD_DESTINATION\n", "")], []),
     ("SB3 a held recover compacts", [(F + "FreeUp.kt", "        if (settle(dest).busy) return@withContext\n", "        if (settle(dest).busy && false) return@withContext\n")], []),
     ("T1a a put back that did not run uses the offer up", [(F + "FreeUpRecovery.kt", "            if (!ran && !sent.get()) offered.set(false)\n", "")], []),
-    ("T1b a closed screen uses the offer up", [
-        (F + "FreeUpRecovery.kt", "        var ran = false\n        try {\n", "        var ran = false\n        run {\n"),
-        (F + "FreeUpRecovery.kt", "        } finally {\n            if (!ran && !sent.get()) offered.set(false)\n        }", "        }\n        if (!ran && !sent.get()) offered.set(false)")], []),
+    ("T1b a closed screen uses the offer up", [(F + "FreeUpRecovery.kt", "        } finally {\n            if (!ran && !sent.get()) offered.set(false)\n        }", "        } catch (e: IOException) {\n            throw e\n        }\n        if (!ran && !sent.get()) offered.set(false)")], []),
     ("T1c any start-up put back ran", [(F + "FreeUpMover.kt", "        out || changedInTrashOrNull()?.isEmpty() == true\n    } ?: false", "        true\n    } ?: false")], []),
     ("T1d a held start-up put back ran", [(F + "FreeUpMover.kt", "        out || changedInTrashOrNull()?.isEmpty() == true\n    } ?: false", "        out || changedInTrashOrNull()?.isEmpty() == true\n    } ?: true")], []),
     ("T2a request time not taken again", [(F + "FreeUpMover.kt", "            val out = moving.map { it.copy(sentAt = now()) }\n", "            val out = moving\n")], []),
