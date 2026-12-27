@@ -372,6 +372,107 @@ class CloudStrictnessTest {
         }
     }
 
+    // ------------------------------------------------------------------------------------- the reader of text (round 5)
+
+    private fun bytes(vararg v: Int) = ByteArray(v.size) { v[it].toByte() }
+
+    @Test
+    fun textThatIsNotValidUtf8IsDamageEverywhereItIsReadAndNeverBecomesAReplacementCharacter() {
+        val bad = listOf(
+            "a byte that starts nothing" to bytes(0xFF), "an overlong zero" to bytes(0xC0, 0x80), "a surrogate" to bytes(0xED, 0xA0, 0x80),
+            "a lone continuation byte" to bytes(0x80), "a cut character" to bytes(0xE2, 0x82), "past U+10FFFF" to bytes(0xF4, 0x90, 0x80, 0x80),
+        )
+        for ((what, b) in bad) assertNull(what, Utf8.strict(b))
+        assertEquals("", Utf8.strict(ByteArray(0)))
+        assertEquals("e\u00e9\u20ac\uD83D\uDE00", Utf8.strict("e\u00e9\u20ac\uD83D\uDE00".toByteArray()))
+        val head = """{"seg":1,"seq":2}""" + "\n"
+        val good = entry().toJson()
+        val at = good.indexOf("IMG_1")
+        for ((what, b) in bad) {
+            // The same bytes inside a string of a line of a segment, of a list of lines and of a marker: the whole text is damage, however good the rest of it is (a lenient
+            // decode would put U+FFFD in their place and read the line as a good entry with a changed name).
+            val inLine = good.toByteArray().let { it.copyOfRange(0, at) + b + it.copyOfRange(at + 1, it.size) }
+            assertNull("segment with $what", CloudEntry.parseSegment((head).toByteArray() + inLine))
+            assertEquals("lines with $what", emptyList<CloudEntry>(), CloudEntry.parseLines(inLine))
+            assertNull("marker with $what", CloudRepo.parseRepo("""{"gcb":1,"check":"x","z":"""".toByteArray() + b + """"}""".toByteArray()))
+        }
+        assertEquals("the good text of the same shape is read", listOf(entry()), CloudEntry.parseLines(good.toByteArray()))
+    }
+
+    @Test
+    fun aMetadataBlockWhoseJsonIsNotValidUtf8IsRefusedByTheRangedRead() {
+        val fresh = CloudFormat.withSalt(master, CloudFormat.KIND_ORIGINAL, id, ByteArray(16) { 9 })
+        fun readWith(json: ByteArray): ByteArray {
+            val block = blockWith(fresh.header, json) { 0 }
+            return CloudRanged.read(keys, id, fresh.header + block, 0, 0) { _, _ -> RangedAnswer(206, "bytes 0-0/1", ByteArray(1)) }
+        }
+        val json = entry().blockJson()
+        // An invalid byte inside a string of the block (the name's first letter): with a lenient decode it would read as a good entry whose name has U+FFFD in it.
+        val at = String(json, Charsets.UTF_8).indexOf("IMG_1")
+        assertTrue(at > 0)
+        val broken = json.copyOf().also { it[at] = 0xFF.toByte() }
+        assertEquals("the same block with a good letter is read as far as the ranged answer", "the server did not answer the range that was asked", messageOf { readWith(json) })
+        assertEquals("the metadata block is not readable", messageOf { readWith(broken) })
+    }
+
+    private fun messageOf(block: () -> Unit): String? = try {
+        block()
+        null
+    } catch (e: CloudCryptoException) {
+        e.message
+    }
+
+    @Test
+    fun aLineIsBlankOnlyWhenItHoldsNothingButAsciiSpaceTabAndReturnAndLinesEndOnlyAtNewLine() {
+        val a = entry()
+        val b = a.copy(id = "b".repeat(64))
+        val head = """{"seg":1,"seq":4}"""
+        // Blank lines of every ASCII kind, a Windows file's line ends, and the header and entries are read as before.
+        val crlf = CloudEntry.parseSegment("$head\r\n\r\n \t \r\n${a.toJson()}\r\n\t\n${b.toJson()}\r\n".toByteArray())!!
+        assertEquals(listOf(a, b), crlf.entries)
+        assertEquals(0, crlf.malformed)
+        // A line that holds only a no-break space, an ideographic space, U+0085 or U+2028 is content, and content that is no entry is damage.
+        for (odd in listOf("\u00A0", "\u3000", "\u0085", "\u2028", "\u2007 ", "\u00A0\r")) {
+            val seg = CloudEntry.parseSegment("$head\n${a.toJson()}\n$odd\n".toByteArray())!!
+            assertEquals("[${odd.map { it.code.toString(16) }}]", 1, seg.malformed)
+            assertEquals(listOf(a), seg.entries)
+            assertEquals("lines [${odd.map { it.code.toString(16) }}]", 1, CloudEntry.parseLines("${a.toJson()}\n$odd\n".toByteArray()).size)
+        }
+        // A bare return does not end a line: two entries joined by one are one line, which is no entry.
+        val joined = CloudEntry.parseSegment("$head\n${a.toJson()}\r${b.toJson()}\n".toByteArray())!!
+        assertEquals(emptyList<CloudEntry>(), joined.entries)
+        assertEquals(1, joined.malformed)
+        assertEquals(emptyList<CloudEntry>(), CloudEntry.parseLines((a.toJson() + "\r" + b.toJson()).toByteArray()))
+        // The header is the first non-blank line even after a return-only line, and a header line ended by a bare return is not a header.
+        assertNull(CloudEntry.parseSegment("$head\r${a.toJson()}\n".toByteArray()))
+        assertEquals(4, CloudEntry.parseSegment("\r\n \r\n$head\n".toByteArray())!!.seq)
+    }
+
+    @Test
+    fun anEmptyHashIsDamageAndOnlyAMissingOrNullHashIsNoHash() {
+        assertTrue(CloudEntry.parseLine(line { put("h256", "") }) === malformed)
+        assertNull(CloudEntry.fromJson(line { remove("h256") })!!.sha256)
+        assertNull(CloudEntry.fromJson(line { put("h256", JSONObject.NULL) })!!.sha256)
+        assertEquals("ab".repeat(32), CloudEntry.fromJson(line { put("h256", "ab".repeat(32)) })!!.sha256)
+    }
+
+    @Test
+    fun aContentRangeNumberHasNoLeadingZerosAndOnlyAsciiSpacesAreTrimmed() {
+        assertTrue(contentRangeIs("bytes 0-2087/5000", 0, 2087, 5000))
+        for (bad in listOf("bytes 00-2087/5000", "bytes 0-02087/5000", "bytes 0-2087/05000", "bytes 0-2087/005000", "bytes 000-2087/5000")) {
+            assertFalse("[$bad]", contentRangeIs(bad, 0, 2087, 5000))
+        }
+        // Not a space: a no-break space, an ideographic space or a form feed around the value is not trimmed, and Arabic-Indic digits are no digits.
+        for (bad in listOf("\u00A0bytes 0-2087/5000", "bytes 0-2087/5000\u00A0", "\u3000bytes 0-2087/5000", "bytes 0-2087/5000\u000C", "bytes\u00A00-2087/5000", "bytes 0-2087/\u0665\u0660\u0660\u0660")) {
+            assertFalse("[${bad.map { it.code.toString(16) }}]", contentRangeIs(bad, 0, 2087, 5000))
+            assertFalse("[${bad.map { it.code.toString(16) }}] as a head read", contentRangeStarts(bad, 2088))
+        }
+        assertTrue(contentRangeStarts("bytes 0-2087/5000", 2088))
+        assertFalse("a head read of another length than the object's is no read of it", contentRangeStarts("bytes 0-2087/5000", 2088, total = 5001))
+        assertTrue(contentRangeStarts("bytes 0-2087/5000", 2088, total = 5000))
+        assertFalse(contentRangeStarts("bytes 0-2087/05000", 2088, total = 5000))
+    }
+
     @Test
     fun aContentRangeIsAcceptedInTheSpellingsTheSpecNames() {
         assertTrue(contentRangeIs("bytes 0-2087/5000", 0, 2087, 5000))

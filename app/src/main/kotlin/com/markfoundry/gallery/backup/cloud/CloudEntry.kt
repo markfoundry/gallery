@@ -142,7 +142,8 @@ data class CloudEntry(
                     height = o.small("h") ?: 0,
                     privateFolder = o.flag("p") ?: false,
                     // A JSON null is "no hash", never the text "null".
-                    sha256 = if (o.isNull("h256")) null else o.text("h256")?.takeIf { it.isNotEmpty() },
+                    // An empty string is no hash and no absence: it is damage (only a missing field or a JSON null is "no hash").
+                    sha256 = if (o.isNull("h256")) null else o.text("h256")?.also { if (it.isEmpty()) throw Damaged() },
                     thumbnail = o.flag("th") ?: false,
                     atMs = o.whole("at") ?: 0L,
                     rebuilt = o.flag("rb") ?: false,
@@ -164,7 +165,13 @@ data class CloudEntry(
         /** Entries as a plaintext of one JSON line each. */
         fun lines(entries: List<CloudEntry>): ByteArray = entries.joinToString("\n") { it.toJson() }.toByteArray(Charsets.UTF_8)
 
-        fun parseLines(plain: ByteArray): List<CloudEntry> = String(plain, Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }.mapNotNull(::fromJson).toList()
+        fun parseLines(plain: ByteArray): List<CloudEntry> = (Utf8.strict(plain)?.let(::nonBlankLines) ?: emptyList()).mapNotNull(::fromJson)
+
+        /**
+         * The lines of [text] that hold something: split on `\n` and nothing else (a bare `\r`, U+0085, U+2028 and the like are inside a line, not between two), and a line is
+         * blank only when it is empty or holds nothing but ASCII space, tab and `\r` (a no-break space or an ideographic space is content, so the line is damage).
+         */
+        internal fun nonBlankLines(text: String): List<String> = text.split('\n').filter { line -> line.any { it != ' ' && it != '\t' && it != '\r' } }
 
         /**
          * A segment's plaintext: a first line `{"seg":1,"seq":N,"replaces":[...]}`, then the entries. [seq] counts the segments this repository
@@ -176,7 +183,7 @@ data class CloudEntry(
             (JSONObject().put("seg", 1).put("seq", seq).put("replaces", org.json.JSONArray(replaces)).toString() + "\n" + String(lines(entries), Charsets.UTF_8))
                 .toByteArray(Charsets.UTF_8)
 
-        /** A segment as read: its sequence number (1 or more), the numbers it replaces, its entries, and how many of its lines were damaged (the good lines are kept). */
+        /** A segment as read: its sequence number (1 up to [Int.MAX_VALUE]), the numbers it replaces (each in that range too), its entries, and how many of its lines were damaged (the good lines are kept). */
         class Segment(val seq: Int, val replaces: List<Int>, val entries: List<CloudEntry>, val malformed: Int = 0)
 
         /**
@@ -186,7 +193,8 @@ data class CloudEntry(
          * in [Segment.malformed] and the good ones are kept.
          */
         fun parseSegment(plain: ByteArray): Segment? {
-            val lines = String(plain, Charsets.UTF_8).lineSequence().filter { it.isNotBlank() }.toList()
+            // Bytes that are not UTF-8 are damage (a decode that puts U+FFFD in their place would read two different texts as one).
+            val lines = nonBlankLines(Utf8.strict(plain) ?: return null)
             val head = try {
                 val first = lines.firstOrNull() ?: return null
                 if (!StrictJson.isValid(first)) return null

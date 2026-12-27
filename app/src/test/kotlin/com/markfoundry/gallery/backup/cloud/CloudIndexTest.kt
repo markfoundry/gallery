@@ -265,7 +265,7 @@ class CloudIndexTest {
     }
 
     @Test
-    fun aLineThatIsNotAnEntryIsDamageLikeAnUnreadableSegmentAndOneOfANewerFormatIsNot() {
+    fun aLineThatIsNotAnEntryIsDamageCountedByItsLinesAndOneOfANewerFormatIsNot() {
         fun put(seq: Int, vararg extra: String) {
             val name = "%032x".format(seq)
             val plain = CloudEntry.segment(seq, listOf(entry(seq))) + extra.joinToString("") { "\n$it" }.toByteArray()
@@ -277,7 +277,8 @@ class CloudIndexTest {
         assertEquals(1, newerOnly.entries.size)
         put(2, "this is not json", """{"id":"no-name-and-size"}""")
         val damaged = rig.index().read()
-        assertEquals("one segment with damaged lines counts once", 1, damaged.unreadable)
+        assertEquals("a segment that opens is not an unreadable one", 0, damaged.unreadable)
+        assertEquals("each damaged line is counted: a segment with two lost entries has lost two", 2, damaged.badLines)
         assertEquals("the lines that are entries are kept", 2, damaged.entries.size)
     }
 

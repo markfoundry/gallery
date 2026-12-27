@@ -21,6 +21,11 @@ class IndexRead(
     val duplicateSeqs: Int = 0,
     /** Objects under `x/` whose name is not a segment's (a placeholder, a stray file): a warning. They are counted and left alone, and never read (not even fetched). */
     val strays: Int = 0,
+    /**
+     * Lines of the segments that were read that are not entries (and not a newer format's, which are skipped on purpose): each is damage, counted **on top of** the segments
+     * that did not open, because a segment that opens with three bad lines has lost three entries and not one segment.
+     */
+    val badLines: Int = 0,
 )
 
 /**
@@ -197,8 +202,6 @@ class CloudIndex(
                         continue
                     }
                     segments += seg
-                    // A line that is not an entry (not a newer one: that is skipped on purpose) is damage, as an unreadable segment is.
-                    if (seg.malformed > 0) unreadable++
                 } catch (_: CloudCryptoException) {
                     unreadable++
                 }
@@ -211,7 +214,9 @@ class CloudIndex(
         val max = seqs.maxOrNull() ?: 0
         val gaps = (1..max).filter { it !in seqs && it !in replaced }
         val entries = segments.filter { it.seq !in replaced }.flatMap { it.entries }
-        return IndexRead(CloudEntry.merge(entries), listed.size, unreadable, gaps, max, duplicateSeqs = seqs.size - seqs.toSet().size, strays = strays)
+        // A line that is not an entry (not a newer one: that is skipped on purpose) is damage, counted by its lines; a segment another one replaces is not read, so its lines are not counted.
+        val badLines = segments.filter { it.seq !in replaced }.sumOf { it.malformed }
+        return IndexRead(CloudEntry.merge(entries), listed.size, unreadable, gaps, max, duplicateSeqs = seqs.size - seqs.toSet().size, strays = strays, badLines = badLines)
     }
 
     /** The merged entries of the bucket's index (a reader's view); see [read] for what it could not read. */

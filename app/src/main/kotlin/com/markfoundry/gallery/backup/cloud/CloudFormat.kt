@@ -434,7 +434,7 @@ internal object CloudRanged {
         val salt = CloudFormat.parseHeader(header, kind)
         val master = keys.master()
         val entry = try {
-            CloudEntry.fromJson(String(CloudFormat.openMeta(master, id, headAndMeta), Charsets.UTF_8))
+            Utf8.strict(CloudFormat.openMeta(master, id, headAndMeta))?.let(CloudEntry::fromJson)
         } finally {
             master.fill(0)
         } ?: throw CloudCryptoException("the metadata block is not readable")
@@ -480,15 +480,24 @@ internal object CloudRanged {
  * more than one space, spaces around the header); the numbers must be exactly right, and an unknown total (`*`) is not accepted.
  */
 internal fun contentRangeIs(header: String?, from: Long, to: Long, total: Long): Boolean {
-    val m = Regex("""(?i)bytes +(\d+)-(\d+)/(\d+)""").matchEntire(header?.trim() ?: return false) ?: return false
+    val m = CONTENT_RANGE.matchEntire(trimBlank(header ?: return false)) ?: return false
     return m.groupValues[1].toLongOrNull() == from && m.groupValues[2].toLongOrNull() == to && m.groupValues[3].toLongOrNull() == total
 }
 
-/** Whether a `Content-Range` header says bytes 0 to [count] - 1 (of any total): the spellings [contentRangeIs] accepts. */
-internal fun contentRangeStarts(header: String?, count: Int): Boolean {
-    val m = Regex("""(?i)bytes +(\d+)-(\d+)/(\d+)""").matchEntire(header?.trim() ?: return false) ?: return false
-    return m.groupValues[1].toLongOrNull() == 0L && m.groupValues[2].toLongOrNull() == count - 1L
+/**
+ * Whether a `Content-Range` header says bytes 0 to [count] - 1 of [total]: the spellings [contentRangeIs] accepts. A head read whose object length is known (an object the
+ * listing named) must say that length as its total; [total] null is a read of an object whose length is not known, and any total is accepted.
+ */
+internal fun contentRangeStarts(header: String?, count: Int, total: Long? = null): Boolean {
+    val m = CONTENT_RANGE.matchEntire(trimBlank(header ?: return false)) ?: return false
+    return m.groupValues[1].toLongOrNull() == 0L && m.groupValues[2].toLongOrNull() == count - 1L && (total == null || m.groupValues[3].toLongOrNull() == total)
 }
+
+/** `bytes a-b/N`: the unit in any case, spaces after it, **numbers without leading zeros** and ASCII digits only. */
+private val CONTENT_RANGE = Regex("""(?i)bytes +(0|[1-9][0-9]*)-(0|[1-9][0-9]*)/(0|[1-9][0-9]*)""")
+
+/** [text] without the ASCII spaces and tabs at its ends (and nothing else: a no-break space or an ideographic space is not blank here). */
+private fun trimBlank(text: String): String = text.trim(' ')
 
 /** `sha256` of [data], for a part's `x-amz-content-sha256`. */
 internal fun sha256Hex(data: ByteArray, off: Int = 0, len: Int = data.size): String =
