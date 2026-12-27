@@ -30,15 +30,24 @@ in the encrypted metadata, because it says what the file is.
 
 - The **recovery code** has the vault's shape (128 random bits and a 32-bit checksum, 32 Crockford base32 characters in
   groups of 4, the same forgiving typing) but **its own checksum label**, `gcb1/recovery-check` (`CloudCode`): a Vault
-  code typed here is told so ("that is your Vault code") instead of being taken for a mistyped one, and the reverse. Its
-  secret is `code`. The vault's labels (`pv1/...`) are not used: every label here starts `gcb1/`.
+  code typed here is told so ("that is your Vault code") instead of being taken for a mistyped one. The Vault's own
+  entry does not look for a cloud code. The vault's labels (`pv1/...`) are not used: every label here starts `gcb1/`.
+  - **The checksum:** `check = first 4 bytes of SHA-256("gcb1/recovery-check" || secret)`, `secret` being the 16 raw
+    random bytes. The 20 bytes `secret || check` (**the secret first**) are written as one bit string, **most significant
+    bit first**, cut into 5-bit groups (160 bits: 32 groups, no padding), each shown as a character of the Crockford
+    alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, then grouped in 8 groups of 4.
+  - **"`code`" below is the 16 raw `secret` bytes** (the HKDF input), never the 32-character text and never the check.
 - The **master key** `M` is 256 random bits, made once at setup.
 - `k` holds `M`: kind 4, key `HKDF-SHA256(ikm = code, salt = header salt, info = "gcb1/obj" || 0x04 || 32 zero bytes)`,
-  one chunk whose plaintext is `0x01 || M` (33 bytes). A wrong code fails the tag.
+  one chunk whose plaintext is `0x01 || M` (33 bytes), the authenticated data being `"gcb1" || header || 32 zero bytes`.
+  A wrong code fails the tag.
 - `repo.json`'s `check` is `HMAC-SHA256(HKDF(code, salt = "gcb1", info = "gcb1/check", 32), "gcb1 key check")`, base64url
-  without padding. It lets a new phone say "that code is wrong" before it reads anything else. It proves the code, not `M`,
-  and it is **informational only**: opening `k` is the real test, and a run, a setup and a new phone all do it.
-- Two keys come from `M` with `HKDF(M, salt = 32 zero bytes, info = ...)`: `idKey` (`"gcb1/id"`) and `macKey` (`"gcb1/mac"`).
+  without padding. It proves the code, not `M`, and it is **informational only, never a gate**: opening `k` is the only
+  test, and a run, a setup and a new phone all do it. A `repo.json` whose check does not match, or one that is missing,
+  stops nothing (only a `gcb` above 1 does: "made by a newer version of the app").
+- Four keys come from `M` with `HKDF(M, salt = 32 zero bytes, info = ..., 32)`: `idKey` (`"gcb1/id"`) and `macKey`
+  (`"gcb1/mac"`), which are in the bucket's format, and `journalKey` (`"gcb1/journal"`) and `stampKey` (`"gcb1/stamp"`),
+  which are only on the phone (section 8).
 - Each object has its **own key**: `HKDF-SHA256(ikm = M, salt = the object's random 16-byte header salt, info = "gcb1/obj"
   || kind || id)`, 32 bytes, with `kind` one byte and `id` the 32 raw bytes. So `o/<id>` and `t/<id>` (same id) never
   share a key, an edited file and its older copy never share one, and a counter nonce can never repeat under a key.
@@ -47,7 +56,12 @@ in the encrypted metadata, because it says what the file is.
   nothing else builds them (a fixed salt exists for tests only). This is what keeps a key and a counter from ever being
   used twice: the JCA does **not** refuse a repeated key and nonce (a new `Cipher` is made for every chunk), so the library
   is no safety net here.
-- The metadata block of an original has its own key: the same HKDF with info `"gcb1/meta" || kind || id`.
+- The metadata block of an original has its own key: the same HKDF with info `"gcb1/meta" || kind || id` (the same header
+  salt), and its own authenticated data, `"gcb1/meta" || "gcb1" || header (24 bytes) || id (32 bytes)` (section 4).
+- **What the `id` field is for kinds 3 and 4.** An original's and a thumbnail's `id` is the object's id (32 bytes). **A
+  segment (kind 3) uses its own name**: the 16 random bytes of `x/<32 hex>`, then 16 zero bytes (32 in all), both in the key's
+  `info` and in the authenticated data, so a segment copied to another name, or two swapped, does not open. The key object
+  (kind 4) uses 32 zero bytes.
 - Every key is wiped from memory after use where the JVM lets us; no key, code, secret or id is ever written to a log.
 
 ## 3. The object id
@@ -59,6 +73,8 @@ in the encrypted metadata, because it says what the file is.
   how a changed file is kept next to its older copy** (the drive backup's rule: never over the old copy). Plain S3 and R2
   keep no versions unless the bucket is set to; Backblaze B2 always does (see section 9). A stable id would overwrite
   the old file silently on the first two and bury it as a hidden version on the third, so the id moves with the file.
+- **The keyed tag** sent in `x-amz-meta-gcb-m` is `base64url(first 16 bytes of HMAC-SHA256(macKey, "gcb1/m" || id (32 bytes)
+  || u64(size) || u64(modifiedMs)))`, without padding. Nothing depends on it (section 7).
 - The id is the same on every phone that has `M`, so **a lost ledger never makes duplicates**: before a file is
   uploaded the target asks whether `o/<id>` is there (section 7).
 
@@ -77,13 +93,23 @@ header (24 bytes)
 [kind 1 only] metadata block (2064 bytes) = AES-256-GCM(2048-byte plaintext), tag 16
   plaintext = u16 length || JSON || zero padding; nonce = 12 zero bytes (the key is used once)
 chunks: n = max(1, ceil(P / C)) chunks of AES-256-GCM, every one C plaintext bytes except the last (0..C)
-  nonce  = 11-byte counter (0, 1, 2 ...) || flag byte (0 = more follow, 1 = the last chunk)
-  aad    = "gcb1" || header (24 bytes) || id (32 bytes; **32 zero bytes for kinds 3 and 4**, which have no id)
+  nonce  = 12 bytes: bytes 0 to 2 are zero, **bytes 3 to 10 are the 64-bit chunk counter (0, 1, 2 ...) in big-endian**,
+           byte 11 is the flag (0 = more follow, 1 = the last chunk)
+  aad    = "gcb1" || header (24 bytes) || id (32 bytes: the object's id for kinds 1 and 2, **the segment's name padded with
+           16 zero bytes for kind 3, 32 zero bytes for kind 4**)
   output = ciphertext || 16-byte tag
 ```
 
-- **Length is a function of the plaintext length `P`:** `24 [+ 2064 for kind 1] + P + 16 * n`. A target can say what a
-  complete object must weigh before it is uploaded, and `HEAD` can check it.
+- **The only headers accepted** are version 1, the expected kind, zero in the reserved bytes, and the chunk exponent that
+  kind has: **20 for kind 1 and 16 for kinds 2, 3 and 4**. Any other exponent is refused (a reader never takes a chunk size
+  from an object: a hostile one could ask for a huge buffer).
+- **The metadata block's** authenticated data is `"gcb1/meta" || "gcb1" || header (24 bytes) || id (32 bytes)`, its key is
+  the one of section 2, its nonce is 12 zero bytes (the key is used once), and its plaintext is `u16 length || JSON || zero
+  padding` up to 2048 bytes.
+
+- **Length is a function of the plaintext length `P`:** the fixed overhead (24 bytes of header, and 2064 more for kind 1) plus
+  `P` plus **16 bytes per chunk**, `n = max(1, ceil(P / C))` chunks: `24 [+ 2064 for kind 1] + P + 16 * n`. A target can say
+  what a complete object must weigh before it is uploaded, and `HEAD` can check it.
 - **Ranged reads:** chunk `i` of a kind 1 object starts at `24 + 2064 + i * (C + 16)`. A reader first reads the object's
   first 2088 bytes (header and metadata block: one ranged `GET`), whose block says the content size `s` **authenticated**
   (a server's `Content-Length` is never trusted for it), so it knows the length and which chunk is the last. To read bytes
@@ -115,15 +141,25 @@ The metadata of one file is a JSON object (one line):
 dimensions (0: unknown), `p` the file's folder was a private one when it was backed up (the blur-in-private-folders
 setting), `h256` the SHA-256 of the plaintext (absent in the object's own block, since the hash is only known after the
 last byte, and for a file found again after a lost ledger, which is not read again), `th` a thumbnail exists at `t/<id>`,
-`at` the upload time. A line whose `v` is more than 1 is skipped by a version 1 reader, never guessed at.
+`at` the upload time.
+
+- **Required fields are `id`, `n` and `s` only.** Every other field is optional and has a default: `v` 1, `d` and `m` empty,
+  `mod`, `t`, `w`, `h` and `at` 0, `p` and `th` false, `h256` absent (a JSON `null` reads as absent, never as the text
+  "null"). A reader must not refuse a line for a missing optional field. Unknown fields are ignored.
+- A line whose `v` is more than 1 is **skipped** by a version 1 reader, never guessed at, and is not damage. **A line that is
+  not JSON, or has no `id`, `n` or `s`, is damage**: counted the way an unreadable segment is (below), never skipped silently.
+- **Cutting to fit.** If the metadata block's JSON is over 2046 bytes, `d` is emptied first and then `n` is shortened, **by
+  whole Unicode code points** (never half of a surrogate pair), until it fits. The index segment keeps the entry whole.
 
 It is written **twice**: in the object itself (the metadata block, padded to 2048 bytes; `d`, then `n`, are cut to fit
 if a very long path needs it) and in an **index segment**, so that listing a library does not cost one request per photo.
 
-- A segment `x/<32 hex random>` is kind 3: its plaintext is a **first line** and then the entries, one JSON line each, in
-  chunks of 64 KiB. A segment holds up to 256 entries (about 80 KB). **A library of 20,000 photos is about 100 segments:
+- A segment `x/<32 hex random>` is kind 3: its plaintext is a **first line** and then the entries, one JSON line each,
+  **separated by one `\n` with no newline after the last** (blank lines are ignored by a reader), in chunks of 64 KiB.
+  **The 16 bytes of the name are in its key and its authentication** (section 2). A segment holds up to 256 entries (about 80 KB). **A library of 20,000 photos is about 100 segments:
   one `ListObjectsV2` of `x/` and about 100 small `GET`s**, not 20,000.
-- **The first line** is `{"seg":1,"seq":<N>,"replaces":[...]}`. `seq` numbers the segments the repository ever wrote
+- **The first line** is `{"seg":1,"seq":<N>,"replaces":[...]}` (**the order of its fields is not significant**: a reader looks
+  for the line's `seg` field, not for its text). `seq` numbers the segments the repository ever wrote
   (1, 2, 3 ...; a phone that has lost its state file reads the bucket's own numbers before it writes one, so a number is
   never used twice), so a reader sees a **gap** where one is gone. `replaces` is empty in version 1; it is there so that
   a later version can write a compacted segment that stands in for several old ones (a reader skips the numbers a segment
@@ -140,8 +176,17 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
   not there). Such an object is found again from the `o/` listing and its own metadata block (see "Reconcile" below, and
   section 7 for the lost ledger).
 - **A reader reads all segments** and merges by id: the entry with the latest `at` wins, **and any non-null `h256` of the same
-  id is kept** (an entry rewritten for a file found again has none, and must not erase the hash). A reader counts what it
-  could not read (a segment that does not open or does not parse) and every gap, and never skips either silently.
+  id is kept** (an entry rewritten for a file found again has none, and must not erase the hash: the hash of the latest write
+  that has one). **A tie on `at` goes to the entry listed first**: the segments in the order the provider lists them (S3 lists
+  by ascending key), the lines of a segment in their order. A reader counts what it could not read (a segment that does not
+  open, does not parse, has a damaged line, or whose name is not 32 hex characters) and every gap, and never skips either
+  silently.
+- **What a gap cannot say.** A segment's number is only known from the segments that are there: **removing the segment with the
+  highest number leaves no gap** (nothing later says it was there). The reconcile covers that case another way: the objects it
+  listed are in the `o/` listing, so each one that no entry names is rebuilt from its own metadata block (below).
+- **An orphan `t/<id>`.** A kill between the thumbnail `PUT` and the object leaves a thumbnail with no `o/<id>`. It is never
+  listed or read in version 1 and never removed (it is a few tens of kilobytes); the file's next upload writes `t/<id>` again
+  under the same name. Phase 2's compaction may prune them.
 - **Reconcile.** At most once in seven days, and the first time a phone uses a repository, a run starts by reading the index
   and listing `o/` (about one request per 1,000 objects plus one per segment: 20 + 100 for 20,000 photos):
   - an entry whose object is **missing or not the length the entry implies** is a **loss**: the file is queued again if it is
@@ -174,12 +219,14 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
    root) **stops with a plain message** ("This folder already holds files. Choose a folder name for the backup, or an empty
    one") and makes no master key: a second library in the same folder would split the first in two or bury it.
 5. `repo.json` present: **an existing repository**. A version above 1 is refused ("made by a newer version of the app"); fields
-   this version does not know are ignored. The app asks for the recovery code, checks it against `check` (that only saves a
-   request), **opens `k` to get `M`** (the real test), and carries on without writing either file. The consent, the keys and
+   this version does not know are ignored. The app asks for the recovery code and **opens `k` to get `M`**: that is the only test.
+   `check` is not compared (a wrong code fails the tag of `k` just as well, and a `repo.json` whose check differs stops
+   nothing). It carries on without writing either file. The consent, the keys and
    the folder choice are as for a new one. A cloud code or a Vault code pasted in the wrong place is named as such.
 6. A setup that is left before the last four characters are typed leaves **nothing** in the bucket and nothing on the phone
    (the pending code and key are held in memory only).
-7. **Every run's preflight checks that `k` still opens to this phone's `M`.** One that does not (another backup, a changed
+7. **Every run's preflight reads `repo.json` only to refuse a newer format, and checks that `k` still opens to this phone's `M`.**
+   A `repo.json` that is missing or whose check differs does not stop a run. One that does not (another backup, a changed
    object) ends the run before anything is written ("This bucket holds a different backup"); one that is **gone** is written
    again from the phone's own `M` and read back, since nothing else can open the files without it.
 8. "Show the code again" is answered from the phone: the code is kept sealed by an Android Keystore key in
@@ -243,10 +290,19 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
 | File | Holds |
 |---|---|
 | `files/cloud.json` | Provider, endpoint host, region, bucket, prefix, path style, the consent (host and bucket it was given for), "charging only" |
-| `no_backup/cloud-secrets.bin` | Key id, application key and the recovery code, sealed by an Android Keystore AES-256-GCM key (no authentication needed, so a background run can open it) |
-| `no_backup/cloud-index.journal` | Index entries not yet uploaded, each sealed |
-| `no_backup/cloud-state.json` | Multipart upload ids this phone started and has not finished, when the index was last checked against the objects, what that check found lost (ids and a count), and the next segment number. Nothing in it is a secret |
+| `no_backup/cloud-secrets.bin` | Key id, application key, the recovery code **and the master key `M`**, sealed by an Android Keystore AES-256-GCM key (no authentication needed, so a background run can open it). `M` is kept so a run needs no code typed: whoever can open this file can open every object of the bucket |
+| `no_backup/cloud-index.journal` | Index entries not yet uploaded, each sealed (below) |
+| `no_backup/cloud-state.json` | Multipart upload ids this phone started and has not finished, when the index was last checked against the objects, what that check found lost (ids and a count), the damaged segments, the next segment number, and the stamp (below). Nothing in it is a secret |
 | `no_backup/backup-ledger.db` | As for a drive: one row per file (target id from endpoint, bucket and prefix) |
+
+- **The journal.** A record is a 4-byte big-endian length and then an AES-256-GCM seal (a random 12-byte nonce first, the tag
+  last) of one entry's JSON line under `journalKey = HKDF(M, salt = 32 zero bytes, info = "gcb1/journal", 32)`, with the
+  authenticated data `"gcb1/journal/" || stamp`. A record that does not open (another bucket's, another key's, a changed
+  byte) is skipped and the ones after it are still read; a record cut short by a kill ends the file.
+- **The stamp** is the first 16 bytes, in hex (32 characters), of `HMAC-SHA256(stampKey, "gcb1/stamp" || target id)`, with
+  `stampKey = HKDF(M, salt = 32 zero bytes, info = "gcb1/stamp", 32)` and the target id made from endpoint, bucket and
+  prefix. It is in `cloud-state.json` and in every journal record's authentication, so a state or a journal written for
+  another bucket, another folder or another master key is never taken for this one's (it cannot be turned back into `M`).
 
 The app already excludes every domain from cloud backup and device transfer (`allowBackup="false"`,
 `data_extraction_rules.xml`, `backup_rules.xml`); a test pins it, and that `no_backup/` is not a backed-up domain. The
