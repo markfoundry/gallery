@@ -10,6 +10,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
@@ -20,10 +21,14 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.Fingerprint
+import com.markfoundry.gallery.actions.rememberMediaActions
 import com.markfoundry.gallery.data.drive.TreeIds
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.freeup.BracketedRead
@@ -39,7 +44,9 @@ import com.markfoundry.gallery.ui.freeup.FreeUpController
 import com.markfoundry.gallery.ui.freeup.FreeUpNav
 import com.markfoundry.gallery.ui.freeup.FreeUpScreen
 import com.markfoundry.gallery.ui.freeup.FreeUpToolCard
+import com.markfoundry.gallery.ui.freeup.FreedEntry
 import com.markfoundry.gallery.ui.freeup.FreedScreen
+import com.markfoundry.gallery.ui.freeup.rememberFreeUpHost
 import com.markfoundry.gallery.ui.theme.GalleryTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +100,22 @@ class FreeUpHarnessActivity : ComponentActivity() {
             showScreens()
             return
         }
+        if (probe == "host") {
+            showHost()
+            return
+        }
+        if (probe == "backupcfg") {
+            // The emulator's own backup settings, to see the Back up page with a drive destination: `--es tree <uri>` sets one, `--es
+            // tree clear` takes it away again. Logs whether a destination was there before and after, never the value.
+            val store = com.markfoundry.gallery.backup.BackupStores.config(applicationContext)
+            val tree = intent.getStringExtra("tree")
+            Log.i(TAG, "backupcfg: before has destination=${store.flow.value.treeUri != null}")
+            if (tree != null) store.update { it.copy(treeUri = tree.takeIf { t -> t != "clear" }, destName = if (tree == "clear") "" else "Test card") }
+            Thread.sleep(500)
+            Log.i(TAG, "backupcfg: after has destination=${store.flow.value.treeUri != null}")
+            finish()
+            return
+        }
         val id = intent.getLongExtra("id", -1L)
         val to = intent.getBooleanExtra("to", true)
         val n = intent.getIntExtra("n", 0)
@@ -111,6 +134,44 @@ class FreeUpHarnessActivity : ComponentActivity() {
                 Log.i(TAG, "run: $probe failed ${e.javaClass.name}")
             }
             Log.i(TAG, "run: $probe end")
+        }
+    }
+
+    /**
+     * Free up space and Freed up as the shell has them: one `MediaActions` handed to both through the real [rememberFreeUpHost], and
+     * the screens swapped in and out of the composition as navigation does (the new one composes before the old one is disposed, and
+     * back). With scenario `host-ready` the Move taps ask the real requests for one request (a job, never an answer: it is cancelled at
+     * once, and the item is one no library has), so a move that finds no requests ends "Could not ask Android" and one that finds
+     * them "Moved 1 item to Trash". Start it with `--es probe host --es scenario host-ready`.
+     */
+    private fun showHost() {
+        val scenario = intent.getStringExtra("scenario") ?: "host-ready"
+        val engine = ScenarioEngine(scenario)
+        val store = SettingsStore(applicationContext)
+        setContent {
+            val settings by store.flow.collectAsStateWithLifecycle()
+            GalleryTheme(settings) {
+                val actions = rememberMediaActions(onChanged = {})
+                var screen by remember { mutableStateOf("freeup") }
+                BackHandler(enabled = screen == "freed") { screen = "freeup" }
+                if (screen == "freeup") {
+                    val host = rememberFreeUpHost(actions, engine)
+                    val nav = FreeUpNav(
+                        openTrash = { Log.i(TAG, "host: nav trash") },
+                        openBackup = { Log.i(TAG, "host: nav backup") },
+                        openVault = { Log.i(TAG, "host: nav vault") },
+                        openFreed = { Log.i(TAG, "host: nav freed"); screen = "freed" },
+                        openDrives = { Log.i(TAG, "host: nav drives") },
+                        startBackup = { Log.i(TAG, "host: nav start backup") },
+                        openLocationSettings = { Log.i(TAG, "host: nav location settings") },
+                        allowLocation = { Log.i(TAG, "host: nav allow location") },
+                        allowMediaManagement = { Log.i(TAG, "host: nav media management") },
+                    )
+                    FreeUpScreen(host.controller, nav, onBack = ::finish)
+                } else {
+                    FreedEntry(actions, onBack = { screen = "freeup" }, onOpenTrash = {}, onOpenDrives = {}, onOpenDriveAt = {}, engine = engine)
+                }
+            }
         }
     }
 

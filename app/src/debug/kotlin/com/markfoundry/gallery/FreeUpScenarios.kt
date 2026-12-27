@@ -1,5 +1,6 @@
 package com.markfoundry.gallery
 
+import android.util.Log
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.freeup.CheckEnd
 import com.markfoundry.gallery.freeup.FreeUpCheckState
@@ -33,6 +34,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 internal class ScenarioEngine(val name: String) : FreeUpEngine {
     private val dest = FreeUpDestination("saf:harness", "vol:harness", "content://harness", "Backup SSD", "HARNESS")
 
+    /** An item no library has (its id is far past any MediaStore row), for a request that is asked for and never answered. */
+    private val probeItem = MediaItem(
+        id = 4_000_000_000_000L, isVideo = false, mime = "image/jpeg", name = "probe.jpg", takenMs = 0, dateSource = com.markfoundry.gallery.data.DateSource.TAKEN,
+        sizeBytes = 1, width = 1, height = 1, durationMs = 0, bucket = "Probe", relativePath = "Pictures/Probe/", favorite = false,
+    )
+
     private fun offer(
         count: Int = 9_812,
         bytes: Long = 41_200_000_000L,
@@ -61,13 +68,14 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
     private val readyCounts = counts(verified = 9_790, verifiedBytes = 41_000_000_000L)
     private val refusalOf: FreeUpRefusal? = FreeUpRefusal.entries.firstOrNull { name == "blocked-" + it.name.lowercase().replace("_", "") }
     private var summaryNow: FreeUpSummary = when (name) {
-        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost", "result-putbackrest", "result-putbackgone",
+        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost", "result-putbackrest", "result-putbackgone", "result-threw", "result-noroom",
         "ready-android11", "ready-allowed",
         -> readyCounts
         "ready-mismatch" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
         "ready-nomatch" -> counts(noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
         "choose-intrash", "result", "card-trash" -> counts(inTrash = 9_790, inTrashBytes = 41_000_000_000L)
         "choose-freed", "freed", "freed-two-drives", "card-offer-freed" -> counts(freed = 9_790, freedBytes = 41_000_000_000L)
+        "host-ready" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, freed = 12, freedBytes = 50_000_000L)
         "choose-both" -> counts(inTrash = 120, inTrashBytes = 480_000_000L, freed = 9_790, freedBytes = 41_000_000_000L)
         "choose-hanging" -> counts(moving = 200)
         "card-checked" -> readyCounts
@@ -105,6 +113,9 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         name == "result-late" -> "late"
         name == "result-rest" -> "rest"
         name == "result-locationlost" -> "locationlost"
+        name == "result-threw" -> "threw"
+        name == "result-noroom" -> "noroom"
+        name == "host-ready" -> "host"
         else -> "done"
     }
 
@@ -139,6 +150,29 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
                 MoveResult(MoveEnd.DONE, moved = 2_000, movedBytes = 9_000_000_000L, trashEndsSec = trashEnds, notMoved = 7_790, batch = "m1")
             }
             "locationlost" -> MoveResult(MoveEnd.LOCATION_ACCESS_LOST, notMoved = 9_790)
+            // The engine fails after some photos reached Trash: the journal then shows 120 more in Trash than before the tap.
+            "threw" -> {
+                summaryNow = counts(inTrash = 120, inTrashBytes = 480_000_000L)
+                throw java.io.IOException("harness: the engine failed")
+            }
+            // A full disk at the last batch: 400 are in Trash, the journal has 200 of them IN_TRASH and 200 still MOVING.
+            "noroom" -> {
+                summaryNow = counts(inTrash = 200, inTrashBytes = 800_000_000L, moving = 200)
+                MoveResult(MoveEnd.NO_ROOM, moved = 400, movedBytes = 1_600_000_000L, trashEndsSec = trashEnds, batch = "m1")
+            }
+            // The real requests of the shell, asked for one request that no library has (a job, cancelled at once): none to send it
+            // through ends the move as could not ask, as it must; requests that are there end it as moved.
+            "host" -> {
+                val job = requests.trash(listOf(probeItem))
+                Log.i("FreeUpHarness", "host: the move found requests=${job != null}")
+                if (job == null) {
+                    MoveResult(MoveEnd.COULD_NOT_ASK, notMoved = 9_790)
+                } else {
+                    job.cancel()
+                    summaryNow = counts(inTrash = 1, inTrashBytes = 1_000)
+                    MoveResult(MoveEnd.DONE, moved = 1, movedBytes = 1_000, trashEndsSec = trashEnds, batch = "m1")
+                }
+            }
             "noanswer" -> MoveResult(MoveEnd.NO_ANSWER, waiting = 200, notMoved = 9_590)
             "late" -> {
                 summaryNow = counts(inTrash = 9_786, inTrashBytes = 40_900_000_000L)
@@ -161,6 +195,11 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         if (name == "result-putbackgone") {
             summaryNow = counts(inTrash = 590, inTrashBytes = 2_400_000_000L)
             return PutBackResult(9_000, 9_790, 590, gone = 200)
+        }
+        // `result-noroom`: 200 were the engine's to put back, 200 are still MOVING in its journal (settled by the next tap).
+        if (name == "result-noroom") {
+            summaryNow = counts(inTrash = 0, moving = 200)
+            return PutBackResult(200, 200, 0)
         }
         if (name == "result-putbackrest") {
             summaryNow = counts(inTrash = 9_590, inTrashBytes = 40_000_000_000L)
