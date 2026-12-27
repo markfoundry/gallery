@@ -1,0 +1,49 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.domain.CloudProvider
+import com.markfoundry.gallery.vault.FakeDeviceKey
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** What a run is told when it cannot start from what is saved: each cause has its own words, and "the key was refused" is only said after a bucket refused it. */
+class CloudSessionStartTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val ready = CloudConfig(provider = CloudProvider.B2, host = "s3.example.com", region = "us-west-004", bucket = "b", consentHost = "s3.example.com", consentBucket = "b")
+    private val file by lazy { File(tmp.newFolder(), "s.bin") }
+    private val phoneKey = FakeDeviceKey()
+
+    private fun save() = CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32) { 1 })
+
+    @Test
+    fun secretsThatCannotBeOpenedAreTheirOwnReasonAndNotARefusedKey() {
+        save()
+        // The phone's key is another one now (a reset or restored phone): the file is there and does not open.
+        val loaded = CloudSecrets(file, FakeDeviceKey()).load()
+        assertNull(loaded)
+        assertEquals(CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, loaded))
+        assertEquals(CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, CloudSecrets(File(tmp.newFolder(), "none.bin"), phoneKey).load()))
+    }
+
+    @Test
+    fun secretsThatOpenLetTheRunStart() {
+        save()
+        val loaded = CloudSecrets(file, phoneKey).load()
+        assertNotNull(loaded)
+        assertNull(CloudSession.cannotStart(ready, loaded))
+    }
+
+    @Test
+    fun anUnsetOrUnallowedDestinationIsNamedBeforeTheSecretsAreLookedAt() {
+        save()
+        val loaded = CloudSecrets(file, phoneKey).load()
+        assertEquals(CloudWhy.WRONG_ENDPOINT, CloudSession.cannotStart(CloudConfig(), loaded))
+        assertEquals(CloudWhy.NOT_ALLOWED, CloudSession.cannotStart(ready.copy(consentHost = "", consentBucket = ""), loaded))
+    }
+}

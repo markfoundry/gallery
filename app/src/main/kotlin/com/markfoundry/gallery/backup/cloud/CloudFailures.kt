@@ -32,6 +32,9 @@ enum class CloudWhy {
     /** The bucket's repository was made by a newer version of the app than this one: nothing is read or written. */
     NEWER_FORMAT,
 
+    /** The key saved for this bucket cannot be opened on this phone (a reset or restored phone): no request was made, and the key is not what a bucket refused. */
+    NO_SECRETS,
+
     /** The phone's clock is off: the bucket refuses a signature made with it, and told the right time too late to use. */
     CLOCK,
 }

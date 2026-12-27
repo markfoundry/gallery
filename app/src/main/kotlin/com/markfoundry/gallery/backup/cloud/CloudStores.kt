@@ -99,16 +99,25 @@ object CloudSession {
         class Cannot(val why: CloudWhy) : Made
     }
 
+    /** Why a run cannot start from what is saved, or null. Secrets that cannot be opened are their own reason: no request was made, so no bucket refused anything. */
+    internal fun cannotStart(config: CloudConfig, secrets: CloudSecrets.Saved?): CloudWhy? = when {
+        !config.configured -> CloudWhy.WRONG_ENDPOINT
+        !config.allowed -> CloudWhy.NOT_ALLOWED
+        secrets == null -> CloudWhy.NO_SECRETS
+        else -> null
+    }
+
     /** The target of a run, from the saved choices and secrets; or why there is none. Consent is read again before every request, so withdrawing it stops the run. */
     fun target(context: Context, stop: () -> Boolean): Made {
         val app = context.applicationContext
         val config = CloudStores.config(app).flow.value
-        if (!config.configured) return Made.Cannot(CloudWhy.WRONG_ENDPOINT)
-        if (!config.allowed) return Made.Cannot(CloudWhy.NOT_ALLOWED)
-        val secrets = CloudStores.secrets(app).load() ?: return Made.Cannot(CloudWhy.WRONG_KEY)
+        val secrets = CloudStores.secrets(app).load()
+        cannotStart(config, secrets)?.let { return Made.Cannot(it) }
+        checkNotNull(secrets)
         val consent = BucketConsent { host, bucket -> CloudStores.config(app).flow.value.consents(host, bucket) }
         val s3 = client(config, { BucketCredentials(secrets.keyId, secrets.secret) }, consent, stop) ?: return Made.Cannot(CloudWhy.WRONG_ENDPOINT)
         val keys = CloudKeys(secrets.master)
+        secrets.master.fill(0) // CloudKeys holds its own copy
         val privateFolders = PrivateFoldersStore.of(app)
         // The phone's records of this destination are stamped for this key and this place: a run that outlives a change of destination cannot leave its records for the next.
         val stamp = keys.stamp(BackupTargetIds.cloud(config.host, config.bucket, config.prefix))

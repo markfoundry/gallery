@@ -22,7 +22,10 @@ data class CloudForm(
     val keyId: String = "",
     val secret: String = "",
     val prefix: String = "",
-)
+) {
+    /** The application key and the key ID are never printed: a form that ends up in a log line or a crash report must not carry them. */
+    override fun toString(): String = "CloudForm(provider=$provider, host=$host, region=$region, bucket=$bucket, keyId=hidden, secret=hidden, prefix=$prefix)"
+}
 
 enum class CloudField { HOST, REGION, BUCKET, KEY_ID, SECRET, PREFIX }
 

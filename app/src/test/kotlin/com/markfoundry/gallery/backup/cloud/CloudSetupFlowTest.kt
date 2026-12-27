@@ -287,4 +287,14 @@ class CloudSetupFlowTest {
         assertTrue(flow.finishExisting(look, rig.code.text) is CloudSetupFlow.Finished.Done)
         assertEquals(listOf("repo.json"), writes().map { it.key })
     }
+
+    @Test
+    fun aFormNeverPrintsTheApplicationKeyOrTheKeyId() {
+        val typedId = listOf("ab", "12", "cd").joinToString("")
+        val typedKey = listOf("xy", "98", "zw").joinToString("")
+        val shown = CloudForm(host = "s3.example.com", bucket = "b", keyId = typedId, secret = typedKey).toString()
+        assertFalse(shown.contains(typedId))
+        assertFalse(shown.contains(typedKey))
+        assertTrue("the rest still helps a person reading a log", shown.contains("s3.example.com") && shown.contains("bucket=b"))
+    }
 }
