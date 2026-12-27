@@ -1443,6 +1443,35 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun whenTheEngineCannotSayWhatTheCheckUsedTheConfirmSaysWhatThisWindowCheckedWith() {
+        for (cannot in listOf<(FakeFreeUpEngine) -> Unit>({ it.throwOn += "savedOptions" }, { it.savedOptionsAnswer = null })) {
+            val e = FakeFreeUpEngine()
+            val c = controller(e)
+            c.open()
+            c.setIncludeFavourites(true)
+            c.check()
+            waitFor("the check") { e.startedWith != null }
+            e.summaryAnswer = ready
+            c.refresh()
+            waitFor("Ready") { c.step == FreeUpStep.READY }
+            cannot(e)
+            c.askMove()
+            assertTrue(FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text.contains("This includes favorites."))
+        }
+    }
+
+    @Test
+    fun afterARestartTheLastChoicesRemainWhatTheConfirmSaysEvenWhenTheEngineCannotSayThemAgain() {
+        engine.savedOptionsAnswer = FreeUpOptions(includeFavourites = true)
+        engine.summaryAnswer = ready
+        c.open()
+        waitFor("Ready") { c.step == FreeUpStep.READY }
+        engine.savedOptionsAnswer = null
+        c.askMove()
+        assertTrue(FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text.contains("This includes favorites."))
+    }
+
+    @Test
     fun theConfirmSaysWhenFavoritesOrPrivateFoldersWereIncludedInTheCheck() {
         assertTrue(confirmAfterCheckWith { it.setIncludeFavourites(true) }.contains("This includes favorites."))
         assertTrue(confirmAfterCheckWith { it.setIncludePrivate(true) }.contains("This includes photos in private folders."))

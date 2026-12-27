@@ -197,8 +197,10 @@ internal class FakeFreeUpEngine : FreeUpEngine {
 
     override suspend fun savedOptions(): FreeUpOptions? {
         boom("savedOptions")
+        // What the engine held when this read began: a slow read answers with that, not with what a check saved meanwhile.
+        val answer = savedOptionsAnswer
         savedOptionsGate?.await()
-        return savedOptionsAnswer
+        return answer
     }
 
     override suspend fun recover(requests: TrashRequests?) {
