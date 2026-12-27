@@ -9,6 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.data.AppLibraryIndex
 import com.markfoundry.gallery.icon.AppIconPolicy
@@ -34,11 +36,15 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var handedOff = false
 
+    /** The screen a notification asked for, until the app has opened it ([AppLaunch.routeIn]); never asked again after a recreation. */
+    private var launchRoute by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // The saved library index is read while the activity and its first frame are built (docs/PERFORMANCE.md).
         AppLibraryIndex.preload(applicationContext)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) launchRoute = AppLaunch.routeIn(intent)
         val store = SettingsStore(applicationContext)
         setContent {
             val settings by store.flow.collectAsStateWithLifecycle()
@@ -49,8 +55,15 @@ class MainActivity : ComponentActivity() {
             // here (uiMode is in configChanges, so a theme change reaches this without a restart); onStop applies it.
             val launcher = AppIconPolicy.target(settings.appIcon, isSystemInDarkTheme())
             SideEffect { wantedLauncher = launcher }
-            GalleryTheme(settings) { AppRoot(settings, onSettings = store::update) }
+            GalleryTheme(settings) { AppRoot(settings, onSettings = store::update, launchRoute = launchRoute, onLaunchRouteOpened = { launchRoute = null }) }
         }
+    }
+
+    // A tap on a notification of a running app arrives here, not in onCreate.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        AppLaunch.routeIn(intent)?.let { launchRoute = it }
     }
 
     // The hand-off is forgotten on RESUME only, never on start: onStart also runs when the user returns to this task while the share

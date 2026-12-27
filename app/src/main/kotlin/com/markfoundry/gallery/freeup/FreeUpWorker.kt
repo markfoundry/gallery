@@ -155,7 +155,7 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
 /** The check's notifications: its own quiet channel, counts only, Stop, and a tap opens the app. */
 internal class FreeUpNotifier(private val context: Context, workId: UUID) {
-    private val open: PendingIntent = PendingIntent.getActivity(context, 4, AppLaunch.intent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private val open: PendingIntent = PendingIntent.getActivity(context, 4, AppLaunch.intent(context, AppLaunch.ROUTE_FREEUP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     private val stop: PendingIntent = WorkManager.getInstance(context).createCancelPendingIntent(workId)
 
     init {

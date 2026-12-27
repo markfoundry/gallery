@@ -248,7 +248,13 @@ private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, R
  * they never navigate to it themselves.
  */
 @Composable
-fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) -> Unit) {
+fun AppRoot(
+    settings: AppSettings,
+    onSettings: ((AppSettings) -> AppSettings) -> Unit,
+    // A screen a notification asked for (AppLaunch.ROUTES): opened once the screens are up, then reported as opened.
+    launchRoute: String? = null,
+    onLaunchRouteOpened: () -> Unit = {},
+) {
     val context = LocalContext.current
     val vm: LibraryViewModel = viewModel()
     val access by vm.access.collectAsStateWithLifecycle()
@@ -278,6 +284,12 @@ fun AppRoot(settings: AppSettings, onSettings: ((AppSettings) -> AppSettings) ->
     rememberTagReconcile(vm) // tags: keeps tags with their photos after a rebuilt library, forgets what has been gone 30 days
     val backStack by nav.currentBackStackEntryAsState()
     val route = backStack?.destination?.route
+    LaunchedEffect(launchRoute, route) {
+        if (launchRoute != null && route != null) {
+            nav.navigate(launchRoute) { launchSingleTop = true }
+            onLaunchRouteOpened()
+        }
+    }
     val startRoute = remember { Route.startOf(settings.startTab) }
     // The tab the current screen belongs to (the rail highlights it on pushed screens).
     var lastTab by rememberSaveable { mutableStateOf(startRoute) }
@@ -619,11 +631,11 @@ private fun Routes(
                 screen(Route.MEMORY, listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                     MemoriesEntry(vm, settings, open, onBack = { nav.popBackStack() }, startId = entry.arguments?.getString("id"), actions = actions)
                 }
-                screen(Route.CLEANUP) { CleanupScreen(vm, actions, onBack = { nav.popBackStack() }, settings = settings, onOpen = open, onOpenFreeUp = { nav.navigate(Route.FREEUP) }) }
+                screen(Route.CLEANUP) { CleanupScreen(vm, actions, onBack = { nav.popBackStack() }, settings = settings, onOpen = open, onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } }) }
                 screen(Route.CLEANUP_KIND, listOf(navArgument("kind") { type = NavType.StringType })) { entry ->
                     CleanupScreen(
                         vm, actions, onBack = { nav.popBackStack() }, settings = settings,
-                        startKind = CleanupKind.fromRoute(entry.arguments?.getString("kind")), onOpen = open, onOpenFreeUp = { nav.navigate(Route.FREEUP) },
+                        startKind = CleanupKind.fromRoute(entry.arguments?.getString("kind")), onOpen = open, onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } },
                     )
                 }
                 screen(Route.PERSON, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
