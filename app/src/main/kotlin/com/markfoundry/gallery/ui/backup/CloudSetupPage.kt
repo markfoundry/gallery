@@ -182,7 +182,8 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                     Field("Endpoint", host, { host = it; problems = problems - CloudField.HOST }, problems[CloudField.HOST], !working, keyboard = KeyboardType.Uri, supporting = "For example ${provider.exampleHost.ifEmpty { "s3.example.com" }}")
                     Field("Region", region, { region = it; problems = problems - CloudField.REGION }, problems[CloudField.REGION], !working, supporting = "Leave empty to take it from the endpoint (${provider.regionFor(host).ifEmpty { provider.exampleRegion }})")
                     Field("Bucket", bucket, { bucket = it; problems = problems - CloudField.BUCKET }, problems[CloudField.BUCKET], !working)
-                    Field("Key ID", keyId, { keyId = it; problems = problems - CloudField.KEY_ID }, problems[CloudField.KEY_ID], !working)
+                    // A password keyboard is the one that shows no suggestion strip and keeps nothing it learns: a key ID is not a word, and is the user's own.
+                    Field("Key ID", keyId, { keyId = it; problems = problems - CloudField.KEY_ID }, problems[CloudField.KEY_ID], !working, keyboard = KeyboardType.Password)
                     Field(
                         "Application key", secret, { secret = it; problems = problems - CloudField.SECRET }, problems[CloudField.SECRET], !working,
                         keyboard = KeyboardType.Password,

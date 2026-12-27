@@ -13,6 +13,8 @@ class CloudFormScreenGuardTest {
         val field = page.substring(page.indexOf("private fun Field("))
         assertTrue(field.substring(0, field.indexOf("\n}\n")).contains("autoCorrectEnabled = false"))
         assertTrue("the key ID uses it", page.contains("""Field("Key ID", keyId,"""))
+        val keyIdField = page.substringAfter("""Field("Key ID", keyId,""").substringBefore("\n")
+        assertTrue("and a keyboard that shows no suggestions and learns nothing: $keyIdField", keyIdField.contains("keyboard = KeyboardType.Password"))
     }
 
     @Test

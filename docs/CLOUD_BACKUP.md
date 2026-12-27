@@ -443,11 +443,14 @@ unreadable segment, a missing or foreign `k`, a repository of a newer format, a 
 refused key, a missing bucket, a redirect, consent withdrawn mid-run, and that no key, secret or name appears in any request
 or in the bucket. The tests that guard a behaviour this document names were each run against a mutated copy of the code they guard (the copy was edited, the working tree never; a mutation that no test notices was either made visible by a stronger test or removed as dead code). Tests of wording, and a few that read the source to pin where a call is made (`*GuardTest`, `CloudSessionWiringTest`), were mutated by editing the text they read; the ones that prove an ordering of requests (the abort, the repository check) were mutated by moving the call.
 
-**Screens checked on an emulator** (no real service, no real key; a host under `.invalid`, which never resolves): the cloud
-form and its messages for an empty form, a web address that is not https and an unreachable host; the consent sheet naming
-the exact host and bucket; the destination page with a saved bucket (consent, "only while charging", the screen-lock check
-before "Show the recovery code", the "Stop using this bucket" dialog and its reset). The recovery-code step and the
-"existing backup" step need a reachable bucket and are covered by unit tests, not seen on a screen.
+**Screens checked on an emulator** (no real service, no real key; a host under `.invalid`, which never resolves): the cloud form
+(the Backblaze help text as the website offers keys, the Key ID field with a keyboard that shows no suggestion strip, a folder
+named `o` refused with its words, an unreachable host answered with "Could not reach the bucket"); the consent sheet naming the exact host
+and bucket and saying that the key ID goes in each request's signature; the destination page with a saved bucket (the consent switch, "Only
+while charging" with its words about an unmetered network, "Show the recovery code" asking for the screen lock, the "Stop using this bucket"
+row and dialog naming what is removed, and the reset that follows it). The recovery-code step and the "existing backup" step need a reachable
+bucket and are covered by unit tests, not seen on a screen; that those screens and the recovery-code dialog are secure windows is pinned by
+tests that read the source (a screenshot of a secure window is blank, so it could not be seen either).
 
 **What only a real bucket can confirm, and was not done here:** the whole B2 list above, a real first run with real
 credentials, a first backup of a 100 GB library, the Android 15 `dataSync` time limit on a device, and the phone's real
