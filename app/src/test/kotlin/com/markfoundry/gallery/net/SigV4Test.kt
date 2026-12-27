@@ -51,6 +51,17 @@ class SigV4Test {
     }
 
     @Test
+    fun aPathStyleMultipartPartInAnotherRegionMatchesAnIndependentComputation() {
+        // Not from the documentation: computed with a separate implementation (Python's hmac) for this request, so the region and
+        // the encoded path and query (a dotted bucket name, a space, a slash in a value) are checked against more than the examples.
+        val hash = SigV4.sha256Hex("abc".toByteArray())
+        val headers = mapOf("Host" to "s3.us-west-004.backblazeb2.com", "Content-Type" to "application/octet-stream")
+        val s = SigV4.sign(credentials, "us-west-004", "PUT", "/my.bucket/o/ab c", listOf("uploadId" to "a/b", "partNumber" to "2"), headers, hash, "20261227T101500Z")
+        assertEquals("content-type;host;x-amz-content-sha256;x-amz-date", s.signedHeaders)
+        assertEquals("168b3c809931bac284ca2decbff6314b3981b31e7d880866251b00804a75f2a7", s.signature)
+    }
+
+    @Test
     fun theSignatureDependsOnEveryPartOfTheRequest() {
         val base = SigV4.sign(credentials, "us-east-1", "GET", "/b/k", emptyList(), mapOf("Host" to host), SigV4.EMPTY_SHA256, date).signature
         fun other(
