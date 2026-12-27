@@ -227,6 +227,11 @@ object PrivacyReport {
             StoreGroup.INDEXES, Folder.NO_BACKUP, "backup-ledger.db",
             "Which photos and videos were copied to your backup folder, and when: names, sizes and where they went. The copies themselves are in the folder you chose",
         ),
+        // Free up space: what was checked, moved to Trash and freed, and where its only copy is. Never cleared with the backup's list.
+        Stored(
+            StoreGroup.INDEXES, Folder.NO_BACKUP, "freeup",
+            "Free up space: which photos and videos were checked against their copy, moved to Trash or freed, and where their copy is: names, folders, sizes, dates and fingerprints, no photos",
+        ),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "drive-copy-request.json", "The names of the photos and videos a Copy to phone is copying, until it is done"),
         // Model downloads (owner decision 12-25): the other models, and which downloads you allowed.
         Stored(

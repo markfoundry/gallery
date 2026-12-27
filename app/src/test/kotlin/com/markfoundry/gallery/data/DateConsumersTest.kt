@@ -118,6 +118,7 @@ class DateConsumersTest {
             "actions/OriginalBackups.kt", // a stand-in that finds an original's row again after a restart: no date, never shown
             "ui/open/OpenWithScreen.kt", // formats: a file another app handed over, not a library item; it has no date
             "convert/ConvertPlan.kt", // heicconv: a JPG of the converter's journal for the system Trash and Restore dialogs: no date, never shown
+            "freeup/FreeUpMover.kt", // Free up space: a record of its store for the system Trash and Restore dialogs: no date, never shown
         )
         assertEquals("a new place makes items: route its date through DateResolver with the dates set in ${AppInfo.NAME}", allowed, makers)
         val copies = sources().filter { (_, text) -> Regex("""\.copy\([^)]*\b(takenMs|dateSource)\s*=""").containsMatchIn(text) }.keys
