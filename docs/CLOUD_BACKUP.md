@@ -169,7 +169,7 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
 - **Segments are written during a run, not only at its end.** Each finished file adds its entry to a local journal
   (`no_backup/cloud-index.journal`, every entry sealed with a key of its own made from `M`, so the file holds nothing
   readable). A segment is uploaded every 200 files and at the end of a run, and the journal is emptied only after the
-  upload. A run that is killed leaves its journal; the next run's preflight uploads it first.
+  upload (it is put in place whole each time: written beside it, made durable, renamed over it, never deleted first). A run that is killed leaves its journal; the next run's preflight uploads it first.
 - **The entry is written after the object, never before.** The order of a commit is: thumbnail `PUT`, then the object
   complete (or its single `PUT`), then a `HEAD` that must give exactly the expected length, and only then the journal
   entry. A kill anywhere in between leaves, at worst, **an object that no entry names** (never an entry whose object is
@@ -225,7 +225,9 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
    the folder choice are as for a new one. A cloud code or a Vault code pasted in the wrong place is named as such.
 6. A setup that is left before the last four characters are typed leaves **nothing** in the bucket and nothing on the phone
    (the pending code and key are held in memory only).
-7. **Every run's preflight reads `repo.json` only to refuse a newer format, and checks that `k` still opens to this phone's `M`.**
+7. **Every run first reads `repo.json` only to refuse a newer format, and checks that `k` still opens to this phone's `M`**: this is done
+   **once a run and before the index is read or `o/` is listed** (a bucket of someone else's costs a listing of one key and two reads, not hundreds
+   of reads that cannot open), and a refused repository is **left exactly as found**: not even the index entries waiting in the journal are written.
    A `repo.json` that is missing or whose check differs does not stop a run. One that does not (another backup, a changed
    object) ends the run before anything is written ("This bucket holds a different backup"); one that is **gone** is written
    again from the phone's own `M` and read back, since nothing else can open the files without it.
@@ -240,7 +242,11 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
 - **One file at a time, as the drive backup does.** The engine hands the target the source (a small `KeyedTarget` seam),
   streams the plaintext into it, and the target encrypts it chunk by chunk and uploads it. Before the plan is made the
   engine asks the target to `prepare` (the reconcile of section 5, when it is due) and asks it, for each ledger row, whether
-  the file is still there (`isThere`: false for what the reconcile found lost, so the planner queues it again).
+  the file is still there (`isThere`). **When the `o/` listing was read (a first use, or the weekly reconcile), a ledger row is believed only if
+  the listing has `o/<id>` and its length is exactly what the row's size implies** (an object that is gone, or cut, is queued again whatever the ledger says);
+  otherwise the ledger is believed, as for a drive. **A ledger row is not kept across repositories:** the rows of a target are cleared when a new
+  repository is made for it, when the master key that is opened for it is not the one stored on the phone, and when the destination is forgotten (an old row names an
+  id from another key, or an object of another bucket, and would make every file read as "Complete").
 - **Part size** = `max(8 MiB, ceil(objectLength / 9000))`; a part is buffered in memory (one at a time) and uploaded
   with its real SHA-256 in `x-amz-content-sha256` (never `UNSIGNED-PAYLOAD`), which the server is expected to check (not
   confirmed for B2: section 12). An object that fits one part is one `PUT`; a bigger one is `CreateMultipartUpload`,
@@ -254,11 +260,16 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
   32-character MD5 must be the MD5 of what was sent (a provider that answers with another form is not compared; one that
   answers a wrong MD5 fails the request, and it is retried). There is **no full read-back** of a cloud copy (it would double
   the traffic); the drive backup's read-back stays for drives.
+- **A stale upload id that cannot be aborted is not a reason to stop.** An answer in the `4xx` range (not `408` or `429`) means the id is gone or this key may not abort:
+  it is forgotten. A busy or unreachable bucket keeps it for the next run, five tries in all, and the run goes on. Another phone's old upload that cannot be listed or aborted is left for the next run. A stop and a withdrawn consent still end the run.
 - **Resume:** the ledger is per file, as for a drive. A half-done big file restarts from zero after a kill (a limit of
   version 1; see section 11 for what a later version may do). An upload id of ours that a kill left is aborted by the next
   run's preflight (the ids are kept in `no_backup/cloud-state.json`); an unfinished upload of **anyone else's** is aborted
   only when it is more than 24 hours old (billed as storage by the provider, and the run of another phone on the same prefix
   is not ours to kill).
+- **What the page says of a loss** is only what is true: a missing or cut object is "N items in the bucket are missing or unreadable"; a segment that cannot be read is "the
+  bucket's list of files is incomplete (N parts of it cannot be read)", which says that the files it listed are not necessarily gone, and stays until a compaction (phase 2).
+  A segment that is gone but whose objects are all there is no loss: the objects are listed, and each one's entry is rebuilt from its own block.
 - **Lost ledger:** a file with no ledger row is looked for by its id, **not** trusted on its looks: an object of `o/<id>` of the
   length the file implies counts as the copy only if its **own metadata block opens** (a ranged read of the first 2088 bytes
   with our key) and names this id, size and modified time. The same length with anything else inside is uploaded again. It is
@@ -272,6 +283,8 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
   `If-None-Match` and `x-amz-tagging` are **not** used (B2 documents the second as rejected, and the first is unconfirmed).
 - **Two writes of one name wait.** A second `PUT` of the same name is made at least a second after the first, and a retry
   of a write waits at least a second whatever `Retry-After` says (a provider can refuse two quick writes of one name).
+- **A key that cannot be read on this phone** (the file is there and the phone's own key does not open it, as after a reset or a restore) has **its own words** and no
+  request is made: it is not "the bucket refused the key".
 - **Errors:** `401`, or `403` with `InvalidAccessKeyId`, `SignatureDoesNotMatch` or `AccessDenied`: the run ends
   (`TargetUnavailable`), worded as "the key, the endpoint **or the phone's date and time** is wrong" (a signature fails for
   all three); `RequestTimeTooSkewed` and `RequestExpired`: the phone's clock is off, the bucket's own `Date` header is used to
