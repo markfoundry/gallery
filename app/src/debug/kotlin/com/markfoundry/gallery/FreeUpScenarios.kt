@@ -60,7 +60,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
     private val readyCounts = counts(verified = 9_790, verifiedBytes = 41_000_000_000L)
     private val refusalOf: FreeUpRefusal? = FreeUpRefusal.entries.firstOrNull { name == "blocked-" + it.name.lowercase().replace("_", "") }
     private var summaryNow: FreeUpSummary = when (name) {
-        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "ready-android11", "ready-allowed" -> readyCounts
+        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "ready-android11", "ready-allowed" -> readyCounts
         "ready-mismatch" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
         "ready-nomatch" -> counts(noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
         "choose-intrash", "result", "card-trash" -> counts(inTrash = 9_790, inTrashBytes = 41_000_000_000L)
