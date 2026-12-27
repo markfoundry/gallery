@@ -1119,7 +1119,8 @@ paragraph above says; where it does, this is the truer one.
   empty and the next Move ended "Could not ask Android". It is now a map of token to requests in the order taken: `take` puts its
   hold on top, `release` removes only its own, and `current` is the latest hold left or `NoRequests`. A release in a configuration
   change or while a move runs still leaves `current` alone, but removes the token's hold either way, so a gone activity's requests
-  never come back from underneath. Tests: A, B, release B gives A's requests; the reverse; three holds and a hold taken again; a gone
+  never come back from underneath. A release under a running move or a configuration change hands `current` to the hold underneath
+  as well, and drops to `NoRequests` only when nothing is left and neither applies. Tests: A, B, release B gives A's requests; the reverse; three holds and a hold taken again; a gone
   activity's hold never returns.
 - *P2-2, the check does not ask for notifications.* Round 6 wrote that Check asks (`FreeUpScreen` registers only the location
   launcher; the worker only checks the permission; Back up now, Convert and Scan now do ask). `PRIVACY.md`, `README.md`,
@@ -1147,6 +1148,10 @@ paragraph above says; where it does, this is the truer one.
 - *P3-6.* The notifications row and the background row name the same six things on every page (a scan, a conversion, a backup, a
   Free up space check, a copy from a drive and a model download, "a download" in the policy): `PRIVACY.md`, `README.md`, the policy, `site/privacy.html`,
   `site/index.html`, `PERMISSIONS.md` and `PrivacyReport.kt`; `PrivacyClaimsTest` compares them.
+- *Emulator, not done:* the lock was held by another builder for the whole 10 minutes the acquire waited (01:42 to 01:52), so the new
+  words were checked by the page tests only. A scenario for the reviewer's case A was added to the harness for the next walk
+  (`result-threw-waiting` with `--es then ask,confirm`: "Waiting for Android", and 15 seconds later, with no tap, "The move stopped
+  with an error."), and `result-threw` and `result-noroom` with `putback` show the other new words.
 - *Not done:* the Play page's section 5 still lists six features and does not list Live Text indexing or the copy from a drive,
   which also run as foreground services; they are not Free up space's and the page was not otherwise touched.
 
@@ -1181,14 +1186,16 @@ scope is handed only the last of two quick changes; the test now records the pag
 showed a false survivor: Gradle does not see that file as an input of the test task and skips the task as up to date when the other
 inputs match its last run; the entry now names its test class so the task always runs, and the result is a kill. K1 to K10 and H11 were
 first named F1 to F10 and H1 and collided with older ids, so they were renamed.
-**Screens round 7 mutation pass.** `mutate_ui.py` has 298 entries (the machine was shared, so only what changed was run): C41, C42 and O8
+**Screens round 7 mutation pass.** `mutate_ui.py` has 299 entries (the machine was shared, so only what changed was run): C41, C42 and O8
 are gone (they mutated `afterFailure`, which is gone), C22, C23, P34, N11, K7, G1, G2, G3, G6, G7 and W4 to W7 were rewritten for the new
-code, and 19 are new (M1 to M13: the finally's refresh, counts given to a thrown move, the holder's order, a take that does not move to
-the top, the put back's button and its words, the page's counts and "empty Trash" line for a thrown move, the two unreadable-list
+code, and 20 are new (M1 to M14: the finally's refresh, counts given to a thrown move, the holder's order, a take that does not move to
+the top, a release under a move that keeps the gone screen's requests, the put back's button and its words, the page's counts and "empty Trash" line for a thrown move, the two unreadable-list
 screens and their words; W8 to W13: a page that says Check asks, the landing page without the conversion, the policy without the
 backup, the Play page listing a Free up space screen, PRIVACY.md without its "do not ask" sentence, the in-app row without the copy from
-a drive). Run, one at a time and alone: M, G, K, H, W, L and S, plus N11, N12, C22, C23 and P34, 81 entries: all killed, none alive.
-The other 217 were not run (their code did not change; their anchors still match once).
+a drive). Run, one at a time and alone: M, G, K, H, W, L and S, plus N11, N12, C22, C23 and P34: 82 entries, all killed, none alive; the 17 on
+`RequestHolder` (H, M3, M4, M14, N11, N12) ran again after its last change. The other 217 were not run: their code did not change,
+their anchors still match once, but four thrown-move tests were rewritten, so an older entry that only one of those killed is not
+verified this round.
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,
