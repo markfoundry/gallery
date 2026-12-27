@@ -152,7 +152,7 @@ interface KeyedTarget : BackupTarget {
 
     /**
      * A run ended as [result]: the destination counts how many runs in a row have ended without reaching it ([BackupEndings.unreachableAfter]),
-     * keeps the count for the next run, and answers it (this run included). A target that keeps no such count answers zero.
+     * keeps the count for the next run, and answers it (this run included, and zero once the series of retries is over: [BackupEndings.unreachableToKeep]). A target that keeps no such count answers zero.
      */
     fun noteEnd(result: BackupResult): Int = 0
 

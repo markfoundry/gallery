@@ -498,12 +498,9 @@ class BucketBackupTarget(
         code.wipe()
     }
 
-    override fun noteEnd(result: BackupResult): Int {
-        val count = BackupEndings.unreachableAfter(state.unreachableRuns(), result)
-        // The count of this ending is what decides the retry; what is kept is zero once the series is over, so the next press is a new series.
-        state.setUnreachableRuns(BackupEndings.unreachableToKeep(result, count))
-        return count
-    }
+    /** What is kept (and answered) is zero once the series is over ([BackupEndings.unreachableToKeep]): no retry follows it, and the next press is a new series. */
+    override fun noteEnd(result: BackupResult): Int =
+        state.setUnreachableRuns(BackupEndings.unreachableToKeep(result, BackupEndings.unreachableAfter(state.unreachableRuns(), result)))
 
     override fun finishRun() {
         // A run that ended before it looked (a stop, a hold) writes down what it started with: nothing changes.
