@@ -780,8 +780,11 @@ screens do now:
   `stillInTrash > 0` (or busy) keeps the result and its "Put them back" button; gone alone drops them. Busy says only that it is busy.
   Tests: gone only, gone and still, all three, in the words and in the controller.
 - *The figure under "Moved N items to Trash."* uses `PutBackResult.stillInTrash` of the last put back of this move (`FreeUpUi.putBackBatch`
-  and `putBackLeft`, valid only for the result with that batch) when there is one: fewer than were moved says "N GB is in Trash now",
-  even when older items make the journal's count larger. Without one it is the round 3 comparison.
+  and `putBackLeft`, valid only for the result with that batch; a busy answer keeps the last count). Fewer than were moved: if the journal
+  holds no more than those left (`1..left` in Trash) "N GB is in Trash now. It will be free when Trash is emptied, on 26 Jan."; if
+  older items are in Trash too the journal's bytes are not this move's (they could even be more than the move's own, so the figure would
+  grow after a put back), and the line is only the count: "50 of them are still in Trash." (`PutBackResult` has no bytes). Without a put
+  back of this move it is the round 3 comparison of the journal's count with the move's.
 - *No "N of M" in the ending of a move.* A photo whose Restore was declined after a late Allow is in no count of the result, so a total
   made of the counts can be one short. The lines say their own counts: "2,000 moved to Trash. 500 items stay on this phone, not moved
   yet." / "Stopped: 4,000 moved to Trash. 5,790 items stay on this phone, not moved yet." (`FreeUpText.total` is gone). The moving line
@@ -811,6 +814,13 @@ line), and C2 (`move != null` inside the confirm: the confirm cannot be up while
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,
 which answers a named scenario and never opens MediaStore, a drive or a backup file; its scenario names are in the activity's
 header. A guard test checks that neither file is in `src/main` and that the manifest entry is the debug one.
+
+**Seen on the emulator in round 4** (emulator-5556, debug build, harness, light, normal font): `result-rest` ("2,000 moved to Trash. 7,790 items
+stay on this phone, checked until 28 Dec, not moved yet." with "Move 7,790 to Trash"), `result-stopped` ("Stopped: 4,000 moved to Trash.
+5,790 items stay on this phone, checked until 28 Dec, not moved yet." with "Go on"), and `result-putbackgone` (back 9,000, gone 200, still in
+Trash 590: "Put back 9,000 of 9,790 items. 200 were already gone from Trash. 590 are still in Trash. Tap Put them back again for them.", the
+button still there, "2.4 GB is in Trash now" under the headline). Not seen on the emulator, JVM tests only: older items in Trash beside the
+move's own (the count-only line), a busy put back, and the engine's real `PutBackResult`.
 
 **Seen on the emulator in round 3** (API 35, emulator-5556, the debug build, harness scenarios, light, normal font): the two new
 refusals (`blocked-clouddestination`, `blocked-inandroidfolder`: the words fit, one button "Back up photos"), a result with items no longer
