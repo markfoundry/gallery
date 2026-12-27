@@ -206,11 +206,11 @@ class FreeUpController(
             // A read that was slower than a newer choice ends here: the newer read applies its own numbers, and this one's would be for
             // choices that are no longer the page's (the 30 days landing after the 90).
             if (it.options != options) return@change it
-            // A result stays while something of it is in Trash or waits for Android. One that moved nothing and got no answer is over once
-            // nothing waits; one that moved something is not (an Allow that lands later puts the rest in Trash, and Put them back is for those).
+            // A result stays while the journal holds photos in Trash or waiting for Android: a late Allow puts a move's photos in Trash whatever
+            // the move said, and Put them back is for those. With nothing there it is over, unless it moved nothing and waits for nothing (a
+            // "no", a stop, "could not ask": the page says what happened and what to do, until Done).
             val result = it.result?.takeIf { r ->
-                it.move != null || it.moveFailed ||
-                    ((r.moved == 0 || summary.inTrash > 0 || summary.moving > 0) && (r.moved > 0 || summary.moving > 0 || !(r.end == MoveEnd.NO_ANSWER || r.waiting > 0)))
+                it.move != null || it.moveFailed || summary.moving > 0 || summary.inTrash > 0 || (r.moved == 0 && r.end != MoveEnd.NO_ANSWER && r.waiting == 0)
             }
             // What a put back said belongs to its result and to the journal as it was then.
             // And to the photos that were being settled then: when that count has moved on (an Allow landed), its words are the past.
@@ -457,7 +457,7 @@ class FreeUpController(
                     val more = r.busy || (r.stillInTrash > 0 && !stalled) || unsettled
                     // With nothing to put back now and the same answer to get, only a change in the journal gives a tap anything to do.
                     val waits = unsettled && (stalled || (r.back == 0 && r.stillInTrash == 0))
-                    val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled)
+                    val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled, waits = waits)
                     val note = if (r.busy) {
                         (before ?: PutBackNote(text, batch, 0, 0, inTrashAt = old.summary.inTrash)).copy(text = text)
                     } else {
@@ -473,10 +473,11 @@ class FreeUpController(
 
     /**
      * The answer of Android's permission dialog for photo locations (asked from "Allow photo locations"). Granted: ask the engine again,
-     * and let go of a result that ended because the access was gone. Not granted: the next button is the phone's settings page.
+     * and let go of a result that ended because the access was gone, unless it holds photos in Trash (then it stays, with Put them back,
+     * until Done). Not granted: the next button is the phone's settings page.
      */
     fun locationAnswered(granted: Boolean) {
-        change { it.copy(locationAsked = !granted, result = it.result?.takeUnless { r -> granted && r.end == MoveEnd.LOCATION_ACCESS_LOST }) }
+        change { it.copy(locationAsked = !granted, result = it.result?.takeUnless { r -> granted && r.end == MoveEnd.LOCATION_ACCESS_LOST && r.moved == 0 && r.waiting == 0 }) }
         tryAgain()
     }
 
