@@ -1768,6 +1768,26 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun aBusyPutBackNoteCarriesTheCountOfPhotosBeingSettledOfTheAnswerBeforeItAndGoesWithIt() {
+        movedTwoHundred()
+        engine.putBackAnswer = 120
+        engine.putBackStill = 80
+        engine.summaryAnswer = aSummary(inTrash = 80, inTrashBytes = 1, moving = 7)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("not busy") { !c.ui.value.busy }
+        // A busy engine says only that, and the count of the tap before (80 left, with seven being settled) stays.
+        engine.putBackBusy = true
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the busy notice") { c.ui.value.putBack?.text == "Free up space is busy. Try again in a moment." }
+        assertEquals(80, c.ui.value.putBack?.left)
+        // The photos are settled: the count it carried was true of seven being settled, and goes the way the answer's note would have.
+        engine.summaryAnswer = aSummary(inTrash = 80, inTrashBytes = 1, moving = 0)
+        c.refresh()
+        waitFor("the read") { c.ui.value.summary.moving == 0 }
+        assertNull(c.ui.value.putBack)
+    }
+
+    @Test
     fun aSecondPutBackThatChangedNothingAndLeavesTheSameOnesInTrashEndsTheButtonAndSaysWhereTheyAre() {
         movedTwoHundred()
         // A photo whose Trash row cannot be read stays in Trash however often this is tapped.
