@@ -48,6 +48,9 @@ object VaultCopy {
         return if (sec < 60) "Try again in $sec second${s(sec)}" else ((sec + 59) / 60).let { "Try again in $it minute${s(it)}" }
     }
 
+    /** Under the Dot lockout counter, which already shows the time left: why the keys are off, with no second countdown. */
+    const val LOCKOUT_REASON = "Too many wrong PINs. Try again when the counter reaches zero"
+
     /** The time left as a clock ("0:30", "2:05"), rounded up to the second: the Dot lockout counter. */
     fun countdown(ms: Long): String {
         val sec = ((ms + 999) / 1000).coerceAtLeast(0)
