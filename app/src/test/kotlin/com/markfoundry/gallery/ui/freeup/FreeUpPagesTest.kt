@@ -449,12 +449,43 @@ class FreeUpPagesTest {
 
     @Test
     fun noAnswerSeenSaysToOpenFreeUpSpaceAgainAndOffersNothingToTap() {
-        val p = page(loaded().copy(result = MoveResult(MoveEnd.NO_ANSWER, notMoved = 0, waiting = 200)))
+        val p = page(loaded(summary = aSummary(moving = 200)).copy(result = MoveResult(MoveEnd.NO_ANSWER, notMoved = 0, waiting = 200)))
         val note = p.notes().single()
         assertEquals(FreeUpText.NO_ANSWER, note.text)
         assertEquals(NoteTone.INFO, note.tone)
         assertTrue(note.actions.isEmpty())
         assertEquals(listOf(FreeUpAction.DONE), p.buttons()!!.secondary.map { it.action })
+    }
+
+    @Test
+    fun noAnswerAndWaitingAreSaidOnlyWhileTheJournalStillHoldsPhotosForAndroid() {
+        val r = MoveResult(MoveEnd.NO_ANSWER, moved = 200, movedBytes = 2_000, waiting = 200, batch = "m1")
+        val waiting = page(loaded(summary = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 200)).copy(result = r))
+        assertEquals(listOf(FreeUpText.NO_ANSWER), waiting.notes().map { it.text })
+        assertTrue(waiting.texts().any { it.contains("200 are waiting for Android") })
+        // Before any read after the move (the summary is the one from before it) nothing is known of what waits: the lines are said.
+        val unread = page(loaded(summary = aSummary(moving = 0)).copy(result = r, resultInTrash = -1))
+        assertEquals(listOf(FreeUpText.NO_ANSWER), unread.notes().map { it.text })
+        assertTrue(unread.texts().any { it.contains("200 are waiting for Android") })
+        // An Allow landed and a read after the move shows it: all 400 are in Trash and nothing waits, so neither line is true.
+        val landed = page(loaded(summary = aSummary(inTrash = 400, inTrashBytes = 4_000, moving = 0)).copy(result = r, resultInTrash = 400))
+        assertEquals("Moved 200 items to Trash.", landed.headline().big)
+        assertTrue(landed.notes().none { it.text == FreeUpText.NO_ANSWER })
+        assertTrue(landed.texts().none { it.contains("waiting for Android") })
+        assertTrue(FreeUpAction.PUT_BACK in landed.actions())
+        assertTrue(FreeUpAction.OPEN_TRASH in landed.actions())
+    }
+
+    @Test
+    fun putThemBackLooksDeadOnlyWhileTheNoteOfTheLastTapSaysThereIsNothingForAnotherTapToDo() {
+        val r = MoveResult(MoveEnd.NO_ROOM, moved = 400, movedBytes = 4_000, batch = "m1")
+        val s = aSummary(inTrash = 0, moving = 200)
+        fun button(note: PutBackNote?) = page(loaded(summary = s).copy(result = r, putBack = note)).buttons()!!.secondary.single { it.action == FreeUpAction.PUT_BACK }
+        assertTrue(button(null).enabled)
+        assertTrue(button(PutBackNote("x", "m1", 0, 0, back = 200, movingAt = 200)).enabled)
+        assertFalse(button(PutBackNote("x", "m1", 0, 0, back = 0, movingAt = 200, waits = true)).enabled)
+        // A note of another batch says nothing of this result's button.
+        assertTrue(button(PutBackNote("x", "m0", 0, 0, back = 0, movingAt = 200, waits = true)).enabled)
     }
 
     @Test
@@ -543,7 +574,7 @@ class FreeUpPagesTest {
     @Test
     fun aMoveThatThrewSaysItStoppedAndWhereToLookWithNoCountAndNoFigure() {
         // Whatever the result or the journal holds, no number is said: a difference of two reads is not this move's.
-        val withCounts = MoveResult(MoveEnd.NO_ANSWER, moved = 120, movedBytes = 120_000, waiting = 30)
+        val withCounts = MoveResult(MoveEnd.NO_ANSWER, moved = 120, movedBytes = 120_000, waiting = 30, alreadyInTrash = 3)
         for (r in listOf(withCounts, MoveResult(MoveEnd.NO_ANSWER))) {
             val p = page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 120_000)).copy(result = r, moveFailed = true))
             assertEquals(FreeUpStep.RESULT, p.step)

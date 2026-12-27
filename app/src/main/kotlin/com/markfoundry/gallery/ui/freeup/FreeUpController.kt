@@ -206,9 +206,11 @@ class FreeUpController(
             // A read that was slower than a newer choice ends here: the newer read applies its own numbers, and this one's would be for
             // choices that are no longer the page's (the 30 days landing after the 90).
             if (it.options != options) return@change it
-            // A result stays while something of it is in Trash or waits for Android; one that ended with no answer is over once nothing waits.
+            // A result stays while something of it is in Trash or waits for Android. One that moved nothing and got no answer is over once
+            // nothing waits; one that moved something is not (an Allow that lands later puts the rest in Trash, and Put them back is for those).
             val result = it.result?.takeIf { r ->
-                it.move != null || it.moveFailed || ((r.moved == 0 || summary.inTrash > 0 || summary.moving > 0) && (summary.moving > 0 || !(r.end == MoveEnd.NO_ANSWER || r.waiting > 0)))
+                it.move != null || it.moveFailed ||
+                    ((r.moved == 0 || summary.inTrash > 0 || summary.moving > 0) && (r.moved > 0 || summary.moving > 0 || !(r.end == MoveEnd.NO_ANSWER || r.waiting > 0)))
             }
             // What a put back said belongs to its result and to the journal as it was then.
             // And to the photos that were being settled then: when that count has moved on (an Allow landed), its words are the past.
@@ -394,6 +396,9 @@ class FreeUpController(
         }
     }
 
+    /** What the shell's requests have shown or could not show so far: it moves when a tap sent a request, answered or not. */
+    private fun requestsSent(): Int = forwarding.answered + forwarding.unasked
+
     private suspend fun summaryOrNull(): FreeUpSummary? = try {
         engine.summary()
     } catch (e: CancellationException) {
@@ -424,39 +429,42 @@ class FreeUpController(
     fun putBack() {
         val s = state.value
         val batch = s.result?.batch.orEmpty()
-        if (batch.isEmpty() || s.busy || s.move != null) return
+        // Not while the last tap left nothing to do until the journal changes (the button looks it): each tap after that needs a change.
+        if (batch.isEmpty() || s.busy || s.move != null || s.putBack?.takeIf { it.batch == batch }?.waits == true) return
         change { it.copy(busy = true) }
         launchSafely("putBack") {
             try {
+                val sent = requestsSent()
                 val r = engine.putBack(forwarding, batch)
-                // The journal as this put back left it, read before the page changes. Photos it still holds as MOVING (the last batch of a
-                // move that ended with no room or got no answer, or another move's) are said without a count. They keep the result and its
-                // button only when this tap did put some back: a tap that changed nothing is not offered again for photos the engine could
-                // not settle (that would be a button that never ends).
-                val summary = summaryOrNull()
-                val unsettled = (summary?.moving ?: 0) > 0
+                val asked = requestsSent() != sent
+                // The journal as this put back left it, read once: the page and the note both go by that read. A note made from an earlier
+                // read than the page's is dropped at once when an Allow landed between the two, and the page then claims nothing was said.
+                loadQuietly()
                 change { old ->
+                    val moving = old.summary.moving
+                    val unsettled = moving > 0
                     // A busy engine says nothing of the items: the last count it gave (and the journal it was about) is kept.
                     val before = old.putBack?.takeIf { it.batch == batch }
-                    val idle = r.back == 0
-                    // The same answer again (nothing came back, the same ones are left) with the journal as it was: a photo whose Trash row
-                    // cannot be read stays in Trash however often this is tapped. One idle tap is allowed (a request declined can be asked again).
-                    val stalled = !r.busy && idle && r.stillInTrash > 0 && before?.idle == true && before.left == r.stillInTrash
-                    // Some still in Trash (a request declined, Android takes 200 a time), some put back with others unsettled, or the engine
-                    // busy: the result stays, with its button, so a second tap puts back the rest.
-                    val more = r.busy || (r.stillInTrash > 0 && !stalled) || (unsettled && r.back > 0)
+                    // Tied to the photos being settled only when the words say so: it goes when that count moves on.
+                    val movingAt = if (unsettled) moving else -1
+                    // The same answer again (back, left, photos being settled) and no request went out for either tap: a photo whose Trash
+                    // row cannot be read stays in Trash, and a full disk puts nothing in the journal, however often this is tapped. A declined
+                    // Restore or a dialog that could not open sent a request, and the next tap may raise a working one: never the same answer
+                    // (the note of a tap that sent a request has no back count, so no tap after it equals it).
+                    val stalled = !r.busy && !asked && before != null && before.back == r.back && before.left == r.stillInTrash && before.movingAt == movingAt
+                    // Some still in Trash, or photos being settled (the last batch of a move that ended with no room or got no answer, or
+                    // another move's): the result stays, so what settles into Trash has its button, and a second tap puts back the rest.
+                    val more = r.busy || (r.stillInTrash > 0 && !stalled) || unsettled
+                    // With nothing to put back now and the same answer to get, only a change in the journal gives a tap anything to do.
+                    val waits = unsettled && (stalled || (r.back == 0 && r.stillInTrash == 0))
                     val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled)
                     val note = if (r.busy) {
-                        PutBackNote(text, batch, before?.left ?: 0, before?.gone ?: 0, before?.inTrashAt ?: -1, before?.idle ?: false, before?.movingAt ?: -1)
+                        (before ?: PutBackNote(text, batch, 0, 0, inTrashAt = old.summary.inTrash)).copy(text = text)
                     } else {
-                        // Tied to the photos being settled now, with the words or without: it goes when that count moves on.
-                        PutBackNote(text, if (more) batch else "", r.stillInTrash, r.gone, idle = idle, movingAt = if (unsettled) summary?.moving ?: -1 else -1)
+                        PutBackNote(text, if (more) batch else "", r.stillInTrash, r.gone, old.summary.inTrash, if (asked) -1 else r.back, movingAt, waits)
                     }
-                    old.copy(result = if (more) old.result else null, choosing = if (more) old.choosing else false, putBack = note, summary = summary ?: old.summary)
+                    old.copy(result = if (more) old.result else null, choosing = if (more) old.choosing else false, putBack = note)
                 }
-                loadQuietly()
-                // The journal as this put back left it: when it is not that any more (the items were deleted or restored), its words go.
-                change { it.copy(putBack = it.putBack?.let { n -> if (n.inTrashAt < 0) n.copy(inTrashAt = it.summary.inTrash) else n }) }
             } finally {
                 change { it.copy(busy = false) }
             }

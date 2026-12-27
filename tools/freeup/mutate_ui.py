@@ -8,7 +8,9 @@ are written back and `git diff --quiet` must hold (never `git checkout`).
     tools/freeup/mutate_ui.py 'C*'       a family (C controller, P pages, X text, F folders and freed list, U guards, W wiring)
 """
 import os
+import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mutate  # noqa: E402
@@ -41,8 +43,9 @@ UI = [
     ("C17 stale result kept", [(C, "val result = it.result?.takeIf { r ->\n", "val result = it.result?.takeIf { r -> true ||\n")], []),
     ("C18 recovery is given the screen's requests", [(C, "engine.recover(null)", "engine.recover(forwarding)")], []),
     ("C19 put back the wrong batch", [(C, 'engine.putBack(forwarding, batch)', 'engine.putBack(forwarding, "")')], []),
-    ("C20 put back with no move seen", [(C, "if (batch.isEmpty() || s.busy || s.move != null) return", "if (s.busy || s.move != null) return")], []),
-    ("C21 put back twice", [(C, "if (batch.isEmpty() || s.busy || s.move != null) return", "if (batch.isEmpty() || s.move != null) return")], []),
+    ("C20 put back with no move seen", [(C, 'if (batch.isEmpty() || s.busy || s.move != null || s.putBack?.takeIf { it.batch == batch }?.waits == true) return', 'if (s.busy || s.move != null || s.putBack?.takeIf { it.batch == batch }?.waits == true) return')], []),
+    ("C21 put back twice", [(C, 'if (batch.isEmpty() || s.busy || s.move != null || s.putBack?.takeIf { it.batch == batch }?.waits == true) return', 'if (batch.isEmpty() || s.move != null || s.putBack?.takeIf { it.batch == batch }?.waits == true) return')], []),
+    ("C50 a put back is asked for while the last tap left nothing to do", [(C, 'if (batch.isEmpty() || s.busy || s.move != null || s.putBack?.takeIf { it.batch == batch }?.waits == true) return', 'if (batch.isEmpty() || s.busy || s.move != null) return')], []),
     ("C22 a failed move says done", [(C, '                val result = ended ?: MoveResult(MoveEnd.NO_ANSWER)\n', '                val result = ended ?: MoveResult(MoveEnd.DONE)\n')], []),
     ("C23 an Error leaves the page on moving", [(C, '                change { it.copy(move = null) }\n                loadQuietly()\n            }', '                loadQuietly()\n            }')], []),
     ("C24 move total unknown", [(C, "move = MoveRun(0, s.summary.verified)", "move = MoveRun(0, 0)")], []),
@@ -161,6 +164,10 @@ UI = [
     ("P42 lost location has no button after a check", [(P, "            end == CheckEnd.LOCATION_ACCESS_LOST -> listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale))\n", "")], []),
     ("P43 a move that threw says waiting from a journal read before the move", [(P, "val waitingNow = s.moving > 0 && ui.resultInTrash >= 0", "val waitingNow = s.moving > 0")], []),
     ("P44 a move that threw says waiting only after a read that found photos in Trash", [(P, "val waitingNow = s.moving > 0 && ui.resultInTrash >= 0", "val waitingNow = s.moving > 0 && ui.resultInTrash > 0")], []),
+    ("P45 the lines of waiting for Android are said after the Allow landed", [(P, "leftLines(if (nothingWaits) r.copy(waiting = 0) else r, drive, locale)", "leftLines(r, drive, locale)")], []),
+    ("P46 Put them back looks dead for another batch's note", [(P, "ui.putBack?.takeIf { it.batch == r.batch }?.waits != true", "ui.putBack?.waits != true")], []),
+    ("P47 Put them back never looks dead", [(P, " && ui.putBack?.takeIf { it.batch == r.batch }?.waits != true", "")], []),
+    ("P48 the page says nothing waits from a summary from before the move", [(P, "val nothingWaits = s.moving == 0 && ui.resultInTrash >= 0", "val nothingWaits = s.moving == 0")], []),
     ("X30 after a restart the confirm says nothing of favorites", [(X, "checkedWith == null -> \"Favorites and photos in private folders are moved too if you chose to check them.\"", "checkedWith == null -> null")], []),
     ("X31 another drive is named as the backup drive", [(U + "FreedList.kt", "val name = nameOf(items) ?: driveName.takeIf { current }", "val name = nameOf(items) ?: driveName")], []),
     ("X32 the same folder on another volume is the same drive", [(U + "FreedList.kt", "destination != null && r.target == destination.target && r.stamp == destination.stamp", "destination != null && r.target == destination.target")], []),
@@ -176,8 +183,8 @@ UI = [
     ("X42 the freed row says freed", [(X, "\"${SizeFormat.bytes(sizeBytes, locale)}, noticed gone on ${day(", "\"${SizeFormat.bytes(sizeBytes, locale)}, freed ${day(")], []),
     ("X43 Choose does not say checking moves nothing", [(X, "\"Checking moves nothing. It reads every copy", "\"It reads every copy")], []),
     ("X44 a copy just written says check again tomorrow", [(X, "then check again after a day\"", "then check again tomorrow\"")], []),
-    ("X45 the settling words are said when nothing is left to put back", [(X, "            !unsettled || stalled || (r.back <= 0 && r.stillInTrash <= 0) -> \"\"\n", "            !unsettled || stalled -> \"\"\n")], []),
-    ("X46 the settling words are said after a put back that changed nothing twice", [(X, "            !unsettled || stalled || (r.back <= 0 && r.stillInTrash <= 0) -> \"\"\n", "            !unsettled || (r.back <= 0 && r.stillInTrash <= 0) -> \"\"\n")], []),
+    ("X45 the settling words are said with no photos being settled", [(X, '            !unsettled -> ""\n', '            false -> ""\n')], []),
+    ("X46 the tap again is said after a put back that changed nothing twice", [(X, "r.back > 0 && r.stillInTrash <= 0 && !stalled -> ", "r.back > 0 && r.stillInTrash <= 0 -> ")], []),
     ("X47 a put back that changed nothing twice says yet", [(X, "            r.stillInTrash > 0 && stalled -> \"Nothing was put back.\"\n", "")], []),
     ("X48 a put back that changed nothing twice still says to tap again", [(X, "still in Trash. Open Trash to see which ", "still in Trash. Tap Put them back to try again. Open Trash to see which ")], []),
     ("F10 an unreadable journal ends the app", [(C, '    } catch (e: Exception) {\n        Log.w(TAG, "$what: failed ${e.javaClass.simpleName}")\n        null', '    } catch (e: java.io.IOException) {\n        Log.w(TAG, "$what: failed ${e.javaClass.simpleName}")\n        null')], []),
@@ -203,9 +210,9 @@ UI = [
     ("U18 a turn stops a move", [(U + "FreeUpScreen.kt", "LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (activity?.isChangingConfigurations != true) controller.requestStop() }", "LifecycleEventEffect(Lifecycle.Event.ON_STOP) { controller.requestStop() }")], []),
     ("W2 the card pushes the screen twice", [(mutate.M + "ui/AppRoot.kt", "onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } }) }", "onOpenFreeUp = { nav.navigate(Route.FREEUP) }) }")], []),
     # Engine round 3.
-    ("R1 a put back that left some drops the result", [(C, "val more = r.busy || (r.stillInTrash > 0 && !stalled) || (unsettled && r.back > 0)", "val more = false")], []),
-    ("R2 a put back that left some drops the result when not busy", [(C, "val more = r.busy || (r.stillInTrash > 0 && !stalled) || (unsettled && r.back > 0)", "val more = r.busy")], []),
-    ("R3 a busy put back drops the result", [(C, "val more = r.busy || (r.stillInTrash > 0 && !stalled) || (unsettled && r.back > 0)", "val more = (r.stillInTrash > 0 && !stalled) || (unsettled && r.back > 0)")], []),
+    ("R1 a put back that left some drops the result", [(C, 'val more = r.busy || (r.stillInTrash > 0 && !stalled) || unsettled', "val more = false")], []),
+    ("R2 a put back that left some drops the result when not busy", [(C, 'val more = r.busy || (r.stillInTrash > 0 && !stalled) || unsettled', "val more = r.busy")], []),
+    ("R3 a busy put back drops the result", [(C, 'val more = r.busy || (r.stillInTrash > 0 && !stalled) || unsettled', "val more = (r.stillInTrash > 0 && !stalled) || unsettled")], []),
     ("R25 a put back that changed nothing twice keeps its button", [(C, "val more = r.busy || (r.stillInTrash > 0 && !stalled) ||", "val more = r.busy || r.stillInTrash > 0 ||")], []),
     ("R4 the last choices are read on every load", [(C, "if (seeded || seeding) return", "if (seeding) return")], []),
     ("R5 the last choices overwrite a choice made first", [(C, "options = if (it.options == FreeUpOptions()) saved else it.options", "options = saved")], []),
@@ -239,17 +246,28 @@ UI = [
     ("S32 gone with nothing back says nothing was put back yet", [(X, '            r.stillInTrash > 0 -> "Nothing was put back yet."', '            r.stillInTrash >= 0 -> "Nothing was put back yet."')], []),
     ("S33 the journal's bytes are said with older items in Trash", [(P, "if (s.inTrash in 1..ownLeft) FreeUpText.inTrashNowWillBeFree(", "if (true) FreeUpText.inTrashNowWillBeFree(")], []),
     ("S34 the journal reading nothing is said as 0 B", [(P, "if (s.inTrash in 1..ownLeft)", "if (s.inTrash in 0..ownLeft)")], []),
-    ("S35 a busy tap forgets the count of the tap before", [(C, "PutBackNote(text, batch, before?.left ?: 0, before?.gone ?: 0, before?.inTrashAt ?: -1, before?.idle ?: false, before?.movingAt ?: -1)", "PutBackNote(text, batch, 0, 0, -1, before?.idle ?: false, before?.movingAt ?: -1)")], []),
+    ("S35 a busy tap forgets the count of the tap before", [(C, '(before ?: PutBackNote(text, batch, 0, 0, inTrashAt = old.summary.inTrash)).copy(text = text)', "PutBackNote(text, batch, 0, 0, inTrashAt = old.summary.inTrash)")], []),
     ("S36 one of them says are", [(X, '${if (count == 1) "is" else "are"} still in Trash."', 'are still in Trash."')], []),
     ("S37 the count of them is not said", [(X, '"${n(count, locale)} of them ${if (count == 1)', '"Some of them ${if (count == 1)')], []),
-    ("S38 a busy tap forgets that the tap before changed nothing", [(C, "before?.inTrashAt ?: -1, before?.idle ?: false, before?.movingAt ?: -1)", "before?.inTrashAt ?: -1, false, before?.movingAt ?: -1)")], []),
-    ("S39 a busy tap forgets the photos being settled its note was about", [(C, "before?.idle ?: false, before?.movingAt ?: -1)", "before?.idle ?: false, -1)")], []),
-    ("S40 a put back note is not tied to the photos being settled", [(C, "movingAt = if (unsettled) summary?.moving ?: -1 else -1)", "movingAt = -1)")], []),
+    ("S38 a busy tap forgets what the tap before put back", [(C, ".copy(text = text)", ".copy(text = text, back = -1)")], []),
+    ("S39 a busy tap forgets the photos being settled its note was about", [(C, ".copy(text = text)", ".copy(text = text, movingAt = -1)")], []),
+    ("S40 a put back note is not tied to the photos being settled", [(C, "old.summary.inTrash, if (asked) -1 else r.back, movingAt, waits)", "old.summary.inTrash, if (asked) -1 else r.back, -1, waits)")], []),
     ("S41 the page keeps a put back note whatever the count of photos being settled", [(C, "(n.movingAt < 0 || n.movingAt == summary.moving) &&", "true &&")], []),
-    ("S42 a put back note never records that nothing came back", [(C, "r.gone, idle = idle, movingAt", "r.gone, idle = false, movingAt")], []),
-    ("S43 the same answer is any answer that put nothing back", [(C, "before?.idle == true && before.left == r.stillInTrash", "before?.idle == true")], []),
-    ("S44 the same answer needs no earlier tap that put nothing back", [(C, "before?.idle == true && before.left == r.stillInTrash", "before?.left == r.stillInTrash")], []),
-    ("S45 every put back counts as one that put nothing back", [(C, "val idle = r.back == 0", "val idle = true")], []),
+    ("S42 a put back note never records what came back", [(C, "old.summary.inTrash, if (asked) -1 else r.back, movingAt, waits)", "old.summary.inTrash, -1, movingAt, waits)")], []),
+    ("S57 a tap that sent a request can be the first of the same answer", [(C, "if (asked) -1 else r.back, movingAt, waits)", "r.back, movingAt, waits)")], []),
+    ("S43 the same answer ignores what came back", [(C, "before.back == r.back && ", "")], []),
+    ("S44 the same answer ignores what is left", [(C, "before.left == r.stillInTrash && ", "")], []),
+    ("S45 the same answer ignores the photos being settled", [(C, " && before.movingAt == movingAt", "")], []),
+    ("S47 the same answer is one that sent a request", [(C, "val stalled = !r.busy && !asked && ", "val stalled = !r.busy && ")], []),
+    ("S48 no put back ever sent a request", [(C, "val asked = requestsSent() != sent", "val asked = false")], []),
+    ("S49 only an answered dialog is a request", [(C, "private fun requestsSent(): Int = forwarding.answered + forwarding.unasked", "private fun requestsSent(): Int = forwarding.answered")], []),
+    ("S50 only a dialog that could not open is a request", [(C, "private fun requestsSent(): Int = forwarding.answered + forwarding.unasked", "private fun requestsSent(): Int = forwarding.unasked")], []),
+    ("S51 a tap with photos being settled always has nothing to do", [(C, "val waits = unsettled && (stalled ||", "val waits = unsettled && (true ||")], []),
+    ("S52 a tap that put some back has nothing to do", [(C, "val waits = unsettled && (stalled || (r.back == 0 && r.stillInTrash == 0))", "val waits = unsettled")], []),
+    ("S53 the same answer is not a tap with nothing to do", [(C, "val waits = unsettled && (stalled ||", "val waits = unsettled && (")], []),
+    ("S54 a tap that put nothing back with some in Trash has nothing to do", [(C, "(r.back == 0 && r.stillInTrash == 0))", "(r.back == 0))")], []),
+    ("S55 an idle tap with nothing left has something to do", [(C, "val waits = unsettled && (stalled || (r.back == 0 && r.stillInTrash == 0))", "val waits = unsettled && stalled")], []),
+    ("S56 the put back reads the journal a second time", [(C, "                loadQuietly()\n                change { old ->\n                    val moving", "                loadQuietly()\n                engine.summary()\n                change { old ->\n                    val moving")], []),
     # Round 5: the Back up page.
     ("B2 the Back up page row leads from every destination", [(mutate.M + "ui/backup/BackupEntry.kt", 'if (FreeUpRow.shown(config)) {\n                item(key = "freeup")', 'if (true) {\n                item(key = "freeup")')], []),
     ("B3 the Back up page says the app never deletes", [(mutate.M + "ui/backup/BackupEntry.kt", '"Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, " +', '"${AppInfo.NAME} never deletes anything from this phone. Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, " +')], []),
@@ -262,10 +280,11 @@ UI = [
     ("L1 a put back's words outlive their result", [(C, "(if (n.batch.isEmpty()) n.left <= 0 || sameTrash else result != null && result.batch == n.batch && sameTrash)", "true")], []),
     ("L2 a put back's words outlive their journal", [(C, "val sameTrash = n.inTrashAt < 0 || n.inTrashAt == summary.inTrash", "val sameTrash = true")], []),
     ("L4 a note that ended the result and says how many are in Trash outlives the count", [(C, "(if (n.batch.isEmpty()) n.left <= 0 || sameTrash else", "(if (n.batch.isEmpty()) true else")], []),
-    ("L3 the journal after a put back is not recorded", [(C, "if (n.inTrashAt < 0) n.copy(inTrashAt = it.summary.inTrash) else n", "n")], []),
+    ("L3 the journal after a put back is not recorded", [(C, "r.stillInTrash, r.gone, old.summary.inTrash, if (asked)", "r.stillInTrash, r.gone, -1, if (asked)")], []),
     ("H1 a figure under the headline is said after the journal changed", [(P, "                    changedSince -> null\n", "                    false -> null\n")], []),
     ("H2 the journal at the move's end is forgotten at each read", [(C, "else if (it.resultInTrash < 0) summary.inTrash else it.resultInTrash,", "else summary.inTrash,")], []),
-    ("C48b a result with no answer lives for ever", [(C, "(summary.moving > 0 || !(r.end == MoveEnd.NO_ANSWER || r.waiting > 0))", "true")], []),
+    ("C48b a result with no answer lives for ever", [(C, "(r.moved > 0 || summary.moving > 0 || !(r.end == MoveEnd.NO_ANSWER || r.waiting > 0))", "true")], []),
+    ("C51 a result that moved something is let go for want of an answer", [(C, "(r.moved > 0 || summary.moving > 0 ||", "(summary.moving > 0 ||")], []),
     ("O1 an older read overwrites a newer", [(C, "if (it.options != options) return@change it", "if (false) return@change it")], []),
     ("O2 the confirm says this window's memory of the choices", [(C, "checkedWith = saved ?: it.checkedWith)", "checkedWith = it.checkedWith)")], []),
     ("O3 the library is read under a running move", [(C, "val offer = if (running) state.value.offer else engine.offer(options)", "val offer = engine.offer(options)")], []),
@@ -306,10 +325,10 @@ UI = [
     ("M2 a move that threw is given counts from the journal", [(C, "val result = ended ?: MoveResult(MoveEnd.NO_ANSWER)", "val result = ended ?: MoveResult(MoveEnd.NO_ANSWER, moved = summary?.inTrash ?: 0, waiting = summary?.moving ?: 0)")], []),
     ("M3 the holder's current is the oldest hold, not the latest", [(U + "RequestHolder.kt", "held.values.lastOrNull()", "held.values.firstOrNull()")], []),
     ("M4 a hold taken again keeps its old place", [(U + "RequestHolder.kt", "        held.remove(token)\n        held[token] = requests", "        held[token] = requests")], []),
-    ("M5 a put back with photos still being settled lets the result go after some came back", [(C, "(unsettled && r.back > 0)", "false")], []),
+    ("M5 a put back with photos still being settled lets the result go after nothing came back", [(C, "(r.stillInTrash > 0 && !stalled) || unsettled", "(r.stillInTrash > 0 && !stalled) || (unsettled && r.back > 0)")], []),
     ("M6 a move that threw says waiting whatever the journal shows", [(P, "moveStoppedHeadline(waitingNow = waitingNow), null, live = true))", "moveStoppedHeadline(waitingNow = true), null, live = true))")], []),
     ("M7 the tap again is said for photos being settled when nothing was put back", [(X, '            else -> " Some photos are still being settled."\n', '            else -> " Some photos are still being settled. Tap Put them back again for them."\n')], []),
-    ("M8 the tap again is never said for photos being settled", [(X, "            r.back > 0 && r.stillInTrash <= 0 -> \" Some photos", "            false -> \" Some photos")], []),
+    ("M8 the tap again is never said for photos being settled", [(X, "            r.back > 0 && r.stillInTrash <= 0 && !stalled -> \" Some photos", "            false -> \" Some photos")], []),
     ("M9 a move that threw lists counts of its result", [(P, "        if (!ui.moveFailed) FreeUpText.leftLines(", "        if (true) FreeUpText.leftLines(")], []),
     ("M10 a move that threw says the way to empty Trash", [(P, "val inTrashNow = !ui.moveFailed && r.moved", "val inTrashNow = r.moved")], []),
     ("M11 Freed up says Try again with no button", [(U + "FreedScreen.kt", "FreeUpText.COULD_NOT_READ_LIST, icon", "FreeUpText.COULD_NOT_READ, icon")], []),
@@ -324,26 +343,27 @@ UI = [
     ("H8 the release ignores a made-again activity", [(U + "FreeUpHost.kt", "host.holdRequests(it) { owner.isChangingConfigurations }", "host.holdRequests(it) { false }")], []),
     ("H9 one hold for every set of actions", [(U + "FreeUpHost.kt", "remember(host, actions) { actions?.let", "remember(host) { actions?.let")], []),
     ("H10 the host works off the main thread", [(U + "FreeUpHost.kt", "SupervisorJob() + Dispatchers.Main.immediate", "SupervisorJob() + Dispatchers.Default")], []),
-    ("K1 a move that threw lets its result go at the next read", [(C, "it.move != null || it.moveFailed || ((r.moved == 0", "it.move != null || ((r.moved == 0")], []),
+    ("K1 a move that threw lets its result go at the next read", [(C, "it.move != null || it.moveFailed ||\n                    ((r.moved == 0", "it.move != null ||\n                    ((r.moved == 0")], []),
     ("K2 a move that threw is not marked as one", [(C, "                    failed = true\n                    null", "                    null")], []),
     ("K3 the result is set without its mark", [(C, "moveFailed = failed, summary = summary ?: it.summary", "moveFailed = false, summary = summary ?: it.summary")], []),
     ("K4 the journal arrives after the result", [(C, "moveFailed = failed, summary = summary ?: it.summary, resultInTrash = summary?.inTrash ?: -1", "moveFailed = failed, resultInTrash = summary?.inTrash ?: -1")], []),
     ("K5 the figure's baseline is not the journal at the result", [(C, "summary = summary ?: it.summary, resultInTrash = summary?.inTrash ?: -1", "summary = summary ?: it.summary, resultInTrash = -1")], []),
-    ("K6 photos still being settled are not seen after a put back", [(C, "val unsettled = (summary?.moving ?: 0) > 0", "val unsettled = false")], []),
-    ("K7 a put back with photos still being settled keeps its button whether or not it put any back", [(C, "|| (unsettled && r.back > 0)", "|| unsettled")], []),
+    ("K6 photos still being settled are not seen after a put back", [(C, "val unsettled = moving > 0", "val unsettled = false")], []),
+    ("K7 a put back with photos being settled and nothing to do keeps its button live", [(C, "val waits = unsettled && (stalled || (r.back == 0 && r.stillInTrash == 0))", "val waits = false")], []),
     ("K8 a put back does not say photos are being settled", [(C, "FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled)", "FreeUpText.putBackDone(r, stalled = stalled)")], []),
     ("K9 an unreadable journal is an empty list", [(C, '        Log.w(TAG, "$what: failed ${e.javaClass.simpleName}")\n        null\n    }', '        Log.w(TAG, "$what: failed ${e.javaClass.simpleName}")\n        emptyList()\n    }')], []),
     ("K10 an unreadable journal ends the app", [(C, '    } catch (e: Exception) {\n        Log.w(TAG, "$what: failed ${e.javaClass.simpleName}")\n        null', '    } catch (e: java.io.IOException) {\n        Log.w(TAG, "$what: failed ${e.javaClass.simpleName}")\n        null')], []),
     ("K11 a put back that changed nothing twice is not said as stalled", [(C, "FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled)", "FreeUpText.putBackDone(r, unsettled = unsettled)")], []),
     ("G1 a move that threw is said as moved", [(P, "ui.moveFailed -> add(FreeUpBlock.Headline(", "false -> add(FreeUpBlock.Headline(")], []),
     ("G2 a move that threw says waiting from the result, not from the journal now", [(P, "moveStoppedHeadline(waitingNow = waitingNow), null, live = true))", "moveStoppedHeadline(waitingNow = r.waiting > 0), null, live = true))")], []),
-    ("G3 a move that threw does not say it stopped", [(P, "val ended = if (ui.moveFailed) FreeUpText.moveStoppedNote(waitingNow = waitingNow) else FreeUpText.moveEnded(", "val ended = FreeUpText.moveEnded(")], []),
+    ("G3 a move that threw does not say it stopped", [(P, "ui.moveFailed -> FreeUpText.moveStoppedNote(waitingNow = waitingNow)", "ui.moveFailed -> FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)")], []),
     ("G4 a move that threw has no way to Trash", [(P, "val trashHoldsSome = inTrashNow || r.changed > 0 || ui.moveFailed", "val trashHoldsSome = inTrashNow || r.changed > 0")], []),
     ("G5 a move that threw is no warning", [(P, "val tone = if (ui.moveFailed) NoteTone.WARNING else when (r.end) {", "val tone = when (r.end) {")], []),
     ("G6 the thrown note says photos are in Trash", [(X, '"Some photos may be in Trash now. Open Trash', '"Some photos are in Trash now. Open Trash')], []),
-    ("G7 the settling sentence is not said", [(X, "            !unsettled || stalled || (r.back <= 0 && r.stillInTrash <= 0) -> \"\"\n", "            true -> \"\"\n")], []),
+    ("G7 the settling sentence is not said", [(X, "            !unsettled -> \"\"\n", "            true -> \"\"\n")], []),
     ("G8 an old word comes back for what was left alone", [(X, 'already in Trash or ${if (r.alreadyInTrash == 1) "is" else "are"} no longer on this phone.', 'already in Trash or gone.')], []),
     ("G9 the settling note names the app closing", [(X, '"Some photos are still being settled. Android has not answered yet. Free up space settles them when it opens."', '"Some photos were being moved when the app closed. Android has not answered yet. They are settled when Free up space opens."')], []),
+    ("G10 a result that got no answer says so after the Allow landed", [(P, "            r.end == MoveEnd.NO_ANSWER && nothingWaits -> null\n", "")], []),
     ("B5 the Back up row leads from a folder on the phone", [(U + "FreeUpRow.kt", "return refusal != FreeUpRefusal.ON_THIS_PHONE && refusal != FreeUpRefusal.IN_ANDROID_FOLDER", "return refusal != FreeUpRefusal.IN_ANDROID_FOLDER")], []),
     ("B6 the Back up row leads from a folder in Android's own", [(U + "FreeUpRow.kt", "return refusal != FreeUpRefusal.ON_THIS_PHONE && refusal != FreeUpRefusal.IN_ANDROID_FOLDER", "return refusal != FreeUpRefusal.ON_THIS_PHONE")], []),
     ("B7 the Back up row leads from no drive at all", [(U + "FreeUpRow.kt", "        if (config.treeUri == null) return false\n", "")], []),
@@ -359,7 +379,28 @@ UI = [
     ("W13 the in-app notification row forgets the copy from a drive", [(mutate.M + "settings/PrivacyReport.kt", 'a backup, a Free up space check, a copy from a drive or a model download you start"))', 'a backup, a Free up space check or a model download you start"))')], ["com.markfoundry.gallery.settings.PrivacyReportTest"]),
 ]
 
+def calm():
+    """Waits, in steps of two minutes, until the machine is fit for a Gradle test run: the one-minute load is under 8 and at most one
+    Gradle Test Executor is running (other builders share it)."""
+    while True:
+        executors = subprocess.run(["pgrep", "-f", "Gradle Test Executor"], capture_output=True, text=True).stdout.split()
+        if os.getloadavg()[0] < 8 and len(executors) <= 1:
+            return
+        print("waiting for the machine (load %.1f, %d test executors)" % (os.getloadavg()[0], len(executors)), flush=True)
+        time.sleep(120)
+
+
+def gated(run):
+    def gated_run(cmd, **kw):
+        if "./gradlew" in cmd:
+            calm()
+        return run(cmd, **kw)
+
+    return gated_run
+
+
 if __name__ == "__main__":
+    mutate.run = gated(mutate.run)
     mutate.MUTATIONS = UI
     mutate.FILTERS = ["com.markfoundry.gallery.ui.freeup.*"]
     mutate.main()

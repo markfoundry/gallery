@@ -874,6 +874,10 @@ class FreeUpControllerTest {
 
     private fun headline(): String = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Headline>().single().big
 
+    /** The Put them back button of the page, or null when the page has none. */
+    private fun putBackButton(): PageAction? =
+        FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Buttons>().flatMap { listOfNotNull(it.primary) + it.secondary }.firstOrNull { it.action == FreeUpAction.PUT_BACK }
+
     private fun pageActions(): List<FreeUpAction> = FreeUpPages.of(c.ui.value, US, UTC).blocks.flatMap { b ->
         when (b) {
             is FreeUpBlock.Buttons -> listOfNotNull(b.primary) + b.secondary
@@ -1084,11 +1088,14 @@ class FreeUpControllerTest {
     fun aPutBackOfFewerThanWereMovedAndNoneLeftInTrashSaysHowManyAndNeverAll() {
         movedTwoHundred()
         engine.putBackAnswer = 120
-        engine.putBackTotal = 200
+        engine.putBackGone = 80
         engine.summaryAnswer = aSummary()
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the notice") { c.ui.value.putBack != null }
-        assertEquals("Put back 120 of 200 items.", c.ui.value.putBack?.text)
+        assertEquals(
+            "Put back 120 of 200 items. 80 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are.",
+            c.ui.value.putBack?.text,
+        )
         // None is left in Trash to put back (the rest changed or are gone), so there is nothing to offer again.
         assertNull(c.ui.value.result)
     }
@@ -1678,48 +1685,56 @@ class FreeUpControllerTest {
         assertNotNull("the result stays: 200 of the 400 were not the engine's to put back yet", c.ui.value.result)
         assertEquals("Put back 200 items. Some photos are still being settled. Tap Put them back again for them.", c.ui.value.putBack?.text)
         assertTrue(FreeUpAction.PUT_BACK in FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Buttons>().single().secondary.map { it.action })
-        // The second tap puts nothing back and the engine has settled nothing: the button is not offered again, for it would never end.
+        // The second tap puts nothing back and the engine has settled nothing. The result stays, since what settles into Trash later
+        // needs its button, and the button does nothing until the journal changes (each tap after that needs a change: it cannot loop).
         engine.putBackAnswer = 0
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the second put back") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
-        assertNull("no result, so no button, for photos the engine could not settle", c.ui.value.result)
-        // The result is gone, so the note says what the tap did and nothing of the journal: the page says "still being settled" itself,
-        // once, for as long as it is true. A note that said it too would be said twice, and kept after the Allow that settled them.
-        assertEquals("Nothing was put back.", c.ui.value.putBack?.text)
+        assertNotNull("photos in Trash with no Put them back are what a move must never end in", c.ui.value.result)
+        assertEquals("Nothing was put back. Some photos are still being settled.", c.ui.value.putBack?.text)
         assertEquals(pageText(), 1, Regex("still being settled").findAll(pageText()).count())
-        // The Allow lands: nothing is MOVING and the 200 are in Trash. The note was about the photos being settled, which are not.
-        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 0)
+        assertFalse("nothing for a tap to do yet", putBackButton()!!.enabled)
+        c.perform(FreeUpAction.PUT_BACK)
+        assertEquals("a tap on it asks the engine for nothing", 2, engine.count("putBack:m1"))
+        // The Allow lands: nothing is MOVING and the 200 are in Trash with the rest. The note was about the photos being settled.
+        engine.summaryAnswer = aSummary(inTrash = 400, inTrashBytes = 4_000, moving = 0)
         c.refresh()
         waitFor("the journal without photos being settled") { c.ui.value.summary.moving == 0 }
         assertNull("the note went with the photos being settled", c.ui.value.putBack)
         assertFalse(pageText(), pageText().contains("still being settled"))
-        assertFalse(pageText(), pageText().contains("Nothing was put back"))
-        // What is true now: 200 are in Trash, with the way to Trash.
-        val trashNote = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Note>().single { it.text.contains("in Trash") }
-        assertEquals(listOf(FreeUpAction.OPEN_TRASH), trashNote.actions.map { it.action })
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertTrue("and Put them back is there for what settled", putBackButton()!!.enabled)
     }
 
     @Test
-    fun putThemBackWithPhotosStillBeingSettledAndNothingPutBackNeverKeepsTheButton() {
-        // The journal holds photos as MOVING that are not this move's (an older move's last batch), and none of this move's are left.
+    fun putThemBackWithPhotosStillBeingSettledAndNothingPutBackKeepsTheResultButNotTheButtonUntilTheJournalChanges() {
+        // The journal holds photos as MOVING (the last batch, or an older move's), and none of this move's are left to put back now.
         movedTwoHundred()
         engine.putBackAnswer = 0
         engine.summaryAnswer = aSummary(inTrash = 0, moving = 7)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("not busy") { !c.ui.value.busy }
-        assertNull(c.ui.value.result)
-        // The note says what the tap did, not the journal's photos being settled: the page says that, once.
-        assertEquals("Nothing was put back.", c.ui.value.putBack?.text)
+        assertNotNull("what settles into Trash later needs the button", c.ui.value.result)
+        assertEquals("Nothing was put back. Some photos are still being settled.", c.ui.value.putBack?.text)
         assertEquals(pageText(), 1, Regex("still being settled").findAll(pageText()).count())
+        assertFalse(putBackButton()!!.enabled)
+        val reads = engine.count("summary")
         c.refresh()
-        waitFor("the read") { engine.count("summary") >= 4 }
-        assertNull("and it does not come back with the next read", c.ui.value.result)
-        assertNotNull("the note stays while the same photos are being settled", c.ui.value.putBack)
-        // They are settled (an Allow landed on the other move): nothing is MOVING, and the note about the tap goes with them.
+        waitFor("the read") { engine.count("summary") > reads && !c.ui.value.busy }
+        assertNotNull("the note and the result stay while the same photos are being settled", c.ui.value.putBack)
+        assertFalse(putBackButton()!!.enabled)
+        // Fewer are being settled: the journal changed, the note about seven is the past, and a tap has something to do again.
+        engine.summaryAnswer = aSummary(inTrash = 50, inTrashBytes = 1, moving = 3)
+        c.refresh()
+        waitFor("the read") { c.ui.value.summary.moving == 3 }
+        assertNull(c.ui.value.putBack)
+        assertTrue(putBackButton()!!.enabled)
+        // All settled and nothing in Trash: the result is over with the note, and neither says a word of it.
         engine.summaryAnswer = aSummary(inTrash = 0, moving = 0)
         c.refresh()
         waitFor("the read") { c.ui.value.summary.moving == 0 }
-        assertNull("the note is not kept for a state that is over", c.ui.value.putBack)
+        assertNull(c.ui.value.result)
+        assertNull(c.ui.value.putBack)
         assertFalse(pageText(), pageText().contains("still being settled"))
         assertFalse(pageText(), pageText().contains("Nothing was put back"))
     }
@@ -1785,6 +1800,206 @@ class FreeUpControllerTest {
         c.refresh()
         waitFor("the read") { c.ui.value.summary.moving == 0 }
         assertNull(c.ui.value.putBack)
+    }
+
+    @Test
+    fun aMoveThatMovedSomeAndGotNoAnswerForTheRestKeepsItsResultAndPutThemBackWhenTheLateAllowLands() {
+        openReady()
+        engine.moveAnswer = { _, _, _ ->
+            // Two batches: the first was allowed (200 in Trash), the second waited out (200 still with Android).
+            engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 200)
+            MoveResult(MoveEnd.NO_ANSWER, moved = 200, movedBytes = 2_000, waiting = 200, batch = "m1")
+        }
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null }
+        assertTrue(pageText(), pageText().contains(FreeUpText.NO_ANSWER))
+        assertTrue(pageText(), pageText().contains("200 are waiting for Android"))
+        assertTrue(putBackButton()!!.enabled)
+        // The late Allow: Android moved the rest to Trash after all, and nothing waits. The 400 in Trash are this move's, so the
+        // result and its button stay, and the two lines that said Android had not answered are not said any more.
+        engine.summaryAnswer = aSummary(inTrash = 400, inTrashBytes = 4_000, moving = 0)
+        c.refresh()
+        waitFor("the read") { c.ui.value.summary.moving == 0 }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertTrue(putBackButton()!!.enabled)
+        assertFalse(pageText(), pageText().contains("has not answered"))
+        assertFalse(pageText(), pageText().contains("waiting for Android"))
+        assertTrue(pageText(), pageText().contains("Moved 200 items to Trash."))
+        // Done lets it go as ever.
+        c.dismiss()
+        assertNull(c.ui.value.result)
+    }
+
+    @Test
+    fun aPutBackBeforeTheLateAllowLandsStillHasItsButtonAndItsResultAfterwards() {
+        openReady()
+        engine.moveAnswer = { _, _, _ ->
+            engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 200)
+            MoveResult(MoveEnd.NO_ANSWER, moved = 200, movedBytes = 2_000, waiting = 200, batch = "m1")
+        }
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null }
+        // The owner puts the 200 in Trash back and is told to tap again for the ones Android still holds.
+        engine.putBackAnswer = 200
+        engine.summaryAnswer = aSummary(inTrash = 0, moving = 200)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("not busy") { !c.ui.value.busy }
+        assertEquals("Put back 200 items. Some photos are still being settled. Tap Put them back again for them.", c.ui.value.putBack?.text)
+        // Then Allow on the dialog still up: they settle into Trash, and nothing of the page vanishes with the note.
+        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 0)
+        c.refresh()
+        waitFor("the read") { c.ui.value.summary.moving == 0 }
+        assertNull("the words about photos being settled are the past", c.ui.value.putBack)
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertTrue("Put them back is there for the 200 that settled", putBackButton()!!.enabled)
+        engine.putBackAnswer = 200
+        engine.summaryAnswer = aSummary()
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the third put back") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
+        assertNull("all back: the result goes", c.ui.value.result)
+    }
+
+    @Test
+    fun twoPutBacksWhoseRequestWasDeclinedOrCouldNotOpenAreNeverTheSameAnswerAndKeepTheButton() {
+        movedTwoHundred()
+        engine.putBackAnswer = 0
+        engine.putBackStill = 200
+        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 1)
+        // A Restore the owner declined: a dialog was shown and answered each time, and the next tap may raise one that is allowed.
+        engine.onPutBack = { requests.answered++ }
+        repeat(3) { n ->
+            c.perform(FreeUpAction.PUT_BACK)
+            waitFor("put back ${n + 1}") { engine.count("putBack:m1") == n + 1 && !c.ui.value.busy }
+            assertEquals("m1", c.ui.value.result?.batch)
+            assertTrue(putBackButton()!!.enabled)
+        }
+        assertEquals("Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
+        // A dialog that could not open: counted by the shell as not asked, which is a request as well.
+        engine.onPutBack = { requests.unasked++ }
+        repeat(2) { n ->
+            c.perform(FreeUpAction.PUT_BACK)
+            waitFor("put back ${n + 4}") { engine.count("putBack:m1") == n + 4 && !c.ui.value.busy }
+            assertEquals("m1", c.ui.value.result?.batch)
+        }
+        // No request went out this time. The tap before sent one, so this is not the same answer as it, and a third tap may raise a
+        // working dialog (a dialog left unanswered through the engine's wait is one that moved no count).
+        engine.onPutBack = {}
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("put back 6") { engine.count("putBack:m1") == 6 && !c.ui.value.busy }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertTrue(putBackButton()!!.enabled)
+        // Two taps with no request and the same answer: nothing can come of another tap.
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("put back 7") { engine.count("putBack:m1") == 7 && !c.ui.value.busy }
+        assertNull(c.ui.value.result)
+        assertEquals("Nothing was put back. 200 items are still in Trash. Open Trash to see which are there.", c.ui.value.putBack?.text)
+        assertEquals("the note says nothing of photos being settled, so it is not tied to them", -1, c.ui.value.putBack?.movingAt)
+    }
+
+    @Test
+    fun aTapThatSentARequestIsNeverTheSameAnswerWhateverTheTapBeforeDid() {
+        movedTwoHundred()
+        engine.putBackAnswer = 0
+        engine.putBackStill = 200
+        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 1)
+        // The first tap sends nothing (a Trash row that cannot be read).
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the first answer") { engine.count("putBack:m1") == 1 && !c.ui.value.busy }
+        // The second raises a dialog that the owner declines: the counts are the same, and a third tap may be allowed.
+        engine.onPutBack = { requests.answered++ }
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the second answer") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertTrue(putBackButton()!!.enabled)
+        assertEquals("Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
+    }
+
+    @Test
+    fun aPutBackThatPutNothingBackAndLeavesFewerOfTheMovesOwnInTrashIsNotTheSameAnswerEvenWhenTheJournalsCountIsTheSame() {
+        movedTwoHundred()
+        engine.putBackAnswer = 0
+        engine.putBackStill = 200
+        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 1)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the first answer") { c.ui.value.putBack != null && !c.ui.value.busy }
+        // 50 of this move's left Trash by other means while 50 of another move's went in: the journal's count is the same 200.
+        engine.putBackStill = 150
+        engine.putBackGone = 50
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the second answer") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertTrue(putBackButton()!!.enabled)
+        assertEquals(150, c.ui.value.putBack?.left)
+    }
+
+    @Test
+    fun aPutBackThatPutNothingBackWithSomeStillInTrashKeepsItsButtonEvenWithPhotosBeingSettled() {
+        movedTwoHundred()
+        engine.putBackAnswer = 0
+        engine.putBackStill = 200
+        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 1)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the first answer") { c.ui.value.putBack != null && !c.ui.value.busy }
+        assertTrue(putBackButton()!!.enabled)
+        // Seven photos are being settled now: that is a change in the journal, so the same engine answer is not the same answer, and
+        // a request that was declined can still be asked again, so the button is not dead.
+        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 1, moving = 7)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the second answer") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
+        assertEquals(
+            "Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again. Some photos are still being settled.",
+            c.ui.value.putBack?.text,
+        )
+        assertEquals(7, c.ui.value.putBack?.movingAt)
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertTrue(putBackButton()!!.enabled)
+    }
+
+    @Test
+    fun aPutBackThatGivesTheSameAnswerTwiceWithPhotosStillBeingSettledStopsOfferingAnotherTapUntilTheJournalChanges() {
+        movedTwoHundred()
+        // A full disk: the 200 rows are out of Trash and count as back, nothing is written, and the batch stays MOVING in the journal.
+        engine.putBackAnswer = 200
+        engine.summaryAnswer = aSummary(inTrash = 0, moving = 200)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("not busy") { !c.ui.value.busy }
+        assertEquals("Put back 200 items. Some photos are still being settled. Tap Put them back again for them.", c.ui.value.putBack?.text)
+        assertTrue(putBackButton()!!.enabled)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the second put back") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
+        assertNotNull(c.ui.value.result)
+        assertEquals("the same three counts and no request: no invitation to tap again", "Put back 200 items. Some photos are still being settled.", c.ui.value.putBack?.text)
+        assertFalse(putBackButton()!!.enabled)
+        c.perform(FreeUpAction.PUT_BACK)
+        assertEquals(2, engine.count("putBack:m1"))
+        // There is room again and the batch settles: the journal changed, and so did what a tap can do.
+        engine.summaryAnswer = aSummary(inTrash = 0, moving = 0)
+        c.refresh()
+        waitFor("the read") { c.ui.value.summary.moving == 0 }
+        assertNull(c.ui.value.putBack)
+        assertNull("nothing is in Trash: the result is over", c.ui.value.result)
+    }
+
+    @Test
+    fun aPutBackNoteIsMadeFromTheSameReadThePageHoldsSoAnAllowBetweenReadsNeverDropsItAtOnce() {
+        movedTwoHundred()
+        engine.putBackAnswer = 120
+        engine.putBackStill = 80
+        engine.summaryAnswer = aSummary(inTrash = 80, inTrashBytes = 1, moving = 7)
+        // Every read after the first sees the Allow that landed right after it.
+        var reads = 0
+        engine.onSummary = { if (++reads > 1) engine.summaryAnswer = aSummary(inTrash = 80, inTrashBytes = 1, moving = 0) }
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("not busy") { !c.ui.value.busy }
+        assertEquals("the put back reads the journal once", 1, reads)
+        assertEquals(7, c.ui.value.summary.moving)
+        assertEquals(
+            "Put back 120 of 200 items. 80 are still in Trash. Tap Put them back again for them. Some photos are still being settled.",
+            c.ui.value.putBack?.text,
+        )
+        assertEquals(7, c.ui.value.putBack?.movingAt)
     }
 
     @Test
@@ -1900,17 +2115,23 @@ class FreeUpControllerTest {
     }
 
     @Test
-    fun putThemBackThatPutSomeBackWithOthersUnsettledKeepsTheButtonForAnotherTapAndEndsWhenNothingMoves() {
+    fun putThemBackThatPutSomeBackWithOthersUnsettledKeepsTheButtonForAnotherTapAndThenWaitsForTheJournal() {
         movedTwoHundred()
         engine.putBackAnswer = 120
         engine.summaryAnswer = aSummary(inTrash = 0, moving = 7)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("not busy") { !c.ui.value.busy }
         assertNotNull("some came back, so a tap again is worth it", c.ui.value.result)
+        assertTrue(putBackButton()!!.enabled)
         engine.putBackAnswer = 0
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the second put back") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
-        assertNull("a tap that changed nothing ends the offer", c.ui.value.result)
+        assertNotNull("a tap that changed nothing keeps the result for what settles", c.ui.value.result)
+        assertFalse("and does not offer a third tap until the journal changes", putBackButton()!!.enabled)
+        engine.summaryAnswer = aSummary(inTrash = 0, moving = 0)
+        c.refresh()
+        waitFor("the read") { c.ui.value.summary.moving == 0 }
+        assertNull("nothing settled into Trash: the result is over", c.ui.value.result)
     }
 
     @Test
