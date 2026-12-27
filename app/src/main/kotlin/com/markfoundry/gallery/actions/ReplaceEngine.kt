@@ -394,8 +394,14 @@ class ReplaceEngine(private val port: OriginalPort, private val backups: Origina
                     // Our own write cut short: nothing in it is worth a copy, the original goes back over it.
                     Judgment.OURS -> Unit
                     // Probably ours, not proved: what the photo holds is saved as a copy before the original goes over it, so nothing that
-                    // was there is lost either way. When that cannot be done the note waits.
-                    Judgment.UNPROVEN -> if (!saveHeld(item, now)) return false
+                    // was there is lost either way. When that cannot be done the note waits. Without media management it cannot be written
+                    // back (a recovery never asks): it stays as it is, a copy of it would only duplicate it, and only the original is saved.
+                    Judgment.UNPROVEN -> if (!port.canManage) {
+                        if (savePending(item, earlier = note.older != null)) settleBroken(note.id, older, now)
+                        return false
+                    } else if (!saveHeld(item, now)) {
+                        return false
+                    }
                 }
                 // A settle that saved the pending copy (it could not write the photo back) and then could not write its note (a full disk) is
                 // finished here like any other: the photo is written back when it can be now, so that copy becomes a duplicate of it (a known

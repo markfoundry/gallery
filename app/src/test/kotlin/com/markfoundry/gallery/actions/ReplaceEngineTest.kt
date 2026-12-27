@@ -19,6 +19,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -1443,11 +1444,32 @@ class ReplaceEngineTest {
     }
 
     @Test
+    fun aWriteNoteAnOlderBuildLeftWithoutMediaManagementSavesOnlyTheOriginalAndLeavesThePhoto() {
+        // The write-back would need the system dialog, which a recovery never shows: the photo stays, so a copy of it would be a duplicate.
+        olderBuildsWriteNote()
+        phone.original.writeBytes(new.copyOf(100))
+        phone.canManage = false
+        // A grant from an earlier dialog is still there: the photo, not saved anywhere, is not written over on it either.
+        phone.granted = true
+        phone.refuseCopyNamed = "_original"
+        repeat(2) { assertEquals(0, runBlocking { restart().recover(now) }) }
+        assertTrue("nothing while the original cannot be saved", phone.copies.isEmpty())
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        phone.refuseCopyNamed = null
+        assertEquals(0, runBlocking { restart().recover(now) })
+        assertEquals(listOf("IMG_7_original.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(old, phone.copies.single().second)
+        assertArrayEquals(new.copyOf(100), phone.original.readBytes())
+        assertTrue(phone.writes.isEmpty())
+        assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
     fun aWriteNoteAnOlderBuildLeftIsSavedOnceHoweverOftenItsSettleCannotFinishAndAgainWhenThePhotoChanged() {
         olderBuildsWriteNote()
         phone.original.writeBytes(new.copyOf(100))
-        // No media management, and the original cannot be saved as a copy yet: the note waits after the photo was saved.
-        phone.canManage = false
+        // The write-back fails before a byte moves (the storage went away), and the original cannot be saved as a copy yet: the note waits.
+        phone.onWrite = { throw IOException("storage went away") }
         phone.refuseCopyNamed = "_original"
         repeat(3) { runBlocking { restart().recover(now) } }
         assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
@@ -1458,12 +1480,21 @@ class ReplaceEngineTest {
         repeat(2) { runBlocking { restart().recover(now) } }
         assertEquals(2, phone.copies.size)
         assertArrayEquals(other, phone.copies.last().second)
-        // The original can be saved now: it is, the photo stays as it is (it cannot be written back without asking), and the note is settled.
+        // The storage is back: the original goes over the photo, and nothing more is saved.
+        phone.onWrite = null
         phone.refuseCopyNamed = null
-        runBlocking { restart().recover(now) }
-        assertEquals(listOf("IMG_7_unfinished.jpg", "IMG_7_unfinished.jpg", "IMG_7_original.jpg"), phone.copies.map { it.first })
-        assertArrayEquals(other, phone.original.readBytes())
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertEquals(listOf("IMG_7_unfinished.jpg", "IMG_7_unfinished.jpg"), phone.copies.map { it.first })
+        assertArrayEquals(old, phone.original.readBytes())
         assertTrue(backups.dir.listFiles()!!.isEmpty())
+    }
+
+    @Test
+    fun aNewWriteStartsWithNothingOfAnEarlierOneBesideIt() {
+        backups.dir.mkdirs()
+        for (name in listOf("${item.id}.new", "${item.id}.held", "${item.id}.copied")) File(backups.dir, name).writeText("left over")
+        assertNotNull(backups.prepare(item.id))
+        assertEquals(emptyList<String>(), backups.dir.list()!!.filter { it.startsWith("${item.id}.") })
     }
 
     @Test
