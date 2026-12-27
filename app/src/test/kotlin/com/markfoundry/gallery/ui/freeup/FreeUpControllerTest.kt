@@ -1890,6 +1890,24 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun aPutBackThatPutNothingBackAndLeavesFewerOfTheMovesOwnInTrashIsNotTheSameAnswerEvenWhenTheJournalsCountIsTheSame() {
+        movedTwoHundred()
+        engine.putBackAnswer = 0
+        engine.putBackStill = 200
+        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 1)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the first answer") { c.ui.value.putBack != null && !c.ui.value.busy }
+        // 50 of this move's left Trash by other means while 50 of another move's went in: the journal's count is the same 200.
+        engine.putBackStill = 150
+        engine.putBackGone = 50
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the second answer") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertTrue(putBackButton()!!.enabled)
+        assertEquals(150, c.ui.value.putBack?.left)
+    }
+
+    @Test
     fun aPutBackThatPutNothingBackWithSomeStillInTrashKeepsItsButtonEvenWithPhotosBeingSettled() {
         movedTwoHundred()
         engine.putBackAnswer = 0

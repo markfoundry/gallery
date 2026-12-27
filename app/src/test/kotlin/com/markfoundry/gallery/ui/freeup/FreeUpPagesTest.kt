@@ -570,7 +570,7 @@ class FreeUpPagesTest {
     @Test
     fun aMoveThatThrewSaysItStoppedAndWhereToLookWithNoCountAndNoFigure() {
         // Whatever the result or the journal holds, no number is said: a difference of two reads is not this move's.
-        val withCounts = MoveResult(MoveEnd.NO_ANSWER, moved = 120, movedBytes = 120_000, waiting = 30)
+        val withCounts = MoveResult(MoveEnd.NO_ANSWER, moved = 120, movedBytes = 120_000, waiting = 30, alreadyInTrash = 3)
         for (r in listOf(withCounts, MoveResult(MoveEnd.NO_ANSWER))) {
             val p = page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 120_000)).copy(result = r, moveFailed = true))
             assertEquals(FreeUpStep.RESULT, p.step)
