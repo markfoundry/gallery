@@ -1225,8 +1225,8 @@ paragraph says, this is the truer one.
   waiting, even when it had moved some: after two batches, the first allowed and the second waited out, a late Allow ended "Moved 200"
   with its button and its note, with the photos in Trash (with or without a tap on Put them back first). Now (1) that clause of `load()`
   applies only to a result that moved nothing; (2) the lines that say Android has not answered ("Android has not answered yet. ..." and
-  "N are waiting for Android. ...") are said only while the journal holds photos for it (`summary.moving > 0`), since after the
-  Allow they are false; (3) a put back with photos being settled always keeps the result (`more` includes `unsettled`). When that tap
+  "N are waiting for Android. ...") are dropped once a read after the move (`resultInTrash >= 0`, as for `waitingNow`: the summary
+  from before the move says nothing of what waits) shows no photos for it (`summary.moving == 0`), since after the Allow they are false; (3) a put back with photos being settled always keeps the result (`more` includes `unsettled`). When that tap
   has nothing for another tap to do (nothing came back and nothing is left in Trash, or it gave the same answer again) the note says so
   (`PutBackNote.waits`): Put them back is shown but dead (`PageAction.enabled` is false, and `putBack()` returns) until the journal's
   count of photos being settled moves, which drops the note (`movingAt`) and gives the button back. Each tap after that needs a change in
@@ -1235,9 +1235,7 @@ paragraph says, this is the truer one.
   settled, still ends it), and `putBackDone` says "still being settled" whenever the journal holds photos so, because the result is
   always there then (the page does not show its standing note under a result, so it is not said twice). A batch note that goes with
   the count leaves the result with Open Trash and Put them back for every result that moved photos under a batch, not only `DONE` and
-  `NO_ROOM` (a thrown move has no batch, so it never offers Put them back). The two lines that say Android has not answered are
-  dropped only after a read past the move (`resultInTrash >= 0`, as for `waitingNow`): the summary from before the move says nothing
-  of what waits. Left as it is: after a late Allow the headline still says "Moved 200 items to Trash." while 400 of the move are in
+  `NO_ROOM` (a thrown move has no batch, so it never offers Put them back). Left as it is: after a late Allow the headline still says "Moved 200 items to Trash." while 400 of the move are in
   Trash (the sub-line under it drops, as it does for any change in Trash since the move); no new figure was added. Tests: route (a) is the second tap of
   `putThemBackWithPhotosOfTheMoveStillBeingSettledKeepsTheResultAndSaysSoWithoutACount` (result kept, "Nothing was put back. Some
   photos are still being settled.", the button dead and a tap on it asking the engine for nothing, then the batch settles and the
@@ -1271,8 +1269,8 @@ paragraph says, this is the truer one.
 - *Emulator:* walked on emulator-5556 under the lock (asked for at 03:35, had it by 03:41, released at about 03:44; font scale, night mode and
   stay-awake are as found and the screenshots are deleted). `result-noroom` with `then ask,confirm,putback`: "Put back 200 items.
   Some photos are still being settled. Tap Put them back again for them." with Put them back live; with `putback,putback` the second tap
-  gives the same answer with no request, and the page says "Put back 200 items. Some photos are still being settled.", with Put them
-  back and Done under Open Trash, Put them back greyed. `result-threw` shows "The move stopped with an error." and "Some photos may be
+  gives the same answer with no request, and the page says "Put back 200 items. Some photos are still being settled.", with Open
+  Trash, a greyed Put them back and Done. `result-threw` shows "The move stopped with an error." and "Some photos may be
   in Trash now. Open Trash to see which are there." Not walked: the late Allow (no scenario for it) and the stalled Trash words.
 
 **Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 288 after screens round 9): `FreeUpTextTest` (29, every sentence and
