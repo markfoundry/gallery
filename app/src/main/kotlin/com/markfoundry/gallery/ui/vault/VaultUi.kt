@@ -56,6 +56,7 @@ import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.WellSize
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
@@ -155,7 +156,8 @@ internal fun VaultTopRow(nav: ToolbarAction?, modifier: Modifier = Modifier, cou
         modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.statusBars)
-            .heightIn(min = Spacing.touchTarget + Spacing.s)
+            // The app's own bar height (the Look's), so Back sits where it does on Settings and everywhere else.
+            .heightIn(min = LocalLookTokens.current.topBarHeight)
             .padding(horizontal = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
