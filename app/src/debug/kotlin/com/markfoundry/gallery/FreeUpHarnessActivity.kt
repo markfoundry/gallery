@@ -1,4 +1,4 @@
-package com.markfoundry.gallery.freeup
+package com.markfoundry.gallery
 
 import android.content.ContentResolver
 import android.content.ContentUris
@@ -12,6 +12,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import com.markfoundry.gallery.actions.Fingerprint
+import com.markfoundry.gallery.freeup.BracketedRead
+import com.markfoundry.gallery.freeup.LocalOriginals
+import com.markfoundry.gallery.freeup.LocalRead
+import com.markfoundry.gallery.freeup.LocalRef
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -19,7 +23,7 @@ import kotlin.concurrent.thread
 
 /**
  * Debug builds only: the three measurements of docs/FREE_UP_SPACE.md, on the emulator. Start it from adb with
- * `adb shell am start -n com.markfoundry.gallery/.freeup.FreeUpHarnessActivity --es probe <probe> ...` (the manifest entry needs
+ * `adb shell am start -n com.markfoundry.gallery/.FreeUpHarnessActivity --es probe <probe> ...` (the manifest entry needs
  * the DUMP permission, which only the shell holds) and read logcat tag `FreeUpHarness`. Probes:
  * - `read --el id N`: the item read plainly, as the original through [LocalOriginals] and [BracketedRead], and with a bare
  *   `setRequireOriginal`; sizes, hashes and how many bytes differ; the plain bytes are left in the app's cache for the host;
@@ -53,7 +57,7 @@ class FreeUpHarnessActivity : ComponentActivity() {
                     else -> Log.i(TAG, "run: no probe")
                 }
             } catch (e: Throwable) {
-                Log.i(TAG, "run: $probe failed ${e.javaClass.name}: ${e.message}")
+                Log.i(TAG, "run: $probe failed ${e.javaClass.name}")
             }
             Log.i(TAG, "run: $probe end")
         }
@@ -139,7 +143,7 @@ class FreeUpHarnessActivity : ComponentActivity() {
         val pending = try {
             MediaStore.createTrashRequest(contentResolver, uris, true)
         } catch (e: RuntimeException) {
-            Log.i(TAG, "bulk: request for ${uris.size} not made ${e.javaClass.name}: ${e.message}")
+            Log.i(TAG, "bulk: request for ${uris.size} not made ${e.javaClass.name}")
             return
         }
         Log.i(TAG, "bulk: request for ${uris.size} made ms=${System.currentTimeMillis() - t1}")
