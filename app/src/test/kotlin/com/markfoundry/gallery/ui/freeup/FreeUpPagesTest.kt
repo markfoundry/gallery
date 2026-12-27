@@ -506,6 +506,15 @@ class FreeUpPagesTest {
     }
 
     @Test
+    fun putThemBackIsOfferedForAMoveThatWaitedForAnAnswerOrLeftPhotosWaitingWhateverItMoved() {
+        // No answer and no photos counted as waiting, with photos settling in the journal; and a move that stopped with some waiting.
+        val noAnswer = page(loaded(summary = aSummary(moving = 3)).copy(result = MoveResult(MoveEnd.NO_ANSWER, batch = "m1"), resultInTrash = 0))
+        assertTrue(FreeUpAction.PUT_BACK in noAnswer.actions())
+        val stopped = page(loaded(summary = aSummary(inTrash = 5)).copy(result = MoveResult(MoveEnd.STOPPED, waiting = 5, batch = "m1"), resultInTrash = 0))
+        assertTrue(FreeUpAction.PUT_BACK in stopped.actions())
+    }
+
+    @Test
     fun putThemBackLooksDeadOnlyWhileTheNoteOfTheLastTapSaysThereIsNothingForAnotherTapToDo() {
         val r = MoveResult(MoveEnd.NO_ROOM, moved = 400, movedBytes = 4_000, batch = "m1")
         val s = aSummary(inTrash = 0, moving = 200)

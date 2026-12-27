@@ -399,7 +399,7 @@ object FreeUpPages {
         // A move that threw has no counts to list: nothing of what it says is a figure of its own.
         // What waits for Android is what the journal holds now: after an Allow that landed, "has not answered" and "N are waiting" are false.
         if (!ui.moveFailed) FreeUpText.leftLines(if (nothingWaits) r.copy(waiting = 0) else r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
-        if (settledLate && r.moved > 0 && !ui.moveFailed) add(FreeUpBlock.Text(FreeUpText.WAITING_SETTLED))
+        if (settledLate && r.moved > 0) add(FreeUpBlock.Text(FreeUpText.WAITING_SETTLED))
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
         if (inTrashNow) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
         val primary = if (trashHoldsSome) act(FreeUpAction.OPEN_TRASH, locale = locale) else null
