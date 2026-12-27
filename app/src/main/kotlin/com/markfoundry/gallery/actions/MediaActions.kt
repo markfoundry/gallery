@@ -53,8 +53,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Everything that changes or sends photos. With media management access the change happens straight
@@ -374,6 +376,17 @@ class MediaActions internal constructor(
             }
         }
 
+        override suspend fun ask(kind: BulkKind, items: List<MediaItem>): Boolean {
+            // The process's counts: the answer may reach another MediaActions when the screen is recreated while Android asks.
+            val answers = ProcessDialogs.ANSWERED.get()
+            val unshown = ProcessDialogs.UNASKED.get()
+            withContext(Dispatchers.Main.immediate) { request(kind, items) }
+            return withTimeoutOrNull(DialogAnswer.TIMEOUT_MS) {
+                while (ProcessDialogs.ANSWERED.get() == answers && ProcessDialogs.UNASKED.get() == unshown) delay(ANSWER_POLL_MS)
+                ProcessDialogs.UNASKED.get() == unshown
+            } ?: false
+        }
+
         override fun changed() = this@MediaActions.changed()
 
         override fun progress(progress: ActionProgress?) {
@@ -543,6 +556,9 @@ class MediaActions internal constructor(
 
     private companion object {
         const val TAG = "MediaActions"
+
+        /** How often a request sent in turns ([ActionUi.ask]) looks whether Android answered it. */
+        const val ANSWER_POLL_MS = 200L
         const val SHARE_DIR = "share"
         const val JPEG_COPY_QUALITY = 95
 

@@ -75,6 +75,15 @@ class ActionEngineTest {
             requests += kind to items.map { it.id }
         }
 
+        /** A request sent in turns: its answer, which may change the library first (an Allow). */
+        var answer: (BulkKind, List<MediaItem>) -> Boolean = { _, _ -> true }
+        val asked = ArrayList<Pair<BulkKind, List<Long>>>()
+
+        override suspend fun ask(kind: BulkKind, items: List<MediaItem>): Boolean {
+            asked += kind to items.map { it.id }
+            return answer(kind, items)
+        }
+
         override fun changed() {
             changed++
         }
@@ -98,13 +107,15 @@ class ActionEngineTest {
 
     private fun items(n: Int) = (1..n).map { testItem(it.toLong()) }
 
-    private fun engine(library: LibraryPort, screen: ActionUi, scope: CoroutineScope, share: SharePort? = null) = ActionEngine(
+    private fun engine(library: LibraryPort, screen: ActionUi, scope: CoroutineScope, share: SharePort? = null, maxUris: Int = ActionEngine.MAX_URIS) = ActionEngine(
         port = library,
         ui = screen,
         scope = scope,
         io = Dispatchers.IO,
         main = Dispatchers.Unconfined,
         preparer = { share?.let { SharePreparer(it, File(dir, "share")) } },
+        maxUris = maxUris,
+        landPollMs = 1,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -426,5 +437,66 @@ class ActionEngineTest {
         assertEquals("Location removed from 2 items", ShareText.note(listOf(p(1, ShareLocation.REMOVED), p(2, ShareLocation.REMOVED, video = true))))
         assertEquals("Location kept on 2 items", ShareText.note(listOf(p(1, ShareLocation.KEPT), p(2, ShareLocation.KEPT), p(3, ShareLocation.REMOVED))))
         assertNull(ShareText.note(listOf(p(1, ShareLocation.NONE))))
+    }
+
+    /** A Trash of [n] items without media management, for a Restore or a delete that must go through Android's dialogs. */
+    private fun trashOf(n: Int) = FakeLibrary(canManage = false).also { lib -> (1..n).forEach { lib.trashed += it.toLong() } }
+
+    /** An Allow: Android takes them out of the Trash, restored or deleted. */
+    private fun allows(library: FakeLibrary): (BulkKind, List<MediaItem>) -> Boolean = { kind, items ->
+        items.forEach {
+            if (kind == BulkKind.DELETE) library.delete(it)
+            library.trashed -= it.id
+        }
+        true
+    }
+
+    @Test
+    fun aRestoreOfMoreThanOneRequestTakesAsksInTurnsAndSaysChangedOnce() = runBlocking {
+        val library = trashOf(4500)
+        val screen = FakeScreen().apply { answer = allows(library) }
+        engine(library, screen, scope).run(BulkKind.RESTORE, items(4500))!!.join()
+        assertEquals(listOf(2000, 2000, 500), screen.asked.map { it.second.size })
+        assertTrue(screen.requests.isEmpty())
+        assertTrue(library.trashed.isEmpty())
+        assertEquals(1, screen.changed)
+        assertNull(screen.stopped)
+        // Up to the cap it is one request, as before.
+        val few = FakeScreen()
+        engine(trashOf(2000), few, scope).run(BulkKind.RESTORE, items(2000))!!.join()
+        assertEquals(1, few.requests.size)
+        assertTrue(few.asked.isEmpty())
+    }
+
+    @Test
+    fun aTurnDeclinedOrNotShownEndsItAndSaysHowFarItGot() = runBlocking {
+        val library = trashOf(5)
+        var turn = 0
+        val allow = allows(library)
+        val screen = FakeScreen().apply { answer = { kind, items -> if (++turn == 2) true else allow(kind, items) } } // the second is declined
+        engine(library, screen, scope, maxUris = 2).run(BulkKind.RESTORE, items(5))!!.join()
+        assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), screen.asked.map { it.second })
+        assertEquals(Triple(BulkKind.RESTORE, listOf(1L, 2L), 5), screen.stopped)
+        assertEquals(setOf(3L, 4L, 5L), library.trashed.toSet())
+        assertEquals(1, screen.changed)
+        // A request that could not be shown ends it the same way, with nothing done.
+        val unshown = FakeScreen().apply { answer = { _, _ -> false } }
+        engine(trashOf(5), unshown, scope, maxUris = 2).run(BulkKind.RESTORE, items(5))!!.join()
+        assertEquals(1, unshown.asked.size)
+        assertEquals(Triple(BulkKind.RESTORE, emptyList<Long>(), 5), unshown.stopped)
+    }
+
+    @Test
+    fun emptyingABigTrashDeletesInTurnsOfWhatIsStillInIt() = runBlocking {
+        val library = trashOf(2500)
+        val screen = FakeScreen().apply { answer = allows(library) }
+        var going = 0
+        engine(library, screen, scope).run(BulkKind.DELETE, items(2600), onlyStillTrashed = true) { going = it.size }!!.join()
+        assertEquals(2500, going) // the 100 not in the Trash are live photos: never asked for
+        assertEquals(listOf(2000, 500), screen.asked.map { it.second.size })
+        assertEquals((1L..2500L).toList(), library.deleted.toList())
+        assertNull(screen.stopped)
+        // A Trash with more than the cap is never sent as one request (Android 16 refuses it whole).
+        assertTrue(screen.requests.isEmpty())
     }
 }

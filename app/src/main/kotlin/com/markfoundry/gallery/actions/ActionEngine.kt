@@ -45,6 +45,12 @@ interface LibraryPort {
 interface ActionUi {
     /** The system's own confirmation for [items]; its answer must end in [changed]. */
     fun request(kind: BulkKind, items: List<MediaItem>)
+
+    /**
+     * Like [request], for one of several requests sent in turn ([ActionEngine.maxUris]): returns once Android answered it (true), or
+     * when it could not be shown or no answer came in the time (false). Whether it was allowed is read from the library, not from here.
+     */
+    suspend fun ask(kind: BulkKind, items: List<MediaItem>): Boolean
     fun changed()
 
     /** Null hides it. Shown for more than [ActionEngine.CHUNK] items at once, or after [ActionEngine.SHOW_AFTER_MS]. */
@@ -66,7 +72,9 @@ interface ActionUi {
  * progress line and Cancel (design 5.6). Rules every path keeps:
  * - [ActionUi.changed] runs exactly once per call: after the direct writes, after the system dialog answers, or after
  *   a Cancel. `MediaStoreTrasher` (the Vault) waits for it.
- * - Without media management, or for items the system refused, there is ONE system dialog for all of them.
+ * - Without media management, or for items the system refused, there is ONE system dialog for all of them; a Restore or a
+ *   permanent delete of more than [maxUris] (Android 16 takes no more in one request) asks in turns of that many instead, one
+ *   after the other, and stops at the first turn that did not all happen, saying how far it got ([ActionUi.stopped]).
  * - Cancel stops between items; what was done stays done and is reported ([ActionUi.stopped]); a cancelled share
  *   deletes the copies it made and opens nothing.
  */
@@ -78,6 +86,8 @@ class ActionEngine(
     private val main: CoroutineContext,
     private val preparer: () -> SharePreparer?,
     private val now: () -> Long = System::currentTimeMillis,
+    private val maxUris: Int = MAX_URIS,
+    private val landPollMs: Long = LAND_POLL_MS,
 ) {
     /**
      * [onlyStillTrashed] (a permanent delete of what the Trash screen showed): once this action's turn comes, only the items
@@ -129,6 +139,10 @@ class ActionEngine(
             } else {
                 refused += items
             }
+            if (refused.size > maxUris && kind in IN_TURNS) {
+                inTurns(kind, refused, items, done)
+                return
+            }
             false
         } catch (e: CancellationException) {
             true
@@ -151,6 +165,52 @@ class ActionEngine(
                 else -> ui.request(kind, refused)
             }
         }
+    }
+
+    /**
+     * [refused] asked for in turns of [maxUris], each after the one before was answered. A turn counts the items that really left the
+     * Trash (read from the library a moment after the answer); the first that is not whole (declined, not shown, no answer) ends it,
+     * and the user is told how many of [items] were done. [ActionUi.changed] runs once at the end.
+     */
+    private suspend fun inTurns(kind: BulkKind, refused: List<MediaItem>, items: List<MediaItem>, done: MutableList<MediaItem>) {
+        var whole = true
+        try {
+            withContext(main) { ui.progress(null) }
+            for (turn in refused.chunked(maxUris)) {
+                val landed = if (ui.ask(kind, turn)) leftTrash(turn) else emptyList()
+                done += landed
+                if (landed.size < turn.size) {
+                    whole = false
+                    break
+                }
+            }
+        } catch (e: CancellationException) {
+            whole = false
+        } catch (e: Exception) {
+            whole = false
+        }
+        finish {
+            ui.changed()
+            if (!whole) ui.stopped(kind, done, items.size)
+        }
+    }
+
+    /** Of [turn], the items no longer in the Trash, read until all are out or [LAND_TRIES] reads; none when it cannot be read. */
+    private suspend fun leftTrash(turn: List<MediaItem>): List<MediaItem> {
+        var out = emptyList<MediaItem>()
+        repeat(LAND_TRIES) { attempt ->
+            val trashed = try {
+                withContext(io) { port.stillTrashed(turn) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return emptyList()
+            }
+            out = turn.filter { it.id !in trashed }
+            if (out.size == turn.size) return out
+            if (attempt < LAND_TRIES - 1) delay(landPollMs)
+        }
+        return out
     }
 
     /**
@@ -237,6 +297,16 @@ class ActionEngine(
 
         /** One bulk action at a time for the whole app (two screens' MediaActions included). */
         private val LOCK = Mutex()
+
+        /** Android 16 (target 36) takes at most this many Uris in one Trash, Restore or delete request (design 4.1). */
+        const val MAX_URIS = 2000
+
+        /** The kinds that ask in turns when they are bigger than [MAX_URIS]: Restore, and the Trash screen's permanent delete. */
+        private val IN_TURNS = setOf(BulkKind.RESTORE, BulkKind.DELETE)
+
+        /** After an answer the library may take a moment to show it: read this many times, this far apart. */
+        private const val LAND_TRIES = 15
+        private const val LAND_POLL_MS = 200L
     }
 }
 
