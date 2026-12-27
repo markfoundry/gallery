@@ -1,0 +1,127 @@
+package com.markfoundry.gallery.freeup
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** The free-up store (design 3.1): written before each step, read back whole after a kill at any byte. */
+class FreeUpStoreTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val dest = FakeCopies.DEST
+
+    private fun rec(id: Long, state: FreeUpState = FreeUpState.CHECKING, sha: String = "") = FreeUpRecord(
+        dest.target, dest.stamp, id, "DCIM/Camera/IMG_$id.jpg", "IMG_$id.jpg", "DCIM/Camera/", "image/jpeg", false, false, 3000 + id,
+        1_700_000_000_000L, 11, sha, "2025/11/IMG_$id.jpg", id % 2 == 0L, 1_600_000_000_000L, if (id > 100) "g" else "", state,
+        why = if (state == FreeUpState.NO_MATCH) FreeUpWhy.COPY_DIFFERENT else null, verifiedAt = if (state == FreeUpState.VERIFIED) 5 else 0,
+    )
+
+    @Test
+    fun everyFieldComesBackAfterARestartAndAfterCompaction() {
+        val store = storeIn(tmp.root)
+        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7)
+        val b = rec(102, FreeUpState.NO_MATCH)
+        store.put(listOf(a, b))
+        assertEquals(listOf(a, b), storeIn(tmp.root).all())
+        assertTrue(store.compact())
+        assertTrue(!File(store.dir, FreeUpStore.JOURNAL).exists())
+        assertEquals(listOf(a, b), storeIn(tmp.root).all())
+        store.remove(listOf(a.storeKey))
+        assertEquals(listOf(b), storeIn(tmp.root).all())
+        assertNull(storeIn(tmp.root).get(dest.target, 1))
+    }
+
+    @Test
+    fun aJournalCutAtAnyByteReadsAsTheLinesBeforeItAndTakesTheNextLine() {
+        val store = storeIn(tmp.root)
+        val steps = listOf(
+            listOf(rec(1), rec(2)),
+            listOf(rec(1, FreeUpState.VERIFIED, "aa")),
+            listOf(rec(2, FreeUpState.NO_MATCH)),
+            listOf(rec(1, FreeUpState.MOVING, "aa")),
+            listOf(rec(1, FreeUpState.IN_TRASH, "aa")),
+        )
+        // What the store holds after each line, in order: a cut inside line n leaves what the n lines before it said.
+        val after = ArrayList<Map<String, FreeUpRecord>>()
+        val now = LinkedHashMap<String, FreeUpRecord>()
+        for (s in steps) {
+            store.put(s)
+            for (r in s) {
+                now[r.storeKey] = r
+                after += LinkedHashMap(now)
+            }
+        }
+        val journal = File(store.dir, FreeUpStore.JOURNAL)
+        val full = journal.readBytes()
+        val ends = full.indices.filter { full[it] == '\n'.code.toByte() }.map { it + 1 }
+        for (cut in 0..full.size) {
+            journal.writeBytes(full.copyOf(cut))
+            // A line whose text is whole but whose line break is not there yet was written: its step may come after it, never before.
+            val whole = ends.count { it <= cut } + if (ends.any { it - 1 == cut }) 1 else 0
+            val expected = if (whole == 0) emptyMap() else after[whole - 1]
+            val loaded = storeIn(tmp.root)
+            assertEquals("cut at $cut", expected, loaded.all().associateBy { it.storeKey })
+            // The next write after a kill starts on a line of its own and is read.
+            loaded.put(rec(9, FreeUpState.VERIFIED, "ff"))
+            assertEquals("write after cut at $cut", rec(9, FreeUpState.VERIFIED, "ff"), storeIn(tmp.root).get(dest.target, 9))
+        }
+    }
+
+    @Test
+    fun aKillBetweenTheSnapshotAndTheJournalChangesNothing() {
+        val store = storeIn(tmp.root)
+        store.put(listOf(rec(1), rec(2)))
+        store.put(rec(1, FreeUpState.VERIFIED, "aa"))
+        val journal = File(store.dir, FreeUpStore.JOURNAL)
+        val kept = journal.readBytes()
+        assertTrue(store.compact())
+        journal.writeBytes(kept) // the delete never happened
+        assertEquals(listOf(rec(1, FreeUpState.VERIFIED, "aa"), rec(2)), storeIn(tmp.root).all())
+    }
+
+    @Test
+    fun aWriteThatFailsChangesNothingAndSaysSo() {
+        val store = storeIn(tmp.root)
+        store.put(rec(1))
+        val dir = store.dir
+        dir.deleteRecursively()
+        dir.writeText("a file where the folder was")
+        try {
+            store.put(rec(1, FreeUpState.VERIFIED, "aa"))
+            fail("a failed write must throw")
+        } catch (e: FreeUpStoreFull) {
+            // expected
+        }
+        assertEquals(FreeUpState.CHECKING, store.get(dest.target, 1)?.state)
+        try {
+            store.remove(listOf(rec(1).storeKey))
+            fail("a failed removal must throw")
+        } catch (e: FreeUpStoreFull) {
+            // expected
+        }
+        assertEquals(1, store.all().size)
+    }
+
+    @Test
+    fun aRecordThisVersionCannotReadIsLeftOutNotGuessed() {
+        val store = storeIn(tmp.root)
+        store.put(rec(1))
+        File(store.dir, FreeUpStore.JOURNAL).appendText("""{"v":1,"op":"put","r":{"target":"saf:x","id":5,"state":"SOMETHING_NEW"}}""" + "\n")
+        assertEquals(listOf(1L), storeIn(tmp.root).all().map { it.mediaId })
+    }
+
+    @Test
+    fun recordsAreFiledByDestinationAndId() {
+        val store = storeIn(tmp.root)
+        val other = rec(1).copy(target = "saf:other")
+        store.put(listOf(rec(1), other))
+        assertEquals(2, store.all().size)
+        assertEquals(listOf(rec(1)), store.of(dest.target))
+        assertEquals(other, store.get("saf:other", 1))
+    }
+}

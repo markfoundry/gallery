@@ -215,6 +215,9 @@ data class FreeUpSummary(
 interface TrashRequests {
     val answered: Int
 
+    /** How many requests could not be shown at all (no dialog opened): a wait for one ends at once. */
+    val unasked: Int get() = 0
+
     fun trash(items: List<MediaItem>): Job?
 
     fun restore(items: List<MediaItem>): Job?

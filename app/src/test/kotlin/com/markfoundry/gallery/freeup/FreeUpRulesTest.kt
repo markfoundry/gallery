@@ -1,0 +1,225 @@
+package com.markfoundry.gallery.freeup
+
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.BackupConfig
+import com.markfoundry.gallery.domain.BackupRecord
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The rules of what is offered (design 2.1, 1.7, 8.1), each one against the behaviour it replaces. */
+class FreeUpRulesTest {
+    private val clock = FakeClock()
+    private val lib = FakeLibrary(clock)
+    private val config = BackupConfig(treeUri = FakeCopies.TREE, destName = "Stick")
+    private val dest = FakeCopies.DEST
+    private val day = FakeClock.DAY
+
+    private fun ledgerOf(vararg items: MediaItem): Map<String, BackupRecord> = items.associate { backedUp(it).second.let { r -> r.key to r } }
+
+    private fun offer(
+        items: List<MediaItem> = lib.items(),
+        ledger: Map<String, BackupRecord> = ledgerOf(*items.toTypedArray()),
+        facts: FreeUpFacts = FreeUpFacts(volumes = items.associate { it.id to "external_primary" }),
+        options: FreeUpOptions = FreeUpOptions(),
+        records: Map<Long, FreeUpRecord> = emptyMap(),
+    ) = FreeUpRules.offer(items, config, dest, ledger, records, facts, options, clock.t)
+
+    @Test
+    fun anOldBackedUpPhotoIsOfferedAndNothingElseIsCounted() {
+        lib.add(1)
+        val o = offer()
+        assertEquals(listOf(1L), o.candidates.map { it.item.id })
+        assertTrue(o.kept.isEmpty())
+        assertEquals(1, o.backedUp)
+    }
+
+    @Test
+    fun takenAndAddedMustBothBeOlderThanTheAge() {
+        lib.add(1, takenMs = clock.t - 400 * day, addedSec = (clock.t - 2 * day) / 1000) // an old photo received two days ago
+        lib.add(2, takenMs = clock.t - 5 * day, addedSec = (clock.t - 300 * day) / 1000)
+        lib.add(3, takenMs = 0, modifiedSec = 0, addedSec = 0) // no date at all
+        lib.add(4)
+        val o = offer()
+        assertEquals(listOf(4L), o.candidates.map { it.item.id })
+        assertEquals(3, o.kept[KeptReason.RECENT])
+    }
+
+    @Test
+    fun theAgeIsNeverUnderSevenDays() {
+        lib.add(1, takenMs = clock.t - 3 * day, addedSec = (clock.t - 3 * day) / 1000, modifiedSec = (clock.t - 3 * day) / 1000)
+        lib.add(2, takenMs = clock.t - 8 * day, addedSec = (clock.t - 8 * day) / 1000, modifiedSec = (clock.t - 8 * day) / 1000)
+        val o = offer(options = FreeUpOptions(ageDays = 1))
+        assertEquals(listOf(2L), o.candidates.map { it.item.id })
+        assertEquals(7, FreeUpOptions(ageDays = 0).effectiveAgeDays)
+    }
+
+    @Test
+    fun aPhotoChangedInTheLastDayStays() {
+        lib.add(1, modifiedSec = (clock.t - 3_600_000) / 1000)
+        lib.add(2)
+        assertEquals(listOf(2L), offer().candidates.map { it.item.id })
+        assertEquals(1, offer().kept[KeptReason.CHANGED_TODAY])
+    }
+
+    @Test
+    fun onlyAPhotoTheLedgerHasAsItIsNowIsOffered() {
+        val a = lib.add(1)
+        val b = lib.add(2)
+        val edited = backedUp(b).second.copy(sizeBytes = b.sizeBytes + 1)
+        val o = offer(ledger = mapOf(backedUp(a).second.let { it.key to it }, edited.key to edited))
+        assertEquals(listOf(1L), o.candidates.map { it.item.id })
+        assertEquals(1, o.kept[KeptReason.NOT_BACKED_UP_AS_NOW])
+        assertEquals(1, o.backedUp)
+    }
+
+    @Test
+    fun aFavouriteStaysUnlessIncluded() {
+        lib.add(1, favorite = true)
+        assertTrue(offer().candidates.isEmpty())
+        assertEquals(1, offer().kept[KeptReason.FAVOURITE])
+        assertEquals(listOf(1L), offer(options = FreeUpOptions(includeFavourites = true)).candidates.map { it.item.id })
+    }
+
+    @Test
+    fun aPrivateFolderStaysEvenWhileRevealedUnlessIncluded() {
+        lib.add(1, folder = "DCIM/Camera/")
+        val facts = FreeUpFacts(privateFolders = setOf("DCIM/Camera/"), volumes = mapOf(1L to "external_primary"))
+        assertEquals(1, offer(facts = facts).kept[KeptReason.PRIVATE_FOLDER])
+        assertEquals(1, offer(facts = facts, options = FreeUpOptions(includePrivate = true)).candidates.size)
+    }
+
+    @Test
+    fun idKeyedDataAlwaysStaysAndAStoreThatCannotBeReadKeepsEverything() {
+        lib.add(1)
+        lib.add(2)
+        val vols = mapOf(1L to "external_primary", 2L to "external_primary")
+        assertEquals(listOf(2L), offer(facts = FreeUpFacts(idData = setOf(1L), volumes = vols)).candidates.map { it.item.id })
+        val unknown = offer(facts = FreeUpFacts(idDataUnknown = true, volumes = vols), options = FreeUpOptions(includeFavourites = true, includePrivate = true))
+        assertTrue(unknown.candidates.isEmpty())
+        assertEquals(2, unknown.kept[KeptReason.ID_DATA])
+    }
+
+    @Test
+    fun inUseRecoveryCopiesAndTheVaultStay() {
+        lib.add(1)
+        lib.add(2, name = "IMG_2_original.jpg")
+        lib.add(3, name = "IMG_3_unfinished (1).jpg")
+        lib.add(4)
+        lib.add(5)
+        val vols = (1L..5L).associateWith { "external_primary" }
+        val o = offer(facts = FreeUpFacts(inUse = setOf(1L), vaultOffered = setOf(4L), volumes = vols))
+        assertEquals(listOf(5L), o.candidates.map { it.item.id })
+        assertEquals(1, o.kept[KeptReason.IN_USE])
+        assertEquals(2, o.kept[KeptReason.RECOVERY_COPY])
+        assertEquals(1, o.kept[KeptReason.VAULT])
+        assertTrue(offer(facts = FreeUpFacts(inUseUnknown = true, volumes = vols)).candidates.isEmpty())
+    }
+
+    @Test
+    fun aPhotoOnTheDestinationsCardOrOfAnUnknownVolumeStays() {
+        lib.add(1, volume = "1234-abcd")
+        lib.add(2)
+        lib.add(3)
+        val o = offer(facts = FreeUpFacts(volumes = mapOf(1L to "1234-abcd", 2L to "external_primary")))
+        assertEquals(listOf(2L), o.candidates.map { it.item.id })
+        assertEquals(2, o.kept[KeptReason.SAME_VOLUME])
+    }
+
+    @Test
+    fun sameVolumeMatchesMediaStoreNamesToTreeIds() {
+        assertTrue(FreeUpRules.sameVolume("external_primary", "primary"))
+        assertTrue(FreeUpRules.sameVolume("1234-abcd", "1234-ABCD"))
+        assertFalse(FreeUpRules.sameVolume("external_primary", "1234-ABCD"))
+        assertFalse(FreeUpRules.sameVolume("5678-ef01", "1234-ABCD"))
+        assertTrue(FreeUpRules.sameVolume("", "1234-ABCD"))
+        assertTrue(FreeUpRules.sameVolume(null, "1234-ABCD"))
+    }
+
+    @Test
+    fun aPairIsAllOrNoneAndHalfEligibleKeepsBoth() {
+        lib.add(1, name = "PXL_1.jpg")
+        lib.add(2, name = "PXL_1.mp4", video = true, favorite = true) // the clip stays (a favourite): the still stays with it
+        lib.add(3, name = "RAW_3.dng")
+        lib.add(4, name = "RAW_3.jpg")
+        val o = offer()
+        assertEquals(listOf(3L, 4L), o.candidates.map { it.item.id }.sorted())
+        assertEquals(1, o.kept[KeptReason.PARTNER_KEPT])
+        assertEquals(1, o.kept[KeptReason.FAVOURITE])
+        assertEquals(o.candidates.first { it.item.id == 3L }.group, o.candidates.first { it.item.id == 4L }.group)
+        // Photos only: the clip is not chosen, so the still stays too.
+        val photos = offer(options = FreeUpOptions(kinds = FreeUpKinds.PHOTOS, includeFavourites = true))
+        assertFalse(photos.candidates.any { it.item.id == 1L || it.item.id == 2L })
+    }
+
+    @Test
+    fun aBurstIsOneGroupAndAPartnerNotBackedUpKeepsIt() {
+        val a = lib.add(1, name = "00000IMG_00000_BURST20201010123456789_COVER.jpg")
+        lib.add(2, name = "00001IMG_00001_BURST20201010123456789.jpg")
+        val o = offer(ledger = ledgerOf(a))
+        assertTrue(o.candidates.isEmpty())
+        assertEquals(1, o.kept[KeptReason.PARTNER_KEPT])
+    }
+
+    @Test
+    fun foldersAndKindsNotChosenAreCountedApart() {
+        lib.add(1, folder = "DCIM/Camera/")
+        lib.add(2, folder = "DCIM/Camera/", video = true, name = "VID_2.mp4")
+        val c = BackupConfig(treeUri = FakeCopies.TREE, albums = setOf("DCIM/Camera/", "Pictures/Trips/"))
+        lib.add(3, folder = "Pictures/Trips/")
+        val items = lib.items()
+        val o = FreeUpRules.offer(items, c, dest, ledgerOf(*items.toTypedArray()), emptyMap(), FreeUpFacts(volumes = items.associate { it.id to "external_primary" }),
+            FreeUpOptions(kinds = FreeUpKinds.PHOTOS, folders = setOf("dcim/camera")), clock.t)
+        assertEquals(listOf(1L), o.candidates.map { it.item.id })
+        assertEquals(2, o.kept[KeptReason.NOT_CHOSEN])
+    }
+
+    @Test
+    fun anItemInAStepOfItsOwnIsNotOfferedAgain() {
+        val a = lib.add(1)
+        val moving = FreeUpRecord(dest.target, dest.stamp, 1, "k", a.name, a.relativePath, a.mime, false, false, a.sizeBytes, a.modifiedSec * 1000, 0, "x", "d", false, 0, "", FreeUpState.MOVING)
+        assertEquals(1, offer(records = mapOf(1L to moving)).kept[KeptReason.IN_PROGRESS])
+        assertEquals(1, offer(records = mapOf(1L to moving.copy(state = FreeUpState.NO_MATCH))).candidates.size)
+    }
+
+    @Test
+    fun aDestinationOnThisPhoneOrOfAnotherProviderIsRefused() {
+        assertEquals(FreeUpRefusal.NO_DESTINATION, FreeUpRules.destinationOf(BackupConfig()).second)
+        assertEquals(FreeUpRefusal.ON_THIS_PHONE, FreeUpRules.destinationOf(BackupConfig(treeUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups")).second)
+        assertEquals(FreeUpRefusal.UNKNOWN_STORAGE, FreeUpRules.destinationOf(BackupConfig(treeUri = "content://com.example.provider/tree/root")).second)
+        val (d, why) = FreeUpRules.destinationOf(config)
+        assertNull(why)
+        assertEquals("saf:${FakeCopies.TREE}", d!!.target)
+        assertEquals("vol:1234-abcd", d.stamp)
+        assertEquals("1234-ABCD", d.volumeId)
+    }
+
+    @Test
+    fun aCheckIsValidADayAtTheDestinationAndStampItWasMadeAt() {
+        val r = FreeUpRecord(dest.target, dest.stamp, 1, "k", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "d", false, 0, "", FreeUpState.VERIFIED, verifiedAt = clock.t - 1000)
+        assertTrue(FreeUpRules.isValid(r, dest, clock.t))
+        assertFalse(FreeUpRules.isValid(r.copy(verifiedAt = clock.t - FreeUpLimits.VALID_MS), dest, clock.t))
+        assertFalse(FreeUpRules.isValid(r.copy(verifiedAt = clock.t + 1000), dest, clock.t)) // a clock that went back
+        assertFalse(FreeUpRules.isValid(r.copy(stamp = "vol:other"), dest, clock.t))
+        assertFalse(FreeUpRules.isValid(r.copy(target = "saf:other"), dest, clock.t))
+        assertFalse(FreeUpRules.isValid(r.copy(sha256 = ""), dest, clock.t))
+        assertFalse(FreeUpRules.isValid(r.copy(state = FreeUpState.NO_MATCH), dest, clock.t))
+    }
+
+    @Test
+    fun batchesAreNeverOverTwoHundredAndKeepGroupsWhole() {
+        fun rec(id: Long, group: String = "") = FreeUpRecord(dest.target, dest.stamp, id, "k$id", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "d", false, id, group, FreeUpState.VERIFIED, verifiedAt = clock.t - 1)
+        val records = (1L..450L).map { rec(it, if (it in 199L..202L) "g" else "") }
+        val batches = FreeUpRules.batches(records, dest, clock.t)
+        assertTrue(batches.all { it.size <= FreeUpLimits.BATCH_SIZE })
+        assertEquals(450, batches.sumOf { it.size })
+        assertEquals(1, batches.count { b -> b.any { it.group == "g" } })
+        // A group with one member that is not valid does not go at all; a group too big for one request neither.
+        val broken = FreeUpRules.batches(listOf(rec(1, "p"), rec(2, "p").copy(state = FreeUpState.NO_MATCH)), dest, clock.t)
+        assertTrue(broken.isEmpty())
+        val huge = FreeUpRules.batches((1L..201L).map { rec(it, "burst") }, dest, clock.t)
+        assertTrue(huge.isEmpty())
+    }
+}

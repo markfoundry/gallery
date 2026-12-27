@@ -1,0 +1,218 @@
+package com.markfoundry.gallery.freeup
+
+import com.markfoundry.gallery.backup.BackupTargetIds
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.data.drive.TreeIds
+import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.domain.BackupConfig
+import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.gallery.domain.BackupSelection
+import com.markfoundry.gallery.domain.BackupSource
+import java.util.Locale
+
+/**
+ * What the app knows about items besides the library itself, gathered on the phone ([FreeUpFactsReader]) and handed to the rules.
+ * [idData]: ids in an album of the user's own, tagged, a memory cover or with a date set in Photos; [idDataUnknown]: one of those
+ * stores could not be read, so every item is taken to carry such data. [privateFolders]: the folder keys marked private (whether
+ * revealed now or not). [inUse]: ids another write holds (a kept original, a turn, a JPG to HEIC run); [inUseUnknown] as for
+ * [idDataUnknown]. [vaultOffered]: ids offered to the Vault and not added yet. [volumes]: each item's VOLUME_NAME; an item missing
+ * from it has no volume that can be told, and stays.
+ */
+data class FreeUpFacts(
+    val idData: Set<Long> = emptySet(),
+    val idDataUnknown: Boolean = false,
+    val privateFolders: Set<String> = emptySet(),
+    val inUse: Set<Long> = emptySet(),
+    val inUseUnknown: Boolean = false,
+    val vaultOffered: Set<Long> = emptySet(),
+    val volumes: Map<Long, String> = emptyMap(),
+)
+
+/** One item the Choose screen offers: the library item, its backup source (the ledger key), the ledger row and its group (empty: alone). */
+data class FreeUpCandidate(val item: MediaItem, val source: BackupSource, val record: BackupRecord, val group: String)
+
+/** [offer] of the rules: the candidates, and the count of each reason the others stay. */
+data class FreeUpChoice(val candidates: List<FreeUpCandidate>, val kept: Map<KeptReason, Int>, val backedUp: Int)
+
+/**
+ * The rules of Free up space (docs/FREE_UP_SPACE.md, "What is offered"), pure so every one is a unit test. Doubt keeps the photo:
+ * a date that is not known, a volume that cannot be told, a store that cannot be read all count as a reason to stay.
+ */
+object FreeUpRules {
+    /** Names an interrupted write leaves beside a photo (`CopyNames`), MediaStore's " (1)" included. */
+    private val recoveryName = Regex("""_(original|earlier|unfinished)( \(\d+\))?$""", RegexOption.IGNORE_CASE)
+
+    /** A Pixel burst's shots share this token ("00001IMG_00001_BURST20201010123456789.jpg"). */
+    private val burst = Regex("""_BURST(\d+)""", RegexOption.IGNORE_CASE)
+
+    private const val DAY_MS = 24L * 60 * 60 * 1000
+
+    /**
+     * The destination of [config] as Free up space may use it, or why not. Only a tree of the system's storage provider on a volume
+     * that is not this phone's own storage: a folder on the phone frees nothing and goes with the phone, and another app's provider
+     * says nothing about where its files are.
+     */
+    fun destinationOf(config: BackupConfig, name: String = config.destName): Pair<FreeUpDestination?, FreeUpRefusal?> {
+        val tree = config.treeUri ?: return null to FreeUpRefusal.NO_DESTINATION
+        if (config.folderOnThisPhone != null || TreeIds.isPhoneStorage(tree)) return null to FreeUpRefusal.ON_THIS_PHONE
+        val volume = TreeIds.rootIdOf(tree)?.takeIf { it.isNotBlank() } ?: return null to FreeUpRefusal.UNKNOWN_STORAGE
+        return FreeUpDestination(target = BackupTargetIds.saf(tree), stamp = stampOf(volume), treeUri = tree, name = name, volumeId = volume) to null
+    }
+
+    /** The stamp of a drive: the volume its tree is on. A card formatted again gets a new serial, and with it a new stamp. */
+    fun stampOf(volumeId: String): String = "vol:" + volumeId.lowercase(Locale.ROOT)
+
+    /**
+     * True when a photo whose MediaStore VOLUME_NAME is [photoVolume] is on the storage the destination's tree is on ([treeVolume],
+     * "primary" or a card's "1234-ABCD"). A blank volume cannot be told apart, and counts as the same.
+     */
+    fun sameVolume(photoVolume: String?, treeVolume: String): Boolean {
+        val photo = photoVolume?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (photo.isEmpty()) return true
+        val tree = treeVolume.trim().lowercase(Locale.ROOT)
+        if (photo == "external_primary" || photo == "external") return tree == "primary"
+        return photo == tree
+    }
+
+    /** A check of [r] still counts at [destination] at [nowMs] (design 1.6): verified there, under its stamp, less than a day ago. */
+    fun isValid(r: FreeUpRecord, destination: FreeUpDestination, nowMs: Long): Boolean =
+        r.state == FreeUpState.VERIFIED && r.target == destination.target && r.stamp == destination.stamp && r.sha256.isNotEmpty() &&
+            r.verifiedAt in 1..nowMs && nowMs - r.verifiedAt < FreeUpLimits.VALID_MS
+
+    /** States in which the item is in a step of its own: it is not offered again until that settles. */
+    private val busy = setOf(FreeUpState.MOVING, FreeUpState.IN_TRASH, FreeUpState.EMPTYING, FreeUpState.FREED, FreeUpState.RESTORED)
+
+    /** The group [item] belongs to among [all] (the library): a burst by its token, else the folder and the name before the extension. */
+    fun groupOf(item: MediaItem): String {
+        val folder = Albums.keyOf(item).lowercase(Locale.ROOT)
+        burst.find(item.name)?.let { return "$folder|burst:${it.groupValues[1]}" }
+        return "$folder|${item.name.substringBeforeLast('.').lowercase(Locale.ROOT)}"
+    }
+
+    /**
+     * What can leave the phone (design 2.1): of [items] (the library as it is now), those in the backup's folders that the ledger
+     * ([ledger], the destination's rows) has as they are now, older than the age chosen, not changed today, and with none of the
+     * reasons of [KeptReason]. Two or more items of one folder with one name (a still and its clip, a RAW and its JPEG) and a burst's
+     * shots are one group: one member that stays keeps them all. [records]: the free-up store's rows of this destination by id.
+     */
+    fun offer(
+        items: List<MediaItem>,
+        config: BackupConfig,
+        destination: FreeUpDestination,
+        ledger: Map<String, BackupRecord>,
+        records: Map<Long, FreeUpRecord>,
+        facts: FreeUpFacts,
+        options: FreeUpOptions,
+        nowMs: Long,
+    ): FreeUpChoice {
+        val sources = BackupSelection.sources(items, config.albums, insideFolder = config.folderOnThisPhone)
+        val byId = items.associateBy { it.id }
+        val ageMs = options.effectiveAgeDays * DAY_MS
+        val folders = options.folders?.mapTo(HashSet(), BackupSelection::normal)
+        val reasons = HashMap<Long, KeptReason>()
+        val rows = HashMap<Long, Pair<BackupSource, BackupRecord>>()
+        var backedUp = 0
+        for (s in sources) {
+            val item = byId[s.mediaId] ?: continue
+            val row = ledger[s.key]?.takeIf { it.sizeBytes == s.sizeBytes && it.modifiedMs == s.modifiedMs && it.destPath.isNotBlank() }
+            if (row != null) {
+                backedUp++
+                rows[item.id] = s to row
+            }
+            reasonOf(item, row != null, records[item.id], facts, options, folders, destination, ageMs, nowMs)?.let { reasons[item.id] = it }
+        }
+        // A group leaves whole or not at all: its members are every library item of the group, chosen or not.
+        val groups = items.groupBy(::groupOf).filterValues { it.size > 1 }
+        val groupOfId = HashMap<Long, String>()
+        for ((g, members) in groups) {
+            members.forEach { groupOfId[it.id] = g }
+            // A member the backup does not take (another folder cannot share a group; a kind not taken can) stays, and so does the group.
+            val stays = members.any { m -> m.id in reasons || m.id !in rows }
+            if (stays) members.forEach { m -> if (m.id in rows && m.id !in reasons) reasons[m.id] = KeptReason.PARTNER_KEPT }
+        }
+        val candidates = ArrayList<FreeUpCandidate>()
+        for (s in sources) {
+            val (source, row) = rows[s.mediaId] ?: continue
+            if (s.mediaId in reasons) continue
+            candidates += FreeUpCandidate(byId.getValue(s.mediaId), source, row, groupOfId[s.mediaId].orEmpty())
+        }
+        val kept = reasons.values.groupingBy { it }.eachCount()
+        return FreeUpChoice(candidates, kept, backedUp)
+    }
+
+    private fun reasonOf(
+        item: MediaItem,
+        backedUp: Boolean,
+        record: FreeUpRecord?,
+        facts: FreeUpFacts,
+        options: FreeUpOptions,
+        folders: Set<String>?,
+        destination: FreeUpDestination,
+        ageMs: Long,
+        nowMs: Long,
+    ): KeptReason? {
+        val kindChosen = when (options.kinds) {
+            FreeUpKinds.PHOTOS_AND_VIDEOS -> true
+            FreeUpKinds.PHOTOS -> !item.isVideo
+            FreeUpKinds.VIDEOS -> item.isVideo
+        }
+        val dated = dateOf(item)
+        val addedMs = item.addedSec * 1000
+        val modifiedMs = item.modifiedSec * 1000
+        return when {
+            !kindChosen || (folders != null && BackupSelection.normal(Albums.keyOf(item)) !in folders) -> KeptReason.NOT_CHOSEN
+            // Taken AND added long enough ago: an old photo received yesterday stays. A date that is not known is not old.
+            dated <= 0 || addedMs <= 0 || nowMs - dated < ageMs || nowMs - addedMs < ageMs -> KeptReason.RECENT
+            modifiedMs <= 0 || nowMs - modifiedMs < FreeUpLimits.CHANGED_WITHIN_MS -> KeptReason.CHANGED_TODAY
+            !backedUp -> KeptReason.NOT_BACKED_UP_AS_NOW
+            item.favorite && !options.includeFavourites -> KeptReason.FAVOURITE
+            Albums.keyOf(item) in facts.privateFolders && !options.includePrivate -> KeptReason.PRIVATE_FOLDER
+            facts.idDataUnknown || item.id in facts.idData -> KeptReason.ID_DATA
+            facts.inUseUnknown || item.id in facts.inUse -> KeptReason.IN_USE
+            isRecoveryCopy(item.name) -> KeptReason.RECOVERY_COPY
+            item.id in facts.vaultOffered -> KeptReason.VAULT
+            sameVolume(facts.volumes[item.id], destination.volumeId) -> KeptReason.SAME_VOLUME
+            record != null && record.state in busy -> KeptReason.IN_PROGRESS
+            else -> null
+        }
+    }
+
+    /** Taken, else modified, else added, as the backup dates a file (`BackupSelection.dateOf`); 0 when there is no date at all. */
+    fun dateOf(item: MediaItem): Long = when {
+        item.takenMs > 0 -> item.takenMs
+        item.modifiedSec > 0 -> item.modifiedSec * 1000
+        item.addedSec > 0 -> item.addedSec * 1000
+        else -> 0L
+    }
+
+    /** `IMG_1_original.jpg`, `IMG_1_earlier (1).jpg`, `IMG_1_unfinished.mp4`: left by an interrupted write, kept for the user to look at. */
+    fun isRecoveryCopy(name: String): Boolean = recoveryName.containsMatchIn(name.substringBeforeLast('.'))
+
+    /**
+     * The checked records that may go to Trash now: valid at [destination], in groups that are valid whole (one member that is not
+     * keeps the others), each group whole in one batch of at most [size] (a group bigger than that never goes: it stays checked).
+     * Oldest first, so what goes first is what was kept longest.
+     */
+    fun batches(records: Collection<FreeUpRecord>, destination: FreeUpDestination, nowMs: Long, size: Int = FreeUpLimits.BATCH_SIZE): List<List<FreeUpRecord>> {
+        val limit = size.coerceIn(1, FreeUpLimits.MAX_URIS)
+        val here = records.filter { it.target == destination.target }
+        val units = here.groupBy { it.group.ifEmpty { "id:${it.mediaId}" } }.values
+            .filter { members -> members.size <= limit && members.all { isValid(it, destination, nowMs) } }
+            .sortedWith(compareBy({ unit -> unit.minOf { it.takenMs } }, { unit -> unit.minOf { it.mediaId } }))
+        val out = ArrayList<List<FreeUpRecord>>()
+        var current = ArrayList<FreeUpRecord>()
+        for (unit in units) {
+            if (current.isNotEmpty() && current.size + unit.size > limit) {
+                out += current
+                current = ArrayList()
+            }
+            current.addAll(unit.sortedBy { it.mediaId })
+            if (current.size >= limit) {
+                out += current
+                current = ArrayList()
+            }
+        }
+        if (current.isNotEmpty()) out += current
+        return out
+    }
+}

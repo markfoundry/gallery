@@ -46,7 +46,7 @@ interface LocalPort {
     fun openOriginal(ref: LocalRef, trashed: Boolean): InputStream
 }
 
-/** What a bracketed read of a photo found ([LocalOriginals.read]). */
+/** What a bracketed read of a photo found ([BracketedRead.read]). */
 sealed interface LocalRead {
     /** [print] is the whole file as read, and [row] the row values that were the same before and after it. */
     data class Read(val row: LocalRow, val print: Fingerprint) : LocalRead
