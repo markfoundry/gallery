@@ -615,7 +615,7 @@ object SettingsRegistry {
     )
     val smartSearchCharging = ToggleSetting(
         "smartSearchCharging", "Only while charging",
-        "On by default: the first scan looks at every photo and takes a while, so it waits for the charger",
+        "The first scan looks at every photo and takes a while, so it waits for the charger",
         Page.SMART_SEARCH, true, listOf("charging", "charger", "battery", "power", "index", "scan", "smart search"),
         { it.smartSearchCharging }, { s, v -> s.copy(smartSearchCharging = v) }, unlessSmartOn,
     )
@@ -656,7 +656,7 @@ object SettingsRegistry {
     )
     val liveTextCharging = ToggleSetting(
         "liveTextCharging", "Only while charging",
-        "On by default: reading every photo takes a while and uses the battery, so it waits for the charger",
+        "Reading every photo takes a while and uses the battery, so it waits for the charger",
         Page.LIVE_TEXT, true, listOf("charging", "charger", "battery", "power", "index", "scan", "live text"),
         { it.liveTextCharging }, { s, v -> s.copy(liveTextCharging = v) }, unlessLiveTextIndexOn,
     )
