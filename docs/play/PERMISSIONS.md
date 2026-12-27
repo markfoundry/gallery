@@ -23,8 +23,8 @@ Code state read: main aa92dc7 (manifest; the model catalogue in `ml/ModelCatalog
 | `FOREGROUND_SERVICE` | Required by Android to run a foreground service | none (declared only) | See section 5 | None. CONFIRMED (https://developer.android.com/about/versions/14/changes/fgs-types-required, "Users cannot revoke these permissions") |
 | `FOREGROUND_SERVICE_DATA_SYNC` | The type permission for the WorkManager service (`foregroundServiceType="dataSync"`) | Manifest line for `androidx.work.impl.foreground.SystemForegroundService` | **Yes**: Foreground service declaration for `dataSync` (section 5) | None |
 | `WAKE_LOCK` | WorkManager holds a wake lock while a worker runs in the foreground | none (library) | No | None |
-| `INTERNET` | Only to download model files after consent: Smart search (about 150 MB), Live Text OCR (about 15 MB) and Cutout (4.6 MB), all through the same consent flow. Nothing else uses it | `net/ModelGateway.kt` (the only file that opens a connection) | No declaration. It must match the Data safety form and the privacy policy | None (install-time, normal) |
-| `ACCESS_NETWORK_STATE` | Lets WorkManager wait for Wi-Fi before a download | WorkManager constraint | No | None |
+| `INTERNET` | To download model files after consent: Smart search (about 150 MB), Live Text OCR (about 15 MB) and Cutout (4.6 MB), all through the same consent flow; and, only if the user sets one up and allows that exact host and bucket, a cloud backup of encrypted copies to a bucket of their own. Nothing else uses it | `net/ModelGateway.kt` (model downloads) and `net/BucketGateway.kt` (the cloud backup); `NetworkOnlyInNetTest` pins that only `net/` opens a connection | No declaration. It must match the Data safety form and the privacy policy | None (install-time, normal) |
+| `ACCESS_NETWORK_STATE` | Lets WorkManager wait for an unmetered network (usually Wi-Fi, never mobile data unless allowed for model files) before a download or a cloud backup | WorkManager constraint | No | None |
 | `<package>.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Added by an androidx library so the app can talk to itself. Other apps cannot hold it | none | No | None |
 | `RECEIVE_BOOT_COMPLETED` | Removed from the merged manifest on purpose (`tools:node="remove"`) | n/a | n/a | n/a |
 
@@ -153,7 +153,7 @@ How to record. Use a phone or the emulator with **test photos only**. Never use 
 ### Script A: Photo and video permissions (about 75 s)
 
 1. 0:00 Start with the app freshly installed, no permission granted. Show the home screen, tap the app icon.
-2. 0:05 The welcome screen appears. Read the headline: "Your photos stay on this phone". Scroll the three facts (nothing sent, Trash first, yours to shape).
+2. 0:05 The welcome screen appears. Read the headline: "Your photos stay with you". Scroll the three facts (nothing sent, Trash first, yours to shape).
 3. 0:15 Tap "Allow access to photos". The Android dialog appears. On Android 14+ show both choices: allow all, and select photos. Choose all.
 4. 0:25 The timeline fills. Scroll fast with the fast scroller to show the whole library by date. Pinch to change tile size.
 5. 0:35 Open Library: show Albums, Favourites, Videos, Screenshots, Trash. Open an album.

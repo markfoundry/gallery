@@ -9,7 +9,7 @@ data class WelcomeFact(val title: String, val body: String)
 
 /** First-run wording from design 5.1 to 5.3, as plain values (unit-tested). The app's name comes from `R.string.app_name`. */
 object OnboardingCopy {
-    const val HEADLINE = "Your photos stay\non this phone"
+    const val HEADLINE = "Your photos stay\nwith you"
 
     val FACTS = listOf(
         WelcomeFact("Nothing of yours is sent unless you ask", "${AppInfo.NAME} goes online to download model files you agree to, and to back up to a bucket you set up yourself, encrypted first. Nothing else."),

@@ -43,7 +43,7 @@ class OnboardingCopyTest {
     fun theWelcomeHasThreeFacts() {
         assertEquals(listOf("Nothing of yours is sent unless you ask", "Trash first", "Yours to shape"), OnboardingCopy.FACTS.map { it.title })
         assertEquals("${AppInfo.NAME} goes online to download model files you agree to, and to back up to a bucket you set up yourself, encrypted first. Nothing else.", OnboardingCopy.FACTS.first().body)
-        assertEquals("Your photos stay on this phone", OnboardingCopy.HEADLINE.replace('\n', ' '))
+        assertEquals("Your photos stay with you", OnboardingCopy.HEADLINE.replace('\n', ' '))
     }
 
     @Test

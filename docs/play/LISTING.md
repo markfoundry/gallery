@@ -52,8 +52,8 @@ Options, with counts:
 
 | Text | Characters |
 |---|---|
-| A private photo gallery. No account, no ads, no analytics. Stays on your phone. | 79 |
-| Photo gallery with no account, no ads, no analytics. Photos stay on your phone. | 79 |
+| A private photo gallery. No account, no ads, no analytics. Yours alone. | 71 |
+| Photo gallery with no account, no ads, no analytics. Photos stay with you. | 74 |
 
 Recommended: the first. "Private" here means what the privacy policy says (nothing leaves the phone except model downloads you choose and a cloud backup you set up, encrypted first); do not write "secure" or "safe".
 
@@ -168,7 +168,7 @@ Generic brief (the icon is being redrawn, so nothing here depends on it):
 
 - Size 1024 by 500, JPEG or 24-bit PNG with no alpha (CONFIRMED, 9866151).
 - Content: the final app icon on one side, two phone screenshots (shots 1 and 4 above, synthetic photos) angled or side by side, and one short line of text.
-- The line: pick one and keep it true. Examples: "Your photos stay on your phone." or "A gallery with no account." No ranking, price, "free", "best", awards or Play program words (CONFIRMED rule for assets).
+- The line: pick one and keep it true. Examples: "Your photos stay with you." or "A gallery with no account." (Not "stay on your phone": a cloud backup can copy them, encrypted, to the user's own bucket.) No ranking, price, "free", "best", awards or Play program words (CONFIRMED rule for assets).
 - Keep the important parts away from the edges. Play may crop the graphic in some views (UNVERIFIED, no page read), so keep text and icon at least 80 px inside every edge and the centre 800 by 300 free of anything that matters.
 - Colour: use the app's own palette (the orange-red accent on a cream or near-black background). No gradients that look like another brand's. No rainbow wheel or pinwheel (a Google Photos and Apple Photos mark).
 - Tone for the audience rule: calm and adult. No mascot, no cartoon face, no toy-like art (TARGET-AUDIENCE.md section 4).
