@@ -1402,7 +1402,23 @@ class ReplaceEngineTest {
         assertArrayEquals("the first edit is back", new, phone.original.readBytes())
         assertEquals(listOf("IMG_7_unfinished.jpg"), phone.copies.map { it.first })
         assertNoWriteLeftOver()
+        assertFalse("the mark of the saved photo goes with the write note", File(backups.dir, "${item.id}.held").exists())
         assertCameraOriginalStillUndoable()
+    }
+
+    @Test
+    fun aWriteNoteAnOlderBuildLeftSavesNothingThatIsNotWhatThePhotoHolds() {
+        olderBuildsWriteNote()
+        phone.original.writeBytes(new.copyOf(100))
+        // The copy into the app comes out different from the photo (it changed under the read): nothing is saved or written on it.
+        phone.badCopy = true
+        assertEquals(0, runBlocking { engine.recover(now) })
+        assertTrue(phone.copies.isEmpty())
+        assertArrayEquals(new.copyOf(100), phone.original.readBytes())
+        assertEquals(BackupState.WRITING, backups.note(item.id)!!.state)
+        phone.badCopy = false
+        assertEquals(1, runBlocking { restart().recover(now) })
+        assertArrayEquals(new.copyOf(100), phone.copies.single().second)
     }
 
     /** A first replace that landed, whose pending copy became the kept file, and whose note could not be saved (a kill there leaves the same disk). */

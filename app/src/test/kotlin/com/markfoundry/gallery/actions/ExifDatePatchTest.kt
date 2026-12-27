@@ -114,6 +114,16 @@ class ExifDatePatchTest {
         return o.u32(0).toByteArray()
     }
 
+    /** The same with IFD0 holding only the Exif IFD pointer, and the Exif IFD holding [exif] entries. */
+    private fun tiffWithExifIfd(vararg exif: Triple<Int, Int, Long>): ByteArray {
+        val o = MetadataFixtures.Out().ascii("MM").u16(42).u32(8)
+        val exifAt = 8L + 2 + 12 + 4
+        o.u16(1).u16(0x8769).u16(4).u32(1).u32(exifAt).u32(0)
+        o.u16(exif.size)
+        for ((tag, type, count) in exif) o.u16(tag).u16(type).u32(count).u32(0)
+        return o.u32(0).toByteArray()
+    }
+
     @Test
     fun aDateTimeEntryIsFoundWhereverExifInterfaceReadsOne() {
         assertEquals(true, ExifDatePatch.hasDateTime(ArraySource(jpeg(tiff(little = true)))))
@@ -124,6 +134,9 @@ class ExifDatePatchTest {
         // Only in the thumbnail's IFD1, and of any type: it is there, and ExifInterface reports it.
         assertEquals(true, ExifDatePatch.hasDateTime(ArraySource(jpeg(tiffWithIfd1(Triple(0x0132, 3, 1L))))))
         assertEquals(false, ExifDatePatch.hasDateTime(ArraySource(jpeg(tiffWithIfd1(Triple(0x0100, 3, 1L))))))
+        // Out of place in the Exif IFD: still there (a rewrite must not remove it as made up).
+        assertEquals(true, ExifDatePatch.hasDateTime(ArraySource(jpeg(tiffWithExifIfd(Triple(0x0132, 2, 4L))))))
+        assertEquals(false, ExifDatePatch.hasDateTime(ArraySource(jpeg(tiffWithExifIfd(Triple(0x9003, 2, 4L))))))
         // No EXIF block this can read: it cannot say.
         assertNull(ExifDatePatch.hasDateTime(ArraySource(MetadataFixtures.jpeg(exif = null))))
         assertNull(ExifDatePatch.hasDateTime(ArraySource(MetadataFixtures.png())))
