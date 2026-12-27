@@ -237,43 +237,59 @@ class BucketBackupTarget(
         val objects = s3.listAll("o/").associate { it.key.removePrefix("o/") to it.size }
         val read = index.read()
         // Warnings, not damage: counts only, nothing of a name.
-        if (read.duplicateSeqs > 0 || read.strays > 0) Log.w("BucketBackupTarget", "reconcile: index segments sharing a number=${read.duplicateSeqs}, objects under x/ not named like a segment=${read.strays}")
+        // Strays are warnings (counts only, never a name): an object under o/ or t/ whose name is not exactly 64 lower-case hex characters, one under x/ not exactly 32.
+        val strayObjects = objects.keys.count { !isObjectName(it) }
+        val strayThumbs = s3.listAll("t/").count { !isObjectName(it.key.removePrefix("t/")) }
+        strays = Strays(read.strays, strayObjects, strayThumbs)
+        if (read.duplicateSeqs > 0 || read.strays > 0 || strayObjects > 0 || strayThumbs > 0) {
+            Log.w("BucketBackupTarget", "reconcile: index segments sharing a number=${read.duplicateSeqs}, strays under x/=${read.strays}, under o/=$strayObjects, under t/=$strayThumbs")
+        }
         val named = read.entries.mapTo(HashSet()) { it.id }
         val missing = read.entries.filter { objects[it.id] != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, it.size) }.mapTo(LinkedHashSet()) { it.id }
         // Only a full entry counts as "indexed" for a file this run finds again: one made from an object's own block (a cut name, no hash) is written over by it.
         index.seed(read.entries.filterNot { it.rebuilt }.map { it.id })
         // In the bucket's own order, after the last object an earlier unfinished check looked at: objects looked at and left alone (someone else's, or not openable) are not read again.
         val from = state.adoptedUpTo()
-        val todo = objects.keys.filter { it !in named && it > from }.sorted()
+        val todo = objects.keys.filter { it !in named && it > from && isObjectName(it) }.sorted()
         val batch = todo.take(adoptAtMost)
         for (hex in batch) adopt(hex, objects.getValue(hex))
         lostIds.clear()
         lostIds += missing
         // A segment that does not open also leaves a gap (its number is unknown), so the larger of the two is the damage, not their sum.
-        damagedSegments = maxOf(read.unreadable, read.gaps.size)
+        damagedSegments = maxOf(read.unreadable, read.gaps.size) + read.badLines
         listing = objects
         replan = false
         // More objects than one run adopts: the check is not marked done, so the next run reads again and adopts the next ones (the index of the first is in a segment by then).
         state.setReconciled(now(), read.maxSeq + 1, lostIds, damagedSegments, done = todo.size <= adoptAtMost, adoptedUpTo = batch.lastOrNull() ?: "")
     }
 
+    /** The strays the last check counted (see [reconcile]): objects under `x/`, `o/` and `t/` whose names are not the ones the format makes. A warning, counted and left alone. */
+    data class Strays(val segments: Int, val objects: Int, val thumbnails: Int)
+
+    internal var strays = Strays(0, 0, 0)
+        private set
+
+    /** Whether [name] is an object's own name: exactly 64 lower-case hex characters (an id). Anything else under `o/` or `t/` is a stray: a warning, never read. */
+    private fun isObjectName(name: String): Boolean = CloudKeys.fromHex(name)?.size == CloudFormat.ID_BYTES
+
     /** An object of `o/` that no index entry names: its own metadata block says what it is (an object of someone else's, or one that does not open, is left alone). */
     private fun adopt(hex: String, length: Long) {
         val id = CloudKeys.fromHex(hex)?.takeIf { it.size == CloudFormat.ID_BYTES } ?: return
         // Shorter than the header and the block: not an original of ours, and not worth a read.
         if (length < CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)) return
-        val entry = metaOf(id, hex) ?: return
+        val entry = metaOf(id, hex, length) ?: return
         if (CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, entry.size) != length) return
         // The block's own time and a mark: a full entry of this id, written by this or another phone, beats this one whatever the times (CloudEntry.merge).
         index.add(entry.copy(rebuilt = true))
     }
 
     /** What the object's authenticated metadata block says (one ranged read of its first [CloudFormat.dataStart] bytes), or null when it is not there or does not open. */
-    private fun metaOf(id: ByteArray, hex: String): CloudEntry? {
-        val first = s3.firstBytes("o/$hex", CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)) ?: return null
+    private fun metaOf(id: ByteArray, hex: String, total: Long): CloudEntry? {
+        // The answer's total must be the object's own length (the listing named it): a head read that says another length is not about this object.
+        val first = s3.firstBytes("o/$hex", CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL), total) ?: return null
         val master = keys.master()
         return try {
-            CloudEntry.fromJson(String(CloudFormat.openMeta(master, id, first), Charsets.UTF_8))?.takeIf { it.id == hex }
+            Utf8.strict(CloudFormat.openMeta(master, id, first))?.let(CloudEntry::fromJson)?.takeIf { it.id == hex }
         } catch (_: CloudCryptoException) {
             null
         } finally {
@@ -319,7 +335,7 @@ class BucketBackupTarget(
             return guarded {
                 val known = listing
                 val sameLength = if (known != null) known[hex] == expected else s3.head("o/$hex")?.length == expected
-                val meta = if (sameLength) metaOf(id, hex)?.takeIf { it.size == source.sizeBytes && it.modifiedMs == source.modifiedMs } else null
+                val meta = if (sameLength) metaOf(id, hex, expected)?.takeIf { it.size == source.sizeBytes && it.modifiedMs == source.modifiedMs } else null
                 if (meta != null) {
                     index.ensureIndexed(entryOf(source, hex, thumbnail = meta.thumbnail, sha256 = null))
                     lostIds.remove(hex)

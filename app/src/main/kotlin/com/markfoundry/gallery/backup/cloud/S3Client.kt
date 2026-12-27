@@ -337,7 +337,7 @@ class S3Client(
      * `Content-Range` says bytes 0 to N**. A server that ignores `Range` answers `200` with the whole object: nothing is read from that (a ranged read
      * that is not honoured is no read, as for [getRanged]), so nothing big is held and the object is left alone.
      */
-    fun firstBytes(name: String, count: Int): ByteArray? {
+    fun firstBytes(name: String, count: Int, total: Long? = null): ByteArray? {
         var first = ByteArray(0)
         val call = BucketCall("GET", key(name), headers = mapOf("Range" to "bytes=0-${count - 1}"))
         exec(call, accept404 = true, verify = { r -> if (r.code == 206) first = r.body?.let { readCapped(it, count) } ?: ByteArray(0) }).use { r ->
@@ -345,7 +345,7 @@ class S3Client(
                 if (tag(String(r.errorBody, Charsets.UTF_8), "Code") == "NoSuchBucket") throw S3Error(404, "NoSuchBucket")
                 return null
             }
-            if (r.code != 206 || !contentRangeStarts(r.header("Content-Range"), count)) return null
+            if (r.code != 206 || !contentRangeStarts(r.header("Content-Range"), count, total)) return null
             return first.takeIf { it.size == count }
         }
     }

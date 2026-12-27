@@ -361,10 +361,10 @@ class CloudResilienceTest {
         val a = phone.add(1, size = 300)
         engine().run(listOf(a))
         fun lists() = rig.server.requests("GET").count { it.has("list-type") }
-        assertEquals("the first run listed the folder at its start, then the objects and the segments", 3, lists())
+        assertEquals("the first run listed the folder at its start, then the objects, the thumbnails and the segments", 4, lists())
         val checked = rig.state().reconciledAtMs()
         engine().run(listOf(a))
-        assertEquals("a second run the same day lists nothing", 3, lists())
+        assertEquals("a second run the same day lists nothing", 4, lists())
         // Offline for the listings after the week is over: the run goes on, and the check is tried again next time.
         rig.nowMs += 8 * day
         var offline = true

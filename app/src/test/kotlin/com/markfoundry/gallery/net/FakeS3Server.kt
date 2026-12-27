@@ -91,6 +91,9 @@ class FakeS3Server(
     /** When set, a ranged answer starts this many bytes late and says so in its `Content-Range` (a server that answers another range than it was asked for). */
     @Volatile var rangeShift = 0
 
+    /** When set, the total in a `Content-Range` is this many bytes more than the object's length (a ranged answer about another object than the one asked for). */
+    @Volatile var contentRangeTotalShift = 0
+
     /** When set, a listing of the parts of an upload ignores `part-number-marker` and starts at the first part (a provider that does not honour it). */
     @Volatile var listPartsFromStart = false
 
@@ -410,7 +413,7 @@ class FakeS3Server(
                 val from = range.groupValues[1].toInt() + rangeShift
                 val to = minOf(o.bytes.size - 1, (range.groupValues[2].toIntOrNull() ?: (o.bytes.size - 1)) + rangeShift)
                 if (from >= o.bytes.size) return Reply(416, listOf("Content-Range" to "bytes */${o.bytes.size}"))
-                Reply(206, listOf("Content-Range" to "bytes $from-$to/${o.bytes.size}") + meta, o.bytes.copyOfRange(from, to + 1))
+                Reply(206, listOf("Content-Range" to "bytes $from-$to/${o.bytes.size + contentRangeTotalShift}") + meta, o.bytes.copyOfRange(from, to + 1))
             }
             else -> error(400, "InvalidRequest", "not supported by the fake")
         }
