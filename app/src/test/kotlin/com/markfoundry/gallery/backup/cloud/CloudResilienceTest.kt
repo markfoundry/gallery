@@ -819,6 +819,10 @@ class CloudResilienceTest {
         "past Long" to """{"gcb":99999999999999999999}""".toByteArray(),
         "a text for the number" to """{"gcb":"2"}""".toByteArray(),
         "a comment" to """{"gcb":2} // newer""".toByteArray(),
+        "single quotes" to """{'gcb':2}""".toByteArray(),
+        "an equals sign" to """{"gcb"=2}""".toByteArray(),
+        "an arrow" to """{"gcb"=>2}""".toByteArray(),
+        "a plus sign" to """{"gcb":+2}""".toByteArray(),
         "bytes that are not UTF-8" to byteArrayOf('{'.code.toByte(), '"'.code.toByte(), 'n'.code.toByte(), '"'.code.toByte(), ':'.code.toByte(), '"'.code.toByte(), 0xFF.toByte(), '"'.code.toByte(), ','.code.toByte()) + """"gcb":2}""".toByteArray(),
     )
 
