@@ -215,9 +215,15 @@ class CloudIndexTest {
         later.ensureIndexed(entry(2))
         later.ensureIndexed(entry(1))
         later.flush()
+        // The first call of a run is the one that settles what is indexed (nothing was seeded): the rebuilt entry in the journal is not "indexed" either.
+        val third = rig.index()
+        third.add(rebuilt(3))
+        third.ensureIndexed(entry(3))
+        third.flush()
         val read = rig.indexEntries().associateBy { it.id }
         assertFalse(read.getValue(entry(1).id).rebuilt)
         assertFalse(read.getValue(entry(2).id).rebuilt)
+        assertFalse(read.getValue(entry(3).id).rebuilt)
     }
 
     @Test
