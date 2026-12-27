@@ -1,0 +1,338 @@
+package com.markfoundry.gallery.freeup
+
+import com.markfoundry.gallery.data.MediaItem
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.Flow
+
+/** The fixed numbers of Free up space (docs/FREE_UP_SPACE.md). */
+object FreeUpLimits {
+    /** A drive check stays valid this long: a computer can change a file on a stick. Past it the item is checked again. */
+    const val VALID_MS = 24L * 60 * 60 * 1000
+
+    /** At most this many items in one Trash request: the size the HEIC converter uses and was seen working. */
+    const val BATCH_SIZE = 200
+
+    /** Android 16's own cap on Uris per request (an IllegalArgumentException above it), treated as a hard cap on every version. */
+    const val MAX_URIS = 2000
+
+    /** The age choices of the Choose screen, in days. */
+    val AGE_CHOICES: List<Int> = listOf(7, 30, 90, 365)
+    const val DEFAULT_AGE_DAYS = 30
+
+    /** Never under a week, whatever is asked. */
+    const val MIN_AGE_DAYS = 7
+
+    /** Anything modified this recently stays (it may still be being written, or shared). */
+    const val CHANGED_WITHIN_MS = 24L * 60 * 60 * 1000
+}
+
+/** Photos and videos, or one of them (the Choose screen's picker). */
+enum class FreeUpKinds { PHOTOS_AND_VIDEOS, PHOTOS, VIDEOS }
+
+/**
+ * What the user chose on the Choose screen. [ageDays] is raised to [FreeUpLimits.MIN_AGE_DAYS] when lower. [folders]: a subset of
+ * the backup's folders (folder keys, "DCIM/Camera/"); null takes all of them. Favourites and private folders stay unless included.
+ */
+data class FreeUpOptions(
+    val ageDays: Int = FreeUpLimits.DEFAULT_AGE_DAYS,
+    val kinds: FreeUpKinds = FreeUpKinds.PHOTOS_AND_VIDEOS,
+    val folders: Set<String>? = null,
+    val includeFavourites: Boolean = false,
+    val includePrivate: Boolean = false,
+) {
+    /** The age the rules use: never under the floor. */
+    val effectiveAgeDays: Int get() = ageDays.coerceAtLeast(FreeUpLimits.MIN_AGE_DAYS)
+}
+
+/**
+ * Why a backed-up item stays on the phone (design 2.1 and 1.7). Each item is counted once, under the first reason in this order,
+ * so the counts add up; the screen shows a row for each that is not zero.
+ */
+enum class KeptReason {
+    /** Not in the folders or the kind the user chose this time. */
+    NOT_CHOSEN,
+
+    /** Taken or added within the age chosen ("1,340 from the last 30 days"). */
+    RECENT,
+
+    /** Modified in the last day. */
+    CHANGED_TODAY,
+
+    /** No ledger row at this destination with its size and modified time now ("not backed up as they are now"). */
+    NOT_BACKED_UP_AS_NOW,
+
+    /** A favourite, and favourites were not included. */
+    FAVOURITE,
+
+    /** In a private (blurred) folder, and those were not included. */
+    PRIVATE_FOLDER,
+
+    /** In an album of the user's own, tagged, a memory cover or a date set in Photos: data a put-back could not carry. Always kept in version 1. */
+    ID_DATA,
+
+    /** Another write of this app holds it: a kept original for Undo, a turn or a JPG to HEIC run in the middle of it. */
+    IN_USE,
+
+    /** A file an interrupted write left beside a photo (`_original`, `_earlier`, `_unfinished`): the user should look at it first. */
+    RECOVERY_COPY,
+
+    /** Offered to the Vault and not added yet. */
+    VAULT,
+
+    /** On the same storage volume as the backup (a backup folder on this card), or its volume could not be told. */
+    SAME_VOLUME,
+
+    /** One of a pair, a RAW with its JPEG or a burst whose other part stays: they leave all or none. */
+    PARTNER_KEPT,
+
+    /** Its record says it is already moving, in Trash or freed. */
+    IN_PROGRESS,
+}
+
+/** Why Free up space cannot start now (design 2.4). The screens own the words. */
+enum class FreeUpRefusal {
+    /** No backup destination is set. */
+    NO_DESTINATION,
+
+    /** The destination is on this phone's own storage: a copy there frees no space and is lost with the phone. */
+    ON_THIS_PHONE,
+
+    /** The destination is not a drive or card the app can tell the storage of (another app's provider): not supported in version 1. */
+    UNKNOWN_STORAGE,
+
+    /** The app no longer holds the grant for the destination. */
+    NO_GRANT,
+
+    /** The drive is not plugged in or does not answer. */
+    NOT_CONNECTED,
+
+    /** ACCESS_MEDIA_LOCATION is off: without it the original bytes cannot be read. */
+    LOCATION_ACCESS_OFF,
+
+    /** No photo access at all. */
+    NO_PHOTO_ACCESS,
+
+    /** A Vault import is not finished. */
+    VAULT_IMPORT_OPEN,
+
+    /** A backup is running or queued: the check waits for it. */
+    BACKUP_RUNNING,
+}
+
+/**
+ * The Choose screen (design 2.3): what can leave the phone at [destination]. [count] and [bytes] are offered (to check, or
+ * already checked: [checked] and [checkedBytes] are those with a valid check); [kept] counts the reasons the others stay.
+ * [backedUp] is everything at this destination as it is now. From the ledger and the library only: the drive is not woken.
+ */
+data class FreeUpOffer(
+    val destination: FreeUpDestination,
+    val count: Int,
+    val bytes: Long,
+    val checked: Int,
+    val checkedBytes: Long,
+    val kept: Map<KeptReason, Int>,
+    val backedUp: Int,
+)
+
+/** How the last check ended. */
+enum class CheckEnd {
+    /** Every candidate was looked at. */
+    DONE,
+
+    /** Stopped by the user. */
+    STOPPED,
+
+    /** The phone said pause (heat, battery saver, low battery) or Android's time for background work ran out: it goes on by itself. */
+    PAUSED,
+
+    /** The drive went away mid-check ("plug it back in to go on"). */
+    DESTINATION_GONE,
+
+    /** The destination in the backup's settings is not the one the check started with. */
+    DESTINATION_CHANGED,
+
+    /** Location access was taken back mid-check. */
+    LOCATION_ACCESS_LOST,
+
+    /** The phone has no room to write the free-up list. */
+    NO_ROOM,
+
+    /** A backup started: the check waits for it and goes on after it. */
+    BACKUP_RUNNING,
+
+    /** A Vault import started. */
+    VAULT_IMPORT_OPEN,
+
+    /** It could not start: [FreeUpCheckState.refusal] says why. */
+    REFUSED,
+}
+
+/**
+ * The check as the Checking screen and the card show it, from the worker's own progress: [done] of [total] items, [bytesDone] of
+ * [bytesTotal]. [lastEnd] is how the last check ended (null while none has), [refusal] why it could not start.
+ */
+data class FreeUpCheckState(
+    val running: Boolean = false,
+    val queued: Boolean = false,
+    val done: Int = 0,
+    val total: Int = 0,
+    val bytesDone: Long = 0,
+    val bytesTotal: Long = 0,
+    val lastEnd: CheckEnd? = null,
+    val refusal: FreeUpRefusal? = null,
+) {
+    val active: Boolean get() = running || queued
+}
+
+/**
+ * The store as the Ready and Result screens and the card count it, for the current destination. [verified]: checked and still
+ * valid, until [verifiedUntilMs] at the earliest. [noMatch] by reason ([backUpAgain] of them can be backed up again). [moving]: a
+ * request that has not settled. [inTrash]: moved by Free up space, [trashEndsSec] the earliest day Android empties them. [freed]:
+ * gone from the phone after that. [left]: put in Trash by something else or changed while moved, never counted as ours.
+ */
+data class FreeUpSummary(
+    val destination: FreeUpDestination?,
+    val verified: Int = 0,
+    val verifiedBytes: Long = 0,
+    val verifiedUntilMs: Long = 0,
+    val noMatch: Map<FreeUpWhy, Int> = emptyMap(),
+    val backUpAgain: Int = 0,
+    val moving: Int = 0,
+    val inTrash: Int = 0,
+    val inTrashBytes: Long = 0,
+    val trashEndsSec: Long = 0,
+    val freed: Int = 0,
+    val freedBytes: Long = 0,
+    val left: Int = 0,
+)
+
+/**
+ * The screen's Trash and Restore requests ([com.markfoundry.gallery.actions.MediaActions]): direct writes with media management,
+ * else one system dialog. The returned Job ends once the direct writes are done and the request is sent, before anyone answers:
+ * what moved is read from MediaStore afterwards, never from it. [answered] counts the dialogs answered so far (an answer seen
+ * lets a wait end early).
+ */
+interface TrashRequests {
+    val answered: Int
+
+    fun trash(items: List<MediaItem>): Job?
+
+    fun restore(items: List<MediaItem>): Job?
+}
+
+/** How a move to Trash ended. */
+enum class MoveEnd {
+    /** Every batch was asked and settled. */
+    DONE,
+
+    /** The user declined a batch: it and the rest stay checked. */
+    DECLINED,
+
+    /** Stopped between batches. */
+    STOPPED,
+
+    /** Android could not show its dialog ("Could not ask Android. Try again."). */
+    COULD_NOT_ASK,
+
+    /** No answer within the wait: the batch is settled at the next open or start. */
+    NO_ANSWER,
+
+    /** The drive is not there for the last look before the request ("Plug in <Drive>"). */
+    DESTINATION_GONE,
+
+    /** The destination changed since the check: every check of the old one is dropped. */
+    DESTINATION_CHANGED,
+
+    /** Location access is off. */
+    LOCATION_ACCESS_LOST,
+
+    /** The phone has no room to write the free-up list. */
+    NO_ROOM,
+
+    /** Another move or check of Free up space is going. */
+    BUSY,
+
+    /** No checked item is waiting. */
+    NOTHING_TO_MOVE,
+}
+
+/** [moved] of [total] are in Trash so far (read from MediaStore). */
+data class MoveProgress(val moved: Int, val total: Int)
+
+/**
+ * What a move did, every count read back from MediaStore after the last batch settled (never from a dialog answer). [moved] and
+ * [movedBytes] are in Trash now, [trashEndsSec] the earliest day Android empties them. [notMoved] stay checked (declined, stopped,
+ * could not ask). [changed] dropped at the last look before the request, [inUse] held by another write, [copyMissing] whose copy
+ * was not there at the last look, [alreadyInTrash] put there by something else, [putBack] changed while moved and put back,
+ * [waiting] with no answer yet. [batch] names the move, for "Put them back".
+ */
+data class MoveResult(
+    val end: MoveEnd,
+    val moved: Int = 0,
+    val movedBytes: Long = 0,
+    val trashEndsSec: Long = 0,
+    val notMoved: Int = 0,
+    val changed: Int = 0,
+    val inUse: Int = 0,
+    val copyMissing: Int = 0,
+    val alreadyInTrash: Int = 0,
+    val putBack: Int = 0,
+    val waiting: Int = 0,
+    val batch: String = "",
+)
+
+/** For the Trash screen's confirm: [count] of the items about to be deleted were freed up, and their only copy is on [destination]. */
+data class FreeUpTrashNote(val count: Int, val destination: String)
+
+/**
+ * Free up space for the screens (design 2.3): what the Choose, Checking, Ready, Moving, Result and Freed up screens and the Cleanup
+ * card call. Every suspend function works off the main thread itself. It never deletes: items go to Trash, and the Trash screen
+ * empties it (owner rule of 24 Dec).
+ */
+interface FreeUpEngine {
+    /** Why it cannot start now, or null. Reads the backup's settings, the grant, the permissions and the Vault; does not list the drive. */
+    suspend fun refusal(): FreeUpRefusal?
+
+    /** The Choose screen's numbers for [options]; null when [refusal] is not null. From the ledger and the library only. */
+    suspend fun offer(options: FreeUpOptions): FreeUpOffer?
+
+    /** Starts the check of what [offer] offers (a foreground worker; one at a time, a second start while one runs does nothing). */
+    fun startCheck(options: FreeUpOptions)
+
+    /** Stops the check at its next item: what was checked stays checked. */
+    fun stopCheck()
+
+    /** The check's progress and how the last one ended. */
+    fun checkState(): Flow<FreeUpCheckState>
+
+    /** The store's counts for the current destination. */
+    suspend fun summary(): FreeUpSummary
+
+    /**
+     * Moves every valid checked item to Trash through [requests], in batches of at most [FreeUpLimits.BATCH_SIZE], each looked at
+     * once more first (copy listed, photo unchanged, under its lock) and checked again after it lands. Needs the screen: the requests
+     * may show Android's dialog. [stop] is asked between batches.
+     */
+    suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult
+
+    /** "Put them back" and Undo: takes the items of the move [batch] out of Trash again. The count is read from MediaStore. */
+    suspend fun putBack(requests: TrashRequests, batch: String): Int
+
+    /**
+     * Settles what a kill or a late answer left (design 3.3): from MediaStore and the bytes, never by sending a Trash request. With
+     * [requests], an item whose bytes in Trash were not the checked ones is put back.
+     */
+    suspend fun recover(requests: TrashRequests?)
+
+    /** The items whose copy does not match ("Show them"). */
+    suspend fun noMatches(): List<FreeUpRecord>
+
+    /** "Back up again": forgets the ledger rows of the items whose copy is missing or different and starts a backup. Their count. */
+    suspend fun backUpAgain(): Int
+
+    /** The items Free up space freed, newest first (the Freed up list). */
+    suspend fun freed(): List<FreeUpRecord>
+
+    /** For the Trash screen's confirm: how many of [ids] were moved there by Free up space; null when none. */
+    suspend fun trashNote(ids: Collection<Long>): FreeUpTrashNote?
+}

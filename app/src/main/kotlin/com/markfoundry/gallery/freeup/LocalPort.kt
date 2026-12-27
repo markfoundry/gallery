@@ -1,0 +1,62 @@
+package com.markfoundry.gallery.freeup
+
+import com.markfoundry.gallery.actions.Fingerprint
+import java.io.IOException
+import java.io.InputStream
+
+/** How MediaStore is asked about one item: its id and the collection it is in (Images, Video, or the Files table when untyped). */
+data class LocalRef(val id: Long, val video: Boolean, val untyped: Boolean)
+
+/**
+ * One library row as MediaStore says it right now: [modifiedSec] is DATE_MODIFIED, [generation] GENERATION_MODIFIED,
+ * [expiresSec] DATE_EXPIRES (0 when not in Trash), [volume] VOLUME_NAME ("external_primary" or a card's "1234-abcd").
+ */
+data class LocalRow(
+    val id: Long,
+    val sizeBytes: Long,
+    val modifiedSec: Long,
+    val generation: Long,
+    val trashed: Boolean,
+    val expiresSec: Long,
+    val volume: String,
+)
+
+/** The photo-location permission was taken back while Free up space ran: the run ends, it never falls back to a redacted read. */
+class LocationAccessLost(cause: Throwable? = null) : IOException("location access is off", cause)
+
+/**
+ * The phone's side of a check (design 1.3): MediaStore on the phone ([LocalOriginals]), a fake library in tests. It only reads.
+ * Every read is of the original bytes (`MediaStore.setRequireOriginal`): a port that cannot promise that ([canReadOriginals] false)
+ * stops Free up space before anything starts.
+ */
+interface LocalPort {
+    /** ACCESS_MEDIA_LOCATION is granted now, so [openOriginal] hands out the file as it is, location included. */
+    val canReadOriginals: Boolean
+
+    /**
+     * The row of [ref] now, in Trash or not; null when there is no such row. Throws [IOException] when MediaStore did not answer:
+     * a failed read is never taken for "gone".
+     */
+    fun row(ref: LocalRef): LocalRow?
+
+    /**
+     * The original bytes of [ref]; [trashed]: it is in Trash now (asked with MATCH_TRASHED). Throws [LocationAccessLost] when the
+     * permission is gone, any other [IOException] or [SecurityException] when it cannot be read.
+     */
+    fun openOriginal(ref: LocalRef, trashed: Boolean): InputStream
+}
+
+/** What a bracketed read of a photo found ([LocalOriginals.read]). */
+sealed interface LocalRead {
+    /** [print] is the whole file as read, and [row] the row values that were the same before and after it. */
+    data class Read(val row: LocalRow, val print: Fingerprint) : LocalRead
+
+    /** No row, or the row is not where it was expected (in Trash, or out of it). */
+    data object Gone : LocalRead
+
+    /** The row changed while the file was read, every time it was tried: something is writing it. */
+    data object Changing : LocalRead
+
+    /** MediaStore or the file did not answer. */
+    data object NotRead : LocalRead
+}

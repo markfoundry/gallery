@@ -1,0 +1,54 @@
+package com.markfoundry.gallery.freeup
+
+import com.markfoundry.gallery.actions.Fingerprint
+
+/**
+ * The backup's side of a check (design 1.4): reads a copy back from the destination. Nothing the ledger, an older listing or an
+ * index says is believed: every [read] lists the copy's folder afresh and reads the whole file. The drive one is
+ * [DriveCopyReader]; tests use a folder or a fake provider.
+ *
+ * A destination that is gone (unplugged, the grant taken back) throws [com.markfoundry.gallery.backup.TargetUnavailable] from
+ * any call: the check ends there and the item it was on is not verified.
+ */
+interface CopyReader {
+    /** The destination this reader reads; a check made through it is bound to it. */
+    val destination: FreeUpDestination
+
+    /** Before a session: the grant is held and the drive answers. Throws [com.markfoundry.gallery.backup.TargetUnavailable] otherwise. */
+    fun prepare()
+
+    /**
+     * The copy at [destPath] (relative to the backup folder, "2026/12/IMG_1.jpg"): a fresh listing of its folder, then the whole
+     * file read through that listing's entry, its length and SHA-256. [expectedSize] is the size of the phone's original: a
+     * listed size that differs ends it as [CopyRead.OtherSize] without a read; a size the drive does not give is not believed,
+     * the read decides. [stop] is asked between chunks.
+     */
+    fun read(destPath: String, expectedSize: Long, stop: () -> Boolean): CopyRead
+
+    /**
+     * The quick look before a move (design 1.6): each copy of [copies] (path to size) listed with that size, one listing per
+     * folder, nothing read. A failed listing is [CopyLook.NOT_CHECKED], never "there".
+     */
+    fun look(copies: Map<String, Long>): Map<String, CopyLook>
+}
+
+/** What [CopyReader.read] found. Only [Read] can make an item verified, and only when [Read.print] equals the original's. */
+sealed interface CopyRead {
+    /** The copy as read in full: its length and SHA-256, and the name the drive lists it under. */
+    data class Read(val print: Fingerprint, val name: String) : CopyRead
+
+    /** No file of that name in the folder, the folder is gone, or a folder is in its place. */
+    data object Missing : CopyRead
+
+    /** The listing gives another size than the original's. */
+    data class OtherSize(val size: Long) : CopyRead
+
+    /** The folder could not be listed or the file could not be opened or read to its end. */
+    data object NotChecked : CopyRead
+
+    /** [CopyReader.read]'s stop said so mid-read. */
+    data object Stopped : CopyRead
+}
+
+/** What [CopyReader.look] found for one copy. */
+enum class CopyLook { THERE, MISSING, OTHER_SIZE, NOT_CHECKED }
