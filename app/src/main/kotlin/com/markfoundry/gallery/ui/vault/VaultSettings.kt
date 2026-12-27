@@ -135,7 +135,8 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
             SettingsPage.DeletePin -> VaultCopy.DELETE_VAULT
         }
         val counter = (page as? SettingsPage.ChangePin)?.let { VaultCopy.step(it.step + 1, 3) }
-        VaultTopRow(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, ::back), counter = counter, motion = motion, title = title)
+        // The Delete Vault page says it once, in its heading; every other page has its name in the bar.
+        VaultTopRow(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, ::back), counter = counter, motion = motion, title = title.takeUnless { page == SettingsPage.DeletePin })
         val slide = with(LocalDensity.current) { VaultSizes.stepSlide.roundToPx() }
         AnimatedContent(
             page,
