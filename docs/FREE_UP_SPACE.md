@@ -1230,10 +1230,15 @@ paragraph says, this is the truer one.
   has nothing for another tap to do (nothing came back and nothing is left in Trash, or it gave the same answer again) the note says so
   (`PutBackNote.waits`): Put them back is shown but dead (`PageAction.enabled` is false, and `putBack()` returns) until the journal's
   count of photos being settled moves, which drops the note (`movingAt`) and gives the button back. Each tap after that needs a change in
-  the journal, so it cannot loop. The round 8 rule that a tap that put nothing back ends the result is gone (that was the bug), and
-  `putBackDone` says "still being settled" whenever the journal holds photos so, because the result is always there then (the page
-  does not show its standing note under a result, so it is not said twice). A batch note that goes with the count leaves the result with
-  Open Trash and Put them back, now for every kind of result, not only `DONE` and `NO_ROOM`. Tests: route (a) is the second tap of
+  the journal, so it cannot loop. The round 8 rule that ended the result on a tap that put nothing back while photos were being settled
+  is gone (that was the bug; a tap that put nothing back with photos still in Trash and gave the same answer twice, with nothing being
+  settled, still ends it), and `putBackDone` says "still being settled" whenever the journal holds photos so, because the result is
+  always there then (the page does not show its standing note under a result, so it is not said twice). A batch note that goes with
+  the count leaves the result with Open Trash and Put them back for every result that moved photos under a batch, not only `DONE` and
+  `NO_ROOM` (a thrown move has no batch, so it never offers Put them back). The two lines that say Android has not answered are
+  dropped only after a read past the move (`resultInTrash >= 0`, as for `waitingNow`): the summary from before the move says nothing
+  of what waits. Left as it is: after a late Allow the headline still says "Moved 200 items to Trash." while 400 of the move are in
+  Trash (the sub-line under it drops, as it does for any change in Trash since the move); no new figure was added. Tests: route (a) is the second tap of
   `putThemBackWithPhotosOfTheMoveStillBeingSettledKeepsTheResultAndSaysSoWithoutACount` (result kept, "Nothing was put back. Some
   photos are still being settled.", the button dead and a tap on it asking the engine for nothing, then the batch settles and the
   button is live); route (b) is two new controller tests (`NO_ANSWER` with 200 moved and 200 waiting, then the Allow lands, with and
@@ -1242,10 +1247,12 @@ paragraph says, this is the truer one.
   read, a Restore the owner declined and a dialog that never opened. `putBack` now reads the shell's `answered` and `unasked` counts
   before and after the engine call: a tap that sent a request (an answer, or a dialog that could not open) is never stalled, so two
   declines in a row keep the button. A tap is the same answer only with the same back, the same left and the same count of photos
-  being settled as the tap before, and no request sent by this tap. Tests: three declines, two dialogs that could not open, then a tap
-  with no request ends it; a change in left with the same journal count, and in photos being settled, is not the same answer. A tap
-  that sent a request and then finds nothing sent the next time ends, as the rule reads (a dialog left unanswered for the whole wait
-  also sends no answer, so two of those look the same).
+  being settled as the tap before, and no request sent by either tap: the note of a tap that sent a request carries no back count
+  (`PutBackNote.back` is -1), so no tap after it equals it, and a third tap may raise a working dialog. Tests: three declines, two
+  dialogs that could not open, a tap with no request (button kept), then another with none (ends it); a change in left with the same
+  journal count, and in photos being settled, is not the same answer. Residual: a dialog left unanswered for the whole wait moves no
+  count, so it reads as no request, and two of those in a row with the same answer end the button; with the real engine a full disk
+  stalls one tap later than in the tests, since its first tap does a real restore.
 - *P3-1, the note and the page read different journals.* `putBack` read the journal once for the note and `load()` read it again
   inside the same tap, so an Allow landing between the two dropped the new note at once. It now reads once (`loadQuietly`) and makes
   the note from the summary the page holds, with `inTrashAt` (the stamp after the read is gone) and `movingAt`, which is set exactly
@@ -1256,17 +1263,26 @@ paragraph says, this is the truer one.
   The same back, left and photos being settled with no request sent is the P2 rule's stalled tap: the words stop inviting another tap
   and the button is dead until the journal's count moves. Test: two taps with `putBackAnswer` 200 and 200 `MOVING`.
 - *P3-3.* `PutBackResult(0, 8, 0, gone = 0)` in `FreeUpTextTest` (an answer the engine cannot give: back, left and gone must add up to
-  the total) is `gone = 8`, and the settling words are pinned for the answers the engine can give.
-- *Emulator, not done:* waiting for the lock (see the next commit).
+  the total) is `gone = 8`, and the settling words are pinned for the answers the engine can give. The same shape was wrong in five more calls
+  there (`PutBackResult(0, 8, 3)`, now `(0, 3, 3)`: the words do not use the total when nothing came back), in a `(5, 8, 0)` that
+  the valid `(5, 8, 0, gone = 3)` already covers (removed), and in a controller test that set `putBackTotal = 200` with 120 back and
+  nothing left (it sets `putBackGone = 80` now and the note says so). The busy note keeps the previous answer's `movingAt` on purpose:
+  it is the stall baseline and carries `left`, so it goes with the answer it carries.
+- *Emulator:* walked on emulator-5556 under the lock (asked for at 03:35, had it by 03:41, released at about 03:44; font scale, night mode and
+  stay-awake are as found and the screenshots are deleted). `result-noroom` with `then ask,confirm,putback`: "Put back 200 items.
+  Some photos are still being settled. Tap Put them back again for them." with Put them back live; with `putback,putback` the second tap
+  gives the same answer with no request, and the page says "Put back 200 items. Some photos are still being settled.", with Put them
+  back and Done under Open Trash, Put them back greyed. `result-threw` shows "The move stopped with an error." and "Some photos may be
+  in Trash now. Open Trash to see which are there." Not walked: the late Allow (no scenario for it) and the stalled Trash words.
 
-**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 287 after screens round 9): `FreeUpTextTest` (29, every sentence and
-plural), `FreeUpPagesTest` (72, every step, refusal and failure state), `FreeUpControllerTest` (124, on `FakeFreeUpEngine` which records
+**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 288 after screens round 9): `FreeUpTextTest` (29, every sentence and
+plural), `FreeUpPagesTest` (72, every step, refusal and failure state), `FreeUpControllerTest` (125, on `FakeFreeUpEngine` which records
 every call and can run a hook at each read of the journal), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (18),
 `ProgressSpeechTest` (6), `RequestHolderTest` (14) and `FreeUpRowTest` (3), plus the new routes in `RouteTest`, `AppLaunchTest`
 (3), `BannerActionTest`, and `PrivacyReportTest` and `PrivacyClaimsTest` (19) for the privacy pages. Whole suite at round 4: 466 result files, 4,808 tests, 0 failures, 10 skipped; at
 round 5 (with `main`'s cloud backup and the engine's 9e47a831): 493 result files, 5,275 tests, 0 failures, 10 skipped; at
 round 6 (the engine head 03a51c67): 493 result files, 5,285 tests, 0 failures, 10 skipped; at screens round 6 (the final engine head
-73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine). Screens round 7 ran only filtered classes (`ui.freeup.*`, `PrivacyClaimsTest`, `settings.*`), 266 + 19 + the settings tests, all green (the count written here then, 265, missed one `RequestHolderTest` test); screens round 8 ran only `ui.freeup.*` and the guard classes, 0 failures; screens round 9 ran only `ui.freeup.*` (287, 0 failures); the full suite is the integrator's.
+73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine). Screens round 7 ran only filtered classes (`ui.freeup.*`, `PrivacyClaimsTest`, `settings.*`), 266 + 19 + the settings tests, all green (the count written here then, 265, missed one `RequestHolderTest` test); screens round 8 ran only `ui.freeup.*` and the guard classes, 0 failures; screens round 9 ran `ui.freeup.*` (288) with the round 8 guard classes (402 tests in 25 classes), 0 failures; the full suite is the integrator's.
 **Mutation pass** (`tools/freeup/mutate_ui.py`, 246 edits after round 5 in the controller, pages, words, folders, freed list, guards,
 the launch route and the wiring, same method as `mutate.py`; 110 of them were the first pass): the first pass (94 edits) left 11 loose (an old stop stopping the next move, the move's starting
 total, `Done` not closing the confirm, the Move button live while busy, Put back after a move that moved nothing, the "always
@@ -1318,17 +1334,22 @@ n.batch` clause of `load()` is defensive. The other 223 entries were not run: th
 (every anchor of the 321 matches exactly once), but several put back tests were rewritten, so an older entry that only one of those
 killed is not verified this round.
 
-**Screens round 9 mutation pass.** `mutate_ui.py` has 337 entries. Run, one at a time and alone: 124 (C17, C20, C21, C48b, C50, C51; R, S, L,
-K, M, G, T; P43 to P47; X45 to X48). 24 of them were rewritten because their code moved (C20, C21, C48b, R1 to R3, S35, S38 to S40,
-S42 to S45, L3, M5, M8, K1, K6, K7, G3, G7, X45, X46) and 16 are new (C50 and C51, the dead button's guard and the result that
-moved something; G10, P45 to P47, the lines that say Android has not answered, and the button looking dead; S47 to S56, the requests
-sent, the same answer, the dead button and the single read). The first run left three alive. S44 (the same answer ignoring what is
-left) needed a test where the engine's left changes and the journal's count does not (the journal's count already drops a note when
-it moves). M9 (a thrown move listing its result's counts) no longer showed in the test, since `waiting` is zeroed when nothing
-is `MOVING`; the result in that test carries a count that is not gated now. Both are killed. S46 (a busy answer losing `waits`) was
-written and removed: a busy answer cannot follow a note that has `waits`, since the tap is refused before the engine is asked. The other
-213 entries were not run: their code did not change and their anchors match once (every anchor of the 337 matches exactly once), but
-several put back tests were rewritten, so an older entry that only one of those killed is not verified this round.
+**Screens round 9 mutation pass.** `mutate_ui.py` has 339 entries, and from this round it waits (two minutes at a time) before each
+Gradle run until the one-minute load is under 8 and at most one Gradle Test Executor is running. The first sweep of the round ran
+before that gate existed: it ran 124 entries one after another while the load reached 7 with three test executors on the machine, and
+its interrupt did nothing (a background job ignores SIGINT), so it ran to the end; later sweeps waited as needed. Run, one at a time
+and alone: 125 distinct entries (C17, C20, C21, C48b, C50, C51; R, S, L, K, M, G, T; P43 to P48; X45 to X48). 24 of them were rewritten
+because their code moved (C20, C21, C48b, R1 to R3, S35, S38 to S40, S42 to S45, L3, M5, M8, K1, K6, K7, G3, G7, X45, X46; five of
+those, S40, S42, L3, P45 and G10, again for the stall rule) and 18 are new (C50 and C51, the dead button's guard and the result that
+moved something; G10, P45 to P48, the lines that say Android has not answered and the button looking dead; S47 to S57, the requests
+sent, the same answer, the dead button and the single read). Survivors, each handled: S44 (the same answer ignoring what is left)
+needed a test where the engine's left changes and the journal's count does not; M9 (a thrown move listing its result's counts) no longer
+showed in the test, since `waiting` is zeroed when nothing is `MOVING`, so the result in that test carries a count that is not gated;
+S47 (the same answer ignoring that this tap sent a request) needed a tap with no request followed by one that declines. All three are
+killed. S46 (a busy answer losing `waits`) was written and removed: a busy answer cannot follow a note that has `waits`, since the tap
+is refused before the engine is asked. The other 214 entries were not run: their code did not change and their anchors match once
+(every anchor of the 339 matches exactly once), but several put back tests were rewritten, so an older entry that only one of those
+killed is not verified this round.
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,
