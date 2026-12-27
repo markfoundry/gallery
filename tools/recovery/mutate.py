@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The mutation pass of the recovery and date-write fixes (#1595 #1596 #1598 #1599; round 2: L, U, D7-D12, P, E; round 3: V, W):
+"""The mutation pass of the recovery and date-write fixes (#1595 #1596 #1598 #1599; round 2: L, U, D7-D12, P, E; round 3: V, W; round 4: K):
 each edit is made in the working tree, ONE test class runs, the original bytes are written back and `git diff --quiet` must hold for the
 file (never `git checkout`).
 
@@ -30,14 +30,14 @@ PATCH = "com.markfoundry.gallery.actions.ExifDatePatchTest"
 # (name, [(file, old, new)], the one test class that must kill it)
 MUTATIONS = [
     # 1598: the new bytes kept beside the pending copy prove a cut-short write ours.
-    ("R1 new bytes not compared", [(A + "ReplaceEngine.kt", "judge(item, note, listOfNotNull(pending, edit), now).let {", "judge(item, note, listOf(pending), now).let {")], ENGINE),
+    ("R1 new bytes not compared", [(A + "ReplaceEngine.kt", "when (judge(item, note, listOfNotNull(pending, edit), now)) {", "when (judge(item, note, listOf(pending), now)) {")], ENGINE),
     ("R2 new bytes not kept", [(A + "ReplaceEngine.kt", " || (!fromKept && !backups.keepEdit(item.id, newFile, target))) {", ") {")], ENGINE),
     ("R3 no length bound", [(A + "ReplaceEngine.kt", "streams.indices.any { state[it] != NO && size <= lengths[it] }", "streams.indices.any { state[it] != NO }")], ENGINE),
     ("R4 tail not checked for zeros", [(A + "ReplaceEngine.kt", "                if (buf[i] != 0.toByte()) {\n                    s = NO", "                if (false) {\n                    s = NO")], ENGINE),
     ("R5 room for the new bytes not asked", [(A + "ReplaceEngine.kt", "before.size + (if (fromKept) 0L else target.size) + SPARE_BYTES", "before.size + SPARE_BYTES")], ENGINE),
     ("R6 new bytes trusted unchecked", [(A + "ReplaceEngine.kt", "fun holdsTarget(file: File) = file.isFile && runCatching { Fingerprint.of(file) }.getOrNull() == note.target", "fun holdsTarget(file: File) = file.isFile")], ENGINE),
-    ("R7 settle keeps the new bytes", [(A + "OriginalBackups.kt", "        pendingFile(id).delete()\n        editFile(id).delete()\n        savedMark(id).delete()\n        heldMark(id).delete()\n    }", "        pendingFile(id).delete()\n        savedMark(id).delete()\n        heldMark(id).delete()\n    }")], ENGINE),
-    ("R8 forget keeps the new bytes", [(A + "OriginalBackups.kt", "        editFile(id).delete()\n        savedMark(id).delete()\n        heldMark(id).delete()\n        keptFile(id).delete()", "        savedMark(id).delete()\n        heldMark(id).delete()\n        keptFile(id).delete()")], ENGINE),
+    ("R7 settle keeps the new bytes", [(A + "OriginalBackups.kt", "        pendingFile(id).delete()\n        editFile(id).delete()\n        savedMark(id).delete()\n    }", "        pendingFile(id).delete()\n        savedMark(id).delete()\n    }")], ENGINE),
+    ("R8 forget keeps the new bytes", [(A + "OriginalBackups.kt", "        editFile(id).delete()\n        savedMark(id).delete()\n        keptFile(id).delete()", "        savedMark(id).delete()\n        keptFile(id).delete()")], ENGINE),
     ("R9 sweep keeps strays beside a kept note", [(A + "OriginalBackups.kt", "            kept(id) == null -> forget(id)\n            else -> endWrite(id)", "            kept(id) == null -> forget(id)\n            else -> pendingFile(id).delete()")], ENGINE),
     ("R10 put back saves what the photo held", [(A + "ReplaceEngine.kt", "                    Judgment.OURS -> Unit\n", "                    Judgment.OURS -> if (!runCatching { port.saveAsCopy(item, pending, \"x_unfinished.jpg\") }.getOrDefault(false)) return false\n")], ENGINE),
     # 1595: the photo is read as a stream, never copied out.
@@ -50,8 +50,8 @@ MUTATIONS = [
     ("C3 a marked photo never written back", [(A + "ReplaceEngine.kt", "                val back = runCatching { port.overwrite(item, pending) }", "                if (backups.pendingSaved(note.id)) { settleBroken(note.id, older, now); return false }\n                val back = runCatching { port.overwrite(item, pending) }")], ENGINE),
     ("C4 stale mark kept by a new write", [(A + "OriginalBackups.kt", "        if (!savedMark(id).delete() && savedMark(id).exists()) return null\n", "")], ENGINE),
     ("C5 undeletable mark ignored", [(A + "OriginalBackups.kt", "        if (!savedMark(id).delete() && savedMark(id).exists()) return null\n", "        savedMark(id).delete()\n")], ENGINE),
-    ("C6 settle keeps the mark", [(A + "OriginalBackups.kt", "        editFile(id).delete()\n        savedMark(id).delete()\n        heldMark(id).delete()\n    }", "        editFile(id).delete()\n        heldMark(id).delete()\n    }")], ENGINE),
-    ("C7 forget keeps the mark", [(A + "OriginalBackups.kt", "        savedMark(id).delete()\n        heldMark(id).delete()\n        keptFile(id).delete()", "        heldMark(id).delete()\n        keptFile(id).delete()")], ENGINE),
+    ("C6 settle keeps the mark", [(A + "OriginalBackups.kt", "        editFile(id).delete()\n        savedMark(id).delete()\n    }", "        editFile(id).delete()\n    }")], ENGINE),
+    ("C7 forget keeps the mark", [(A + "OriginalBackups.kt", "        savedMark(id).delete()\n        keptFile(id).delete()", "        keptFile(id).delete()")], ENGINE),
     # 1599: every date tag the file holds moves, Undo puts back exactly those.
     ("D1 DateTime not written", [(A + "ExifDatePatch.kt", "DIGITIZED to w, DATE_TIME to w, ", "DIGITIZED to w, ")], DATES),
     ("D1b DateTime not written (real ExifInterface)", [(A + "ExifDatePatch.kt", "DIGITIZED to w, DATE_TIME to w, ", "DIGITIZED to w, ")], PATCH),
@@ -60,17 +60,6 @@ MUTATIONS = [
     ("D4 Undo records every tag", [(A + "FileDates.kt", "val before = changed.associateWith { now[it] }", "val before = ExifDateTags.ALL.associateWith { now[it] }")], DATES),
     ("D5 DateTime looked for in the Exif IFD", [(A + "ExifDatePatch.kt", "(tag == DATE_TIME) != inIfd0", "inIfd0")], DATES),
     ("D6 copy ignores the file's tags", [(A + "FileDates.kt", "if (!tagged(temp, item.mime, ExifDateTags.forFile(ms, ExifDateTags.zoneOf(now, zone), now), madeUp)) return Result.FAILED to null", "if (!tagged(temp, item.mime, ExifDateTags.values(ms, ExifDateTags.zoneOf(now, zone)), madeUp)) return Result.FAILED to null")], DATES),
-    # Round 2. A write note an older build left (no copy of the new bytes at all) keeps that build's rule.
-    ("L1 older build's note judged like a new one", [(A + "ReplaceEngine.kt", "if (it == Judgment.FOREIGN && legacy && now.size <= note.target.size) Judgment.UNPROVEN else it", "it")], ENGINE),
-    ("L2 a mismatched .new taken for an older build's note", [(A + "ReplaceEngine.kt", "val legacy = edit == null && !backups.editFile(note.id).exists()", "val legacy = edit == null")], ENGINE),
-    ("L3 no length bound for an older build's note", [(A + "ReplaceEngine.kt", " && legacy && now.size <= note.target.size)", " && legacy)")], ENGINE),
-    ("L4 held mark not read", [(A + "ReplaceEngine.kt", "        if (backups.heldSaved(item.id, now)) return true\n", "")], ENGINE),
-    ("L5 held mark ignores the bytes", [(A + "OriginalBackups.kt", "runCatching { heldMark(id).readText() == heldText(print) }.getOrDefault(false)", "heldMark(id).isFile")], ENGINE),
-    ("L6 held mark not made", [(A + "ReplaceEngine.kt", "        if (!backups.markHeldSaved(item.id, now)) Log.w(TAG, \"saveHeld: photo ${item.id} saved, its mark could not be made\")\n", "")], ENGINE),
-    ("L7 held copy left in the app", [(A + "ReplaceEngine.kt", "        } finally {\n            probe.delete()\n        }\n", "        } finally {\n        }\n")], ENGINE),
-    ("L8 held copy not checked", [(A + "ReplaceEngine.kt", "port.copyOriginal(item, probe) && Fingerprint.of(probe) == now && port.saveAsCopy", "port.copyOriginal(item, probe) && port.saveAsCopy")], ENGINE),
-    ("L9 forget keeps the held mark", [(A + "OriginalBackups.kt", "        heldMark(id).delete()\n        keptFile(id).delete()", "        keptFile(id).delete()")], ENGINE),
-    ("L10 settle keeps the held mark", [(A + "OriginalBackups.kt", "        savedMark(id).delete()\n        heldMark(id).delete()\n    }", "        savedMark(id).delete()\n    }")], ENGINE),
     # Round 2. Undo writes the kept file: no second copy, no room for one, and its recovery compares with the kept file.
     ("U1 Undo copies the kept file", [(A + "ReplaceEngine.kt", "(!fromKept && !backups.keepEdit(item.id, newFile, target))", "!backups.keepEdit(item.id, newFile, target)")], ENGINE),
     ("U2 Undo asks room for a copy", [(A + "ReplaceEngine.kt", "(if (fromKept) 0L else target.size)", "target.size")], ENGINE),
@@ -93,16 +82,21 @@ MUTATIONS = [
     ("E1 an unfinished Undo's kept file deleted at its hour", [(A + "OriginalBackups.kt", "hourOver(note.older.atMs) && !undoTarget(note) -> keptFile(id).delete()", "hourOver(note.older.atMs) -> keptFile(id).delete()")], ENGINE),
     ("E2 an unfinished Undo's kept file on the timer", [(A + "OriginalBackups.kt", "note.older != null && pendingFile(id).isFile && !undoTarget(note) -> note.older.atMs + KEEP_MS", "note.older != null && pendingFile(id).isFile -> note.older.atMs + KEEP_MS")], ENGINE),
     # Round 3. An Undo cut short is finished forward, and its kept file goes only once it is safe somewhere else.
-    ("V1 the kept file not saved when the Undo cannot be written", [(A + "ReplaceEngine.kt", "if (done || saveKept(item)) backups.forget(note.id)", "backups.forget(note.id)")], ENGINE),
-    ("V2 the kept file goes before it is safe", [(A + "ReplaceEngine.kt", "if (done || saveKept(item)) backups.forget(note.id)", "if (done || saveKept(item) || true) backups.forget(note.id)")], ENGINE),
+    ("V1 the kept file not saved when the Undo cannot be written", [(A + "ReplaceEngine.kt", "val safe = done || saveKept(item)", "val safe = true")], ENGINE),
+    ("V2 the kept file goes before it is safe", [(A + "ReplaceEngine.kt", "val safe = done || saveKept(item)", "val safe = done || saveKept(item) || true")], ENGINE),
     ("V3 another app's save under an Undo written over", [(A + "ReplaceEngine.kt", "        if (judgment != Judgment.OURS) {\n            if (saveKept(item))", "        if (false) {\n            if (saveKept(item))")], ENGINE),
     ("V4 an abandoned Undo saves the edit, not the original", [(A + "ReplaceEngine.kt", "(if (undoing) saveKept(item) else (", "(if (false) saveKept(item) else (")], ENGINE),
     ("V5 an Undo writes a kept file that is gone", [(A + "ReplaceEngine.kt", "        if (fromKept && runCatching { Fingerprint.of(newFile) }.getOrNull() != target) return ReplaceOutcome.Failed(ReplaceProblem.GONE)\n", "")], ENGINE),
-    # Round 3. An older build's note without media management: no duplicate, and nothing written over the unsaved photo.
-    ("W1 older build's note without media management saves what it held", [(A + "ReplaceEngine.kt", "Judgment.UNPROVEN -> if (!port.canManage) {", "Judgment.UNPROVEN -> if (false) {")], ENGINE),
-    ("W2 ...and is written back on a leftover grant", [(A + "ReplaceEngine.kt", "settleBroken(note.id, older, now)\n                        return false\n                    } else if", "settleBroken(note.id, older, now)\n                    } else if")], ENGINE),
-    ("W3 a new write keeps a stale .new", [(A + "OriginalBackups.kt", "        editFile(id).delete()\n        heldMark(id).delete()\n        return pendingFile(id)", "        heldMark(id).delete()\n        return pendingFile(id)")], ENGINE),
-    ("W4 a new write keeps a stale .held", [(A + "OriginalBackups.kt", "        editFile(id).delete()\n        heldMark(id).delete()\n        return pendingFile(id)", "        editFile(id).delete()\n        return pendingFile(id)")], ENGINE),
+    # Round 3. A new write starts with no copy of the new bytes left beside it.
+    ("W3 a new write keeps a stale .new", [(A + "OriginalBackups.kt", "        editFile(id).delete()\n        return pendingFile(id)", "        return pendingFile(id)")], ENGINE),
+    # Round 4. The kept file of an unfinished Undo is saved once; an older build's note leaves the photo and the earlier note as they were.
+    ("K1 a saved kept file saved again", [(A + "ReplaceEngine.kt", "        if (backups.keptSaved(item.id)) return true\n", "")], ENGINE),
+    ("K2 kept-file mark not made", [(A + "ReplaceEngine.kt", "        if (!backups.markKeptSaved(item.id)) Log.w(TAG, \"saveKept: photo ${item.id} saved, its mark could not be made\")\n", "")], ENGINE),
+    ("K3 a new write keeps a stale .keptcopied", [(A + "OriginalBackups.kt", "        if (!keptCopiedMark(id).delete() && keptCopiedMark(id).exists()) return null\n", "")], ENGINE),
+    ("K4 undeletable .keptcopied ignored", [(A + "OriginalBackups.kt", "        if (!keptCopiedMark(id).delete() && keptCopiedMark(id).exists()) return null\n", "        keptCopiedMark(id).delete()\n")], ENGINE),
+    ("K5 forget keeps the .keptcopied", [(A + "OriginalBackups.kt", "        // Last: while the kept file or the note is there, the mark still says its copy was saved.\n        keptCopiedMark(id).delete()\n", "")], ENGINE),
+    ("K6 another app's save takes over the earlier note", [(A + "ReplaceEngine.kt", "                        if (!savePending(item, earlier = note.older != null)) return false\n                        settle()\n", "                        if (!savePending(item, earlier = note.older != null)) return false\n                        settleBroken(note.id, older, now)\n")], ENGINE),
+    ("K7 an older build's note written back with media management", [(A + "ReplaceEngine.kt", "                    Judgment.FOREIGN -> {\n", "                    Judgment.FOREIGN -> {\n                        if (edit == null && port.canManage && runCatching { port.overwrite(item, pending) }.isSuccess) { settle(); port.changed(item); return true }\n")], ENGINE),
 ]
 
 
