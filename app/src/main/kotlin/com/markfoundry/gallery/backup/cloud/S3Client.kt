@@ -6,6 +6,7 @@ import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.HttpResponse
 import com.markfoundry.gallery.net.NetError
 import com.markfoundry.gallery.net.SigV4
+import com.markfoundry.gallery.log.Log
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.time.Instant
@@ -253,23 +254,48 @@ class S3Client(
 
     /** Writes [bytes] as [name] with `x-amz-meta-*` [meta]. */
     fun put(name: String, bytes: ByteArray, len: Int = bytes.size, meta: Map<String, String> = emptyMap(), sha256: String = SigV4.sha256Hex(bytes, 0, len)) {
-        exec(BucketCall("PUT", key(name), headers = meta + ("Content-Type" to OCTETS), body = body(bytes, len), payloadSha256 = sha256), verify = { r -> checkEtag(r, bytes, len) }).close()
+        exec(BucketCall("PUT", key(name), headers = meta + ("Content-Type" to OCTETS), body = body(bytes, len), payloadSha256 = sha256), verify = { r -> checkEtag(r, bytes, len) { head(name)?.length } }).close()
     }
 
     /**
      * A provider is not known to check `x-amz-content-sha256`, so what came back is looked at too: an ETag that is a plain MD5 (32 hex
      * characters) must be the MD5 of what was sent. It is **not compared** when it cannot be an MD5: a bucket whose objects are encrypted
      * with a key of its own (SSE-KMS, SSE-C, dual-layer) gives an ETag that is not the MD5 of the bytes, and so does any provider that
-     * uses another form.
+     * uses another form (Backblaze does not document its ETag).
+     *
+     * An ETag that is 32 hex characters and not the MD5 is **asked about** once: [storedLength] is what the provider says it holds ([len] when it
+     * holds what was sent: the object's length from a `HEAD`, a part's size from a listing of the parts). When the length is right, the request's
+     * signature carried the hash of the bytes and the provider accepted it, so it is the provider's ETag that is of another form, and **ETags are not
+     * compared again for the rest of the run** (the length and the signed hash still are). When the length is wrong the write is asked for again, as before.
      */
-    private fun checkEtag(r: HttpResponse, bytes: ByteArray, len: Int) {
+    private fun checkEtag(r: HttpResponse, bytes: ByteArray, len: Int, storedLength: () -> Long?) {
+        if (!etagsComparable) return
         val encrypted = r.header("x-amz-server-side-encryption")?.let { !it.equals("AES256", ignoreCase = true) } == true ||
             r.hasHeaderStartingWith("x-amz-server-side-encryption-customer") || r.header("x-amz-server-side-encryption-aws-kms-key-id") != null
         if (encrypted) return
         val etag = r.header("ETag")?.trim('"', ' ') ?: return
         if (etag.length != 32 || !etag.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return
         val md5 = java.security.MessageDigest.getInstance("MD5").also { it.update(bytes, 0, len) }.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
-        if (!etag.equals(md5, ignoreCase = true)) throw S3Error(500, CHECKSUM_MISMATCH)
+        if (etag.equals(md5, ignoreCase = true)) return
+        if (storedLength() == len.toLong()) {
+            etagsComparable = false
+            // Once, and with nothing of the bucket in it: the run goes on.
+            Log.w("S3Client", "checkEtag: the provider's ETag is not an MD5 although the bytes stored are the ones sent, so ETags are not compared in this run")
+            return
+        }
+        throw S3Error(500, CHECKSUM_MISMATCH)
+    }
+
+    /** False once the provider's ETag was shown not to be an MD5 of what it stored ([checkEtag]): for the rest of this client's life ETags are not compared. */
+    @Volatile var etagsComparable = true
+        private set
+
+    /** The size of part [number] of the multipart upload [uploadId] of [name] as the provider holds it, or null when it does not list it. */
+    private fun partLength(name: String, uploadId: String, number: Int): Long? {
+        var xml = ""
+        exec(BucketCall("GET", key(name), listOf("uploadId" to uploadId, "part-number-marker" to (number - 1).toString(), "max-parts" to "1")), verify = { r -> xml = r.body?.let { text(it) } ?: "" }).close()
+        val part = Regex("<Part>(.*?)</Part>", RegexOption.DOT_MATCHES_ALL).find(xml)?.groupValues?.get(1) ?: return null
+        return if (tag(part, "PartNumber")?.toIntOrNull() == number) tag(part, "Size")?.toLongOrNull() else null
     }
 
     /**
@@ -324,7 +350,7 @@ class S3Client(
 
     /** Uploads one part; returns its ETag. The server checks [sha256] (the real hash) against what arrived. */
     fun uploadPart(name: String, uploadId: String, number: Int, bytes: ByteArray, len: Int, sha256: String): String {
-        exec(BucketCall("PUT", key(name), listOf("partNumber" to number.toString(), "uploadId" to uploadId), mapOf("Content-Type" to OCTETS), body(bytes, len), sha256), verify = { r -> checkEtag(r, bytes, len) }).use { r ->
+        exec(BucketCall("PUT", key(name), listOf("partNumber" to number.toString(), "uploadId" to uploadId), mapOf("Content-Type" to OCTETS), body(bytes, len), sha256), verify = { r -> checkEtag(r, bytes, len) { partLength(name, uploadId, number) } }).use { r ->
             return r.header("ETag") ?: throw S3Error(r.code, "NoETag")
         }
     }

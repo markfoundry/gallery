@@ -267,8 +267,11 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
   `AbortMultipartUpload`. S3's multipart is atomic: the object does not exist until Complete.
 - **Verified, honestly:** every part is sent with its signed SHA-256, Complete must succeed (a `200` that carries an
   `<Error>` is an error), and a `HEAD` of the finished object must give exactly the expected length. An `ETag` that is a plain
-  32-character MD5 must be the MD5 of what was sent (a provider that answers with another form is not compared; one that
-  answers a wrong MD5 fails the request, and it is retried). There is **no full read-back** of a cloud copy (it would double
+  32-character MD5 must be the MD5 of what was sent (a provider that answers with another form is not compared). **A 32-character ETag that is not that
+  MD5 is asked about once** (Backblaze does not document its ETag): the provider is asked how long what it stored is (`HEAD` of the object; for a part,
+  `ListParts` from the part before it, one part). When the length is the one sent, the request's signature carried the hash of the bytes and the provider
+  accepted it, so it is the ETag that is of another form: the write stands, **ETags are not compared again for the rest of the run**, and the run says so
+  once in its diagnostic log (no name in it); the length and the signed hash are still checked. When the length is wrong the write fails and is retried. There is **no full read-back** of a cloud copy (it would double
   the traffic); the drive backup's read-back stays for drives.
 - **A stale upload id that cannot be aborted is not a reason to stop.** An answer in the `4xx` range (not `408` or `429`) means the id is gone or this key may not abort:
   it is forgotten. A busy or unreachable bucket keeps it for the next run, five tries in all, and the run goes on. Another phone's old upload that cannot be listed or aborted is left for the next run. A stop and a withdrawn consent still end the run.

@@ -75,7 +75,10 @@ class BucketBackupEngineTest {
         assertEquals(1, rig.segments().size)
         // Nothing in the bucket (a key or a byte) holds a name, a folder or a plain mime type.
         val everything = rig.server.objects.entries.joinToString("\n") { it.key + String(it.value.bytes, Charsets.ISO_8859_1) }
-        for (word in listOf("IMG_", "VID_", "DCIM", "Camera", "image/jpeg", "jpg", "mp4")) assertFalse("$word is in the bucket", word in everything)
+        val keys = rig.server.objects.keys.joinToString("\n")
+        for (word in listOf("IMG_", "VID_", "DCIM", "Camera", "image/jpeg")) assertFalse("$word is in the bucket", word in everything)
+        // Three random bytes spell "jpg" or "mp4" somewhere in 10 KB of ciphertext now and then: for those the names of the objects are what is looked at.
+        for (word in listOf("jpg", "mp4")) assertFalse("$word is in a name in the bucket", word in keys)
         // The ledger knows each by its object path only.
         assertEquals("o/" + rig.idOf(a), ledger.records(rig.target().id).getValue(a.key).destPath)
         assertTrue(rig.server.requests.all { it.signatureOk })
@@ -215,6 +218,19 @@ class BucketBackupEngineTest {
         assertEquals("one ranged request for the read", 1, rig.server.requests("GET").size - before)
         assertArrayEquals(phone.content(7).copyOfRange(5_000_000, 5_000_100), got)
         assertEquals(CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, size.toLong()), bytes.size.toLong())
+    }
+
+    @Test
+    fun aBigFileUploadsWhenTheProvidersEtagIsNotTheMd5OfItsPartsAndItIsAskedAboutOnce() {
+        rig.server.wrongEtags = true
+        val size = 20 * 1024 * 1024 + 123
+        val v = phone.add(7, name = "VID_7.mp4", size = size)
+        val r = engine(rig.target()).run(listOf(v))
+        assertEquals(0, r.failed)
+        assertEquals(1, r.copied)
+        assertEquals("three parts, each sent once", 3, rig.server.requests("PUT").count { it.has("uploadId") })
+        assertEquals("the provider was asked about one part's size, once", 1, rig.server.requests("GET").count { it.has("part-number-marker") })
+        assertArrayEquals(phone.content(7), rig.openOriginal(rig.idOf(v)))
     }
 
     @Test

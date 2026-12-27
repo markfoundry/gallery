@@ -48,6 +48,9 @@ class FakeS3Server(
 
     class Upload(val key: String, val initiatedMs: Long, val meta: Map<String, String>) {
         val parts = java.util.TreeMap<Int, ByteArray>()
+
+        /** The ETag each part was answered with (a provider's own, whatever its form): the completion must quote them as they came. */
+        val etags = java.util.TreeMap<Int, String>()
     }
 
     sealed interface Fault {
@@ -73,11 +76,23 @@ class FakeS3Server(
     /** The error code a skewed request gets (a provider that only says "forbidden" gives `SignatureDoesNotMatch` or `AccessDenied`; the `Date` header is right in every case). */
     @Volatile var skewCode = "RequestTimeTooSkewed"
 
-    /** When set, a plain PUT answers an ETag that is not the MD5 of what arrived (a provider that stored something else). */
+    /**
+     * When set, a plain PUT or a part answers an ETag that is **not the MD5** of what arrived although it stored the right bytes: a provider whose ETag is
+     * of another form (B2 does not document its ETag). The bytes and the length are right.
+     */
     @Volatile var wrongEtags = false
 
-    /** The next this many plain PUTs and parts answer a wrong ETag, then the right one (one bad answer among good ones). */
+    /** The next this many plain PUTs and parts answer an ETag that is not the MD5, then the right one (the same provider, early on). */
     @Volatile var wrongEtagCount = 0
+
+    /** When set, a listing of the parts of an upload ignores `part-number-marker` and starts at the first part (a provider that does not honour it). */
+    @Volatile var listPartsFromStart = false
+
+    /** When set, a plain PUT or a part **stores something else** (one more byte than was sent) and answers the ETag of that: the length is wrong, the ETag too. */
+    @Volatile var storesWrong = false
+
+    /** The next this many plain PUTs and parts store something else (one bad write among good ones), then store what was sent. */
+    @Volatile var storesWrongCount = 0
 
     /**
      * A bucket that encrypts with a key of its own (SSE-KMS, SSE-C): every write answers these headers, and an ETag that looks like an MD5
@@ -244,6 +259,16 @@ class FakeS3Server(
     private fun writeHeaders(etag: String): List<Pair<String, String>> =
         listOf("ETag" to etag) + encryptionHeaders.toList()
 
+    /** What a write stores: what arrived, except for the bad writes a test asked for (one byte more). */
+    private fun storedBody(b: ByteArray): ByteArray {
+        if (storesWrong) return b + 0
+        if (storesWrongCount > 0) {
+            storesWrongCount--
+            return b + 0
+        }
+        return b
+    }
+
     /** What a write answers as its ETag: the right one, except for the bad answers a test asked for. */
     private fun answeredEtag(b: ByteArray): String {
         if (wrongEtags) return etag(b + 1)
@@ -323,8 +348,22 @@ class FakeS3Server(
                 val u = uploads[uploadId] ?: return error(404, "NoSuchUpload")
                 val n = r.param("partNumber")?.toIntOrNull() ?: return error(400, "InvalidArgument")
                 if (n !in 1..10_000) return error(400, "InvalidArgument", "part number")
-                u.parts[n] = r.body
-                Reply(200, writeHeaders(answeredEtag(r.body)))
+                val stored = storedBody(r.body)
+                u.parts[n] = stored
+                val answered = answeredEtag(stored)
+                u.etags[n] = answered
+                Reply(200, writeHeaders(answered))
+            }
+            r.method == "GET" && uploadId != null -> {
+                val u = uploads[uploadId] ?: return error(404, "NoSuchUpload")
+                val marker = if (listPartsFromStart) 0 else r.param("part-number-marker")?.toIntOrNull() ?: 0
+                val max = r.param("max-parts")?.toIntOrNull() ?: 1000
+                val xml = buildString {
+                    append("<?xml version=\"1.0\"?><ListPartsResult><Bucket>$bucket</Bucket><Key>${escape(key)}</Key><UploadId>$uploadId</UploadId><IsTruncated>false</IsTruncated>")
+                    for ((n, bytes) in u.parts.entries.sortedBy { it.key }.filter { it.key > marker }.take(max)) append("<Part><PartNumber>$n</PartNumber><ETag>${etag(bytes)}</ETag><Size>${bytes.size}</Size></Part>")
+                    append("</ListPartsResult>")
+                }
+                Reply(200, listOf("Content-Type" to "application/xml"), xml.toByteArray())
             }
             r.method == "POST" && uploadId != null -> complete(r, key, uploadId)
             r.method == "DELETE" && uploadId != null -> if (uploads.remove(uploadId) != null) Reply(204) else error(404, "NoSuchUpload")
@@ -333,8 +372,9 @@ class FakeS3Server(
                 Reply(204)
             }
             r.method == "PUT" -> {
-                objects[key] = Stored(r.body, metaOf(r))
-                Reply(200, writeHeaders(answeredEtag(r.body)))
+                val stored = storedBody(r.body)
+                objects[key] = Stored(stored, metaOf(r))
+                Reply(200, writeHeaders(answeredEtag(stored)))
             }
             r.method == "HEAD" || r.method == "GET" -> {
                 val o = objects[key] ?: return if (r.method == "HEAD") Reply(404) else error(404, "NoSuchKey")
@@ -360,7 +400,7 @@ class FakeS3Server(
         val out = ByteArrayOutputStream()
         for ((i, p) in listed.withIndex()) {
             val bytes = u.parts[p.first] ?: return error(400, "InvalidPart")
-            if (p.second != etag(bytes)) return error(400, "InvalidPart", "etag")
+            if (p.second != u.etags[p.first]) return error(400, "InvalidPart", "etag")
             if (i < listed.lastIndex && bytes.size < MIN_PART) return error(400, "EntityTooSmall")
             out.write(bytes)
         }

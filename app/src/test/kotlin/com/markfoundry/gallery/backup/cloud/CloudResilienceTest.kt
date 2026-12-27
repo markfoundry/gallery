@@ -781,7 +781,7 @@ class CloudResilienceTest {
 
     @Test
     fun oneBadEtagAmongGoodOnesDoesNotFailTheFile() {
-        rig.server.wrongEtagCount = 1
+        rig.server.storesWrongCount = 1
         val a = phone.add(1, size = 300)
         val r = engine().run(listOf(a))
         assertEquals(0, r.failed)
@@ -790,8 +790,19 @@ class CloudResilienceTest {
     }
 
     @Test
-    fun anEtagThatIsNotTheMd5OfWhatWasSentFailsTheFileInsteadOfBelievingTheProvider() {
+    fun aProviderWhoseEtagIsNotAnMd5StillBacksUpEveryFileSmallAndBig() {
         rig.server.wrongEtags = true
+        val sources = listOf(phone.add(1, size = 300), phone.add(2, size = 300), phone.add(3, size = 300))
+        val r = engine().run(sources)
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(3, r.copied)
+        assertEquals(0, r.failed)
+        assertArrayEquals(phone.content(2), rig.openOriginal(rig.idOf(sources[1])))
+    }
+
+    @Test
+    fun anEtagThatIsNotTheMd5OfWhatWasSentFailsTheFileInsteadOfBelievingTheProvider() {
+        rig.server.storesWrong = true
         val a = phone.add(1, size = 300)
         val r = engine().run(listOf(a))
         assertEquals(1, r.failed)

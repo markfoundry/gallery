@@ -6,6 +6,7 @@ import java.io.InterruptedIOException
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -50,7 +51,7 @@ class S3ClientTest {
     fun anEtagThatIsAnMd5StaysComparedWhenTheBucketOnlyUsesItsOwnPlainEncryption() {
         // SSE-S3 (AES256) keeps the ETag an MD5 of the bytes: a wrong one is still an error.
         rig.server.encryptionHeaders = mapOf("x-amz-server-side-encryption" to "AES256")
-        rig.server.wrongEtags = true
+        rig.server.storesWrong = true
         try {
             s3.put("o/plain", ByteArray(10))
             fail("a wrong ETag was believed")
@@ -61,7 +62,7 @@ class S3ClientTest {
 
     @Test
     fun anEtagThatIsAnMd5ButTheWrongOneIsStillAnErrorWhenTheBucketIsNotEncrypted() {
-        rig.server.wrongEtags = true
+        rig.server.storesWrong = true
         try {
             s3.put("o/bad", ByteArray(10))
             fail("a wrong ETag was believed")
@@ -73,14 +74,14 @@ class S3ClientTest {
 
     @Test
     fun oneBadAnswerIsAskedForAgainInsideTheRequestAndTheCallSucceeds() {
-        rig.server.wrongEtagCount = 1
+        rig.server.storesWrongCount = 1
         val bytes = ByteArray(50) { 7 }
         s3.put("o/once", bytes)
         assertEquals(2, rig.server.requests("PUT").count { it.key == "pre/o/once" })
         assertArrayEquals(bytes, s3.get("o/once"))
         // A part: the same, so one bad answer does not fail the whole file.
         val upload = s3.createUpload("o/parts", emptyMap())
-        rig.server.wrongEtagCount = 1
+        rig.server.storesWrongCount = 1
         val etag = s3.uploadPart("o/parts", upload, 1, bytes, bytes.size, com.markfoundry.gallery.net.SigV4.sha256Hex(bytes))
         assertEquals(2, rig.server.requests("PUT").count { it.has("partNumber") })
         val md5 = java.security.MessageDigest.getInstance("MD5").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
@@ -88,8 +89,69 @@ class S3ClientTest {
     }
 
     @Test
-    fun answersWithAWrongChecksumDoNotCountAsAConnectionThatKeepsFailing() {
+    fun aProvidersEtagThatIsNotTheMd5ButStoredTheRightBytesIsAcceptedAndNotComparedAgain() {
+        // A provider whose ETag is 32 hex characters and is not the MD5 (the form is not documented for every provider): every PUT would fail five times.
         rig.server.wrongEtags = true
+        val bytes = ByteArray(50) { 7 }
+        val s3 = s3
+        s3.put("o/first", bytes)
+        assertEquals("one request, then one HEAD that says the length is right: no second try", 1, rig.server.requests("PUT").count { it.key == "pre/o/first" })
+        assertEquals(1, rig.server.requests("HEAD").count { it.key == "pre/o/first" })
+        assertFalse("not compared again in this run", s3.etagsComparable)
+        s3.put("o/second", bytes)
+        assertEquals("no HEAD to ask any more", 0, rig.server.requests("HEAD").count { it.key == "pre/o/second" })
+        assertArrayEquals(bytes, s3.get("o/second"))
+        // A part: asked once about its size, never again.
+        val big = ByteArray(80) { 9 }
+        val upload = s3.createUpload("o/big", emptyMap())
+        s3.uploadPart("o/big", upload, 1, big, big.size, com.markfoundry.gallery.net.SigV4.sha256Hex(big))
+        assertEquals(1, rig.server.requests("PUT").count { it.has("partNumber") })
+    }
+
+    @Test
+    fun aFirstBigFileOfARunWithAnEtagThatIsNotTheMd5IsAskedAboutItsPartOnceAndThenUploads() {
+        rig.server.wrongEtags = true
+        val s3 = s3
+        val part = ByteArray(80) { 3 }
+        val upload = s3.createUpload("o/big", emptyMap())
+        assertTrue(s3.etagsComparable)
+        s3.uploadPart("o/big", upload, 1, part, part.size, com.markfoundry.gallery.net.SigV4.sha256Hex(part))
+        s3.uploadPart("o/big", upload, 2, part, part.size, com.markfoundry.gallery.net.SigV4.sha256Hex(part))
+        assertEquals("a part's size is read from the listing of parts, once", 1, rig.server.requests("GET").count { it.has("part-number-marker") })
+        assertFalse(s3.etagsComparable)
+    }
+
+    @Test
+    fun aListingOfPartsThatIgnoresTheMarkerAndNamesAnotherPartIsNotTakenForTheSizeOfThisOne() {
+        val s3 = s3
+        val upload = s3.createUpload("o/big", emptyMap())
+        val one = ByteArray(80) { 1 }
+        s3.uploadPart("o/big", upload, 1, one, one.size, com.markfoundry.gallery.net.SigV4.sha256Hex(one)) // the right ETag: no question asked
+        rig.server.wrongEtags = true
+        rig.server.listPartsFromStart = true
+        val two = ByteArray(80) { 2 }
+        // The listing answers about part 1 (80 bytes, as long as this one): it is not an answer about part 2.
+        try {
+            s3.uploadPart("o/big", upload, 2, two, two.size, com.markfoundry.gallery.net.SigV4.sha256Hex(two))
+            fail("a size that belongs to another part was believed")
+        } catch (e: S3Error) {
+            assertEquals("ChecksumMismatch", e.code)
+        }
+        assertTrue(s3.etagsComparable)
+    }
+
+    @Test
+    fun aMismatchWhoseStoredLengthIsWrongIsStillRetriedAndTheComparisonStaysOn() {
+        rig.server.storesWrongCount = 1
+        val s3 = s3
+        s3.put("o/once", ByteArray(50) { 7 })
+        assertTrue("a real bad write does not switch the check off", s3.etagsComparable)
+        assertEquals(2, rig.server.requests("PUT").count { it.key == "pre/o/once" })
+    }
+
+    @Test
+    fun answersWithAWrongChecksumDoNotCountAsAConnectionThatKeepsFailing() {
+        rig.server.storesWrong = true
         val client = s3
         repeat(4) {
             try {
