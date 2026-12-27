@@ -119,9 +119,19 @@ class BucketBackupTarget(
         verified = true
     }
 
+    /**
+     * The marker is informational ([CloudRepo.parseRepo]): it is written again and read back, and a read-back that is not what was written (a caching proxy or a provider
+     * that serves the old text for a while) is **logged and no more**: opening the key object is the test of the repository, never this. A read-back that cannot be made
+     * is the same, unless it ends the run for a reason of its own (a stop, a withdrawn consent).
+     */
     private fun writeMarker() {
         s3.put("repo.json", CloudRepo.repoJson(code))
-        if (s3.getMarker()?.let(CloudRepo::parseRepo)?.isFor(code) != true) throw CloudUnavailable(CloudWhy.WRONG_CODE)
+        try {
+            if (s3.getMarker()?.let(CloudRepo::parseRepo)?.isFor(code) != true) Log.w("BucketBackupTarget", "writeMarker: the marker read back is not the one written, the run goes on")
+        } catch (e: IOException) {
+            endsTheRun(e)
+            Log.w("BucketBackupTarget", "writeMarker: the marker could not be read back, the run goes on")
+        }
     }
 
     /**

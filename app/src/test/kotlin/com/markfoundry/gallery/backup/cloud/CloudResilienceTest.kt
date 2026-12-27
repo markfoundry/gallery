@@ -750,6 +750,22 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aMarkerThatReadsBackAsTheOldTextIsNotAReasonToStopTheBackup() {
+        val stale = "not json at all"
+        rig.server.objects["repo.json"] = FakeS3Server.Stored(stale.toByteArray(), emptyMap())
+        // A caching proxy: once the marker was written, a read answers the text it had before.
+        var written = false
+        rig.server.onRequest = {
+            if (it.method == "PUT" && it.key == "repo.json") written = true
+            if (it.method == "GET" && it.key == "repo.json" && written) rig.server.objects["repo.json"] = FakeS3Server.Stored(stale.toByteArray(), emptyMap())
+        }
+        val r = engine().run(listOf(phone.add(1, size = 300)))
+        assertEquals("the marker is informational, never a gate", BackupEnd.Complete, r.end)
+        assertEquals(1, r.copied)
+        assertTrue("it was written", written)
+    }
+
+    @Test
     fun aRepoJsonOfANewerVersionIsRefusedWhateverElseItHoldsOrLacks() {
         for (text in listOf("""{"gcb":2}""", """{"gcb":9,"check":5}""", """{"gcb":2,"check":"${CloudRepo.check(rig.code)}"}""")) {
             rig.server.objects["repo.json"] = FakeS3Server.Stored(text.toByteArray(), emptyMap())
