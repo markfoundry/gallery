@@ -373,8 +373,10 @@ class FreeUpRulesTest {
         assertTrue(FreeUpRules.answers(asked(sent), row(sent + 1_000)))
         assertTrue(FreeUpRules.answers(asked(sent), row(sent + FreeUpLimits.LATE_ALLOW_MS)))
         assertTrue(FreeUpRules.answers(asked(sent), row(sent - 4_000))) // Android's whole seconds, a moment before the request returned
+        assertTrue(FreeUpRules.answers(asked(sent), row(sent - 25_000))) // with media management a batch's writes land before it returns
         assertFalse(FreeUpRules.answers(asked(sent), row(sent + FreeUpLimits.LATE_ALLOW_MS + 1_000))) // the Vault, an hour later
         assertFalse(FreeUpRules.answers(asked(sent), row(sent - 60_000))) // trashed before the request
+        assertEquals(30_000L, FreeUpLimits.TRASH_TIME_SLACK_MS)
         assertFalse(FreeUpRules.answers(asked(0), row(sent))) // never asked
         assertFalse(FreeUpRules.answers(asked(sent), row(sent).copy(expiresSec = 0))) // no expiry date: not known
         assertFalse(FreeUpRules.answers(asked(sent), row(null)))

@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -240,7 +241,7 @@ class FreeUpMoverTest {
         assertEquals(FreeUpState.LEFT, stateOf(1))
         assertEquals(listOf(listOf(2L)), requests.trashCalls)
         // Trash emptied: only ours becomes freed, and only ours is in the Trash screen's note.
-        assertEquals(1 to "Stick", FreeUpCounts.trashNote(store.all(), listOf(1L, 2L), dest)?.let { it.count to it.destination })
+        assertEquals(1 to "Stick", FreeUpCounts.trashNote(store.all(), listOf(1L, 2L), dest, rows = lib.rows(store.all().map { it.ref }))?.let { it.count to it.destination })
         lib.delete(1)
         lib.delete(2)
         FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
@@ -610,5 +611,82 @@ class FreeUpMoverTest {
         running.tryEnter()
         assertEquals(PutBackResult(0, 0, 0, busy = true), runBlocking { small.putBack(requests, r.batch) })
         running.exit()
+    }
+
+    @Test
+    fun aPutBackLeavesAPhotoTrashedAgainWhereItIsAndSaysWhatIsGone() {
+        checked(1L..4L)
+        val r = move()
+        assertEquals(4, r.moved)
+        lib.trashAgain(2, laterMs = 24 * 3600_000L) // taken out by hand, then moved to the Vault (which trashes it)
+        lib.delete(3) // deleted from Trash meanwhile
+        lib.restore(4) // already put back by hand
+        val back = runBlocking { mover().putBack(requests, r.batch) }
+        assertEquals(listOf(listOf(1L)), requests.restoreCalls) // the Vault's photo is never pulled back into the library
+        assertEquals(PutBackResult(back = 2, total = 4, stillInTrash = 0, gone = 2), back)
+        assertEquals(true, lib.trashed(2))
+        assertEquals(FreeUpState.LEFT, stateOf(2))
+        assertEquals(FreeUpWhy.PHOTO_CHANGED, store.get(dest.target, 2)!!.why)
+        assertEquals(FreeUpState.FREED, stateOf(3))
+        assertEquals(FreeUpState.PUT_BACK, stateOf(4))
+        // MediaStore that does not answer puts back nothing.
+        checked(5L..5L)
+        val r2 = move()
+        lib.rowsFail = true
+        assertEquals(PutBackResult(0, 1, 1), runBlocking { mover().putBack(requests, r2.batch) })
+        lib.rowsFail = false
+        assertEquals(true, lib.trashed(5))
+    }
+
+    @Test
+    fun aLateAllowOfAChangedPhotoAtTheGateIsCountedOnceAsPutBack() {
+        askedBefore(1L..2L, asked = 1)
+        lib.edit(1)
+        lib.trash(1) // the earlier request's Allow came late, after the photo changed
+        val r = move()
+        assertEquals(1, r.putBack)
+        assertEquals(0, r.changed)
+    }
+
+    @Test
+    fun theRequestTimeIsTakenWhenTheRequestIsReallyOut() {
+        checked(1L..1L)
+        requests.defaultAnswer = FakeRequests.Answer.NOTHING
+        val stampedAt = clock.t
+        requests.onAsk = { clock.t += 15 * 60_000L } // the bulk-action lock held it behind another action's dialogs
+        move()
+        val r = store.get(dest.target, 1)!!
+        assertTrue(r.sentAt >= stampedAt + 15 * 60_000L)
+        // An Allow that lands now is that request's, not something else's, though it is long after the first stamp.
+        lib.trash(1)
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, clock::now).recover(dest)
+        assertEquals(FreeUpState.IN_TRASH, stateOf(1))
+    }
+
+    @Test
+    fun theStartUpPutBackRanOnlyWhenAndroidAnsweredOrNoneIsLeft() {
+        fun changedInTrash(id: Long) {
+            checked(id..id)
+            requests.trashAnswers = ArrayDeque(listOf(FakeRequests.Answer.NOTHING))
+            move()
+            lib.edit(id)
+            lib.trash(id)
+            FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
+            assertTrue(store.get(dest.target, id)!!.isChangedLeft)
+        }
+        changedInTrash(1)
+        running.tryEnter()
+        assertFalse(runBlocking { mover().putBackChangedAtStart(requests) }) // a check held the engine: not run
+        running.exit()
+        requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.UNASKED))
+        assertFalse(runBlocking { mover().putBackChangedAtStart(requests) }) // Android could not show it
+        requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.NOTHING))
+        assertFalse(runBlocking { mover().putBackChangedAtStart(requests) }) // no answer
+        requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.DENY))
+        assertTrue(runBlocking { mover().putBackChangedAtStart(requests) }) // declined: asked, so not again in this process
+        assertEquals(true, lib.trashed(1))
+        assertTrue(runBlocking { mover().putBackChangedAtStart(requests) }) // allowed
+        assertEquals(false, lib.trashed(1))
+        assertTrue(runBlocking { mover().putBackChangedAtStart(requests) }) // nothing left
     }
 }

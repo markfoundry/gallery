@@ -271,8 +271,16 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     private val startUp = StartUp(settle = { settle(destination().first) }, changedInTrash = { restorer().changedInTrash().size })
 
-    /** The start-up put back: the photos that changed while moved, out of Trash. Their count. */
+    /** The photos that changed while moved, out of Trash. Their count. */
     suspend fun putBackChanged(requests: TrashRequests): Int = withContext(Dispatchers.IO) { restorer().putBackChanged(requests).also { store.compact() } }
+
+    /**
+     * The start-up put back, [FreeUpLimits.START_LINE_MS] after the shell showed [recoverAtStart]'s line, in the shell's scope (the
+     * request needs that screen). Unless it ran, the next start offers again ([StartUp.putBackAfter]), also when the screen closes first.
+     */
+    suspend fun putBackAtStart(requests: TrashRequests) = startUp.putBackAfter(FreeUpLimits.START_LINE_MS) {
+        withContext(Dispatchers.IO) { restorer().putBackChangedAtStart(requests).also { store.compact() } }
+    }
 
     /** The mover for what needs no copy: of the current destination, or with no drive when there is none. */
     private fun restorer(): FreeUpMover = destination().first?.let { mover(it) } ?: FreeUpMover(
@@ -314,20 +322,19 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         val rows = try {
             local.rows(asked.map { it.ref })
         } catch (e: IOException) {
-            null
+            // MediaStore did not answer: which of them are still the photos it moved cannot be told, so the confirm asks and says so.
+            return FreeUpTrashNote(0, "", unknown = true)
         }
-        val records = rows?.let { r ->
-            val notOurs = FreeUpCounts.notOursAnyMore(asked, ids, r)
-            if (notOurs.isNotEmpty()) {
-                try {
-                    store.put(notOurs)
-                } catch (e: FreeUpStoreFull) {
-                    Log.w(TAG, "trashNote: ${notOurs.size} records could not be written")
-                }
+        val notOurs = FreeUpCounts.notOursAnyMore(asked, ids, rows)
+        if (notOurs.isNotEmpty()) {
+            try {
+                store.put(notOurs)
+            } catch (e: FreeUpStoreFull) {
+                Log.w(TAG, "trashNote: ${notOurs.size} records could not be written")
             }
-            val gone = notOurs.mapTo(HashSet()) { it.storeKey }
-            asked.filter { it.storeKey !in gone }
-        } ?: asked
+        }
+        val gone = notOurs.mapTo(HashSet()) { it.storeKey }
+        val records = asked.filter { it.storeKey !in gone }
         val named = destination().first
         val looks = if (!look) null else current().first?.let { dest ->
             FreeUpCounts.trashCopies(records, ids, dest, rows).takeIf { it.isNotEmpty() }?.let { lookAt(dest, it) }

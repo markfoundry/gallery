@@ -155,7 +155,8 @@ class FreeUpMover(
         var changedEarlier: List<FreeUpRecord> = emptyList()
         val asked = FreeUpGate.release(candidates, local, now()) { sending, before ->
             tally.inUse += before.inUse
-            tally.changed += before.changed + before.changedInTrash.size
+            // A late Allow that trashed a photo changed since its check is counted once, as put back (below), not also as changed.
+            tally.changed += before.changed
             tally.alreadyInTrash += before.left
             tally.landedEarlier += before.landedEarlier
             tally.notMoved += before.unread + before.partners
@@ -169,7 +170,16 @@ class FreeUpMover(
             val seen = requests.answered
             val seenUnasked = requests.unasked
             requests.trash(moving.map { it.item() })?.join()
-            Asked(moving, before.rows, waitFor(moving.map { it.ref }, wantTrashed = true, requests, seen, seenUnasked))
+            // Only now is the request out: the app's bulk-action lock may have held it behind another action's dialogs. Its time is
+            // taken again, so a late Allow is measured from when it was really asked (FreeUpRules.answers).
+            val out = moving.map { it.copy(sentAt = now()) }
+            try {
+                store.put(out)
+            } catch (e: FreeUpStoreFull) {
+                // Not written: on disk they keep the first time, which a kill now would settle by; the live settle uses these.
+            }
+            sent.mark(out.map { it.storeKey }, elapsed())
+            Asked(out, before.rows, waitFor(out.map { it.ref }, wantTrashed = true, requests, seen, seenUnasked))
         }
         val end = when (asked) {
             null -> MoveEnd.DONE
@@ -240,14 +250,11 @@ class FreeUpMover(
     }
 
     /**
-     * Takes [items] out of Trash and returns each as MediaStore has it after: back in the library is [FreeUpState.PUT_BACK]; one
-     * that changed while moved and is still in Trash stays [FreeUpState.LEFT]; a group member still in Trash stays
-     * [FreeUpState.IN_TRASH].
-     */
-    /**
      * Takes [items] out of Trash in requests of at most [batchSize], groups whole ([FreeUpRules.putBackChunks]), one after the other.
      * It stops at the first request that did not bring every item of it back (declined, no answer, could not ask): the rest stay
-     * where they are, in Trash under their records, for the next try. Returns the settled records of the requests sent.
+     * where they are, in Trash under their records, for the next try. Returns the settled records of the requests sent, each as
+     * MediaStore has it after: back in the library is [FreeUpState.PUT_BACK]; one that changed while moved and is still in Trash
+     * stays [FreeUpState.LEFT]; a group member still in Trash stays [FreeUpState.IN_TRASH].
      */
     private suspend fun restore(items: List<FreeUpRecord>, requests: TrashRequests): List<FreeUpRecord> {
         val out = ArrayList<FreeUpRecord>(items.size)
@@ -300,22 +307,55 @@ class FreeUpMover(
     }
 
     /**
-     * "Put them back": the items of the move [batch] that are in Trash are taken out again, [batchSize] a request. How many came back
-     * of how many, from MediaStore; what is still in Trash is put back by the next call.
+     * "Put them back": the items of the move [batch] that are in Trash are taken out again, [batchSize] a request. Their rows are read
+     * first (one query): only a photo still as it was moved ([FreeUpRules.stillAsMoved]) is put back. One taken out by hand and
+     * trashed again (by the Vault, say) is not Free up space's any more and stays where it is; one already out of Trash counts as
+     * back; one deleted from Trash is freed. How many came back of how many, from MediaStore; what is still in Trash is put back by
+     * the next call. A MediaStore that does not answer puts back nothing.
      */
     suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult = locked {
-        val items = store.all().filter { it.state == FreeUpState.IN_TRASH && (it.batch == batch || it.batch.startsWith("$batch/")) }
-        if (items.isEmpty()) {
-            PutBackResult(0, 0, 0)
-        } else {
-            val back = restore(items.map { it.copy(why = FreeUpWhy.TAKEN_BACK) }, requests).count { it.state == FreeUpState.PUT_BACK }
-            val left = store.all().count { it.state == FreeUpState.IN_TRASH && (it.batch == batch || it.batch.startsWith("$batch/")) }
-            PutBackResult(back, items.size, left)
+        fun inBatch(r: FreeUpRecord) = r.state == FreeUpState.IN_TRASH && (r.batch == batch || r.batch.startsWith("$batch/"))
+        val items = store.all().filter(::inBatch)
+        if (items.isEmpty()) return@locked PutBackResult(0, 0, 0)
+        val rows = try {
+            local.rows(items.map { it.ref })
+        } catch (e: IOException) {
+            return@locked PutBackResult(0, items.size, items.size)
         }
+        val sending = ArrayList<FreeUpRecord>()
+        val settled = ArrayList<FreeUpRecord>()
+        for (r in items) {
+            if (r.mediaId !in rows) continue // its row cannot be believed: unknown, it stays
+            val row = rows[r.mediaId]
+            when {
+                row == null && !local.absenceIsGone(r.volume) -> Unit
+                row == null -> settled += r.copy(state = FreeUpState.FREED, why = null, freedAt = now())
+                !row.trashed -> settled += r.copy(state = FreeUpState.PUT_BACK, why = FreeUpWhy.TAKEN_BACK)
+                FreeUpRules.stillAsMoved(r, row) -> sending += r.copy(why = FreeUpWhy.TAKEN_BACK)
+                else -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.PHOTO_CHANGED)
+            }
+        }
+        store.put(settled)
+        val back = settled.count { it.state == FreeUpState.PUT_BACK } +
+            (if (sending.isEmpty()) 0 else restore(sending, requests).count { it.state == FreeUpState.PUT_BACK })
+        val left = store.all().count(::inBatch)
+        PutBackResult(back, items.size, left, gone = items.size - back - left)
     } ?: PutBackResult(0, 0, 0, busy = true)
 
     /** Items whose bytes in Trash were not the checked ones (found by recovery) are taken out of Trash. Their count. */
     suspend fun putBackChanged(requests: TrashRequests): Int = tryPutBackChanged(requests) ?: 0
+
+    /**
+     * The start-up put back ([StartUp.putBackAfter]): [putBackChanged], and whether it ran: it held the engine and Android answered
+     * its request, or nothing is left in Trash to put back. False when another job held the engine, the request could not be shown
+     * or no answer came: then the next start offers again.
+     */
+    suspend fun putBackChangedAtStart(requests: TrashRequests): Boolean = locked {
+        if (changedInTrash().isEmpty()) return@locked true
+        val answered = requests.answered
+        restore(changedInTrash(), requests)
+        requests.answered > answered || changedInTrash().isEmpty()
+    } ?: false
 
     /** [putBackChanged], or null when another job held the engine (nothing was looked at). */
     suspend fun tryPutBackChanged(requests: TrashRequests): Int? = locked {

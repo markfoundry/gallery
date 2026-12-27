@@ -31,8 +31,9 @@ object FreeUpCounts {
      * For a permanent delete's confirm: of [ids] about to be deleted for good, those Free up space moved there itself (whose check
      * after the move passed) and whose row in Trash is still the one it put there ([rows], one query: [FreeUpRules.stillAsMoved]),
      * and those it moved there after they changed and that are still in that trash ([FreeUpRules.sameTrash]): no checked copy.
-     * [rows] null (MediaStore did not answer) counts the records as they are. [destination] names their copy's drive when it is
-     * the current one; "" when it is not known. [looks] is what [CopyReader.look] gave for [trashCopies], null when not looked at.
+     * [rows] null (MediaStore did not answer) counts nothing: when any of [ids] has such a record the note is [FreeUpTrashNote.unknown],
+     * so the confirm asks and says it cannot tell. [destination] names their copy's drive when it is the current one; "" when it is not
+     * known. [looks] is what [CopyReader.look] gave for [trashCopies], null when not looked at.
      */
     fun trashNote(
         records: List<FreeUpRecord>,
@@ -41,6 +42,10 @@ object FreeUpCounts {
         looks: Map<String, CopyLook>? = null,
         rows: Map<Long, LocalRow?>? = null,
     ): FreeUpTrashNote? {
+        if (rows == null) {
+            val wanted = ids.toHashSet()
+            return if (records.any { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft) }) FreeUpTrashNote(0, "", unknown = true) else null
+        }
         val ours = inTrash(records, ids, rows)
         val changed = changedInTrash(records, ids, rows)
         if (ours.isEmpty() && changed.isEmpty()) return null
@@ -63,6 +68,7 @@ object FreeUpCounts {
 
     /** The copies [trashNote] looks at: those of [ids] it counts as freed, when all were copied to [destination] (path to size). */
     fun trashCopies(records: List<FreeUpRecord>, ids: Collection<Long>, destination: FreeUpDestination, rows: Map<Long, LocalRow?>? = null): Map<String, Long> {
+        if (rows == null) return emptyMap()
         val ours = inTrash(records, ids, rows)
         if (ours.isEmpty() || ours.any { it.target != destination.target }) return emptyMap()
         return ours.associate { it.destPath to it.sizeBytes }
@@ -79,17 +85,17 @@ object FreeUpCounts {
         }.map { it.copy(state = FreeUpState.LEFT, why = FreeUpWhy.PHOTO_CHANGED) }
     }
 
-    private fun inTrash(records: List<FreeUpRecord>, ids: Collection<Long>, rows: Map<Long, LocalRow?>?): List<FreeUpRecord> {
+    private fun inTrash(records: List<FreeUpRecord>, ids: Collection<Long>, rows: Map<Long, LocalRow?>): List<FreeUpRecord> {
         val wanted = ids.toHashSet()
         return records.filter { r ->
-            r.state == FreeUpState.IN_TRASH && r.mediaId in wanted && (rows == null || rows[r.mediaId]?.let { FreeUpRules.stillAsMoved(r, it) } == true)
+            r.state == FreeUpState.IN_TRASH && r.mediaId in wanted && rows[r.mediaId]?.let { FreeUpRules.stillAsMoved(r, it) } == true
         }
     }
 
-    private fun changedInTrash(records: List<FreeUpRecord>, ids: Collection<Long>, rows: Map<Long, LocalRow?>?): List<FreeUpRecord> {
+    private fun changedInTrash(records: List<FreeUpRecord>, ids: Collection<Long>, rows: Map<Long, LocalRow?>): List<FreeUpRecord> {
         val wanted = ids.toHashSet()
         return records.filter { r ->
-            r.isChangedLeft && r.mediaId in wanted && (rows == null || rows[r.mediaId]?.let { FreeUpRules.sameTrash(r, it) } == true)
+            r.isChangedLeft && r.mediaId in wanted && rows[r.mediaId]?.let { FreeUpRules.sameTrash(r, it) } == true
         }
     }
 

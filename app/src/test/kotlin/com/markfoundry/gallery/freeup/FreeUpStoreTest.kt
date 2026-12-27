@@ -224,13 +224,21 @@ class FreeUpStoreTest {
         val store = storeIn(tmp.root)
         val withFavourites = FreeUpOptions(includeFavourites = true)
         assertTrue(store.saveOptions(withFavourites))
-        // The disk is full: the old file goes, the new one cannot be written. No choices are left to move by, in this run or the next.
+        // The new choices cannot be written (the disk is full): the earlier ones are never believed, in this run or after a restart.
         File(store.dir, FreeUpStore.OPTIONS + ".tmp").mkdirs()
         assertFalse(store.saveOptions(FreeUpOptions()))
         assertNull(store.options())
-        assertNull(storeIn(tmp.root).options())
+        assertTrue(File(store.dir, FreeUpStore.OPTIONS).exists()) // the old file is still there...
+        assertNull(storeIn(tmp.root).options()) // ...and the marker keeps it from driving a move after a restart
         File(store.dir, FreeUpStore.OPTIONS + ".tmp").delete()
-        // The old file cannot even be deleted: in this run its choices are not believed.
+        // A kill in the middle of a save leaves the marker: nothing is believed until a save finishes.
+        assertTrue(store.saveOptions(withFavourites))
+        File(store.dir, FreeUpStore.OPTIONS_SAVING).createNewFile()
+        assertNull(storeIn(tmp.root).options())
+        assertTrue(store.saveOptions(withFavourites))
+        assertFalse(File(store.dir, FreeUpStore.OPTIONS_SAVING).exists())
+        assertEquals(withFavourites, storeIn(tmp.root).options())
+        // A folder that cannot be written: in this run its choices are not believed.
         assertTrue(store.saveOptions(withFavourites))
         store.dir.setWritable(false)
         try {

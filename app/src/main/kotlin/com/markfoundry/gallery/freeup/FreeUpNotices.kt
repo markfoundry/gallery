@@ -61,6 +61,7 @@ object FreeUpTrashText {
         ofOne: Boolean = false,
         looking: Boolean = false,
     ): String {
+        if (note.unknown) return UNKNOWN
         val nf = NumberFormat.getIntegerInstance(locale)
         val parts = ArrayList<String>()
         if (note.count > 0) parts += freedLines(note, nf, locale, zone, ofOne, looking)
@@ -106,8 +107,8 @@ object FreeUpTrashText {
         return listOf(freed, checked) + now
     }
 
-    /** When Free up space's list could not be read: the confirm asks and says so, rather than say nothing. */
-    const val UNKNOWN = "Free up space could not read its list, so it cannot say whether any of these were freed up."
+    /** When Free up space could not tell (its list or the Trash could not be read): the confirm asks and says so, rather than say nothing. */
+    const val UNKNOWN = "Free up space could not tell whether any of these were freed up."
 
     /**
      * The shell's line at start when photos Free up space moved to Trash had changed since their check (design 3.3), shown a moment
@@ -120,7 +121,7 @@ object FreeUpTrashText {
 
 /**
  * What a permanent delete's confirm shows from Free up space (the Trash screen and the viewer): its [note], or [unknown] when its
- * list could not be read. Either one makes the confirm ask whatever the "confirm permanent delete" setting says ([ask]).
+ * list or the Trash could not be read ([FreeUpTrashNote.unknown]). Either one makes the confirm ask whatever the "confirm permanent delete" setting says ([ask]).
  * [looking]: the quick note, shown while the drive's listing is read ([of] with look, which then takes its place).
  */
 data class DeleteNote(val note: FreeUpTrashNote?, val unknown: Boolean = false, val looking: Boolean = false) {
@@ -134,7 +135,8 @@ data class DeleteNote(val note: FreeUpTrashNote?, val unknown: Boolean = false, 
     companion object {
         /** [engine]'s note for [ids], quick ([FreeUpEngine.trashNote]) or with the drive's listing ([FreeUpEngine.trashLook]). Never throws but to cancel. */
         suspend fun of(engine: FreeUpEngine, ids: Collection<Long>, look: Boolean = false): DeleteNote = try {
-            DeleteNote(if (look) engine.trashLook(ids) else engine.trashNote(ids))
+            val note = if (look) engine.trashLook(ids) else engine.trashNote(ids)
+            if (note?.unknown == true) DeleteNote(null, unknown = true) else DeleteNote(note)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

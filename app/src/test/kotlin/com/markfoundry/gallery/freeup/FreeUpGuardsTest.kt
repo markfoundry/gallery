@@ -83,7 +83,7 @@ class FreeUpGuardsTest {
         assertEquals("Free up space moves to Trash through MediaActions only, and only reads the drive:", emptyList<String>(), bad)
         // The only files it removes are its own: the journal, and an earlier check's choices before the new ones are written.
         val deletes = sources().flatMap { (rel, text) -> Regex("""\b(\w+)\.delete\(""").findAll(text).map { "$rel: ${it.groupValues[1]}" }.toList() }
-        assertEquals(listOf("freeup/FreeUpStore.kt: journal", "freeup/FreeUpStore.kt: optionsFile"), deletes)
+        assertEquals(listOf("freeup/FreeUpStore.kt: journal", "freeup/FreeUpStore.kt: saving"), deletes)
     }
 
     @Test
@@ -164,7 +164,10 @@ class FreeUpGuardsTest {
     fun theShellPutsBackAtStartWhatChangedWhileMovedAfterSayingWhyOnceAProcess() {
         val actions = source("actions/MediaActions.kt")
         assertTrue(actions.contains("freeUp.recoverAtStart { n ->"))
-        assertTrue(Regex("""status\.message\(FreeUpTrashText\.changedAtStart\(n\)\)\s*startScope\.launch \{\s*delay\(FREE_UP_LINE_MS\)\s*freeUp\.putBackChanged\(actions\.freeUpRequests\(\)\)""").containsMatchIn(actions))
+        assertTrue(Regex("""status\.message\(FreeUpTrashText\.changedAtStart\(n\)\)\s*(//[^\n]*\s*)?startScope\.launch \{ freeUp\.putBackAtStart\(actions\.freeUpRequests\(\)\) \}""").containsMatchIn(actions))
+        // The delay and the "did it run" rule are StartUp's and the mover's (FreeUpRecoveryTest, FreeUpMoverTest); the service joins them.
+        val wired = source("freeup/FreeUp.kt")
+        assertTrue(Regex("""startUp\.putBackAfter\(FreeUpLimits\.START_LINE_MS\) \{\s*withContext\(Dispatchers\.IO\) \{ restorer\(\)\.putBackChangedAtStart\(requests\)""").containsMatchIn(wired))
         val service = source("freeup/FreeUp.kt")
         assertTrue(service.contains("startUp.run(offer)"))
         assertTrue(service.contains("StartUp(settle = { settle(destination().first) }, changedInTrash = { restorer().changedInTrash().size })"))

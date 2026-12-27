@@ -576,9 +576,6 @@ class MediaActions internal constructor(
     }
 }
 
-/** The start-up line about changed photos (Free up space) is shown this long before Android's Restore dialog can cover it. */
-private const val FREE_UP_LINE_MS = 2_500L
-
 /**
  * [MediaActions.answered] and [MediaActions.unasked] of every MediaActions of the process: a wait that outlives its screen (the
  * activity recreated while Android asked) still sees the answer, which the new screen's launcher receives.
@@ -634,10 +631,8 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             freeUp.recoverAtStart { n ->
                 val status = ActionStatus.shared ?: return@recoverAtStart false
                 status.message(FreeUpTrashText.changedAtStart(n))
-                startScope.launch {
-                    delay(FREE_UP_LINE_MS)
-                    freeUp.putBackChanged(actions.freeUpRequests())
-                }
+                // A moment later, so the line is read first; if the screen closes before, or the put back cannot run, the next start offers again.
+                startScope.launch { freeUp.putBackAtStart(actions.freeUpRequests()) }
                 true
             }
         }

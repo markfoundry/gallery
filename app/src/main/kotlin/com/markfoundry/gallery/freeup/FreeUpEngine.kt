@@ -40,8 +40,14 @@ object FreeUpLimits {
      */
     const val LATE_ALLOW_MS = 10L * 60 * 1000
 
-    /** DATE_EXPIRES is in whole seconds and set by Android a moment after the request: this much before the request still counts. */
-    const val TRASH_TIME_SLACK_MS = 5_000L
+    /**
+     * This much before the request's time still counts as its answer: DATE_EXPIRES is in whole seconds, and the request's time is
+     * taken when it is out, so with media management its writes (a batch of 200) land in the seconds before.
+     */
+    const val TRASH_TIME_SLACK_MS = 30_000L
+
+    /** The start-up line about changed photos is shown this long before Android's Restore dialog can cover it. */
+    const val START_LINE_MS = 2_500L
 }
 
 /** Photos and videos, or one of them (the Choose screen's picker). */
@@ -302,9 +308,10 @@ enum class MoveEnd {
  * What "Put them back" did, read from MediaStore: [back] of the [total] items of the move that were in Trash came out; [stillInTrash]
  * are there still (a request declined or not answered: Android takes at most [FreeUpLimits.MAX_URIS] a request, so a big move is put
  * back [FreeUpLimits.BATCH_SIZE] at a time, and the first that does not come back whole stops it). Calling again puts those back.
- * [busy]: another job held the engine and nothing was asked.
+ * [gone]: not Free up space's to put back any more (deleted from Trash meanwhile, or taken out and trashed again); back, still in
+ * Trash and gone add up to [total]. [busy]: another job held the engine and nothing was asked.
  */
-data class PutBackResult(val back: Int, val total: Int, val stillInTrash: Int, val busy: Boolean = false)
+data class PutBackResult(val back: Int, val total: Int, val stillInTrash: Int, val busy: Boolean = false, val gone: Int = 0)
 
 /** [moved] of [total] are in Trash so far (read from MediaStore). */
 data class MoveProgress(val moved: Int, val total: Int)
@@ -344,7 +351,8 @@ data class MoveResult(
  * [notFound] copies missing or of another size and could not list [notListed]. Not looked means the copies were not seen now.
  * Only items whose row in Trash is still the one Free up space put there count (same size, modified time and expiry date).
  * [changed]: items Free up space moved there that had changed since their check and are still in Trash: they have no checked
- * copy, and a confirm always asks for them.
+ * copy, and a confirm always asks for them. [unknown]: MediaStore did not answer, so which of them are still the photos it moved
+ * cannot be told: nothing is counted, and the confirm asks and says so.
  */
 data class FreeUpTrashNote(
     val count: Int,
@@ -355,6 +363,7 @@ data class FreeUpTrashNote(
     val notFound: Int = 0,
     val notListed: Int = 0,
     val changed: Int = 0,
+    val unknown: Boolean = false,
 )
 
 /**
