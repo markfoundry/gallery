@@ -15,13 +15,13 @@ import java.io.OutputStream
 data class TargetEntry(val name: String, val sizeBytes: Long, val modifiedMs: Long, val isDir: Boolean, val ref: String? = null)
 
 /** The destination cannot be reached any more: unplugged, the grant was taken back, the provider is gone. The run stops. */
-class TargetUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class TargetUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** A stop (or a hold) was asked while a finished file was being given its name by a second copy; nothing of it is left. */
 class CommitInterrupted : IOException("stopped while the copy was being finished")
 
 /** The destination is full. The run stops. */
-class TargetFull(message: String, cause: Throwable? = null) : IOException(message, cause)
+open class TargetFull(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** The destination takes no writes at all (a write-protected card). The run stops; unplugging is not the cause. */
 class TargetReadOnly(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -84,6 +84,13 @@ interface TargetFile {
     fun readBack(): InputStream?
 
     /**
+     * The target checks the file itself and does not want it read back (a bucket: the server checks every part against the signed
+     * hash, the upload is completed atomically and its length is asked for afterwards; reading a cloud copy back would double the
+     * traffic). The engine then skips [readBack]. A drive says false.
+     */
+    val checkedByTarget: Boolean get() = false
+
+    /**
      * From now on [stop] is asked while [commit] works at length (a drive that cannot rename gets a second copy of the
      * whole file); when it says true [commit] throws [CommitInterrupted] and leaves no second copy. Most targets rename and ask nothing.
      */
@@ -94,6 +101,63 @@ interface TargetFile {
 
     /** Throws the partial file away. */
     fun discard()
+}
+
+/**
+ * A target that names each file by what it is, not by a folder and a name: a bucket files a photo under an id worked out from
+ * the file's key, size and modified time ([com.markfoundry.gallery.backup.cloud.BucketBackupTarget]). The engine then does not
+ * list folders or claim names for it: it asks [alreadyHas] (a lookup by id) for a file the ledger has no row for, hands the
+ * source to [startFile] and records [pathFor] in the ledger. Everything else of a run is the same as for a drive.
+ */
+interface KeyedTarget : BackupTarget {
+    /** Starts the upload of [source]; the target works out the id. Throws [TargetFileTooBig] for a file its parts cannot hold. */
+    fun startFile(source: BackupSource): TargetFile
+
+    /** [source] is at the destination already (found by its id, not by listing), so it need not be written again. */
+    fun alreadyHas(source: BackupSource): Boolean
+
+    /** What the ledger keeps as the place of [source] (never shown). */
+    fun pathFor(source: BackupSource): String
+
+    /**
+     * Asked at the start of a run, before the plan is made, with the number of rows the ledger holds for this destination: the target
+     * may check its own records of the destination against what is really there (a bucket looks at its index every few days) and so
+     * learn which ledger rows are no longer true ([isThere]). Throws [TargetUnavailable] and [TargetFull] like any other call.
+     */
+    fun prepare(ledgerRows: Int) {}
+
+    /**
+     * Asked after [BackupTarget.preflight]: the destination found out then that what [prepare] believed is stale (a bucket whose key object was gone
+     * had been wiped or replaced, so the ledger's rows may be untrue). The engine then calls [prepare] again and plans again, in the same run.
+     */
+    fun needsReplan(): Boolean = false
+
+    /** A ledger row is still true: the file is at the destination. A drive is asked by listing its folders ([DrivePresence]); a bucket by what [prepare] found. */
+    fun isThere(record: BackupRecord): Boolean = true
+
+    /** Told once the plan is made: [pending] files to write, and how many rows the ledger holds for this destination (none: a first run or a lost ledger). */
+    fun planned(pending: Int, ledgerRows: Int) {}
+
+    /**
+     * Files the destination's own records say it holds and that it does not, as found by [prepare] and not put right by this run.
+     * Not zero is a loss: the run's ending says so ([BackupResult.lost]).
+     */
+    fun lostCount(): Int = 0
+
+    /** Records of the destination that cannot be read, or are missing by their numbers ([BackupResult.damaged]); the files they listed are not necessarily gone. */
+    fun damagedCount(): Int = 0
+
+    /** The end of a run, however it ended: the target puts down what it holds (the index). Must not throw. */
+    fun finishRun() {}
+
+    /**
+     * A run ended as [result]: the destination counts how many runs in a row have ended without reaching it ([BackupEndings.unreachableAfter]),
+     * keeps the count for the next run, and answers it (this run included, and zero once the series of retries is over: [BackupEndings.unreachableToKeep]). A target that keeps no such count answers zero.
+     */
+    fun noteEnd(result: BackupResult): Int = 0
+
+    /** The worker is done with this target for good: it zeroes the keys it holds. The target is not used again. Must not throw. */
+    fun release() {}
 }
 
 /** Reads a file of this phone. Null when it cannot be read now. Backup only ever reads. */
@@ -144,4 +208,10 @@ interface BackupLedger {
 /** The ledger key of a destination, the same wherever it is worked out. */
 object BackupTargetIds {
     fun saf(tree: String): String = "saf:$tree"
+
+    /** A bucket destination: its host, bucket and folder prefix (never a key). The same for the same destination, on every run. */
+    fun cloud(host: String, bucket: String, prefix: String): String = "cloud:$host/$bucket/$prefix"
+
+    /** The ledger id of the destination in [config], or null when there is none. */
+    fun of(config: com.markfoundry.gallery.domain.BackupConfig): String? = config.cloudTarget ?: config.treeUri?.let(::saf)
 }

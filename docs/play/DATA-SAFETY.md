@@ -82,11 +82,11 @@ Read from main b309490 on 25 Dec 2026. "No hits" means a case-insensitive grep o
 | Files written | Listed with sizes in `PRIVACY.md` and `settings/PrivacyReport.kt`, under `files`, `no_backup`, `databases`, `cache`. All private to the app |
 | Files written outside the app | Only where the user picks: Vault export file, settings backup file, a copy to a folder, a cut-out PNG, a drive backup. All through Android's file pickers or share sheet |
 | Advertising ID, device IDs | No hits for `AdvertisingId`, `ANDROID_ID`, `getSerial`, `getDeviceId`, `Build.SERIAL`, `TelephonyManager` |
-| Permissions | See PERMISSIONS.md. INTERNET and ACCESS_NETWORK_STATE are present for the model download only |
+| Permissions | See PERMISSIONS.md. INTERNET and ACCESS_NETWORK_STATE are present for the model download and for a cloud backup the user sets up |
 
 ## 6. Data type by data type
 
-For each type on the form, what the app touches, and the answer. All are "not collected" because nothing leaves the phone for the developer or a third party. "On device" below is Google's "only processed locally" case.
+For each type on the form, what the app touches, and the answer. All are "not collected" because nothing leaves the phone for the developer, and the one transfer to a third party's servers is a cloud backup the user sets up, to a bucket the user owns, encrypted on the phone first (the row about it below is for the owner to re-confirm). "On device" below is Google's "only processed locally" case.
 
 | Form category | What the app does with it | Leaves the phone? | Answer |
 |---|---|---|---|
@@ -110,6 +110,7 @@ For each type on the form, what the app touches, and the answer. All are "not co
 | Change | Effect on the form |
 |---|---|
 | Live Text feature code merged (`feat/livetext`) | The OCR models are downloaded like the others (same consent flow), so the answer to the form does not change. OCR text from photos is made and searched on the phone. Still not collected. Re-read: does it store recognised text in an index file? If so add the file to `PRIVACY.md` and the policy table. The form stays "No" |
+| Cloud backup merged (`feat/cloud-backup`, 27 Dec 2026) | Photos and videos now leave the phone: encrypted on it with a key only the user holds (a recovery code the developer never sees), to a bucket the user owns at a provider the user chose, after the user allowed that exact host and bucket, on an unmetered network (usually Wi-Fi). **The first answer of the form needs a decision again.** UNVERIFIED and OWNER RE-CONFIRMS: this change did not re-read Google's page. Read its rules on data that is end-to-end encrypted and on user-initiated transfers (answer/10787469) before answering. If they do not exempt this, answer **Yes, collected**, for Photos and videos (and Files and docs: the encrypted index), **not shared**, optional, purpose App functionality, encrypted in transit Yes, and say so in the privacy policy. The policy, the listing and the privacy page already name the cloud backup |
 | Drives and Back up merged (`feat/usbbackup`) | Copies to a folder the user picks (USB, card, any provider the picker offers). User-initiated. Keep the "not a cloud service" wording. Form stays "No" |
 | Cutout and Live Text models downloaded on request (decided 25 Dec 2026) | Two more files from the same two hosts, the same headers, the same consent flow. Same answer. The Data safety form needs no separate line for them |
 | Any analytics, crash reporting, ads, update check, remote config, in-app review or in-app update library | Re-answer the whole form. None is present now |

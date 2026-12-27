@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The app's only network use is downloading model files over https, from the hosts in net/HostPolicy. Cleartext is off for
+<!-- The app's network use is downloading model files over https, from the hosts in net/HostPolicy, and, only if the user sets one up
+     and allows it, a cloud backup to the one bucket they named (net/BucketGateway, https on port 443). Cleartext is off for
      every host, and only the phone's own certificate authorities are trusted (not ones a user or an app installed). The build
      check (checkReleaseMergedManifest) and ReleaseHygieneTest fail if this file ever allows cleartext or adds an exception. -->
 <network-security-config>

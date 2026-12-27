@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.backup
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupOutcomeTest {
@@ -16,6 +18,18 @@ class BackupOutcomeTest {
             val f = BackupFinish(BackupResult(end, 4, 1, 2, 5_000, 3, skipped = 6), 1_800_000_000_000L, freeAtEnd = 77, seen = true)
             assertEquals("$end", f.copy(target = "saf:x"), BackupFinishCodec.decode(BackupFinishCodec.encode(f), "saf:x"))
         }
+    }
+
+    @Test
+    fun theCloudEndsAndWhatIsMissingSurviveBeingSavedAndRead() {
+        for (why in com.markfoundry.gallery.backup.cloud.CloudWhy.entries) {
+            val f = BackupFinish(BackupResult(BackupEnd.Cloud(why), 4, 1, 2, 5_000, 3, skipped = 0, lost = 7, damaged = 3), 1_800_000_000_000L, freeAtEnd = null, seen = false)
+            assertEquals("$why", f.copy(target = "cloud:h/b/"), BackupFinishCodec.decode(BackupFinishCodec.encode(f), "cloud:h/b/"))
+        }
+        // An ending saved before a bucket could be lost reads as none lost.
+        val old = BackupFinishCodec.encode(BackupFinish(BackupResult(BackupEnd.Complete, 1, 0, 0, 1, 0), 1, null, false))
+        assertEquals(0, BackupFinishCodec.decode(old.replace(",\"lost\":0", "").replace(",\"damaged\":0", ""), "x")!!.result.lost)
+        assertEquals(0, BackupFinishCodec.decode(old.replace(",\"damaged\":0", ""), "x")!!.result.damaged)
     }
 
     @Test
@@ -60,5 +74,46 @@ class BackupOutcomeTest {
         assertEquals(stopped, BackupEndings.toShow(stopped, cancelledByUser = true))
         val done = BackupResult(BackupEnd.Complete, 4, 0, 0, 100, 0)
         assertEquals(done, BackupEndings.toShow(done, cancelledByUser = false))
+    }
+
+    private fun cloudEnd(why: com.markfoundry.gallery.backup.cloud.CloudWhy) = BackupResult(BackupEnd.Cloud(why), 40, 0, 0, 5_000, 900)
+
+    @Test
+    fun aCloudRunThatCouldNotReachTheBucketWaitsShortAndBoundedWaitsOfItsOwnAndThenSaysSo() {
+        val lost = cloudEnd(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION).copy(copied = 0)
+        assertEquals(listOf(2L, 4L, 8L, 15L, 15L, 15L), (1..BackupEndings.CLOUD_RETRIES).map { BackupEndings.cloudRetryMinutes(lost, it) })
+        assertNull("after the last retry it says so", BackupEndings.cloudRetryMinutes(lost, BackupEndings.CLOUD_RETRIES + 1))
+        assertNull("no count, no retry", BackupEndings.cloudRetryMinutes(lost, 0))
+        assertTrue("a day of slices cannot make a wait long: the longest is 15 minutes", BackupEndings.CLOUD_RETRY_MINUTES.max() <= 15)
+        for (why in com.markfoundry.gallery.backup.cloud.CloudWhy.entries.filter { it != com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION }) {
+            assertNull("$why is not a drop of the connection", BackupEndings.cloudRetryMinutes(cloudEnd(why), 1))
+        }
+        for (end in ends) assertNull("$end", BackupEndings.cloudRetryMinutes(BackupResult(end, 1, 0, 0, 1, 0), 1))
+    }
+
+    @Test
+    fun theCountOfRunsThatCouldNotReachTheBucketGrowsWithoutProgressAndStartsAgainWhenAFileWasCopied() {
+        val none = cloudEnd(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION).copy(copied = 0)
+        val some = none.copy(copied = 3)
+        assertEquals(1, BackupEndings.unreachableAfter(0, none))
+        assertEquals(4, BackupEndings.unreachableAfter(3, none))
+        assertEquals("a run that copied a file reached the bucket a moment ago: the series starts again", 1, BackupEndings.unreachableAfter(5, some))
+        assertEquals("a run that ended any other way ended the series", 0, BackupEndings.unreachableAfter(5, BackupResult(BackupEnd.Complete, 2, 0, 0, 1, 0)))
+        assertEquals(0, BackupEndings.unreachableAfter(5, cloudEnd(com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY)))
+        assertEquals("stopped before it learned anything: as it was", 5, BackupEndings.unreachableAfter(5, BackupResult(BackupEnd.Stopped, 0, 0, 0, 1, 9)))
+        assertEquals("stopped after copying: the bucket was reached", 0, BackupEndings.unreachableAfter(5, BackupResult(BackupEnd.Stopped, 4, 0, 0, 1, 9)))
+    }
+
+    @Test
+    fun theCountIsKeptWhileTriesRemainAndStartsAgainOnceTheSeriesEndedWithTheMessage() {
+        val none = cloudEnd(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION).copy(copied = 0)
+        for (count in 1..BackupEndings.CLOUD_RETRIES) {
+            assertEquals("run $count still has its retry", count, BackupEndings.unreachableToKeep(none, count))
+            assertNotNull(BackupEndings.cloudRetryMinutes(none, count))
+        }
+        val last = BackupEndings.CLOUD_RETRIES + 1
+        assertNull("the run after the last retry says it", BackupEndings.cloudRetryMinutes(none, last))
+        assertEquals("and the series is over: the next press is a first one", 0, BackupEndings.unreachableToKeep(none, last))
+        assertEquals("another ending keeps what it was given", 3, BackupEndings.unreachableToKeep(cloudEnd(com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY), 3))
     }
 }

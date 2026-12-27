@@ -1,0 +1,265 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.vault.Gcm
+import com.markfoundry.gallery.vault.Rng
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.security.GeneralSecurityException
+
+/** What reading the bucket's index found: the merged entries, and what is wrong with it (docs/CLOUD_BACKUP.md section 5). */
+class IndexRead(
+    val entries: List<CloudEntry>,
+    /** Segments listed in the bucket. */
+    val segments: Int,
+    /** Segments that did not open or did not parse: entries may be missing with them. */
+    val unreadable: Int,
+    /** Sequence numbers from 1 to the highest seen that no segment carries (a segment is gone), minus those another segment replaces. */
+    val gaps: List<Int>,
+    val maxSeq: Int,
+    /** Segments that carry a sequence number another segment carries too (a warning: both are read and merged, none is dropped silently). */
+    val duplicateSeqs: Int = 0,
+    /** Objects under `x/` whose name is not a segment's (a placeholder, a stray file): a warning. They are counted and left alone, and never read (not even fetched). */
+    val strays: Int = 0,
+    /**
+     * Lines of the segments that were read that are not entries (and not a newer format's, which are skipped on purpose): each is damage, counted **on top of** the segments
+     * that did not open, because a segment that opens with three bad lines has lost three entries and not one segment.
+     */
+    val badLines: Int = 0,
+)
+
+/**
+ * The index of what is in the bucket, written as small encrypted segments (docs/CLOUD_BACKUP.md section 5). An entry is put in a
+ * local journal, sealed, **after** its object is complete and its length checked, and a run that dies in between is recovered from the
+ * bucket's own object list and the object's metadata block. A segment is up to [SEGMENT] entries, numbered from 1 ([CloudState.nextSeq]);
+ * [flush] is asked every [FLUSH_EVERY] files and at the end of a run. The journal holds nothing readable (each entry is sealed with a key
+ * made from the master key). [journal] null: no file (a test that does not need one).
+ */
+class CloudIndex(
+    private val s3: S3Client,
+    private val keys: CloudKeys,
+    private val journal: File?,
+    private val state: CloudState = CloudState(null),
+    private val random: () -> ByteArray = { Rng.bytes(16) },
+    /** [CloudKeys.stamp] of the destination: the journal's records are sealed for it, so another place's or another key's are not read. */
+    stamp: String = "",
+) {
+    private val ad = "gcb1/journal/$stamp".toByteArray()
+    private val pending = ArrayList<CloudEntry>()
+    private var loaded = false
+    private var known: MutableSet<String>? = null
+    private var numbersChecked = false
+
+    /**
+     * Reads the journal: every record that opens, in the order written. **A record that does not open is skipped, and the reading goes on a byte at
+     * a time until the next one that does** (a record is its length, then the sealed entry, so a position is a record only when its entry opens with
+     * the journal key: nothing else is taken for one). A kill in the middle of a write leaves a cut record whose length would swallow the records
+     * written after it; a changed or foreign record, or bytes that are no record at all, are passed over the same way. The records after any of them are read.
+     */
+    private fun load() {
+        if (loaded) return
+        loaded = true
+        if (journal == null || !journal.isFile) return
+        val bytes = journal.readBytes()
+        val key = keys.journal()
+        try {
+            var at = 0
+            while (at + 4 <= bytes.size) {
+                val end = recordAt(bytes, at, key)
+                at = if (end < 0) at + 1 else end
+            }
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    /** The end of the record that begins at [at] (its entry, when it parses, is added to [pending]), or -1 when no record opens there. */
+    private fun recordAt(bytes: ByteArray, at: Int, key: ByteArray): Int {
+        val n = java.nio.ByteBuffer.wrap(bytes, at, 4).int
+        if (n !in 1..MAX_RECORD || at + 4 + n > bytes.size) return -1
+        val plain = try {
+            Gcm.open(key, bytes.copyOfRange(at + 4, at + 4 + n), ad)
+        } catch (_: GeneralSecurityException) {
+            return -1
+        }
+        CloudEntry.fromJson(String(plain, Charsets.UTF_8))?.let(pending::add)
+        return at + 4 + n
+    }
+
+    @Synchronized
+    fun pendingCount(): Int {
+        load()
+        return pending.size
+    }
+
+    /** Puts [entry] in the journal (and makes it durable). */
+    @Synchronized
+    fun add(entry: CloudEntry) {
+        load()
+        append(entry)
+        pending += entry
+        // An entry made again from an object's own block (a cut name, no hash) does not make the file "indexed": the full entry of a file found again is still wanted.
+        if (!entry.rebuilt) known?.add(entry.id)
+    }
+
+    /** One record: its length, then the entry's JSON sealed with the journal key. */
+    private fun record(entry: CloudEntry, key: ByteArray): ByteArray {
+        val blob = Gcm.seal(key, entry.toJson().toByteArray(Charsets.UTF_8), ad)
+        return java.nio.ByteBuffer.allocate(4).putInt(blob.size).array() + blob
+    }
+
+    private fun append(entry: CloudEntry) {
+        val file = journal ?: return
+        file.parentFile?.mkdirs()
+        val key = keys.journal()
+        try {
+            FileOutputStream(file, true).use { out ->
+                out.write(record(entry, key))
+                out.fd.sync()
+            }
+        } finally {
+            key.fill(0)
+        }
+    }
+
+    /**
+     * The journal as [pending] now holds it, put in place whole: written beside it, made durable, then renamed over it, so a kill at any
+     * moment leaves the old journal or the new one and never a missing or half-written one (the entries it holds are the only record of
+     * files whose objects are already in the bucket).
+     */
+    private fun rewrite() {
+        val file = journal ?: return
+        val next = File(file.parentFile, file.name + ".tmp")
+        val key = keys.journal()
+        try {
+            FileOutputStream(next).use { out ->
+                for (e in pending) out.write(record(e, key))
+                out.fd.sync()
+            }
+        } finally {
+            key.fill(0)
+        }
+        if (!next.renameTo(file)) throw IOException("could not replace the index journal")
+    }
+
+    /**
+     * Uploads what the journal holds as numbered segments (256 entries at most each) and empties the journal as each is stored. A
+     * failure leaves the rest in the journal for the next time, and throws.
+     */
+    @Synchronized
+    fun flush() {
+        load()
+        if (pending.isEmpty()) return
+        // A folder whose segments were deleted while its key object was kept (only o/ and x/ wiped) has no segment to number from: this phone's old numbers would leave every
+        // number below the first one it writes as a gap, for good. Looked at once per index (one request), only when this phone has numbers to forget.
+        if (!numbersChecked) {
+            numbersChecked = true
+            if (state.seqKnown() && state.nextSeq() > 1 && s3.list("x/", maxKeys = 1).objects.isEmpty()) state.restartSequence()
+        }
+        // A phone that never looked at the bucket's own segments (a new phone, or a lost state file) must not number from 1.
+        if (!state.seqKnown()) state.setNextSeq(read().maxSeq + 1)
+        while (pending.isNotEmpty()) {
+            val batch = pending.take(SEGMENT)
+            val seq = state.nextSeq()
+            // The segment's own name goes into its key and its authentication: a segment moved to another name, or two swapped, does not open.
+            val name = random()
+            val master = keys.master()
+            val sealed = try {
+                CloudSeal.seal(master, CloudFormat.KIND_INDEX, segmentId(name), CloudEntry.segment(seq, batch))
+            } finally {
+                master.fill(0)
+            }
+            s3.put("x/" + CloudKeys.hex(name), sealed)
+            // The number is spent only once the segment is stored: a failed upload leaves no gap.
+            state.setNextSeq(seq + 1)
+            repeat(batch.size) { pending.removeAt(0) }
+            rewrite()
+        }
+    }
+
+    /**
+     * Every segment of the bucket, read: the merged entries and what is wrong. Nothing is skipped without being counted. **A segment whose number another
+     * segment lists in `replaces` is not read for its entries** (the one that replaces it stands in for it), and that number is not a gap.
+     */
+    fun read(): IndexRead {
+        val segments = ArrayList<CloudEntry.Companion.Segment>()
+        var unreadable = 0
+        var strays = 0
+        val listed = s3.listAll("x/")
+        val master = keys.master()
+        try {
+            for (o in listed) {
+                // An object under x/ whose name is not a segment's name (16 bytes in lower-case hex) is not ours: a warning, counted, and **not fetched** (it may be as big as
+                // anyone made it); the name is looked at before any read.
+                val id = segmentId(o.key.removePrefix("x/"))
+                if (id == null) {
+                    strays++
+                    continue
+                }
+                val bytes = s3.get(o.key)
+                if (bytes == null) {
+                    unreadable++
+                    continue
+                }
+                try {
+                    // A segment with no valid first line (the header) is unreadable: it leaves a gap, and its lines are not taken for entries.
+                    val seg = CloudEntry.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, id, bytes))
+                    if (seg == null) {
+                        unreadable++
+                        continue
+                    }
+                    segments += seg
+                } catch (_: CloudCryptoException) {
+                    unreadable++
+                }
+            }
+        } finally {
+            master.fill(0)
+        }
+        val seqs = segments.map { it.seq }
+        val replaced = segments.flatMapTo(HashSet()) { seg -> seg.replaces.filter { it != seg.seq } }
+        val max = seqs.maxOrNull() ?: 0
+        val gaps = (1..max).filter { it !in seqs && it !in replaced }
+        val entries = segments.filter { it.seq !in replaced }.flatMap { it.entries }
+        // A line that is not an entry (not a newer one: that is skipped on purpose) is damage, counted by its lines; a segment another one replaces is not read, so its lines are not counted.
+        val badLines = segments.filter { it.seq !in replaced }.sumOf { it.malformed }
+        return IndexRead(CloudEntry.merge(entries), listed.size, unreadable, gaps, max, duplicateSeqs = seqs.size - seqs.toSet().size, strays = strays, badLines = badLines)
+    }
+
+    /** The merged entries of the bucket's index (a reader's view); see [read] for what it could not read. */
+    fun readAll(): List<CloudEntry> = read().entries
+
+    /** The ids a reader of the bucket already found (a reconcile read them): [ensureIndexed] need not read the segments again. */
+    @Synchronized
+    fun seed(ids: Collection<String>) {
+        load()
+        val set = known ?: HashSet<String>().also { known = it }
+        set.addAll(ids)
+        pending.filterNot { it.rebuilt }.mapTo(set) { it.id }
+    }
+
+    /** Adds [entry] unless the bucket's index (or this run's journal) has its id already. Reads the segments once. */
+    @Synchronized
+    fun ensureIndexed(entry: CloudEntry) {
+        load()
+        val ids = known ?: HashSet<String>().also { set ->
+            // An entry that was only made again from an object's own block (a cut name, no hash) does not count: a full one is still wanted.
+            readAll().filterNot { it.rebuilt }.mapTo(set) { it.id }
+            pending.filterNot { it.rebuilt }.mapTo(set) { it.id }
+            known = set
+        }
+        if (entry.id !in ids) add(entry)
+    }
+
+    companion object {
+        /** What a segment's name binds in its key and its authentication: the 16 bytes of the name, then 16 zero bytes (32, as every object's id field). */
+        fun segmentId(name: ByteArray): ByteArray = name.copyOf(CloudFormat.ID_BYTES).also { require(name.size == 16) }
+
+        /** [segmentId] of a name in hex (`x/<32 hex>` without `x/`), or null when it is not one. */
+        fun segmentId(nameHex: String): ByteArray? = CloudKeys.fromHex(nameHex)?.takeIf { it.size == 16 }?.let(::segmentId)
+
+        const val SEGMENT = 256
+        const val FLUSH_EVERY = 200
+        private const val MAX_RECORD = 64 * 1024
+    }
+}

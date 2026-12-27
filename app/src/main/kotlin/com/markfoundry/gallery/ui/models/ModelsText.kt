@@ -146,7 +146,7 @@ object ModelsText {
         val sources = ModelCatalog.all.flatMap { it.hosts }.distinct().joinToString(" and ")
         val servers = ModelCatalog.all.flatMap { it.cdnHosts }.distinct().joinToString(", ")
         return "${AppInfo.NAME} will download the model files its features need without asking each time, from $sources and the download servers " +
-            "they hand the files to ($servers). ${PrivacyReport.HONEST_SENTENCE} " +
+            "they hand the files to ($servers). ${PrivacyReport.DOWNLOAD_SENTENCE} " +
             "Turning it off again withdraws the permissions you gave on earlier prompts, so each model asks again."
     }
 

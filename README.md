@@ -1,15 +1,15 @@
 # Photos
 
-A photo gallery for Android that works entirely on your phone.
+A photo gallery for Android that works on your phone.
 
 *Photos is a working name. The final name is not chosen yet.*
 
-Photos is for people who want to look through, sort and edit their pictures without handing them to anyone. There is no account, no ads and no analytics. Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier.
+Photos is for people who want to look through, sort and edit their pictures without handing them to anyone. There is no account, no ads and no analytics. Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent. The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but Photos does not encrypt it, so keep anything private out of it.
 
 ## Why use it
 
 - **Your photos stay where they are.** Photos reads the same library as your camera and your other apps. It does not move your pictures into a cloud or a hidden store.
-- **The internet is for model downloads only.** Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier. Photos asks first, shows the files and where they come from, and works fully offline once they are here. Model downloads are off until you allow one. You can check the permission in App info, and on the app's own Privacy page.
+- **The internet is for model downloads and a cloud backup you set up.** Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent. The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but Photos does not encrypt it, so keep anything private out of it. Photos asks first, shows the files and where they come from, and works fully offline once they are here. Model downloads are off until you allow one. You can check the permission in App info, and on the app's own Privacy page.
 - **No account, no ads, no analytics.** Nothing to sign up for. Nothing counts what you do.
 - **Quick to open and scroll.** It keeps a small index of your library on the phone, so it opens straight to your photos. Full images load only when you open one.
 - **Careful with originals.** Deleting moves things to Trash first. Edits save as a copy unless you choose otherwise.
@@ -109,7 +109,7 @@ Type "bike", "juice" or "christmas tree" in Search and find photos that look lik
 
 - **Off by default.** Turn it on in Settings > Smart search. The one exception is your own yes: Download on Wi-Fi on the first-run question turns it on.
 - **The model files are downloaded once, after you say yes.** They are not inside the app. Smart search uses OpenAI's CLIP ViT-B/32 model, in the int8 ONNX export by Xenova on Hugging Face (huggingface.co). That is five files, about 150 MB. Tap Download (about 150 MB), read the sheet that names every file, its size and where it comes from, and say Download. Or pick files you already have with Choose folder or Choose files. Photos checks each file's size and fingerprint (SHA-256) and refuses any other file.
-- **Your photos never leave the phone.** The index it builds lives in the app's own storage, about 0.6 MB per 1,000 photos. Searching uses no connection.
+- **Searching never sends your photos.** The index it builds lives in the app's own storage, about 0.6 MB per 1,000 photos. Searching uses no connection.
 - **The first scan takes a while.** It looks at every photo once. For a very large library (60,000 photos) the app estimates about 50 minutes to 6 hours: a scan that runs by itself keeps to a small share of the processor so the phone stays cool, so the time on the clock can be longer, and Scan now is faster. By default it waits until the phone is charging. After that it keeps up with new photos on its own.
 - **It stays out of the way.** One scan runs at a time. A scan slows down while you use the app, and pauses when the phone is warm, the battery is low or the phone is short of memory; Settings says why in one line.
 - **English only.** It finds objects, scenes and colours. It is weak at counting and small details, and it does not read text in photos or know people, places or artworks by name.
@@ -174,7 +174,7 @@ Find what takes up space: **Duplicates**, **Similar shots**, **Screenshots**, **
 - **Library > Drives and folders** adds a USB drive, memory card or any folder with Android's folder picker. Photos lists the photos and videos in it, opens them in the viewer, and copies the ones you select to this phone (Pictures, in a folder named like the one they came from). It reads only the folders you added and never changes anything on a drive.
 - **Library > Back up photos** copies new photos and videos to a folder or drive you choose. It takes the Camera folder unless you pick others, arranges files by year and month or like on the phone, copies one file at a time into a "Photos backup" folder, reads every copy back to check it and goes on from where it stopped. It never deletes anything from the phone, never writes over a file already there (a clash gets a number), leaves out the Vault and Trash, and waits while photos you chose for the Vault are still being added. It shows "Not backed up yet" and the date of the last backup, and can start when you open the app with the drive in (off until you turn it on).
 - **Library > Cleanup > Free up space** is the one place Photos takes photos off the phone because they are backed up, and only when you start it. It reads each photo's copy on your USB drive or memory card back in full, compares it with the photo, and offers to move only the photos whose copy matches. Nothing moves until you tap Move and confirm. They go to Trash first, where they wait 30 days and you can put them back; the space comes back when Trash is emptied, and then the copy on the drive is the only copy. Favorites and private folders stay unless you switch that off; photos in your own albums, with tags or with a date you set always stay, and so does anything newer than the age you pick (30 days to start with). Freed up lists what left the phone and where its copy is. Checking never moves anything, and Free up space never runs by itself.
-- A backup goes only where you point it. Nothing is sent anywhere else.
+- A backup goes only where you point it. Nothing is sent anywhere else. To a bucket, every file and its small preview are encrypted on the phone first, and the recovery code that opens them is shown once and kept only by you (docs/CLOUD_BACKUP.md).
 
 ## Formats
 
@@ -253,7 +253,7 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 | Fingerprint or face | To open the Vault | No prompt |
 | Notifications | Only for a scan, a backup or a model download you start | When you tap Scan now or Back up now |
 | Work in the background | To finish a scan, a backup, a copy from a drive or a model download you start, with a notification | No prompt |
-| Internet | Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data | Nothing connects until you tap Download on a sheet, or turn on Allow model downloads |
+| Internet | For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first | Nothing connects until you tap Download on a sheet, turn on Allow model downloads, or allow a cloud backup bucket |
 
 **What Photos keeps on the phone**
 
@@ -261,7 +261,7 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 - Photo fingerprints (hashes) for Cleanup, and photo locations for Trips.
 - Your settings, albums you made, hidden albums, dates you set in Photos only, and recent searches.
 - Live Text's index of the text in your photos (plain text, on by default; you can turn it off or delete it).
-- The drives and folders you added, where your backup goes, and a list of what was already copied (names, sizes and dates, never the photos).
+- The drives and folders you added, where your backup goes (a bucket's address and your key for it, sealed on the phone), and a list of what was already copied (names, sizes and dates, never the photos).
 - If you turn them on: People's face data (encrypted), the Vault (encrypted), Smart search's model files and index, and any model files you downloaded, with a note of which downloads you allowed.
 - Short-lived working copies while something is saved or shared. Backups of originals you replaced are deleted after an hour.
 
@@ -269,7 +269,7 @@ None of it is backed up by Android. Uninstalling Photos removes all of it. The f
 
 **What never happens**
 
-- No connection except a model download you chose. No account, no server of ours.
+- No connection except a model download you chose and a cloud backup you set up. No account, no server of ours.
 - No cookies, no identifier and no photo data in any request.
 - No ads, analytics or crash reports.
 - Your photos, faces and searches are never sent anywhere.
@@ -288,10 +288,10 @@ Inside the app, **Settings > Privacy** lists every permission (read from Android
 ## FAQ
 
 **Does it upload my photos?**
-No. Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier. There is no account and no server of ours. The only requests are for model files you chose, to huggingface.co or github.com and the download servers they hand the files to. Check App info > Permissions on your phone, and Settings > Privacy in the app.
+Only if you set up a cloud backup, and then only encrypted copies (and the folder name you type, which your provider can see), to a bucket of your own that you allowed. Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent. The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but Photos does not encrypt it, so keep anything private out of it. There is no account and no server of ours. The other requests are for model files you chose, to huggingface.co or github.com and the download servers they hand the files to. Check App info > Permissions on your phone, and Settings > Privacy in the app.
 
 **Does it back up my photos?**
-Only if you ask. Library > Back up photos copies new photos to a USB drive, memory card or folder you choose. Nothing goes to the internet, and the backup itself never deletes anything from the phone. Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space: it runs only when you start it, moves only photos whose copy on the drive was read back and matched, and moves them to Trash first, where they wait 30 days. Once Trash is emptied the copy on the drive is the only copy, so keep your own second copy of anything that matters.
+Only if you ask. Library > Back up photos copies new photos to a USB drive, memory card or folder you choose, or, if you set it up, to a bucket of your own in the cloud (Backblaze B2, Cloudflare R2, Amazon S3 or any S3-compatible service). A cloud backup is encrypted on the phone before it is sent, goes only over an unmetered network (usually Wi-Fi), and is off until you allow the exact bucket. A drive or folder backup sends nothing to the internet. Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space: it runs only when you start it, moves only photos whose copy on the drive was read back and matched, and moves them to Trash first, where they wait 30 days. Once Trash is emptied the copy on the drive is the only copy, so keep your own second copy of anything that matters.
 
 **Why does it ask for media management (MANAGE_MEDIA)?**
 Without it, Android shows a confirmation each time an app moves, deletes or edits a photo. With it, Photos can do that in one tap. It is optional. Deleted items still go to Trash for 30 days.

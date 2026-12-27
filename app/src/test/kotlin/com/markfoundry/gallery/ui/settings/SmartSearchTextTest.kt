@@ -89,7 +89,7 @@ class SmartSearchTextTest {
     @Test
     fun theWordsNeverSayThereIsNoInternetAndNameTheDownload() {
         assertEquals(
-            "Your photos and searches never leave this phone. ${AppInfo.NAME} goes online only to download the model files, and only after you say yes.",
+            "Smart search never sends a photo or a search. ${AppInfo.NAME} goes online for it only to download the model files, and only after you say yes.",
             SmartSearchText.PRIVACY,
         )
         val about = SmartSearchText.about(1000)

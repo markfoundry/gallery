@@ -16,14 +16,15 @@ import org.junit.Test
  *  - something still says the app has no internet permission or cannot connect (the old promise);
  *  - the one honest sentence is missing from a user-facing page;
  *  - a user-facing page does not name every host the app may connect to, the fixed user agent and what is checked.
- * The wording was the owner's: "Photos can connect to the internet only to download model files you choose. It never sends
- * your photos, data or any identifier."
+ * The wording was the owner's (25 Dec 2026, widened by him on 27 Dec 2026 for the cloud backup): "Photos can connect to the internet to
+ * download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first.
+ * It never sends an identifier, and nothing else leaves the phone."
  */
 class PrivacyClaimsTest {
     private val repo = File("..")
     private val main = File("src/main")
 
-    private val sentence = "${AppInfo.NAME} can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
+    private val sentence = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone."
 
     /** Pages the user or a reviewer reads. Dated review records (docs/REVIEW-*) say what main was at that commit and are not here. */
     private val documents = listOf(
@@ -79,6 +80,11 @@ class PrivacyClaimsTest {
         Regex("""one plain (GET|`GET`|request) for each file""", RegexOption.IGNORE_CASE) to "a redirect and a resume are more requests than one",
         Regex("""[Cc]ancel[^\n]{0,40}deletes what was fetched so far""") to "only the unfinished file goes; finished files stay",
         Regex(""""Nothing is sent"|WelcomeFact\("Nothing is sent"""") to "the title is Nothing of yours is sent: the app sends requests",
+        Regex("""(?i)your photos stay on (this|your) phone|photos stay on your phone|private photo gallery[^\n]{0,80}stays on your phone""") to "a cloud backup can copy them, encrypted, to the user's own bucket: they stay with the user, not on the phone",
+        Regex("""keeps your photos on your phone(?!,| unless)""") to "say what a cloud backup does beside it (it sends copies only to a bucket of the user's own)",
+        Regex("""(?i)cloud backup[^\n]{0,200}\bover Wi-Fi\b|sent over Wi-Fi to a storage bucket""") to "a cloud backup waits for an unmetered network, which is not always Wi-Fi",
+        Regex("""(?i)unmetered[^\n]{0,60}never (use )?mobile data|never (use|uses) mobile data""") to "an unmetered network can be a mobile plan the phone counts as unmetered, and the connections are not bound to the network the work waited for",
+        Regex("""No connection except a model download you chose\.|Nothing connects until you allow a download\b(?! or a bucket)|^\| Internet \| Only to download|<td>Internet</td><td>Only to download""") to "the app also connects, only if the user sets one up and allows it, for a cloud backup",
         Regex("""\.part\b(?!\.json)[^\n]{0,60}(unfinished|not finished|download)|(unfinished|not finished|download)[^\n]{0,60}`?\.part`?\b""") to "a download's unfinished file is .dl, .part is the folder copy",
     )
 
@@ -106,6 +112,69 @@ class PrivacyClaimsTest {
     private fun hits(label: String, body: String): List<String> = body.lines().withIndex()
         .filterNot { (_, line) -> conditional.any { (file, snippet) -> label.endsWith(file) && snippet in line } }
         .flatMap { (i, line) -> oldPromise.filter { it.containsMatchIn(line.lowercase()) }.map { "$label:${i + 1}: ${line.trim().take(140)}" } }
+
+    /**
+     * "It never sends an identifier" is the owner's sentence and stays. A backup request does carry the key ID of the user's bucket key
+     * (the `Authorization` header of every S3 request), to the provider the user chose: **every paragraph that makes the promise says so in the same
+     * paragraph** (a page that says it somewhere else is not enough: the promise is read alone), in the app's own Privacy card as much as on the pages.
+     */
+    @Test
+    fun everyParagraphThatPromisesNoIdentifierSaysThatABackupRequestCarriesTheKeyId() {
+        val promise = "never sends an identifier"
+        val clause = "A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent."
+        val files = documents + listOf("site/privacy.html", "docs/play/PRIVACY-POLICY.md")
+        val promising = files.flatMap { path -> text(path).lines().withIndex().filter { (_, line) -> promise in line }.map { (i, line) -> Triple(path, i + 1, line) } }
+        assertTrue("the promise is made in the README and on the pages: ${promising.map { it.first }.distinct()}", promising.map { it.first }.distinct().containsAll(listOf("README.md", "PRIVACY.md", "site/index.html")))
+        val without = promising.filter { (_, _, line) -> !line.contains(clause) }.map { (path, n, _) -> "$path:$n" }
+        assertTrue("These paragraphs promise 'it never sends an identifier' and do not say next to it that a backup request carries the key ID:\n" + without.joinToString("\n"), without.isEmpty())
+        // The app's own sentence (the Privacy card and the consent sheet) says it in the same string.
+        assertTrue(com.markfoundry.gallery.settings.PrivacyReport.HONEST_SENTENCE.contains(promise) && com.markfoundry.gallery.settings.PrivacyReport.HONEST_SENTENCE.contains(clause))
+        // ... and the folder name, which the same request carries in its address, in the same statement: the provider sees it, and the app does not encrypt it.
+        val honest = com.markfoundry.gallery.settings.PrivacyReport.HONEST_SENTENCE
+        val folder = "folder name you give the backup is part of the address of each request"
+        assertEquals("said once in the app's statement", 1, Regex.escape(folder).toRegex().findAll(honest).count())
+        assertTrue("the statement says who sees it and what the app does not do", Regex("(?s)" + Regex.escape(folder) + ".{0,160}provider sees it").containsMatchIn(honest) && honest.contains("does not encrypt it"))
+        assertTrue("next to the key ID clause, after it", honest.indexOf(clause) in 0 until honest.indexOf(folder))
+        val pages = listOf("README.md", "PRIVACY.md", "site/index.html", "site/privacy.html", "docs/play/PRIVACY-POLICY.md")
+        val missing = pages.filter { !Regex("""key ID""").containsMatchIn(text(it)) }
+        assertTrue("These pages talk about the cloud backup and do not say it sends the key ID: $missing", missing.isEmpty())
+        assertTrue(text("docs/CLOUD_BACKUP.md").contains("The `Authorization`\n  header carries the key id"))
+    }
+
+    /**
+     * The folder name goes in every request's address, and the provider sees it (the network on the way does not): the pages that say what a cloud backup sends say so,
+     * and the FAQ answer that says "only encrypted copies" names the folder name in the same line.
+     */
+    @Test
+    fun everyPageThatDescribesTheCloudBackupSaysTheProviderSeesTheFolderName() {
+        val sentence = "folder name you give the backup is part of the address of each request"
+        val pages = listOf("README.md", "PRIVACY.md", "site/index.html", "site/privacy.html", "docs/play/PRIVACY-POLICY.md")
+        // Where each page says it: wherever a page names the key ID of a backup request it says the folder name in the same place. The README says it in its opening
+        // paragraph, its privacy paragraph and the FAQ answer; the site in its description, its opening, its privacy paragraph and the FAQ answer; the others once.
+        val times = mapOf("README.md" to 3, "PRIVACY.md" to 1, "site/index.html" to 4, "site/privacy.html" to 1, "docs/play/PRIVACY-POLICY.md" to 1)
+        val wrong = pages.filter { Regex(Regex.escape(sentence)).findAll(text(it)).count() != times.getValue(it) }
+        // ... and each line that names the key ID names the folder name too (the old pages listed the key ID in three lines that did not).
+        for (path in pages) text(path).lines().filter { "A backup request carries the key ID" in it }.forEach {
+            assertTrue("$path: a line that names the key ID names the folder name: ${it.take(80)}", sentence in it)
+        }
+        assertTrue("These pages do not say the provider sees the folder name as often as they describe what a backup sends: $wrong", wrong.isEmpty())
+        for (path in pages) assertTrue("$path says who sees it", Regex("(?s)" + Regex.escape(sentence) + ".{0,160}provider sees it").containsMatchIn(text(path)))
+        for (path in listOf("README.md", "site/index.html")) {
+            val answers = text(path).lines().filter { "only encrypted copies" in it }
+            assertTrue("$path has the FAQ answer", answers.isNotEmpty())
+            answers.forEach { assertTrue("$path: the answer that says only encrypted copies also names the folder name: ${it.take(100)}", "only encrypted copies (and the folder name you type, which your provider can see)" in it) }
+        }
+    }
+
+    @Test
+    fun thePagesDoNotSayTheOnlyRequestsAreForModelFilesOrPromiseAnEntirelyOnPhoneGallery() {
+        val bad = documents.flatMap { path ->
+            text(path).lines().withIndex().filter { (_, line) ->
+                Regex("""(?i)\bthe only requests are\b""").containsMatchIn(line) || line.contains("entirely on your phone") || line.contains("Photos can to ")
+            }.map { (i, line) -> "$path:${i + 1}: ${line.trim().take(120)}" }
+        }
+        assertTrue("A line that is no longer true now a cloud backup exists, or a typo:\n" + bad.joinToString("\n"), bad.isEmpty())
+    }
 
     @Test
     fun noDocumentStillPromisesNoInternet() {
@@ -137,6 +206,13 @@ class PrivacyClaimsTest {
     }
 
     @Test
+    fun theLegalPagesAndTheStoreFilesDoNotSayWhatACloudBackupMakesFalse() {
+        val files = listOf("site/privacy.html", "docs/play/PRIVACY-POLICY.md", "docs/play/LISTING.md", "docs/play/PERMISSIONS.md", "docs/play/DATA-SAFETY.md")
+        val bad = files.flatMap { staleHits(it, text(it).replace("&gt;", ">").replace("&lt;", "<")) }
+        assertTrue("Wording that a cloud backup makes false:\n" + bad.joinToString("\n"), bad.isEmpty())
+    }
+
+    @Test
     fun theStaleWordingScanSeesWhatItShould() {
         val lines = listOf(
             "None of these touches the network; all are listed.",
@@ -150,6 +226,12 @@ class PrivacyClaimsTest {
             "${AppInfo.NAME} can download from huggingface.co or github.com.",
             "It waits for Wi-Fi and a battery that is not low.",
             "A download that is not finished is kept here as .part and .part.json files",
+            "<h1 id=\"h-hero\">Your photos stay on this phone.</h1> Your photos stay on this phone",
+            "- <app name> keeps your photos on your phone. It has no account, no ads and no analytics.",
+            "| A private photo gallery. No account, no ads, no analytics. Stays on your phone. | 79 |",
+            "and for a cloud backup you set up and allow, over Wi-Fi and encrypted on this phone first",
+            "- No connection except a model download you chose. No account, no server of ours.",
+            "| Internet | Only to download the model files described below | Nothing connects until you allow a download |",
         )
         for (line in lines) assertTrue(line, staleHits("x", line).isNotEmpty())
         val fine = listOf(
@@ -160,6 +242,10 @@ class PrivacyClaimsTest {
             "It waits for Wi-Fi unless you allow mobile data.",
             "Cancel deletes the unfinished file; finished files stay.",
             "A download that is not finished is kept here as .dl and .dl.json files; files being copied from a folder use .part",
+            "Your photos stay with you.",
+            "- <app name> keeps your photos on your phone, and sends copies only to a bucket of your own if you set up a cloud backup.",
+            "and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first",
+            "- No connection except a model download you chose and a cloud backup you set up. No account, no server of ours.",
         )
         for (line in fine) assertEquals(line, emptyList<String>(), staleHits("x", line))
     }

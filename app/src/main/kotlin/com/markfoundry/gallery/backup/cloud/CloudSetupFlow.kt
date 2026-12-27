@@ -1,0 +1,401 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.backup.BackupEnd
+import com.markfoundry.gallery.backup.BackupMessages
+import com.markfoundry.gallery.backup.BackupResult
+import com.markfoundry.gallery.backup.BackupTargetIds
+import com.markfoundry.gallery.backup.LedgerFull
+import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.domain.CloudProvider
+import com.markfoundry.gallery.net.BucketConsent
+import com.markfoundry.gallery.net.BucketCredentials
+import com.markfoundry.gallery.net.BucketEndpoint
+import java.io.IOException
+
+/** What the setup form holds as typed. */
+data class CloudForm(
+    val provider: CloudProvider = CloudProvider.B2,
+    val host: String = "",
+    /** Blank: taken from the host (`s3.us-west-004.backblazeb2.com` says `us-west-004`). */
+    val region: String = "",
+    val bucket: String = "",
+    val keyId: String = "",
+    val secret: String = "",
+    val prefix: String = "",
+) {
+    /** The application key and the key ID are never printed: a form that ends up in a log line or a crash report must not carry them. */
+    override fun toString(): String = "CloudForm(provider=$provider, host=$host, region=$region, bucket=$bucket, keyId=hidden, secret=hidden, prefix=$prefix)"
+}
+
+enum class CloudField { HOST, REGION, BUCKET, KEY_ID, SECRET, PREFIX }
+
+/** The form looked at on the phone, before any consent or request. */
+sealed interface CloudFormCheck {
+    class Ok(val config: CloudConfig, val keyId: String, val secret: String) : CloudFormCheck
+    class Problems(val byField: Map<CloudField, String>) : CloudFormCheck
+
+    companion object {
+        fun check(form: CloudForm): CloudFormCheck {
+            val problems = LinkedHashMap<CloudField, String>()
+            val host = when (val h = BucketEndpoint.host(form.host)) {
+                is BucketEndpoint.Host.Ok -> h.host
+                BucketEndpoint.Host.Empty -> null.also { problems[CloudField.HOST] = "Type the endpoint, for example ${form.provider.exampleHost.ifEmpty { "s3.example.com" }}" }
+                BucketEndpoint.Host.NotHttps -> null.also { problems[CloudField.HOST] = "Only secure (https) addresses work" }
+                BucketEndpoint.Host.HasPortPathOrUser -> null.also { problems[CloudField.HOST] = "Type the host name only, with no port, path or user name" }
+                BucketEndpoint.Host.NotAName -> null.also { problems[CloudField.HOST] = "That is not a host name" }
+                BucketEndpoint.Host.AnAddress -> null.also { problems[CloudField.HOST] = "A number address cannot be used. Use the host name." }
+            }
+            val bucket = BucketEndpoint.bucket(form.bucket) ?: null.also { problems[CloudField.BUCKET] = "A bucket name has 3 to 63 letters, digits, dots or dashes" }
+            val prefix = BucketEndpoint.prefix(form.prefix)?.also { p ->
+                // The backup's own names, **as any part of the folder name**: a folder of one of them would be read as part of the backup that has the folder above it (or none).
+                if (CloudFormat.prefixClashes(p)) problems[CloudField.PREFIX] = "The names ${CloudFormat.TOP_NAMES.joinToString()} are used by the backup itself inside its folder, so no part of a folder name can be one of them. Choose another folder name."
+            } ?: null.also { problems[CloudField.PREFIX] = "A folder name cannot hold .. or a backslash" }
+            val region = if (form.region.isBlank()) {
+                host?.let { form.provider.regionFor(it) }
+            } else {
+                BucketEndpoint.region(form.region) ?: null.also { problems[CloudField.REGION] = "A region is letters, digits and dashes, like us-west-004" }
+            }
+            val keyId = form.keyId.trim()
+            val secret = form.secret.trim()
+            if (keyId.isEmpty() || keyId.any { it.isWhitespace() || it.code < 32 }) problems[CloudField.KEY_ID] = "Type the key ID"
+            if (secret.isEmpty() || secret.any { it.isWhitespace() || it.code < 32 }) problems[CloudField.SECRET] = "Type the application key"
+            if (problems.isNotEmpty() || host == null || bucket == null || prefix == null || region == null) return Problems(problems)
+            return Ok(CloudConfig(form.provider, host, region, bucket, prefix), keyId, secret)
+        }
+    }
+}
+
+/**
+ * The steps of setting up a cloud destination, with no screen in them (docs/CLOUD_BACKUP.md section 6): the form is checked on the
+ * phone; **consent comes first** (a flow that has no consent sends nothing); the bucket is looked at; a new repository is made only
+ * in an empty folder, only after the recovery code was written down and its last four characters typed, and the key object is read
+ * back before anything is stored; an existing one is opened with its code. Nothing is saved on the phone until a repository is
+ * confirmed, and nothing at all when the setup is left. [forgetLocal] clears what an earlier destination left (its index journal and
+ * state), which belongs to another bucket's keys. All of it blocks: call it off the main thread.
+ */
+class CloudSetupFlow(
+    /** A client for the destination; it asks [stop] (the setup's own cancel) before every request and every wait. */
+    private val newClient: (CloudConfig, BucketCredentials, BucketConsent, stop: () -> Boolean) -> S3Client?,
+    private val secrets: CloudSecrets,
+    private val forgetLocal: () -> Unit,
+    /** Forgets the backup ledger's rows of a destination ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]): they belong to another repository's files. */
+    private val forgetLedger: (targetId: String) -> Unit = {},
+    /** Ends a backup run that is going on (blocks until it has): it must not write the old destination's state on after the new one is kept. */
+    private val stopRun: () -> Unit = {},
+    /**
+     * The ledger id ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]) of the bucket that is the backup's destination now, or null when none is. A setup for another place
+     * is refused (see [replacesAnotherBucket]); one for the same place is not.
+     */
+    private val currentBucket: () -> String? = { null },
+    /**
+     * Writes the choices that go with the secrets (the bucket's settings, and the backup's destination), **inside the commit**: a page that is gone by then (its
+     * coroutine cancelled by a change of language or font size, or by leaving) cannot leave new secrets under an old destination, which every run would then answer
+     * with "the saved key cannot be used". Called on the thread that commits, after the secrets are saved; it must not wait for the page.
+     */
+    private val keepChoices: (CloudConfig) -> Unit = {},
+) {
+    /**
+     * The stop button of one setup (Test connection, then the steps after it). [cancel] is answered at once and never waits for the network:
+     * it sets the flag the client looks at before every request, every wait and every slice of a body, and **closes the connection that is
+     * open** (a bucket that is slow to answer is not waited for). What the phone keeps is committed only while it is not set
+     * ([commitIfLive]), and **atomically**: [cancel] returns false when the commit already began (the setup is about to finish, so the page
+     * waits for it), and true when nothing will be kept after it.
+     */
+    class Cancel {
+        private val lock = Any()
+        @Volatile private var cancelled = false
+        private var committing = false
+        private var closer: (() -> Unit)? = null
+
+        val isCancelled: Boolean get() = cancelled
+
+        fun cancel(): Boolean {
+            val close = synchronized(lock) {
+                if (committing) return false
+                cancelled = true
+                closer
+            }
+            close?.invoke()
+            return true
+        }
+
+        /** What to do on [cancel]: close the client's connection. Done at once when cancel came first. */
+        internal fun closeWith(action: () -> Unit) {
+            val now = synchronized(lock) {
+                if (cancelled) true else {
+                    closer = action
+                    false
+                }
+            }
+            if (now) action()
+        }
+
+        /**
+         * Runs [block] unless cancelled, and from then on [cancel] refuses (at once: it never waits for [block]); null when it was cancelled. The decision is made under
+         * the lock and [block] runs **outside it**: it can take a while (it ends the backup that is going on, clears the ledger, seals the key with the Keystore), and a
+         * Back press on the main thread must not wait for it.
+         */
+        internal fun <T> commitIfLive(block: () -> T): T? {
+            synchronized(lock) {
+                if (cancelled) return null
+                committing = true
+            }
+            try {
+                return block()
+            } catch (t: Throwable) {
+                // Nothing was kept (the step failed in words): the setup can still be left.
+                synchronized(lock) { committing = false }
+                throw t
+            }
+        }
+    }
+
+    /** One setup in progress: the typed form and a client for it. Held in memory only. [cancel] (the page was left or destroyed) is [Cancel.cancel]. */
+    class Attempt internal constructor(val config: CloudConfig, internal val keyId: String, internal val secret: String, internal val s3: S3Client, private val stop: Cancel) {
+        /** False when the commit of the setup already began: it is about to finish. */
+        fun cancel(): Boolean = stop.cancel()
+
+        internal val live: Boolean get() = !stop.isCancelled
+
+        internal fun <T> commitIfLive(block: () -> T): T? = stop.commitIfLive(block)
+    }
+
+    sealed interface Look {
+        /** The folder holds nothing: a new repository can be made here. */
+        class NewRepository(val attempt: Attempt) : Look
+
+        /** A backup is here: its recovery code is needed. [check] is what repo.json says the code must match (null: a setup that was cut short). */
+        class ExistingRepository(val attempt: Attempt, val check: String?) : Look
+
+        /** Nothing is made here; [title] and [body] say why and what to do. */
+        class Stop(val title: String, val body: String) : Look
+    }
+
+    /** "Test connection", once [consent] was given for exactly this host and bucket. Without consent no request is made. */
+    fun look(form: CloudFormCheck.Ok, consent: Boolean, cancel: Cancel = Cancel()): Look {
+        if (!consent) return Look.Stop("Not allowed yet", "Allow ${AppInfo.NAME} to use this bucket first.")
+        val config = form.config
+        if (replacesAnotherBucket(config)) return REPLACES_ANOTHER_BUCKET
+        val credentials = BucketCredentials(form.keyId, form.secret)
+        val s3 = newClient(config, credentials, { host, bucket -> host == config.host && bucket == config.bucket }, cancel::isCancelled)
+            ?: return Look.Stop("The endpoint or the bucket looks wrong", "Check the endpoint and the bucket name.")
+        cancel.closeWith { s3.cancel() }
+        val attempt = Attempt(config, form.keyId, form.secret, s3, cancel)
+        val seen = when (val probe = CloudSetup.probe(s3)) {
+            CloudSetup.Probe.New -> Look.NewRepository(attempt)
+            is CloudSetup.Probe.Existing -> Look.ExistingRepository(attempt, probe.check)
+            CloudSetup.Probe.Partial -> Look.ExistingRepository(attempt, null)
+            CloudSetup.Probe.NotEmpty -> Look.Stop(
+                "This folder already holds files",
+                "${AppInfo.NAME} makes a backup only in a folder that is empty, so it never mixes with files that are not its own. Type a folder name under Folder, or use an empty bucket.",
+            )
+            is CloudSetup.Probe.Failed -> words(probe.why)
+        }
+        // A setup that was left while it looked is answered as left, whatever the closed connection made of the probe.
+        return if (attempt.live) seen else LEFT
+    }
+
+    private fun words(why: CloudWhy?): Look.Stop {
+        val m = BackupMessages.cloud(why ?: CloudWhy.NO_CONNECTION, BackupResult(BackupEnd.Cloud(why ?: CloudWhy.NO_CONNECTION), 0, 0, 0, 0L, 0))
+        return Look.Stop(m.title, m.body)
+    }
+
+    /**
+     * A new code and master key, kept in memory until the code is confirmed. [discard] (Back, or the page going away) cancels the attempt and
+     * wipes the key at once: the confirm step works on its **own copy** ([copyOfMaster], taken under the same lock), so a key is never zeroed
+     * under a step that is still writing it to the bucket, and a discarded one hands out no copy at all.
+     */
+    class Pending internal constructor(val code: CloudCode, private val master: ByteArray, val attempt: Attempt) {
+        private val lock = Any()
+        private var discarded = false
+
+        fun discard() = synchronized(lock) {
+            discarded = true
+            attempt.cancel()
+            master.fill(0)
+            code.wipe()
+        }
+
+        /** Copies of the code and the key for the confirm step (the caller wipes both), taken under one lock, or null when this was discarded: a step never works on what a discard zeroes. */
+        internal fun copies(): Pair<CloudCode, ByteArray>? = synchronized(lock) { if (discarded) null else code.copy() to master.copyOf() }
+    }
+
+    fun newCode(look: Look.NewRepository): Pending = Pending(CloudCode.generate(), CloudRepo.newMaster(), look.attempt)
+
+    sealed interface Finished {
+        /** Saved: [config] has the consent in it and goes in `files/cloud.json`; the backup choice follows. */
+        class Done(val config: CloudConfig) : Finished
+
+        class Problem(val title: String, val body: String) : Finished
+
+        /** The typed last four characters are not the code's. */
+        data object WrongLastFour : Finished
+
+        /** The typed code is not (the code of) this backup; [message] says which kind of wrong. */
+        class WrongCode(val message: String) : Finished
+
+        /** The page was left or destroyed while the setup ran: nothing more was written to the bucket or kept on the phone. */
+        data object Cancelled : Finished
+    }
+
+    /** The code was shown and its last four typed: the repository is made (the key object is read back), then the secrets are kept. */
+    fun finishNew(pending: Pending, typedLastFour: String): Finished {
+        if (!pending.code.matchesLastFour(typedLastFour)) return Finished.WrongLastFour
+        val a = pending.attempt
+        // Before anything is written to the bucket: a repository made here for a setup that will be refused would be left behind.
+        refusedFor(a.config)?.let { return it }
+        val (code, master) = pending.copies() ?: return Finished.Cancelled
+        try {
+            return leftIfCancelled(a) { when (val made = CloudSetup.create(a.s3, code, master, live = { a.live })) {
+                // A repository made now holds none of the files a ledger of the same place remembers.
+                CloudSetup.Created.Done -> keep(a, code, master, clearLedger = true, clearLocal = true)
+                CloudSetup.Created.Cancelled -> Finished.Cancelled
+                CloudSetup.Created.EmptyKey -> EMPTY_KEY
+                CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
+                is CloudSetup.Created.Failed -> words(made.why).let { Finished.Problem(it.title, it.body) }
+            } }
+        } finally {
+            master.fill(0)
+            code.wipe()
+        }
+    }
+
+    /** What [block] made, unless the setup was left meanwhile: then [Finished.Cancelled], whatever the closed connection made of the step (a Problem nobody asked for). */
+    private fun leftIfCancelled(a: Attempt, block: () -> Finished): Finished {
+        val r = block()
+        return if (r !is Finished.Done && !a.live) Finished.Cancelled else r
+    }
+
+    /** A recovery code typed for [look]'s backup: the marker's check, then the key object (the real test). */
+    fun finishExisting(look: Look.ExistingRepository, typed: String): Finished {
+        val code = when (val p = CloudCode.parse(typed)) {
+            is CloudCode.Parsed.Ok -> p.code
+            CloudCode.Parsed.VaultCode -> return Finished.WrongCode("That is your Vault's code. This backup has a recovery code of its own.")
+            CloudCode.Parsed.BadChecksum -> return Finished.WrongCode("A character is wrong. Check the code and type it again.")
+            is CloudCode.Parsed.WrongLength -> return Finished.WrongCode("The code has 32 characters (8 groups of 4). You typed ${p.characters}.")
+            is CloudCode.Parsed.BadCharacter -> return Finished.WrongCode("\"${p.char}\" is not used in a code.")
+        }
+        val a = look.attempt
+        refusedFor(a.config)?.let { return it.also { code.wipe() } }
+        try {
+            return leftIfCancelled(a) {
+                when (val opened = CloudSetup.open(a.s3, code)) {
+                    is CloudSetup.Opened.Ok -> try {
+                        keepOpened(a, look, code, opened.master)
+                    } finally {
+                        opened.master.fill(0)
+                    }
+                    CloudSetup.Opened.WrongCode -> Finished.WrongCode("That is not the recovery code of this backup.")
+                    is CloudSetup.Opened.Failed -> words(opened.why).let { Finished.Problem(it.title, it.body) }
+                }
+            }
+        } finally {
+            // The typed code was parsed into bytes for this one try: a wrong one is typed again, a right one is kept sealed.
+            code.wipe()
+        }
+    }
+
+    /** The master key an existing backup's key object opened to: refused when it is empty, the marker written when it was missing, then kept. The caller wipes [master]. */
+    private fun keepOpened(a: Attempt, look: Look.ExistingRepository, code: CloudCode, master: ByteArray): Finished {
+        // A key object that wraps zeros (a setup an older build cut short): its files are sealed under a key anyone can derive.
+        if (!CloudRepo.usable(master)) return EMPTY_KEY
+        if (look.check == null) {
+            // A setup that was cut short, or a marker that was deleted or damaged: only the marker is written now, once the code has opened the key object.
+            val made = CloudSetup.writeMarker(a.s3, code, master, live = { a.live })
+            if (made == CloudSetup.Created.Cancelled) return Finished.Cancelled
+            if (made == CloudSetup.Created.EmptyKey) return EMPTY_KEY
+            if (made is CloudSetup.Created.Failed) return words(made.why).let { Finished.Problem(it.title, it.body) }
+            if (made == CloudSetup.Created.Occupied) return Finished.Problem("This folder is not empty any more", "Choose a folder name for the backup and test again.")
+        }
+        // The ledger is believed only for the repository it was made for: one whose key is not the one this phone holds is another.
+        val stored = secrets.load()
+        val sameKey = stored != null && java.security.MessageDigest.isEqual(stored.master, master)
+        // What the phone holds of this very repository at this very place (its pending index entries, the uploads it began) stays true and stays: only another
+        // key or another place makes it somebody else's. A secrets file an earlier build wrote names no place ([CloudSecrets.Saved.targetId] is empty): the records are
+        // stamped for their place and key themselves, so with the same key they stay too. (The one thing that must go with such a file, a key of zeros, never gets here:
+        // it is refused above, and a master that is not usable is not the same key.)
+        val samePlace = sameKey && stored != null && (stored.targetId.isEmpty() || stored.targetId == targetIdOf(a))
+        stored?.master?.fill(0)
+        stored?.code?.wipe()
+        return keep(a, code, master, clearLedger = !sameKey, clearLocal = !samePlace)
+    }
+
+    private fun targetIdOf(a: Attempt) = BackupTargetIds.cloud(a.config.host, a.config.bucket, a.config.prefix)
+
+    /**
+     * Whether keeping a setup for [config] would take the key and the recovery code of **another** bucket off this phone (the bucket that is the destination now is not
+     * this place). Keeping it writes over the one file that holds them, and only a copy of the code written down could open the old backup again: that is what "Stop using"
+     * asks about first, so a setup is refused until it is done. The same place (new keys for the bucket that is in use) is not another.
+     */
+    private fun replacesAnotherBucket(config: CloudConfig): Boolean {
+        val current = currentBucket() ?: return false
+        return current != BackupTargetIds.cloud(config.host, config.bucket, config.prefix)
+    }
+
+    private fun refusedFor(config: CloudConfig): Finished.Problem? =
+        if (replacesAnotherBucket(config)) REPLACES_ANOTHER_BUCKET.let { Finished.Problem(it.title, it.body) } else null
+
+    /**
+     * Keeps what the setup made: the ledger's rows of this place when they are no longer true ([clearLedger]), then the secrets, then the old index journal and
+     * state when they belong to another key or place ([clearLocal]). **In that order, so that a step that fails loses nothing the next one needed:** a phone
+     * with no room for the ledger or a Keystore that fails ends in words with the old secrets, journal and state where they were (the journal holds the entries
+     * of files that are already in a bucket and in no segment).
+     */
+    private fun keep(a: Attempt, code: CloudCode, master: ByteArray, clearLedger: Boolean, clearLocal: Boolean): Finished {
+        // A key of 32 zero bytes is what a wiped one looks like: it is never kept (a destination that opens nothing).
+        if (!CloudRepo.usable(master)) {
+            master.fill(0)
+            return EMPTY_KEY
+        }
+        // Looked at again here, before the point of no return: what was true when the bucket was looked at may not be now.
+        refusedFor(a.config)?.let {
+            master.fill(0)
+            return it
+        }
+        try {
+            if (!a.live) return Finished.Cancelled
+            // Done only while the attempt is alive: a page that is gone keeps nothing. This is the point of no return (Back is refused from here), and **the backup that is
+            // going on is ended here and not before**: ended earlier, a Back press during its wait (it can take up to 30 s) would cancel the setup after the user's
+            // backup was already stopped. It ends first (it blocks), so nothing writes the old destination's records on after they were cleared; the rest is local work.
+            a.commitIfLive {
+                stopRun()
+                if (clearLedger) forgetLedger(targetIdOf(a))
+                secrets.save(a.keyId, a.secret, code, master, targetIdOf(a))
+                if (clearLocal) forgetLocal()
+                keepChoices(a.config.withConsent(true))
+            } ?: return Finished.Cancelled
+        } catch (e: IOException) {
+            return COULD_NOT_KEEP
+        } catch (e: LedgerFull) {
+            return COULD_NOT_KEEP
+        } finally {
+            master.fill(0)
+        }
+        return Finished.Done(a.config.withConsent(true))
+    }
+
+    internal companion object {
+        /** The setup was left while it looked at the bucket; the page that asked is gone, so nobody reads this. */
+        val LEFT = Look.Stop("Setup stopped", "Nothing was set up.")
+
+        /** The commit ends the backup that was running before it keeps anything, so every failure after that point says so. */
+        val COULD_NOT_KEEP = Finished.Problem(
+            "Could not keep the key on this phone",
+            "Free up some space and set up again. The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again.",
+        )
+
+        /** The words of the refusal (and of CloudText.STOP_USING_FIRST, its drive twin): what Stop using asks about, and why it comes first. */
+        internal val REPLACES_ANOTHER_BUCKET = Look.Stop(
+            "Another bucket is in use",
+            "This backup already goes to another bucket or folder. Setting up this one would remove that bucket's key and recovery code from this phone, and only the recovery code you wrote down can open the old backup. " +
+                "Go back and use Stop using first: it asks before it removes them.",
+        )
+
+        val EMPTY_KEY = Finished.Problem(
+            "This backup cannot be used",
+            "Its key is empty (an earlier setup was cut short), so nothing in it can be used, and any file that was already uploaded to it is readable by anyone who can read the bucket. " +
+                "Delete those objects in the bucket (with your provider's own tools), or choose another, empty folder, and set up a new backup.",
+        )
+    }
+}

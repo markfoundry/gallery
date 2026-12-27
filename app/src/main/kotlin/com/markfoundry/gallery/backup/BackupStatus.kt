@@ -52,8 +52,9 @@ object BackupStatus {
      * ledger alone, since it must not wake a drive. Null when the ledger cannot be read (a full phone, a damaged file).
      */
     fun read(context: Context, config: BackupConfig, items: List<MediaItem>, checkDrive: Boolean = false): BackupOverview? {
-        val tree = config.treeUri ?: return BackupOverview(configured = false)
-        val presence = if (checkDrive) drivePresence(context, tree) else null
+        if (!config.hasDestination) return BackupOverview(configured = false)
+        // A bucket is counted by the ledger and by what its last check found missing (kept on the phone): listing it on every visit of the page would be a request per file.
+        val presence = if (config.isCloud) cloudPresence(com.markfoundry.gallery.backup.cloud.CloudStores.state(context).lostIds()) else if (checkDrive) config.treeUri?.let { drivePresence(context, it) } else null
         return readFrom(BackupStores.ledger(context), config, items, VaultImportHold.isOpen(context), presence)
     }
 
@@ -65,9 +66,8 @@ object BackupStatus {
         held: Boolean,
         isOnDrive: ((BackupRecord) -> Boolean)? = null,
     ): BackupOverview? {
-        val tree = config.treeUri ?: return BackupOverview(configured = false)
+        val id = BackupTargetIds.of(config) ?: return BackupOverview(configured = false)
         return try {
-            val id = BackupTargetIds.saf(tree)
             val records = ledger.records(id)
             val lastRun = ledger.lastRun(id)
             val skipped = ledger.skipped(id)
@@ -91,6 +91,10 @@ object BackupStatus {
         }
     }
 
+    /** A copy in a bucket is "there" unless the bucket's last check found its object missing ([lost]: ids): such a file counts as not backed up while it is still on the phone. Null: nothing is known missing. */
+    internal fun cloudPresence(lost: Set<String>): ((BackupRecord) -> Boolean)? =
+        if (lost.isEmpty()) null else { record -> record.destPath.removePrefix("o/") !in lost }
+
     private fun drivePresence(context: Context, tree: String): ((BackupRecord) -> Boolean)? = try {
         val presence = DrivePresence(SafBackupTarget(context, Uri.parse(tree)))
         presence::isThere
@@ -102,9 +106,9 @@ object BackupStatus {
     fun readLastRun(context: Context, config: BackupConfig): BackupRun? = lastRunFrom(BackupStores.ledger(context), config)
 
     fun lastRunFrom(ledger: BackupLedger, config: BackupConfig): BackupRun? {
-        val tree = config.treeUri ?: return null
+        val id = BackupTargetIds.of(config) ?: return null
         return try {
-            ledger.lastRun(BackupTargetIds.saf(tree))
+            ledger.lastRun(id)
         } catch (e: LedgerFull) {
             null
         } catch (e: SQLiteException) {
@@ -127,7 +131,7 @@ object BackupStatus {
     fun settingsLine(configured: Boolean, run: BackupRun?, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         if (!configured) NOT_SET_UP else BackupText.lastBackup(run, zone, locale)
 
-    const val NOT_SET_UP = "Copy new photos to a drive or folder"
+    const val NOT_SET_UP = "Copy new photos to a drive, a folder or the cloud"
 }
 
 /** How a run's end reads on the backup page. */
@@ -138,6 +142,7 @@ data class BackupMessage(val tone: Tone, val title: String, val body: String) {
 object BackupMessages {
     const val VAULT_FIRST = "Finish adding to the Vault first"
     private const val TOO_BIG_BODY = "A drive formatted as FAT32 cannot hold a file over 4 GB. Format it as exFAT, or choose another drive for these."
+    private const val TOO_BIG_BODY_CLOUD = "A file over about 604 GB is more than ${AppInfo.NAME} sends to a bucket: it sends a file in at most 9,000 parts of 64 MiB, a limit of the app's and not of the bucket. These stay on the phone."
 
     /** Shown while an import into the Vault is unfinished, and when a run ended because of it. */
     fun vaultHold() = BackupMessage(
@@ -146,10 +151,39 @@ object BackupMessages {
             "Until then nothing is copied, so no photo is backed up without its protection.",
     )
 
-    private fun tooBig(n: Int) = if (n > 0) " $TOO_BIG_BODY" else ""
+    private fun tooBig(n: Int, cloud: Boolean) = if (n > 0) " " + (if (cloud) TOO_BIG_BODY_CLOUD else TOO_BIG_BODY) else ""
 
     /** What to tell the user about how [r] ended, or null when it went as hoped. [dest] is the drive's name. */
-    fun finish(r: BackupResult, dest: String, locale: Locale = Locale.getDefault()): BackupMessage? {
+    fun finish(r: BackupResult, dest: String, locale: Locale = Locale.getDefault(), cloud: Boolean = false): BackupMessage? {
+        val base = finishWithoutLoss(r, dest, locale, cloud)
+        if (r.lost <= 0 && r.damaged <= 0) return base
+        // What the bucket's own list names and the bucket no longer holds is never left out of the words, whatever else the run did.
+        val (title, body) = lossWords(r)
+        return if (base == null) {
+            BackupMessage(BackupMessage.Tone.WARNING, title, body)
+        } else {
+            BackupMessage(base.tone, base.title, base.body + " Also: $title. $body")
+        }
+    }
+
+    /**
+     * Two different things, each said only as far as it is true: files the bucket lacks (a file that is still on this phone is copied again by
+     * the next backup; one that is not stays lost), and index parts that cannot be read (the files are still in the bucket; their list is rebuilt
+     * from the files' own records, up to 500 per run, and the next run goes on until every file is back in it).
+     */
+    private fun lossWords(r: BackupResult): Pair<String, String> {
+        val gone = if (r.lost > 0) "${r.lost} ${if (r.lost == 1) "file" else "files"} in the bucket ${if (r.lost == 1) "is" else "are"} missing or unreadable" else null
+        val goneBody = "One that is still on this phone is copied again by the next backup, one that is not stays missing. Check the bucket in your provider's account: it may still hold older versions of what is missing."
+        val list = if (r.damaged > 0) "The bucket's list of files is incomplete (${r.damaged} ${if (r.damaged == 1) "part of it" else "parts of it"} cannot be read)" else null
+        val listBody = "The files themselves are not affected: ${AppInfo.NAME} puts what the list lacks back into it from the files' own records, up to 500 each time you back up, until every file is back in it. This note stays, because the missing part cannot be replaced."
+        return when {
+            gone != null && list != null -> gone to "$goneBody $list. $listBody"
+            gone != null -> gone to goneBody
+            else -> list!! to listBody
+        }
+    }
+
+    private fun finishWithoutLoss(r: BackupResult, dest: String, locale: Locale, cloud: Boolean): BackupMessage? {
         val name = dest.ifBlank { "the drive" }
         fun files(n: Int) = BackupText.files(n, locale)
         fun were(n: Int) = if (n == 1) "was" else "were"
@@ -157,16 +191,16 @@ object BackupMessages {
             BackupEnd.Complete -> when {
                 r.failed == 0 && r.skipped == 0 -> null
                 r.failed == 0 -> BackupMessage(
-                    BackupMessage.Tone.WARNING, if (r.skipped == 1) "1 file is too big for this drive" else "${files(r.skipped)} are too big for this drive",
-                    "$TOO_BIG_BODY Everything else was copied.",
+                    BackupMessage.Tone.WARNING, "${if (r.skipped == 1) "1 file is" else "${files(r.skipped)} are"} too big for ${if (cloud) "a bucket" else "this drive"}",
+                    "${if (cloud) TOO_BIG_BODY_CLOUD else TOO_BIG_BODY} Everything else was copied.",
                 )
                 r.failed == 1 -> BackupMessage(
                     BackupMessage.Tone.WARNING, "1 file could not be copied",
-                    "It is still in the not-backed-up count. Back up again to try it once more." + tooBig(r.skipped),
+                    "It is still in the not-backed-up count. Back up again to try it once more." + tooBig(r.skipped, cloud),
                 )
                 else -> BackupMessage(
                     BackupMessage.Tone.WARNING, "${files(r.failed)} could not be copied",
-                    "They are still in the not-backed-up count. Back up again to try them once more." + tooBig(r.skipped),
+                    "They are still in the not-backed-up count. Back up again to try them once more." + tooBig(r.skipped, cloud),
                 )
             }
             is BackupEnd.Refused -> BackupMessage(
@@ -209,9 +243,73 @@ object BackupMessages {
                 BackupMessage.Tone.ERROR, "${AppInfo.NAME} cannot read your photos and videos",
                 "Allow Photos to see photos and videos in the phone's settings, then back up again.",
             )
+            is BackupEnd.Cloud -> cloud(end.why, r, locale)
             BackupEnd.Stopped -> BackupMessage(
                 BackupMessage.Tone.INFO, "Stopped",
                 if (r.copied > 0) "${files(r.copied)} ${were(r.copied)} copied. Back up again to go on from there." else "Back up again whenever you like.",
+            )
+        }
+    }
+
+    /** The words for a cloud destination that cannot be used (or is full): what is wrong, and what to do. */
+    fun cloud(why: com.markfoundry.gallery.backup.cloud.CloudWhy, r: BackupResult, locale: Locale = Locale.getDefault()): BackupMessage {
+        val before = if (r.copied > 0) "${BackupText.files(r.copied, locale)} ${if (r.copied == 1) "was" else "were"} copied before it stopped. " else ""
+        return when (why) {
+            com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY -> BackupMessage(
+                BackupMessage.Tone.ERROR, "The bucket refused the key",
+                before + "Check the key ID and the application key, that the key may use this bucket, and that the endpoint and the phone's date and time are right. Then back up again.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.NO_SECRETS -> BackupMessage(
+                BackupMessage.Tone.ERROR, "The saved key cannot be used",
+                "${AppInfo.NAME} cannot use the key and the recovery code it saved on this phone for this bucket (a phone that was reset or restored loses them, and a setup that was cut short can leave an empty key), so nothing was sent. Set up this bucket again in Back up photos, with your key and the recovery code. If it says the backup's key is empty, delete what it uploaded (anyone who can read the bucket can read those files) or choose another, empty folder, and set up a new backup.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.BAD_FOLDER -> BackupMessage(
+                BackupMessage.Tone.ERROR, "The folder name cannot be used",
+                "The folder name saved for this bucket has a part that ${AppInfo.NAME} uses for its own files (o, t, x, k or repo.json), so nothing was sent. Set up this bucket again in Back up photos with another folder name.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK -> BackupMessage(
+                BackupMessage.Tone.ERROR, "The date and time do not fit: the phone's, or the server's certificate",
+                before + "The bucket refuses requests from a clock that is minutes out, and a secure connection fails when the dates of the server's certificate do not fit the phone's date and time. " +
+                    "It is the phone's date and time or the server's certificate (out of date, or not valid yet). To tell which: the phone's is wrong if its clock shows the wrong time or date, so set the date and time to automatic and back up again. " +
+                    "If the clock is right, open the bucket's address in the phone's browser: a warning there about the certificate is the server's, and only its owner can renew it.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.BAD_REPOSITORY -> BackupMessage(
+                BackupMessage.Tone.ERROR, "This folder holds something else",
+                "The key file in this folder is not one ${AppInfo.NAME} wrote (it is far too big), so nothing was read or changed. Use another folder in the bucket.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.UNVERIFIABLE_ETAG -> BackupMessage(
+                BackupMessage.Tone.ERROR, "This bucket's answers cannot be checked",
+                before + "${AppInfo.NAME} compares the fingerprint (the ETag) a bucket answers with what it sent. This bucket answered a different one every time for the same bytes, though the copy it holds is the right size, " +
+                    "so a damaged copy could not be told from a good one and the backup stopped. The cause is this provider's fingerprint or something on the way that changes the data. " +
+                    "Try another endpoint or another provider. The tries may have left copies of the file in the bucket, which your provider bills for: delete them with its own tools.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.NEWER_FORMAT -> BackupMessage(
+                BackupMessage.Tone.ERROR, "This backup was made by a newer ${AppInfo.NAME}",
+                "Update ${AppInfo.NAME} to read or add to it. Nothing was changed in the bucket.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.NO_BUCKET -> BackupMessage(
+                BackupMessage.Tone.ERROR, "There is no bucket with that name",
+                "Check the bucket name and the endpoint, and that the key is for this bucket. Then back up again.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Could not reach the bucket",
+                before + "Check the connection, then try again. A backup goes on from where it stopped.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.NOT_ALLOWED -> BackupMessage(
+                BackupMessage.Tone.ERROR, "Cloud backup is not allowed",
+                "${AppInfo.NAME} sends nothing to a bucket until you allow it. Allow this bucket in Back up photos, then back up again.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.FULL -> BackupMessage(
+                BackupMessage.Tone.ERROR, "The bucket is full or over its limit",
+                before + "Free up space, or raise the limit in your account with the provider. Then back up again to go on.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_ENDPOINT -> BackupMessage(
+                BackupMessage.Tone.ERROR, "The endpoint or the region looks wrong",
+                "The address sent the request somewhere else, or did not accept it. Check the endpoint and the region in Back up photos.",
+            )
+            com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_CODE -> BackupMessage(
+                BackupMessage.Tone.ERROR, "This bucket holds a different backup",
+                "It does not open with this phone's recovery code, or its marker is gone. Use another folder in the bucket, or set up again with the recovery code of the backup that is there.",
             )
         }
     }

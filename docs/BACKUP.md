@@ -301,8 +301,12 @@ over, so the page says so and names the permission.
 
 ## 4. Privacy
 
-Nothing leaves the phone except into the folder the user chose. Drives and Back up have no network code. (The app
-now holds `INTERNET` for model downloads the user allows, added by the modeldl branch; nothing here uses it.) The ledger holds names, sizes and dates, never content. Notifications show counts, never a name. The Library
+A backup to a drive or folder sends nothing off the phone: nothing leaves it except into the folder the user chose, and the drive and
+folder code has no network code. (The app holds `INTERNET` for model downloads the user allows and for the cloud backup the user sets up
+and allows; neither is used by the drive and folder target.) **The cloud destination is the one exception**, and it is its own
+target ([`CLOUD_BACKUP.md`](CLOUD_BACKUP.md)): every file is encrypted on the phone and goes, over Wi-Fi, to the bucket the user allowed
+by host and name, through `net/BucketGateway`; it shares this page's engine, ledger and notification, and adds `cloud.json` and, in
+`no_backup/`, `cloud-secrets.bin`, `cloud-index.journal` and `cloud-state.json`. The ledger holds names, sizes and dates, never content. Notifications show counts, never a name. The Library
 card and the Settings row read only the ledger and the library index; they do not touch the drive. README, PRIVACY.md
 and Settings > Privacy name `drives.json`, `backup.json`, `backup-ledger.db`, the notification and the foreground use.
 

@@ -18,7 +18,7 @@ enum class SmartAction { SCAN_NOW, PAUSE, RESUME, NONE }
 /** Everything the Smart search page needs to say, from the state. Pure, so the copy and the rules are unit tested. */
 object SmartSearchText {
     const val ENGLISH = "Search in English. Smart search does not read text in photos, and it does not know people's names, places or artworks."
-    const val PRIVACY = "Your photos and searches never leave this phone. ${AppInfo.NAME} goes online only to download the model files, and only after you say yes."
+    const val PRIVACY = "Smart search never sends a photo or a search. ${AppInfo.NAME} goes online for it only to download the model files, and only after you say yes."
     const val DOWNLOAD = "Download (about 150 MB)"
 
     /** The honest paragraph at the top of the page, with how long a first scan of [photos] takes. */

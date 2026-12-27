@@ -32,6 +32,9 @@ data class BackupSource(
     val mime: String,
     /** MediaStore left the row untyped: its id is in the Files table, not Images or Video. */
     val untyped: Boolean = false,
+    /** Pixels, 0 when the library does not say: kept in a cloud backup's metadata. */
+    val width: Int = 0,
+    val height: Int = 0,
 )
 
 /**

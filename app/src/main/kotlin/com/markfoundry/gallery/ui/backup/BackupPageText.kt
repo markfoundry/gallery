@@ -34,6 +34,54 @@ object BackupPageText {
         DestState.NO_ACCESS -> "${AppInfo.NAME} can no longer write here. Choose it again."
     }
 
+    /** What a cloud run that is queued (not running) waits for: an unmetered network (usually Wi-Fi), and the charger when that is asked. */
+    fun cloudQueued(chargingOnly: Boolean): String = if (chargingOnly) "Waiting for an unmetered network and the charger" else "Waiting for an unmetered network"
+
+    /**
+     * What a cloud run waits for after it could not reach the bucket: its own short delay, then the same network and charger it always needs.
+     * Null once [retryAtMs] has come (the retry only waits for those now: [cloudQueued]) or when no retry waits ([retryAtMs] is 0).
+     */
+    fun cloudRetry(retryAtMs: Long, nowMs: Long): String? {
+        if (retryAtMs <= nowMs) return null
+        val minutes = ((retryAtMs - nowMs + 59_999) / 60_000).coerceAtLeast(1)
+        return "Could not reach the bucket. Trying again in about " + if (minutes == 1L) "a minute." else "$minutes minutes."
+    }
+
+    /**
+     * How long until [cloudRetry] says something else (the next minute count, or nothing once [retryAtMs] has come), or null when it will not change
+     * ([retryAtMs] is 0 or has come). The line is drawn from the clock: this is when it must be drawn again.
+     */
+    fun cloudRetryRedrawMs(retryAtMs: Long, nowMs: Long): Long? {
+        val left = retryAtMs - nowMs
+        if (retryAtMs <= 0 || left <= 0) return null
+        return (left - 1) % 60_000 + 1
+    }
+
+    /**
+     * What queued work says when it waits for a **time** of its own that is not the bucket's retry (a slice the system ended, a pause for heat or memory, a back-off):
+     * not "waiting for the network and the charger", which would be false while it waits out a delay. Null once [startsAtMs] has come or when no time waits ([startsAtMs] is 0).
+     */
+    fun cloudStartsAgain(startsAtMs: Long, nowMs: Long): String? {
+        if (startsAtMs <= 0 || startsAtMs <= nowMs) return null
+        val minutes = ((startsAtMs - nowMs + 59_999) / 60_000).coerceAtLeast(1)
+        return "Starting again in about " + if (minutes == 1L) "a minute." else "$minutes minutes."
+    }
+
+    /** The line of a cloud run that is queued: the bucket's retry first, else a time it waits for, else the network and the charger it waits for. */
+    fun cloudQueuedLine(retryAtMs: Long, startsAtMs: Long, nowMs: Long, chargingOnly: Boolean): String =
+        cloudRetry(retryAtMs, nowMs) ?: cloudStartsAgain(startsAtMs, nowMs) ?: cloudQueued(chargingOnly)
+
+    /** When [cloudQueuedLine] must be drawn again (the soonest change of either time's line), or null when it will not change on its own. */
+    fun cloudQueuedRedrawMs(retryAtMs: Long, startsAtMs: Long, nowMs: Long): Long? =
+        listOfNotNull(cloudRetryRedrawMs(retryAtMs, nowMs), cloudRetryRedrawMs(startsAtMs, nowMs)).minOrNull()
+
+    /** The line under a cloud destination's name: whether it is allowed to send, and the rules of when it does. */
+    fun cloudDestination(hasKey: Boolean, allowed: Boolean, chargingOnly: Boolean): String = when {
+        !hasKey -> "The key is missing on this phone. Set it up again."
+        !allowed -> "Not allowed. ${AppInfo.NAME} sends nothing until you allow this bucket."
+        else -> "Encrypted on this phone, then sent on an unmetered network" + if (chargingOnly) " while charging" else ""
+    }
+
     /** "12 of 214 files, 40.0 MB of 1.2 GB". */
     fun progress(w: BackupWorkState, locale: Locale = Locale.getDefault()): String {
         if (w.total <= 0) return "Getting ready"
@@ -65,11 +113,14 @@ object BackupPageText {
 
     fun pending(n: Int, locale: Locale = Locale.getDefault()): String = BackupText.notBackedUp(n, locale)
 
-    /** The line under the count when the drive refused some files for their size, or "" when none. */
-    fun tooBig(n: Int, locale: Locale = Locale.getDefault()): String = when {
-        n <= 0 -> ""
-        n == 1 -> "1 file is too big for this drive"
-        else -> "${SizeFormat.count(n, locale)} files are too big for this drive"
+    /** The line under the count when the destination refused some files for their size ([cloud]: a bucket, not a drive), or "" when none. */
+    fun tooBig(n: Int, locale: Locale = Locale.getDefault(), cloud: Boolean = false): String {
+        val where = if (cloud) "a bucket" else "this drive"
+        return when {
+            n <= 0 -> ""
+            n == 1 -> "1 file is too big for $where"
+            else -> "${SizeFormat.count(n, locale)} files are too big for $where"
+        }
     }
 
     fun layout(a: BackupArrangement): String = "Files go in folders like ${a.example}"

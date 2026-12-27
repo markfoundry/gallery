@@ -1,0 +1,97 @@
+package com.markfoundry.gallery.ui.backup
+
+import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.domain.CloudProvider
+
+/** The words of the cloud setup and the cloud rows of Back up photos. Pure, so the wording is tested (it makes promises about what is sent). */
+object CloudText {
+    const val OPEN_TITLE = "Back up to the cloud"
+    const val OPEN_BUTTON = "Back up to the cloud"
+    const val FORM_INTRO = "Photos and videos are encrypted on this phone, then sent to a bucket of your own at a service that speaks the S3 standard."
+    const val TEST = "Test connection"
+    const val SHOW_SECRET = "Show"
+    const val HIDE_SECRET = "Hide"
+
+    val providers = CloudProvider.entries
+    fun providerLabel(p: CloudProvider): String = when (p) {
+        CloudProvider.B2 -> "B2"
+        CloudProvider.R2 -> "R2"
+        CloudProvider.S3 -> "AWS S3"
+        CloudProvider.CUSTOM -> "Custom"
+    }
+
+    /** Help under the form: what to create at Backblaze, in the order the website asks. */
+    const val B2_HELP = "At Backblaze, create a bucket (private), then an application key. The website offers Read and Write, Read Only and Write Only: " +
+        "choose Read and Write and restrict it to that one bucket. That key can also delete. A key that cannot delete needs the B2 command line: " +
+        "b2 key create --bucket <bucket> <name> listFiles,readFiles,writeFiles. The endpoint is on the bucket's page and looks like s3.us-west-004.backblazeb2.com. " +
+        "The key ID and the application key are shown only once: copy them here. A Backblaze bucket keeps every version of a file, " +
+        "and a key that can write can also hide files, so keep the key to yourself."
+
+    const val OTHER_HELP = "Any service that speaks the S3 standard works. Use a key for the one bucket, with rights to list, read and write but not to delete."
+
+    fun help(p: CloudProvider): String = if (p == CloudProvider.B2) B2_HELP else OTHER_HELP
+
+    const val CONSENT_TITLE = "Send encrypted copies to this bucket?"
+
+    /**
+     * What goes with the encrypted copies, in one statement (the page's privacy line and the consent sheet say the same words): the key ID, the size and time of each copy, and
+     * the folder name, which is part of the address of every request. The provider sees all three; the network on the way does not see the folder name (the connection is
+     * encrypted), but the app does not encrypt it, so it must not hold anything private.
+     */
+    const val WHAT_GOES_WITH_THEM = "With the copies go three things your provider sees: your key ID in each request's signature, how big each copy is and when it arrives, and the folder name you type, which is part of the address of every request. " +
+        "The network on the way does not see the folder name (the connection is encrypted), but ${AppInfo.NAME} does not encrypt it, so keep anything private out of it."
+
+    fun consentBody(host: String, bucket: String): String =
+        "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. $WHAT_GOES_WITH_THEM Nothing is sent until you allow this."
+
+    const val CONSENT_ALLOW = "Allow and test"
+    const val CONSENT_ALLOW_SHORT = "Allow"
+    const val CANCEL = "Cancel"
+    const val TESTING = "Looking at the bucket"
+    const val CODE_TITLE = "Your recovery code"
+    const val CODE_INTRO = "This code is the only way to open the backup on a new phone. ${AppInfo.NAME} cannot get it back for you, and no one else can open the backup without it. " +
+        "Write it down or keep it in a safe place, away from this phone."
+    const val CODE_ALSO = "Write these down too. A new phone needs them with the code and the bucket's key."
+    const val CONFIRM_LAST_FOUR = "To go on, type the last 4 characters of the code."
+    const val LAST_FOUR_MISMATCH = "Those are not the last 4 characters of the code."
+    const val CREATE = "Create the backup"
+    const val EXISTING_TITLE = "This folder holds a backup"
+    const val EXISTING_INTRO = "Type its recovery code to use it from this phone. Nothing in the bucket is changed."
+    const val CONTINUE = "Continue"
+    const val CODE_FIELD = "Recovery code"
+    const val COPIED = "Copied. It is cleared from the clipboard in a minute."
+    const val CLIPBOARD_NOTE = "A keyboard may keep its own history of what you copy."
+
+    /** Shown beside the code when "Show the recovery code" is used. */
+    const val SHOW_CODE_TITLE = "Recovery code"
+    const val NEEDS_LOCK = "Set a screen lock on this phone to see the recovery code again."
+    const val LOCK_PROMPT_TITLE = "Recovery code"
+    const val LOCK_PROMPT_TEXT = "Confirm it is you to see the code."
+
+    fun detailLines(config: CloudConfig): List<Pair<String, String>> = buildList {
+        add("Endpoint" to config.host)
+        add("Region" to config.region)
+        add("Bucket" to config.bucket)
+        if (config.prefix.isNotEmpty()) add("Folder" to config.prefix.trimEnd('/'))
+    }
+
+    const val CONSENT_ROW_TITLE = "Send to this bucket"
+    fun consentRowSummary(allowed: Boolean): String = if (allowed) "Allowed. Turn it off to stop anything being sent." else "Off. Nothing is sent."
+    /** A drive was chosen while a bucket is the destination: nothing was changed (leaving a bucket removes its key and the only copy of the recovery code, and is asked for in "Stop using"). */
+    const val STOP_USING_FIRST = "This backup goes to a bucket. Use Stop using first: it asks before it removes the key and the recovery code from this phone, and only the recovery code you wrote down can open the old backup. Then choose the drive."
+
+    /** The phone had no room for the one write that forgetting a bucket needs: nothing was forgotten. */
+    const val COULD_NOT_FORGET = "Could not forget the bucket: the phone has no room. Free up some space and try again."
+
+    const val CHARGING_TITLE = "Only while charging"
+    const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network (usually Wi-Fi) and for the charger. Turn this off to back up on battery as well."
+    const val SHOW_CODE_ROW = "Show the recovery code"
+    const val SHOW_CODE_SUMMARY = "Asks for your screen lock first"
+    const val FORGET_TITLE = "Stop using this bucket"
+    const val FORGET_SUMMARY = "Photos forgets the bucket, its key, the code and its list of copies on this phone. What is in the bucket stays there."
+
+    fun forgetDialog(name: String): String =
+        "${AppInfo.NAME} forgets $name on this phone: its key, the recovery code and the master key, the notes of what was copied, and what was waiting to be added to the bucket's index. " +
+            "Nothing is deleted in the bucket or on this phone. Without your written copy of the code the backup cannot be opened again."
+}
