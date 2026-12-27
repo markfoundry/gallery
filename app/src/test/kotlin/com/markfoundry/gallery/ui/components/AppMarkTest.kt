@@ -71,5 +71,8 @@ class AppMarkTest {
         assertTrue(composable.contains("withContext(Dispatchers.Default) { MarkLayers.load(resources, launcher, px) }"))
         assertTrue("decorative", composable.contains("clearAndSetSemantics { }"))
         assertTrue(mark.contains("inSampleSize = sampleSize(bounds.outWidth, px)"))
+        // What is left to scale (up to two times, 216 to 108 px at mdpi) is filtered, so the small icon has no jagged edges.
+        assertTrue("the last scale is filtered", mark.contains("Bitmap.createScaledBitmap(sampled, px, px, true)"))
+        assertTrue("and drawn filtered", composable.contains("filterQuality = FilterQuality.High"))
     }
 }
