@@ -46,6 +46,9 @@ object FreedList {
         return if (times.isEmpty()) null else times.min()..times.max()
     }
 
+    /** The name the latest of [items] with a name carries, or null when none does (older records have none). */
+    private fun nameOf(items: List<FreeUpRecord>): String? = items.filter { it.destName.isNotBlank() }.maxByOrNull { it.freedAt }?.destName
+
     /** Whether [r] was freed against [destination], the backup drive now: the same target and the same volume. */
     fun isCurrent(r: FreeUpRecord, destination: FreeUpDestination?): Boolean =
         destination != null && r.target == destination.target && r.stamp == destination.stamp
@@ -66,7 +69,9 @@ object FreedList {
         )
         val sections = groups.map { items ->
             val current = isCurrent(items.first(), destination)
-            val name = driveName.takeIf { current }
+            // The drive's name as the backup showed it when these were checked (their own record); a record from before names none, and
+            // then only the drive that is the backup drive now is named, by its name now, and any other is "the drive they were backed up to".
+            val name = nameOf(items) ?: driveName.takeIf { current }
             FreedSection(
                 current = current,
                 title = FreeUpText.freedSectionTitle(name),

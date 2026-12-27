@@ -76,6 +76,33 @@ class FreedListTest {
     }
 
     @Test
+    fun eachSectionIsNamedByTheDriveItsOwnRecordsWereBackedUpToNotByTheDriveNow() {
+        val a = record(1, destName = "Old card")
+        val b = record(2, target = "saf:old", stamp = "vol:old", destName = "Work SSD")
+        val (now, old) = FreedList.page(listOf(a, b), destination(), DRIVE, UTC, US).sections
+        assertEquals("On Old card", now.title)
+        assertTrue(now.onlyCopy.contains("Old card") && now.howToGetBack.contains("Old card"))
+        assertEquals("On Work SSD", old.title)
+        assertTrue(old.onlyCopy.contains("Work SSD") && old.howToGetBack.contains("Work SSD"))
+        (everyLine(now) + everyLine(old)).forEach { assertFalse("a record's own name, never today's: $it", it.contains(DRIVE)) }
+    }
+
+    @Test
+    fun theLatestNameInASectionWinsAndABlankOneNeverHidesIt() {
+        val older = record(1, freedAt = jan15 - 40 * day, destName = "Card")
+        val newer = record(2, freedAt = jan15, destName = "Card 2")
+        val blank = record(3, freedAt = jan15 + day)
+        assertEquals("On Card 2", FreedList.page(listOf(older, newer, blank), destination(), DRIVE, UTC, US).sections.single().title)
+    }
+
+    @Test
+    fun recordsThatCarryNoNameAreNamedOnlyForTheDriveThatIsTheBackupDriveNowOtherwiseNeutral() {
+        val page = FreedList.page(listOf(record(1), record(2, target = "saf:old", stamp = "vol:old")), destination(), DRIVE, UTC, US)
+        assertEquals("On $DRIVE", page.sections[0].title)
+        assertEquals("On the drive they were backed up to", page.sections[1].title)
+    }
+
+    @Test
     fun theSameFolderOnAnotherVolumeIsAnotherDrive() {
         // A card swapped for another one at the same folder: the target is the same, the volume is not.
         val page = FreedList.page(listOf(record(1), record(2, stamp = "vol:other")), destination(), DRIVE, UTC, US)
