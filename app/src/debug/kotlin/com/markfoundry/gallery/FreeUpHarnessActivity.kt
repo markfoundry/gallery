@@ -28,6 +28,7 @@ import com.markfoundry.gallery.freeup.LocalOriginals
 import com.markfoundry.gallery.freeup.LocalRead
 import com.markfoundry.gallery.freeup.LocalRef
 import com.markfoundry.gallery.settings.SettingsStore
+import com.markfoundry.gallery.ui.freeup.FolderChoice
 import com.markfoundry.gallery.ui.freeup.FreeUpAction
 import com.markfoundry.gallery.ui.freeup.FreeUpController
 import com.markfoundry.gallery.ui.freeup.FreeUpNav
@@ -104,6 +105,8 @@ class FreeUpHarnessActivity : ComponentActivity() {
         val engine = ScenarioEngine(scenario)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val controller = FreeUpController(engine, { HarnessRequests }, scope, driveName = { "Backup SSD" }, manage = { engine.manage })
+        // What the shell reads from the backup's list: three folders, so the Folders row and its sheet show something.
+        controller.setFolderList(listOf(FolderChoice("DCIM/Camera/", "Camera", 6_200), FolderChoice("Pictures/Screenshots/", "Screenshots", 2_400), FolderChoice("WhatsApp/Media/WhatsApp Images/", "WhatsApp Images", 1_100)))
         val store = SettingsStore(applicationContext)
         val nav = FreeUpNav(
             openTrash = { Log.i(TAG, "screens: nav trash") },
@@ -127,15 +130,29 @@ class FreeUpHarnessActivity : ComponentActivity() {
                 }
             }
         }
-        // The buttons the scenario asks for, in order, once the screen has read the engine.
+        // The buttons the scenario asks for, in order, once the screen has read the engine (a slow phone is waited for, never skipped).
+        fun waitUntil(ms: Long, ok: () -> Boolean) {
+            val end = System.currentTimeMillis() + ms
+            while (!ok() && System.currentTimeMillis() < end) Thread.sleep(100)
+        }
         thread(name = "freeup-harness-then") {
             runCatching {
-                Thread.sleep(1_500)
+                waitUntil(30_000) { controller.ui.value.loaded }
+                Thread.sleep(1_000)
                 for (step in then) {
                     when (step) {
-                        "check" -> controller.perform(FreeUpAction.CHECK)
-                        "ask" -> controller.perform(FreeUpAction.MOVE)
-                        "confirm" -> controller.perform(FreeUpAction.CONFIRM_MOVE)
+                        "check" -> {
+                            controller.perform(FreeUpAction.CHECK)
+                            waitUntil(5_000) { controller.ui.value.check.active || controller.ui.value.refusal != null }
+                        }
+                        "ask" -> {
+                            controller.perform(FreeUpAction.MOVE)
+                            waitUntil(5_000) { controller.ui.value.confirming }
+                        }
+                        "confirm" -> {
+                            controller.perform(FreeUpAction.CONFIRM_MOVE)
+                            waitUntil(5_000) { controller.ui.value.move != null || controller.ui.value.result != null }
+                        }
                         "stop" -> controller.perform(FreeUpAction.STOP_MOVE)
                         "choose" -> controller.perform(FreeUpAction.CHOOSE_AGAIN)
                         "tryagain" -> controller.perform(FreeUpAction.TRY_AGAIN)
