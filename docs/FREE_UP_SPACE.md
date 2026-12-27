@@ -1289,7 +1289,10 @@ paragraph says, this is the truer one.
   in Trash now. Open Trash to see which are there." Not walked: the late Allow (no scenario for it) and the stalled Trash words.
 
 **Screens round 10** (28 Dec, after the review of round 9 at 45d53db0). The last round for this area: every review found the same family,
-a result dropped or kept at the wrong moment around a late Allow, so this round deletes more than it adds. Where it changes what the round 9
+a result dropped or kept at the wrong moment around a late Allow, so this round deletes more than it adds. It does not go as far as "a
+result with a batch is never dropped by `load()`": one is still let go once the journal holds no photo in Trash and none being settled, since
+keeping it then would leave "Moved N items to Trash.", "Empty Trash to get the space now" and Open Trash on a page whose photos all left Trash
+(Restored or deleted in the Trash screen), and stopping that would take more page rules, not fewer. Where it changes what the round 9
 paragraph says, this is the truer one.
 - *P1, a one-batch move with no answer lost its Put them back.* 200 or fewer photos, `NO_ANSWER`, `moved` 0, `waiting` 200: the late
   Allow settles them into Trash, and `load()` dropped the result (nothing moved, nothing `MOVING`), so only the standing "in Trash" note
@@ -1322,7 +1325,7 @@ paragraph says, this is the truer one.
   moved some or left photos waiting, so Put them back stays (the note "Allow photo locations first" and its button stay under it
   until Done; section 12). Go on, Try again and Move N still drop the result at the ask (`askMove`): keeping it until the confirm is
   accepted needs `stepOf` (RESULT outranks READY), the note and `cancelMove` to change together, which is more than a few lines, so it is
-  in section 12 as a residual with the other three listed there.
+  in section 12 as a residual with the other four listed there.
 - *Emulator:* walked on emulator-5556 under the lock (taken at 04:40, released a few minutes later; the font scale, night mode and stay-awake
   were not changed, the screenshots are deleted). The harness scenario `result-noanswer` is now one batch of 200 whose Allow lands 15
   seconds later (it had no batch and an empty journal, which the new rule rightly lets go at once). First the page says "Waiting for
@@ -1412,14 +1415,14 @@ killed is not verified this round.
 
 **Screens round 10 mutation pass.** `mutate_ui.py` has 362 entries (339, 23 new, Q1 to Q19 and Q21 to Q24; Q20 was written and removed
 with the clause it guarded). Nine were rewritten because their code moved (P5, P6, P35, C46, C48b, C51, K1, K8, K11). Run, one at a time
-and alone behind the load gate: 72 entries (the 9, the 24 new, and the 39 whose anchors sit on or next to a line this round changed:
+and alone behind the load gate: 72 entries, Q20 among them (the 9, the 24 new, and the 39 whose anchors sit on or next to a line this round changed:
 C17, P7, P27, P29, P34, C45, P45 to P48, X37, X45, X46, R9, R19, S29 to S31, S35, S38, S39, S51 to S55, T4, O1, T6, T7, M7 to M10, K7, G4,
 G6, G7, G10). 66 were killed at once. Six survived and each was handled: Q3 and Q4 (a result that moved nothing, with photos waiting or with
 no answer, kept for ever once the journal is empty: the new controller test runs a no-answer result with nothing waiting and a stopped
 one with five waiting), Q6 (a location Allow letting go a result that has photos waiting: a new controller test), Q8 and Q9 (the Put
 them back offer for a no answer alone and for waiting photos alone: a new page test) and Q20 (the settled line after a thrown move:
 a thrown move's result moves nothing, so `r.moved > 0` already keeps the line away, and the clause `!ui.moveFailed` was deleted rather than
-tested). The re-run of those and of Q18, Q19, P5 and P6 killed all. The other 290 entries were not run: their anchors match exactly once
+tested). The re-run of those and of Q18, Q19, P5 and P6 killed all. The other 291 entries were not run: their anchors match exactly once
 and their code did not change, but a test that only an older entry killed may have changed meaning.
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
