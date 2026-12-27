@@ -37,10 +37,10 @@ object PrivacyReport {
         put(P + "ACCESS_MEDIA_LOCATION", Known(Kind.LOCATION, "Photo locations", "To show where a photo was taken and to group trips; places stay in a local index on this phone"))
         put(P + "MANAGE_MEDIA", Known(Kind.MEDIA_MANAGEMENT, "Media management", "To move and delete without a prompt each time"))
         for (p in listOf("USE_BIOMETRIC", "USE_FINGERPRINT")) put(P + p, Known(Kind.BIOMETRIC, "Fingerprint or face", "To open the Vault"))
-        put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "Only for a scan, a backup, a Free up space check or a model download you start"))
+        put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "Only for a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start"))
         // People "Scan now", "Back up now", the Free up space check, Copy to phone and model downloads: a foreground service with a notification, and the wake lock WorkManager holds while it runs.
         for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_SPECIAL_USE", "WAKE_LOCK")) {
-            put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To finish a scan, a backup, a Free up space check, a copy from a drive or a model download you start, with a notification"))
+            put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To finish a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start, with a notification"))
         }
         // Model downloads (owner decision 12-25): the connection, and WorkManager's wait for Wi-Fi. One row, one reason.
         for (p in listOf("INTERNET", "ACCESS_NETWORK_STATE")) put(P + p, Known(Kind.INTERNET, "Internet", INTERNET_WHY))

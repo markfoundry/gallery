@@ -194,7 +194,7 @@ internal fun NoMatchSheet(controller: FreeUpController, drive: String, canBackUp
             }
         }
         if (read != null && rows == null) {
-            Text(FreeUpText.COULD_NOT_READ, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s))
+            Text(FreeUpText.COULD_NOT_READ_LIST, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s))
         }
         LazyColumn(Modifier.navigationBarsPadding().padding(top = Spacing.s)) {
             items(rows.orEmpty(), key = { it.storeKey }) { r ->

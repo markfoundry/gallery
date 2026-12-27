@@ -6,36 +6,39 @@ import com.markfoundry.gallery.freeup.TrashRequests
 import kotlinx.coroutines.Job
 
 /**
- * Who holds the shell's requests for the host. A screen hands them over with its own [take] token (one per composition, so two screens
- * of the same activity that share one shell never mistake each other's token for their own), and lets go with the same token: the
- * requests are released only if that token is still the one that holds them. Free up space and Freed up both hand over the shell's one
- * `MediaActions`: going from one to the other, the new screen takes the requests before the old one lets go, and going back the old one
- * lets go after the screen that came back has taken them, so a release that compared the requests themselves would clear the live ones.
+ * Who holds the shell's requests for the host. Each screen hands them over with its own [take] token (one per composition, so two
+ * screens of the same activity that share one shell never mistake each other's token for their own) and lets go with the same token.
+ * The holds are kept in the order they were taken: [current] is the latest hold that is still there, and the holds underneath come
+ * back when it is let go. That is what navigation does: Free up space (A), Freed up on top of it (B), and Back before the transition
+ * ends, when A's composition is kept and takes nothing again: B's release must leave A's requests as the live ones, not none.
+ *
+ * A release never drops [current] to [NoRequests] while the activity is being made again ([changingConfigurations]: a font or
+ * language change) or a move runs ([moveRuns]): with no hold left, [current] stays as it was. That keeps one thing only: a new screen takes over at
+ * once, and what is in use stays the object the move last looked up. It does not keep a dialog working: the old requests' launcher
+ * (`rememberLauncherForActivityResult`) is unregistered with the old composition, so a batch sent through them in the gap cannot show
+ * its dialog and the engine counts it as not asked, as it would through [NoRequests]. The token's own hold is removed either way, so
+ * a gone activity's requests never come back as a hold underneath; until the next take or release [current] can still be them.
  */
 internal class RequestHolder(private val moveRuns: () -> Boolean = { false }) {
+    private val held = LinkedHashMap<Any, TrashRequests>()
+
     @Volatile
     var current: TrashRequests = NoRequests
         private set
 
-    @Volatile
-    private var owner: Any? = null
-
+    @Synchronized
     fun take(token: Any, requests: TrashRequests) {
+        held.remove(token)
+        held[token] = requests
         current = requests
-        owner = token
     }
 
-    /**
-     * [token]'s screen is gone: its activity must not be kept alive by what it handed over. Another screen's requests stay. Nothing is
-     * let go while the activity is being made again ([changingConfigurations]: a font or language change) or a move runs ([moveRuns]):
-     * the next screen takes them over at once, and between the two a batch that finds none would send nothing.
-     */
+    @Synchronized
     fun release(token: Any, changingConfigurations: Boolean) {
-        if (changingConfigurations || moveRuns()) return
-        if (owner === token) {
-            current = NoRequests
-            owner = null
-        }
+        held.remove(token)
+        // The latest hold left is the live one. Nothing is dropped to NoRequests in a configuration change or under a running move.
+        val keep = changingConfigurations || moveRuns()
+        current = held.values.lastOrNull() ?: if (keep) current else NoRequests
     }
 }
 

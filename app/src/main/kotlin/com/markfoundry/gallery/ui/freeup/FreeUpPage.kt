@@ -323,16 +323,9 @@ object FreeUpPages {
         val s = ui.summary
         // The headline is a live region: a person using a screen reader hears how the move ended without looking for it.
         when {
-            // A move that threw: how many more are in Trash is the journal's change since the tap (it can include an earlier request's
-            // late landing), so it is said as what is in Trash now and not as moved, and nothing is said of how much will be free.
-            ui.moveFailed -> {
-                val head = when {
-                    r.moved > 0 -> FreeUpText.inTrashNowHeadline(r.moved, locale)
-                    r.waiting > 0 -> FreeUpText.WAITING_FOR_ANDROID
-                    else -> FreeUpText.NOTHING_NEW_SEEN
-                }
-                add(FreeUpBlock.Headline(head, null, live = true))
-            }
+            // A move that threw says that it stopped and where to look, with no count (a difference of two reads of the journal is not
+            // this move's), and "Waiting for Android" only while the journal shows photos waiting NOW: this is built again with each read.
+            ui.moveFailed -> add(FreeUpBlock.Headline(FreeUpText.moveStoppedHeadline(waitingNow = s.moving > 0), null, live = true))
             r.moved > 0 -> {
                 // Some of them left Trash since (put back, or emptied): what is said to be freed is what is there now, not the move's figure.
                 // The engine's count for this move's own items when a put back of it said one (the note is dropped when the journal changes
@@ -357,11 +350,11 @@ object FreeUpPages {
             else -> add(FreeUpBlock.Headline(FreeUpText.nothingMoved(), null, live = true))
         }
         // What "Put them back" said when some are still in Trash (the result stays, with its button, for the rest).
-        val inTrashNow = r.moved + r.landedEarlier > 0
+        val inTrashNow = !ui.moveFailed && r.moved + r.landedEarlier > 0
         // A changed photo that was moved before its change was seen, and whose Restore was declined, is in Trash with no checked copy.
         val trashHoldsSome = inTrashNow || r.changed > 0 || ui.moveFailed
         addAll(notices(ui, locale, trashAction = !trashHoldsSome))
-        val ended = if (ui.moveFailed) FreeUpText.DID_NOT_WORK else FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
+        val ended = if (ui.moveFailed) FreeUpText.moveStoppedNote(waitingNow = s.moving > 0) else FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
         if (ended != null) {
             // What the user chose (no, Stop) and what only needs time is not a warning; what went wrong is.
             val tone = if (ui.moveFailed) NoteTone.WARNING else when (r.end) {
@@ -371,7 +364,8 @@ object FreeUpPages {
             }
             add(FreeUpBlock.Note(ended, tone, endActions(r, s.verified, ui.busy, locale)))
         }
-        FreeUpText.leftLines(r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
+        // A move that threw has no counts to list: nothing of what it says is a figure of its own.
+        if (!ui.moveFailed) FreeUpText.leftLines(r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
         if (inTrashNow) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
         val primary = if (trashHoldsSome) act(FreeUpAction.OPEN_TRASH, locale = locale) else null

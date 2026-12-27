@@ -1100,14 +1100,69 @@ word for a photo that changed between the check and the move; left as it is). Th
 `onlyStillTrashed = true` (`ViewerScreen.kt`, checked after the merge; the third delete there is the separate "remove a missing
 file" one and is unchanged by design).
 
-**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 258 after screens round 6): `FreeUpTextTest` (29, every sentence and
-plural), `FreeUpPagesTest` (70, every step, refusal and failure state), `FreeUpControllerTest` (106, on `FakeFreeUpEngine` which records
-every call and can run a hook at each read of the journal), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (17),
-`ProgressSpeechTest` (6), `RequestHolderTest` (6, new) and `FreeUpRowTest` (3, new), plus the new routes in `RouteTest`, `AppLaunchTest`
-(3), `BannerActionTest`, and `PrivacyReportTest` and `PrivacyClaimsTest` (17) for the privacy pages. Whole suite at round 4: 466 result files, 4,808 tests, 0 failures, 10 skipped; at
+**Screens round 7** (28 Dec, after the Opus review of 6bce4d43: one P1, two P2 and six P3s). It changes some of what the round 6
+paragraph above says; where it does, this is the truer one.
+- *P1, a move that threw.* The headline was built once from `r.moved` and `r.waiting`, the difference of two reads of the journal, and
+  was never compared with the journal again: after an Allow it still said "waiting", after a Restore or an empty in Trash it still
+  said "N more items in Trash now", and a settle before the move (`IN_TRASH` turned `FREED`) made the difference 0 and said "Nothing
+  new was seen in Trash" while the move's photos were in Trash (so did a failed read after the throw). Now a move that threw has no
+  count at all (`confirmMove` gives `MoveResult(NO_ANSWER)`, no `afterFailure`): the headline is "The move stopped with an error."
+  and the warning under it "Some photos may be in Trash now. Open Trash to see where they are.", with Open Trash and Done. Only while
+  the journal shows `summary.moving > 0` NOW is the headline "Waiting for Android" (the warning then also says the move stopped with
+  an error); the page is built again with every read of the journal, so it stops saying it when nothing waits. The page also skips the
+  result's own counts for a move that threw (`leftLines`, the "empty Trash" line). `inTrashNowHeadline`, `NOTHING_NEW_SEEN` and
+  the "That did not work. Try again." under a thrown move (a sentence with no button) are gone. Tests: the three thrown-move tests of
+  `FreeUpControllerTest` change the journal after the throw and read again (Allow, Restore, a settle that empties the baseline, a
+  failed read), and `FreeUpPagesTest` builds the page from results that carry counts; each fails against the old headline.
+- *P2-1, an ordered map of holds.* `RequestHolder` kept one owner, so Free up space (A), tap the Freed up note, Freed up takes (B), Back
+  before the transition ends (A's composition is kept and takes nothing again), B is disposed and its release matched: the holder was
+  empty and the next Move ended "Could not ask Android". It is now a map of token to requests in the order taken: `take` puts its
+  hold on top, `release` removes only its own, and `current` is the latest hold left or `NoRequests`. A release in a configuration
+  change or while a move runs still leaves `current` alone, but removes the token's hold either way, so a gone activity's requests
+  never come back from underneath. A release under a running move or a configuration change hands `current` to the hold underneath
+  as well, and drops to `NoRequests` only when nothing is left and neither applies. Tests: A, B, release B gives A's requests; the reverse; three holds and a hold taken again; a gone
+  activity's hold never returns.
+- *P2-2, the check does not ask for notifications.* Round 6 wrote that Check asks (`FreeUpScreen` registers only the location
+  launcher; the worker only checks the permission; Back up now, Convert and Scan now do ask). `PRIVACY.md`, `README.md`,
+  `docs/play/PRIVACY-POLICY.md`, `site/privacy.html` and `docs/play/PERMISSIONS.md` now say that a Free up space check, a copy from a
+  drive and a model download do not ask, and that their notification shows only if notifications are allowed; the Play page lists
+  `BackupEntry.kt` (Back up now), not a Free up space screen, as where it is asked. No prompt was added. `PrivacyClaimsTest` reads the
+  "when it is asked" cell of each page and fails for a sentence that says a check asks, or that never says it does not.
+- *P3-1.* The put back note no longer says "of this move" (the journal's `MOVING` can be another move's): "Some photos are still
+  being settled." The tap again is offered only when this tap put some back (`r.back > 0`), so a tap that changes nothing ends the
+  result and its button instead of looping.
+- *P3-2.* The `finally` of `confirmMove` reads the journal again (`loadQuietly`), so an `Error` does not leave the page on the
+  counts from before the move.
+- *P3-3.* The round 6 sentence "never left with no requests in the gap" overstated it: the old requests' launcher
+  (`rememberLauncherForActivityResult`, `MediaActions.kt`) is unregistered with the old composition, so a batch sent through them in
+  the gap cannot show its dialog and the engine counts it as not asked, as it would through `NoRequests`. The skipped release keeps
+  `current` from dropping to `NoRequests` and nothing more; `RequestHolder` says so. `RequestHolderTest` now checks that the batch
+  after the new screen took over went to the new requests (and the earlier one to the old), compares the count the engine reads
+  through the forwarder with one more not asked per call (the old assert could never fail), and puts the process counters back.
+- *P3-4.* Freed up and the no-match sheet, which have no retry button and re-read only when the journal changes, say "Could not read the
+  list. Leave this page and open it again." (`COULD_NOT_READ_LIST`; the list is Free up space's own record, not the backup's). The
+  Choose page keeps `COULD_NOT_READ` with its Try again button. A guard test pins both screens to the new words.
+- *P3-5.* `docs/play/PERMISSIONS.md` row 6 and use case 6 no longer say a check "never starts by itself": only the tap starts one, a
+  check the user started carries on by itself (WorkManager retry after a pause or a stop by the phone or Android) and every run
+  goes in the foreground (`goForeground()`), so the section 5 sentence about automatic runs now excepts it.
+- *P3-6.* The notifications row and the background row name the same six things on every page (a scan, a conversion, a backup, a
+  Free up space check, a copy from a drive and a model download, "a download" in the policy): `PRIVACY.md`, `README.md`, the policy, `site/privacy.html`,
+  `site/index.html`, `PERMISSIONS.md` and `PrivacyReport.kt`; `PrivacyClaimsTest` compares them.
+- *Emulator, not done:* the lock was held by another builder for the whole 10 minutes the acquire waited (01:42 to 01:52), so the new
+  words were checked by the page tests only. A scenario for the reviewer's case A was added to the harness for the next walk
+  (`result-threw-waiting` with `--es then ask,confirm`: "Waiting for Android", and 15 seconds later, with no tap, "The move stopped
+  with an error."), and `result-threw` and `result-noroom` with `putback` show the other new words.
+- *Not done:* the Play page's section 5 still lists six features and does not list Live Text indexing or the copy from a drive,
+  which also run as foreground services; they are not Free up space's and the page was not otherwise touched.
+
+**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 265 after screens round 7): `FreeUpTextTest` (29, every sentence and
+plural), `FreeUpPagesTest` (70, every step, refusal and failure state), `FreeUpControllerTest` (108, on `FakeFreeUpEngine` which records
+every call and can run a hook at each read of the journal), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (18),
+`ProgressSpeechTest` (6), `RequestHolderTest` (10, new) and `FreeUpRowTest` (3, new), plus the new routes in `RouteTest`, `AppLaunchTest`
+(3), `BannerActionTest`, and `PrivacyReportTest` and `PrivacyClaimsTest` (19) for the privacy pages. Whole suite at round 4: 466 result files, 4,808 tests, 0 failures, 10 skipped; at
 round 5 (with `main`'s cloud backup and the engine's 9e47a831): 493 result files, 5,275 tests, 0 failures, 10 skipped; at
 round 6 (the engine head 03a51c67): 493 result files, 5,285 tests, 0 failures, 10 skipped; at screens round 6 (the final engine head
-73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine).
+73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine). Screens round 7 ran only filtered classes (`ui.freeup.*`, `PrivacyClaimsTest`, `settings.*`), 265 + 19 + the settings tests, all green; the full suite is the integrator's.
 **Mutation pass** (`tools/freeup/mutate_ui.py`, 246 edits after round 5 in the controller, pages, words, folders, freed list, guards,
 the launch route and the wiring, same method as `mutate.py`; 110 of them were the first pass): the first pass (94 edits) left 11 loose (an old stop stopping the next move, the move's starting
 total, `Done` not closing the confirm, the Move button live while busy, Put back after a move that moved nothing, the "always
@@ -1131,6 +1186,16 @@ scope is handed only the last of two quick changes; the test now records the pag
 showed a false survivor: Gradle does not see that file as an input of the test task and skips the task as up to date when the other
 inputs match its last run; the entry now names its test class so the task always runs, and the result is a kill. K1 to K10 and H11 were
 first named F1 to F10 and H1 and collided with older ids, so they were renamed.
+**Screens round 7 mutation pass.** `mutate_ui.py` has 299 entries (the machine was shared, so only what changed was run): C41, C42 and O8
+are gone (they mutated `afterFailure`, which is gone), C22, C23, P34, N11, K7, G1, G2, G3, G6, G7 and W4 to W7 were rewritten for the new
+code, and 20 are new (M1 to M14: the finally's refresh, counts given to a thrown move, the holder's order, a take that does not move to
+the top, a release under a move that keeps the gone screen's requests, the put back's button and its words, the page's counts and "empty Trash" line for a thrown move, the two unreadable-list
+screens and their words; W8 to W13: a page that says Check asks, the landing page without the conversion, the policy without the
+backup, the Play page listing a Free up space screen, PRIVACY.md without its "do not ask" sentence, the in-app row without the copy from
+a drive). Run, one at a time and alone: M, G, K, H, W, L and S, plus N11, N12, C22, C23 and P34: 82 entries, all killed, none alive; the 17 on
+`RequestHolder` (H, M3, M4, M14, N11, N12) ran again after its last change. The other 217 were not run: their code did not change,
+their anchors still match once, but four thrown-move tests were rewritten, so an older entry that only one of those killed is not
+verified this round.
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,

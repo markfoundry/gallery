@@ -86,7 +86,7 @@ class FreeUpTextTest {
             listOf(
                 FreeUpText.TITLE, FreeUpText.FREED_TITLE, FreeUpText.CHECK_NOTE, FreeUpText.STAYS_HEADING, FreeUpText.CHOICES_HEADING, FreeUpText.KINDS_TITLE,
                 FreeUpText.FOLDERS_TITLE, FreeUpText.FOLDERS_SHEET_TITLE, FreeUpText.FOLDERS_SHEET_BODY, FreeUpText.KEEP_FAVORITES, FreeUpText.KEEP_FAVORITES_BODY,
-                FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, FreeUpText.ALWAYS_KEPT, FreeUpText.COULD_NOT_READ, FreeUpText.LOCATION_FIRST, FreeUpText.BACKUP_WAIT,
+                FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, FreeUpText.ALWAYS_KEPT, FreeUpText.COULD_NOT_READ, FreeUpText.COULD_NOT_READ_LIST, FreeUpText.MOVE_STOPPED, FreeUpText.moveStoppedNote(true), FreeUpText.moveStoppedNote(false), FreeUpText.LOCATION_FIRST, FreeUpText.BACKUP_WAIT,
                 FreeUpText.CHECKING_NOTE, FreeUpText.CHECK_QUEUED, FreeUpText.CHECK_PAUSED, FreeUpText.NO_ROOM, FreeUpText.MOVING_NOTE, FreeUpText.STOPPING, FreeUpText.NO_ANSWER,
                 FreeUpText.STILL_MOVING, FreeUpText.NO_MATCH_TITLE, FreeUpText.NO_MATCH_BODY, FreeUpText.FREED_EMPTY,
             ),
@@ -306,12 +306,24 @@ class FreeUpTextTest {
     @Test
     fun theRoundSixWordsAreSaidAsWritten() {
         assertEquals("Some photos are still being settled. Android has not answered yet. Free up space settles them when it opens.", FreeUpText.STILL_MOVING)
-        assertEquals("120 more items in Trash now.", FreeUpText.inTrashNowHeadline(120, US))
-        assertEquals("1 more item in Trash now.", FreeUpText.inTrashNowHeadline(1, US))
-        assertEquals("Nothing new was seen in Trash.", FreeUpText.NOTHING_NEW_SEEN)
+        assertEquals("The move stopped with an error.", FreeUpText.moveStoppedHeadline(waitingNow = false))
+        assertEquals("Waiting for Android", FreeUpText.moveStoppedHeadline(waitingNow = true))
+        assertEquals("Some photos may be in Trash now. Open Trash to see where they are.", FreeUpText.moveStoppedNote(waitingNow = false))
+        assertEquals("The move stopped with an error. Some photos may be in Trash now. Open Trash to see where they are.", FreeUpText.moveStoppedNote(waitingNow = true))
+        assertEquals("Could not read the list. Leave this page and open it again.", FreeUpText.COULD_NOT_READ_LIST)
+        // Photos still being settled are not said to be "of this move" (the journal can hold others'), and the way to tap again is
+        // offered only when this tap put some back.
         assertEquals(
-            "Put back 200 items. Some photos of this move are still being settled. Tap Put them back again for them.",
+            "Put back 200 items. Some photos are still being settled. Tap Put them back again for them.",
             FreeUpText.putBackDone(PutBackResult(200, 200, 0), US, unsettled = true),
+        )
+        assertEquals(
+            "Nothing was put back. Some photos are still being settled.",
+            FreeUpText.putBackDone(PutBackResult(0, 0, 0), US, unsettled = true),
+        )
+        assertEquals(
+            "Put back 100 of 300 items. 200 are still in Trash. Tap Put them back again for them. Some photos are still being settled.",
+            FreeUpText.putBackDone(PutBackResult(100, 300, 200), US, unsettled = true),
         )
         assertEquals("Free up space is busy. Try again in a moment.", FreeUpText.putBackDone(PutBackResult(0, 0, 0, busy = true), US, unsettled = true))
         assertEquals("Put back 200 items.", FreeUpText.putBackDone(PutBackResult(200, 200, 0), US))

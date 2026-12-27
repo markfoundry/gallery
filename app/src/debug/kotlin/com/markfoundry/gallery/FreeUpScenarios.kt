@@ -68,7 +68,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
     private val readyCounts = counts(verified = 9_790, verifiedBytes = 41_000_000_000L)
     private val refusalOf: FreeUpRefusal? = FreeUpRefusal.entries.firstOrNull { name == "blocked-" + it.name.lowercase().replace("_", "") }
     private var summaryNow: FreeUpSummary = when (name) {
-        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost", "result-putbackrest", "result-putbackgone", "result-threw", "result-noroom",
+        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost", "result-putbackrest", "result-putbackgone", "result-threw", "result-threw-waiting", "result-noroom",
         "ready-android11", "ready-allowed",
         -> readyCounts
         "ready-mismatch" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
@@ -114,6 +114,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         name == "result-rest" -> "rest"
         name == "result-locationlost" -> "locationlost"
         name == "result-threw" -> "threw"
+        name == "result-threw-waiting" -> "threwwaiting"
         name == "result-noroom" -> "noroom"
         name == "host-ready" -> "host"
         else -> "done"
@@ -133,7 +134,16 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
 
     override fun checkState(): Flow<FreeUpCheckState> = check
 
-    override suspend fun summary(): FreeUpSummary = summaryNow
+    /** `result-threw-waiting`: when Android's Allow lands (the journal then holds the photos IN_TRASH); 0 when nothing is due. */
+    private var landsAtMs = 0L
+
+    override suspend fun summary(): FreeUpSummary {
+        if (landsAtMs > 0 && System.currentTimeMillis() >= landsAtMs) {
+            landsAtMs = 0
+            summaryNow = counts(inTrash = 200, inTrashBytes = 800_000_000L)
+        }
+        return summaryNow
+    }
 
     override suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult {
         progress(MoveProgress(2_000, 9_790))
@@ -150,9 +160,15 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
                 MoveResult(MoveEnd.DONE, moved = 2_000, movedBytes = 9_000_000_000L, trashEndsSec = trashEnds, notMoved = 7_790, batch = "m1")
             }
             "locationlost" -> MoveResult(MoveEnd.LOCATION_ACCESS_LOST, notMoved = 9_790)
-            // The engine fails after some photos reached Trash: the journal then shows 120 more in Trash than before the tap.
+            // The engine fails after some photos reached Trash: the page says it stopped and where to look, with no count.
             "threw" -> {
                 summaryNow = counts(inTrash = 120, inTrashBytes = 480_000_000L)
+                throw java.io.IOException("harness: the engine failed")
+            }
+            // The engine fails while the last batch's request is out: 200 wait for Android now, and 15 seconds later the Allow lands.
+            "threwwaiting" -> {
+                summaryNow = counts(moving = 200)
+                landsAtMs = System.currentTimeMillis() + 15_000
                 throw java.io.IOException("harness: the engine failed")
             }
             // A full disk at the last batch: 400 are in Trash, the journal has 200 of them IN_TRASH and 200 still MOVING.

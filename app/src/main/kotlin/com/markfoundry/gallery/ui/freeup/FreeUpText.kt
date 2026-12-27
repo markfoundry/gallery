@@ -166,6 +166,9 @@ object FreeUpText {
 
     const val COULD_NOT_READ = "Could not read the list of backed-up photos. Try again."
 
+    /** Freed up and the list of photos with no match are Free up space's own record: no button to tap, so the way on is to open the page again. */
+    const val COULD_NOT_READ_LIST = "Could not read the list. Leave this page and open it again."
+
     /** Something the engine threw on while a button was working: said once, the state is read again. */
     const val DID_NOT_WORK = "That did not work. Try again."
 
@@ -341,14 +344,19 @@ object FreeUpText {
     fun movedHeadline(moved: Int, locale: Locale = Locale.getDefault()): String = "Moved ${items(moved, locale)} to Trash."
 
     /**
-     * The headline of a move that threw: how many more are in Trash than before the tap, which is what the journal can say. It can
-     * include what an earlier request of ours moved late, so it is not "moved".
+     * What a move that threw says. No count is worked out from a difference of two reads of the journal (a settle before the move, a
+     * late Allow, a Restore or a delete in the Trash screen all change it): it says that the move stopped and where to look. Only
+     * while the journal shows photos still waiting for Android NOW is the headline "Waiting for Android"; the headline is read again
+     * with each read of the journal.
      */
-    fun inTrashNowHeadline(more: Int, locale: Locale = Locale.getDefault()): String =
-        "${n(more, locale)} more ${if (more == 1) "item" else "items"} in Trash now."
+    const val MOVE_STOPPED = "The move stopped with an error."
 
-    /** The headline of a move that threw when the journal shows nothing new in Trash (or could not be read). */
-    const val NOTHING_NEW_SEEN = "Nothing new was seen in Trash."
+    private const val MOVE_STOPPED_WHERE = "Some photos may be in Trash now. Open Trash to see where they are."
+
+    fun moveStoppedHeadline(waitingNow: Boolean): String = if (waitingNow) WAITING_FOR_ANDROID else MOVE_STOPPED
+
+    /** The warning under that headline: the headline says the error itself, except under "Waiting for Android". */
+    fun moveStoppedNote(waitingNow: Boolean): String = if (waitingNow) "$MOVE_STOPPED $MOVE_STOPPED_WHERE" else MOVE_STOPPED_WHERE
 
     /** "41.0 GB will be free when Trash is emptied, on 26 Jan." */
     fun willBeFree(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
@@ -442,9 +450,9 @@ object FreeUpText {
      * What "Put them back" did: [PutBackResult.back] of [PutBackResult.total] came out of Trash, [PutBackResult.gone] are no longer in
      * Trash as Free up space left them (deleted, or moved there again: the engine's words, never "gone" alone),
      * [PutBackResult.stillInTrash] are still there (a request was declined, and Android takes 200 at a time). Each is said with its own
-     * count, never as "the rest", and only the ones still in Trash get the way to put them back. [unsettled]: photos of the move are
-     * still being settled by the engine (the journal says MOVING): they are said without a count, since the engine counts only what it
-     * has settled, and the way to put them back stays.
+     * count, never as "the rest", and only the ones still in Trash get the way to put them back. [unsettled]: the journal still holds
+     * photos as MOVING (the engine settles those of this move first, and the journal can hold others': never "of this move"): they are
+     * said without a count, and "Tap Put them back again" only when this tap did put some back, so the tap is never offered in a loop.
      */
     fun putBackDone(r: PutBackResult, locale: Locale = Locale.getDefault(), unsettled: Boolean = false): String {
         if (r.busy) return "Free up space is busy. Try again in a moment."
@@ -467,7 +475,11 @@ object FreeUpText {
             r.back > 0 -> " ${n(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back again for ${if (r.stillInTrash == 1) "it" else "them"}."
             else -> " ${items(r.stillInTrash, locale)} ${if (r.stillInTrash == 1) "is" else "are"} still in Trash. Tap Put them back to try again."
         }
-        val settling = if (unsettled) " Some photos of this move are still being settled. Tap Put them back again for them." else ""
+        val settling = when {
+            !unsettled -> ""
+            r.back > 0 && r.stillInTrash <= 0 -> " Some photos are still being settled. Tap Put them back again for them."
+            else -> " Some photos are still being settled."
+        }
         return head + gone + still + settling
     }
 

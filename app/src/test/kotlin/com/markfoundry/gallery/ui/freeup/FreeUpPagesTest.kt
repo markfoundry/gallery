@@ -541,24 +541,29 @@ class FreeUpPagesTest {
     }
 
     @Test
-    fun aMoveThatThrewSaysWhatIsInTrashNowNeverMovedAndThatItDidNotWork() {
-        val more = MoveResult(MoveEnd.NO_ANSWER, moved = 120, movedBytes = 120_000)
-        val p = page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 120_000)).copy(result = more, moveFailed = true))
-        assertEquals(FreeUpStep.RESULT, p.step)
-        assertEquals("120 more items in Trash now.", p.headline().big)
-        assertNull("no figure for how much will be free", p.headline().sub)
-        assertEquals(listOf(FreeUpText.DID_NOT_WORK), p.notes().map { it.text })
-        assertEquals(NoteTone.WARNING, p.notes().single().tone)
-        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
-        assertFalse("a move that threw has no batch to put back", FreeUpAction.PUT_BACK in p.actions())
-        assertEquals("one item", "1 more item in Trash now.", FreeUpText.inTrashNowHeadline(1, US))
-        // Nothing new in Trash, or the journal could not be read: nothing is claimed either way, and Trash is still one tap away.
-        val none = page(loaded().copy(result = MoveResult(MoveEnd.NO_ANSWER), moveFailed = true))
-        assertEquals(FreeUpText.NOTHING_NEW_SEEN, none.headline().big)
-        assertEquals(FreeUpAction.OPEN_TRASH, none.buttons()!!.primary!!.action)
-        val waiting = page(loaded(summary = aSummary(moving = 30)).copy(result = MoveResult(MoveEnd.NO_ANSWER, waiting = 30), moveFailed = true))
+    fun aMoveThatThrewSaysItStoppedAndWhereToLookWithNoCountAndNoFigure() {
+        // Whatever the result or the journal holds, no number is said: a difference of two reads is not this move's.
+        val withCounts = MoveResult(MoveEnd.NO_ANSWER, moved = 120, movedBytes = 120_000, waiting = 30)
+        for (r in listOf(withCounts, MoveResult(MoveEnd.NO_ANSWER))) {
+            val p = page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 120_000)).copy(result = r, moveFailed = true))
+            assertEquals(FreeUpStep.RESULT, p.step)
+            assertEquals("The move stopped with an error.", p.headline().big)
+            assertNull("no figure for how much will be free", p.headline().sub)
+            assertEquals(listOf("Some photos may be in Trash now. Open Trash to see where they are."), p.notes().map { it.text })
+            assertEquals(NoteTone.WARNING, p.notes().single().tone)
+            assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+            assertEquals(listOf(FreeUpAction.DONE), p.buttons()!!.secondary.map { it.action })
+            assertFalse("a move that threw has no batch to put back", FreeUpAction.PUT_BACK in p.actions())
+            assertTrue(p.blocks.filterIsInstance<FreeUpBlock.Text>().none { it.text.any(Char::isDigit) })
+        }
+        // "Waiting for Android" only while the journal shows photos waiting now, whatever the result says it saw at the throw.
+        val waiting = page(loaded(summary = aSummary(moving = 30)).copy(result = MoveResult(MoveEnd.NO_ANSWER), moveFailed = true))
         assertEquals(FreeUpText.WAITING_FOR_ANDROID, waiting.headline().big)
+        assertEquals(listOf("The move stopped with an error. Some photos may be in Trash now. Open Trash to see where they are."), waiting.notes().map { it.text })
+        val settled = page(loaded(summary = aSummary(inTrash = 30, inTrashBytes = 1)).copy(result = MoveResult(MoveEnd.NO_ANSWER, waiting = 30), moveFailed = true))
+        assertEquals("a result that once saw 30 waiting no longer says so", FreeUpText.MOVE_STOPPED, settled.headline().big)
         // The same result without the flag is the answer Android has not given, said as before.
+        val more = MoveResult(MoveEnd.NO_ANSWER, moved = 120, movedBytes = 120_000)
         assertEquals("Moved 120 items to Trash.", page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 1)).copy(result = more)).headline().big)
     }
 

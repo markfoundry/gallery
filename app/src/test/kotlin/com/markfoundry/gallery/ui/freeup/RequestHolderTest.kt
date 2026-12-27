@@ -3,7 +3,6 @@ package com.markfoundry.gallery.ui.freeup
 import com.markfoundry.gallery.actions.Fingerprint
 import com.markfoundry.gallery.actions.ProcessDialogs
 import com.markfoundry.gallery.convert.TrashWait
-import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.freeup.FakeClock
 import com.markfoundry.gallery.freeup.FakeCopies
 import com.markfoundry.gallery.freeup.FakeLibrary
@@ -13,7 +12,6 @@ import com.markfoundry.gallery.freeup.FreeUpRunning
 import com.markfoundry.gallery.freeup.FreeUpState
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveResult
-import com.markfoundry.gallery.freeup.TrashRequests
 import com.markfoundry.gallery.freeup.storeIn
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -22,6 +20,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -36,6 +36,22 @@ class RequestHolderTest {
 
     /** The shell's one set of requests, which both screens of the activity hand over. */
     private val shell = FakeRequests()
+
+    // NoRequests counts in the process's counters, which other tests read: they are put back as found.
+    private var answersBefore = 0
+    private var unaskedBefore = 0
+
+    @Before
+    fun noteTheProcessCounters() {
+        answersBefore = ProcessDialogs.ANSWERED.get()
+        unaskedBefore = ProcessDialogs.UNASKED.get()
+    }
+
+    @After
+    fun putTheProcessCountersBack() {
+        ProcessDialogs.ANSWERED.set(answersBefore)
+        ProcessDialogs.UNASKED.set(unaskedBefore)
+    }
 
     @Test
     fun readyThenFreedUpThenBackThenMoveStillSendsTheRequestThroughTheShell() {
@@ -64,6 +80,82 @@ class RequestHolderTest {
         c.askMove()
         c.confirmMove()
         assertEquals("the request went to the shell, not into nothing", 1, shell.trashed.size)
+    }
+
+    @Test
+    fun aScreenOnTopLettingGoLeavesTheScreenUnderneathItsRequests() {
+        val holder = RequestHolder()
+        val underneath = FakeRequests()
+        val onTop = FakeRequests()
+        val a = Any()
+        val b = Any()
+        // Free up space (a), Freed up on top (b); Back before the transition ends: a's composition is kept and takes nothing again.
+        holder.take(a, underneath)
+        holder.take(b, onTop)
+        assertSame(onTop, holder.current)
+        holder.release(b, changingConfigurations = false)
+        assertSame("the screen underneath has them back, not nothing", underneath, holder.current)
+        holder.release(a, changingConfigurations = false)
+        assertSame(NoRequests, holder.current)
+    }
+
+    @Test
+    fun aScreenUnderneathLettingGoLeavesTheOneOnTopItsRequests() {
+        val holder = RequestHolder()
+        val underneath = FakeRequests()
+        val onTop = FakeRequests()
+        val a = Any()
+        val b = Any()
+        holder.take(a, underneath)
+        holder.take(b, onTop)
+        holder.release(a, changingConfigurations = false)
+        assertSame(onTop, holder.current)
+        // And a hold taken again moves to the top.
+        val again = FakeRequests()
+        holder.take(b, again)
+        assertSame(again, holder.current)
+        holder.release(b, changingConfigurations = false)
+        assertSame(NoRequests, holder.current)
+    }
+
+    @Test
+    fun theLatestHoldThatIsStillThereIsTheLiveOneWhateverTheOrderOfLeaving() {
+        val holder = RequestHolder()
+        val ra = FakeRequests()
+        val rb = FakeRequests()
+        val rc = FakeRequests()
+        val a = Any()
+        val b = Any()
+        val c = Any()
+        holder.take(a, ra)
+        holder.take(b, rb)
+        holder.take(c, rc)
+        holder.release(c, changingConfigurations = false)
+        assertSame("b, the latest left", rb, holder.current)
+        // a takes its requests again (a screen composed again): it is now the latest.
+        val ra2 = FakeRequests()
+        holder.take(a, ra2)
+        assertSame(ra2, holder.current)
+        holder.take(c, rc)
+        holder.release(c, changingConfigurations = false)
+        assertSame("a took them again after b, so a is the latest left", ra2, holder.current)
+        holder.release(a, changingConfigurations = false)
+        assertSame(rb, holder.current)
+    }
+
+    @Test
+    fun aGoneActivitysHoldNeverComesBackUnderneath() {
+        val holder = RequestHolder()
+        val old = FakeRequests()
+        val oldToken = Any()
+        holder.take(oldToken, old)
+        // The activity is made again: the old composition lets go in the gap (kept), the new one takes over.
+        holder.release(oldToken, changingConfigurations = true)
+        val fresh = FakeRequests()
+        val freshToken = Any()
+        holder.take(freshToken, fresh)
+        holder.release(freshToken, changingConfigurations = false)
+        assertSame("not the old activity's requests", NoRequests, holder.current)
     }
 
     @Test
@@ -98,19 +190,36 @@ class RequestHolderTest {
     }
 
     @Test
+    fun aScreenOnTopLeavingWhileAMoveRunsLeavesTheScreenUnderneathItsRequests() {
+        val holder = RequestHolder { true }
+        val underneath = FakeRequests()
+        val onTop = FakeRequests()
+        val a = Any()
+        val b = Any()
+        holder.take(a, underneath)
+        holder.take(b, onTop)
+        holder.release(b, changingConfigurations = false)
+        // Not the gone screen's requests: the live ones are the screen underneath's.
+        assertSame(underneath, holder.current)
+        // Nothing left to take over: the move is not left with none.
+        holder.release(a, changingConfigurations = false)
+        assertSame(underneath, holder.current)
+    }
+
+    @Test
     fun anActivityMadeAgainKeepsTheRequestsUntilTheNewScreenTakesThemOver() {
         val holder = RequestHolder()
         val engine = FakeFreeUpEngine()
         engine.summaryAnswer = aSummary(verified = 5, verifiedBytes = 5_000)
         val c = controller(engine, { holder.current })
         val old = Any()
+        val next = FakeRequests()
         holder.take(old, shell)
         c.open()
         // A font or language change: the old composition is disposed first, and a batch is sent in the gap before the new one takes over.
         holder.release(old, changingConfigurations = true)
         engine.moveAnswer = { r, _, _ ->
             r.trash(listOf(anItem(1)))
-            val next = FakeRequests()
             holder.take(Any(), next)
             r.trash(listOf(anItem(2)))
             MoveResult(MoveEnd.DONE, moved = 2, batch = "m1")
@@ -118,6 +227,8 @@ class RequestHolderTest {
         c.askMove()
         c.confirmMove()
         assertEquals("the batch in the gap still had the shell's requests", 1, shell.trashed.size)
+        assertEquals("and the next batch, after the new screen took over, went to the new screen's", 1, next.trashed.size)
+        assertEquals("not twice, and not to the old ones", 1, shell.trashed.size)
     }
 
     @Test
@@ -132,14 +243,13 @@ class RequestHolderTest {
         ProcessDialogs.ANSWERED.incrementAndGet()
         assertEquals("the answers are the process's, as the real requests' are", ProcessDialogs.ANSWERED.get(), NoRequests.answered)
         assertTrue(NoRequests.answered > answers)
-        // The counts do not go back when the screen's real requests are put in their place: one count, the process's.
-        val real: TrashRequests = object : TrashRequests {
-            override val answered: Int get() = ProcessDialogs.ANSWERED.get()
-            override val unasked: Int get() = ProcessDialogs.UNASKED.get()
-            override fun trash(items: List<MediaItem>) = null
-            override fun restore(items: List<MediaItem>) = null
-        }
-        assertTrue(real.unasked >= mid)
+        // What the engine reads is the count of whatever the screen holds at that moment: through the forwarder over NoRequests, each
+        // call is exactly one more not asked, in the process's own counter.
+        val through = ForwardingRequests { NoRequests }
+        val read = through.unasked
+        assertNull(through.trash(listOf(anItem(1))))
+        assertEquals(read + 1, through.unasked)
+        assertEquals(ProcessDialogs.UNASKED.get(), through.unasked)
     }
 
     @Test
