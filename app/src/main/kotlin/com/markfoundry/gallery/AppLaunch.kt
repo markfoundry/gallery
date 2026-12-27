@@ -20,12 +20,18 @@ object AppLaunch {
     /** The only screens a notification may ask for: a route in an intent from outside is never opened unless it is one of these. */
     val ROUTES = setOf(ROUTE_FREEUP)
 
+    /**
+     * Single top: with a standard activity and no such flag a tap on a running app stacks a second [MainActivity] over the first
+     * (seen on an emulator: two entries in one task), instead of reaching its onNewIntent.
+     */
+    const val FLAGS = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED or Intent.FLAG_ACTIVITY_SINGLE_TOP
+
     /** [route] (one of [ROUTES]) is opened once the app is up; null opens it as it was. */
     fun intent(context: Context, route: String? = null): Intent =
         Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .setComponent(ComponentName(context, MainActivity::class.java))
-            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            .setFlags(FLAGS)
             .apply { if (route != null) putExtra(EXTRA_ROUTE, route) }
 
     /** The screen [intent] asks for, or null: only a known route counts. */
