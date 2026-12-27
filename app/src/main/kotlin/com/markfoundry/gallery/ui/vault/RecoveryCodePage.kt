@@ -161,7 +161,8 @@ internal fun RecoveryCodePage(
                     verticalArrangement = Arrangement.spacedBy(Spacing.s),
                 ) {
                     val style = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, fontSize = CODE_SP.sp)
-                    for (group in code.groups) Text(group, style = style)
+                    // Shown the way it is typed and copied: groups of four with dashes, the dash kept with the group before it.
+                    code.groups.forEachIndexed { i, group -> Text(if (i < code.groups.lastIndex) "$group-" else group, style = style) }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {

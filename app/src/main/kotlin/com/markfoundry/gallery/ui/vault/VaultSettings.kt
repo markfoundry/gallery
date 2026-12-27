@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.LockClock
 import androidx.compose.material.icons.outlined.LockReset
@@ -134,7 +135,8 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
             SettingsPage.DeletePin -> VaultCopy.DELETE_VAULT
         }
         val counter = (page as? SettingsPage.ChangePin)?.let { VaultCopy.step(it.step + 1, 3) }
-        VaultTopRow(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, ::back), counter = counter, motion = motion, title = title)
+        // The Delete Vault page says it once, in its heading; every other page has its name in the bar.
+        VaultTopRow(ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, ::back), counter = counter, motion = motion, title = title.takeUnless { page == SettingsPage.DeletePin })
         val slide = with(LocalDensity.current) { VaultSizes.stepSlide.roundToPx() }
         AnimatedContent(
             page,
@@ -161,6 +163,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                                 biometricOn,
                                 enabled = biometricReady,
                                 shape = shape,
+                                icon = Icons.Outlined.Fingerprint,
                             ) { on ->
                                 if (on) {
                                     turnOnBiometric(activity, vault, "Cancel") { ok ->
@@ -180,7 +183,7 @@ internal fun VaultSettingsPage(controller: VaultController, config: VaultConfig,
                         item(VaultCopy.WIPE_ROW, VaultCopy.wipeLabel(config.wipeAfterFailures), Icons.Outlined.PhonelinkErase, onClick = { choose = Choice.WIPE })
                     }
                     SegmentedList {
-                        item(VaultCopy.DELETE_VAULT, VaultCopy.DELETE_VAULT_ROW_BODY, Icons.Outlined.DeleteForever, onClick = { page = SettingsPage.DeletePin })
+                        item(VaultCopy.DELETE_VAULT, VaultCopy.DELETE_VAULT_ROW_BODY, Icons.Outlined.DeleteForever, onClick = { page = SettingsPage.DeletePin }, destructive = true)
                     }
                 }
                 is SettingsPage.ChangePin -> when (p.step) {

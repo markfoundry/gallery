@@ -77,6 +77,12 @@ object TourFlow {
     /** Skip, and the system Back, at any stop. */
     fun skip(phase: TourPhase): TourPhase = TourPhase.Off
 
+    /** The last tip has Done, which ends the tour exactly as Skip does, so only the tips before it offer Skip. */
+    fun offersSkip(state: TourState): Boolean = !state.isLast
+
+    /** Whether a tour started on [route] was started from Settings (About's row), so its end brings that page back. */
+    fun startedFromSettings(route: String?): Boolean = route != null && (route == "settings" || route.startsWith("settings/"))
+
     /** The settings once the tour is over, however it ended. */
     fun ended(settings: AppSettings): AppSettings = settings.copy(tourSeen = true, tourOfferDismissed = true)
 

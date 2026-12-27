@@ -25,6 +25,8 @@ class VaultCopyTest {
 
     @Test
     fun waitsReadInSecondsThenWholeMinutes() {
+        // Under the Dot counter the sentence gives the reason and has no number to count a second time.
+        assertTrue(VaultCopy.LOCKOUT_REASON, VaultCopy.LOCKOUT_REASON.none { it.isDigit() })
         assertEquals("Try again in 30 seconds", VaultCopy.waitText(30_000))
         assertEquals("Try again in 1 second", VaultCopy.waitText(200))
         assertEquals("Try again in 1 minute", VaultCopy.waitText(60_000))

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -46,7 +47,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -243,12 +249,14 @@ private const val DOT_POP_MS = 160
 private const val DIMMED = 0.6f
 private const val DISABLED = 0.38f
 
-private enum class Slot { HEADER, PIN, KEYPAD, FOOTER }
+private enum class Slot { PROBE, HEADER, PIN, KEYPAD, FOOTER }
 
 /**
  * A PIN page: [header] (the explanation) at the top, then the [pin] area, the keypad and an optional [footer] pinned
  * at the bottom. Keys are as large as the design allows while the header still fits; on a short screen they shrink
- * (down to 56 dp) before the header has to scroll, so the setup warning stays visible (5.28).
+ * (down to 56 dp). When the header does not fit even then (large text) it scrolls, and the page shows
+ * [compactHeader] instead when there is one (the same content with what must be read first at the top: the setup's
+ * data-loss warning) and fades the cut edge of the header while more is below or above it.
  */
 @Composable
 internal fun PinLayout(
@@ -257,26 +265,33 @@ internal fun PinLayout(
     keypad: @Composable (keySize: Dp) -> Unit,
     modifier: Modifier = Modifier,
     footer: @Composable () -> Unit = {},
+    compactHeader: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val scroll = rememberScrollState()
     SubcomposeLayout(modifier) { constraints ->
         val w = constraints.maxWidth
         val h = constraints.maxHeight
         val loose = Constraints(maxWidth = w)
-        val headerSlot = subcompose(Slot.HEADER) {
-            Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(horizontal = Spacing.screenMargin), content = header)
-        }
-        val wanted = headerSlot.maxOfOrNull { it.maxIntrinsicHeight(w) } ?: 0
+        // The full header, measured on its own, says whether it fits; the page then shows it or the compact one.
+        val probe = subcompose(Slot.PROBE) { Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.screenMargin), content = header) }
+        val wanted = probe.maxOfOrNull { it.maxIntrinsicHeight(w) } ?: 0
         val pinPlaced = subcompose(Slot.PIN, pin).map { it.measure(loose) }
         val footerPlaced = subcompose(Slot.FOOTER, footer).map { it.measure(loose) }
         val pinH = pinPlaced.sumOf { it.height }
         val footerH = footerPlaced.sumOf { it.height }
+        val rowGap = VaultSizes.keyRowGap.roundToPx()
+        val keyMin = VaultSizes.keyMin.roundToPx()
+        val fits = VaultLogic.headerFits(h, wanted + pinH, rowGap, footerH, keyMin)
+        val shown = if (fits || compactHeader == null) header else compactHeader
+        val headerSlot = subcompose(Slot.HEADER) {
+            Column(Modifier.fillMaxWidth().scrollFade(scroll).verticalScroll(scroll).padding(horizontal = Spacing.screenMargin), content = shown)
+        }
         val key = VaultLogic.keySize(
             availablePx = h,
             aboveKeypadPx = wanted + pinH,
-            rowGapPx = VaultSizes.keyRowGap.roundToPx(),
+            rowGapPx = rowGap,
             footerPx = footerH,
-            minPx = VaultSizes.keyMin.roundToPx(),
+            minPx = keyMin,
             maxPx = VaultSizes.keyMax.roundToPx(),
         )
         val keypadPlaced = subcompose(Slot.KEYPAD) { keypad(key.toDp()) }.map { it.measure(loose) }
@@ -284,7 +299,8 @@ internal fun PinLayout(
         val headerH = (h - pinH - keypadH - footerH).coerceAtLeast(0)
         val headerPlaced = headerSlot.map { it.measure(Constraints(minWidth = w, maxWidth = w, minHeight = 0, maxHeight = headerH)) }
         layout(w, h) {
-            headerPlaced.forEach { it.place(0, 0) }
+            // A short header (the confirm step, the unlock page) sits in the middle of the room above the dots, not at its top edge.
+            headerPlaced.forEach { it.place(0, VaultLogic.headerTop(headerH, it.height)) }
             var y = headerH
             for (group in listOf(pinPlaced, keypadPlaced, footerPlaced)) {
                 for (p in group) p.place((w - p.width) / 2, y)
@@ -293,6 +309,33 @@ internal fun PinLayout(
         }
     }
 }
+
+/**
+ * Fades the edge of a scrolling column that is cut ([state] can still move that way) to nothing over 32 dp, so a
+ * line that is half hidden reads as "more is here", not as the end of the text.
+ */
+internal fun Modifier.scrollFade(state: ScrollState): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val fade = minOf(Spacing.xl.toPx(), size.height / 2)
+        if (fade <= 0f) return@drawWithContent
+        if (state.canScrollForward) {
+            drawRect(
+                Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = size.height - fade, endY = size.height),
+                topLeft = Offset(0f, size.height - fade),
+                size = Size(size.width, fade),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+        if (state.canScrollBackward) {
+            drawRect(
+                Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = 0f, endY = fade),
+                size = Size(size.width, fade),
+                blendMode = BlendMode.DstIn,
+            )
+        }
+    }
 
 /** The line under the dots. A countdown keeps one content key while its digits tick, so it does not cross-fade each second. */
 @Immutable
@@ -332,7 +375,9 @@ internal sealed interface PinVerdict {
  * a moment: key derivation); meanwhile the keys are off and the dots dim. [locked] disables the keys (a lockout)
  * and [status] replaces the helper line (for example the countdown, which TalkBack hears as [statusSpeech] so it
  * speaks only when that changes). [startError] opens the page already shaking with that message (a PIN that did
- * not match sends setup back here).
+ * not match sends setup back here). [compactHeader] replaces [header] when the header does not fit above the keys at
+ * large text (see [PinLayout]). [entry] is the PIN being typed, for a page that needs to know whether anything has been
+ * typed (Close on the first setup step asks only then).
  */
 @Composable
 internal fun PinPrompt(
@@ -349,15 +394,22 @@ internal fun PinPrompt(
     leading: KeypadKey? = null,
     startError: String? = null,
     footer: @Composable () -> Unit = {},
+    compactHeader: (@Composable ColumnScope.() -> Unit)? = null,
+    entry: PinEntry = remember { PinEntry() },
 ) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
     val dot = LocalUiStyle.current.isDot
     val scope = rememberCoroutineScope()
-    val entry = remember { PinEntry() }
     val shake = remember { PinShake() }
     var error by remember { mutableStateOf(startError) }
     var busy by remember { mutableStateOf(false) }
+    // A lockout that has ended takes its "Wrong PIN" with it: nothing has been typed since, so the line should not still say it.
+    var wasLocked by remember { mutableStateOf(locked) }
+    LaunchedEffect(locked) {
+        error = VaultLogic.errorAfterLockoutChange(wasLocked, locked, error)
+        wasLocked = locked
+    }
     LaunchedEffect(Unit) {
         if (startError != null) {
             haptics.perform(HapticFeedbackType.Reject)
@@ -387,6 +439,7 @@ internal fun PinPrompt(
 
     PinLayout(
         header = header,
+        compactHeader = compactHeader,
         // The bottom row of keys stays clear of the navigation bar (gesture pill or buttons).
         modifier = modifier.windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Spacing.m),
         pin = {

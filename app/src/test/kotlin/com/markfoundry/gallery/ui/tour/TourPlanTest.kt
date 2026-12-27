@@ -190,4 +190,21 @@ class TourPlanTest {
         assertNull(tourTargetForStop(TourStop.LIFT))
         assertNull(tourTargetForStop(TourStop.ZOOM))
     }
+
+    @Test
+    fun theLastTipOffersDoneAndNotSkip() {
+        val stops = listOf(TourStop.ZOOM, TourStop.VAULT)
+        assertTrue(TourFlow.offersSkip(TourState(stops, index = 0)))
+        assertFalse(TourFlow.offersSkip(TourState(stops, index = 1)))
+        // One tip is the last tip as well.
+        assertFalse(TourFlow.offersSkip(TourState(listOf(TourStop.ZOOM))))
+    }
+
+    @Test
+    fun aTourStartedInSettingsIsRecognisedByItsRoute() {
+        assertTrue(TourFlow.startedFromSettings("settings"))
+        assertTrue(TourFlow.startedFromSettings("settings/{page}"))
+        assertFalse(TourFlow.startedFromSettings("photos"))
+        assertFalse(TourFlow.startedFromSettings(null))
+    }
 }

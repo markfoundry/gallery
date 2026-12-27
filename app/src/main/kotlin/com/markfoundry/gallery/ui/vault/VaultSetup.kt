@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -45,6 +46,7 @@ import com.markfoundry.gallery.R
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.IconWell
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.dotSegmentOutline
 import com.markfoundry.gallery.ui.components.forDot
@@ -52,6 +54,7 @@ import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.Switch
 import com.markfoundry.gallery.ui.components.dot.containerFill
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
@@ -84,6 +87,8 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
     var draft by remember { mutableStateOf<SetupDraft?>(null) }
     val creating = remember { OneAtATime() }
     var askStop by remember { mutableStateOf(false) }
+    // The PIN typed on the first step, kept here so Close can tell whether there is anything to lose.
+    val chooseEntry = remember { PinEntry() }
     val biometricReady = remember { controller.vault.hasBiometricHardware && strongBiometricReady(context) }
     var biometric by remember { mutableStateOf(true) }
     // Why the vault is gone (erased by wrong PINs, or deleted): the note can land just after this page appears.
@@ -95,10 +100,17 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
         }
     }
 
+    fun leave() {
+        if (VaultLogic.asksBeforeLeavingSetup(step == SetupStep.CHOOSE, chooseEntry.count)) askStop = true else onClose()
+    }
+
     fun back() {
         when (step) {
-            SetupStep.CHOOSE -> askStop = true
-            SetupStep.CONFIRM -> step = SetupStep.CHOOSE
+            SetupStep.CHOOSE -> leave()
+            SetupStep.CONFIRM -> {
+                chooseEntry.clear()
+                step = SetupStep.CHOOSE
+            }
             SetupStep.CODE -> if (!creating.busy) { // while Create Vault writes, Back would drop the draft it is finishing
                 draft = null
                 step = SetupStep.CONFIRM
@@ -112,7 +124,7 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
             nav = if (step == SetupStep.CODE) {
                 ToolbarAction("Back", Icons.AutoMirrored.Outlined.ArrowBack, ::back)
             } else {
-                ToolbarAction("Close", Icons.Outlined.Close, { askStop = true })
+                ToolbarAction("Close", Icons.Outlined.Close, ::leave)
             },
             counter = VaultCopy.step(step.ordinal + 1, SetupStep.entries.size),
             motion = motion,
@@ -142,9 +154,16 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
                         VaultHeadline(Icons.Outlined.Lock, VaultCopy.SETUP_TITLE, body = VaultCopy.SETUP_BODY)
                         WarningCard(VaultCopy.uninstallWarning(appName), Modifier.padding(top = Spacing.l))
                     },
+                    // Large text: the explanation scrolls, so the warning that must not be missed comes first.
+                    compactHeader = {
+                        notice?.let { Banner(it, icon = Icons.Outlined.Info, tone = BannerTone.NEUTRAL, modifier = Modifier.padding(bottom = Spacing.l)) }
+                        WarningCard(VaultCopy.uninstallWarning(appName))
+                        VaultHeadline(Icons.Outlined.Lock, VaultCopy.SETUP_TITLE, Modifier.padding(top = Spacing.l), body = VaultCopy.SETUP_BODY)
+                    },
                     label = VaultCopy.CHOOSE_PIN,
                     helper = VaultCopy.SEPARATE_PIN,
                     startError = if (mismatch) VaultCopy.PIN_MISMATCH else null,
+                    entry = chooseEntry,
                 )
                 SetupStep.CONFIRM -> PinPrompt(
                     onPin = { pin ->
@@ -157,6 +176,7 @@ internal fun VaultSetup(controller: VaultController, session: VaultSession, onCl
                             SetupStart.Mismatch -> {
                                 first = ""
                                 mismatch = true
+                                chooseEntry.clear()
                                 step = SetupStep.CHOOSE
                                 PinVerdict.Accepted
                             }
@@ -290,7 +310,8 @@ internal fun MotionTokens.stepSlide(forward: Boolean, slidePx: Int): ContentTran
 
 /**
  * A tonal row with a switch: the whole row toggles, haptics on and off (7.9). Dot: no fill and the outline of its
- * [shape], which joins the dotted divider of a group when it is a segment of one.
+ * [shape], which joins the dotted divider of a group when it is a segment of one. [icon] is the row's icon well: in a
+ * group whose other rows have one, so every row of the group starts its text at the same place.
  */
 @Composable
 internal fun SwitchRow(
@@ -300,6 +321,7 @@ internal fun SwitchRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = GalleryShape.l,
+    icon: ImageVector? = null,
     onChange: (Boolean) -> Unit,
 ) {
     val haptics = LocalHaptics.current
@@ -315,11 +337,12 @@ internal fun SwitchRow(
                     haptics.perform(if (it) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
                     onChange(it)
                 }
-                .heightIn(min = Spacing.barHeight)
-                .padding(horizontal = Spacing.listItemHorizontal + Spacing.xs / 2, vertical = Spacing.listItemVertical),
+                .heightIn(min = LocalLookTokens.current.listItemMinHeight)
+                .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
+            if (icon != null) IconWell(icon)
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge)
                 if (body != null) Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

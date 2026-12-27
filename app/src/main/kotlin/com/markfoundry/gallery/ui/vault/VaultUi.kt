@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -47,7 +48,9 @@ import androidx.compose.ui.unit.Dp
 import com.markfoundry.gallery.ui.components.dot.DotField
 import com.markfoundry.gallery.ui.components.dot.DotPictograms
 import com.markfoundry.gallery.ui.components.dot.PushedTitle
+import com.markfoundry.gallery.ui.components.dot.containerFill
 import com.markfoundry.gallery.ui.components.dot.containerShape
+import com.markfoundry.gallery.ui.components.dot.dotOutlined
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.isDot
@@ -56,6 +59,7 @@ import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.WellSize
 import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalLookTokens
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.tabular
@@ -125,18 +129,21 @@ internal val AboveButton: Dp = VaultSizes.button + Spacing.m + Spacing.s
 
 /**
  * The data-loss warning (design 5.28 and 5.33): an `errorContainer` card with the warning icon, never decorative.
- * The same words appear on setup, the grid reminder, Export and Delete Vault.
+ * The same words appear on setup, the grid reminder, Export and Delete Vault. Dot: an outlined card (no fill, which is
+ * the look's rule for containers) with the one red in the icon.
  */
 @Composable
 internal fun WarningCard(body: String, modifier: Modifier = Modifier, title: String? = null) {
+    val dot = LocalUiStyle.current.isDot
+    val scheme = MaterialTheme.colorScheme
     Surface(
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        color = containerFill(scheme.errorContainer),
+        contentColor = if (dot) scheme.onSurface else scheme.onErrorContainer,
         shape = containerShape(GalleryShape.l),
-        modifier = modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+        modifier = modifier.fillMaxWidth().dotOutlined().semantics(mergeDescendants = true) {},
     ) {
         Row(Modifier.padding(Spacing.cardPadding), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            Icon(Icons.Outlined.WarningAmber, contentDescription = "Warning", modifier = Modifier.size(Spacing.icon))
+            Icon(Icons.Outlined.WarningAmber, contentDescription = "Warning", tint = if (dot) scheme.error else LocalContentColor.current, modifier = Modifier.size(Spacing.icon))
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                 if (title != null) Text(title, style = MaterialTheme.typography.titleMedium)
                 Text(body, style = MaterialTheme.typography.bodyMedium)
@@ -155,7 +162,8 @@ internal fun VaultTopRow(nav: ToolbarAction?, modifier: Modifier = Modifier, cou
         modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.statusBars)
-            .heightIn(min = Spacing.touchTarget + Spacing.s)
+            // The app's own bar height (the Look's), so Back sits where it does on Settings and everywhere else.
+            .heightIn(min = LocalLookTokens.current.topBarHeight)
             .padding(horizontal = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {

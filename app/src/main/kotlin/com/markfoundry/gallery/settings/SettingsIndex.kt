@@ -50,7 +50,9 @@ object SettingsIndex {
         ),
         Page.DELETE_SHARE to listOf(
             g(null, c.trashFirst),
-            g(null, r.trashRetention, r.confirmPermanentDelete, c.openTrash, c.freeUpSpace),
+            g(null, r.trashRetention, r.confirmPermanentDelete),
+            // Links with an icon well are a group of their own: one text start per group (see [iconWellCards]).
+            g(null, c.openTrash, c.freeUpSpace),
             g("Sharing", r.stripLocation),
             g(null, c.mediaManagement),
         ),
@@ -85,6 +87,13 @@ object SettingsIndex {
         Page.ABOUT to listOf(g(null, c.about), g(null, c.takeTour), g(null, c.licences)),
         Page.LICENCES to listOf(g(null, c.licenceTexts)),
     )
+
+    /**
+     * The cards whose row draws an icon well (SettingsPages.CardRow). One text start per group: the rows of a group either
+     * all have a well or none does, so a switch never sits above a link whose title starts further in. A page that needs
+     * both puts them in two groups; SettingsIndexTest holds the layout to this.
+     */
+    val iconWellCards: Set<String> = setOf(c.trashFirst, c.openTrash, c.freeUpSpace, c.mediaManagement, c.allowDownloads, c.downloadOnMobile).map { it.key }.toSet()
 
     private val groupOf: Map<String, Pair<Page, Group>> = buildMap {
         for ((page, groups) in layout) for (group in groups) for (key in group.keys) put(key, page to group)
@@ -143,6 +152,9 @@ object SettingsIndex {
         else -> r.accent.format(s.accent)
     }
 
+    /** What a feature that is switched on says on the home screen while its model files are not on the phone. */
+    const val NEEDS_DOWNLOAD = "Needs a download"
+
     /** "Newest first", "Z to A" or "Largest first": the descending switch names what it does for the sort key. */
     fun descendingTitle(key: SortKey): String = when (key) {
         SortKey.TAKEN, SortKey.ADDED, SortKey.MODIFIED -> "Newest first"
@@ -161,7 +173,7 @@ object SettingsIndex {
         return when (key) {
             SortKey.TAKEN, SortKey.ADDED, SortKey.MODIFIED -> when {
                 !descending -> "Oldest at the $edge. Scroll $way for newer photos."
-                bottomUp -> "Newest at the bottom, like iPhone. Scroll up to go back in time."
+                bottomUp -> "Newest at the bottom. Scroll up to go back in time."
                 else -> "Newest at the top. Scroll down to go back in time."
             }
             SortKey.NAME -> "${if (descending) "Z" else "A"} at the $edge. Scroll $way for the rest."
@@ -172,9 +184,17 @@ object SettingsIndex {
     /**
      * The live summary under a page's row on the home screen (design 5.38: generated from values, never static).
      * [privacy] is the Privacy line, which follows the installed app's permissions and the download consent
-     * ([PrivacyReport.summary]); it is "Model downloads off" until the user allows one.
+     * ([PrivacyReport.summary]); it is "Model downloads off" until the user allows one. [smartReady] and [liveTextReady]: the
+     * model files of those two features are on the phone; a switch that is on without them says what is missing, not "On".
      */
-    fun summary(page: Page, s: AppSettings, env: Env, privacy: String = "Model downloads off"): String = when (page) {
+    fun summary(
+        page: Page,
+        s: AppSettings,
+        env: Env,
+        privacy: String = "Model downloads off",
+        smartReady: Boolean = true,
+        liveTextReady: Boolean = true,
+    ): String = when (page) {
         Page.LOOK -> lookName(s)
         Page.THEME -> buildString {
             append(r.themeMode.label(s)).append(", ").append(colourName(s, env))
@@ -194,9 +214,14 @@ object SettingsIndex {
         Page.DELETE_SHARE -> "Trash first, location " + if (s.stripLocationOnShare) "removed when sharing" else "kept when sharing"
         Page.PRIVACY -> privacy
         Page.BACKUP -> "Save or restore a settings file"
-        Page.SMART_SEARCH -> if (s.smartSearchEnabled) "On, finds photos by what is in them" else "Off"
+        Page.SMART_SEARCH -> when {
+            !s.smartSearchEnabled -> "Off"
+            !smartReady -> NEEDS_DOWNLOAD
+            else -> "On, finds photos by what is in them"
+        }
         Page.LIVE_TEXT -> when {
             !s.liveTextEnabled -> "Off"
+            !liveTextReady -> NEEDS_DOWNLOAD
             s.liveTextIndex -> "On, copy text and search it"
             else -> "On, copy text from a photo"
         }

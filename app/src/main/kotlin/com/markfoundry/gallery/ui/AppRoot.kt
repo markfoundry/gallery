@@ -331,13 +331,21 @@ fun AppRoot(
     // The tour plays over the Photos grid (the effect below brings it there, from Settings too), and the Vault tip over the
     // Library tab where the Vault is; it leaves you on Photos.
     val scope = rememberCoroutineScope()
+    // Started from Settings > About: Done and Skip bring About back (the tour itself plays over Photos).
+    var tourFromSettings by rememberSaveable { mutableStateOf(false) }
     fun startTour() {
+        tourFromSettings = TourFlow.startedFromSettings(route)
         scope.launch { tour.start(tourStopsNow(context, settings)) }
     }
 
     fun endTour() {
         onSettings(TourFlow::ended)
         showPhotos()
+        if (tourFromSettings) {
+            tourFromSettings = false
+            nav.navigate(Route.SETTINGS) { launchSingleTop = true }
+            nav.navigate("settings/${Page.ABOUT.key}")
+        }
     }
     val tourStop = (tour.phase as? TourPhase.On)?.state?.stop
     LaunchedEffect(tourStop) {

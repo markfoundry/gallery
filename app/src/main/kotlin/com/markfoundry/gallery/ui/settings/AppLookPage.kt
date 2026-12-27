@@ -10,6 +10,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -39,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -50,11 +53,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -139,7 +144,11 @@ fun LookPreviewTiles(
             Modifier.wrapContentHeight(Alignment.Top, unbounded = true).padding(horizontal = edge),
             verticalArrangement = Arrangement.spacedBy(gap),
         ) {
-            if (header) PreviewHeader(tokens, items.firstOrNull())
+            // The date header keeps the screen margin where the Look's grid edge is smaller (Compact, Minimal), so it never touches the card's corner.
+            if (header) {
+                val inset = if (tokens.headerStyle == HeaderStyle.DOT) 0.dp else (Spacing.sectionHeaderStart - edge).coerceAtLeast(0.dp)
+                Box(Modifier.padding(start = inset)) { PreviewHeader(tokens, items.firstOrNull()) }
+            }
             var index = 0
             fun item(i: Int) = if (real) items[i % items.size] else null
             if (tokens.sectionLead) {
@@ -278,62 +287,81 @@ fun HomeLookCard(s: AppSettings, items: List<MediaItem>, onApply: (Look) -> Unit
             RollingText(SettingsIndex.lookName(s), MaterialTheme.typography.labelLarge, c.primary)
             Chevron()
         }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = Spacing.sm, end = Spacing.sm, bottom = Spacing.sm)
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(Spacing.s),
-        ) {
-            LookPresets.all.forEachIndexed { i, preset ->
-                val selected = s.look == preset.look
-                val tokens = remember(preset) { LookPresets.apply(AppSettings(), preset.look).previewTokens() }
-                val interaction = remember { MutableInteractionSource() }
-                // The ring moves between previews instead of jumping (design 7.8).
-                val ring by animateDpAsState(if (selected) SettingsDimens.ring else 1.dp, motion.spatialFast(), label = "ring")
-                // The Dot card is black in both themes, so its selection ring is white (DESIGN-DOT 5).
-                val selectedRing = if (preset.look == Look.DOT) Color.White else c.primary
-                val ringColour by animateColorAsState(if (selected) selectedRing else c.outlineVariant, motion.effects(), label = "ringColour")
-                Column(
-                    Modifier
-                        .weight(1f)
-                        .pressScale(interaction)
-                        .clip(GalleryShape.m)
-                        .selectable(selected = selected, interactionSource = interaction, indication = ripple(), role = Role.RadioButton) { onApply(preset.look) }
-                        .padding(vertical = Spacing.xs)
-                        .semantics(mergeDescendants = true) { contentDescription = "${preset.title}, ${i + 1} of ${LookPresets.all.size}" },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    val shape = RoundedCornerShape(Corners.well)
-                    // The Dot card is always black, with a dot date and a dotted rule above its tiles (DESIGN-DOT 5).
-                    val dotCard = preset.look == Look.DOT
-                    Box(
+        // Five equal previews while the longest Look name fits its share; wider previews that scroll when it does not (large text).
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val labelStyle = MaterialTheme.typography.labelMedium
+        val padPx = with(density) { Spacing.xs.roundToPx() } * 2
+        val widest = remember(labelStyle, density, measurer) {
+            LookPresets.all.maxOf { measurer.measure(it.title, labelStyle, maxLines = 1).size.width } + padPx
+        }
+        val scroll = rememberScrollState()
+        val gapPx = with(density) { Spacing.s.roundToPx() }
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(start = Spacing.sm, end = Spacing.sm, bottom = Spacing.sm)) {
+            val tilePx = StripLayout.lookTileWidth(constraints.maxWidth, gapPx, LookPresets.all.size, widest)
+            val chosen = LookPresets.all.indexOfFirst { it.look == s.look }
+            LaunchedEffect(chosen, tilePx) {
+                if (tilePx != null && chosen >= 0 && scroll.maxValue > 0) {
+                    scroll.scrollTo(StripLayout.scrollTarget(scroll.value, constraints.maxWidth, chosen * (tilePx + gapPx), tilePx, scroll.maxValue))
+                }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .then(if (tilePx != null) Modifier.horizontalScroll(scroll) else Modifier)
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+            ) {
+                LookPresets.all.forEachIndexed { i, preset ->
+                    val selected = s.look == preset.look
+                    val tokens = remember(preset) { LookPresets.apply(AppSettings(), preset.look).previewTokens() }
+                    val interaction = remember { MutableInteractionSource() }
+                    // The ring moves between previews instead of jumping (design 7.8).
+                    val ring by animateDpAsState(if (selected) SettingsDimens.ring else 1.dp, motion.spatialFast(), label = "ring")
+                    // The Dot card is black in both themes, so its selection ring is white (DESIGN-DOT 5).
+                    val selectedRing = if (preset.look == Look.DOT) Color.White else c.primary
+                    val ringColour by animateColorAsState(if (selected) selectedRing else c.outlineVariant, motion.effects(), label = "ringColour")
+                    Column(
                         Modifier
-                            .fillMaxWidth()
-                            .height(SettingsDimens.lookPreviewHeight)
-                            .clip(shape)
-                            .background(if (dotCard) Color.Black else c.surface)
-                            .border(ring.coerceAtLeast(1.dp), ringColour, shape)
-                            .padding(Spacing.xs),
+                            .then(if (tilePx != null) Modifier.width(with(density) { tilePx.toDp() }) else Modifier.weight(1f))
+                            .pressScale(interaction)
+                            .clip(GalleryShape.m)
+                            .selectable(selected = selected, interactionSource = interaction, indication = ripple(), role = Role.RadioButton) { onApply(preset.look) }
+                            .padding(vertical = Spacing.xs)
+                            .semantics(mergeDescendants = true) { contentDescription = "${preset.title}, ${i + 1} of ${LookPresets.all.size}" },
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        if (dotCard) {
-                            Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                                DotCardHeader(items.firstOrNull())
-                                LookPreviewTiles(tokens, items, Modifier.weight(1f), scale = 0.35f, count = PREVIEW_ITEMS * 3)
+                        val shape = RoundedCornerShape(Corners.well)
+                        // The Dot card is always black, with a dot date and a dotted rule above its tiles (DESIGN-DOT 5).
+                        val dotCard = preset.look == Look.DOT
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(SettingsDimens.lookPreviewHeight)
+                                .clip(shape)
+                                .background(if (dotCard) Color.Black else c.surface)
+                                .border(ring.coerceAtLeast(1.dp), ringColour, shape)
+                                .padding(Spacing.xs),
+                        ) {
+                            if (dotCard) {
+                                Column(verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                                    DotCardHeader(items.firstOrNull())
+                                    LookPreviewTiles(tokens, items, Modifier.weight(1f), scale = 0.35f, count = PREVIEW_ITEMS * 3)
+                                }
+                            } else {
+                                LookPreviewTiles(tokens, items, scale = 0.35f, count = PREVIEW_ITEMS * 3)
                             }
-                        } else {
-                            LookPreviewTiles(tokens, items, scale = 0.35f, count = PREVIEW_ITEMS * 3)
                         }
+                        val label by animateColorAsState(if (selected) c.onSurface else c.onSurfaceVariant, motion.effects(), label = "label")
+                        Text(
+                            preset.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = Spacing.xs),
+                        )
                     }
-                    val label by animateColorAsState(if (selected) c.onSurface else c.onSurfaceVariant, motion.effects(), label = "label")
-                    Text(
-                        preset.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = Spacing.xs),
-                    )
                 }
             }
         }

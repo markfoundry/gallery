@@ -146,7 +146,10 @@ internal fun segmentPath(width: Float, top: Float, bottom: Float, inset: Float, 
 class SegmentedListScope internal constructor() {
     internal val rows = mutableListOf<@Composable (Shape) -> Unit>()
 
-    /** A standard row: optional icon well, headline, optional supporting text (two lines at most), optional trailing part. */
+    /**
+     * A standard row: optional icon well, headline, optional supporting text (two lines at most), optional trailing part.
+     * [destructive]: the row deletes something, so its headline and icon take the error colour.
+     */
     fun item(
         headline: String,
         supporting: String? = null,
@@ -154,8 +157,11 @@ class SegmentedListScope internal constructor() {
         onClick: (() -> Unit)? = null,
         enabled: Boolean = true,
         trailing: (@Composable () -> Unit)? = null,
+        destructive: Boolean = false,
     ) {
-        rows += { shape -> SegmentedListItem(headline, shape, supporting = supporting, icon = icon, onClick = onClick, enabled = enabled, trailing = trailing) }
+        rows += { shape ->
+            SegmentedListItem(headline, shape, supporting = supporting, icon = icon, onClick = onClick, enabled = enabled, trailing = trailing, destructive = destructive)
+        }
     }
 
     /** Any content, given the row's shape (clip or draw your own container with it). */
@@ -188,6 +194,7 @@ fun SegmentedListItem(
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
+    destructive: Boolean = false,
 ) {
     val dot = LocalUiStyle.current.isDot
     val color = if (dot) Color.Transparent else MaterialTheme.colorScheme.surfaceContainer
@@ -203,9 +210,15 @@ fun SegmentedListItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
-            if (icon != null) IconWell(icon)
+            if (icon != null) IconWell(icon, tone = if (destructive) WellTone.ERROR else WellTone.SECONDARY)
             Column(Modifier.weight(1f)) {
-                Text(headline, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    headline,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (destructive) MaterialTheme.colorScheme.error else Color.Unspecified,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (supporting != null) {
                     Text(
                         supporting,

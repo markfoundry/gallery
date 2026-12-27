@@ -87,7 +87,8 @@ internal fun CoachCard(
                     .clearAndSetSemantics { contentDescription = spoken },
             )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onSkip, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(TourCopy.SKIP)) }
+                // The last tip has Done: Skip would do the same thing, so it is not offered there.
+                if (TourFlow.offersSkip(state)) TextButton(onClick = onSkip, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(TourCopy.SKIP)) }
                 Spacer(Modifier.weight(1f))
                 TourDots(state.index, state.count)
                 Spacer(Modifier.weight(1f))

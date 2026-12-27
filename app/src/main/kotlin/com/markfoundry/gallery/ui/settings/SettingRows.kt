@@ -202,7 +202,11 @@ fun RowSurface(
     }
 }
 
-/** The inside of a standard row: optional icon well, title, supporting text, a trailing part. */
+/**
+ * The inside of a standard row: optional icon well, title, supporting text, a trailing part. [alignTop] puts the icon and
+ * the trailing part level with the title instead of the middle of the row, for a row whose text runs long. [below] sits
+ * under the supporting text, in the text column (a "Details" link).
+ */
 @Composable
 fun RowContent(
     title: String,
@@ -210,6 +214,8 @@ fun RowContent(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
+    alignTop: Boolean = false,
+    below: (@Composable ColumnScope.() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val motion = LocalMotion.current
@@ -219,7 +225,7 @@ fun RowContent(
             .heightIn(min = LocalLookTokens.current.listItemMinHeight)
             .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical)
             .alpha(enabledAlpha(enabled)),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = if (alignTop) Alignment.Top else Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
     ) {
         if (icon != null) IconWell(icon)
@@ -229,6 +235,7 @@ fun RowContent(
             if (!supporting.isNullOrEmpty()) {
                 Text(supporting, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            below?.invoke(this)
         }
         trailing?.invoke()
     }
@@ -387,10 +394,11 @@ fun ToggleRow(
 
 /** Material's switch with the check on its thumb when on. [onChange] null: the row handles the tap. */
 @Composable
-fun SettingSwitch(checked: Boolean, enabled: Boolean, onChange: ((Boolean) -> Unit)?) {
+fun SettingSwitch(checked: Boolean, enabled: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) {
     Switch(
         checked = checked,
         onCheckedChange = onChange,
+        modifier = modifier,
         enabled = enabled,
         // Dot: the thumb is a plain dot (DESIGN-DOT 5, "Switch").
         thumbContent = if (checked && !LocalUiStyle.current.isDot) {
@@ -429,16 +437,19 @@ fun ChoiceRow(
                     Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            DropdownMenu(expanded = picker, onDismissRequest = { picker = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                setting.options.forEachIndexed { i, o ->
-                    DropdownMenuItem(
-                        text = { Text(o.label) },
-                        trailingIcon = if (i == selected) ({ Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.Check else Icons.Filled.Check, contentDescription = "Selected") }) else null,
-                        onClick = {
-                            picker = false
-                            pick(i)
-                        },
-                    )
+            // The menu hangs from the value that was tapped (the row's trailing end), not from the row's left edge.
+            Box(Modifier.align(Alignment.BottomEnd).padding(end = Spacing.listItemHorizontal)) {
+                DropdownMenu(expanded = picker, onDismissRequest = { picker = false }, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    setting.options.forEachIndexed { i, o ->
+                        DropdownMenuItem(
+                            text = { Text(o.label) },
+                            trailingIcon = if (i == selected) ({ Icon(if (LocalUiStyle.current.isDot) Icons.Outlined.Check else Icons.Filled.Check, contentDescription = "Selected") }) else null,
+                            onClick = {
+                                picker = false
+                                pick(i)
+                            },
+                        )
+                    }
                 }
             }
         } else {
@@ -622,7 +633,20 @@ fun SegmentedChoice(
             shown.map { measurer.measure(it, labelStyle, maxLines = 1).size.width + padPx }
         }
         val fixed = SegmentWidths.fixed(natural, constraints.maxWidth)
-        Box(Modifier.horizontalScroll(rememberScrollState()), contentAlignment = Alignment.CenterStart) {
+        // A control that scrolls opens with the chosen segment in view, and brings a newly chosen one into view.
+        val scroll = rememberScrollState()
+        val viewport = constraints.maxWidth
+        var placed by remember { mutableStateOf(false) }
+        val chosen = bounds.getOrNull(selected)
+        LaunchedEffect(selected, chosen, scroll.maxValue, viewport) {
+            if (chosen == null || chosen.second <= 0 || scroll.maxValue <= 0) return@LaunchedEffect
+            val goal = StripLayout.scrollTarget(scroll.value, viewport, chosen.first, chosen.second, scroll.maxValue)
+            if (goal != scroll.value) {
+                if (placed) scroll.animateScrollTo(goal) else scroll.scrollTo(goal)
+            }
+            placed = true
+        }
+        Box(Modifier.horizontalScroll(scroll), contentAlignment = Alignment.CenterStart) {
             val target = bounds.getOrNull(selected)
             if (target != null && target.second > 0) {
                 val hop = if (dot) motion.ratchet<Int>(HOP_STEPS, HOP_MS) else motion.spatialFast()

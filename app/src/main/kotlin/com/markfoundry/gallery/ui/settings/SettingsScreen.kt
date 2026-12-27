@@ -89,8 +89,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -113,7 +117,12 @@ import com.markfoundry.gallery.settings.Look
 import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.LookSetting
 import com.markfoundry.gallery.settings.Page
+import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelRuntime
+import com.markfoundry.gallery.ml.ModelUi
+import com.markfoundry.gallery.ml.smart.ModelPhase
+import com.markfoundry.gallery.ml.smart.SmartRuntime
+import com.markfoundry.gallery.ui.models.rememberModelUi
 import com.markfoundry.gallery.settings.PrivacyReport
 import com.markfoundry.gallery.settings.Setting
 import com.markfoundry.gallery.settings.SettingsBackup
@@ -252,10 +261,14 @@ fun SettingsScreen(
         }
     }
 
+    // Each page keeps its scroll position for Back into it; opening a page afresh starts at the top.
+    val holder = rememberSaveableStateHolder()
+
     fun openPage(page: Page, key: String?) {
         focus.clearFocus()
         forward = true
         highlight = key
+        holder.removeState(page.key)
         stack = stack + page.key
     }
 
@@ -383,7 +396,6 @@ fun SettingsScreen(
         focus.clearFocus()
     }
 
-    val holder = rememberSaveableStateHolder()
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets(0),
@@ -501,7 +513,10 @@ private fun HomeContent(ctx: PageContext, query: String, onQuery: (String) -> Un
 
     val consent by remember(context) { ModelRuntime.get(context).consent.flow }.collectAsStateWithLifecycle()
     val privacy = PrivacyReport.summary(ctx.facts.requested, consent)
-    fun page(p: Page, summary: String = SettingsIndex.summary(p, s, ctx.env, privacy)) =
+    // A feature that is on without its model files says so on its row instead of "On".
+    val smartReady = remember(context) { SmartRuntime.get(context).models }.collectAsStateWithLifecycle().value.phase == ModelPhase.READY
+    val liveTextReady = rememberModelUi(ModelCatalog.OCR).value is ModelUi.Ready
+    fun page(p: Page, summary: String = SettingsIndex.summary(p, s, ctx.env, privacy, smartReady, liveTextReady)) =
         HomeRow(p.key, p.title, summary, p.icon) { ctx.actions.openPage(p, null) }
 
     val groups: List<List<HomeRow>> = buildList {
@@ -596,15 +611,29 @@ private fun ResultRow(e: Entry, shape: androidx.compose.ui.graphics.Shape, ctx: 
     val haptics = LocalHaptics.current
     val page = SettingsIndex.pageOf(e.key) ?: Page.HOME
     val title = if (e === SettingsRegistry.sortDescending) SettingsIndex.descendingTitle(s.sortKey) else e.title
-    RowSurface(shape, onClick = { ctx.actions.openPage(page, e.key) }, role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open ${page.title}") {
+    val toggle = e as? ToggleSetting
+    val enabled = toggle != null && toggle.availability(s, ctx.env) !is Availability.Disabled
+    val checked = toggle?.get(s) == true
+    fun set(on: Boolean) {
+        if (toggle == null) return
+        haptics.perform(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+        ctx.onChange(SettingsIndex.change(toggle, on))
+    }
+    // The switch is part of the row for a screen reader: the row says its state and offers Turn on or Turn off, and the
+    // switch (still tappable) is not a second, unnamed control.
+    RowSurface(
+        shape,
+        onClick = { ctx.actions.openPage(page, e.key) },
+        role = androidx.compose.ui.semantics.Role.Button,
+        onClickLabel = "Open ${page.title}",
+        semantics = if (toggle == null) null else ({
+            stateDescription = if (checked) "On" else "Off"
+            if (enabled) customActions = listOf(CustomAccessibilityAction(if (checked) "Turn off" else "Turn on") { set(!checked); true })
+        }),
+    ) {
         RowContent(title, SettingsIndex.breadcrumb(e.key)) {
-            if (e is ToggleSetting) {
-                val enabled = e.availability(s, ctx.env) !is Availability.Disabled
-                val checked = e.get(s)
-                SettingSwitch(checked, enabled) { on ->
-                    haptics.perform(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
-                    ctx.onChange(SettingsIndex.change(e, on))
-                }
+            if (toggle != null) {
+                SettingSwitch(checked, enabled, onChange = ::set, modifier = Modifier.clearAndSetSemantics {})
             } else {
                 Chevron()
             }

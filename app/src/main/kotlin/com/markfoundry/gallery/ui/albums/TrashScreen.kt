@@ -376,7 +376,7 @@ private fun TrashToolbar(onRestoreAll: () -> Unit, onEmpty: () -> Unit) {
             Icon(Icons.Outlined.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
             Text(dotCase("Restore all"), modifier = Modifier.padding(start = ButtonDefaults.IconSpacing))
         }
-        TextButton(onClick = onEmpty, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(dotCase("Empty trash")) }
+        TextButton(onClick = onEmpty, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(dotCase("Empty Trash")) }
     }
 }
 

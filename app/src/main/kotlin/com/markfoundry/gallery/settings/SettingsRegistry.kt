@@ -24,7 +24,7 @@ enum class Page(val key: String, val title: String) {
     BACKUP("backup", "Back up settings"),
     ABOUT("about", "About"),
     /** Reached from About: every library inside the app and its licence in full. */
-    LICENCES("licences", "Open source licences");
+    LICENCES("licences", "Licences");
 
     companion object {
         fun of(key: String?): Page? = entries.firstOrNull { it.key == key }
@@ -273,7 +273,7 @@ object SettingsRegistry {
         { it.tileShape }, { s, v -> s.copy(tileShape = v) },
     )
     val headerStyle = ChoiceSetting(
-        "headerStyle", "Headers", "How the date headers in the timeline look", Page.LOOK, false,
+        "headerStyle", "Header style", "How the date headers in the timeline look", Page.LOOK, false,
         listOf("headers", "date", "title", "section", "large", "overline", "dot"),
         listOf(
             Option(HeaderStyle.STANDARD, "Standard"), Option(HeaderStyle.COMPACT, "Compact"),
@@ -561,7 +561,7 @@ object SettingsRegistry {
         availability = hidden,
     )
     val confirmPermanentDelete = ToggleSetting(
-        "confirmPermanentDelete", "Ask before deleting permanently", "Off skips the question for one item in Trash. Empty trash always asks",
+        "confirmPermanentDelete", "Ask before deleting permanently", "Off skips the question for one item in Trash. Empty Trash always asks",
         Page.DELETE_SHARE, true, listOf("confirm", "dialog", "delete", "warning", "ask", "forever", "permanently"),
         { it.confirmPermanentDelete }, { s, v -> s.copy(confirmPermanentDelete = v) },
     )
@@ -615,7 +615,7 @@ object SettingsRegistry {
     )
     val smartSearchCharging = ToggleSetting(
         "smartSearchCharging", "Only while charging",
-        "On by default: the first scan looks at every photo and takes a while, so it waits for the charger",
+        "The first scan looks at every photo and takes a while, so it waits for the charger",
         Page.SMART_SEARCH, true, listOf("charging", "charger", "battery", "power", "index", "scan", "smart search"),
         { it.smartSearchCharging }, { s, v -> s.copy(smartSearchCharging = v) }, unlessSmartOn,
     )
@@ -656,7 +656,7 @@ object SettingsRegistry {
     )
     val liveTextCharging = ToggleSetting(
         "liveTextCharging", "Only while charging",
-        "On by default: reading every photo takes a while and uses the battery, so it waits for the charger",
+        "Reading every photo takes a while and uses the battery, so it waits for the charger",
         Page.LIVE_TEXT, true, listOf("charging", "charger", "battery", "power", "index", "scan", "live text"),
         { it.liveTextCharging }, { s, v -> s.copy(liveTextCharging = v) }, unlessLiveTextIndexOn,
     )

@@ -52,7 +52,9 @@ import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.LocalMotion
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
 import com.markfoundry.gallery.vault.BiometricStart
 import com.markfoundry.gallery.vault.RecoveryCode
 import com.markfoundry.gallery.vault.UnlockResult
@@ -165,7 +167,8 @@ internal fun VaultUnlock(controller: VaultController, initial: VaultState.Locked
                     header = {
                         VaultHeadline(Icons.Outlined.Lock, VaultCopy.UNLOCK_TITLE, body = VaultCopy.UNLOCK_BODY, centered = true)
                     },
-                    status = if (locked) VaultCopy.waitText(waitMs) else note,
+                    // Dot shows the time left as a counter, so the sentence under it gives the reason instead of counting a second time.
+                    status = if (locked) (if (LocalUiStyle.current.isDot) VaultCopy.LOCKOUT_REASON else VaultCopy.waitText(waitMs)) else note,
                     statusIsError = locked,
                     statusSpeech = if (locked) VaultLogic.lockoutSpeech(waitMs, waitStart) else null,
                     statusCountdown = if (locked) VaultCopy.countdown(waitMs) else null,

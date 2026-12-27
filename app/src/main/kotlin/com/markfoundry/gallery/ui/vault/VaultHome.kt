@@ -80,6 +80,7 @@ import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.rememberSelectionState
@@ -449,14 +450,18 @@ private fun VaultGridPage(
             if (items.isEmpty()) {
                 Column(Modifier.fillMaxSize()) {
                     if (hasBanners) banners()
+                    val dot = LocalUiStyle.current.isDot
                     EmptyState(
                         Icons.Outlined.Lock,
                         VaultCopy.EMPTY_TITLE,
                         body = VaultCopy.EMPTY_BODY,
-                        actionLabel = "Add photos",
-                        onAction = onAdd,
+                        // Dot keeps the empty state's outlined capsule; Classic gets a filled button, the screen's one action.
+                        actionLabel = if (dot) "Add photos" else null,
+                        onAction = if (dot) onAdd else null,
                         modifier = Modifier.weight(1f).windowInsetsPadding(WindowInsets.navigationBars),
-                    )
+                    ) {
+                        if (!dot) FilledTonalButton(onClick = onAdd, modifier = Modifier.padding(top = Spacing.m)) { Text("Add photos") }
+                    }
                 }
             } else {
                 val bottom = if (selecting) bar.clearance else bar.clearance + VaultSizes.button + Spacing.m * 2

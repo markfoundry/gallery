@@ -42,12 +42,37 @@ internal object VaultLogic {
      * scrolling, smaller (down to [minPx]) when it would not, so the warning on setup stays on screen (5.28). Below
      * [minPx] the explanation scrolls instead.
      */
-    fun keySize(availablePx: Int, aboveKeypadPx: Int, rowGapPx: Int, footerPx: Int, minPx: Int, maxPx: Int): Int {
-        val room = availablePx - aboveKeypadPx - footerPx - rowGapPx * (KEY_ROWS - 1)
-        return (room / KEY_ROWS).coerceIn(minPx, maxPx)
-    }
+    fun keySize(availablePx: Int, aboveKeypadPx: Int, rowGapPx: Int, footerPx: Int, minPx: Int, maxPx: Int): Int =
+        (keyRoom(availablePx, aboveKeypadPx, rowGapPx, footerPx) / KEY_ROWS).coerceIn(minPx, maxPx)
+
+    /** What is left for the four rows of keys once the text above, the footer and the gaps between the rows have their share. */
+    private fun keyRoom(availablePx: Int, aboveKeypadPx: Int, rowGapPx: Int, footerPx: Int): Int =
+        availablePx - aboveKeypadPx - footerPx - rowGapPx * (KEY_ROWS - 1)
+
+    /**
+     * Whether the explanation ([aboveKeypadPx], with the PIN dots) fits above the keypad even with the smallest keys
+     * ([minPx]). When it does not it scrolls, and a page whose first lines matter (the setup's data-loss warning) puts
+     * them first and shows that there is more below.
+     */
+    fun headerFits(availablePx: Int, aboveKeypadPx: Int, rowGapPx: Int, footerPx: Int, minPx: Int): Boolean =
+        keyRoom(availablePx, aboveKeypadPx, rowGapPx, footerPx) >= minPx * KEY_ROWS
 
     const val KEY_ROWS = 4
+
+    /**
+     * The line of error under the dots once the keys go on or off: a lockout that has just ended takes the "Wrong PIN" that
+     * caused it, because nothing has been typed since. Any other change leaves it (a page can open already showing one).
+     */
+    fun errorAfterLockoutChange(wasLocked: Boolean, locked: Boolean, error: String?): String? = if (wasLocked && !locked) null else error
+
+    /** Where a header of [headerPx] starts in the [roomPx] above the dots: centred when it is shorter, else at the top (it scrolls). */
+    fun headerTop(roomPx: Int, headerPx: Int): Int = ((roomPx - headerPx) / 2).coerceAtLeast(0)
+
+    /**
+     * Whether leaving the vault setup asks first. Nothing is written until Create Vault, so on the first step with no PIN typed
+     * yet there is nothing to lose and the page just closes; from the second step on, or with digits in, the question stands.
+     */
+    fun asksBeforeLeavingSetup(onFirstStep: Boolean, typedDigits: Int): Boolean = !onFirstStep || typedDigits > 0
 
     /** The Dot shake (DESIGN-DOT 7.D12): right, left, right, left, right, rest, one hard step each. */
     fun dotShake(progress: Float): Float {

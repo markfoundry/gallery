@@ -221,7 +221,8 @@ fun PushedTopBar(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.graphicsLayer { alpha = 1f - subtitleFade() },
+                            // Under Dot the title is a row of dots with no line gap under it, so the subtitle gets one.
+                            modifier = Modifier.padding(top = if (LocalUiStyle.current.isDot) Spacing.xs else 0.dp).graphicsLayer { alpha = 1f - subtitleFade() },
                         )
                     }
                 }
