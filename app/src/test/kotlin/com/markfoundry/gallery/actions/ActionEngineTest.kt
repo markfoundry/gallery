@@ -41,9 +41,14 @@ class ActionEngineTest {
         }
 
         override fun setFavorite(item: MediaItem, favorite: Boolean) = item.id !in refuse
+
+        /** Runs after each delete for good, with its id (another app restores a photo here). */
+        var onDelete: (Long) -> Unit = {}
+
         override fun delete(item: MediaItem): Boolean {
             if (item.id in refuse) return false
             deleted += item.id
+            onDelete(item.id)
             return true
         }
 
@@ -102,6 +107,12 @@ class ActionEngineTest {
 
         override fun trashUnreadable() {
             trashUnreadable++
+        }
+
+        var unreadableAfter: Pair<List<Long>, Int>? = null
+
+        override fun trashUnreadable(done: List<MediaItem>, total: Int) {
+            unreadableAfter = done.map { it.id } to total
         }
     }
 
@@ -522,8 +533,52 @@ class ActionEngineTest {
             override fun stillTrashed(items: List<MediaItem>): Set<Long> = if (++reads > 3) throw java.io.IOException("no cursor") else unreadable.stillTrashed(items)
         }
         val second = FakeScreen().apply { answer = allows(unreadable) }
-        engine(failing, second, scope, maxUris = 2).run(BulkKind.DELETE, items(5), onlyStillTrashed = true)!!.join()
+        var told = false
+        engine(failing, second, scope, maxUris = 2).run(BulkKind.DELETE, items(5), onlyStillTrashed = true, onStopped = { told = true })!!.join()
         assertEquals(1, second.asked.size)
-        assertEquals(Triple(BulkKind.DELETE, listOf(1L, 2L), 5), second.stopped)
+        assertEquals(listOf(1L, 2L) to 5, second.unreadableAfter) // "Could not read the Trash, so it stopped: deleted 2 of 5 items."
+        assertNull(second.stopped)
+        assertTrue(told)
+    }
+
+    private fun bigTrash() = FakeLibrary().apply { (1L..120L).forEach { trashed += it } }
+
+    @Test
+    fun aDirectDeleteLooksAtTheTrashBeforeEachChunkAndNeverDeletesAPhotoRestoredMeanwhile() = runBlocking {
+        val library = bigTrash()
+        library.onDelete = { id -> if (id == 10L) library.trashed -= 75L } // another app restores 75 during the first chunk
+        val screen = FakeScreen()
+        var told = false
+        engine(library, screen, scope).run(BulkKind.DELETE, items(120), onlyStillTrashed = true, onStopped = { told = true })!!.join()
+        assertFalse(75L in library.deleted)
+        assertEquals((1L..120L).filter { it != 75L }, library.deleted.toList())
+        assertEquals(Triple(BulkKind.DELETE, (1L..120L).filter { it != 75L }, 120), screen.stopped) // "Deleted 119 of 120 items"
+        assertTrue(told) // the Trash screen says no count of its own
+        // With none left out, the end is the screen's own count.
+        val whole = FakeScreen()
+        var toldWhole = false
+        engine(bigTrash(), whole, scope).run(BulkKind.DELETE, items(120), onlyStillTrashed = true, onStopped = { toldWhole = true })!!.join()
+        assertNull(whole.stopped)
+        assertFalse(toldWhole)
+    }
+
+    @Test
+    fun aDirectDeleteWhoseTrashCannotBeReadPartWayStopsThereAndSaysWhy() = runBlocking {
+        val library = bigTrash()
+        var reads = 0
+        // The first look, the first chunk's, then the second chunk's fails.
+        val failing = object : LibraryPort by library {
+            override fun stillTrashed(items: List<MediaItem>): Set<Long> = if (++reads > 2) throw java.io.IOException("no cursor") else library.stillTrashed(items)
+        }
+        val screen = FakeScreen()
+        var told = false
+        engine(failing, screen, scope).run(BulkKind.DELETE, items(120), onlyStillTrashed = true, onStopped = { told = true })!!.join()
+        assertEquals((1L..50L).toList(), library.deleted.toList())
+        assertEquals((1L..50L).toList() to 120, screen.unreadableAfter)
+        assertNull(screen.stopped)
+        assertEquals(0, screen.trashUnreadable)
+        assertTrue(told)
+        assertEquals(1, screen.changed)
+        assertEquals("Could not read the Trash, so it stopped: deleted 50 of 120 items.", ActionText.trashUnreadableAfter(50, 120))
     }
 }

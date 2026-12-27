@@ -131,12 +131,18 @@ class MediaActions internal constructor(
     /**
      * Removes the files for good. Call only from the trash screen, or after the user confirmed. [onlyStillTrashed]: the Trash
      * screen's list can be older than the Trash (Restore all just ran), so only what is still in the Trash when this runs goes;
-     * [onDeleting] then gets those items (before any is deleted), and only they go on the recently-deleted list.
+     * [onDeleting] then gets those items (before any is deleted), and only they go on the recently-deleted list. [onStopped]: the end is
+     * told as "Deleted X of Y" (some were left out or it stopped), so the screen does not say its own count.
      */
-    fun deletePermanently(items: List<MediaItem>, onlyStillTrashed: Boolean = false, onDeleting: (List<MediaItem>) -> Unit = {}): Job? {
+    fun deletePermanently(
+        items: List<MediaItem>,
+        onlyStillTrashed: Boolean = false,
+        onStopped: () -> Unit = {},
+        onDeleting: (List<MediaItem>) -> Unit = {},
+    ): Job? {
         // albums3: albums of the user's own drop these at their next reconcile instead of after the grace.
         if (!onlyStillTrashed) OrganizeStores.recentlyDeleted.add(items.map { it.id })
-        return engine.run(BulkKind.DELETE, items, onlyStillTrashed = onlyStillTrashed) { going ->
+        return engine.run(BulkKind.DELETE, items, onlyStillTrashed = onlyStillTrashed, onStopped = onStopped) { going ->
             if (onlyStillTrashed) OrganizeStores.recentlyDeleted.add(going.map { it.id })
             onDeleting(going)
         }
@@ -394,6 +400,8 @@ class MediaActions internal constructor(
         }
 
         override fun trashUnreadable() = say(ActionText.TRASH_UNREADABLE)
+
+        override fun trashUnreadable(done: List<MediaItem>, total: Int) = say(ActionText.trashUnreadableAfter(done.size, total))
 
         override fun stopped(kind: BulkKind, done: List<MediaItem>, total: Int) {
             val text = ActionText.stopped(kind, done.size, total) ?: return
