@@ -642,6 +642,14 @@ class FreeUpPagesTest {
     }
 
     @Test
+    fun aResultWithOnlyChangedPhotosInTrashAndAPutBackNoteHasOneWayToTrash() {
+        val r = MoveResult(MoveEnd.DONE, moved = 0, changed = 2, batch = "")
+        val p = page(loaded(summary = aSummary(inTrash = 2, inTrashBytes = 1_000L)).copy(result = r, putBack = PutBackNote("words $goneWords", "", 0, 3)))
+        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+        assertEquals("one Open Trash on the page, the button", 1, p.actions().count { it == FreeUpAction.OPEN_TRASH })
+    }
+
+    @Test
     fun aButtonUnderAnEndingLineLooksDisabledWhileSomethingRuns() {
         val declined = MoveResult(MoveEnd.DECLINED, notMoved = 50, batch = "")
         val ready = loaded(summary = aSummary(verified = 50, verifiedBytes = 50_000)).copy(result = declined)

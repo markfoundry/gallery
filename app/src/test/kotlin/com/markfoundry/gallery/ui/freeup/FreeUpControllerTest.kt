@@ -885,6 +885,8 @@ class FreeUpControllerTest {
         assertEquals(MoveEnd.NO_ANSWER, r.end)
         assertEquals(120, r.moved)
         assertEquals(30, r.waiting)
+        // The journal's earliest date belongs to the oldest of everything in Trash, not to these: no date is better than a wrong one.
+        assertEquals(0L, r.trashEndsSec)
         assertEquals("Moved 120 items to Trash.", headline())
     }
 
@@ -1265,6 +1267,24 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun aReadThatIsReplacedByANewerOneIsNotAFailedRead() {
+        val first = CompletableDeferred<Unit>()
+        val second = CompletableDeferred<Unit>()
+        engine.offerGateFor = { o -> if (o.ageDays == 30) first else second }
+        engine.offerFor = { anOffer(count = 5) }
+        engine.summaryAnswer = ready
+        c.open()
+        // The first read waits; the user picks 90 days, which replaces it (it is cancelled, not failed).
+        c.setAge(90)
+        assertFalse("nothing was read yet and nothing failed", c.ui.value.loaded)
+        assertFalse(c.ui.value.couldNotRead)
+        second.complete(Unit)
+        waitFor("the newer read") { c.ui.value.offer?.count == 5 }
+        assertFalse(c.ui.value.couldNotRead)
+        first.complete(Unit)
+    }
+
+    @Test
     fun theConfirmSaysWhatTheEnginesSavedChoicesIncludeEvenWhenAnotherWindowChangedThem() {
         openReady()
         c.check()
@@ -1318,6 +1338,8 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("not busy") { !c.ui.value.busy }
         assertEquals("Put back 100 of 200 items. 100 are still in Trash. Tap Put them back again for them.", c.ui.value.putBack?.text)
+        // The put back worked: only the read after it failed, and the page does not say that nothing did.
+        assertNull(c.ui.value.notice)
     }
 
     @Test

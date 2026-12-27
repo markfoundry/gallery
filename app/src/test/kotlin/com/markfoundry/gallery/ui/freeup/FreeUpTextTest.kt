@@ -314,6 +314,11 @@ class FreeUpTextTest {
             "2,000 moved to Trash. 500 items stay on this phone, checked until 15 Jan, not moved yet.",
             line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 2_000, notMoved = 500)),
         )
+        // What an earlier request of ours put in Trash has its own line: the count here is this move's, never a sum.
+        assertEquals(
+            "2,000 moved to Trash. 500 items stay on this phone, checked until 15 Jan, not moved yet.",
+            line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 2_000, notMoved = 500, landedEarlier = 5)),
+        )
         assertEquals("200 items stay on this phone, checked until 15 Jan.", line(MoveEnd.DECLINED))
         assertEquals("The next batch was not allowed. 200 items stay on this phone, checked until 15 Jan.", line(MoveEnd.DECLINED, base.copy(moved = 400)))
         assertEquals(

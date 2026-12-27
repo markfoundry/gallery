@@ -189,6 +189,13 @@ class FreeUpUiGuardTest {
     }
 
     @Test
+    fun aScreenReaderIsNeverLeftAtAnOldCountOfAMove() {
+        val screen = ui().single { it.first == "ui/freeup/FreeUpScreen.kt" }.second
+        // A count that came inside the gap is said when the gap is over: the screen waits it out and then says the line as it is.
+        assertTrue(screen.contains("delay(ProgressSpeech.untilNextMs(lastAt, now) ?: return@LaunchedEffect)"))
+    }
+
+    @Test
     fun theHostLetsGoOfTheShellsRequestsWhenTheScreenThatGaveThemIsGone() {
         val host = ui().single { it.first == "ui/freeup/FreeUpHost.kt" }.second
         assertTrue(host.contains("DisposableEffect(host, actions) { onDispose { if (actions != null) host.releaseRequests(actions) } }"))
