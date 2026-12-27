@@ -463,6 +463,8 @@ class BucketBackupTarget(
                 }
             }
             closed = true
+            // The file's own key and the chunk that was held in memory are zeroed, and nothing more is sealed with them.
+            sealing.close()
         }
     }
 
@@ -476,7 +478,10 @@ class BucketBackupTarget(
         }
     }
 
-    override fun release() = keys.wipe()
+    override fun release() {
+        keys.wipe()
+        code.wipe()
+    }
 
     override fun noteEnd(result: BackupResult): Int = state.setUnreachableRuns(BackupEndings.unreachableAfter(state.unreachableRuns(), result))
 

@@ -196,10 +196,11 @@ class CloudSetupFlow(
             discarded = true
             attempt.cancel()
             master.fill(0)
+            code.wipe()
         }
 
-        /** A copy of the key for the confirm step (the caller wipes it), or null when this was discarded. */
-        internal fun copyOfMaster(): ByteArray? = synchronized(lock) { if (discarded) null else master.copyOf() }
+        /** Copies of the code and the key for the confirm step (the caller wipes both), taken under one lock, or null when this was discarded: a step never works on what a discard zeroes. */
+        internal fun copies(): Pair<CloudCode, ByteArray>? = synchronized(lock) { if (discarded) null else code.copy() to master.copyOf() }
     }
 
     fun newCode(look: Look.NewRepository): Pending = Pending(CloudCode.generate(), CloudRepo.newMaster(), look.attempt)
@@ -224,11 +225,11 @@ class CloudSetupFlow(
     fun finishNew(pending: Pending, typedLastFour: String): Finished {
         if (!pending.code.matchesLastFour(typedLastFour)) return Finished.WrongLastFour
         val a = pending.attempt
-        val master = pending.copyOfMaster() ?: return Finished.Cancelled
+        val (code, master) = pending.copies() ?: return Finished.Cancelled
         try {
-            return leftIfCancelled(a) { when (val made = CloudSetup.create(a.s3, pending.code, master, live = { a.live })) {
+            return leftIfCancelled(a) { when (val made = CloudSetup.create(a.s3, code, master, live = { a.live })) {
                 // A repository made now holds none of the files a ledger of the same place remembers.
-                CloudSetup.Created.Done -> keep(a, pending.code, master, clearLedger = true, clearLocal = true)
+                CloudSetup.Created.Done -> keep(a, code, master, clearLedger = true, clearLocal = true)
                 CloudSetup.Created.Cancelled -> Finished.Cancelled
                 CloudSetup.Created.EmptyKey -> EMPTY_KEY
                 CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
@@ -236,6 +237,7 @@ class CloudSetupFlow(
             } }
         } finally {
             master.fill(0)
+            code.wipe()
         }
     }
 
@@ -255,16 +257,21 @@ class CloudSetupFlow(
             is CloudCode.Parsed.BadCharacter -> return Finished.WrongCode("\"${p.char}\" is not used in a code.")
         }
         val a = look.attempt
-        return leftIfCancelled(a) {
-            when (val opened = CloudSetup.open(a.s3, code)) {
-                is CloudSetup.Opened.Ok -> try {
-                    keepOpened(a, look, code, opened.master)
-                } finally {
-                    opened.master.fill(0)
+        try {
+            return leftIfCancelled(a) {
+                when (val opened = CloudSetup.open(a.s3, code)) {
+                    is CloudSetup.Opened.Ok -> try {
+                        keepOpened(a, look, code, opened.master)
+                    } finally {
+                        opened.master.fill(0)
+                    }
+                    CloudSetup.Opened.WrongCode -> Finished.WrongCode("That is not the recovery code of this backup.")
+                    is CloudSetup.Opened.Failed -> words(opened.why).let { Finished.Problem(it.title, it.body) }
                 }
-                CloudSetup.Opened.WrongCode -> Finished.WrongCode("That is not the recovery code of this backup.")
-                is CloudSetup.Opened.Failed -> words(opened.why).let { Finished.Problem(it.title, it.body) }
             }
+        } finally {
+            // The typed code was parsed into bytes for this one try: a wrong one is typed again, a right one is kept sealed.
+            code.wipe()
         }
     }
 
@@ -287,6 +294,7 @@ class CloudSetupFlow(
         // key or another place makes it somebody else's.
         val samePlace = sameKey && stored?.targetId == targetIdOf(a)
         stored?.master?.fill(0)
+        stored?.code?.wipe()
         return keep(a, code, master, clearLedger = !sameKey, clearLocal = !samePlace)
     }
 

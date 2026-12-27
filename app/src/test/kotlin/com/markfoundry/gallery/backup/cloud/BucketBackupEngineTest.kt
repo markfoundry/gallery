@@ -324,6 +324,30 @@ class BucketBackupEngineTest {
     }
 
     @Test
+    fun aReleasedTargetAlsoZeroesTheRecoveryCodeItWasGiven() {
+        val mine = rig.code.copy()
+        val target = rig.target(code = mine)
+        engine(target).run(listOf(phone.add(1)))
+        assertTrue("the code is in use during the run", mine.secret.any { it != 0.toByte() })
+        target.release()
+        assertTrue("and gone when the run is over", mine.secret.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun aFileThatIsDiscardedZeroesItsSealingKeyAndTakesNoMoreBytes() {
+        val target = rig.target()
+        val file = target.startFile(phone.add(1, size = 500))
+        file.output.write(ByteArray(100) { 7 })
+        file.discard()
+        // Nothing more is sealed under the file's own key: the stream is closed (its key and its held chunk zeroed), so a write after the discard is refused.
+        try {
+            file.output.write(ByteArray(10))
+            fail("a discarded file took more bytes")
+        } catch (_: java.io.IOException) {
+        }
+    }
+
+    @Test
     fun noConsentAtAllSendsNothing() {
         rig.consent = false
         val r = engine(rig.target()).run(listOf(phone.add(1)))

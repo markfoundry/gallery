@@ -24,6 +24,16 @@ class CloudCodeTest {
     }
 
     @Test
+    fun aWipedCodeIsZerosAndACopyOfItIsUntouched() {
+        val code = CloudCode.generate()
+        val copy = code.copy()
+        val text = code.text
+        code.wipe()
+        assertTrue(code.secret.all { it == 0.toByte() })
+        assertEquals("the copy is another array", text, copy.text)
+    }
+
+    @Test
     fun aMistypedCodeIsABadChecksumAndAShortOneIsToldItsLength() {
         val code = CloudCode.generate()
         val chars = code.text.replace("-", "").toCharArray()

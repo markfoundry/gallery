@@ -152,13 +152,15 @@ class CloudSetupFlowTest {
     fun aBackPressAfterTheKeyObjectWasWrittenWritesNoRepoJsonAndKeepsNothing() {
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
+        val text = pending.code.text
         rig.server.onRequest = { if (it.method == "PUT" && it.key == "k") pending.discard() }
         assertEquals(CloudSetupFlow.Finished.Cancelled, flow.finishNew(pending, pending.code.lastFour))
         assertEquals(listOf("k"), writes().map { it.key })
         assertFalse(rig.server.objects.containsKey("repo.json"))
         assertFalse(secrets.exists())
-        // The key that went into the object was the real one (a copy taken before the discard), never zeros.
-        assertTrue(CloudRepo.unwrapMaster(pending.code, rig.objectBytes("k")).any { it != 0.toByte() })
+        // The key that went into the object was the real one under the real code (copies taken before the discard), never zeros.
+        val real = (CloudCode.parse(text) as CloudCode.Parsed.Ok).code
+        assertTrue(CloudRepo.unwrapMaster(real, rig.objectBytes("k")).any { it != 0.toByte() })
     }
 
     @Test

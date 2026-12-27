@@ -28,4 +28,21 @@ class RecoveryCodeScreensGuardTest {
         assertTrue("the activity's window", dialog.contains("VaultSecureWindow()"))
         assertTrue("a dialog is a window of its own", dialog.contains("SecureFlagPolicy.SecureOn"))
     }
+
+    @Test
+    fun theRecoveryCodeDialogZeroesTheMasterKeyItLoadsAndTheCodeWhenItGoes() {
+        val dialog = body("ui/backup/BackupEntry.kt", "RecoveryCodeDialog")
+        assertTrue("the master key that comes with the code is zeroed at once: $dialog", dialog.contains("saved.master.fill(0)"))
+        assertTrue("the code's bytes go with the dialog", dialog.contains("onDispose { code?.wipe() }"))
+    }
+
+    @Test
+    fun everyPlaceThatLoadsTheSavedSecretsZeroesTheCodeAsWellAsTheMasterKey() {
+        val flow = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudSetupFlow.kt" }.second)
+        val existing = flow.substringAfter("fun finishExisting(").substringBefore("\n    fun ").substringBefore("private fun keepOpened")
+        assertTrue("a typed code is wiped after its one try: $existing", Regex("""finally\s*\{\s*code\.wipe\(\)""").containsMatchIn(existing))
+        assertTrue("the secrets read to compare keys give up their code", flow.contains("stored?.code?.wipe()"))
+        val stores = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudStores.kt" }.second)
+        assertTrue("a run that cannot start gives up the code it loaded", stores.contains("secrets?.code?.wipe()"))
+    }
 }

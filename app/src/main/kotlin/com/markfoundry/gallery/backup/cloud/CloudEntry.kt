@@ -265,7 +265,11 @@ object CloudRepo {
     /** The master key, or [CloudCryptoException] for a wrong code or a changed object. */
     fun unwrapMaster(code: CloudCode, keyObject: ByteArray): ByteArray {
         val plain = CloudSeal.open(code.secret, CloudFormat.KIND_KEY, CloudFormat.NO_ID, keyObject)
-        if (plain.size != 33 || plain[0].toInt() != CloudFormat.VERSION) throw CloudCryptoException("the key object is not one of ours")
-        return plain.copyOfRange(1, 33)
+        try {
+            if (plain.size != 33 || plain[0].toInt() != CloudFormat.VERSION) throw CloudCryptoException("the key object is not one of ours")
+            return plain.copyOfRange(1, 33)
+        } finally {
+            plain.fill(0)
+        }
     }
 }

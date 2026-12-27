@@ -136,6 +136,7 @@ object CloudSession {
         val secrets = CloudStores.secrets(app).load()
         cannotStart(config, secrets)?.let {
             secrets?.master?.fill(0)
+            secrets?.code?.wipe()
             return Made.Cannot(it)
         }
         checkNotNull(secrets)

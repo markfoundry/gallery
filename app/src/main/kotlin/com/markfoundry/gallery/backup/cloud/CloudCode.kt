@@ -24,6 +24,14 @@ class CloudCode private constructor(internal val secret: ByteArray) {
     /** Each group spelled out for TalkBack: "K, 7, Q, M". */
     fun forSpeech(): List<String> = groups.map { it.toList().joinToString(", ") }
 
+    /** Another [CloudCode] of the same bytes, for a step that must not be zeroed under by the one it was copied from. */
+    fun copy(): CloudCode = CloudCode(secret.copyOf())
+
+    /** Zeroes the code's bytes: the caller is done with it (a wiped code opens nothing). The text it was shown as is a String, which cannot be wiped. */
+    fun wipe() {
+        secret.fill(0)
+    }
+
     /** Never print the code by accident. */
     override fun toString(): String = "CloudCode(hidden)"
 

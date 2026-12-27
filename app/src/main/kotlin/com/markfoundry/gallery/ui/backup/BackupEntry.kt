@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -585,7 +586,11 @@ private fun RecoveryCodeDialog(cloud: CloudConfig, onDismiss: () -> Unit) {
     VaultSecureWindow()
     val context = LocalContext.current
     val activity = LocalActivity.current
-    val code by produceState<com.markfoundry.gallery.backup.cloud.CloudCode?>(null) { value = withContext(Dispatchers.IO) { CloudStores.secrets(context).load()?.code } }
+    // Only the code is wanted: the master key that comes with it is zeroed at once, and the code's own bytes go when the dialog does.
+    val code by produceState<com.markfoundry.gallery.backup.cloud.CloudCode?>(null) {
+        value = withContext(Dispatchers.IO) { CloudStores.secrets(context).load()?.let { saved -> saved.master.fill(0); saved.code } }
+    }
+    DisposableEffect(Unit) { onDispose { code?.wipe() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(CloudText.SHOW_CODE_TITLE) },
