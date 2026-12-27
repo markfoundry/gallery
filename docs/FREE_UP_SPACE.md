@@ -423,21 +423,31 @@ process is dropped when nothing of it is in Trash any more, and a new process re
 **What the code holds to** (guards in `FreeUpUiGuardTest`, controller and page tests):
 - The only call that can move a photo is `engine.move`, inside `confirmMove`, which does nothing unless the confirm is up, no
   move runs and nothing is busy. `confirming` is set in one place (the Move button) and the dialog's Back and outside tap are
-  Cancel. The dialog is the dot kit's, has two buttons and no tick box.
+  Cancel. The dialog is the dot kit's (the one `AlertDialog` of the feature, the kit's import pinned), has two buttons and no tick
+  box in any file (the folder sheet's boxes and the two Keep switches are the only ones, and are pinned as such). Every state change
+  goes through `FreeUpController.change`, which drops `confirming` unless the Ready page with checked copies is the page in front,
+  so a confirm that a check, a refusal or a result hid never comes back by itself. The guard counts every `.move(` (any receiver,
+  split over lines, or none) in `ui/freeup/`: exactly one, the engine's, in `confirmMove`.
 - No screen has a delete or write path of its own: no `.trash(`, `.restore(`, `deletePermanently`, `ContentResolver`,
   `MediaStore`, `createDeleteRequest`; `MediaActions` is used only to make the requests the engine is handed
-  (`freeUpRequests()`), and `FreeUp.engine(` is reached from the host and the card only.
+  (`freeUpRequests()`), and `FreeUp.engine(` is reached from the host and the card only. The one pass-through is
+  `ForwardingRequests` (round 2): the move is handed the shell's requests once and the activity can be made again in the middle of it,
+  so each call looks up the requests the screen holds now; the guard allows exactly its two calls (`current().trash(items)`,
+  `current().restore(items)`) and the engine's guard names it.
 - Choose never wakes the drive: it reads the ledger and the library (`offer`), and asks the drive's root only on the Check tap,
   on Try again, or when the offer cannot be had. A drive that is not connected is said when Check is tapped. The card never asks.
 - A second tap does nothing at every step (`busy`, `move != null`, the engine's own double-start guards). Back while moving asks
-  the move to stop after its batch and keeps the screen until it ends.
+  the move to stop after its batch and keeps the screen until it ends: the system Back and the top bar's arrow are both
+  `FreeUpController.back()`, and leaving the app (`ON_STOP`) asks the same stop.
 - The words: what happens, what stays, how to undo (Trash 30 days, Put them back), what "only copy" means (on Choose, Ready, the
   confirm, Freed up); "Empty Trash to get the space now" and an Open Trash button, never an empty button of its own; no
   pre-ticked "I understand"; no people wording; the app's name only through `AppInfo.NAME`; "favorite" spelling.
 
 **Choices made while building.**
-- *Put back from the copy* (design 2.5, `FreeUpState.RESTORED`) is not built: the engine has no function for it. Freed up lists
-  the items by month with a line on how to copy one back by hand (open the drive on a computer, or add it in Drives and folders).
+- *Put back from the copy* (design 2.5, `FreeUpState.RESTORED`) is not built: the engine has no function for it, and the owner has
+  not waived it. Until that is decided Freed up lists the items by drive and month, each row with the folder and name of its copy
+  on the drive (only on that screen: never in a log, a notification or the card) and an "Open <drive>" action that opens the Drives
+  browser at that folder, and it says what comes back and what does not (below, "Round 2 of the screens review").
 - *A card in the phone versus a USB drive* cannot be told apart (only the volume id is known), so the card warning is a
   conditional line on Choose: "If <drive> is a memory card in this phone, the copy is lost with the phone."
 - *Media management* is allowed, not required: Ready says how many system confirmations to expect (one per 200 items) and offers
@@ -456,6 +466,76 @@ screen's own `recover(requests)` runs once when it opens. *Not done, on purpose*
 with media management off, only when an item's bytes changed in Trash). It would have to live in `actions/` (`rememberMediaActions`),
 which this branch does not touch, and Android's dialog already names the app and the count; if one is wanted, it is a short plain
 line there ("An item you moved to Trash changed since. Android asks to put it back.") shown once, before the request.
+
+**Round 2 of the screens review** (27 Dec, after an Opus review of the screens: 1 P1, 12 P2, P3s). Each item, what was done:
+- *P1, Freed up named the wrong drive.* `engine.freed()` returns the records of every target, and the screen passed the current
+  drive's name for all of them. `FreedList.page` now groups by the record's own `target` and `stamp`: the current backup drive first,
+  with its name; every other drive is "the drive they were backed up to" in its title, its only-copy line and its way back, and its own
+  days of checking. A record carries no name for its drive (`FreeUpRecord` keeps `target`, `stamp`, `destPath`, `verifiedAt`,
+  `freedAt`; `FreeUpDestination.name` is the current one only), so nothing else can be said of an old drive: **a `destName` on the
+  record, written when its check passes, would let the screen name each drive** (a request for the engine side).
+- *P2, "Go on", "Try again" and "Move N to Trash" on a result did nothing visible.* `askMove` now lets the result go (and `choosing`),
+  so the Ready page builds the confirm through its one path. `confirming` is kept only while that page is in front
+  (`FreeUpController.change`), so a confirm hidden by a check, a refusal, a result or copies that ran out does not come back later.
+- *P2, recovery once per activity.* Every `open()` settles again (`recover(null)`, from MediaStore and the bytes, no request); the
+  first one of the process also gives `recover` the requests for a Restore. While `summary.moving > 0` the page reads again every 4 s,
+  at most 45 times, and not after the screen is left.
+- *P2, "Go on" after a restart checked with the defaults.* On Ready "Go on" opens Choose (the choices are shown, then "Go on" there
+  starts the check with them). Until the engine offers a getter for the saved `options.json`, this is the safe way; with one, Ready
+  could continue straight away.
+- *P2, a move that threw said "Nothing was moved."* It builds its result from the summary after the move (what is in Trash now that was
+  not before, and what waits), says "Android has not answered yet", and a headline of "Waiting for Android" when nothing is in Trash
+  yet; "Nothing new was moved." when only earlier requests landed.
+- *P2, leaving mid-move.* The top bar's arrow is the same `FreeUpController.back()` as the system Back (stop after the batch, stay),
+  and `ON_STOP` asks the stop too. Assumption not verified on a phone: Android's Trash dialog leaves this activity started (it is
+  a dialog over it); if some Android shows it as a full activity, a big move stops after each batch and "Go on" continues it.
+- *P2, "backed up very recently".* The row says: "backed up in the last day or since the phone last started. Restart the phone, or
+  unplug <drive> and plug it in again while Free up space is open, then check again after a day."
+- *P2, location access off was a dead end.* "Allow photo locations" asks for `ACCESS_MEDIA_LOCATION` at runtime and asks the engine
+  again; when Android will not ask again the button becomes "Open settings". The same button is on a check or a move that lost the
+  access.
+- *P2, big moves without media management on Android 16.* Chunking above the 2,000-Uri cap is the engine's. The screens never claim
+  "all": a move that ended `DONE` with `notMoved > 0` says "2,000 of 2,500 moved to Trash. 500 items stay on this phone, not moved yet"
+  with a Move button for the rest, and "Put them back" says "Put back 120 of 200 items. The rest are still in Trash."
+- *P2, TalkBack hears nothing when a move succeeds.* The Result headline is a polite live region (the notes are banners, which already
+  are); the progress line is said at first sight, at each tenth, at the end and otherwise at most every 6 s (`ProgressSpeech`). Not
+  heard on a screen reader (none on the emulator).
+- *P2, README and the Play text said the app never deletes anything.* README.md (the Back up line and the FAQ) and
+  docs/play/PERMISSIONS.md (the usage text and Script F) now say the backup never deletes, and that Free up space is a separate step the
+  user starts, that moves only photos whose copy was read back and matched, to Trash first, with 30 days. `BackupEntry` (its two
+  lines) is left for the cloud merge. For a cloud destination: `FreeUpRefusal` has **no cloud value** (`FreeUpRules` returns
+  `NO_DESTINATION` when `treeUri` is null), so a screen cannot say it; its words are ready, "Free up space works with a drive backup
+  for now", for when the engine adds `FreeUpRefusal.CLOUD_DESTINATION`. Meanwhile the `NO_DESTINATION` line no longer says "Back up
+  first", which a bucket user would have read as false: "Back up to a USB drive or a memory card first. Free up space removes only photos
+  with a checked copy on one."
+- *P2, put back from the copy.* Not built (the engine has no call). Each Freed up row shows the folder and name of its copy
+  (`FreeUpText.freedCopyAt`, on that screen only) and "Open <drive>", which opens the Drives browser at that folder:
+  `DriveLocation.inside(tree, folder)` writes the folder's document ids for the system's storage provider and falls back to the
+  drive's root for any other provider; the entry carries the tree and folder in its nav entry's saved state and uses them once. If the
+  drive is not in "Drives and folders" it is added first (read access, the tree the backup already holds; nothing on it changes),
+  because the browser ends a visit to a folder that is not in that list. What the screen says about getting a photo back: still in
+  Trash, "Put them back" or Restore in Trash; already emptied, copy it from the drive with "Copy to phone". What "Copy to phone"
+  does and does not bring back, read from `DriveCopier`/`LibraryCopies.insertFrom` and not driven on a device: the bytes are copied
+  as they are (the picture and the date and place inside the file are the same, which the check proved by hash); the file lands as
+  a new item in `Pictures/<name of the folder it is copied from>/` (videos fall back to `Movies/`); a file with the same name and size
+  already there is skipped; **not restored**: the old folder (DCIM/Camera), its albums, tags, favorite mark, memory-cover use and any
+  date set in Photos (all keyed by the old item), and its modified date is the copy's. Not verified: what date the library shows for
+  the new item.
+- *P3.* The move's requests are looked up at each call (`ForwardingRequests`) and handed over while the screen composes, before its
+  first read. Words: "check them again before moving", "about 49 times in all", the plurals for one (kept rows, left lines, a no),
+  a blank drive name at the start of a sentence, a year in "checked between" days, "noticed gone on" for the freed date (the record's
+  `freedAt` is when recovery saw the row gone, not when Trash was emptied), the stopped count (a late landing counts in both numbers),
+  the busy line (another window), a resumed check ("Android paused the check. It starts again by itself.", not "if a backup is
+  running"), "Checking moves nothing." on Choose, and what the confirm says of favorites and private folders: from what the check was
+  started with in this process, or after a restart "Favorites and photos in private folders are moved too if you chose to check them."
+  (**a count of verified favorites and private items on `FreeUpSummary` would let it say what is true after a restart**).
+  Layout: the confirm scrolls, names wrap, a disabled banner action looks disabled (`BannerAction.disabled`), the Cleanup card is
+  also there when the analysis failed, leads when there is nothing to clean up and reads its line once for the screen, the card and
+  Freed up open once (`launchSingleTop`), and the check's two notifications open Free up space (`AppLaunch.intent(context, route)`,
+  one route allowed). Guards: every `.move(` is counted, tick boxes and the kit's dialog are pinned in every file, the harness
+  permission (`android:permission="android.permission.DUMP"`) is pinned, no name is cut short, every way to the screens opens it
+  once. *Not changed*: "Put them back" is shown while the summary has something in Trash (`s.inTrash > 0`) and the move moved
+  something; a count of this move's items still in Trash would make it exact, and the engine has none.
 
 **Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 141): `FreeUpTextTest` (22, every sentence and plural),
 `FreeUpPagesTest` (51, every step, refusal and failure state), `FreeUpControllerTest` (50, on `FakeFreeUpEngine` which records
