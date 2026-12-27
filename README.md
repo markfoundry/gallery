@@ -4,7 +4,7 @@ A photo gallery for Android that works on your phone.
 
 *Photos is a working name. The final name is not chosen yet.*
 
-Photos is for people who want to look through, sort and edit their pictures without handing them to anyone. There is no account, no ads and no analytics. Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent.
+Photos is for people who want to look through, sort and edit their pictures without handing them to anyone. There is no account, no ads and no analytics. Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent. The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but Photos does not encrypt it, so keep anything private out of it.
 
 ## Why use it
 

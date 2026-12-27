@@ -149,9 +149,14 @@ class PrivacyClaimsTest {
     fun everyPageThatDescribesTheCloudBackupSaysTheProviderSeesTheFolderName() {
         val sentence = "folder name you give the backup is part of the address of each request"
         val pages = listOf("README.md", "PRIVACY.md", "site/index.html", "site/privacy.html", "docs/play/PRIVACY-POLICY.md")
-        // Where each page says it: the README and the site say what is sent in their privacy paragraph and again in the FAQ answer; the others once.
-        val times = mapOf("README.md" to 2, "PRIVACY.md" to 1, "site/index.html" to 2, "site/privacy.html" to 1, "docs/play/PRIVACY-POLICY.md" to 1)
+        // Where each page says it: wherever a page names the key ID of a backup request it says the folder name in the same place. The README says it in its opening
+        // paragraph, its privacy paragraph and the FAQ answer; the site in its description, its opening, its privacy paragraph and the FAQ answer; the others once.
+        val times = mapOf("README.md" to 3, "PRIVACY.md" to 1, "site/index.html" to 4, "site/privacy.html" to 1, "docs/play/PRIVACY-POLICY.md" to 1)
         val wrong = pages.filter { Regex(Regex.escape(sentence)).findAll(text(it)).count() != times.getValue(it) }
+        // ... and each line that names the key ID names the folder name too (the old pages listed the key ID in three lines that did not).
+        for (path in pages) text(path).lines().filter { "A backup request carries the key ID" in it }.forEach {
+            assertTrue("$path: a line that names the key ID names the folder name: ${it.take(80)}", sentence in it)
+        }
         assertTrue("These pages do not say the provider sees the folder name as often as they describe what a backup sends: $wrong", wrong.isEmpty())
         for (path in pages) assertTrue("$path says who sees it", Regex("(?s)" + Regex.escape(sentence) + ".{0,160}provider sees it").containsMatchIn(text(path)))
         for (path in listOf("README.md", "site/index.html")) {
