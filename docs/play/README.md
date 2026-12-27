@@ -92,7 +92,7 @@ The working name "Photos" is written by hand in many places, so the change is mo
 |---|---|---|
 | `app/src/main/res/values/strings.xml` line 3 | `app_name`. The launcher label (`AndroidManifest.xml` `android:label`) and the screens that read `R.string.app_name` follow | builders |
 | `ui/settings/AboutPage.kt` | Delete the "Working name" row. Licence and Network rows: new text in `LEGAL.md` section 5.3 | builders |
-| `net/ModelGateway.kt` line 47 | `USER_AGENT = "Photos-model-download"`. If it changes, also `net/ModelGatewayTest.kt` (line 139), `net/ModelDownloaderTest.kt` (line 97), `docs/models.md` (lines 418, 503, 510), `PRIVACY.md` (line 116), `docs/play/PRIVACY-POLICY.md` (section "The one network use") and `site/privacy.html` | builders |
+| `net/ModelGateway.kt` line 47 | `USER_AGENT = "Photos-model-download"`. If it changes, also `net/ModelGatewayTest.kt` (line 139), `net/ModelDownloaderTest.kt` (line 97), `docs/models.md` (lines 418, 503, 510), `PRIVACY.md` (line 116), `docs/play/PRIVACY-POLICY.md` (section "Network use") and `site/privacy.html` | builders |
 | About 111 files under `app/src/main` and 35 under `app/src/test` | Hard-coded "Photos" in user-visible text (for example `ui/models/ModelsText.kt`, `ui/dates/DateEditText.kt`, `ui/vault/VaultCopy.kt`, `convert/ConvertText.kt`) and the tests that assert it. Use `stringResource(R.string.app_name)` or one shared constant for the ones that mean the app, so the next rename is one line | builders (one pass, one owner) |
 | `NOTICE` lines 1 and 163 | "Photos (working name)" and "Photos runs it the way rembg does" | builders |
 | `README.md` (about 40 mentions), `PRIVACY.md` (18), `site/index.html` (22) | The name, the title and the "A final name" line under "Coming next" | builders |
@@ -114,7 +114,7 @@ The docs were written against main b309490 and updated for aa92dc7 (the pack mer
 | `feat/icon3d` merged | `LISTING.md` section 7 (feature graphic uses the final icon). `TARGET-AUDIENCE.md` section 4 (the icon must not look child-directed). The listing icon is a 512 by 512 32-bit PNG up to 1024 KB (CONFIRMED) |
 | `feat/playtech` merged | `ACCOUNT-AND-RELEASE.md` sections 5 and 6 (script names, the check). The merged-manifest allow-list must still equal the table in `PERMISSIONS.md` section 1. Whether conversion uses `mediaProcessing` |
 | Cutout reads the downloaded file (finding F1 fixed on `feat/cutoutdl`) | `assets/models/cutout_u2netp.onnx` is gone, `ml/cutout/CutoutAndroid.kt` reads the download through `CutoutModelSource`, the first use shows the consent sheet. `DATA-SAFETY.md` section 9 F1 can be removed once merged |
-| Any change to the model downloads, the hosts or the headers | `PRIVACY-POLICY.md` section "The one network use", `DATA-SAFETY.md` sections 4 and 5, the in-app consent sheet |
+| Any change to the model downloads, the hosts or the headers | `PRIVACY-POLICY.md` section "Network use", `DATA-SAFETY.md` sections 4 and 5, the in-app consent sheet |
 | Store name chosen | Replace `<app name>` in every file; re-run the Play search, domain and trademark checks on the exact string |
 
 ## Findings: documents and code that disagree (25 Dec 2026, main aa92dc7)

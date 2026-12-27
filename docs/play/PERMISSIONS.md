@@ -68,7 +68,7 @@ None of these has a Console declaration that I could find. Keep the text ready f
 
 `ACCESS_MEDIA_LOCATION`:
 
-> Android hides the GPS tag in a photo unless this permission is held. The app reads the place a photo was taken (from the user's own photos, on the device) to show the Map and Trips, and to keep or remove the location when the user saves, copies or shares a photo. Sharing removes the location by default. The places stay in a file on the phone and are never sent anywhere.
+> Android hides the GPS tag in a photo unless this permission is held. The app reads the place a photo was taken (from the user's own photos, on the device) to show the Map and Trips, and to keep or remove the location when the user saves, copies or shares a photo. Sharing removes the location by default. The places stay in an index file on the phone, and the app sends them nowhere itself. They are also inside each photo's file, so a cloud backup the user sets up carries them, encrypted with the file.
 
 `READ_EXTERNAL_STORAGE` (max SDK 32): the same library access on Android 11 and 12, where the media permissions do not exist.
 
