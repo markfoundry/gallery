@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup
 
+import com.markfoundry.gallery.backup.cloud.CloudFailure
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupLayout
 import com.markfoundry.gallery.domain.BackupPlanner
@@ -62,6 +63,9 @@ sealed interface BackupEnd {
 
     /** The photos cannot be read: the permission is off, or the library did not answer. */
     data object NoLibraryAccess : BackupEnd
+
+    /** A cloud destination cannot be used, or is full ([why]); see [com.markfoundry.gallery.backup.cloud.CloudWhy]. */
+    data class Cloud(val why: com.markfoundry.gallery.backup.cloud.CloudWhy) : BackupEnd
 }
 
 data class BackupResult(
@@ -75,6 +79,10 @@ data class BackupResult(
     val remaining: Int,
     /** Files the drive refuses for their size (over 4 GiB on FAT32): left alone until they change. */
     val skipped: Int = 0,
+    /** Files a bucket's index lists that the bucket no longer holds, not put right by this run: a loss. */
+    val lost: Int = 0,
+    /** Index segments of a bucket that cannot be read, or whose numbers no segment carries: the list of what is in the bucket is incomplete (the files are not necessarily gone). */
+    val damaged: Int = 0,
 )
 
 /**
@@ -133,6 +141,9 @@ class BackupEngine(
         data object TooBig : Attempt
     }
 
+    /** A bucket: files by id, no folders or names to claim, and a ledger that is believed (see [KeyedTarget]). Null for a drive. */
+    private val keyed: KeyedTarget? = target as? KeyedTarget
+
     fun run(sources: List<BackupSource>, control: BackupControl = BackupControl()): BackupResult {
         var copied = 0
         var already = 0
@@ -152,7 +163,7 @@ class BackupEngine(
                     // The run's own ending is what counts; the line "Last backup" waits for room.
                 }
             }
-            return BackupResult(end, copied, already, failed, bytes, remaining, skipped)
+            return BackupResult(end, copied, already, failed, bytes, remaining, skipped, keyed?.lostCount() ?: 0, keyed?.damagedCount() ?: 0)
         }
 
         try {
@@ -160,14 +171,29 @@ class BackupEngine(
             if (control.stop()) return result(BackupEnd.Stopped)
             if (!ledger.hasRoom()) return result(BackupEnd.PhoneFull)
             val records = ledger.records(target.id)
-            val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), DrivePresence(target)::isThere)
-            jobs = resolve(plan.pending, records)
+            // A bucket is believed, not listed (a request per file to look for the copy would cost more than the copy), except for what
+            // it found missing when it checked its own index against its objects, a few days apart.
+            fun planJobs(): List<Job> {
+                keyed?.prepare(records.size)
+                val isThere: (BackupRecord) -> Boolean = if (keyed != null) keyed::isThere else DrivePresence(target)::isThere
+                val plan = BackupPlanner.plan(sources, records, ledger.skipped(target.id), isThere)
+                return if (keyed != null) plan.pending.map { Job(it, Dir(emptyList()), it.name, check = false) } else resolve(plan.pending, records)
+            }
+            jobs = planJobs()
             // Listing the drive's folders can take long: a stop asked meanwhile ends the run before anything is written.
             if (control.hold()) return result(BackupEnd.VaultImportOpen)
             if (control.stop()) return result(BackupEnd.Stopped)
-            val toCopy = jobs.filterNot { it.check }
+            var toCopy = jobs.filterNot { it.check }
             var preflighted = toCopy.isNotEmpty()
-            if (preflighted) target.preflight()
+            if (preflighted) {
+                target.preflight()
+                // A destination that found itself wiped (a bucket without its key object) was planned from rows that are not true: asked again, planned again.
+                if (keyed?.needsReplan() == true) {
+                    jobs = planJobs()
+                    toCopy = jobs.filterNot { it.check }
+                }
+                keyed?.planned(toCopy.size, records.size)
+            }
             val needed = toCopy.sumOf { it.source.sizeBytes }
             val space = BackupSpace.check(needed, if (toCopy.isEmpty()) null else target.freeBytes())
             if (space is BackupSpace.Refused) return BackupResult(BackupEnd.Refused(space.needed, space.free), 0, 0, 0, 0, jobs.size)
@@ -196,6 +222,15 @@ class BackupEngine(
                 if (control.stop()) return result(BackupEnd.Stopped)
                 val s = job.source
                 val plain = !job.check
+                if (keyed != null && keyed.alreadyHas(s)) {
+                    // Found by its id at the destination (a lost ledger, or a kill before the ledger write): recorded, not written again.
+                    ledger.record(target.id, record(job, job.name))
+                    already++
+                    done++
+                    report(s.name)
+                    goOn(index)?.let { return result(it) }
+                    continue
+                }
                 if (job.check) {
                     when (compare(job, control)) {
                         Compared.Same -> {
@@ -243,13 +278,19 @@ class BackupEngine(
             }
             return result(BackupEnd.Complete)
         } catch (e: TargetUnavailable) {
-            return result(BackupEnd.Unavailable)
+            return result((e as? CloudFailure)?.let { BackupEnd.Cloud(it.why) } ?: BackupEnd.Unavailable)
         } catch (e: TargetFull) {
-            return result(BackupEnd.DriveFull)
+            return result((e as? CloudFailure)?.let { BackupEnd.Cloud(it.why) } ?: BackupEnd.DriveFull)
+        } catch (e: java.io.InterruptedIOException) {
+            // A bucket asked to stop while it was looking at itself (before the first file): nothing is half written.
+            return result(if (control.hold()) BackupEnd.VaultImportOpen else BackupEnd.Stopped)
         } catch (e: TargetReadOnly) {
             return result(BackupEnd.ReadOnly)
         } catch (e: LedgerFull) {
             return result(BackupEnd.PhoneFull)
+        } finally {
+            // However the run ended, a target that holds something back (a bucket's index) puts it down.
+            keyed?.finishRun()
         }
     }
 
@@ -383,7 +424,7 @@ class BackupEngine(
             (!target.keepsModifiedTime || existing.modifiedMs <= 0 || abs(existing.modifiedMs - s.modifiedMs) <= TIME_SLACK_MS)
 
     private fun record(job: Job, name: String) =
-        BackupRecord(job.source.key, job.source.sizeBytes, job.source.modifiedMs, BackupLayout.path(job.dir.folders, name), now())
+        BackupRecord(job.source.key, job.source.sizeBytes, job.source.modifiedMs, keyed?.pathFor(job.source) ?: BackupLayout.path(job.dir.folders, name), now())
 
     /** One file, tried twice. A drive that is gone or full ends the run instead ([TargetUnavailable], [TargetFull]). */
     private fun copyFile(job: Job, control: BackupControl, partial: (Long) -> Unit): Attempt {
@@ -411,7 +452,7 @@ class BackupEngine(
         val source = job.source
         val input = openOrNull(source) ?: return Attempt.Failed
         input.use {
-            val file = target.startFile(job.dir.folders, BackupLayout.tempName(job.name))
+            val file = keyed?.startFile(source) ?: target.startFile(job.dir.folders, BackupLayout.tempName(job.name))
             try {
                 val crc = CRC32()
                 var total = 0L
@@ -441,8 +482,9 @@ class BackupEngine(
                     file.discard()
                     return Attempt.Failed
                 }
-                // Then the drive is asked for the bytes back: what it gives must be what was written.
-                when (readsBackAs(file, crc.value, total, control)) {
+                // Then the drive is asked for the bytes back: what it gives must be what was written. A bucket checks its own
+                // uploads (the server checks every part's hash, the length is asked for after the upload) and is not read back.
+                when (if (file.checkedByTarget) ReadBack.Same else readsBackAs(file, crc.value, total, control)) {
                     ReadBack.Same -> Unit
                     ReadBack.Different -> {
                         file.discard()

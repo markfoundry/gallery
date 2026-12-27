@@ -49,6 +49,20 @@ class BackupExclusionTest {
     }
 
     @Test
+    fun theCloudKeyTheIndexJournalAndTheStateLiveInTheNoBackupFolderAndNothingSharesThem() {
+        val stores = File("src/main/kotlin/com/markfoundry/gallery/backup/cloud/CloudStores.kt").readText()
+        // The three files that hold or belong to a key are made in noBackupFilesDir; only the choices (no key, no code) are in filesDir.
+        for (name in listOf("fun secrets(", "fun journal(", "fun state(")) {
+            val body = stores.substringAfter(name).substringBefore("\n")
+            assertTrue("$name is not in noBackupFilesDir: $body", "noBackupFilesDir" in body && "filesDir," !in body.replace("noBackupFilesDir", ""))
+        }
+        assertTrue(stores.contains("File(context.applicationContext.filesDir, \"cloud.json\")"))
+        // Neither folder is a backed-up domain: every one is excluded above, and the provider shares none of them.
+        val paths = File("src/main/res/xml/file_paths.xml").readText()
+        assertTrue(!paths.contains("cloud") && !paths.contains("no_backup"))
+    }
+
+    @Test
     fun theVaultLivesInTheNoBackupFolderAndNothingSharesItThroughTheFileProvider() {
         val holder = File("src/main/kotlin/com/markfoundry/gallery/vault/android/VaultHolder.kt").readText()
         assertTrue(holder.contains("""File(app.noBackupFilesDir, "vault")"""))

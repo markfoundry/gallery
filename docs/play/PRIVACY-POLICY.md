@@ -21,9 +21,9 @@ Effective <effective date>. App by <developer name>.
 
 ## The short version
 
-- <app name> keeps your photos on your phone. It has no account, no ads and no analytics.
+- <app name> keeps your photos on your phone, and sends copies only to a bucket of your own if you set up a cloud backup. It has no account, no ads and no analytics.
 - <app name> does not collect your data. It has no server of its own, so there is nowhere for your data to go.
-- The app can connect to the internet for one reason: to download model files you choose, so that features like Smart search can run on your phone. It sends none of your photos or data when it does.
+- The app can connect to the internet for two reasons, both only when you choose. One is to download model files, so that features like Smart search can run on your phone; it sends none of your photos or data when it does. The other is a cloud backup that you set up yourself: your photos and videos are encrypted on your phone, with a code only you hold, and sent on an unmetered network (usually Wi-Fi) to a storage bucket you own at a provider you chose. We never receive them and cannot read them. Each backup request carries the key ID of your bucket's key, because the provider needs it to check the request; the application key itself is never sent. The folder name you give the backup is part of the address of each request, so the provider sees it (the network on the way does not: the connection is encrypted) and the app does not encrypt it. Keep anything private out of the folder name.
 - Everything the app makes (indexes, settings, face groups, the Vault) stays in the app's private storage on your phone. Android does not back it up. Uninstalling the app removes it.
 
 ## What the app can see on your phone
@@ -39,7 +39,7 @@ The app asks Android for these. You can see and change each one in Android Setti
 | Fingerprint or face unlock | To open the Vault. The app never sees your fingerprint or face. Android does the check and tells the app yes or no | When you set up the Vault |
 | Notifications | To show progress of a scan, a conversion or a download that you start | When you start one of those |
 | Run in the background | To finish a scan, a conversion, a backup or a download that you start, with a notification | No prompt |
-| Internet | Only to download the model files described below | Nothing connects until you allow a download |
+| Internet | To download the model files described below, and, only if you set it up, for a cloud backup to a bucket of your own | Nothing connects until you allow a download or a bucket |
 
 ## What the app keeps on your phone
 

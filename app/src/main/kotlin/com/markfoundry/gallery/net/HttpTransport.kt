@@ -9,6 +9,8 @@ class HttpResponse(
     val code: Int,
     private val headers: Map<String, String>,
     val body: InputStream?,
+    /** What a bucket said when it did not say 2xx: at most 4 KiB of its error text, to read the error code. Never logged. */
+    val errorBody: ByteArray = ByteArray(0),
     private val onClose: () -> Unit = {},
 ) : Closeable {
     /** The address this answer came from (after redirects); set by the gateway. */
@@ -16,6 +18,9 @@ class HttpResponse(
         internal set
 
     fun header(name: String): String? = headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+
+    /** Whether the answer has any header whose name starts with [prefix] (matched without case). */
+    fun hasHeaderStartingWith(prefix: String): Boolean = headers.keys.any { it.startsWith(prefix, ignoreCase = true) }
 
     override fun close() {
         try {

@@ -733,7 +733,7 @@ object SettingsRegistry {
             listOf("manage media", "special access", "prompt", "dialog", "permission"),
         )
         val internetUse = CardEntry(
-            "internetUse", "Internet use", "Only to download model files you choose. Never your photos or data", Page.PRIVACY,
+            "internetUse", "Internet use", "To download model files you choose, and for a cloud backup you set up and allow. Nothing else", Page.PRIVACY,
             listOf("internet", "network", "offline", "online", "analytics", "tracking", "ads", "cloud", "connect", "permission"),
         )
         // Model downloads (owner decision 12-25). Their state is the consent file (ml/ModelConsent), not AppSettings, so a

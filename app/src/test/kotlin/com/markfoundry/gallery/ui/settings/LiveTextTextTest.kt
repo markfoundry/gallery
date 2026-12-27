@@ -35,7 +35,7 @@ class LiveTextTextTest {
         assertTrue(LiveTextText.LIMITS.contains("spaces"))
         assertTrue(about.contains("6,252"))
         assertFalse(LiveTextText.about(0).contains("0 photos"))
-        assertTrue(LiveTextText.PRIVACY.contains("Nothing leaves this phone"))
+        assertTrue(LiveTextText.PRIVACY.contains("never sends a photo or a word"))
         assertTrue(LiveTextText.STORED.contains("Trash") && LiveTextText.STORED.contains("Vault"))
     }
 

@@ -68,6 +68,33 @@ class LogHygieneTest {
         )
     }
 
+    /** What a cloud log line must never carry: the key, the secret, the code, the master key, or where the bucket is. */
+    private val cloudSecrets = Regex("""\$\{?[A-Za-z0-9_.?!]*(secret|keyId|master|recovery|credentials|password|bucket|host|prefix|endpoint|code\b)[A-Za-z0-9_.?!]*""", RegexOption.IGNORE_CASE)
+
+    private fun inCloudCode(rel: String) =
+        rel.startsWith("backup/cloud/") || rel.startsWith("ui/backup/") || rel.startsWith("net/Bucket") || rel == "backup/BackupWorker.kt" || rel == "domain/CloudConfig.kt"
+
+    @Test
+    fun noCloudLogLineCarriesAKeyASecretTheCodeOrTheBucket() {
+        val hits = messages().filter { (rel, _, _) -> inCloudCode(rel) }.mapNotNull { (rel, line, message) ->
+            val found = cloudSecrets.findAll(message).map { it.value }.toList()
+            if (found.isEmpty()) null else "$rel:$line: ${found.joinToString()} in: ${message.take(110)}"
+        }
+        assertEquals("A cloud log line may say that something happened and its class, never what the key, the code or the bucket is:", emptyList<String>(), hits)
+        // The cloud code does log (a run that cannot be used says why), so this scan has something to look at.
+        assertTrue(messages().any { (rel, _, _) -> rel == "backup/BackupWorker.kt" })
+    }
+
+    @Test
+    fun theCloudLogScanSeesWhatItShould() {
+        for (bad in listOf("key ${'$'}{secrets.keyId}", "code ${'$'}{code.text}", "bucket ${'$'}bucket", "host ${'$'}{config.host}", "m ${'$'}master", "p ${'$'}{config.prefix}")) {
+            assertTrue(bad, cloudSecrets.containsMatchIn(bad))
+        }
+        for (fine in listOf("why=${'$'}{made.why}", "copied ${'$'}{result.copied}", "attempt=${'$'}runAttemptCount", "ended ${'$'}{result.end}")) {
+            assertTrue(fine, !cloudSecrets.containsMatchIn(fine))
+        }
+    }
+
     @Test
     fun theAllowListHasNoStaleEntries() {
         val used = messages().flatMap { (rel, _, message) -> risky.findAll(message).map { rel to it.value } }.toSet()

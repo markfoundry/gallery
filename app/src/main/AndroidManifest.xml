@@ -38,8 +38,10 @@
          model (or turns on Allow model downloads in Settings), every connection goes through net/ModelGateway, only over https
          and only to the hosts of the model catalogue and the download servers they hand the files to (net/HostPolicy).
          ACCESS_NETWORK_STATE lets WorkManager wait for Wi-Fi first (or for any network that is not roaming, when the user allowed
-         mobile data). Nothing else uses the network: no analytics, no crash reports, no update checks, and no photo, face, name
-         or identifier is ever sent. -->
+         mobile data). Cloud backup (owner decision 12-27, docs/CLOUD_BACKUP.md) is the one other use: files encrypted on the phone
+         go to the bucket the user set up and allowed, by host and bucket name, through net/BucketGateway, over https only, on an
+         unmetered network. Nothing else uses the network: no analytics, no crash reports, no update checks, and no plain photo,
+         face, name or identifier is ever sent. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- A library adds this; the app does not need it (work after a reboot is rescheduled on the next app start instead), so it
@@ -152,6 +154,11 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+
+        <!-- The backup notification's Stop button: an explicit intent from the app itself, so it is not exported. It calls the same counted stop as the page's. -->
+        <receiver
+            android:name=".backup.BackupStopReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

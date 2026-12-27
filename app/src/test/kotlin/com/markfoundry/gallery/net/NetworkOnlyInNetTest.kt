@@ -159,10 +159,10 @@ class NetworkOnlyInNetTest {
 
     @Test
     fun theTestOnlyHooksAreNotUsedByTheApp() {
-        // HostPolicy.forTests and JdkTransport(allowCleartext) exist for the unit tests and the debug harness. They are found by
+        // HostPolicy.forTests, BucketPolicy.forLocalTests and JdkTransport(allowCleartext) exist for the unit tests and the debug harness. They are found by
         // their marker, not by name, so a rename cannot hide them; the app builds HostPolicy.production() and JdkTransport().
         val found = hooks()
-        assertEquals("the two hooks are marked: $found", setOf("net/HostPolicy.kt", "net/JdkTransport.kt"), found.map { it.file }.toSet())
+        assertEquals("the three hooks are marked: $found", setOf("net/BucketPolicy.kt", "net/HostPolicy.kt", "net/JdkTransport.kt"), found.map { it.file }.toSet())
         val bad = found.flatMap { hook ->
             appSources().filterNot { it.first == hook.file }.filter { (_, f) ->
                 code(f.readText()).any { (_, l) -> hook.names.any { name -> usesHook(l, name) } }
@@ -185,6 +185,22 @@ class NetworkOnlyInNetTest {
             .flatMap { (rel, f) -> code(f.readText()).filter { (_, l) -> "ModelGateway(" in l && "class ModelGateway" !in l }.map { (_, l) -> rel to l } }
         assertEquals(listOf("ml/ModelRuntime.kt"), made.map { it.first })
         assertTrue(made.single().second, "HostPolicy.production()" in made.single().second && "JdkTransport()" in made.single().second)
+    }
+
+    @Test
+    fun theAppBuildsOneBucketGatewayWithTheDestinationRules() {
+        // The cloud backup's own gateway (docs/CLOUD_BACKUP.md section 10) is made in one place: the policy of the saved host and bucket
+        // (https, port 443, exactly that host), the real transport, and the user's consent read again for every request.
+        val made = appSources().filterNot { it.first.startsWith(net) }
+            .flatMap { (rel, f) -> code(f.readText()).filter { (_, l) -> "BucketGateway(" in l && "class BucketGateway" !in l }.map { (_, l) -> rel to l } }
+        assertEquals(listOf("backup/cloud/CloudStores.kt"), made.map { it.first })
+        assertTrue(made.single().second, "JdkTransport()" in made.single().second)
+        val file = code(appSources().first { it.first == made.single().first }.second.readText()).joinToString("\n") { it.second }
+        assertTrue("the policy must be BucketPolicy.forDestination", "BucketPolicy.forDestination(" in file)
+        assertFalse("a bucket request may never take the model gateway's policy or a test hook", "HostPolicy" in file || "forLocalTests" in file)
+        // A ModelGateway is not given the cloud's gateway, and the cloud gets no model policy.
+        val cloud = appSources().filter { it.first.startsWith("backup/cloud/") }.joinToString("\n") { code(it.second.readText()).joinToString("\n") { l -> l.second } }
+        assertFalse("ModelGateway" in cloud || "HostPolicy" in cloud)
     }
 
     @Test

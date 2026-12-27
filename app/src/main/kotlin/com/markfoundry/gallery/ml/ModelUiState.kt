@@ -28,7 +28,7 @@ data class WorkFailure(val kind: FailureKind, val needed: Long = 0, val free: Lo
                 is NetError.HostNotAllowed, is NetError.InsecureUrl, is NetError.BadUrl, is NetError.TooManyRedirects -> WorkFailure(FailureKind.HOST)
                 is NetError.ConsentRequired -> WorkFailure(FailureKind.NO_CONSENT)
                 is NetError.BadAnswer, is NetError.BadRequestHeader -> WorkFailure(FailureKind.BAD_ANSWER)
-                is NetError.Unreachable -> WorkFailure(FailureKind.NETWORK)
+                is NetError.Unreachable, is NetError.CertificateDates -> WorkFailure(FailureKind.NETWORK)
             }
             DownloadFailure.Cancelled, DownloadFailure.Paused -> WorkFailure(FailureKind.NETWORK)
         }

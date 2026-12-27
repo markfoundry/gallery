@@ -327,7 +327,8 @@ class BackupPassTest {
     fun theRetryRequestCarriesTheShortLinearBackoffAndNeedsNoIdlePhone() {
         val src = code(workerSource)
         val request = Regex("""OneTimeWorkRequestBuilder<BackupWorker>\(\)[\s\S]*?\.addTag\(TAG\)""").find(src)!!.value
-        assertTrue(request.contains("setBackoffCriteria(BackoffPolicy.LINEAR, ScanPolicy.RETRY_MINUTES, TimeUnit.MINUTES)"))
+        // Linear, with the base of BackupScheduler.backoffSeconds (the scan policy's two minutes for a drive, a shorter one for a cloud run: BackupSchedulerTest).
+        assertTrue(request.contains("setBackoffCriteria(BackoffPolicy.LINEAR, backoffSeconds(cloud), TimeUnit.SECONDS)"))
         assertFalse("WorkManager throws for a back-off on work that needs an idle phone", request.contains("setRequiresDeviceIdle"))
     }
 }

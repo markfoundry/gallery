@@ -34,7 +34,7 @@ class ReleaseHygieneTest {
     fun theNetworkPermissionsExplainThemselvesInTheManifest() {
         val at = manifest.indexOf("android.permission.INTERNET")
         assertTrue(at > 0)
-        val before = manifest.substring((at - 900).coerceAtLeast(0), at)
+        val before = manifest.substring((at - 1500).coerceAtLeast(0), at)
         assertTrue("a comment above INTERNET says it is for downloading model files after consent", before.contains("model files") && before.contains("consent"))
     }
 

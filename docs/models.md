@@ -366,8 +366,9 @@ Instrumented tests do not exist yet (no `androidTest` source set, and no Robolec
 
 The owner lifted the rule that the app may never request INTERNET, for one purpose: the app downloads the model files its
 features need, after the user says yes, then runs them offline. The sentence for every screen and
-document is: "Photos can connect to the internet only to download model files you choose. It never sends your
-photos, data or any identifier." The face models above stay inside the app and are not downloaded.
+document was: "Photos can connect to the internet only to download model files you choose. It never sends your
+photos, data or any identifier." (On 27 Dec 2026 it was widened for the owner's cloud backup: see README.md and docs/CLOUD_BACKUP.md.)
+The face models above stay inside the app and are not downloaded.
 
 ### 10.1 Layout
 

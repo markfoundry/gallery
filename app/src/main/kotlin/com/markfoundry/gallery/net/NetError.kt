@@ -34,6 +34,12 @@ sealed class NetError(message: String, cause: Throwable? = null) : IOException(m
     /** The connection failed or broke: offline, a timeout, a reset, a certificate that did not check out. */
     class Unreachable(cause: Throwable) : NetError("The connection failed: ${cause.message ?: cause.javaClass.simpleName}", cause)
 
+    /**
+     * The secure connection failed because the certificate is not valid **at the time the phone's clock says** (not yet valid, or expired): a phone whose
+     * date is far off cannot talk to any bucket. Trying again cannot help until the clock is set, so it is not [retryable].
+     */
+    class CertificateDates(cause: Throwable) : NetError("The certificate is not valid at this phone's date", cause)
+
     /** Whether the same request can work later: a broken connection or a busy server, never a refusal or a missing file. */
     val retryable: Boolean
         get() = when (this) {
