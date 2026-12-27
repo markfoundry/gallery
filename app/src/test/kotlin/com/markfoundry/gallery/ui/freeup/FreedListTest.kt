@@ -23,7 +23,7 @@ class FreedListTest {
         assertEquals("2 items, 5.0 MB", months[0].line)
         assertEquals("1 item, 1.0 MB", months[1].line)
         assertEquals(listOf("IMG_2.jpg", "IMG_3.jpg"), months[0].rows.map { it.name })
-        assertEquals("2.0 MB, freed 15 Jan", months[0].rows[0].detail)
+        assertEquals("2.0 MB, noticed gone on 15 Jan", months[0].rows[0].detail)
     }
 
     @Test

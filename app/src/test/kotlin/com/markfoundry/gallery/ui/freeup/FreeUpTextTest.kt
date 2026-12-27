@@ -4,6 +4,7 @@ import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.freeup.CheckEnd
 import com.markfoundry.gallery.freeup.FreeUpKinds
+import com.markfoundry.gallery.freeup.FreeUpOptions
 import com.markfoundry.gallery.freeup.FreeUpRefusal
 import com.markfoundry.gallery.freeup.FreeUpWhy
 import com.markfoundry.gallery.freeup.KeptReason
@@ -56,7 +57,7 @@ class FreeUpTextTest {
         add(FreeUpText.emptyTrashNow())
         add(FreeUpText.movedHeadline(9_790, US))
         add(FreeUpText.nothingMoved())
-        add(FreeUpText.putBackDone(5, US))
+        add(FreeUpText.putBackDone(5, 8, US))
         add(FreeUpText.backingUpAgain(5, US))
         add(FreeUpText.inTrash(41_000_000_000L, 1_800_000_000L, UTC, US))
         add(FreeUpText.freedLine(9_790, 41_000_000_000L, US))
@@ -148,7 +149,7 @@ class FreeUpTextTest {
         assertEquals("18 not backed up as they are now", FreeUpText.kept(KeptReason.NOT_BACKED_UP_AS_NOW, 18, drive, 30, US))
         assertEquals("7 changed in the last day", FreeUpText.kept(KeptReason.CHANGED_TODAY, 7, drive, 30, US))
         assertEquals(
-            "40 backed up very recently. Check again tomorrow, or after Backup SSD has been unplugged and plugged in again",
+            "40 backed up in the last day or since the phone last started. Restart the phone, or unplug Backup SSD and plug it in again while Free up space is open, then check again after a day",
             FreeUpText.kept(KeptReason.COPY_JUST_WRITTEN, 40, drive, 30, US),
         )
         assertEquals("1 identical to a photo that has the same copy on Backup SSD. Only one of them is offered", FreeUpText.kept(KeptReason.SHARES_A_COPY, 1, drive, 30, US))
@@ -181,7 +182,7 @@ class FreeUpTextTest {
 
     @Test
     fun everyRefusalSaysWhatToDo() {
-        assertEquals("Back up first. Free up space removes only photos with a checked copy.", FreeUpText.refusal(FreeUpRefusal.NO_DESTINATION, drive))
+        assertEquals("Back up to a USB drive or a memory card first. Free up space removes only photos with a checked copy on one.", FreeUpText.refusal(FreeUpRefusal.NO_DESTINATION, drive))
         assertEquals(
             "Backup SSD is on this phone. A copy here does not free space. Back up to a USB drive or a memory card.",
             FreeUpText.refusal(FreeUpRefusal.ON_THIS_PHONE, drive),
@@ -201,12 +202,16 @@ class FreeUpTextTest {
         assertEquals(listOf(FreeUpRefusal.BACKUP_RUNNING), FreeUpRefusal.entries.filter { FreeUpText.refusalAction(it) == null })
         assertEquals(FreeUpAction.TRY_AGAIN, FreeUpText.refusalAction(FreeUpRefusal.NOT_CONNECTED))
         assertEquals(FreeUpAction.BACK_UP_PHOTOS, FreeUpText.refusalAction(FreeUpRefusal.NO_DESTINATION))
-        assertEquals(FreeUpAction.SETTINGS_PAGE, FreeUpText.refusalAction(FreeUpRefusal.LOCATION_ACCESS_OFF))
+        assertEquals(FreeUpAction.ALLOW_LOCATION, FreeUpText.refusalAction(FreeUpRefusal.LOCATION_ACCESS_OFF))
+        assertEquals(FreeUpAction.SETTINGS_PAGE, FreeUpText.refusalAction(FreeUpRefusal.LOCATION_ACCESS_OFF, locationAsked = true))
     }
 
     @Test
     fun aBlankDriveNameReadsAsYourBackupDrive() {
-        assertEquals("your backup drive is not connected. Plug it in to check the copies.", FreeUpText.refusal(FreeUpRefusal.NOT_CONNECTED, ""))
+        assertEquals("Your backup drive is not connected. Plug it in to check the copies.", FreeUpText.refusal(FreeUpRefusal.NOT_CONNECTED, ""))
+        assertTrue(FreeUpText.refusal(FreeUpRefusal.ON_THIS_PHONE, "  ").startsWith("Your backup drive is on this phone."))
+        // In the middle of a sentence it stays as it is.
+        assertTrue(FreeUpText.refusal(FreeUpRefusal.NO_GRANT, "").contains("can no longer open your backup drive."))
     }
 
     @Test
@@ -236,7 +241,7 @@ class FreeUpTextTest {
         assertTrue(only.contains("They stay in Trash for 30 days, and you can put them back."))
         assertTrue(only.contains("Empty Trash to get the space now."))
         assertTrue(only.contains("Backup SSD holds the only copy. Keep it safe."))
-        assertEquals("Checked until 15 Jan, 8:00 AM. After that they are checked again.", FreeUpText.checkedUntil(1_800_000_000_000L, UTC, US).replace(" ", " "))
+        assertEquals("Checked until 15 Jan, 8:00 AM. After that, check them again before moving.", FreeUpText.checkedUntil(1_800_000_000_000L, UTC, US).replace(" ", " "))
     }
 
     @Test
@@ -255,12 +260,12 @@ class FreeUpTextTest {
     @Test
     fun theMediaManagementLineSaysHowManyTimesAndroidWillAsk() {
         assertEquals(
-            "Android asks you to allow this once for every 200 items, 49 times in all. Allow media management to skip that.",
+            "Android asks you to allow this once for every 200 items, about 49 times in all. Allow media management to skip that.",
             FreeUpText.mediaManagement(ManageStatus.NOT_ALLOWED, 9_790, US),
         )
         // Android 11 has no such access: the second sentence is left out.
-        assertEquals("Android asks you to allow this once for every 200 items, 49 times in all.", FreeUpText.mediaManagement(ManageStatus.UNSUPPORTED, 9_790, US))
-        assertEquals("Android asks you to allow this once for every 200 items, once in all.", FreeUpText.mediaManagement(ManageStatus.UNSUPPORTED, 150, US))
+        assertEquals("Android asks you to allow this once for every 200 items, about 49 times in all.", FreeUpText.mediaManagement(ManageStatus.UNSUPPORTED, 9_790, US))
+        assertEquals("Android asks you to allow this once.", FreeUpText.mediaManagement(ManageStatus.UNSUPPORTED, 150, US))
         assertEquals("Media management is allowed, so Android will not ask for each batch.", FreeUpText.mediaManagement(ManageStatus.ALLOWED, 9_790, US))
         assertEquals(49, FreeUpText.batches(9_790))
         assertEquals(1, FreeUpText.batches(200))
@@ -283,7 +288,12 @@ class FreeUpTextTest {
         val base = MoveResult(MoveEnd.DONE, moved = 0, notMoved = 200)
         val until = 1_800_000_000_000L
         fun line(end: MoveEnd, r: MoveResult = base) = FreeUpText.moveEnded(r.copy(end = end), drive, until, UTC, US)
-        assertNull(line(MoveEnd.DONE))
+        assertNull(line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 200)))
+        // Every batch was asked and some were left (more than Android takes at once): said, never left as if all had moved.
+        assertEquals(
+            "2,000 of 2,500 moved to Trash. 500 items stay on this phone, checked until 15 Jan, not moved yet.",
+            line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 2_000, notMoved = 500)),
+        )
         assertEquals("200 items stay on this phone, checked until 15 Jan.", line(MoveEnd.DECLINED))
         assertEquals("The next batch was not allowed. 200 items stay on this phone, checked until 15 Jan.", line(MoveEnd.DECLINED, base.copy(moved = 400)))
         assertEquals(
@@ -297,7 +307,7 @@ class FreeUpTextTest {
         assertEquals(FreeUpText.LOCATION_FIRST, line(MoveEnd.LOCATION_ACCESS_LOST))
         assertEquals("Not enough room on this phone to keep the list.", line(MoveEnd.NO_ROOM))
         assertEquals("Nothing checked is waiting. Check the copies first.", line(MoveEnd.NOTHING_TO_MOVE))
-        assertTrue(line(MoveEnd.BUSY).orEmpty().startsWith("Free up space is busy"))
+        assertTrue(line(MoveEnd.BUSY).orEmpty().contains("maybe in another window"))
         for (end in MoveEnd.entries) if (end != MoveEnd.DONE) assertTrue("$end", line(end) != null)
     }
 
@@ -362,5 +372,67 @@ class FreeUpTextTest {
         assertEquals("6.1 GB of 41.2 GB", FreeUpText.checkBytes(6_100_000_000L, 41_200_000_000L, US))
         assertNull(FreeUpText.checkBytes(0, 0, US))
         assertEquals("Moving 2,000 of 9,790 to Trash", FreeUpText.moving(2_000, 9_790, US))
+    }
+
+    // ---- Round 2 of the review ----
+
+    @Test
+    fun theWordsAgreeWithTheirCountWhenItIsOne() {
+        val one = FreeUpText.kept(KeptReason.NOT_BACKED_UP_AS_NOW, 1, drive, 30, US)
+        assertEquals("1 not backed up as it is now", one)
+        assertEquals("1 kept because the photo it goes with stays", FreeUpText.kept(KeptReason.PARTNER_KEPT, 1, drive, 30, US))
+        assertEquals("3 kept because the photo they go with stays", FreeUpText.kept(KeptReason.PARTNER_KEPT, 3, drive, 30, US))
+        val lines = FreeUpText.leftLines(MoveResult(MoveEnd.DONE, changed = 1, inUse = 1, copyMissing = 1, notOffered = 1), drive, US)
+        assertEquals(
+            listOf(
+                "1 changed since the check and stays on this phone.",
+                "1 is not offered any more (put in an album, tagged or given a date since the check) and stays on this phone.",
+                "1 is in use by another change and stays on this phone.",
+                "1 did not match its copy on $drive at the last look and stays on this phone.",
+            ),
+            lines,
+        )
+        val many = FreeUpText.leftLines(MoveResult(MoveEnd.DONE, changed = 2, inUse = 2, copyMissing = 2), drive, US)
+        assertEquals("2 are in use by another change and stay on this phone.", many[1])
+        assertEquals("2 did not match their copy on $drive at the last look and stay on this phone.", many[2])
+        assertEquals("1 item stays on this phone.", FreeUpText.moveEnded(MoveResult(MoveEnd.DECLINED, notMoved = 1), drive, 0, UTC, US))
+    }
+
+    @Test
+    fun aStoppedMoveCountsALateLandingAmongTheMoved() {
+        val r = MoveResult(MoveEnd.STOPPED, moved = 3, landedEarlier = 2, notMoved = 5)
+        assertEquals("Stopped: 5 of 10 moved to Trash. The rest stay on this phone.", FreeUpText.moveEnded(r, drive, 0, UTC, US))
+        assertEquals(10, FreeUpText.total(r))
+    }
+
+    @Test
+    fun theConfirmSaysWhatTheCheckIncludedAndNothingMoreThanItKnows() {
+        val none = FreeUpOptions()
+        assertFalse(FreeUpText.moveBody(drive, none).contains("includes"))
+        assertTrue(FreeUpText.moveBody(drive, none.copy(includeFavourites = true)).contains("This includes favorites."))
+        assertTrue(FreeUpText.moveBody(drive, none.copy(includePrivate = true)).contains("This includes photos in private folders."))
+        assertTrue(FreeUpText.moveBody(drive, none.copy(includeFavourites = true, includePrivate = true)).contains("This includes favorites and photos in private folders."))
+        assertTrue(FreeUpText.moveBody(drive, null).contains("Favorites and photos in private folders are moved too if you chose to check them."))
+    }
+
+    @Test
+    fun aPutBackSaysHowManyOfHowManyAndNeverAll() {
+        assertEquals("Put back 5 items.", FreeUpText.putBackDone(5, 5, US))
+        assertEquals("Put back 5 items.", FreeUpText.putBackDone(5, 0, US))
+        assertEquals("Put back 5 of 8 items. The rest are still in Trash.", FreeUpText.putBackDone(5, 8, US))
+        assertEquals("Nothing was put back. They are still in Trash.", FreeUpText.putBackDone(0, 8, US))
+        assertEquals("Nothing was put back.", FreeUpText.putBackDone(0, 0, US))
+    }
+
+    @Test
+    fun theFreedRowsSayWhenTheGoneWasNoticedNotWhenTrashWasEmptied() {
+        assertEquals("2.0 MB, noticed gone on 15 Jan", FreeUpText.freedRow(2_000_000, 1_800_000_000_000L, UTC, US))
+    }
+
+    @Test
+    fun theCheckBeforeMovingIsSaidAsWhatToDo() {
+        assertTrue(FreeUpText.checkedUntil(1_800_000_000_000L, UTC, US).endsWith("After that, check them again before moving."))
+        assertTrue(FreeUpText.CHECK_NOTE.startsWith("Checking moves nothing."))
+        assertTrue(FreeUpText.mediaManagement(ManageStatus.NOT_ALLOWED, 9_790, US)!!.contains("about 49 times in all"))
     }
 }

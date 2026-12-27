@@ -14,6 +14,8 @@ import org.junit.Test
 class FreeUpUiGuardTest {
     private fun ui(): List<Pair<String, String>> = SourceScan.files().filter { (rel, _) -> rel.startsWith("ui/freeup/") }.map { (rel, f) -> rel to SourceScan.code(f) }
 
+    private val FORWARDER = "ui/freeup/ForwardingRequests.kt"
+
     private fun controller(): String = ui().single { it.first == "ui/freeup/FreeUpController.kt" }.second
 
     @Test
@@ -74,8 +76,12 @@ class FreeUpUiGuardTest {
             "ContentValues", "ContentResolver", "contentResolver", "resolver.", "openOutputStream", "deleteDocument", "renameDocument",
             "MediaStore.", "FileOutputStream", "Files.delete", "deleteRecursively", "\"w\"", "\"rw\"",
         )
-        val bad = ui().flatMap { (rel, text) -> forbidden.filter { it in text }.map { "$rel: $it" } }
+        val bad = ui().flatMap { (rel, text) -> forbidden.filter { it in text && !(rel == FORWARDER && it in listOf(".trash(", ".restore(")) }.map { "$rel: $it" } }
         assertEquals("a screen of Free up space only asks the engine:", emptyList<String>(), bad)
+        // The one exception passes the shell's requests on, call for call, and is the only place that names them.
+        val forwarder = ui().single { it.first == FORWARDER }.second
+        assertEquals(listOf("current().trash(items)", "current().restore(items)"), Regex("""\bcurrent\(\)\.(?:trash|restore)\(\w+\)""").findAll(forwarder).map { it.value }.toList())
+        assertEquals(2, Regex("""\.(?:trash|restore)\(""").findAll(forwarder).count())
         val deletes = ui().flatMap { (rel, text) -> Regex("""\b(\w+)\.delete\(""").findAll(text).map { "$rel: ${it.groupValues[1]}" }.toList() }
         assertEquals(emptyList<String>(), deletes)
     }

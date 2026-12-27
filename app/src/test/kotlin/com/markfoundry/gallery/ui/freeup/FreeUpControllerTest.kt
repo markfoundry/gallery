@@ -60,16 +60,12 @@ class FreeUpControllerTest {
     }
 
     @Test
-    fun recoveryIsGivenTheScreensRequestsSoAChangedItemCanBePutBack() {
-        var given: Any? = null
-        val spy = object : com.markfoundry.gallery.freeup.TrashRequests by requests {}
-        val e = object : FreeUpEngineByDelegation(engine) {
-            override suspend fun recover(requests: com.markfoundry.gallery.freeup.TrashRequests?) {
-                given = requests
-            }
-        }
-        controller(e, spy).also { it.open() }
-        assertSame(spy, given)
+    fun theFirstOpenAsksRecoveryToPutBackAChangedItemThroughTheScreensRequests() {
+        c.open()
+        val given = engine.recoveredWith.single()
+        assertTrue("the first settle is given requests", given != null)
+        given!!.restore(listOf(anItem()))
+        assertEquals("what it asks goes to the screen's requests", 1, requests.restored.size)
     }
 
     @Test
@@ -103,12 +99,14 @@ class FreeUpControllerTest {
     }
 
     @Test
-    fun openingAgainAfterARotationReadsAgainButSettlesOnce() {
+    fun everyOpenSettlesAgainButOnlyTheFirstMayAskForARestore() {
         c.open()
         c.open()
         c.open()
-        assertEquals(1, engine.recovered)
-        assertTrue(engine.count("offer") >= 2)
+        // Coming back from Trash or a rotation: what was emptied or put back meanwhile is settled again, from MediaStore, with no request.
+        assertEquals(3, engine.recovered)
+        assertEquals(listOf(true, false, false), engine.recoveredWith.map { it != null })
+        assertTrue(engine.count("offer") >= 3)
     }
 
     @Test
@@ -345,7 +343,8 @@ class FreeUpControllerTest {
         c.askMove()
         c.confirmMove()
         assertEquals(1, engine.count("move"))
-        assertSame(requests, given)
+        given!!.trash(listOf(anItem()))
+        assertEquals("the engine's requests are the screen's", 1, requests.trashed.size)
         assertEquals(FreeUpStep.RESULT, c.step)
         assertEquals(9_790, c.ui.value.result!!.moved)
         assertFalse(c.ui.value.confirming)
@@ -572,17 +571,21 @@ class FreeUpControllerTest {
         c.confirmMove()
         assertEquals(FreeUpStep.RESULT, c.step)
         c.perform(FreeUpAction.GO_ON)
-        assertTrue("on a result, Go on shows the confirm again", c.ui.value.confirming)
+        assertTrue("on a result, Go on shows the confirm again", FreeUpPages.of(c.ui.value, US, UTC).confirm != null)
         c.cancelMove()
+        // The result is let go with the ask: Ready is what shows, and Try again there asks the drive, not the move.
+        assertEquals(FreeUpStep.READY, c.step)
+        assertEquals(0, engine.count("refusal"))
         c.perform(FreeUpAction.TRY_AGAIN)
-        assertTrue(c.ui.value.confirming)
+        waitFor("the drive asked") { engine.count("refusal") == 1 }
+        assertNull(FreeUpPages.of(c.ui.value, US, UTC).confirm)
     }
 
     @Test
     fun theButtonsThatLeaveTheScreenAreLeftToTheScreen() {
         val leaving = setOf(
             FreeUpAction.OPEN_TRASH, FreeUpAction.SHOW_THEM, FreeUpAction.FREED_UP, FreeUpAction.BACK_UP_PHOTOS, FreeUpAction.BACK_UP_NOW,
-            FreeUpAction.OPEN_VAULT, FreeUpAction.SETTINGS_PAGE, FreeUpAction.ALLOW_MEDIA_MANAGEMENT, FreeUpAction.DRIVES,
+            FreeUpAction.OPEN_VAULT, FreeUpAction.SETTINGS_PAGE, FreeUpAction.ALLOW_LOCATION, FreeUpAction.ALLOW_MEDIA_MANAGEMENT, FreeUpAction.DRIVES,
         )
         openReady()
         for (a in FreeUpAction.entries) {
@@ -657,6 +660,344 @@ class FreeUpControllerTest {
         c.confirmMove()
         assertEquals(0, engine.count("move"))
         gate.complete(Unit)
+    }
+
+    // ---- Round 2 of the review: the confirm after a result ----
+
+    private fun confirmOf(): FreeUpConfirm? = FreeUpPages.of(c.ui.value, US, UTC).confirm
+
+    @Test
+    fun theButtonsOfAnEndingBuildTheConfirmThroughTheReadyPageAndTheMoveThenNeedsItsTap() {
+        val endings = listOf(
+            MoveEnd.DECLINED to FreeUpAction.MOVE,
+            MoveEnd.STOPPED to FreeUpAction.GO_ON,
+            MoveEnd.COULD_NOT_ASK to FreeUpAction.TRY_AGAIN,
+        )
+        for ((end, button) in endings) {
+            val engine = FakeFreeUpEngine()
+            val c = controller(engine)
+            engine.summaryAnswer = ready
+            c.open()
+            engine.moveAnswer = { _, _, _ -> MoveResult(end, notMoved = 9_790, batch = "m1") }
+            c.askMove()
+            c.confirmMove()
+            val page = FreeUpPages.of(c.ui.value, US, UTC)
+            assertEquals("$end", FreeUpStep.RESULT, page.step)
+            val shown = page.blocks.filterIsInstance<FreeUpBlock.Note>().flatMap { it.actions }.map { it.action }
+            assertTrue("$end shows $button", button in shown)
+            c.perform(button)
+            val after = FreeUpPages.of(c.ui.value, US, UTC)
+            assertEquals("$end: the Ready page", FreeUpStep.READY, after.step)
+            assertEquals("Move 9,790 items to Trash?", after.confirm!!.title)
+            assertNull("the result is let go", c.ui.value.result)
+            assertEquals("no photo moved on that tap", 1, engine.count("move"))
+            c.perform(FreeUpAction.CONFIRM_MOVE)
+            assertEquals("$end: the confirm's own button moves", 2, engine.count("move"))
+        }
+    }
+
+    @Test
+    fun aCancelledConfirmAfterAResultLeavesTheReadyPageWithNoConfirm() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.DECLINED, notMoved = 9_790, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        c.perform(FreeUpAction.MOVE)
+        assertTrue(confirmOf() != null)
+        c.perform(FreeUpAction.CANCEL_MOVE)
+        assertNull(confirmOf())
+        assertEquals(FreeUpStep.READY, c.step)
+    }
+
+    @Test
+    fun aConfirmHiddenByACheckIsGoneAndDoesNotComeBackWhenTheCheckEnds() {
+        openReady()
+        c.askMove()
+        assertTrue(confirmOf() != null)
+        engine.check.value = checking()
+        assertEquals(FreeUpStep.CHECKING, c.step)
+        assertFalse("the confirm went with the page that showed it", c.ui.value.confirming)
+        engine.check.value = FreeUpCheckState(lastEnd = CheckEnd.DONE)
+        waitFor("Ready again") { c.step == FreeUpStep.READY }
+        assertNull("it comes back only for a tap", confirmOf())
+    }
+
+    @Test
+    fun aConfirmForCopiesThatRanOutIsNotAskedAgainWhenOthersAreChecked() {
+        openReady()
+        c.askMove()
+        engine.summaryAnswer = aSummary()
+        c.refresh()
+        waitFor("nothing checked is left") { c.ui.value.summary.verified == 0 }
+        assertFalse(c.ui.value.confirming)
+        engine.summaryAnswer = ready
+        c.refresh()
+        waitFor("copies checked again") { c.ui.value.summary.verified > 0 }
+        assertNull(confirmOf())
+    }
+
+    @Test
+    fun askingFromAPageThatIsNotReadyAsksNothingAndKeepsTheResult() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.DECLINED, notMoved = 9_790, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        engine.check.value = checking()
+        c.askMove()
+        assertFalse(c.ui.value.confirming)
+        assertEquals("the check is what shows", FreeUpStep.CHECKING, c.step)
+    }
+
+    // ---- Settling again, and waiting for Android ----
+
+    @Test
+    fun photosWaitingForAndroidAreReadAgainUntilTheyHaveSettled() {
+        engine.summaryAnswer = aSummary(moving = 3)
+        val c = controller(engine, settleEveryMs = 15)
+        c.open()
+        waitFor("a few settles") { engine.recovered >= 3 }
+        assertEquals(3, c.ui.value.summary.moving)
+        assertTrue("only the first may ask for a restore", engine.recoveredWith.drop(1).all { it == null })
+        engine.summaryAnswer = aSummary(inTrash = 3, inTrashBytes = 3)
+        waitFor("the settled numbers") { c.ui.value.summary.moving == 0 && c.ui.value.summary.inTrash == 3 }
+        val n = engine.recovered
+        Thread.sleep(120)
+        assertTrue("it stops once nothing waits", engine.recovered - n <= 1)
+        c.close()
+    }
+
+    @Test
+    fun theReadingAgainIsBoundedAndStopsWhenTheScreenIsLeft() {
+        engine.summaryAnswer = aSummary(moving = 3)
+        val bounded = controller(engine, settleEveryMs = 10, maxSettleReads = 3)
+        bounded.open()
+        waitFor("the last bounded read") { engine.recovered >= 4 }
+        Thread.sleep(150)
+        assertEquals("the first settle and three more, no more", 4, engine.recovered)
+        bounded.close()
+
+        val other = FakeFreeUpEngine().also { it.summaryAnswer = aSummary(moving = 2) }
+        val left = controller(other, settleEveryMs = 20)
+        left.open()
+        waitFor("a read") { other.recovered >= 2 }
+        left.close()
+        val n = other.recovered
+        Thread.sleep(150)
+        assertTrue("nothing is read after leaving", other.recovered - n <= 1)
+    }
+
+    // ---- Go on after a restart ----
+
+    @Test
+    fun goOnOnReadyShowsTheChoicesAndStartsNoCheckFromForgottenOnes() {
+        engine.summaryAnswer = ready
+        engine.check.value = FreeUpCheckState(lastEnd = CheckEnd.DESTINATION_GONE)
+        c.open()
+        waitFor("the ending") { c.ui.value.check.lastEnd == CheckEnd.DESTINATION_GONE }
+        val page = FreeUpPages.of(c.ui.value, US, UTC)
+        assertEquals(FreeUpStep.READY, page.step)
+        assertTrue(page.blocks.filterIsInstance<FreeUpBlock.Note>().flatMap { it.actions }.any { it.action == FreeUpAction.GO_ON })
+        c.perform(FreeUpAction.GO_ON)
+        assertNull("no check from the first choices, which are not the ones it was started with", engine.startedWith)
+        assertEquals(FreeUpStep.CHOOSE, c.step)
+        assertTrue("the choices are shown", FreeUpPages.of(c.ui.value, US, UTC).blocks.contains(FreeUpBlock.Choices))
+        c.setAge(90)
+        c.perform(FreeUpAction.GO_ON)
+        waitFor("the check") { engine.startedWith != null }
+        assertEquals("a check from Choose uses what is shown there", 90, engine.startedWith!!.ageDays)
+    }
+
+    // ---- A move that gives no answer ----
+
+    private fun headline(): String = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Headline>().single().big
+
+    @Test
+    fun aMoveThatThrowsSaysWhatIsInTrashNowNotThatNothingMoved() {
+        openReady()
+        engine.moveAnswer = { _, _, _ ->
+            engine.summaryAnswer = aSummary(inTrash = 120, inTrashBytes = 5_000, trashEndsSec = 1_800_000_000L, moving = 30)
+            throw java.io.IOException("the system stopped it")
+        }
+        c.askMove()
+        c.confirmMove()
+        val r = c.ui.value.result!!
+        assertEquals(MoveEnd.NO_ANSWER, r.end)
+        assertEquals(120, r.moved)
+        assertEquals(30, r.waiting)
+        assertEquals("Moved 120 items to Trash.", headline())
+    }
+
+    @Test
+    fun aMoveWithNoAnswerAndNothingInTrashYetIsWaitingNotNothingMoved() {
+        openReady()
+        engine.moveAnswer = { _, _, _ ->
+            engine.summaryAnswer = aSummary(moving = 30)
+            throw IllegalStateException("x")
+        }
+        c.askMove()
+        c.confirmMove()
+        assertEquals("Waiting for Android", headline())
+        movesTo(MoveResult(MoveEnd.NO_ANSWER, waiting = 5))
+        openReady()
+        c.perform(FreeUpAction.DONE)
+        c.askMove()
+        c.confirmMove()
+        assertEquals("Waiting for Android", headline())
+        assertFalse(FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Headline>().any { it.big.contains("Nothing") })
+    }
+
+    // ---- Leaving mid-move ----
+
+    @Test
+    fun backWhileMovingStopsAfterTheBatchAndIsHandledAndOtherwiseIsLeftAlone() {
+        openReady()
+        assertFalse("not moving: the screen leaves", c.back())
+        val gate = CompletableDeferred<Unit>()
+        var stopSeen = false
+        engine.moveAnswer = { _, stop, _ ->
+            gate.await()
+            stopSeen = stop()
+            engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, inTrash = 200, inTrashBytes = 1)
+            MoveResult(MoveEnd.STOPPED, moved = 200, notMoved = 9_590, batch = "m1")
+        }
+        c.askMove()
+        c.confirmMove()
+        assertTrue("moving: Back is the stop", c.back())
+        assertTrue(c.ui.value.move!!.stopping)
+        gate.complete(Unit)
+        assertTrue("the engine was told to stop", stopSeen)
+        assertEquals(MoveEnd.STOPPED, c.ui.value.result!!.end)
+    }
+
+    // ---- Photo locations ----
+
+    @Test
+    fun locationAccessOffIsAskedForHereThenSentToTheSettingsPageWhenAndroidWillNotAsk() {
+        engine.offerAnswer = null
+        engine.refusalAnswer = FreeUpRefusal.LOCATION_ACCESS_OFF
+        c.open()
+        fun actions() = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Note>().flatMap { it.actions }.map { it.action }
+        assertEquals(listOf(FreeUpAction.ALLOW_LOCATION), actions())
+        assertFalse("the screen shows the dialog", c.perform(FreeUpAction.ALLOW_LOCATION))
+        c.locationAnswered(false)
+        waitFor("asked again") { engine.count("refusal") >= 2 }
+        assertEquals(listOf(FreeUpAction.SETTINGS_PAGE), actions())
+        engine.refusalAnswer = null
+        engine.offerAnswer = anOffer()
+        c.locationAnswered(true)
+        waitFor("not blocked") { c.step != FreeUpStep.BLOCKED }
+        assertEquals(FreeUpStep.CHOOSE, c.step)
+        assertFalse(c.ui.value.locationAsked)
+    }
+
+    @Test
+    fun aMoveThatLostLocationAccessOffersToAllowItAndLetsItsResultGoWhenAllowed() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.LOCATION_ACCESS_LOST, notMoved = 9_790, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        val shown = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Note>().flatMap { it.actions }.map { it.action }
+        assertEquals(listOf(FreeUpAction.ALLOW_LOCATION), shown)
+        c.locationAnswered(true)
+        waitFor("the result is let go") { c.ui.value.result == null }
+        assertEquals(FreeUpStep.READY, c.step)
+    }
+
+    // ---- Put them back, said as it was ----
+
+    @Test
+    fun aPutBackOfFewerThanWereMovedSaysHowManyAndNeverAll() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 1, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        engine.putBackAnswer = 120
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the notice") { c.ui.value.notice != null }
+        assertEquals("Put back 120 of 200 items. The rest are still in Trash.", c.ui.value.notice)
+    }
+
+    @Test
+    fun aPutBackThatPutBackNothingSaysTheyAreStillInTrash() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 1, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        engine.putBackAnswer = 0
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the notice") { c.ui.value.notice != null }
+        assertEquals("Nothing was put back. They are still in Trash.", c.ui.value.notice)
+    }
+
+    // ---- The requests of the screen as they are ----
+
+    @Test
+    fun aMoveUsesTheRequestsTheScreenHoldsAtEachCallNotThoseOfWhenItBegan() {
+        val first = FakeRequests()
+        val second = FakeRequests()
+        var current = first
+        val c = controller(engine, { current })
+        engine.summaryAnswer = ready
+        c.open()
+        engine.moveAnswer = { r, _, _ ->
+            r.trash(listOf(anItem(1)))
+            // The activity is made again between two batches (a font or language change): the new screen's requests are the live ones.
+            current = second
+            r.trash(listOf(anItem(2)))
+            MoveResult(MoveEnd.DONE, moved = 2, batch = "m1")
+        }
+        c.askMove()
+        c.confirmMove()
+        assertEquals(1, first.trashed.size)
+        assertEquals("the second batch went to the new screen's requests", 1, second.trashed.size)
+    }
+
+    // ---- What the confirm says about favorites and private folders ----
+
+    private fun confirmAfterCheckWith(configure: (FreeUpController) -> Unit): String {
+        val e = FakeFreeUpEngine()
+        val c = controller(e)
+        c.open()
+        configure(c)
+        c.check()
+        waitFor("the check") { e.startedWith != null }
+        e.summaryAnswer = ready
+        c.refresh()
+        waitFor("Ready") { c.step == FreeUpStep.READY }
+        c.askMove()
+        return FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text
+    }
+
+    @Test
+    fun theConfirmSaysWhenFavoritesOrPrivateFoldersWereIncludedInTheCheck() {
+        assertTrue(confirmAfterCheckWith { it.setIncludeFavourites(true) }.contains("This includes favorites."))
+        assertTrue(confirmAfterCheckWith { it.setIncludePrivate(true) }.contains("This includes photos in private folders."))
+        assertTrue(confirmAfterCheckWith { it.setIncludeFavourites(true); it.setIncludePrivate(true) }.contains("This includes favorites and photos in private folders."))
+        assertFalse(confirmAfterCheckWith { }.contains("includes"))
+    }
+
+    @Test
+    fun theChoicesChangedAfterTheCheckDoNotChangeWhatTheConfirmSays() {
+        val e = FakeFreeUpEngine()
+        val c = controller(e)
+        c.open()
+        c.setIncludeFavourites(true)
+        c.check()
+        waitFor("the check") { e.startedWith != null }
+        e.summaryAnswer = ready
+        c.refresh()
+        waitFor("Ready") { c.step == FreeUpStep.READY }
+        c.setIncludeFavourites(false)
+        c.askMove()
+        assertTrue(FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text.contains("This includes favorites."))
+    }
+
+    @Test
+    fun afterARestartTheConfirmSaysWhatTheCheckMayHaveIncludedInsteadOfGuessing() {
+        openReady()
+        c.askMove()
+        val text = FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text
+        assertTrue(text, text.contains("Favorites and photos in private folders are moved too if you chose to check them."))
     }
 }
 

@@ -86,6 +86,11 @@ internal fun record(
     state = state, why = why, freedAt = freedAt, verifiedAt = verifiedAt,
 )
 
+internal fun anItem(id: Long = 7) = MediaItem(
+    id = id, isVideo = false, mime = "image/jpeg", name = "IMG_$id.jpg", takenMs = 0, dateSource = com.markfoundry.gallery.data.DateSource.TAKEN, sizeBytes = 1, width = 1,
+    height = 1, durationMs = 0, bucket = "Camera", relativePath = "DCIM/Camera/", favorite = false,
+)
+
 /** The requests a screen hands the engine: they only count, the fake engine decides what "moves". */
 internal class FakeRequests : TrashRequests {
     override var answered = 0
@@ -121,6 +126,7 @@ internal class FakeFreeUpEngine : FreeUpEngine {
     var startedWith: FreeUpOptions? = null
     var offeredFor = ArrayList<FreeUpOptions>()
     var recovered = 0
+    val recoveredWith = ArrayList<TrashRequests?>()
 
     override suspend fun refusal(): FreeUpRefusal? {
         calls += "refusal"
@@ -163,6 +169,7 @@ internal class FakeFreeUpEngine : FreeUpEngine {
     override suspend fun recover(requests: TrashRequests?) {
         calls += "recover"
         recovered++
+        recoveredWith += requests
     }
 
     override suspend fun noMatches(): List<FreeUpRecord> = noMatchList
@@ -187,7 +194,20 @@ internal fun controller(
     engine: FreeUpEngine,
     requests: TrashRequests = FakeRequests(),
     manage: ManageStatus = ManageStatus.NOT_ALLOWED,
-) = FreeUpController(engine, { requests }, testScope(), driveName = { DRIVE }, manage = { manage }, clock = { 1_700_000_000_000L }, startWaitMs = 50)
+    settleEveryMs: Long = 4_000,
+    maxSettleReads: Int = 45,
+) = controller(engine, { requests }, manage, settleEveryMs, maxSettleReads)
+
+internal fun controller(
+    engine: FreeUpEngine,
+    requests: () -> TrashRequests,
+    manage: ManageStatus = ManageStatus.NOT_ALLOWED,
+    settleEveryMs: Long = 4_000,
+    maxSettleReads: Int = 45,
+) = FreeUpController(
+    engine, requests, testScope(), driveName = { DRIVE }, manage = { manage }, clock = { 1_700_000_000_000L }, startWaitMs = 50,
+    settleEveryMs = settleEveryMs, maxSettleReads = maxSettleReads,
+)
 
 /** Waits (real time, up to two seconds) until [done] holds. */
 internal fun waitFor(what: String = "the state", done: () -> Boolean) {

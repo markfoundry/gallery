@@ -36,6 +36,7 @@ enum class FreeUpAction(val tag: String) {
     OPEN_VAULT("freeup-vault-open-btn"),
     TRY_AGAIN("freeup-try-again-btn"),
     SETTINGS_PAGE("freeup-settings-open-btn"),
+    ALLOW_LOCATION("freeup-allow-location-btn"),
     ALLOW_MEDIA_MANAGEMENT("freeup-media-management-btn"),
     DRIVES("freeup-drives-open-btn"),
 }
@@ -69,6 +70,8 @@ data class FreeUpUi(
     val choosing: Boolean = false,
     val confirming: Boolean = false,
     val busy: Boolean = false,
+    val locationAsked: Boolean = false,
+    val checkedWith: FreeUpOptions? = null,
     val notice: String? = null,
     val nowMs: Long = 0,
 )
@@ -80,7 +83,7 @@ data class PageAction(val action: FreeUpAction, val label: String, val enabled: 
 /** One thing on a page, top to bottom. The composables draw them; the tests read them. */
 sealed interface FreeUpBlock {
     /** The big number and the line under it. */
-    data class Headline(val big: String, val sub: String?) : FreeUpBlock
+    data class Headline(val big: String, val sub: String?, val live: Boolean = false) : FreeUpBlock
 
     data class Text(val text: String, val quiet: Boolean = false) : FreeUpBlock
 
@@ -149,7 +152,7 @@ object FreeUpPages {
         if (refusal == null) {
             add(FreeUpBlock.Note(FreeUpText.COULD_NOT_READ, NoteTone.WARNING, listOf(act(FreeUpAction.TRY_AGAIN, locale = locale))))
         } else {
-            val action = FreeUpText.refusalAction(refusal)?.let { act(it, locale = locale) }
+            val action = FreeUpText.refusalAction(refusal, ui.locationAsked)?.let { act(it, locale = locale) }
             // Two of them pass by themselves (a backup or an import finishing): a calm note, not a warning.
             val tone = if (refusal == FreeUpRefusal.BACKUP_RUNNING || refusal == FreeUpRefusal.VAULT_IMPORT_OPEN) NoteTone.INFO else NoteTone.WARNING
             add(FreeUpBlock.Note(FreeUpText.refusal(refusal, ui.driveName), tone, listOfNotNull(action)))
@@ -166,8 +169,7 @@ object FreeUpPages {
             return@buildList
         }
         if (ui.choosing && ui.summary.verified > 0) {
-            val note = "${FreeUpText.copies(ui.summary.verified, locale)} already checked. Checking again uses what you choose here."
-            add(FreeUpBlock.Note(note, NoteTone.NEUTRAL, listOf(act(FreeUpAction.SEE_CHECKED, locale = locale))))
+            add(FreeUpBlock.Note(FreeUpText.alreadyChecked(ui.summary.verified, locale), NoteTone.NEUTRAL, listOf(act(FreeUpAction.SEE_CHECKED, locale = locale))))
         }
         if (offer.backedUp == 0) {
             // Photos in Trash or already freed are not in the library any more: that is "nothing more", never "nothing backed up".
@@ -201,7 +203,11 @@ object FreeUpPages {
         val end: CheckEnd? = ui.check.lastEnd
         val checked = ui.summary.verified + ui.summary.noMatch.values.sum()
         val text = FreeUpText.checkEnded(end, checked, ui.driveName, locale) ?: return null
-        val actions = if (FreeUpText.checkCanGoOn(end)) listOf(act(FreeUpAction.GO_ON, locale = locale)) else emptyList()
+        val actions = when {
+            FreeUpText.checkCanGoOn(end) -> listOf(act(FreeUpAction.GO_ON, locale = locale))
+            end == CheckEnd.LOCATION_ACCESS_LOST -> listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale))
+            else -> emptyList()
+        }
         return FreeUpBlock.Note(text, NoteTone.WARNING, actions)
     }
 
@@ -212,7 +218,13 @@ object FreeUpPages {
             c.total > 0 -> (c.done.toFloat() / c.total).coerceIn(0f, 1f)
             else -> null
         }
-        val line = if (!c.running && c.queued) FreeUpText.CHECK_QUEUED else FreeUpText.checking(c.done, c.total, locale)
+        // Queued after a pause or a system stop is a check that starts again by itself; queued after a backup is waiting for it.
+        val resuming = c.lastEnd == CheckEnd.PAUSED || c.lastEnd == CheckEnd.STOPPED
+        val line = when {
+            !c.running && c.queued && resuming -> FreeUpText.CHECK_RESUMING
+            !c.running && c.queued -> FreeUpText.CHECK_QUEUED
+            else -> FreeUpText.checking(c.done, c.total, locale)
+        }
         add(FreeUpBlock.Progress(fraction, line, FreeUpText.checkBytes(c.bytesDone, c.bytesTotal, locale)))
         add(FreeUpBlock.Buttons(act(FreeUpAction.STOP_CHECK, locale = locale)))
         add(FreeUpBlock.Text(FreeUpText.CHECKING_NOTE, quiet = true))
@@ -252,7 +264,7 @@ object FreeUpPages {
         val confirm = if (ui.confirming && s.verified > 0) {
             FreeUpConfirm(
                 FreeUpText.moveTitle(s.verified, locale),
-                FreeUpText.moveBody(drive),
+                FreeUpText.moveBody(drive, ui.checkedWith),
                 act(FreeUpAction.CONFIRM_MOVE, locale = locale),
                 act(FreeUpAction.CANCEL_MOVE, locale = locale),
             )
@@ -273,28 +285,33 @@ object FreeUpPages {
     }
 
     /** Whether a move that ended this way can be tried again from the checked items that are left. */
-    private fun canMoveAgain(end: MoveEnd): Boolean = when (end) {
+    private fun canMoveAgain(r: MoveResult): Boolean = when (r.end) {
         MoveEnd.DECLINED, MoveEnd.STOPPED, MoveEnd.COULD_NOT_ASK, MoveEnd.DESTINATION_GONE, MoveEnd.BUSY -> true
-        MoveEnd.DONE, MoveEnd.NO_ANSWER, MoveEnd.DESTINATION_CHANGED, MoveEnd.LOCATION_ACCESS_LOST, MoveEnd.NO_ROOM, MoveEnd.NOTHING_TO_MOVE -> false
+        // Every batch was asked and some were left (more than Android takes in one go): the rest wait for another tap.
+        MoveEnd.DONE -> r.notMoved > 0
+        MoveEnd.NO_ANSWER, MoveEnd.DESTINATION_CHANGED, MoveEnd.LOCATION_ACCESS_LOST, MoveEnd.NO_ROOM, MoveEnd.NOTHING_TO_MOVE -> false
     }
 
     private fun result(ui: FreeUpUi, r: MoveResult, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
         val drive = ui.driveName
         val s = ui.summary
-        if (r.moved > 0) {
-            add(FreeUpBlock.Headline(FreeUpText.movedHeadline(r.moved, locale), FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale)))
-        } else {
-            add(FreeUpBlock.Headline(FreeUpText.nothingMoved(), null))
+        // The headline is a live region: a person using a screen reader hears how the move ended without looking for it.
+        when {
+            r.moved > 0 -> add(FreeUpBlock.Headline(FreeUpText.movedHeadline(r.moved, locale), FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale), live = true))
+            // Android has not answered, or photos are still with it: they may be in Trash already, so "nothing was moved" would be a claim.
+            r.end == MoveEnd.NO_ANSWER || r.waiting > 0 -> add(FreeUpBlock.Headline(FreeUpText.WAITING_FOR_ANDROID, null, live = true))
+            r.landedEarlier > 0 -> add(FreeUpBlock.Headline(FreeUpText.NOTHING_NEW_MOVED, null, live = true))
+            else -> add(FreeUpBlock.Headline(FreeUpText.nothingMoved(), null, live = true))
         }
         val ended = FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
         if (ended != null) {
             // What the user chose (no, Stop) and what only needs time is not a warning; what went wrong is.
             val tone = when (r.end) {
-                MoveEnd.NO_ANSWER -> NoteTone.INFO
+                MoveEnd.NO_ANSWER, MoveEnd.DONE -> NoteTone.INFO
                 MoveEnd.DECLINED, MoveEnd.STOPPED -> NoteTone.NEUTRAL
                 else -> NoteTone.WARNING
             }
-            add(FreeUpBlock.Note(ended, tone, endActions(r.end, s.verified, locale)))
+            add(FreeUpBlock.Note(ended, tone, endActions(r, s.verified, locale)))
         }
         FreeUpText.leftLines(r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
@@ -309,10 +326,11 @@ object FreeUpPages {
     }
 
     /** The button on an ending line that can be tried again: "Move to Trash" after a no, "Go on" after Stop, "Try again" when Android could not be asked. */
-    private fun endActions(end: MoveEnd, verified: Int, locale: Locale): List<PageAction> {
-        if (!canMoveAgain(end) || verified <= 0) return emptyList()
-        val a = when (end) {
-            MoveEnd.DECLINED -> FreeUpAction.MOVE
+    private fun endActions(r: MoveResult, verified: Int, locale: Locale): List<PageAction> {
+        if (r.end == MoveEnd.LOCATION_ACCESS_LOST) return listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale))
+        if (!canMoveAgain(r) || verified <= 0) return emptyList()
+        val a = when (r.end) {
+            MoveEnd.DECLINED, MoveEnd.DONE -> FreeUpAction.MOVE
             MoveEnd.STOPPED -> FreeUpAction.GO_ON
             else -> FreeUpAction.TRY_AGAIN
         }

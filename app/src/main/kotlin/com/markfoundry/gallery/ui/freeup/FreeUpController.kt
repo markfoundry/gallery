@@ -9,6 +9,7 @@ import com.markfoundry.gallery.freeup.FreeUpLimits
 import com.markfoundry.gallery.freeup.FreeUpOptions
 import com.markfoundry.gallery.freeup.FreeUpRecord
 import com.markfoundry.gallery.freeup.FreeUpRefusal
+import com.markfoundry.gallery.freeup.FreeUpSummary
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveResult
 import com.markfoundry.gallery.freeup.TrashRequests
@@ -44,6 +45,8 @@ class FreeUpController(
     private val manage: () -> ManageStatus,
     private val clock: () -> Long = System::currentTimeMillis,
     private val startWaitMs: Long = START_WAIT_MS,
+    private val settleEveryMs: Long = SETTLE_EVERY_MS,
+    private val maxSettleReads: Int = MAX_SETTLE_READS,
 ) {
     private val state = MutableStateFlow(FreeUpUi())
     val ui: StateFlow<FreeUpUi> = state
@@ -51,32 +54,61 @@ class FreeUpController(
     private var watch: Job? = null
     private var loading: Job? = null
     private var recovered = false
+    private var settling: Job? = null
+    private var following: Job? = null
     private val stopMove = AtomicBoolean(false)
+
+    /** What the engine is handed instead of [requests] itself: it looks the requests up at each call ([ForwardingRequests]). */
+    private val forwarding: TrashRequests = ForwardingRequests(requests)
 
     val step: FreeUpStep get() = FreeUpPages.stepOf(state.value)
 
     // ---- Opening and closing the screen ----
 
-    /** The screen is on: watch the check, settle what a kill left, read the engine. Safe to call again (a second screen, a rotation). */
+    /**
+     * The screen is on: watch the check, settle what a kill or a late answer left, read the engine. Safe to call again (a second screen, a
+     * rotation, coming back from Trash): every call settles again (from MediaStore and the bytes, never by sending a request), so
+     * what was emptied or restored meanwhile shows. The first call of the process also asks for a Restore of any item whose bytes in
+     * Trash changed.
+     */
     fun open() {
         if (watch == null) {
             watch = scope.launch { engine.checkState().collect { onCheck(it) } }
         }
-        if (!recovered) {
-            recovered = true
-            scope.launch {
-                try {
-                    // Reads MediaStore and the bytes; the only request it may send is a Restore for an item whose bytes in Trash changed.
-                    engine.recover(requests())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "open: recover failed ${e.javaClass.simpleName}")
-                }
-                load()
+        if (settling?.isActive == true) return
+        val restoreWith = if (!recovered) forwarding else null
+        recovered = true
+        settling = scope.launch { settle(restoreWith) }
+    }
+
+    /** One settle and one read. A move of this process is left to itself: the engine answers busy to a recovery then. */
+    private suspend fun settle(restoreWith: TrashRequests?) {
+        if (state.value.move == null) {
+            try {
+                // Reads MediaStore and the bytes; the only request it may send is a Restore for an item whose bytes in Trash changed.
+                engine.recover(restoreWith)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "settle: recover failed ${e.javaClass.simpleName}")
             }
-        } else {
-            refresh()
+        }
+        load()
+    }
+
+    /**
+     * While photos wait for Android's answer ([FreeUpSummary.moving]) read again every few seconds, so the screen shows where they ended
+     * up without being left and opened. A bounded number of times, and not at all after [close].
+     */
+    private fun followMoving() {
+        val s = state.value
+        if (s.summary.moving <= 0 || s.move != null || following?.isActive == true || watch == null) return
+        following = scope.launch {
+            repeat(maxSettleReads) {
+                delay(settleEveryMs)
+                settle(null)
+                if (state.value.summary.moving <= 0) return@launch
+            }
         }
     }
 
@@ -84,6 +116,8 @@ class FreeUpController(
     fun close() {
         watch?.cancel()
         watch = null
+        following?.cancel()
+        following = null
     }
 
     /** Reads the engine again (latest read wins). */
@@ -103,19 +137,33 @@ class FreeUpController(
             else -> null
         }
         val summary = engine.summary()
-        state.update {
+        val name = driveName()
+        val manageNow = manage()
+        change {
             val result = it.result?.takeIf { r -> it.move != null || r.moved == 0 || summary.inTrash > 0 || summary.moving > 0 }
             it.copy(
                 loaded = true,
-                driveName = driveName(),
+                driveName = name,
                 offer = offer,
                 refusal = refusal,
                 couldNotRead = offer == null && refusal == null,
                 summary = summary,
-                manage = manage(),
+                manage = manageNow,
                 result = result,
                 nowMs = clock(),
             )
+        }
+        followMoving()
+    }
+
+    /**
+     * Every change to the state goes through here: the confirm is up only while the page that shows it is the one in front (Ready, with
+     * copies to move), so a confirm hidden by a check, a refusal or a result is gone, and never comes back by itself.
+     */
+    private fun change(f: (FreeUpUi) -> FreeUpUi) {
+        state.update { old ->
+            val next = f(old)
+            if (next.confirming && !(FreeUpPages.stepOf(next) == FreeUpStep.READY && next.summary.verified > 0)) next.copy(confirming = false) else next
         }
     }
 
@@ -123,10 +171,10 @@ class FreeUpController(
         val before = state.value
         // Only a check seen running can have ended now: a finished one from earlier (WorkManager keeps its output) says nothing new.
         val ended = before.check.active && !c.active
-        state.update { it.copy(check = c, starting = it.starting && !c.active) }
+        change { it.copy(check = c, starting = it.starting && !c.active) }
         if (ended) {
             // A check that was refused on its own account (the drive was not there when its worker looked) says so once.
-            if (c.lastEnd == CheckEnd.REFUSED && c.refusal != null) state.update { it.copy(refusal = c.refusal) }
+            if (c.lastEnd == CheckEnd.REFUSED && c.refusal != null) change { it.copy(refusal = c.refusal) }
             refresh()
         }
     }
@@ -145,13 +193,13 @@ class FreeUpController(
     fun setIncludePrivate(include: Boolean) = options { it.copy(includePrivate = include) }
 
     fun setFolderList(folders: List<FolderChoice>) {
-        if (state.value.folders != folders) state.update { it.copy(folders = folders) }
+        if (state.value.folders != folders) change { it.copy(folders = folders) }
     }
 
     private fun options(change: (FreeUpOptions) -> FreeUpOptions) {
         val next = change(state.value.options)
         if (next == state.value.options) return
-        state.update { it.copy(options = next) }
+        change { it.copy(options = next) }
         refresh()
     }
 
@@ -162,59 +210,64 @@ class FreeUpController(
         val s = state.value
         if (s.busy || s.starting || s.check.active || s.move != null) return
         if ((s.offer?.count ?: 0) <= 0) return
-        state.update { it.copy(busy = true, notice = null) }
+        change { it.copy(busy = true, notice = null) }
         scope.launch {
             try {
                 val refusal = engine.refusal()
                 if (refusal != null) {
-                    state.update { it.copy(refusal = refusal, couldNotRead = false) }
+                    change { it.copy(refusal = refusal, couldNotRead = false) }
                     return@launch
                 }
-                state.update { it.copy(starting = true) }
+                // What the check is started with is what its copies are checked for: the confirm says it (favorites, private folders).
+                change { it.copy(starting = true, checkedWith = it.options) }
                 engine.startCheck(state.value.options)
                 scope.launch {
                     // The worker has had time to show itself: if it did not, the Check button is there again.
                     delay(startWaitMs)
-                    state.update { if (it.check.active) it else it.copy(starting = false) }
+                    change { if (it.check.active) it else it.copy(starting = false) }
                     refresh()
                 }
             } finally {
-                state.update { it.copy(busy = false) }
+                change { it.copy(busy = false) }
             }
         }
     }
 
     fun stopCheck() {
         engine.stopCheck()
-        state.update { it.copy(starting = false) }
+        change { it.copy(starting = false) }
     }
 
     /** "Try again" on a refusal: asks again (the drive's root, once), and reads the numbers if it is fine now. */
     fun tryAgain() {
         if (state.value.busy) return
-        state.update { it.copy(busy = true) }
+        change { it.copy(busy = true) }
         scope.launch {
             try {
                 val refusal = engine.refusal()
-                state.update { it.copy(refusal = refusal, couldNotRead = false) }
+                change { it.copy(refusal = refusal, couldNotRead = false) }
                 if (refusal == null) load()
             } finally {
-                state.update { it.copy(busy = false) }
+                change { it.copy(busy = false) }
             }
         }
     }
 
     // ---- Moving ----
 
-    /** "Move N to Trash": shows the confirm. Nothing moves yet. */
+    /**
+     * "Move N to Trash": shows the confirm. Nothing moves yet. From a result ("Move to Trash" after a no, "Go on" after Stop, "Try again")
+     * the result is let go first, so the confirm is built by the Ready page like any other: the checked copies that are left are what
+     * the confirm is about, and it comes up only for a tap, never by itself later.
+     */
     fun askMove() {
-        val s = state.value
-        if (s.busy || s.move != null || s.summary.verified <= 0) return
-        state.update { it.copy(confirming = true) }
+        change {
+            if (it.busy || it.move != null || it.summary.verified <= 0) it else it.copy(confirming = true, result = null, choosing = false, notice = null)
+        }
     }
 
     fun cancelMove() {
-        state.update { it.copy(confirming = false) }
+        change { it.copy(confirming = false) }
     }
 
     /** The confirm's "Move to Trash". Does nothing unless the confirm is up, and nothing while a move runs. */
@@ -222,27 +275,55 @@ class FreeUpController(
         val s = state.value
         if (!s.confirming || s.move != null || s.busy) return
         stopMove.set(false)
-        state.update { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, choosing = false, notice = null) }
+        change { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, choosing = false, notice = null) }
         scope.launch {
             val result = try {
-                engine.move(requests(), stop = { stopMove.get() }, progress = { p -> state.update { it.copy(move = it.move?.copy(moved = p.moved, total = p.total)) } })
+                engine.move(forwarding, stop = { stopMove.get() }, progress = { p -> change { it.copy(move = it.move?.copy(moved = p.moved, total = p.total)) } })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Whatever happened, the journal and MediaStore know: the next read says it.
+                // Whatever happened, the journal and MediaStore know: what is in Trash now is read, not assumed to be nothing.
                 Log.w(TAG, "confirmMove: the move failed ${e.javaClass.simpleName}")
-                MoveResult(MoveEnd.NO_ANSWER)
+                afterFailure(s.summary)
             }
-            state.update { it.copy(move = null, result = result) }
+            change { it.copy(move = null, result = result) }
             load()
         }
+    }
+
+    /** The result of a move that threw: no answer yet, with what is in Trash now that was not before. */
+    private suspend fun afterFailure(before: FreeUpSummary): MoveResult {
+        val now = try {
+            engine.summary()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return MoveResult(MoveEnd.NO_ANSWER)
+        }
+        return MoveResult(
+            MoveEnd.NO_ANSWER,
+            moved = (now.inTrash - before.inTrash).coerceAtLeast(0),
+            movedBytes = (now.inTrashBytes - before.inTrashBytes).coerceAtLeast(0),
+            trashEndsSec = now.trashEndsSec,
+            waiting = now.moving,
+        )
     }
 
     /** Stop (and Back while moving): the move ends after the batch it is on. */
     fun requestStop() {
         if (state.value.move == null) return
         stopMove.set(true)
-        state.update { it.copy(move = it.move?.copy(stopping = true)) }
+        change { it.copy(move = it.move?.copy(stopping = true)) }
+    }
+
+    /**
+     * Back, from the system or from the top bar: while photos are moving it stops after the batch and the screen stays until the move
+     * has ended (true); otherwise it is not this one's to handle (false).
+     */
+    fun back(): Boolean {
+        if (state.value.move == null) return false
+        requestStop()
+        return true
     }
 
     /** "Put them back": the items of the move just seen leave Trash again, through the engine. */
@@ -250,38 +331,47 @@ class FreeUpController(
         val s = state.value
         val batch = s.result?.batch.orEmpty()
         if (batch.isEmpty() || s.busy || s.move != null) return
-        state.update { it.copy(busy = true) }
+        change { it.copy(busy = true) }
         scope.launch {
             try {
-                val n = engine.putBack(requests(), batch)
-                state.update { it.copy(result = null, choosing = false, notice = FreeUpText.putBackDone(n)) }
+                val n = engine.putBack(forwarding, batch)
+                change { it.copy(result = null, choosing = false, notice = FreeUpText.putBackDone(n, of = s.result?.moved ?: 0)) }
                 load()
             } finally {
-                state.update { it.copy(busy = false) }
+                change { it.copy(busy = false) }
             }
         }
+    }
+
+    /**
+     * The answer of Android's permission dialog for photo locations (asked from "Allow photo locations"). Granted: ask the engine again,
+     * and let go of a result that ended because the access was gone. Not granted: the next button is the phone's settings page.
+     */
+    fun locationAnswered(granted: Boolean) {
+        change { it.copy(locationAsked = !granted, result = it.result?.takeUnless { r -> granted && r.end == MoveEnd.LOCATION_ACCESS_LOST }) }
+        tryAgain()
     }
 
     fun backUpAgain() {
         if (state.value.busy) return
-        state.update { it.copy(busy = true) }
+        change { it.copy(busy = true) }
         scope.launch {
             try {
                 val n = engine.backUpAgain()
-                state.update { it.copy(notice = FreeUpText.backingUpAgain(n)) }
+                change { it.copy(notice = FreeUpText.backingUpAgain(n)) }
                 load()
             } finally {
-                state.update { it.copy(busy = false) }
+                change { it.copy(busy = false) }
             }
         }
     }
 
-    fun chooseAgain() = state.update { it.copy(choosing = true) }
+    fun chooseAgain() = change { it.copy(choosing = true) }
 
-    fun seeChecked() = state.update { it.copy(choosing = false) }
+    fun seeChecked() = change { it.copy(choosing = false) }
 
     /** "Done" on the result. */
-    fun dismiss() = state.update { it.copy(result = null, choosing = false, notice = null, confirming = false) }
+    fun dismiss() = change { it.copy(result = null, choosing = false, notice = null, confirming = false) }
 
     suspend fun noMatches(): List<FreeUpRecord> = engine.noMatches()
 
@@ -289,14 +379,20 @@ class FreeUpController(
 
     /**
      * What a button does here. True when the controller handled it; false for the ones that leave the screen (Trash, the Back up page,
-     * the Vault, the system pages, Freed up, Show them), which the screen handles.
+     * the Vault, the system pages and permission dialogs, Freed up, Show them), which the screen handles.
      */
     fun perform(action: FreeUpAction): Boolean {
         val here = step
         when (action) {
             FreeUpAction.CHECK -> check()
             FreeUpAction.STOP_CHECK -> stopCheck()
-            FreeUpAction.GO_ON -> if (here == FreeUpStep.RESULT) askMove() else check()
+            // After a restart the choices on the screen are the first ones again, not the ones the check was started with: Ready does not
+            // start a check from them, it shows them (Choose) first.
+            FreeUpAction.GO_ON -> when (here) {
+                FreeUpStep.RESULT -> askMove()
+                FreeUpStep.READY -> chooseAgain()
+                else -> check()
+            }
             FreeUpAction.TRY_AGAIN -> if (here == FreeUpStep.RESULT) askMove() else tryAgain()
             FreeUpAction.MOVE -> askMove()
             FreeUpAction.CONFIRM_MOVE -> confirmMove()
@@ -308,7 +404,7 @@ class FreeUpController(
             FreeUpAction.SEE_CHECKED -> seeChecked()
             FreeUpAction.DONE -> dismiss()
             FreeUpAction.OPEN_TRASH, FreeUpAction.SHOW_THEM, FreeUpAction.FREED_UP, FreeUpAction.BACK_UP_PHOTOS, FreeUpAction.BACK_UP_NOW,
-            FreeUpAction.OPEN_VAULT, FreeUpAction.SETTINGS_PAGE, FreeUpAction.ALLOW_MEDIA_MANAGEMENT, FreeUpAction.DRIVES,
+            FreeUpAction.OPEN_VAULT, FreeUpAction.SETTINGS_PAGE, FreeUpAction.ALLOW_LOCATION, FreeUpAction.ALLOW_MEDIA_MANAGEMENT, FreeUpAction.DRIVES,
             -> return false
         }
         return true
@@ -317,5 +413,9 @@ class FreeUpController(
     private companion object {
         const val TAG = "FreeUpScreen"
         const val START_WAIT_MS = 5_000L
+
+        /** How often, and how many times at the most, the page reads again while photos wait for Android's answer. */
+        const val SETTLE_EVERY_MS = 4_000L
+        const val MAX_SETTLE_READS = 45
     }
 }

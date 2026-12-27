@@ -205,12 +205,15 @@ class FreeUpPagesTest {
 
     @Test
     fun aCheckThatStoppedForAnotherReasonSaysItWithoutGoOn() {
-        for (end in listOf(CheckEnd.DESTINATION_CHANGED, CheckEnd.LOCATION_ACCESS_LOST, CheckEnd.NO_ROOM, CheckEnd.VAULT_IMPORT_OPEN)) {
+        for (end in listOf(CheckEnd.DESTINATION_CHANGED, CheckEnd.NO_ROOM, CheckEnd.VAULT_IMPORT_OPEN)) {
             val p = page(loaded(check = FreeUpCheckState(lastEnd = end)))
             val note = p.notes().firstOrNull { it.tone == NoteTone.WARNING }
             assertNotNull("$end", note)
             assertTrue("$end", note!!.actions.isEmpty())
         }
+        // Location access taken back is put right here: the one button is the permission.
+        val lost = page(loaded(check = FreeUpCheckState(lastEnd = CheckEnd.LOCATION_ACCESS_LOST))).notes().first { it.tone == NoteTone.WARNING }
+        assertEquals(listOf(FreeUpAction.ALLOW_LOCATION), lost.actions.map { it.action })
     }
 
     @Test
@@ -335,10 +338,10 @@ class FreeUpPagesTest {
     fun theMediaManagementLineAndItsButton() {
         val denied = page(loaded(summary = readySummary, manage = ManageStatus.NOT_ALLOWED))
         val note = denied.notes().first { it.text.startsWith("Android asks") }
-        assertEquals("Android asks you to allow this once for every 200 items, 49 times in all. Allow media management to skip that.", note.text)
+        assertEquals("Android asks you to allow this once for every 200 items, about 49 times in all. Allow media management to skip that.", note.text)
         assertEquals(listOf(FreeUpAction.ALLOW_MEDIA_MANAGEMENT), note.actions.map { it.action })
         val old = page(loaded(summary = readySummary, manage = ManageStatus.UNSUPPORTED))
-        assertEquals("Android asks you to allow this once for every 200 items, 49 times in all.", old.notes().first { it.text.startsWith("Android asks") }.text)
+        assertEquals("Android asks you to allow this once for every 200 items, about 49 times in all.", old.notes().first { it.text.startsWith("Android asks") }.text)
         assertTrue(old.actions().none { it == FreeUpAction.ALLOW_MEDIA_MANAGEMENT })
         val allowed = page(loaded(summary = readySummary, manage = ManageStatus.ALLOWED))
         assertTrue(allowed.notes().any { it.text.startsWith("Media management is allowed") })
@@ -348,7 +351,7 @@ class FreeUpPagesTest {
     @Test
     fun theCheckIsValidUntilAndSaysSo() {
         val p = page(loaded(summary = readySummary))
-        assertTrue(p.texts().any { it.startsWith("Checked until 15 Jan, ") && it.endsWith("After that they are checked again.") })
+        assertTrue(p.texts().any { it.startsWith("Checked until 15 Jan, ") && it.endsWith("After that, check them again before moving.") })
     }
 
     @Test
@@ -543,7 +546,7 @@ class FreeUpPagesTest {
         val rows = page(loaded(offer = anOffer(kept = kept))).blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows
         assertEquals(
             listOf(
-                "40 backed up very recently. Check again tomorrow, or after $DRIVE has been unplugged and plugged in again",
+                "40 backed up in the last day or since the phone last started. Restart the phone, or unplug $DRIVE and plug it in again while Free up space is open, then check again after a day",
                 "3 identical to photos that have the same copy on $DRIVE. Only one of each is offered",
             ),
             rows,
@@ -560,5 +563,84 @@ class FreeUpPagesTest {
         assertTrue(p.texts().contains(FreeUpText.emptyTrashNow()))
         assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
         assertFalse("nothing of this request to put back", FreeUpAction.PUT_BACK in p.actions())
+    }
+
+    // ---- Round 2 of the review ----
+
+    private fun FreeUpPage.headline() = blocks.filterIsInstance<FreeUpBlock.Headline>().single()
+
+    private fun resultPage(r: MoveResult, verified: Int = 0, inTrash: Int = 0) =
+        page(loaded(summary = aSummary(verified = verified, verifiedBytes = verified * 1_000L, inTrash = inTrash, inTrashBytes = inTrash * 1_000L)).copy(result = r))
+
+    @Test
+    fun aMoveThatAndroidHasNotAnsweredIsNeverHeadlinedNothingWasMoved() {
+        for (r in listOf(MoveResult(MoveEnd.NO_ANSWER), MoveResult(MoveEnd.DONE, waiting = 12), MoveResult(MoveEnd.STOPPED, notMoved = 5, waiting = 1))) {
+            val h = resultPage(r, verified = 5).headline()
+            assertEquals("${r.end}", "Waiting for Android", h.big)
+        }
+        assertEquals("Nothing was moved.", resultPage(MoveResult(MoveEnd.DECLINED, notMoved = 5), verified = 5).headline().big)
+        assertEquals("Nothing new was moved.", resultPage(MoveResult(MoveEnd.DONE, landedEarlier = 4), inTrash = 4).headline().big)
+        assertEquals("Moved 3 items to Trash.", resultPage(MoveResult(MoveEnd.NO_ANSWER, moved = 3, movedBytes = 3_000), inTrash = 3).headline().big)
+    }
+
+    @Test
+    fun howAMoveEndedIsAnnouncedWhenItShowsButTheChooseNumberIsNot() {
+        assertTrue(resultPage(MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 3_000), inTrash = 3).headline().live)
+        assertTrue(resultPage(MoveResult(MoveEnd.DECLINED, notMoved = 5), verified = 5).headline().live)
+        assertFalse(page(loaded()).headline().live)
+        assertFalse(page(loaded(summary = aSummary(verified = 5, verifiedBytes = 5_000))).headline().live)
+    }
+
+    @Test
+    fun aMoveThatLeftTheRestChecksSaysHowManyMovedAndOffersTheRest() {
+        val p = resultPage(MoveResult(MoveEnd.DONE, moved = 2_000, movedBytes = 2_000_000, notMoved = 500, batch = "m1"), verified = 500, inTrash = 2_000)
+        val note = p.notes().first { it.text.startsWith("2,000 of 2,500 moved") }
+        assertEquals(listOf(FreeUpAction.MOVE), note.actions.map { it.action })
+        assertEquals("Move 500 to Trash", note.actions.single().label)
+        assertFalse("never claims all", p.everyText().any { Regex("""\ball\b""", RegexOption.IGNORE_CASE).containsMatchIn(it) })
+    }
+
+    @Test
+    fun putThemBackIsOfferedOnlyWhileSomethingIsStillInTrash() {
+        val r = MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 3_000, batch = "m1")
+        assertTrue(FreeUpAction.PUT_BACK in resultPage(r, inTrash = 3).actions())
+        assertFalse(FreeUpAction.PUT_BACK in resultPage(r, inTrash = 0).actions())
+        assertFalse("a batch is needed to name them", FreeUpAction.PUT_BACK in resultPage(r.copy(batch = ""), inTrash = 3).actions())
+    }
+
+    @Test
+    fun aCheckAndroidPausedThatStartsAgainSaysSoNotThatItWaitsForABackup() {
+        val resuming = page(loaded(check = FreeUpCheckState(queued = true, lastEnd = CheckEnd.PAUSED, done = 5, total = 10)))
+        assertEquals(FreeUpStep.CHECKING, resuming.step)
+        assertEquals(FreeUpText.CHECK_RESUMING, resuming.blocks.filterIsInstance<FreeUpBlock.Progress>().single().line)
+        assertEquals(FreeUpText.CHECK_RESUMING, page(loaded(check = FreeUpCheckState(queued = true, lastEnd = CheckEnd.STOPPED))).blocks.filterIsInstance<FreeUpBlock.Progress>().single().line)
+        val behindABackup = page(loaded(check = FreeUpCheckState(queued = true, lastEnd = CheckEnd.BACKUP_RUNNING)))
+        assertEquals(FreeUpText.CHECK_QUEUED, behindABackup.blocks.filterIsInstance<FreeUpBlock.Progress>().single().line)
+        assertEquals(FreeUpText.CHECK_QUEUED, page(loaded(check = FreeUpCheckState(queued = true))).blocks.filterIsInstance<FreeUpBlock.Progress>().single().line)
+    }
+
+    @Test
+    fun theChoosePageSaysCheckingMovesNothingAndTheAlreadyCheckedLineIsFromTheTextFile() {
+        assertTrue(page(loaded()).texts().any { it.startsWith("Checking moves nothing.") })
+        val again = page(loaded(summary = aSummary(verified = 40, verifiedBytes = 40_000)).copy(choosing = true))
+        assertEquals(FreeUpText.alreadyChecked(40, US), again.notes().first { it.actions.any { a -> a.action == FreeUpAction.SEE_CHECKED } }.text)
+    }
+
+    @Test
+    fun theConfirmIsOnlyBuiltByTheReadyPage() {
+        val asking = loaded(summary = aSummary(verified = 5, verifiedBytes = 5_000)).copy(confirming = true)
+        assertNotNull(page(asking).confirm)
+        assertNull("a result hides it", page(asking.copy(result = MoveResult(MoveEnd.DECLINED, notMoved = 5))).confirm)
+        assertNull("a check hides it", page(asking.copy(check = checking())).confirm)
+        assertNull("a refusal hides it", page(asking.copy(refusal = FreeUpRefusal.NOT_CONNECTED)).confirm)
+    }
+
+    @Test
+    fun theBlockedPageLeadsToTheRightPlaceForEachRefusal() {
+        fun action(r: FreeUpRefusal, asked: Boolean = false) = page(loaded(offer = null, refusal = r).copy(locationAsked = asked)).notes().first().actions.map { it.action }
+        assertEquals(listOf(FreeUpAction.ALLOW_LOCATION), action(FreeUpRefusal.LOCATION_ACCESS_OFF))
+        assertEquals(listOf(FreeUpAction.SETTINGS_PAGE), action(FreeUpRefusal.LOCATION_ACCESS_OFF, asked = true))
+        assertEquals(listOf(FreeUpAction.SETTINGS_PAGE), action(FreeUpRefusal.NO_PHOTO_ACCESS))
+        assertEquals("Allow photo locations", FreeUpText.actionLabel(FreeUpAction.ALLOW_LOCATION))
     }
 }

@@ -15,6 +15,9 @@ import org.junit.Test
 class FreeUpGuardsTest {
     private val roots = listOf("freeup/", "ui/freeup/")
 
+    /** The screens' pass-through of the shell's requests (its shape is pinned by FreeUpUiGuardTest): it asks for nothing itself. */
+    private val FORWARDER = "ui/freeup/ForwardingRequests.kt"
+
     private fun sources(): List<Pair<String, String>> = SourceScan.files().filter { (rel, _) -> roots.any { rel.startsWith(it) } }.map { (rel, f) -> rel to SourceScan.code(f) }
 
     private fun source(rel: String): String = SourceScan.code(File(SourceScan.main, rel))
@@ -103,7 +106,7 @@ class FreeUpGuardsTest {
         assertTrue(gateBody.contains("PhotoWriteLocks.tryWithLocks("))
         assertTrue(!gateBody.contains("PhotoWriteLocks.withLock("))
         // Nothing else in Free up space asks for a Trash request.
-        val others = sources().filter { (rel, text) -> rel != "freeup/FreeUpMover.kt" && Regex("""\.trash\(""").containsMatchIn(text) && rel != "freeup/FreeUp.kt" }.map { it.first }
+        val others = sources().filter { (rel, text) -> rel != "freeup/FreeUpMover.kt" && Regex("""\.trash\(""").containsMatchIn(text) && rel != "freeup/FreeUp.kt" && rel != FORWARDER }.map { it.first }
         assertEquals(emptyList<String>(), others)
     }
 
