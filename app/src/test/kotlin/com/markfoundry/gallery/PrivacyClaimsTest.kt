@@ -596,4 +596,24 @@ class PrivacyClaimsTest {
         }
         assertTrue("the Data safety page's photos row names the cloud backup", cells("docs/play/DATA-SAFETY.md", "Photos and videos")[2].contains("cloud backup"))
     }
+
+    /**
+     * Every sentence of the app that says which connections it makes says the one sentence of About's Network row (review 28 Dec): the
+     * "Allow all model downloads?" dialog said the app connects only to download model files, while a cloud backup can connect too.
+     */
+    @Test
+    fun theModelDownloadDialogNamesEveryConnectionInAboutsWords() {
+        val connections = "The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set one up and allow it, a cloud backup to a bucket of your own."
+        for (shown in listOf(true, false)) assertTrue("About's Network row", com.markfoundry.gallery.ui.settings.AboutText.network(shown).contains(connections))
+        assertTrue("the sentence of the download sheets", com.markfoundry.gallery.settings.PrivacyReport.DOWNLOAD_SENTENCE.contains(connections))
+        assertTrue("the Allow all model downloads dialog", com.markfoundry.gallery.ui.models.ModelsText.allowBody().contains(connections))
+        val onlyDownloads = Regex("""(?i)\b(connects?|goes online|can connect to the internet) only to download model files""")
+        val bad = (mainSources() + ("docs/ONBOARDING.md" to text("docs/ONBOARDING.md"))).flatMap { (path, body) ->
+            body.lines().withIndex().filter { (_, line) -> onlyDownloads.containsMatchIn(line) }.map { (i, line) -> "$path:${i + 1}: ${line.trim().take(120)}" }
+        }
+        assertTrue("Says the app connects only for model downloads, but a cloud backup connects too:\n" + bad.joinToString("\n"), bad.isEmpty())
+        assertTrue(onlyDownloads.containsMatchIn("${AppInfo.NAME} can connect to the internet only to download model files you choose."))
+        assertTrue(onlyDownloads.containsMatchIn("it says the honest sentence: connects only to download model files"))
+        assertFalse(onlyDownloads.containsMatchIn("Smart search never sends a photo or a search. ${AppInfo.NAME} goes online for it only to download the model files."))
+    }
 }

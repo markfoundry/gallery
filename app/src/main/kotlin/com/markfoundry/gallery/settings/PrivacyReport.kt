@@ -66,8 +66,12 @@ object PrivacyReport {
 
     const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.$KEY_ID_CLAUSE$FOLDER_CLAUSE"
 
-    /** What a model download itself does, for the sheets about downloads (the cloud backup is not part of them): the owner's sentence of 25 Dec 2026. */
-    const val DOWNLOAD_SENTENCE = "${AppInfo.NAME} can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
+    /**
+     * What a model download itself sends (the owner's words of 25 Dec 2026), and then every connection the app makes, in the words of About's Network
+     * row (AboutText): the "Allow all model downloads?" dialog must not say downloads are the only ones while a cloud backup can connect too.
+     */
+    const val DOWNLOAD_SENTENCE = "A model download never sends your photos, data or any identifier. The only connections ${AppInfo.NAME} makes are a model download you allowed and, " +
+        "only if you set one up and allow it, a cloud backup to a bucket of your own."
 
     fun statement(requested: List<String>): Statement =
         if (offline(requested)) {
