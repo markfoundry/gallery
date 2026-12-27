@@ -97,6 +97,7 @@ import com.markfoundry.gallery.ui.components.dotSegmentOutline
 import com.markfoundry.gallery.ui.components.forDot
 import com.markfoundry.gallery.ui.components.pressScale
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.freeup.FreeUpToolCard
 import com.markfoundry.gallery.ui.theme.Corners
 import com.markfoundry.gallery.ui.theme.DotSizes
 import com.markfoundry.gallery.ui.theme.GalleryShape
@@ -123,6 +124,8 @@ internal fun CleanupOverviewScreen(
     onBack: () -> Unit,
     // heicconv: tool cards under the categories ("Save space: JPG to HEIC").
     tools: @Composable () -> Unit = {},
+    // freeup: the "Free up space" card, above the other tool cards.
+    onOpenFreeUp: (() -> Unit)? = null,
 ) {
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
     val complete = report?.complete == true
@@ -144,7 +147,7 @@ internal fun CleanupOverviewScreen(
             else -> Body.LIST
         }
         AnimatedContent(body, transitionSpec = { fadeIn(motion.effects()) togetherWith fadeOut(motion.effects()) }, label = "overview") { shown ->
-            OverviewBody(shown, report, rows, padding, onOpen, onRetry, tools)
+            OverviewBody(shown, report, rows, padding, onOpen, onRetry, tools, onOpenFreeUp)
         }
     }
 }
@@ -160,6 +163,7 @@ private fun OverviewBody(
     onOpen: (CleanupKind) -> Unit,
     onRetry: () -> Unit,
     tools: @Composable () -> Unit,
+    onOpenFreeUp: (() -> Unit)?,
 ) {
     when (body) {
         Body.ERROR -> EmptyState(
@@ -178,7 +182,7 @@ private fun OverviewBody(
                 Modifier.weight(1f).appear(),
                 body = "No duplicates, similar shots or large files found.",
             )
-            Box(Modifier.padding(start = Spacing.screenMargin, end = Spacing.screenMargin, bottom = barClearance() + Spacing.m)) { tools() }
+            Box(Modifier.padding(start = Spacing.screenMargin, end = Spacing.screenMargin, bottom = barClearance() + Spacing.m)) { ToolCards(onOpenFreeUp, tools) }
         }
         Body.LIST -> LazyColumn(
             Modifier.fillMaxSize(),
@@ -198,9 +202,18 @@ private fun OverviewBody(
             }
             // heicconv
             item(key = "tools", contentType = "tools") {
-                Box(Modifier.padding(top = Spacing.groupGap - Spacing.groupItemGap)) { tools() }
+                Box(Modifier.padding(top = Spacing.groupGap - Spacing.groupItemGap)) { ToolCards(onOpenFreeUp, tools) }
             }
         }
+    }
+}
+
+/** The cards under the categories: "Free up space" (freeup), then the tools of the other builders ("Save space: JPG to HEIC"). */
+@Composable
+private fun ToolCards(onOpenFreeUp: (() -> Unit)?, tools: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
+        if (onOpenFreeUp != null) FreeUpToolCard(onOpenFreeUp)
+        tools()
     }
 }
 

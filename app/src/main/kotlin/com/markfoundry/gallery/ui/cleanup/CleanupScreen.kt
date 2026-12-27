@@ -50,6 +50,8 @@ fun CleanupScreen(
     settings: AppSettings = AppSettings(),
     startKind: CleanupKind? = null,
     onOpen: ((List<MediaItem>, Int) -> Unit)? = null,
+    // freeup: opens "Free up space" from its card on the overview; without it the card is not shown.
+    onOpenFreeUp: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val engine = remember { CleanupEngine.get(context) }
@@ -100,6 +102,7 @@ fun CleanupScreen(
                 onRetry = { items?.let { engine.start(it, force = true) } },
                 onBack = onBack,
                 tools = { HeicToolCard(items, onOpen = { heicOpen = true }) },
+                onOpenFreeUp = onOpenFreeUp,
             )
             CleanupKind.DUPLICATES, CleanupKind.SIMILAR -> SetReviewScreen(
                 kind = kind,

@@ -156,6 +156,8 @@ import com.markfoundry.gallery.ui.backup.BackupEntry // usbbackup
 import com.markfoundry.gallery.ui.drives.DrivesEntry // usbbackup
 import com.markfoundry.gallery.ui.open.LibraryOpenRequests // formats
 import com.markfoundry.gallery.ui.stats.StatsEntry // statsblur
+import com.markfoundry.gallery.ui.freeup.FreeUpEntry // freeup
+import com.markfoundry.gallery.ui.freeup.FreedEntry // freeup
 
 /** Every route of design 4.3. Names that existed before stay; `albums` is the Library tab. */
 object Route {
@@ -187,6 +189,8 @@ object Route {
     const val STATS = "stats" // statsblur: Library > Stats
     const val DRIVES = "drives" // usbbackup: Library > Drives and folders
     const val BACKUP = "backup" // usbbackup: Settings > Back up photos
+    const val FREEUP = "freeup" // freeup: Library > Cleanup > Free up space
+    const val FREED = "freed" // freeup: what Free up space took off this phone
 
     /** The three tab roots, in bar order. */
     val tabs = listOf(PHOTOS, ALBUMS, SEARCH)
@@ -203,6 +207,7 @@ object Route {
         TAGS, // tags
         STATS, // statsblur
         DRIVES, BACKUP, // usbbackup
+        FREEUP, FREED, // freeup
     )
 
     fun startOf(tab: StartTab): String = when (tab) {
@@ -532,6 +537,26 @@ private fun Routes(
                 // usbbackup
                 screen(Route.DRIVES) { DrivesEntry(vm, settings, onBack = { nav.popBackStack() }, onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } }) }
                 screen(Route.BACKUP) { BackupEntry(vm, onBack = { nav.popBackStack() }, onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } }) }
+                // freeup: the Trash requests of Free up space go through the shell's media actions, nothing else.
+                screen(Route.FREEUP) {
+                    FreeUpEntry(
+                        vm, actions,
+                        onBack = { nav.popBackStack() },
+                        onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") },
+                        onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } },
+                        onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
+                        onOpenFreed = { nav.navigate(Route.FREED) { launchSingleTop = true } },
+                        onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } },
+                    )
+                }
+                screen(Route.FREED) {
+                    FreedEntry(
+                        actions,
+                        onBack = { nav.popBackStack() },
+                        onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") },
+                        onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } },
+                    )
+                }
                 screen(Route.HIDDEN_ALBUMS) {
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }
@@ -582,11 +607,11 @@ private fun Routes(
                 screen(Route.MEMORY, listOf(navArgument("id") { type = NavType.StringType })) { entry ->
                     MemoriesEntry(vm, settings, open, onBack = { nav.popBackStack() }, startId = entry.arguments?.getString("id"), actions = actions)
                 }
-                screen(Route.CLEANUP) { CleanupScreen(vm, actions, onBack = { nav.popBackStack() }, settings = settings, onOpen = open) }
+                screen(Route.CLEANUP) { CleanupScreen(vm, actions, onBack = { nav.popBackStack() }, settings = settings, onOpen = open, onOpenFreeUp = { nav.navigate(Route.FREEUP) }) }
                 screen(Route.CLEANUP_KIND, listOf(navArgument("kind") { type = NavType.StringType })) { entry ->
                     CleanupScreen(
                         vm, actions, onBack = { nav.popBackStack() }, settings = settings,
-                        startKind = CleanupKind.fromRoute(entry.arguments?.getString("kind")), onOpen = open,
+                        startKind = CleanupKind.fromRoute(entry.arguments?.getString("kind")), onOpen = open, onOpenFreeUp = { nav.navigate(Route.FREEUP) },
                     )
                 }
                 screen(Route.PERSON, listOf(navArgument("id") { type = NavType.LongType })) { entry ->

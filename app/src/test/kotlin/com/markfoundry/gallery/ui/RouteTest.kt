@@ -21,6 +21,7 @@ class RouteTest {
                 "tags", // tags
                 "stats", // statsblur
                 "drives", "backup", // usbbackup
+                "freeup", "freed", // freeup
             ),
             Route.all,
         )
@@ -34,7 +35,8 @@ class RouteTest {
             Route.MAP, // worldmap
             Route.AUDIO, // formats
             Route.TAGS, Route.STATS, // tags, statsblur
-            Route.DRIVES, Route.BACKUP) // usbbackup
+            Route.DRIVES, Route.BACKUP, // usbbackup
+            Route.FREEUP, Route.FREED) // freeup
         assertEquals(Route.all.toSet(), built)
     }
 
