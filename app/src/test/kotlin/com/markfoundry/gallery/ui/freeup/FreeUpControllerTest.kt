@@ -1093,7 +1093,7 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the notice") { c.ui.value.putBack != null }
         assertEquals(
-            "Put back 120 of 200 items. 80 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are.",
+            "Put back 120 of 200 items.\n80 could not be put back: they were deleted from Trash, or put there again later. A deleted one has its only copy on Backup SSD, as last checked.",
             c.ui.value.putBack?.text,
         )
         // None is left in Trash to put back (the rest changed or are gone), so there is nothing to offer again.
@@ -1109,7 +1109,7 @@ class FreeUpControllerTest {
         engine.summaryAnswer = aSummary(inTrash = 80, inTrashBytes = 1)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the notice") { c.ui.value.putBack != null }
-        assertEquals("Put back 120 of 200 items. 80 are still in Trash. Tap Put them back again for them.", c.ui.value.putBack?.text)
+        assertEquals("Put back 120 of 200 items.\n80 are still in Trash. Tap Put them back again for them.", c.ui.value.putBack?.text)
         assertEquals("the result stays", "m1", c.ui.value.result?.batch)
         val page = FreeUpPages.of(c.ui.value, US, UTC)
         val headline = page.blocks.filterIsInstance<FreeUpBlock.Headline>().single()
@@ -1133,7 +1133,7 @@ class FreeUpControllerTest {
         engine.summaryAnswer = aSummary()
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the notice") { c.ui.value.putBack != null }
-        assertEquals("Put back 150 of 200 items. 50 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are.", c.ui.value.putBack?.text)
+        assertEquals("Put back 150 of 200 items.\n50 could not be put back: they were deleted from Trash, or put there again later. A deleted one has its only copy on Backup SSD, as last checked.", c.ui.value.putBack?.text)
         assertNull("nothing is left in Trash to put back", c.ui.value.result)
         assertEquals(FreeUpStep.CHOOSE, c.step)
     }
@@ -1147,7 +1147,7 @@ class FreeUpControllerTest {
         engine.summaryAnswer = aSummary(inTrash = 60, inTrashBytes = 1)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the notice") { c.ui.value.putBack != null }
-        assertEquals("Put back 100 of 200 items. 40 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are. 60 are still in Trash. Tap Put them back again for them.", c.ui.value.putBack?.text)
+        assertEquals("Put back 100 of 200 items.\n40 could not be put back: they were deleted from Trash, or put there again later. A deleted one has its only copy on Backup SSD, as last checked.\n60 are still in Trash. Tap Put them back again for them.", c.ui.value.putBack?.text)
         assertEquals("m1", c.ui.value.result?.batch)
         val page = FreeUpPages.of(c.ui.value, US, UTC)
         assertTrue(page.blocks.filterIsInstance<FreeUpBlock.Buttons>().any { b -> b.secondary.any { it.action == FreeUpAction.PUT_BACK } })
@@ -1168,7 +1168,7 @@ class FreeUpControllerTest {
         engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 1)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the notice") { c.ui.value.putBack != null }
-        assertEquals("Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
+        assertEquals("Nothing was put back yet.\n200 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
         assertEquals("m1", c.ui.value.result?.batch)
     }
 
@@ -1182,14 +1182,15 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the notice") { c.ui.value.putBack != null }
         val sub = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Headline>().single().sub!!
-        // The journal's 1.3 GB includes older items and is more than the move's own: no figure, the count of this move's items.
-        assertEquals("50 of them are still in Trash.", sub)
+        // The journal's 1.3 GB includes older items and is more than the move's own: no figure; the count of this move's items is the headline.
+        assertEquals("200 were moved to Trash.", sub)
+        assertEquals("50 items are still in Trash.", headlineBig())
         // A busy engine on the next tap says nothing of the items: the count of the tap before stays.
         engine.putBackBusy = true
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the busy notice") { c.ui.value.putBack?.text == "Free up space is busy. Try again in a moment." }
         assertEquals(50, c.ui.value.putBack?.left)
-        assertEquals("50 of them are still in Trash.", FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Headline>().single().sub)
+        assertEquals("50 items are still in Trash.", headlineBig())
     }
 
     @Test
@@ -1297,14 +1298,18 @@ class FreeUpControllerTest {
         engine.summaryAnswer = aSummary(inTrash = 260, inTrashBytes = 1_300_000_000L, trashEndsSec = 1_800_000_000L)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the put back") { c.ui.value.putBack != null && !c.ui.value.busy }
-        assertEquals("50 of them are still in Trash.", headlineSub())
+        assertEquals("200 were moved to Trash.", headlineSub())
+        assertEquals("50 items are still in Trash.", headlineBig())
         // The 50 are deleted in the Trash screen: the result stays (older items are there), but "50 are still in Trash" is old.
         engine.summaryAnswer = aSummary(inTrash = 210, inTrashBytes = 1_000_000_000L, trashEndsSec = 1_800_000_000L)
         c.open()
         waitFor("the words go") { c.ui.value.putBack == null && c.ui.value.summary.inTrash == 210 }
         assertEquals("the result is still there", "m1", c.ui.value.result?.batch)
         assertNull("no figure, no count: the headline stands alone", headlineSub())
+        assertEquals("Moved 200 items to Trash.", headlineBig())
     }
+
+    private fun headlineBig(): String = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Headline>().single().big
 
     private fun headlineSub(): String? = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Headline>().single().sub
 
@@ -1534,7 +1539,7 @@ class FreeUpControllerTest {
         engine.throwOn += "summary"
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("not busy") { !c.ui.value.busy }
-        assertEquals("Put back 100 of 200 items. 100 are still in Trash. Tap Put them back again for them.", c.ui.value.putBack?.text)
+        assertEquals("Put back 100 of 200 items.\n100 are still in Trash. Tap Put them back again for them.", c.ui.value.putBack?.text)
         // The put back worked: only the read after it failed, and the page does not say that nothing did.
         assertNull(c.ui.value.notice)
     }
@@ -1979,7 +1984,7 @@ class FreeUpControllerTest {
             assertEquals("m1", c.ui.value.result?.batch)
             assertTrue(putBackButton()!!.enabled)
         }
-        assertEquals("Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
+        assertEquals("Nothing was put back yet.\n200 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
         // A dialog that could not open: counted by the shell as not asked, which is a request as well.
         engine.onPutBack = { requests.unasked++ }
         repeat(2) { n ->
@@ -1998,7 +2003,7 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("put back 7") { engine.count("putBack:m1") == 7 && !c.ui.value.busy }
         assertNull(c.ui.value.result)
-        assertEquals("Nothing was put back. 200 items are still in Trash. Restore in Trash puts them back.", c.ui.value.putBack?.text)
+        assertEquals("Nothing was put back.\n200 items are still in Trash. Restore in Trash puts them back.", c.ui.value.putBack?.text)
         assertEquals("the note says nothing of photos being settled, so it is not tied to them", -1, c.ui.value.putBack?.movingAt)
     }
 
@@ -2017,7 +2022,7 @@ class FreeUpControllerTest {
         waitFor("the second answer") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
         assertEquals("m1", c.ui.value.result?.batch)
         assertTrue(putBackButton()!!.enabled)
-        assertEquals("Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
+        assertEquals("Nothing was put back yet.\n200 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
     }
 
     @Test
@@ -2053,7 +2058,7 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the second answer") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
         assertEquals(
-            "Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again. Some photos are still being settled.",
+            "Nothing was put back yet.\n200 items are still in Trash. Tap Put them back to try again. Some photos are still being settled.",
             c.ui.value.putBack?.text,
         )
         assertEquals(7, c.ui.value.putBack?.movingAt)
@@ -2102,7 +2107,7 @@ class FreeUpControllerTest {
         assertEquals("the put back reads the journal once", 1, reads)
         assertEquals(7, c.ui.value.summary.moving)
         assertEquals(
-            "Put back 120 of 200 items. 80 are still in Trash. Tap Put them back again for them. Some photos are still being settled.",
+            "Put back 120 of 200 items.\n80 are still in Trash. Tap Put them back again for them. Some photos are still being settled.",
             c.ui.value.putBack?.text,
         )
         assertEquals(7, c.ui.value.putBack?.movingAt)
@@ -2118,11 +2123,11 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the first answer") { c.ui.value.putBack != null && !c.ui.value.busy }
         assertEquals("one tap that put nothing back may be a request that was declined: the button stays", "m1", c.ui.value.result?.batch)
-        assertEquals("Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
+        assertEquals("Nothing was put back yet.\n200 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the second answer") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
         assertNull("the same answer twice running: no button that never ends", c.ui.value.result)
-        assertEquals("Nothing was put back. 200 items are still in Trash. Restore in Trash puts them back.", c.ui.value.putBack?.text)
+        assertEquals("Nothing was put back.\n200 items are still in Trash. Restore in Trash puts them back.", c.ui.value.putBack?.text)
         // Where they are: the page says it, with the way to Trash, and nothing offers a third tap.
         assertFalse(FreeUpAction.PUT_BACK in pageActions())
         assertTrue(FreeUpAction.OPEN_TRASH in pageActions())
@@ -2176,7 +2181,7 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the third answer") { engine.count("putBack:m1") == 3 && !c.ui.value.busy }
         assertEquals("m1", c.ui.value.result?.batch)
-        assertEquals("Nothing was put back yet. 150 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
+        assertEquals("Nothing was put back yet.\n150 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
     }
 
     @Test
@@ -2195,7 +2200,7 @@ class FreeUpControllerTest {
         waitFor("the second answer") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
         assertEquals("m1", c.ui.value.result?.batch)
         assertEquals(
-            "Nothing was put back yet. 50 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are. " +
+            "Nothing was put back yet.\n50 could not be put back: they were deleted from Trash, or put there again later. A deleted one has its only copy on Backup SSD, as last checked.\n" +
                 "150 items are still in Trash. Tap Put them back to try again.",
             c.ui.value.putBack?.text,
         )
@@ -2217,7 +2222,7 @@ class FreeUpControllerTest {
         waitFor("the third call") { engine.count("putBack:m1") == 3 && !c.ui.value.busy }
         // Busy says nothing of the items: the second real answer is the second one that changed nothing.
         assertNull(c.ui.value.result)
-        assertEquals("Nothing was put back. 200 items are still in Trash. Restore in Trash puts them back.", c.ui.value.putBack?.text)
+        assertEquals("Nothing was put back.\n200 items are still in Trash. Restore in Trash puts them back.", c.ui.value.putBack?.text)
     }
 
     @Test

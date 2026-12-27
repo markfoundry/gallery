@@ -457,7 +457,7 @@ class FreeUpController(
                     val more = r.busy || (r.stillInTrash > 0 && !stalled) || unsettled
                     // With nothing to put back now and the same answer to get, only a change in the journal gives a tap anything to do.
                     val waits = unsettled && (stalled || (r.back == 0 && r.stillInTrash == 0))
-                    val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled, waits = waits)
+                    val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled, waits = waits, drive = old.driveName)
                     val note = if (r.busy) {
                         (before ?: PutBackNote(text, batch, 0, 0, inTrashAt = old.summary.inTrash)).copy(text = text)
                     } else {

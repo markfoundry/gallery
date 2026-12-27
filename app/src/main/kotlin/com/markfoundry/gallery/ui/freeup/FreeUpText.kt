@@ -397,11 +397,13 @@ object FreeUpText {
     }
 
     /**
-     * Under "Moved N items to Trash." after a put back of some of them when older items are in Trash too, so the journal's bytes are not
-     * this move's: only the count, which the engine gave for this move's own items.
+     * The headline after a put back that left some of the move's own items in Trash: what is true now, from the engine's count for this
+     * move's items (the note of the put back), not "Moved N" with a note under it. [wereMoved] is the history, under it.
      */
-    fun someOfThemStillInTrash(count: Int, locale: Locale = Locale.getDefault()): String =
-        "${n(count, locale)} of them ${if (count == 1) "is" else "are"} still in Trash."
+    fun stillInTrashHeadline(count: Int, locale: Locale = Locale.getDefault()): String =
+        "${items(count, locale)} ${if (count == 1) "is" else "are"} still in Trash."
+
+    fun wereMoved(moved: Int, locale: Locale = Locale.getDefault()): String = "${n(moved, locale)} were moved to Trash."
 
     /**
      * How to get the space before Android does: only Free up space's own photos are in this count, so it says Trash can hold more, and
@@ -494,7 +496,8 @@ object FreeUpText {
      * result, so these words are always on a page that has it. [stalled]: the same answer twice running with no request sent (nothing
      * came back, the same ones are left, or the same rows already out of Trash with the journal unable to say so), so the way to put
      * them back is gone and the words point to Trash instead, and a tap that put nothing back does not say that it did. [waits]: the
-     * button is dead until the journal moves, which the words say how to wait for.
+     * button is dead until the journal moves, which the words say how to wait for. [drive]: the backup drive's name, for the only copy of
+     * a deleted one.
      */
     fun putBackDone(
         r: PutBackResult,
@@ -502,6 +505,7 @@ object FreeUpText {
         unsettled: Boolean = false,
         stalled: Boolean = false,
         waits: Boolean = false,
+        drive: String = "",
     ): String {
         if (r.busy) return "Free up space is busy. Try again in a moment."
         val head = when {
@@ -513,11 +517,12 @@ object FreeUpText {
             r.stillInTrash > 0 -> "Nothing was put back yet."
             else -> "Nothing was put back."
         }
-        // The engine's own words: not "gone" (an item can be in Trash still, changed, or put there again with a new date), but what is true.
+        // Not "gone" (an item can be in Trash still, changed, or put there again with a new date): what is true, and what deleting means. The
+        // copy is a past check, never "is there now" (the drive is not looked at here).
         val gone = if (r.gone > 0) {
             val one = r.gone == 1
-            " ${n(r.gone, locale)} ${if (one) "is" else "are"} no longer in Trash as Free up space left ${if (one) "it" else "them"} (deleted, or moved there again), " +
-                "so ${if (one) "it stays" else "they stay"} as ${if (one) "it is" else "they are"}."
+            "${n(r.gone, locale)} could not be put back: ${if (one) "it was" else "they were"} deleted from Trash, or put there again later. " +
+                "${if (one) "If it was deleted, its only copy is" else "A deleted one has its only copy"} on ${drive(drive)}, as last checked."
         } else {
             ""
         }
@@ -533,7 +538,8 @@ object FreeUpText {
             waits -> " Some photos are still being settled. Open Free up space again in a few minutes."
             else -> " Some photos are still being settled."
         }
-        return head + gone + still + settling
+        // The three counts (put back, could not be put back, still in Trash) are a line each; what is being settled goes after the last.
+        return listOf(head, gone, still.trim()).filter { it.isNotEmpty() }.joinToString("\n") + settling
     }
 
     // ---- What is in Trash, what was freed (Choose, card, Freed up) ----

@@ -366,14 +366,19 @@ object FreeUpPages {
                 val ownLeft = ui.putBack?.takeIf { r.batch.isNotEmpty() && it.batch == r.batch && it.left > 0 }?.left
                 // A batch that settled late is in Trash too, so the move's figure (its first batches' bytes and date) is not the Trash's.
                 val changedSince = ui.resultInTrash >= 0 && ui.resultInTrash != s.inTrash || settledLate
+                val putBackLeft = ownLeft != null && ownLeft < r.moved
                 val sub = when {
-                    ownLeft != null && ownLeft < r.moved ->
-                        if (s.inTrash in 1..ownLeft) FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale) else FreeUpText.someOfThemStillInTrash(ownLeft, locale)
+                    // After a put back that left some: the headline is what is in Trash now, and the move is its history.
+                    putBackLeft -> listOfNotNull(
+                        FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale).takeIf { s.inTrash in 1..ownLeft!! },
+                        FreeUpText.wereMoved(r.moved, locale),
+                    ).joinToString(" ")
                     changedSince -> null
                     ownLeft == null && s.inTrash in 1 until r.moved -> FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale)
                     else -> FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale)
                 }
-                add(FreeUpBlock.Headline(FreeUpText.movedHeadline(r.moved, locale), sub, live = true))
+                val big = if (putBackLeft) FreeUpText.stillInTrashHeadline(ownLeft!!, locale) else FreeUpText.movedHeadline(r.moved, locale)
+                add(FreeUpBlock.Headline(big, sub, live = true))
             }
             // Android has not answered, or photos are still with it: they may be in Trash already, so "nothing was moved" would be a claim.
             // Once a read shows that nothing waits any more they have settled, and where to look is all that is known.
