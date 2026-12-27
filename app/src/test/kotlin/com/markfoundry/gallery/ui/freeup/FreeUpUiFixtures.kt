@@ -122,6 +122,7 @@ internal class FakeFreeUpEngine : FreeUpEngine {
     var putBackAnswer = 0
     var putBackStill = 0
     var putBackBusy = false
+    var putBackGone = 0
 
     /** How many the engine says it was asked to put back; by default what came back and what is still in Trash. */
     var putBackTotal: Int? = null
@@ -172,7 +173,7 @@ internal class FakeFreeUpEngine : FreeUpEngine {
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {
         calls += "putBack:$batch"
         putBackGate?.await()
-        return PutBackResult(putBackAnswer, putBackTotal ?: (putBackAnswer + putBackStill), putBackStill, putBackBusy)
+        return PutBackResult(putBackAnswer, putBackTotal ?: (putBackAnswer + putBackStill + putBackGone), putBackStill, putBackBusy, putBackGone)
     }
 
     override suspend fun savedOptions(): FreeUpOptions? {

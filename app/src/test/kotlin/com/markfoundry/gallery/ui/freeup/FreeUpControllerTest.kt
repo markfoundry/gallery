@@ -1012,6 +1012,41 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun aPutBackOfItemsAlreadyGoneSaysSoAndOffersNoMorePutBack() {
+        movedTwoHundred()
+        engine.putBackAnswer = 150
+        engine.putBackGone = 50
+        engine.summaryAnswer = aSummary()
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the notice") { c.ui.value.notice != null }
+        assertEquals("Put back 150 of 200 items. 50 were already gone from Trash.", c.ui.value.notice)
+        assertNull("nothing is left in Trash to put back", c.ui.value.result)
+        assertEquals(FreeUpStep.CHOOSE, c.step)
+    }
+
+    @Test
+    fun aPutBackWithSomeGoneAndSomeStillInTrashKeepsTheButtonAndSaysBoth() {
+        movedTwoHundred()
+        engine.putBackAnswer = 100
+        engine.putBackGone = 40
+        engine.putBackStill = 60
+        engine.summaryAnswer = aSummary(inTrash = 60, inTrashBytes = 1)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the notice") { c.ui.value.notice != null }
+        assertEquals("Put back 100 of 200 items. 40 were already gone from Trash. 60 are still in Trash. Tap Put them back again for them.", c.ui.value.notice)
+        assertEquals("m1", c.ui.value.result?.batch)
+        val page = FreeUpPages.of(c.ui.value, US, UTC)
+        assertTrue(page.blocks.filterIsInstance<FreeUpBlock.Buttons>().any { b -> b.secondary.any { it.action == FreeUpAction.PUT_BACK } })
+        // Only gone and put back, nothing still in Trash: the button goes with the result.
+        engine.putBackAnswer = 60
+        engine.putBackGone = 0
+        engine.putBackStill = 0
+        engine.summaryAnswer = aSummary()
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the result is let go") { c.ui.value.result == null }
+    }
+
+    @Test
     fun aPutBackThatPutBackNothingSaysTheyAreStillInTrashAndKeepsTheButton() {
         movedTwoHundred()
         engine.putBackAnswer = 0

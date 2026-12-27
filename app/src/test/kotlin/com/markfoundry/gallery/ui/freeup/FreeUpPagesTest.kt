@@ -441,7 +441,7 @@ class FreeUpPagesTest {
         val stopped = MoveResult(MoveEnd.STOPPED, moved = 4_000, movedBytes = 20_000_000_000L, trashEndsSec = 1_800_000_000L, notMoved = 5_790, batch = "m1")
         val p = page(loaded(summary = aSummary(verified = 5_790, verifiedBytes = 20_000_000_000L, inTrash = 4_000, inTrashBytes = 20_000_000_000L)).copy(result = stopped))
         val note = p.notes().single()
-        assertEquals("Stopped: 4,000 of 9,790 moved to Trash. The rest stay on this phone, checked until 15 Jan.", note.text)
+        assertEquals("Stopped: 4,000 moved to Trash. 5,790 items stay on this phone, checked until 15 Jan, not moved yet.", note.text)
         assertEquals(listOf(FreeUpAction.GO_ON), note.actions.map { it.action })
         assertEquals(NoteTone.NEUTRAL, note.tone)
         assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
@@ -577,6 +577,18 @@ class FreeUpPagesTest {
         assertEquals("headline", "Moved 200 items to Trash.", page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 1)).copy(result = done)).headline().big)
     }
 
+    @Test
+    fun theFigureUnderAMoveUsesTheCountOfTheLastPutBackOfItsOwnItemsWhenThereIsOne() {
+        val done = MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 1_000_000_000L, trashEndsSec = 1_800_000_000L, batch = "m1")
+        // Older items are in Trash too (the journal counts 260), yet 150 of this move's own were put back: 50 are left, and it is said so.
+        val ui = loaded(summary = aSummary(inTrash = 260, inTrashBytes = 1_300_000_000L, trashEndsSec = 1_800_000_000L)).copy(result = done, putBackBatch = "m1", putBackLeft = 50)
+        assertEquals("1.3 GB is in Trash now. It will be free when Trash is emptied, on 15 Jan.", page(ui).headline().sub)
+        // The count of another move's put back says nothing of this one.
+        assertEquals("1.0 GB will be free when Trash is emptied, on 15 Jan.", page(ui.copy(putBackBatch = "m0")).headline().sub)
+        // A put back that left all of them: nothing fewer.
+        assertEquals("1.0 GB will be free when Trash is emptied, on 15 Jan.", page(ui.copy(putBackLeft = 200)).headline().sub)
+    }
+
     // ---- Round 2 of the review ----
 
     private fun FreeUpPage.headline() = blocks.filterIsInstance<FreeUpBlock.Headline>().single()
@@ -607,7 +619,7 @@ class FreeUpPagesTest {
     @Test
     fun aMoveThatLeftTheRestChecksSaysHowManyMovedAndOffersTheRest() {
         val p = resultPage(MoveResult(MoveEnd.DONE, moved = 2_000, movedBytes = 2_000_000, notMoved = 500, batch = "m1"), verified = 500, inTrash = 2_000)
-        val note = p.notes().first { it.text.startsWith("2,000 of 2,500 moved") }
+        val note = p.notes().first { it.text.startsWith("2,000 moved to Trash. 500") }
         assertEquals(listOf(FreeUpAction.MOVE), note.actions.map { it.action })
         assertEquals("Move 500 to Trash", note.actions.single().label)
         assertFalse("never claims all", p.everyText().any { Regex("""\ball\b""", RegexOption.IGNORE_CASE).containsMatchIn(it) })

@@ -355,7 +355,15 @@ class FreeUpController(
                 // Some still in Trash (a request declined, Android takes 200 a time) or the engine busy: the result stays, with its button,
                 // so a second tap puts back the rest.
                 val more = r.busy || r.stillInTrash > 0
-                change { it.copy(result = if (more) it.result else null, choosing = if (more) it.choosing else false, notice = FreeUpText.putBackDone(r)) }
+                change {
+                    it.copy(
+                        result = if (more) it.result else null,
+                        choosing = if (more) it.choosing else false,
+                        notice = FreeUpText.putBackDone(r),
+                        putBackBatch = batch,
+                        putBackLeft = if (r.busy) 0 else r.stillInTrash,
+                    )
+                }
                 load()
             } finally {
                 change { it.copy(busy = false) }

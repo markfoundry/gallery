@@ -73,6 +73,9 @@ data class FreeUpUi(
     val locationAsked: Boolean = false,
     val checkedWith: FreeUpOptions? = null,
     val notice: String? = null,
+    /** The last put back of [putBackBatch]: how many of its items the engine found still in Trash (0 when it did not say). */
+    val putBackBatch: String = "",
+    val putBackLeft: Int = 0,
     val nowMs: Long = 0,
 )
 
@@ -299,7 +302,9 @@ object FreeUpPages {
         when {
             r.moved > 0 -> {
                 // Some of them left Trash since (put back, or emptied): what is said to be freed is what is there now, not the move's figure.
-                val fewerNow = s.inTrash in 1 until r.moved
+                // The engine's count for this move's own items when a put back of it said one, else the journal's whole count.
+                val ownLeft = ui.putBackLeft.takeIf { r.batch.isNotEmpty() && ui.putBackBatch == r.batch && it > 0 }
+                val fewerNow = if (ownLeft != null) ownLeft < r.moved else s.inTrash in 1 until r.moved
                 val sub = if (fewerNow) FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale) else FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale)
                 add(FreeUpBlock.Headline(FreeUpText.movedHeadline(r.moved, locale), sub, live = true))
             }
