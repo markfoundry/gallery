@@ -34,13 +34,13 @@ import kotlinx.coroutines.launch
  *   engine refuses it too ([MoveEnd.BUSY]).
  *
  * Plain Kotlin on purpose (the JVM tests drive it with a fake engine): [scope] outlives the screen, so a move is not cut off by leaving
- * it; [requests] forwards to whatever the shell holds now.
+ * it; [requests] is asked at every call for the shell's requests as they are now (the activity can be made again while this lives).
  */
 class FreeUpController(
     private val engine: FreeUpEngine,
-    private val requests: TrashRequests,
+    private val requests: () -> TrashRequests,
     private val scope: CoroutineScope,
-    private val driveName: () -> String,
+    private val driveName: suspend () -> String,
     private val manage: () -> ManageStatus,
     private val clock: () -> Long = System::currentTimeMillis,
     private val startWaitMs: Long = START_WAIT_MS,
@@ -67,7 +67,7 @@ class FreeUpController(
             scope.launch {
                 try {
                     // Reads MediaStore and the bytes; the only request it may send is a Restore for an item whose bytes in Trash changed.
-                    engine.recover(requests)
+                    engine.recover(requests())
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -235,7 +235,7 @@ class FreeUpController(
         state.update { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, choosing = false, notice = null) }
         scope.launch {
             val result = try {
-                engine.move(requests, stop = { stopMove.get() }, progress = { p -> state.update { it.copy(move = it.move?.copy(moved = p.moved, total = p.total)) } })
+                engine.move(requests(), stop = { stopMove.get() }, progress = { p -> state.update { it.copy(move = it.move?.copy(moved = p.moved, total = p.total)) } })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -263,7 +263,7 @@ class FreeUpController(
         state.update { it.copy(busy = true) }
         scope.launch {
             try {
-                val n = engine.putBack(requests, batch)
+                val n = engine.putBack(requests(), batch)
                 state.update { it.copy(result = null, choosing = false, notice = FreeUpText.putBackDone(n)) }
                 load()
             } finally {

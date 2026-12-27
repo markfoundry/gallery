@@ -178,7 +178,7 @@ internal fun controller(
     engine: FreeUpEngine,
     requests: TrashRequests = FakeRequests(),
     manage: ManageStatus = ManageStatus.NOT_ALLOWED,
-) = FreeUpController(engine, requests, testScope(), driveName = { DRIVE }, manage = { manage }, clock = { 1_700_000_000_000L }, startWaitMs = 50)
+) = FreeUpController(engine, { requests }, testScope(), driveName = { DRIVE }, manage = { manage }, clock = { 1_700_000_000_000L }, startWaitMs = 50)
 
 /** Waits (real time, up to two seconds) until [done] holds. */
 internal fun waitFor(what: String = "the state", done: () -> Boolean) {
