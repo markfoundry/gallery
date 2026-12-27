@@ -11,7 +11,7 @@ object AboutText {
     const val LICENCE_TITLE = "Licence"
     const val LICENCE = "${AppInfo.NAME} is free to use. Its source code is under the PolyForm Strict License 1.0.0: source available, not open source. " +
         "Others may read the code but may not copy it or make changed versions. " +
-        "The libraries and models the app uses keep their own licences, listed under Open source licences."
+        "The libraries and models the app uses keep their own licences, listed under Licences."
 
     const val WORKING_NAME_TITLE = "Working name"
     const val WORKING_NAME = "\"${AppInfo.NAME}\" is a working name. The final name is chosen before the store release."

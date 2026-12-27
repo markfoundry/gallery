@@ -46,7 +46,7 @@ class PrivacyLinksTest {
         assertEquals(
             "${AppInfo.NAME} is free to use. Its source code is under the PolyForm Strict License 1.0.0: source available, not open source. " +
                 "Others may read the code but may not copy it or make changed versions. " +
-                "The libraries and models the app uses keep their own licences, listed under Open source licences.",
+                "The libraries and models the app uses keep their own licences, listed under Licences.",
             AboutText.LICENCE,
         )
         for (forbidden in listOf("noncommercial", "non-commercial", "personal", "not allowed", "Sharing copies")) assertFalse(forbidden, AboutText.LICENCE.contains(forbidden, ignoreCase = true))

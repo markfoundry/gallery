@@ -786,7 +786,7 @@ object SettingsRegistry {
             listOf("tour", "tips", "walkthrough", "guide", "help", "how to", "intro", "welcome", "lift", "zoom", "vault"), needsRoutes = true,
         )
         val licences = CardEntry(
-            "licences", "Open source licences", "The libraries inside the app", Page.ABOUT,
+            "licences", "Licences", "The libraries inside the app", Page.ABOUT,
             listOf("licence", "license", "open source", "libraries", "third party", "credits"),
         )
         val licenceTexts = CardEntry(

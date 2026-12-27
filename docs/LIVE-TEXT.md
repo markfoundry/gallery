@@ -36,7 +36,7 @@ comes back; the earlier bundled copies were removed from this branch's history).
   schedules the daily and catch-up passes). Deleting the model under Settings > Privacy > Downloaded models switches it off
   at once (`available()` is not remembered).
 - Licences: `licenses/Apache-2.0-PaddleOCR.txt` and `licenses/Apache-2.0-RapidOCR.txt` (fetched from the upstream
-  repositories, not typed), `res/raw/licence_apache_2_*.txt`, NOTICE, Settings > About > Open source licences. The consent sheet
+  repositories, not typed), `res/raw/licence_apache_2_*.txt`, NOTICE, Settings > About > Licences. The consent sheet
   shows the catalogue's own "Apache License 2.0" line.
 
 What the files really contain (read from the real bytes with a protobuf parser, not assumed; the check that needs the file runs when `MODEL_FILES_DIR` points at it):

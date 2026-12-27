@@ -138,7 +138,7 @@ fun TakeTourRow(settings: AppSettings, shape: Shape, flash: Boolean, onStart: ()
 fun LicencesLink(shape: Shape, flash: Boolean, onOpen: () -> Unit) {
     val groups = remember { OpenSourceLicences.byLicence() }
     NavRow(
-        "Open source licences",
+        "Licences",
         "${OpenSourceLicences.all.size} libraries under ${groups.size} licences, and ${OpenSourceLicences.models.size} models",
         shape,
         onClick = onOpen,
@@ -148,7 +148,7 @@ fun LicencesLink(shape: Shape, flash: Boolean, onOpen: () -> Unit) {
 }
 
 /**
- * Settings > About > Open source licences: each licence with the libraries under it (name and maker), and its full
+ * Settings > About > Licences: each licence with the libraries under it (name and maker), and its full
  * text one tap away. Texts are read from `res/raw` off the main thread; nothing here opens a link.
  */
 @Composable

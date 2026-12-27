@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.settings
 
 /**
- * The libraries inside the app and their licences, for Settings > About > Open source licences. [Library.groups] are
+ * The libraries inside the app and their licences, for Settings > About > Licences. [Library.groups] are
  * the Maven group ids a library covers; unit tests check every `implementation` line of the build file and every
  * group on the release classpath (transitive ones too) is covered, and that each [Licence] has its full text in
  * `res/raw`, so the page cannot drift from what ships.
