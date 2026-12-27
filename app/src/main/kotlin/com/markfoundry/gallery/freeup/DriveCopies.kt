@@ -9,8 +9,8 @@ import com.markfoundry.gallery.data.drive.SafGrants
 /**
  * The phone's [DriveCopyReader] for a destination: a new [SafBackupTarget] for each session, the grant and the drive asked each time.
  * The design's cache drop before a read (`posix_fadvise` with `POSIX_FADV_DONTNEED`) is not in Android's public API, so none is
- * asked: a read may come from the phone's cache of the stick (docs/FREE_UP_SPACE.md, "Not verified"), which the 30-day age rule
- * makes unlikely for a copy written long ago.
+ * asked and a read may come from the phone's cache of the drive. The rules check only copies written over a day ago and before the
+ * phone last started or the drive was last seen unplugged ([FreeUpRules.settledBefore], docs/FREE_UP_SPACE.md 2.4).
  */
 object DriveCopies {
     fun reader(context: Context, destination: FreeUpDestination): DriveCopyReader {

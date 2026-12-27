@@ -107,9 +107,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.freeup.DeleteNote
 import com.markfoundry.gallery.freeup.FreeUp
-import com.markfoundry.gallery.freeup.FreeUpTrashNote
-import com.markfoundry.gallery.freeup.FreeUpTrashText
 import com.markfoundry.gallery.ui.components.dot.OnBlack
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.viewer.cutout.CutoutScreen
@@ -314,7 +313,8 @@ private fun ViewerContent(
     val sheet = remember { InfoSheetState() }
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
     // An item Free up space moved to Trash always gets the confirm, with when its copy was checked (design 4.4).
-    var confirmNote by remember { mutableStateOf<FreeUpTrashNote?>(null) }
+    var confirmNote by remember { mutableStateOf<DeleteNote?>(null) }
+    var noting by remember { mutableStateOf(false) }
     val freeUp = remember(context) { FreeUp.engine(context) }
     var confirmRemove by remember { mutableStateOf<MediaItem?>(null) }
     var folderPick by remember { mutableStateOf<Pair<FolderAction, MediaItem>?>(null) }
@@ -907,14 +907,27 @@ private fun ViewerContent(
                     actions.restore(listOf(item))
                 }),
                 ToolbarAction("Delete permanently", Icons.Outlined.DeleteForever, {
-                    scope.launch {
-                        val note = freeUp.trashNote(listOf(item.id))
-                        if (note != null || settings.confirmPermanentDelete) {
-                            confirmNote = note
-                            confirmDelete = item
-                        } else {
-                            pending = Pending(item, sessionIndexOf(item), Change.DELETED)
-                            actions.deletePermanently(listOf(item))
+                    if (!noting) {
+                        noting = true
+                        scope.launch {
+                            val note = try {
+                                DeleteNote.of(freeUp, listOf(item.id))
+                            } finally {
+                                noting = false
+                            }
+                            if (DeleteNote.ask(note, settings.confirmPermanentDelete)) {
+                                val looks = DeleteNote.looks(note)
+                                confirmNote = note.copy(looking = looks)
+                                confirmDelete = item
+                                // The drive's listing fills the line in later: the confirm never waits for a sleeping drive.
+                                if (looks) {
+                                    val looked = DeleteNote.of(freeUp, listOf(item.id), look = true)
+                                    if (confirmDelete === item) confirmNote = DeleteNote.after(note, looked)
+                                }
+                            } else {
+                                pending = Pending(item, sessionIndexOf(item), Change.DELETED)
+                                actions.deletePermanently(listOf(item))
+                            }
                         }
                     }
                 }, destructive = true),
@@ -966,7 +979,7 @@ private fun ViewerContent(
                 actions.deletePermanently(listOf(item))
             },
             onDismiss = { confirmDelete = null },
-            freedUp = confirmNote?.let { FreeUpTrashText.confirmLine(it) },
+            freedUp = confirmNote?.line(ofOne = true),
         )
     }
 

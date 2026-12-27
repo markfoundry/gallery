@@ -33,6 +33,9 @@ data class FreeUpFacts(
     val copiesSettledBeforeMs: Long = 0,
 )
 
+/** When a drive was last seen unplugged ([atMs], wall clock) and in which boot of the phone ([boot]; -1 when not known). */
+data class AwayNote(val atMs: Long, val boot: Int)
+
 /**
  * A storage volume as Android lists it now (`StorageManager.getStorageVolumes`): its filesystem [uuid] (a card's or a USB drive's
  * "1234-ABCD"; null for the phone's own), whether it is the phone's [primary] storage, and whether it is [mounted].
@@ -71,11 +74,13 @@ object FreeUpRules {
      * not the phone's own, is [volumeRefusal]'s question.
      */
     fun destinationOf(config: BackupConfig, name: String = config.destName): Pair<FreeUpDestination?, FreeUpRefusal?> {
+        if (isCloud(config.treeUri, config.hasDestination)) return null to FreeUpRefusal.CLOUD_DESTINATION
         val tree = config.treeUri ?: return null to FreeUpRefusal.NO_DESTINATION
         if (config.folderOnThisPhone != null || TreeIds.isPhoneStorage(tree)) return null to FreeUpRefusal.ON_THIS_PHONE
         if (TreeIds.authority(tree) != TreeIds.EXTERNAL_STORAGE) return null to FreeUpRefusal.UNKNOWN_STORAGE
         val volume = TreeIds.rootIdOf(tree)?.trim()?.takeIf { it.isNotEmpty() } ?: return null to FreeUpRefusal.UNKNOWN_STORAGE
         if (volume.lowercase(Locale.ROOT) in phoneRoots) return null to FreeUpRefusal.ON_THIS_PHONE
+        if (inAndroidFolder(tree)) return null to FreeUpRefusal.IN_ANDROID_FOLDER
         return FreeUpDestination(target = BackupTargetIds.saf(tree), stamp = stampOf(volume), treeUri = tree, name = name, volumeId = volume) to null
     }
 
@@ -84,12 +89,101 @@ object FreeUpRules {
      * the phone's own is [FreeUpRefusal.ON_THIS_PHONE]; none mounted (a drive unplugged, or an id no volume has) is
      * [FreeUpRefusal.NOT_CONNECTED]. Nothing is taken on trust: only a mounted volume with exactly this id lets a check or a move go on.
      */
-    fun volumeRefusal(destination: FreeUpDestination, volumes: List<StorageVolumeInfo>): FreeUpRefusal? {
+    fun volumeRefusal(destination: FreeUpDestination, volumes: List<StorageVolumeInfo>?): FreeUpRefusal? {
         val id = destination.volumeId
+        // Android did not answer: nothing is known about the drive, so nothing goes on.
+        if (volumes == null) return if (id.lowercase(Locale.ROOT) in phoneRoots) FreeUpRefusal.ON_THIS_PHONE else FreeUpRefusal.NOT_CONNECTED
         val same = volumes.filter { v -> v.uuid != null && v.uuid.equals(id, ignoreCase = true) }
         if (id.lowercase(Locale.ROOT) in phoneRoots || same.any { it.primary }) return FreeUpRefusal.ON_THIS_PHONE
         return if (same.any { it.mounted }) null else FreeUpRefusal.NOT_CONNECTED
     }
+
+    /**
+     * The backup has a destination that is not a folder: the cloud (a bucket has no tree; `BackupConfig.hasDestination` counts its
+     * cloud target). Free up space works with a drive backup only for now, so it says so rather than "Back up first". Never true
+     * before the cloud backup is merged, where a destination is always a tree.
+     */
+    fun isCloud(treeUri: String?, hasDestination: Boolean): Boolean = treeUri == null && hasDestination
+
+    /**
+     * A tree inside `Android/` of its volume (`Android/data/...`, `Android/media/...`): Android deletes those folders with the app
+     * they belong to, and this app never makes one. The tree's own folder, decoded, compared without case.
+     */
+    fun inAndroidFolder(tree: String): Boolean {
+        val path = TreeIds.treeDocumentId(tree)?.let(TreeIds::pathOf)?.trim('/') ?: return false
+        return path.substringBefore('/').equals("Android", ignoreCase = true)
+    }
+
+    /**
+     * The drive was seen unplugged: Android answered with its volumes, the phone's own among them (a list that is not whole says
+     * nothing), and the destination's volume is not mounted. Only then is a time noted that settles copies written before it.
+     */
+    fun unplugSeen(volumes: List<StorageVolumeInfo>?, refusal: FreeUpRefusal?): Boolean =
+        refusal == FreeUpRefusal.NOT_CONNECTED && volumes != null && volumes.any { it.primary }
+
+    /**
+     * Copies written before this cannot be read back from the phone's memory: the later of the phone's start ([nowMs] less the
+     * time since boot) and the last time the drive was seen unplugged ([away]), which counts only when it was noted in this boot
+     * ([boot], `Settings.Global.BOOT_COUNT`) and is not after [nowMs] (a clock set back). A note of another boot is older than this
+     * boot's start, or was dated by a clock that was wrong.
+     */
+    fun settledBefore(nowMs: Long, sinceBootMs: Long, boot: Int?, away: AwayNote?): Long {
+        val started = nowMs - sinceBootMs
+        val unplugged = away?.takeIf { boot != null && it.boot == boot && it.atMs in 1..nowMs }?.atMs ?: 0L
+        return maxOf(started, unplugged)
+    }
+
+    /**
+     * The order of [FreeUpEngine.refusal] (design 2.4), each fact asked only when the ones before it passed: the destination, its
+     * volume on this phone, photo access, location access, the grant, the Vault, a backup, the volume not mounted, and (when
+     * [reachable] is given) the drive's root not answering.
+     */
+    fun refusalOf(
+        destination: Pair<FreeUpDestination?, FreeUpRefusal?>,
+        volume: (FreeUpDestination) -> FreeUpRefusal?,
+        photoAccess: () -> Boolean,
+        locationAccess: () -> Boolean,
+        grant: (FreeUpDestination) -> Boolean,
+        vaultOpen: () -> Boolean,
+        backupRunning: () -> Boolean,
+        reachable: ((FreeUpDestination) -> Boolean)?,
+    ): FreeUpRefusal? {
+        val (dest, why) = destination
+        if (why != null || dest == null) return why ?: FreeUpRefusal.NO_DESTINATION
+        val onVolume = volume(dest)
+        if (onVolume == FreeUpRefusal.ON_THIS_PHONE) return onVolume
+        if (!photoAccess()) return FreeUpRefusal.NO_PHOTO_ACCESS
+        if (!locationAccess()) return FreeUpRefusal.LOCATION_ACCESS_OFF
+        if (!grant(dest)) return FreeUpRefusal.NO_GRANT
+        if (vaultOpen()) return FreeUpRefusal.VAULT_IMPORT_OPEN
+        if (backupRunning()) return FreeUpRefusal.BACKUP_RUNNING
+        if (onVolume != null) return onVolume
+        if (reachable != null && !reachable(dest)) return FreeUpRefusal.NOT_CONNECTED
+        return null
+    }
+
+    /** When [row] went to Trash, from its DATE_EXPIRES (Android sets it [FreeUpLimits.TRASH_KEEPS_MS] ahead); 0 when not known. */
+    fun trashedAtMs(row: LocalRow): Long = if (row.trashed && row.expiresSec > 0) row.expiresSec * 1000 - FreeUpLimits.TRASH_KEEPS_MS else 0L
+
+    /**
+     * [row] in Trash is the Allow of [r]'s own request: one was sent ([FreeUpRecord.sentAt]) and the trash happened from just
+     * before it to [FreeUpLimits.LATE_ALLOW_MS] after. Anything else (no expiry date, a trash a day later) is something else's.
+     */
+    fun answers(r: FreeUpRecord, row: LocalRow): Boolean {
+        val at = trashedAtMs(row)
+        if (at <= 0 || r.sentAt <= 0) return false
+        return at >= r.sentAt - FreeUpLimits.TRASH_TIME_SLACK_MS && at <= r.sentAt + FreeUpLimits.LATE_ALLOW_MS
+    }
+
+    /**
+     * [row] is still the photo an [FreeUpState.IN_TRASH] record put there: in Trash, with the size and modified time that were
+     * checked (trashing changes neither, measured), and the same expiry date when one was kept (a second trash gets a new one).
+     */
+    fun stillAsMoved(r: FreeUpRecord, row: LocalRow): Boolean =
+        row.trashed && row.sizeBytes == r.sizeBytes && row.modifiedSec * 1000 == r.modifiedMs && (r.expiresSec <= 0 || row.expiresSec == r.expiresSec)
+
+    /** [row] is still in the trash a record saw (its expiry date kept and the same): not taken out and trashed again since. */
+    fun sameTrash(r: FreeUpRecord, row: LocalRow): Boolean = row.trashed && r.expiresSec > 0 && row.expiresSec == r.expiresSec
 
     /** The stamp of a drive: the volume its tree is on. A card formatted again gets a new serial, and with it a new stamp. */
     fun stampOf(volumeId: String): String = "vol:" + volumeId.lowercase(Locale.ROOT)
@@ -252,6 +346,22 @@ object FreeUpRules {
         val units = here.groupBy { it.group.ifEmpty { "id:${it.mediaId}" } }.values
             .filter { members -> members.size <= limit && members.all { isValid(it, destination, nowMs) } && isWhole(members, offered) }
             .sortedWith(compareBy({ unit -> unit.minOf { it.takenMs } }, { unit -> unit.minOf { it.mediaId } }))
+        return pack(units, limit)
+    }
+
+    /**
+     * [records] to take out of Trash, in requests of at most [size] (Android 16 takes no more than [FreeUpLimits.MAX_URIS] in one),
+     * each group whole in one request, so a request declined between two never leaves half a pair in Trash. A group bigger than
+     * [size] (none is, in practice) is split rather than never put back.
+     */
+    fun putBackChunks(records: Collection<FreeUpRecord>, size: Int = FreeUpLimits.BATCH_SIZE): List<List<FreeUpRecord>> {
+        val limit = size.coerceIn(1, FreeUpLimits.MAX_URIS)
+        val units = records.groupBy { it.group.ifEmpty { "id:${it.mediaId}" } }.values.flatMap { it.sortedBy { r -> r.mediaId }.chunked(limit) }
+        return pack(units, limit)
+    }
+
+    /** [units] in order, into lists of at most [limit], a unit never split. */
+    private fun pack(units: Collection<List<FreeUpRecord>>, limit: Int): List<List<FreeUpRecord>> {
         val out = ArrayList<List<FreeUpRecord>>()
         var current = ArrayList<FreeUpRecord>()
         for (unit in units) {

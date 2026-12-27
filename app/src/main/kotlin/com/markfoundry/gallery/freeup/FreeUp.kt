@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Environment
 import android.os.SystemClock
 import android.os.storage.StorageManager
+import android.provider.Settings
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.actions.ProcessDialogs
 import com.markfoundry.gallery.backup.BackupRunning
@@ -22,9 +23,13 @@ import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.vault.VaultInbox
 import java.io.File
-import java.util.concurrent.atomic.AtomicBoolean
+import java.io.IOException
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** The process's Free up space for the screens: `FreeUp.engine(context)`. */
@@ -74,14 +79,24 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     fun destination(): Pair<FreeUpDestination?, FreeUpRefusal?> = FreeUpRules.destinationOf(BackupStores.config(app).flow.value)
 
-    /** The storage volumes Android lists now (cards and USB drives included, mounted or not). Empty when it does not answer. */
-    fun volumes(): List<StorageVolumeInfo> = try {
-        app.getSystemService(StorageManager::class.java)?.storageVolumes.orEmpty().map {
+    /**
+     * The storage volumes Android lists now (cards and USB drives included, mounted or not); null when it does not answer (no storage
+     * service, or an error): then nothing is known, the drive counts as not connected and no unplug is noted.
+     */
+    fun volumes(): List<StorageVolumeInfo>? = try {
+        app.getSystemService(StorageManager::class.java)?.storageVolumes?.map {
             StorageVolumeInfo(it.uuid, it.isPrimary, it.state == Environment.MEDIA_MOUNTED || it.state == Environment.MEDIA_MOUNTED_READ_ONLY)
         }
     } catch (e: RuntimeException) {
         Log.w(TAG, "volumes: the storage list could not be read, ${e.javaClass.simpleName}")
-        emptyList()
+        null
+    }
+
+    /** `Settings.Global.BOOT_COUNT`: which start of the phone this is; null when it cannot be read. */
+    private fun boot(): Int? = try {
+        Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1).takeIf { it >= 0 }
+    } catch (e: RuntimeException) {
+        null
     }
 
     /** A backup is inside its work, or its worker runs. */
@@ -91,27 +106,30 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
      * [refusal], blocking. The destination's volume must be mounted now and not the phone's own ([FreeUpRules.volumeRefusal]); with
      * [askDrive] the drive's root is also asked once whether it answers; it is never listed.
      */
-    fun refusalNow(askDrive: Boolean = true): FreeUpRefusal? {
-        val (dest, why) = destination()
-        if (why != null || dest == null) return why ?: FreeUpRefusal.NO_DESTINATION
-        val volume = FreeUpRules.volumeRefusal(dest, volumes())
-        if (volume == FreeUpRefusal.NOT_CONNECTED) noteAway(dest)
-        if (volume == FreeUpRefusal.ON_THIS_PHONE) return volume
-        if (MediaAccess.current(app) == Access.NONE) return FreeUpRefusal.NO_PHOTO_ACCESS
-        if (!local.canReadOriginals) return FreeUpRefusal.LOCATION_ACCESS_OFF
-        if (!SafGrants.canWrite(app, dest.treeUri)) return FreeUpRefusal.NO_GRANT
+    fun refusalNow(askDrive: Boolean = true): FreeUpRefusal? = FreeUpRules.refusalOf(
+        destination(),
+        volume = ::volumeNow,
+        photoAccess = { MediaAccess.current(app) != Access.NONE },
+        locationAccess = { local.canReadOriginals },
+        grant = { SafGrants.canWrite(app, it.treeUri) },
         // Photos offered to the Vault are in the library in the clear until the import ends: nothing is freed meanwhile.
-        if (VaultImportHold.isOpen(app) || VaultInbox.shared.count.value > 0) return FreeUpRefusal.VAULT_IMPORT_OPEN
-        if (backupRunning()) return FreeUpRefusal.BACKUP_RUNNING
-        if (volume != null) return volume
-        if (askDrive && !DriveSource.isReachable(app, dest.treeUri)) return FreeUpRefusal.NOT_CONNECTED
-        return null
+        vaultOpen = { VaultImportHold.isOpen(app) || VaultInbox.shared.count.value > 0 },
+        backupRunning = ::backupRunning,
+        reachable = if (askDrive) ({ DriveSource.isReachable(app, it.treeUri) }) else null,
+    )
+
+    /** [FreeUpRules.volumeRefusal] now, noting an unplug when Android's answer shows one ([FreeUpRules.unplugSeen]). */
+    private fun volumeNow(dest: FreeUpDestination): FreeUpRefusal? {
+        val volumes = volumes()
+        val refusal = FreeUpRules.volumeRefusal(dest, volumes)
+        if (FreeUpRules.unplugSeen(volumes, refusal)) noteAway(dest)
+        return refusal
     }
 
     /** The drive is not mounted now: a copy written before this can no longer be read back from the phone's memory. */
     private fun noteAway(dest: FreeUpDestination) {
         try {
-            store.markAway(dest.volumeId, now)
+            store.markAway(dest.volumeId, now, boot() ?: -1)
         } catch (e: RuntimeException) {
             Log.w(TAG, "noteAway: not kept, ${e.javaClass.simpleName}")
         }
@@ -121,8 +139,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     fun current(): Pair<FreeUpDestination?, FreeUpRefusal?> {
         val (dest, why) = destination()
         if (dest == null) return null to why
-        val volume = FreeUpRules.volumeRefusal(dest, volumes())
-        if (volume == FreeUpRefusal.NOT_CONNECTED) noteAway(dest)
+        val volume = volumeNow(dest)
         return if (volume == null) dest to null else null to volume
     }
 
@@ -139,7 +156,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         val records = store.of(dest.target).associateBy { it.mediaId }
         val t = now
         // The cache a copy can be read back from goes with a restart of the phone, or with the drive unplugged.
-        val settled = maxOf(t - SystemClock.elapsedRealtime(), store.awayAt(dest.volumeId))
+        val settled = FreeUpRules.settledBefore(t, SystemClock.elapsedRealtime(), boot(), store.awayAt(dest.volumeId))
         val facts = FreeUpFactsReader.read(app, items, t).copy(copiesSettledBeforeMs = settled)
         return FreeUpRules.offer(items, BackupStores.config(app).flow.value, dest, ledger, records, facts, options, t)
     }
@@ -164,11 +181,21 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         )
     }
 
-    /** The choices are kept for the move that follows: it moves only what they and the rules offer then. */
+    /**
+     * The choices are kept for the move that follows (it moves only what they and the rules offer then), off the main thread, and
+     * the check starts once they are written (or failed to be: the move then moves nothing).
+     */
     override fun startCheck(options: FreeUpOptions) {
-        if (!store.saveOptions(options)) Log.w(TAG, "startCheck: the choices could not be kept, the move will move nothing")
-        FreeUpScheduler.start(app, options)
+        work.launch {
+            if (!store.saveOptions(options)) Log.w(TAG, "startCheck: the choices could not be kept, the move will move nothing")
+            FreeUpScheduler.start(app, options)
+        }
     }
+
+    /** Where [startCheck] writes; a failure is logged, never thrown at the screen. */
+    private val work = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> Log.w(TAG, "work: failed, ${e.javaClass.simpleName}") },
+    )
 
     override fun stopCheck() = FreeUpScheduler.stop(app)
 
@@ -207,41 +234,45 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         FreeUpRefusal.LOCATION_ACCESS_OFF, FreeUpRefusal.NO_PHOTO_ACCESS -> MoveEnd.LOCATION_ACCESS_LOST
         FreeUpRefusal.NOT_CONNECTED, FreeUpRefusal.NO_GRANT -> MoveEnd.DESTINATION_GONE
         FreeUpRefusal.VAULT_IMPORT_OPEN, FreeUpRefusal.BACKUP_RUNNING -> MoveEnd.BUSY
-        FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.ON_THIS_PHONE, FreeUpRefusal.UNKNOWN_STORAGE, null -> MoveEnd.DESTINATION_CHANGED
+        FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.ON_THIS_PHONE, FreeUpRefusal.UNKNOWN_STORAGE, FreeUpRefusal.IN_ANDROID_FOLDER,
+        FreeUpRefusal.CLOUD_DESTINATION, null -> MoveEnd.DESTINATION_CHANGED
     }
 
-    private fun settle(dest: FreeUpDestination?) {
-        try {
+    private fun settle(dest: FreeUpDestination?): RecoveryOutcome {
+        return try {
             val out = recovery.recover(dest)
             if (!out.busy) Log.i(TAG, "settle: back to candidate ${out.backToCandidate}, dropped ${out.dropped}, in Trash ${out.inTrash}, verified again ${out.backToVerified}, still moving ${out.stillMoving}, freed ${out.freed}, taken back ${out.takenBack}, left ${out.left}, changed ${out.changedWhileMoved}, unread ${out.unread}, not visible ${out.notVisible}")
+            out
         } catch (e: FreeUpStoreFull) {
             Log.w(TAG, "settle: the free-up list could not be written")
+            RecoveryOutcome()
         }
     }
 
-    override suspend fun putBack(requests: TrashRequests, batch: String): Int = withContext(Dispatchers.IO) {
+    override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult = withContext(Dispatchers.IO) {
         restorer().putBack(requests, batch).also { store.compact() }
     }
 
     override suspend fun recover(requests: TrashRequests?) = withContext(Dispatchers.IO) {
         val dest = destination().first
-        settle(dest)
+        // Held by a check or a move: nothing was settled, and the store is left to the job that holds it.
+        if (settle(dest).busy) return@withContext
         // Taking a photo out of Trash needs no copy: it works with the destination forgotten or changed.
         if (requests != null) restorer().putBackChanged(requests)
         store.compact()
-        Unit
     }
 
     /**
-     * At the shell's start (design 3.3): settles what a kill left and, the first time in a process, takes out of Trash any photo
-     * that changed while it was moved, whether or not the Free up screen is opened again (Android deletes Trash after 30 days).
-     * Once a process, so a declined dialog is not asked again at every rotation; the Free up screen's [recover] asks again. A
-     * start while a check runs does not use the ask up: the next start of the shell in this process tries again.
+     * At the shell's start (design 3.3): settles what a kill left and, once a process, how many photos that changed while they were
+     * moved are still in Trash, for the shell to say why and then put them back ([putBackChanged]) before Android's dialog. No
+     * request goes out from here. See [StartUp].
      */
-    suspend fun recoverAtStart(requests: TrashRequests) =
-        recover(requests.takeIf { !FreeUpRunning.global.busy && restoredAtStart.compareAndSet(false, true) })
+    suspend fun recoverAtStart(offer: (Int) -> Boolean): Int = withContext(Dispatchers.IO) { startUp.run(offer).also { store.compact() } }
 
-    private val restoredAtStart = AtomicBoolean(false)
+    private val startUp = StartUp(settle = { settle(destination().first) }, changedInTrash = { restorer().changedInTrash().size })
+
+    /** The start-up put back: the photos that changed while moved, out of Trash. Their count. */
+    suspend fun putBackChanged(requests: TrashRequests): Int = withContext(Dispatchers.IO) { restorer().putBackChanged(requests).also { store.compact() } }
 
     /** The mover for what needs no copy: of the current destination, or with no drive when there is none. */
     private fun restorer(): FreeUpMover = destination().first?.let { mover(it) } ?: FreeUpMover(
@@ -265,12 +296,43 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     override suspend fun freed(): List<FreeUpRecord> = withContext(Dispatchers.IO) { FreeUpCounts.freed(store.all()) }
 
-    override suspend fun trashNote(ids: Collection<Long>): FreeUpTrashNote? = withContext(Dispatchers.IO) {
-        val records = store.all()
+    override suspend fun trashNote(ids: Collection<Long>): FreeUpTrashNote? = withContext(Dispatchers.IO) { note(ids, look = false) }
+
+    override suspend fun trashLook(ids: Collection<Long>): FreeUpTrashNote? = withContext(Dispatchers.IO) { note(ids, look = true) }
+
+    override suspend fun savedOptions(): FreeUpOptions? = withContext(Dispatchers.IO) { store.options() }
+
+    /**
+     * The confirm's note: the records against their rows in Trash (one query), a record whose row is not the one it put there made
+     * [FreeUpState.LEFT] for good; with [look], the drive's listing too when it is mounted now (nothing is read in full).
+     */
+    private fun note(ids: Collection<Long>, look: Boolean): FreeUpTrashNote? {
+        val all = store.all()
+        val wanted = ids.toHashSet()
+        val asked = all.filter { it.mediaId in wanted && (it.state == FreeUpState.IN_TRASH || it.isChangedLeft) }
+        if (asked.isEmpty()) return null
+        val rows = try {
+            local.rows(asked.map { it.ref })
+        } catch (e: IOException) {
+            null
+        }
+        val records = rows?.let { r ->
+            val notOurs = FreeUpCounts.notOursAnyMore(asked, ids, r)
+            if (notOurs.isNotEmpty()) {
+                try {
+                    store.put(notOurs)
+                } catch (e: FreeUpStoreFull) {
+                    Log.w(TAG, "trashNote: ${notOurs.size} records could not be written")
+                }
+            }
+            val gone = notOurs.mapTo(HashSet()) { it.storeKey }
+            asked.filter { it.storeKey !in gone }
+        } ?: asked
         val named = destination().first
-        // The drive is looked at only when it is mounted now; a listing, nothing read, so the confirm comes quickly.
-        val looks = current().first?.let { dest -> FreeUpCounts.trashCopies(records, ids, dest).takeIf { it.isNotEmpty() }?.let { lookAt(dest, it) } }
-        FreeUpCounts.trashNote(records, ids, named, looks)
+        val looks = if (!look) null else current().first?.let { dest ->
+            FreeUpCounts.trashCopies(records, ids, dest, rows).takeIf { it.isNotEmpty() }?.let { lookAt(dest, it) }
+        }
+        return FreeUpCounts.trashNote(records, ids, named, looks, rows)
     }
 
     /** [CopyReader.look] at [dest] for a confirm; null when the drive could not be read (then the confirm says it was not looked at). */

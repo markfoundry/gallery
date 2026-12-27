@@ -117,7 +117,7 @@ class FreeUpChecker(
         target = dest.target, stamp = dest.stamp, mediaId = c.item.id, key = c.source.key, name = c.item.name, folder = c.item.relativePath,
         mime = c.item.mime, video = c.item.isVideo, untyped = c.item.untyped, sizeBytes = c.item.sizeBytes,
         modifiedMs = c.item.modifiedSec * 1000, generation = 0, sha256 = "", destPath = c.record.destPath, favorite = c.item.favorite,
-        takenMs = c.item.takenMs, group = c.group, state = FreeUpState.CHECKING, groupSize = c.groupSize,
+        takenMs = c.item.takenMs, group = c.group, state = FreeUpState.CHECKING, groupSize = c.groupSize, destName = dest.name,
     )
 
     private fun noMatch(r: FreeUpRecord, why: FreeUpWhy) = r.copy(state = FreeUpState.NO_MATCH, why = why, sha256 = "", verifiedAt = 0)

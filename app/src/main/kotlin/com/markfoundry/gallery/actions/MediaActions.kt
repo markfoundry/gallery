@@ -40,6 +40,7 @@ import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.Saver
 import com.markfoundry.gallery.freeup.FreeUp
+import com.markfoundry.gallery.freeup.FreeUpTrashText
 import com.markfoundry.gallery.freeup.freeUpRequests
 import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.VaultInbox
@@ -52,8 +53,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Everything that changes or sends photos. With media management access the change happens straight
@@ -373,6 +376,17 @@ class MediaActions internal constructor(
             }
         }
 
+        override suspend fun ask(kind: BulkKind, items: List<MediaItem>): Boolean {
+            // The process's counts: the answer may reach another MediaActions when the screen is recreated while Android asks.
+            val answers = ProcessDialogs.ANSWERED.get()
+            val unshown = ProcessDialogs.UNASKED.get()
+            withContext(Dispatchers.Main.immediate) { request(kind, items) }
+            return withTimeoutOrNull(DialogAnswer.TIMEOUT_MS) {
+                while (ProcessDialogs.ANSWERED.get() == answers && ProcessDialogs.UNASKED.get() == unshown) delay(ANSWER_POLL_MS)
+                ProcessDialogs.UNASKED.get() == unshown
+            } ?: false
+        }
+
         override fun changed() = this@MediaActions.changed()
 
         override fun progress(progress: ActionProgress?) {
@@ -542,6 +556,9 @@ class MediaActions internal constructor(
 
     private companion object {
         const val TAG = "MediaActions"
+
+        /** How often a request sent in turns ([ActionUi.ask]) looks whether Android answered it. */
+        const val ANSWER_POLL_MS = 200L
         const val SHARE_DIR = "share"
         const val JPEG_COPY_QUALITY = 95
 
@@ -558,6 +575,9 @@ class MediaActions internal constructor(
         )
     }
 }
+
+/** The start-up line about changed photos (Free up space) is shown this long before Android's Restore dialog can cover it. */
+private const val FREE_UP_LINE_MS = 2_500L
 
 /**
  * [MediaActions.answered] and [MediaActions.unasked] of every MediaActions of the process: a wait that outlives its screen (the
@@ -605,10 +625,22 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             onDispose { if (ShellActions.current === actions) ShellActions.current = null }
         }
         LaunchedEffect(actions) { actions.originals.recoverOnce() }
-        // Free up space settles what a kill left (design 3.3) from MediaStore, and takes out of Trash at once any photo that changed
-        // while it was moved (the one request it may send from here: restoring is the safe direction, and Android deletes Trash
-        // after 30 days whether or not the Free up screen is ever opened again). Once a process: see recoverAtStart.
-        LaunchedEffect(actions) { FreeUp.service(context).recoverAtStart(actions.freeUpRequests()) }
+        // Free up space settles what a kill left (design 3.3) from MediaStore and, once a process, takes out of Trash any photo that
+        // changed while it was moved (it has no checked copy, and Android deletes Trash after 30 days whether or not the Free up screen
+        // is ever opened again), with a line that says why a moment before Android's dialog.
+        val startScope = rememberCoroutineScope()
+        LaunchedEffect(actions) {
+            val freeUp = FreeUp.service(context)
+            freeUp.recoverAtStart { n ->
+                val status = ActionStatus.shared ?: return@recoverAtStart false
+                status.message(FreeUpTrashText.changedAtStart(n))
+                startScope.launch {
+                    delay(FREE_UP_LINE_MS)
+                    freeUp.putBackChanged(actions.freeUpRequests())
+                }
+                true
+            }
+        }
         // A process that stays alive for days still drops each kept original an hour after it was made (it holds the photo's location).
         val sweeper = rememberCoroutineScope()
         LifecycleResumeEffect(actions) {

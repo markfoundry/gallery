@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.freeup
 
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * One Free up job at a time for the whole process (design 3.5): a check, a move or a recovery. It does not share the backup's
@@ -46,6 +47,26 @@ data class RecoveryOutcome(
     val unread: Int = 0,
     val notVisible: Int = 0,
 )
+
+/**
+ * The shell's start (design 3.3): [settle] what a kill left, then, once a process, how many photos that changed while they were moved
+ * are still in their trash ([changedInTrash]), handed to the shell's offer to put them back (a line of its own before Android's
+ * dialog). A start while another job holds the engine ([RecoveryOutcome.busy]) looks at nothing and does not use the offer up; nor
+ * does a start with nothing to offer, or one whose offer could not be shown. It never sends a request itself.
+ */
+class StartUp(private val settle: () -> RecoveryOutcome, private val changedInTrash: () -> Int) {
+    private val offered = AtomicBoolean(false)
+
+    /** Settles, then calls [offer] with the count when there is one to offer (true: it was shown). The count offered, or 0. */
+    fun run(offer: (Int) -> Boolean): Int {
+        if (settle().busy || offered.get()) return 0
+        val n = changedInTrash()
+        if (n <= 0 || !offered.compareAndSet(false, true)) return 0
+        if (offer(n)) return n
+        offered.set(false)
+        return 0
+    }
+}
 
 /**
  * When this process sent each item's last Trash request, on the elapsed clock (a dialog can be answered after its wait ended): an
@@ -102,7 +123,7 @@ class FreeUpRecovery(
         val all = store.all()
         // The rows recovery looks at, in a few queries; a MediaStore that does not answer leaves every record as it is.
         rows = try {
-            local.rows(all.filter { it.state in looked || it.askedOnce }.map { it.ref })
+            local.rows(all.filter { it.state in looked || (it.state == FreeUpState.VERIFIED && it.askedOnce) || it.isChangedLeft }.map { it.ref })
         } catch (e: IOException) {
             null
         }
@@ -118,7 +139,7 @@ class FreeUpRecovery(
                 FreeUpState.VERIFIED -> if (r.askedOnce && !rowOf(r).isSuccess) {
                     out = out.copy(unread = out.unread + 1)
                 } else if (r.askedOnce && rowOf(r).getOrNull()?.trashed == true) {
-                    out = lateAnswer(r, rowOf(r).getOrThrow()!!, t, changes, out)
+                    out = trashedAfterAsking(r, rowOf(r).getOrThrow()!!, t, changes, out)
                 } else if (!here || destination == null || !FreeUpRules.isValid(r, destination, t)) {
                     // A check of another destination, or one whose time ran out, proves nothing now.
                     removals += r.storeKey
@@ -131,7 +152,8 @@ class FreeUpRecovery(
                 FreeUpState.MOVING -> out = moving(r, t, changes, out)
                 FreeUpState.IN_TRASH -> out = inTrash(r, t, changes, out)
                 FreeUpState.EMPTYING -> out = emptying(r, t, changes, out)
-                FreeUpState.PUT_BACK, FreeUpState.FREED, FreeUpState.LEFT, FreeUpState.RESTORED -> Unit
+                FreeUpState.LEFT -> if (r.isChangedLeft) out = changedLeft(r, changes, out)
+                FreeUpState.PUT_BACK, FreeUpState.FREED, FreeUpState.RESTORED -> Unit
             }
         }
         store.put(changes)
@@ -160,7 +182,7 @@ class FreeUpRecovery(
                 changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.GONE)
                 out.copy(left = out.left + 1)
             }
-            row.trashed -> lateAnswer(r, row, t, changes, out)
+            row.trashed -> trashedAfterAsking(r, row, t, changes, out)
             // Not in Trash: the dialog may still be up. Once the wait is over, nothing landed: checked again before any move, and its
             // request remembered (a late Allow is checked in Trash, never taken as something else's).
             elapsed() - maxOf(appStartMs, sent.of(r.storeKey) ?: appStartMs) < waitMs -> out.copy(stillMoving = out.stillMoving + 1)
@@ -168,6 +190,41 @@ class FreeUpRecovery(
                 changes += r.copy(state = FreeUpState.VERIFIED)
                 out.copy(backToVerified = out.backToVerified + 1)
             }
+        }
+    }
+
+    /**
+     * An item our request was sent for that is in Trash now: it is that request's Allow only when it was trashed within
+     * [FreeUpLimits.LATE_ALLOW_MS] of the request ([FreeUpRules.answers]); later, something else trashed it (design 3.5: LEFT).
+     */
+    private fun trashedAfterAsking(r: FreeUpRecord, row: LocalRow, t: Long, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
+        if (FreeUpRules.answers(r, row)) return lateAnswer(r, row, t, changes, out)
+        changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.ALREADY_IN_TRASH)
+        return out.copy(left = out.left + 1)
+    }
+
+    /**
+     * A photo that changed while it was moved: back in the library (put back by hand) is [FreeUpState.PUT_BACK]; in a trash that is
+     * not the one it was found in (taken out and trashed again, by the Vault or the user) is never ours again: no put-back. Gone
+     * (deleted from Trash) is [FreeUpWhy.GONE], so it is not looked up again; out of view stays as it is.
+     */
+    private fun changedLeft(r: FreeUpRecord, changes: MutableList<FreeUpRecord>, out: RecoveryOutcome): RecoveryOutcome {
+        val row = rowOf(r).getOrElse { return out.copy(unread = out.unread + 1) }
+        return when {
+            row == null && !local.absenceIsGone(r.volume) -> out.notThere()
+            row == null -> {
+                changes += r.copy(why = FreeUpWhy.GONE)
+                out
+            }
+            !row.trashed -> {
+                changes += r.copy(state = FreeUpState.PUT_BACK)
+                out.copy(takenBack = out.takenBack + 1)
+            }
+            !FreeUpRules.sameTrash(r, row) -> {
+                changes += r.copy(why = FreeUpWhy.ALREADY_IN_TRASH)
+                out.copy(left = out.left + 1)
+            }
+            else -> out
         }
     }
 
@@ -196,6 +253,11 @@ class FreeUpRecovery(
             !row.trashed -> {
                 changes += r.copy(state = FreeUpState.PUT_BACK, why = FreeUpWhy.TAKEN_BACK)
                 out.copy(takenBack = out.takenBack + 1)
+            }
+            // Taken out, edited or not, and trashed again (in this app or another): not the photo that was checked, never freed.
+            !FreeUpRules.stillAsMoved(r, row) -> {
+                changes += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.PHOTO_CHANGED)
+                out.copy(left = out.left + 1)
             }
             else -> out
         }

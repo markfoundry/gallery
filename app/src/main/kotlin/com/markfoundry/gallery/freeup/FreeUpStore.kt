@@ -113,32 +113,48 @@ class FreeUpStore(val dir: File) {
         return !journal.exists() || journal.delete()
     }
 
-    /** Keeps [options] for the move that follows the check (false when it could not be written: the move then moves nothing). */
+    /**
+     * Keeps [options] for the move that follows the check. The previous choices are deleted first, so a write that fails leaves
+     * none (the move then moves nothing) and never the choices of an earlier check. False when either step failed.
+     */
     @Synchronized
     fun saveOptions(options: FreeUpOptions): Boolean {
-        dir.mkdirs()
-        return DurableJson.write(File(dir, OPTIONS), encodeOptions(options).toString())
+        val optionsFile = File(dir, OPTIONS)
+        val ok = (!optionsFile.exists() || optionsFile.delete()) && (dir.mkdirs() || dir.isDirectory) &&
+            DurableJson.write(optionsFile, encodeOptions(options).toString())
+        // A file that could not be deleted holds an earlier check's choices: none are believed in this process.
+        optionsLost = !ok
+        return ok
     }
+
+    @Volatile
+    private var optionsLost = false
 
     /**
      * The choices of the last check; null when there are none or they cannot be read whole. Never the defaults: they can offer
      * more than the last check chose (every folder, an age under the one chosen), and the move must offer no more than that.
      */
     @Synchronized
-    fun options(): FreeUpOptions? = DurableJson.load(File(dir, OPTIONS), DurableJson::isObject).text?.let { decodeOptions(JSONObject(it)) }
+    fun options(): FreeUpOptions? =
+        if (optionsLost) null else DurableJson.load(File(dir, OPTIONS), DurableJson::isObject).text?.let { decodeOptions(JSONObject(it)) }
 
-    /** When the drive with [volumeId] was last seen unplugged; 0 when never. */
+    /** When the drive with [volumeId] was last seen unplugged, and in which boot; null when never (or written by round 2, no boot). */
     @Synchronized
-    fun awayAt(volumeId: String): Long = awayMap()?.optLong(volumeId.lowercase(java.util.Locale.ROOT), 0L) ?: 0L
+    fun awayAt(volumeId: String): AwayNote? {
+        val o = awayMap()?.optJSONObject(volumeId.lowercase(java.util.Locale.ROOT)) ?: return null
+        val at = o.optLong("at", 0L)
+        return if (at > 0) AwayNote(at, o.optInt("boot", -1)) else null
+    }
 
-    /** Notes that the drive with [volumeId] is not mounted at [atMs] (written at most once a minute). */
+    /** Notes that the drive with [volumeId] is not mounted at [atMs] in boot [boot] (written at most once a minute in one boot). */
     @Synchronized
-    fun markAway(volumeId: String, atMs: Long) {
+    fun markAway(volumeId: String, atMs: Long, boot: Int) {
         val key = volumeId.lowercase(java.util.Locale.ROOT)
         val map = awayMap() ?: JSONObject()
-        if (atMs - map.optLong(key, 0L) < 60_000L) return
+        val last = map.optJSONObject(key)
+        if (last != null && last.optInt("boot", -1) == boot && atMs - last.optLong("at", 0L) in 0 until 60_000L) return
         dir.mkdirs()
-        DurableJson.write(File(dir, AWAY), map.put(key, atMs).toString())
+        DurableJson.write(File(dir, AWAY), map.put(key, JSONObject().put("at", atMs).put("boot", boot)).toString())
     }
 
     private fun awayMap(): JSONObject? = DurableJson.load(File(dir, AWAY), DurableJson::isObject).text?.let { JSONObject(it) }
@@ -200,7 +216,7 @@ class FreeUpStore(val dir: File) {
             .put("gen", r.generation).put("sha", r.sha256).put("dest", r.destPath).put("fav", r.favorite).put("taken", r.takenMs)
             .put("group", r.group).put("state", r.state.name).put("why", r.why?.name ?: "").put("verified", r.verifiedAt)
             .put("batch", r.batch).put("sent", r.sentAt).put("trashed", r.trashedAt).put("expires", r.expiresSec).put("freed", r.freedAt)
-            .put("volume", r.volume).put("groupSize", r.groupSize)
+            .put("volume", r.volume).put("groupSize", r.groupSize).put("destName", r.destName)
 
         /** Null for a record that cannot be read whole (a state or a field this version does not know): it is left out, never guessed. */
         fun decode(o: JSONObject?): FreeUpRecord? {
@@ -216,7 +232,7 @@ class FreeUpStore(val dir: File) {
                     why = if (why.isEmpty()) null else FreeUpWhy.valueOf(why), verifiedAt = o.getLong("verified"), batch = o.getString("batch"),
                     sentAt = o.getLong("sent"), trashedAt = o.getLong("trashed"), expiresSec = o.getLong("expires"), freedAt = o.getLong("freed"),
                     // Kept since round 2: a record from before has none (an unknown volume, a group never whole).
-                    volume = o.optString("volume", ""), groupSize = o.optInt("groupSize", 0),
+                    volume = o.optString("volume", ""), groupSize = o.optInt("groupSize", 0), destName = o.optString("destName", ""),
                 ).takeIf { it.target.isNotEmpty() && it.mediaId > 0 }
             } catch (e: Exception) {
                 null

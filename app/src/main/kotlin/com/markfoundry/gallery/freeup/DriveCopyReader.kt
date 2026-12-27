@@ -16,8 +16,8 @@ import java.security.MessageDigest
  * a missing name or a folder in its place is "missing", a listed size that differs is "different", and a size the drive does not
  * give is decided by the full read. The file is opened through the entry of the listing just made, never by a stored handle.
  *
- * [reachable] is the grant and the drive answering; [dropCache] is told each stream before it is read (on the phone it asks the
- * kernel to drop the file's cached pages, best effort, so the read comes from the medium where it can).
+ * [reachable] is the grant and the drive answering; [dropCache] is told each stream before it is read (a hook for tests: the phone
+ * passes none, as Android has no public call that drops a file's cached pages; see [DriveCopies]).
  */
 class DriveCopyReader(
     private val target: BackupTarget,

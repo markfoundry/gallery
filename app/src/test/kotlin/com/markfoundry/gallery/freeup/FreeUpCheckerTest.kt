@@ -42,6 +42,7 @@ class FreeUpCheckerTest {
         val rec = store.get(dest.target, 1)!!
         assertEquals(FreeUpState.VERIFIED, rec.state)
         assertEquals(dest.stamp, rec.stamp)
+        assertEquals("Stick", rec.destName) // the drive's name at the check, for the Freed up list after a drive change
         assertEquals(clock.t, rec.verifiedAt)
         assertEquals(64, rec.sha256.length)
         assertEquals(lib.entries.getValue(1).row.generation, rec.generation)

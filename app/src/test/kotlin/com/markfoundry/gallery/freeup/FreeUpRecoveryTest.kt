@@ -4,6 +4,7 @@ import com.markfoundry.gallery.actions.Fingerprint
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -304,5 +305,122 @@ class FreeUpRecoveryTest {
         val seen = recovery(startMs = clock.t - 10 * 60_000).recover(dest)
         assertEquals(2, seen.freed)
         assertEquals(FreeUpState.LEFT, stateOf(1))
+    }
+
+    /** [id] moved to Trash by Free up space a moment ago: the record as the check after the move leaves it. */
+    private fun movedToTrash(id: Long): FreeUpRecord {
+        lib.add(id)
+        lib.trash(id)
+        val r = recordOf(id, FreeUpState.IN_TRASH).copy(expiresSec = lib.entries.getValue(id).row.expiresSec)
+        store.put(r)
+        return r
+    }
+
+    @Test
+    fun aPhotoPutBackAndTrashedAgainIsNeverOursAgainNorFreed() {
+        movedToTrash(1)
+        movedToTrash(2)
+        movedToTrash(3)
+        lib.trashAgain(1) // put back, then moved to Trash again (by the user, this app or another)
+        lib.restore(2)
+        lib.edit(2, sameSecond = false) // put back, edited and trashed again
+        lib.trash(2)
+        val out = recovery().recover(dest)
+        assertEquals(2, out.left)
+        for (id in listOf(1L, 2L)) {
+            assertEquals(FreeUpState.LEFT, stateOf(id))
+            assertEquals(FreeUpWhy.PHOTO_CHANGED, store.get(dest.target, id)!!.why)
+        }
+        assertEquals(FreeUpState.IN_TRASH, stateOf(3))
+        // Emptied: only what was still ours is freed.
+        (1L..3L).forEach(lib::delete)
+        recovery().recover(dest)
+        assertEquals(listOf(FreeUpState.LEFT, FreeUpState.LEFT, FreeUpState.FREED), (1L..3L).map { stateOf(it) })
+    }
+
+    @Test
+    fun aTrashLongAfterTheRequestIsSomethingElsesNotALateAllow() {
+        lib.add(1)
+        lib.add(2)
+        store.put(listOf(
+            recordOf(1, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = clock.t - 3_600_000), // declined an hour ago
+            recordOf(2, FreeUpState.MOVING).copy(sentAt = clock.t - 3_600_000), // the process died with it up, an hour ago
+        ))
+        lib.trash(1) // moved to the Vault now, which trashes it
+        lib.trash(2)
+        val out = recovery(startMs = clock.t - 10 * 60_000).recover(dest)
+        assertEquals(0, out.inTrash)
+        for (id in listOf(1L, 2L)) {
+            assertEquals(FreeUpState.LEFT, stateOf(id))
+            assertEquals(FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, id)!!.why)
+        }
+        assertTrue(lib.opens.isEmpty()) // not even read
+    }
+
+    @Test
+    fun aChangedPhotoTakenOutByHandIsPutBackAndOneTrashedAgainIsNeverRestored() {
+        val requests = FakeRequests(lib)
+        for (id in 1L..2L) {
+            lib.add(id)
+            lib.trash(id)
+            store.put(recordOf(id, FreeUpState.LEFT).copy(why = FreeUpWhy.CHANGED_WHILE_MOVED, expiresSec = lib.entries.getValue(id).row.expiresSec))
+        }
+        lib.restore(1) // the user took it back by hand
+        lib.trashAgain(2) // taken back, then moved to the Vault (which trashes it)
+        val out = recovery().recover(dest)
+        assertEquals(FreeUpState.PUT_BACK, stateOf(1))
+        assertEquals(1, out.takenBack)
+        assertEquals(FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 2)!!.why)
+        val mover = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it })
+        assertTrue(mover.changedInTrash().isEmpty())
+        assertEquals(0, runBlocking { mover.putBackChanged(requests) })
+        assertTrue(requests.restoreCalls.isEmpty())
+        assertEquals(true, lib.trashed(2))
+    }
+
+    @Test
+    fun onlyRecordsThatCanStillChangeAreLookedUp() {
+        (1L..6L).forEach { lib.add(it) }
+        store.put(listOf(
+            recordOf(1, FreeUpState.PUT_BACK).copy(sentAt = 5),
+            recordOf(2, FreeUpState.FREED).copy(sentAt = 5),
+            recordOf(3, FreeUpState.LEFT).copy(why = FreeUpWhy.ALREADY_IN_TRASH, sentAt = 5),
+            recordOf(4, FreeUpState.IN_TRASH),
+            recordOf(5, FreeUpState.VERIFIED).copy(sentAt = 5),
+            recordOf(6, FreeUpState.LEFT).copy(why = FreeUpWhy.CHANGED_WHILE_MOVED, sentAt = 5),
+        ))
+        recovery().recover(dest)
+        assertEquals(listOf(listOf(4L, 5L, 6L)), lib.rowsAsked)
+        // A changed one deleted from Trash can no longer change: it is not looked up again.
+        lib.add(7)
+        lib.trash(7)
+        store.put(recordOf(7, FreeUpState.LEFT).copy(why = FreeUpWhy.CHANGED_WHILE_MOVED, expiresSec = lib.entries.getValue(7).row.expiresSec))
+        lib.delete(7)
+        recovery().recover(dest)
+        assertTrue(7L in lib.rowsAsked.last())
+        assertEquals(FreeUpWhy.GONE, store.get(dest.target, 7)!!.why)
+        assertEquals(FreeUpState.LEFT, stateOf(7))
+        recovery().recover(dest)
+        assertFalse(7L in lib.rowsAsked.last())
+    }
+
+    @Test
+    fun theStartOffersOnceAProcessAndOnlyWhatItCouldShow() {
+        var busy = true
+        var changed = 0
+        val offers = mutableListOf<Int>()
+        var shows = false
+        val start = StartUp(settle = { RecoveryOutcome(busy = busy) }, changedInTrash = { changed })
+        changed = 2
+        assertEquals(0, start.run { offers += it; true }) // another job holds the engine: nothing looked at, nothing used up
+        busy = false
+        changed = 0
+        assertEquals(0, start.run { offers += it; true }) // nothing to offer: nothing used up
+        changed = 2
+        assertEquals(0, start.run { offers += it; shows }) // no snackbar to show it in: not used up either
+        shows = true
+        assertEquals(2, start.run { offers += it; shows })
+        assertEquals(0, start.run { offers += it; shows }) // once a process
+        assertEquals(listOf(2, 2), offers)
     }
 }
