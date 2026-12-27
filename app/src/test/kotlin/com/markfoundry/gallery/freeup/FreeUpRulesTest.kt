@@ -196,6 +196,47 @@ class FreeUpRulesTest {
         assertEquals("1234-ABCD", d.volumeId)
     }
 
+    /** Every tree shape the system picker gives (measured on the emulator, docs/FREE_UP_SPACE.md section 10), and some it may. */
+    @Test
+    fun everyTreeShapeIsToldApart() {
+        fun why(tree: String) = FreeUpRules.destinationOf(BackupConfig(treeUri = tree)).second
+        val storage = "content://com.android.externalstorage.documents/tree/"
+        // The phone's own storage, at its top, nested, and through the provider's Documents root ("home").
+        assertEquals(FreeUpRefusal.ON_THIS_PHONE, why(storage + "primary%3ADocuments%2FPhotoBackup"))
+        assertEquals(FreeUpRefusal.ON_THIS_PHONE, why(storage + "home%3APhotoBackup"))
+        assertEquals(FreeUpRefusal.ON_THIS_PHONE, why(storage + "home%3A"))
+        assertEquals(FreeUpRefusal.ON_THIS_PHONE, why(storage + "HOME%3AA%2FB"))
+        // Another provider: Downloads (its ids are "raw:" paths or "msf:" numbers), a cloud app, anything else.
+        assertEquals(FreeUpRefusal.UNKNOWN_STORAGE, why("content://com.android.providers.downloads.documents/tree/raw%3A%2Fstorage%2Femulated%2F0%2FDownload%2FPhotoBackup"))
+        assertEquals(FreeUpRefusal.UNKNOWN_STORAGE, why("content://com.android.providers.downloads.documents/tree/msf%3A1234"))
+        assertEquals(FreeUpRefusal.UNKNOWN_STORAGE, why("content://com.example.cloud.documents/tree/root"))
+        // Not a tree at all, or a tree with no root id.
+        assertEquals(FreeUpRefusal.UNKNOWN_STORAGE, why(storage.removeSuffix("tree/") + "document/1234-ABCD%3AX"))
+        assertEquals(FreeUpRefusal.UNKNOWN_STORAGE, why(storage + "%3AX"))
+        // A card or a USB drive, at its top or nested: a destination, whose volume is asked about at run time.
+        for (tree in listOf(storage + "37ED-1911%3AFreeUpProbe", storage + "37ED-1911%3AFreeUpProbe%2Finner")) {
+            val (d, refusal) = FreeUpRules.destinationOf(BackupConfig(treeUri = tree))
+            assertNull(refusal)
+            assertEquals("37ED-1911", d!!.volumeId)
+        }
+    }
+
+    @Test
+    fun onlyAMountedVolumeThatIsNotThePhonesOwnLetsItGoOn() {
+        val phone = StorageVolumeInfo(uuid = null, primary = true, mounted = true)
+        val card = StorageVolumeInfo(uuid = "1234-abcd", primary = false, mounted = true)
+        assertNull(FreeUpRules.volumeRefusal(dest, listOf(phone, card)))
+        // Unplugged, listed but not mounted, or a volume of another id: not connected.
+        assertEquals(FreeUpRefusal.NOT_CONNECTED, FreeUpRules.volumeRefusal(dest, listOf(phone)))
+        assertEquals(FreeUpRefusal.NOT_CONNECTED, FreeUpRules.volumeRefusal(dest, listOf(phone, card.copy(mounted = false))))
+        assertEquals(FreeUpRefusal.NOT_CONNECTED, FreeUpRules.volumeRefusal(dest, listOf(phone, card.copy(uuid = "1234-ABCE"))))
+        assertEquals(FreeUpRefusal.NOT_CONNECTED, FreeUpRules.volumeRefusal(dest, emptyList()))
+        // That id on the phone's own storage (adopted storage): on this phone.
+        assertEquals(FreeUpRefusal.ON_THIS_PHONE, FreeUpRules.volumeRefusal(dest, listOf(card.copy(primary = true))))
+        // A destination whose root is the phone's own, however it got here.
+        assertEquals(FreeUpRefusal.ON_THIS_PHONE, FreeUpRules.volumeRefusal(dest.copy(volumeId = "home"), listOf(phone, card)))
+    }
+
     @Test
     fun aCheckIsValidADayAtTheDestinationAndStampItWasMadeAt() {
         val r = FreeUpRecord(dest.target, dest.stamp, 1, "k", "n", "f", "image/jpeg", false, false, 10, 0, 0, "sha", "d", false, 0, "", FreeUpState.VERIFIED, verifiedAt = clock.t - 1000)

@@ -143,6 +143,10 @@ class FreeUpGuardsTest {
         val service = source("freeup/FreeUp.kt")
         assertTrue(service.contains("if (!local.canReadOriginals) return FreeUpRefusal.LOCATION_ACCESS_OFF"))
         assertTrue(service.contains("FreeUpRules.destinationOf(BackupStores.config(app).flow.value)"))
+        // Every check and move asks Android which volumes are mounted: only a mounted volume that is not the phone's own lets it go on.
+        val refusal = service.substring(service.indexOf("fun refusalNow"))
+        assertTrue(refusal.contains("val volume = FreeUpRules.volumeRefusal(dest, volumes())"))
+        assertTrue(refusal.contains("if (volume != null) return volume"))
     }
 
     @Test

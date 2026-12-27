@@ -28,6 +28,12 @@ data class FreeUpFacts(
     val volumes: Map<Long, String> = emptyMap(),
 )
 
+/**
+ * A storage volume as Android lists it now (`StorageManager.getStorageVolumes`): its filesystem [uuid] (a card's or a USB drive's
+ * "1234-ABCD"; null for the phone's own), whether it is the phone's [primary] storage, and whether it is [mounted].
+ */
+data class StorageVolumeInfo(val uuid: String?, val primary: Boolean, val mounted: Boolean)
+
 /** One item the Choose screen offers: the library item, its backup source (the ledger key), the ledger row and its group (empty: alone). */
 data class FreeUpCandidate(val item: MediaItem, val source: BackupSource, val record: BackupRecord, val group: String)
 
@@ -47,16 +53,34 @@ object FreeUpRules {
 
     private const val DAY_MS = 24L * 60 * 60 * 1000
 
+    /** The system storage provider's roots on the phone's own storage: all of it, and its Documents folder (shown as "Documents"). */
+    private val phoneRoots = setOf("primary", "home")
+
     /**
-     * The destination of [config] as Free up space may use it, or why not. Only a tree of the system's storage provider on a volume
-     * that is not this phone's own storage: a folder on the phone frees nothing and goes with the phone, and another app's provider
-     * says nothing about where its files are.
+     * The destination of [config] as Free up space may use it, or why not, from the tree alone. Only a tree of the system's storage
+     * provider whose root is a volume's id: the phone's own roots ("primary", and "home", its Documents folder) free nothing and go
+     * with the phone, and another app's provider says nothing about where its files are. Whether that volume is mounted now, and
+     * not the phone's own, is [volumeRefusal]'s question.
      */
     fun destinationOf(config: BackupConfig, name: String = config.destName): Pair<FreeUpDestination?, FreeUpRefusal?> {
         val tree = config.treeUri ?: return null to FreeUpRefusal.NO_DESTINATION
         if (config.folderOnThisPhone != null || TreeIds.isPhoneStorage(tree)) return null to FreeUpRefusal.ON_THIS_PHONE
-        val volume = TreeIds.rootIdOf(tree)?.takeIf { it.isNotBlank() } ?: return null to FreeUpRefusal.UNKNOWN_STORAGE
+        if (TreeIds.authority(tree) != TreeIds.EXTERNAL_STORAGE) return null to FreeUpRefusal.UNKNOWN_STORAGE
+        val volume = TreeIds.rootIdOf(tree)?.trim()?.takeIf { it.isNotEmpty() } ?: return null to FreeUpRefusal.UNKNOWN_STORAGE
+        if (volume.lowercase(Locale.ROOT) in phoneRoots) return null to FreeUpRefusal.ON_THIS_PHONE
         return FreeUpDestination(target = BackupTargetIds.saf(tree), stamp = stampOf(volume), treeUri = tree, name = name, volumeId = volume) to null
+    }
+
+    /**
+     * Null when [destination]'s volume is among [volumes] now, mounted, and not the phone's own storage. A volume of that id that is
+     * the phone's own is [FreeUpRefusal.ON_THIS_PHONE]; none mounted (a drive unplugged, or an id no volume has) is
+     * [FreeUpRefusal.NOT_CONNECTED]. Nothing is taken on trust: only a mounted volume with exactly this id lets a check or a move go on.
+     */
+    fun volumeRefusal(destination: FreeUpDestination, volumes: List<StorageVolumeInfo>): FreeUpRefusal? {
+        val id = destination.volumeId
+        val same = volumes.filter { v -> v.uuid != null && v.uuid.equals(id, ignoreCase = true) }
+        if (id.lowercase(Locale.ROOT) in phoneRoots || same.any { it.primary }) return FreeUpRefusal.ON_THIS_PHONE
+        return if (same.any { it.mounted }) null else FreeUpRefusal.NOT_CONNECTED
     }
 
     /** The stamp of a drive: the volume its tree is on. A card formatted again gets a new serial, and with it a new stamp. */

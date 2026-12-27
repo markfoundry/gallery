@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.freeup
 
 import android.content.Context
+import android.os.Environment
+import android.os.storage.StorageManager
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.backup.BackupScheduler
@@ -61,19 +63,35 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     fun destination(): Pair<FreeUpDestination?, FreeUpRefusal?> = FreeUpRules.destinationOf(BackupStores.config(app).flow.value)
 
+    /** The storage volumes Android lists now (cards and USB drives included, mounted or not). Empty when it does not answer. */
+    fun volumes(): List<StorageVolumeInfo> = try {
+        app.getSystemService(StorageManager::class.java)?.storageVolumes.orEmpty().map {
+            StorageVolumeInfo(it.uuid, it.isPrimary, it.state == Environment.MEDIA_MOUNTED || it.state == Environment.MEDIA_MOUNTED_READ_ONLY)
+        }
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "volumes: the storage list could not be read, ${e.javaClass.simpleName}")
+        emptyList()
+    }
+
     /** A backup is inside its work, or its worker runs. */
     fun backupRunning(): Boolean = !BackupRunning.global.awaitIdle(0) || FreeUpScheduler.backupWorkRunning(app)
 
-    /** [refusal], blocking. With [askDrive] the drive's root is asked once whether it answers; it is never listed. */
+    /**
+     * [refusal], blocking. The destination's volume must be mounted now and not the phone's own ([FreeUpRules.volumeRefusal]); with
+     * [askDrive] the drive's root is also asked once whether it answers; it is never listed.
+     */
     fun refusalNow(askDrive: Boolean = true): FreeUpRefusal? {
         val (dest, why) = destination()
         if (why != null || dest == null) return why ?: FreeUpRefusal.NO_DESTINATION
+        val volume = FreeUpRules.volumeRefusal(dest, volumes())
+        if (volume == FreeUpRefusal.ON_THIS_PHONE) return volume
         if (MediaAccess.current(app) == Access.NONE) return FreeUpRefusal.NO_PHOTO_ACCESS
         if (!local.canReadOriginals) return FreeUpRefusal.LOCATION_ACCESS_OFF
         if (!SafGrants.canWrite(app, dest.treeUri)) return FreeUpRefusal.NO_GRANT
         // Photos offered to the Vault are in the library in the clear until the import ends: nothing is freed meanwhile.
         if (VaultImportHold.isOpen(app) || VaultInbox.shared.count.value > 0) return FreeUpRefusal.VAULT_IMPORT_OPEN
         if (backupRunning()) return FreeUpRefusal.BACKUP_RUNNING
+        if (volume != null) return volume
         if (askDrive && !DriveSource.isReachable(app, dest.treeUri)) return FreeUpRefusal.NOT_CONNECTED
         return null
     }
@@ -98,7 +116,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
 
     override suspend fun offer(options: FreeUpOptions): FreeUpOffer? = withContext(Dispatchers.IO) {
         // The numbers come from the ledger and the library: the drive is not woken for them.
-        if (refusalNow(askDrive = false) != null) return@withContext null
+        if (refusalNow(askDrive = false).let { it != null && it != FreeUpRefusal.NOT_CONNECTED }) return@withContext null
         val dest = destination().first ?: return@withContext null
         val choice = choice(options) ?: return@withContext null
         val t = now
