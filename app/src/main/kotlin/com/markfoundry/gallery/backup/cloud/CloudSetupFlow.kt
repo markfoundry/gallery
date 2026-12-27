@@ -4,6 +4,7 @@ import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupEnd
 import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.BackupResult
+import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.net.BucketConsent
@@ -70,6 +71,10 @@ class CloudSetupFlow(
     private val newClient: (CloudConfig, BucketCredentials, BucketConsent) -> S3Client?,
     private val secrets: CloudSecrets,
     private val forgetLocal: () -> Unit,
+    /** Forgets the backup ledger's rows of a destination ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]): they belong to another repository's files. */
+    private val forgetLedger: (targetId: String) -> Unit = {},
+    /** Ends a backup run that is going on (blocks until it has): it must not write the old destination's state on after the new one is kept. */
+    private val stopRun: () -> Unit = {},
 ) {
     /**
      * One setup in progress: the typed form and a client for it. Held in memory only. [cancel] (the page was left or destroyed) is
@@ -126,30 +131,21 @@ class CloudSetupFlow(
 
     /**
      * A new code and master key, kept in memory until the code is confirmed. [discard] (Back, or the page going away) cancels the attempt and
-     * wipes the key **unless the confirm step is using it**: that step works on its own copy ([borrow]) and the original is wiped when it
-     * is given back, so a key is never zeroed under a step that is still writing it to the bucket.
+     * wipes the key at once: the confirm step works on its **own copy** ([copyOfMaster], taken under the same lock), so a key is never zeroed
+     * under a step that is still writing it to the bucket, and a discarded one hands out no copy at all.
      */
     class Pending internal constructor(val code: CloudCode, private val master: ByteArray, val attempt: Attempt) {
         private val lock = Any()
         private var discarded = false
-        private var borrowers = 0
 
         fun discard() = synchronized(lock) {
             discarded = true
             attempt.cancel()
-            if (borrowers == 0) master.fill(0)
+            master.fill(0)
         }
 
-        /** A copy of the key for the confirm step, or null when this was discarded. Hand it back with [giveBack]. */
-        internal fun borrow(): ByteArray? = synchronized(lock) {
-            if (discarded) null else master.copyOf().also { borrowers++ }
-        }
-
-        internal fun giveBack(copy: ByteArray) = synchronized(lock) {
-            copy.fill(0)
-            borrowers--
-            if (discarded && borrowers == 0) master.fill(0)
-        }
+        /** A copy of the key for the confirm step (the caller wipes it), or null when this was discarded. */
+        internal fun copyOfMaster(): ByteArray? = synchronized(lock) { if (discarded) null else master.copyOf() }
     }
 
     fun newCode(look: Look.NewRepository): Pending = Pending(CloudCode.generate(), CloudRepo.newMaster(), look.attempt)
@@ -174,16 +170,17 @@ class CloudSetupFlow(
     fun finishNew(pending: Pending, typedLastFour: String): Finished {
         if (!pending.code.matchesLastFour(typedLastFour)) return Finished.WrongLastFour
         val a = pending.attempt
-        val master = pending.borrow() ?: return Finished.Cancelled
+        val master = pending.copyOfMaster() ?: return Finished.Cancelled
         try {
             return when (val made = CloudSetup.create(a.s3, pending.code, master, live = { a.live })) {
-                CloudSetup.Created.Done -> keep(a, pending.code, master)
+                // A repository made now holds none of the files a ledger of the same place remembers.
+                CloudSetup.Created.Done -> keep(a, pending.code, master, clearLedger = true)
                 CloudSetup.Created.Cancelled -> Finished.Cancelled
                 CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
                 is CloudSetup.Created.Failed -> words(made.why).let { Finished.Problem(it.title, it.body) }
             }
         } finally {
-            pending.giveBack(master)
+            master.fill(0)
         }
     }
 
@@ -206,20 +203,32 @@ class CloudSetupFlow(
                     if (made is CloudSetup.Created.Failed) return words(made.why).let { Finished.Problem(it.title, it.body) }
                     if (made == CloudSetup.Created.Occupied) return Finished.Problem("This folder is not empty any more", "Choose a folder name for the backup and test again.")
                 }
-                keep(a, code, opened.master)
+                // The ledger is believed only for the repository it was made for: one whose key is not the one this phone holds is another.
+                val stored = secrets.load()
+                val same = stored != null && java.security.MessageDigest.isEqual(stored.master, opened.master)
+                stored?.master?.fill(0)
+                keep(a, code, opened.master, clearLedger = !same)
             }
             CloudSetup.Opened.WrongCode -> Finished.WrongCode("That is not the recovery code of this backup.")
             is CloudSetup.Opened.Failed -> words(opened.why).let { Finished.Problem(it.title, it.body) }
         }
     }
 
-    private fun keep(a: Attempt, code: CloudCode, master: ByteArray): Finished {
-        // A key of 32 zero bytes is what a wiped one looks like: it is never kept (the secrets of a destination that cannot open its own files).
-        require(master.any { it != 0.toByte() }) { "the master key is empty" }
+    private fun keep(a: Attempt, code: CloudCode, master: ByteArray, clearLedger: Boolean): Finished {
+        // A key of 32 zero bytes is what a wiped one looks like: it is never kept (a destination that opens nothing). A repository made so by
+        // an older bug has a key object that wraps zeros: it is told apart here and not used.
+        if (master.all { it == 0.toByte() }) {
+            master.fill(0)
+            return Finished.Problem("This backup cannot be used", "Its key is empty, so nothing in it can be opened. Make a new backup in another folder.")
+        }
         try {
+            if (!a.live) return Finished.Cancelled
+            // A run that is going on ends first (it blocks), so nothing writes the old destination's records on after they were cleared.
+            stopRun()
             // Local work only (a few milliseconds), done only while the attempt is alive: a page that is gone keeps nothing.
             a.commitIfLive {
                 forgetLocal()
+                if (clearLedger) forgetLedger(BackupTargetIds.cloud(a.config.host, a.config.bucket, a.config.prefix))
                 secrets.save(a.keyId, a.secret, code, master)
             } ?: return Finished.Cancelled
         } catch (e: IOException) {

@@ -161,8 +161,7 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
         onDone = { done ->
             scope.launch {
                 val old = configStore.flow.value.treeUri
-                // A run to the old destination ends first: it must not write on while the choice changes under it.
-                withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
+                // A run to the old destination was ended before the setup kept anything (CloudSetupFlow), so it cannot write on under the new choice.
                 cloudStore.update { done }
                 configStore.update { it.withCloud(BackupTargetIds.cloud(done.host, done.bucket, done.prefix), done.displayName) }
                 if (old != null && DriveGrants.canRelease(old, drives, null)) withContext(Dispatchers.IO) { SafGrants.release(context, old) }

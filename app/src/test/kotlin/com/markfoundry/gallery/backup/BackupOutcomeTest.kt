@@ -21,12 +21,13 @@ class BackupOutcomeTest {
     @Test
     fun theCloudEndsAndWhatIsMissingSurviveBeingSavedAndRead() {
         for (why in com.markfoundry.gallery.backup.cloud.CloudWhy.entries) {
-            val f = BackupFinish(BackupResult(BackupEnd.Cloud(why), 4, 1, 2, 5_000, 3, skipped = 0, lost = 7), 1_800_000_000_000L, freeAtEnd = null, seen = false)
+            val f = BackupFinish(BackupResult(BackupEnd.Cloud(why), 4, 1, 2, 5_000, 3, skipped = 0, lost = 7, damaged = 3), 1_800_000_000_000L, freeAtEnd = null, seen = false)
             assertEquals("$why", f.copy(target = "cloud:h/b/"), BackupFinishCodec.decode(BackupFinishCodec.encode(f), "cloud:h/b/"))
         }
         // An ending saved before a bucket could be lost reads as none lost.
         val old = BackupFinishCodec.encode(BackupFinish(BackupResult(BackupEnd.Complete, 1, 0, 0, 1, 0), 1, null, false))
-        assertEquals(0, BackupFinishCodec.decode(old.replace(",\"lost\":0", ""), "x")!!.result.lost)
+        assertEquals(0, BackupFinishCodec.decode(old.replace(",\"lost\":0", "").replace(",\"damaged\":0", ""), "x")!!.result.lost)
+        assertEquals(0, BackupFinishCodec.decode(old.replace(",\"damaged\":0", ""), "x")!!.result.damaged)
     }
 
     @Test

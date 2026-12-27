@@ -177,9 +177,21 @@ class BucketBackupTarget(
         }
     }
 
-    override fun isThere(record: BackupRecord): Boolean = record.destPath.removePrefix("o/") !in lostIds
+    /**
+     * A ledger row is believed, except when the bucket's own list of objects is at hand (a first run, and a check every few days): then the
+     * object must be in it **with the length this file makes**. That is what makes a ledger that belongs to an older repository, or to a bucket
+     * whose objects are gone, queue its files again instead of skipping them all as "backed up".
+     */
+    override fun isThere(record: BackupRecord): Boolean {
+        val id = record.destPath.removePrefix("o/")
+        if (id in lostIds) return false
+        val known = listing ?: return true
+        return known[id] == CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, record.sizeBytes)
+    }
 
-    override fun lostCount(): Int = lostIds.size + damagedSegments
+    override fun lostCount(): Int = lostIds.size
+
+    override fun damagedCount(): Int = damagedSegments
 
     override fun planned(pending: Int, ledgerRows: Int) {
         if (ledgerRows > 0 || pending == 0 || listing != null) return

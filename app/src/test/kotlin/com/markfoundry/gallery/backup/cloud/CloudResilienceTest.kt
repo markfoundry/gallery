@@ -119,6 +119,55 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aLedgerFromAnOlderRepositoryDoesNotMakeANewOneSkipEveryFile() {
+        val sources = (1L..3L).map { phone.add(it, size = 300) }
+        assertEquals(3, engine().run(sources).copied)
+        // The bucket's objects and index are gone and a new repository was made in the same place (same host, bucket and folder, so the
+        // same ledger rows), on a phone whose state and journal were cleared by the setup.
+        rig.server.objects.clear()
+        rig.writeRepo()
+        rig.stateFile.delete()
+        rig.journal.delete()
+        val r = engine().run(sources)
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals("every file is uploaded again, none is skipped as backed up", 3, r.copied)
+        assertArrayEquals(phone.content(2), rig.openOriginal(rig.idOf(sources[1])))
+        assertEquals(3, rig.indexEntries().size)
+    }
+
+    @Test
+    fun aLedgerRowWhoseObjectIsMissingOrTheWrongLengthIsQueuedAgainEvenWhenNoIndexEntryNamesIt() {
+        val sources = (1L..3L).map { phone.add(it, size = 300) }
+        engine().run(sources)
+        // The whole index is gone (and the phone's journal and state), the first object is cut short and the second one is gone.
+        rig.segments().forEach { rig.server.objects.remove(it) }
+        rig.journal.delete()
+        rig.stateFile.delete()
+        val a = "o/" + rig.idOf(sources[0])
+        rig.server.objects[a] = FakeS3Server.Stored(rig.server.objects.getValue(a).bytes.copyOf(100), emptyMap())
+        rig.server.objects.remove("o/" + rig.idOf(sources[1]))
+        val r = engine().run(sources)
+        assertEquals("the cut one and the missing one are written again, the good one is not", 2, r.copied)
+        assertEquals(0, r.lost)
+        assertArrayEquals(phone.content(1), rig.openOriginal(rig.idOf(sources[0])))
+        assertArrayEquals(phone.content(2), rig.openOriginal(rig.idOf(sources[1])))
+        assertEquals("the good object is named in the list again", 3, rig.indexEntries().size)
+    }
+
+    @Test
+    fun withoutAListOfObjectsTheLedgerIsStillBelievedBetweenChecks() {
+        val sources = (1L..2L).map { phone.add(it, size = 300) }
+        engine().run(sources)
+        rig.server.objects.remove("o/" + rig.idOf(sources[0]))
+        // Not due for a check yet: nothing asks the bucket about each file (a request per file would cost more than the copy).
+        rig.nowMs += day
+        val before = rig.server.requests.size
+        val r = engine().run(sources)
+        assertEquals(0, r.copied)
+        assertTrue(rig.server.requests.drop(before).none { it.method == "HEAD" || it.key.startsWith("o/") })
+    }
+
+    @Test
     fun anObjectOfTheWrongLengthIsLostToo() {
         val a = phone.add(1, size = 400)
         engine().run(listOf(a))
@@ -145,7 +194,8 @@ class CloudResilienceTest {
         assertEquals(1, read.unreadable)
         assertEquals(4, read.maxSeq)
         val r = engine().run(sources)
-        assertEquals(2, r.lost)
+        assertEquals("no file is missing, only the list has a hole", 0, r.lost)
+        assertEquals(2, r.damaged)
         assertEquals("every file is in the list again", 4, rig.indexEntries().size)
         assertEquals(0, r.copied)
     }

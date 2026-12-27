@@ -133,10 +133,13 @@ interface KeyedTarget : BackupTarget {
     fun planned(pending: Int, ledgerRows: Int) {}
 
     /**
-     * Files the destination's own records say it holds and that it does not, or records that cannot be read, as found by [prepare] and not
-     * put right by this run. Not zero is a loss: the run's ending says so ([BackupResult.lost]).
+     * Files the destination's own records say it holds and that it does not, as found by [prepare] and not put right by this run.
+     * Not zero is a loss: the run's ending says so ([BackupResult.lost]).
      */
     fun lostCount(): Int = 0
+
+    /** Records of the destination that cannot be read, or are missing by their numbers ([BackupResult.damaged]); the files they listed are not necessarily gone. */
+    fun damagedCount(): Int = 0
 
     /** The end of a run, however it ended: the target puts down what it holds (the index). Must not throw. */
     fun finishRun() {}

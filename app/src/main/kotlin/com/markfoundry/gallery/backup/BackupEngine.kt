@@ -79,8 +79,10 @@ data class BackupResult(
     val remaining: Int,
     /** Files the drive refuses for their size (over 4 GiB on FAT32): left alone until they change. */
     val skipped: Int = 0,
-    /** Files a bucket's index lists that the bucket no longer holds (or index segments that cannot be read), not put right by this run: a loss. */
+    /** Files a bucket's index lists that the bucket no longer holds, not put right by this run: a loss. */
     val lost: Int = 0,
+    /** Index segments of a bucket that cannot be read, or whose numbers no segment carries: the list of what is in the bucket is incomplete (the files are not necessarily gone). */
+    val damaged: Int = 0,
 )
 
 /**
@@ -161,7 +163,7 @@ class BackupEngine(
                     // The run's own ending is what counts; the line "Last backup" waits for room.
                 }
             }
-            return BackupResult(end, copied, already, failed, bytes, remaining, skipped, keyed?.lostCount() ?: 0)
+            return BackupResult(end, copied, already, failed, bytes, remaining, skipped, keyed?.lostCount() ?: 0, keyed?.damagedCount() ?: 0)
         }
 
         try {

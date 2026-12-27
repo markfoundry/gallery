@@ -26,6 +26,8 @@ class CloudSetupFlowTest {
     private val secretsFile by lazy { File(tmp.newFolder(), "cloud-secrets.bin") }
     private val secrets by lazy { CloudSecrets(secretsFile, FakeDeviceKey()) }
     private var forgotten = 0
+    private val events = ArrayList<String>()
+    private val ledgerCleared = ArrayList<String>()
 
     @After
     fun stop() = rig.close()
@@ -39,7 +41,15 @@ class CloudSetupFlowTest {
                 )
             },
             secrets = secrets,
-            forgetLocal = { forgotten++ },
+            forgetLocal = {
+                forgotten++
+                events += "forget"
+            },
+            forgetLedger = {
+                ledgerCleared += it
+                events += "ledger"
+            },
+            stopRun = { events += "stop" },
         )
     }
 
@@ -147,6 +157,64 @@ class CloudSetupFlowTest {
         assertEquals(CloudSetupFlow.Finished.Cancelled, flow.finishNew(pending, pending.code.lastFour))
         assertFalse("the key is not kept for a page that is gone", secrets.exists())
         assertEquals("nothing on the phone is cleared either", 0, forgotten)
+    }
+
+    @Test
+    fun aFailedConfirmCanBeTriedAgainWithTheSameKey() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        rig.server.inject(times = 1, fault = FakeS3Server.Fault.Status(403, "AccessDenied")) { it.method == "PUT" && it.key == "k" }
+        assertTrue(flow.finishNew(pending, pending.code.lastFour) is CloudSetupFlow.Finished.Problem)
+        assertFalse(secrets.exists())
+        val done = flow.finishNew(pending, pending.code.lastFour)
+        assertTrue("the key is still there for the second try: $done", done is CloudSetupFlow.Finished.Done)
+        assertTrue(secrets.load()!!.master.any { it != 0.toByte() })
+    }
+
+    @Test
+    fun aRepositoryWhoseKeyObjectWrapsZerosIsToldSoAndNeverKept() {
+        // What an older version made when Back was pressed at the wrong moment: a key object around 32 zero bytes.
+        rig.server.objects["repo.json"] = FakeS3Server.Stored(CloudRepo.repoJson(rig.code), emptyMap())
+        rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, ByteArray(32)), emptyMap())
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        val r = flow.finishExisting(look, rig.code.text) as CloudSetupFlow.Finished.Problem
+        assertTrue(r.title, "cannot be used" in r.title)
+        assertFalse(secrets.exists())
+        assertEquals(0, forgotten)
+    }
+
+    // ------------------------------------------------------------------- what an older destination left behind
+
+    private val targetId get() = com.markfoundry.gallery.backup.BackupTargetIds.cloud("127.0.0.1", rig.server.bucket, "")
+
+    @Test
+    fun aNewRepositoryClearsTheLedgerRowsOfItsPlaceAfterTheRunWasStopped() {
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        assertEquals(CloudSetupFlow.Finished.WrongLastFour, flow.finishNew(pending, "ZZZZ"))
+        assertTrue("a mistyped confirmation changes nothing, and stops no run", events.isEmpty())
+        flow.finishNew(pending, pending.code.lastFour)
+        assertEquals(listOf(targetId), ledgerCleared)
+        assertEquals("the run ends first, then the old records go", listOf("stop", "forget", "ledger"), events)
+    }
+
+    @Test
+    fun anExistingRepositoryKeepsItsLedgerOnlyWhenItsKeyIsTheOneThePhoneHolds() {
+        rig.writeRepo()
+        // The phone holds this very key (set up again after "stop using"): the rows are true.
+        secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, rig.master)
+        val same = flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text)
+        assertTrue(same is CloudSetupFlow.Finished.Done)
+        assertEquals(emptyList<String>(), ledgerCleared)
+        // The phone holds another key (another repository was there before): the rows belong to that one.
+        secrets.save(rig.server.credentials.keyId, rig.server.credentials.secret, rig.code, CloudRepo.newMaster())
+        flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text)
+        assertEquals(listOf(targetId), ledgerCleared)
+        // The phone holds no key at all (a new phone, or a forgotten destination): nothing can be said to be true.
+        ledgerCleared.clear()
+        secretsFile.delete()
+        flow.finishExisting(flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository, rig.code.text)
+        assertEquals(listOf(targetId), ledgerCleared)
     }
 
     @Test

@@ -151,14 +151,30 @@ object BackupMessages {
     /** What to tell the user about how [r] ended, or null when it went as hoped. [dest] is the drive's name. */
     fun finish(r: BackupResult, dest: String, locale: Locale = Locale.getDefault()): BackupMessage? {
         val base = finishWithoutLoss(r, dest, locale)
-        if (r.lost <= 0) return base
+        if (r.lost <= 0 && r.damaged <= 0) return base
         // What the bucket's own list names and the bucket no longer holds is never left out of the words, whatever else the run did.
-        val title = "${r.lost} ${if (r.lost == 1) "item" else "items"} in the bucket ${if (r.lost == 1) "is" else "are"} missing or unreadable"
-        val body = "A file that is still on this phone is copied again by the next backup. Check the bucket in your provider's account: it may still hold older versions of what is missing."
+        val (title, body) = lossWords(r)
         return if (base == null) {
             BackupMessage(BackupMessage.Tone.WARNING, title, body)
         } else {
             BackupMessage(base.tone, base.title, base.body + " Also: $title. $body")
+        }
+    }
+
+    /**
+     * Two different things, each said only as far as it is true: files the bucket lacks (a file that is still on this phone is copied again by
+     * the next backup; one that is not stays lost), and index parts that cannot be read (the files are still in the bucket; their list is rebuilt
+     * from the files' own records, a few hundred per run).
+     */
+    private fun lossWords(r: BackupResult): Pair<String, String> {
+        val gone = if (r.lost > 0) "${r.lost} ${if (r.lost == 1) "file" else "files"} in the bucket ${if (r.lost == 1) "is" else "are"} missing or unreadable" else null
+        val goneBody = "One that is still on this phone is copied again by the next backup, one that is not stays missing. Check the bucket in your provider's account: it may still hold older versions of what is missing."
+        val list = if (r.damaged > 0) "The bucket's list of files is incomplete (${r.damaged} ${if (r.damaged == 1) "part of it" else "parts of it"} cannot be read)" else null
+        val listBody = "The files themselves are not affected: ${AppInfo.NAME} puts what the list lacks back into it from the files' own records, a few hundred at a time. This note stays, because the missing part cannot be replaced."
+        return when {
+            gone != null && list != null -> gone to "$goneBody $list. $listBody"
+            gone != null -> gone to goneBody
+            else -> list!! to listBody
         }
     }
 

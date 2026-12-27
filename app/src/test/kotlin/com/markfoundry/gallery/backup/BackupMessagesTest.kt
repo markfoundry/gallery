@@ -99,17 +99,32 @@ class BackupMessagesTest {
     fun whatTheBucketsOwnListNamesAndTheBucketLacksIsSaidOnEveryRunNotOnlyOnABadOne() {
         val clean = BackupMessages.finish(BackupResult(BackupEnd.Complete, 3, 0, 0, 10, 0, lost = 2), "")!!
         assertEquals(BackupMessage.Tone.WARNING, clean.tone)
-        assertEquals("2 items in the bucket are missing or unreadable", clean.title)
+        assertEquals("2 files in the bucket are missing or unreadable", clean.title)
         assertTrue(clean.body, "older versions" in clean.body)
-        assertEquals("1 item in the bucket is missing or unreadable", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, lost = 1), "")!!.title)
+        assertTrue("only a file that is still on the phone can be copied again: ${clean.body}", "still on this phone" in clean.body && "stays missing" in clean.body)
+        assertEquals("1 file in the bucket is missing or unreadable", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, lost = 1), "")!!.title)
         // Added to another ending, never replacing it.
         val withFailure = BackupMessages.finish(BackupResult(BackupEnd.Complete, 3, 0, 1, 10, 0, lost = 2), "")!!
         assertEquals("1 file could not be copied", withFailure.title)
-        assertTrue(withFailure.body, "2 items in the bucket are missing or unreadable" in withFailure.body)
+        assertTrue(withFailure.body, "2 files in the bucket are missing or unreadable" in withFailure.body)
         val stopped = BackupMessages.finish(BackupResult(BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION), 0, 0, 0, 0, 0, lost = 1), "")!!
         assertEquals("Could not reach the bucket", stopped.title)
         assertTrue(stopped.body, "missing or unreadable" in stopped.body)
         assertNull(BackupMessages.finish(BackupResult(BackupEnd.Complete, 3, 0, 0, 10, 0, lost = 0), ""))
+    }
+
+    @Test
+    fun anIndexPartThatCannotBeReadIsNotSaidToBeAFileThatIsCopiedAgain() {
+        val m = BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, damaged = 2), "")!!
+        assertEquals(BackupMessage.Tone.WARNING, m.tone)
+        assertEquals("The bucket's list of files is incomplete (2 parts of it cannot be read)", m.title)
+        assertTrue(m.body, "files themselves are not affected" in m.body)
+        assertFalse("a part of a list is not copied again: ${m.body}", "copied again" in m.body)
+        assertEquals("The bucket's list of files is incomplete (1 part of it cannot be read)", BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, damaged = 1), "")!!.title)
+        // Both together: the files first, then the list.
+        val both = BackupMessages.finish(BackupResult(BackupEnd.Complete, 0, 0, 0, 0, 0, lost = 1, damaged = 1), "")!!
+        assertEquals("1 file in the bucket is missing or unreadable", both.title)
+        assertTrue(both.body, "copied again" in both.body && "list of files is incomplete" in both.body)
     }
 
     @Test

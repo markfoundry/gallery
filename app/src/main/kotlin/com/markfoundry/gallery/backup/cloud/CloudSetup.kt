@@ -65,7 +65,6 @@ object CloudSetup {
         // A key of 32 zero bytes is what a wiped one looks like; wrapping it would make a repository nobody can open.
         require(master.size == 32 && master.any { it != 0.toByte() }) { "the master key is empty" }
         try {
-            if (!live()) return Created.Cancelled
             if (s3.get("repo.json", limit = 4096) != null) return Created.Occupied
             val names = s3.list("", maxKeys = 2).objects.map { it.key }
             if (names.any { it != "k" }) return Created.Occupied

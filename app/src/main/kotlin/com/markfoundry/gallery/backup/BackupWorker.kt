@@ -168,7 +168,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 ),
             )
         }
-        Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, failed ${result.failed}, too big ${result.skipped}, lost ${result.lost}, remaining ${result.remaining}")
+        Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, failed ${result.failed}, too big ${result.skipped}, lost ${result.lost}, damaged ${result.damaged}, remaining ${result.remaining}")
         val free = when (val end = result.end) {
             is BackupEnd.Refused -> end.free
             BackupEnd.DriveFull -> target.freeBytes()

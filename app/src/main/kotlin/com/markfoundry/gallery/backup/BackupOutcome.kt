@@ -30,6 +30,7 @@ object BackupFinishCodec {
             .put("remaining", r.remaining)
             .put("skipped", r.skipped)
             .put("lost", r.lost)
+            .put("damaged", r.damaged)
             .put("at", f.atMs)
             .put("seen", f.seen)
         (r.end as? BackupEnd.Refused)?.let { o.put("needed", it.needed).put("free", it.free) }
@@ -41,7 +42,7 @@ object BackupFinishCodec {
         val o = JSONObject(json)
         val end = endOf(o.getString("end"), o.optLong("needed"), o.optLong("free")) ?: return null
         BackupFinish(
-            BackupResult(end, o.getInt("copied"), o.getInt("already"), o.getInt("failed"), o.getLong("bytes"), o.getInt("remaining"), o.optInt("skipped"), o.optInt("lost")),
+            BackupResult(end, o.getInt("copied"), o.getInt("already"), o.getInt("failed"), o.getLong("bytes"), o.getInt("remaining"), o.optInt("skipped"), o.optInt("lost"), o.optInt("damaged")),
             o.getLong("at"),
             if (o.has("freeAtEnd")) o.getLong("freeAtEnd") else null,
             o.optBoolean("seen"),
