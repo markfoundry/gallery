@@ -227,4 +227,16 @@ class FreeUpGuardsTest {
         assertTrue(reader.contains("known(memories.healthy, MEMORIES)"))
         assertTrue(reader.contains("privateUnknown = !readWhole(folders.healthy, File(app.filesDir, PrivateFoldersStore.FILE_NAME))"))
     }
+
+    @Test
+    fun theMoveRunsTheRulesAgainWithTheChoicesOfTheCheck() {
+        val service = source("freeup/FreeUp.kt")
+        val move = service.substring(service.indexOf("override suspend fun move("), service.indexOf("private fun endOf("))
+        assertTrue(move.contains("val choice = choice(store.options()) ?: run {"))
+        assertTrue(move.contains("mover(dest, choice.candidates.associate { it.item.id to it.groupSize }).move(requests, stop, progress)"))
+        assertTrue(service.substring(service.indexOf("override fun startCheck(")).let { it.substring(0, it.indexOf("\n    }")) }.contains("if (!store.saveOptions(options)) Log.w("))
+        // A store that holds less than its file did names nothing for sure: every photo stays.
+        val reader = source("freeup/FreeUpFactsReader.kt")
+        assertTrue(reader.contains("if (!readWhole(healthy, File(app.filesDir, name))) idUnknown = true"))
+    }
 }

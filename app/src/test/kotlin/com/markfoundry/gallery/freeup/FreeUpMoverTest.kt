@@ -483,4 +483,35 @@ class FreeUpMoverTest {
         assertTrue(runBlocking { noDrive.move(requests, { false }) {} }.end != MoveEnd.DONE)
         assertEquals(1, requests.trashCalls.size)
     }
+
+    @Test
+    fun theWaitRunsOnTheElapsedClockWhateverTheWallClockDoes() {
+        checked(1L..1L)
+        requests.defaultAnswer = FakeRequests.Answer.NOTHING
+        var elapsed = 0L
+        var jumped = false
+        val mover = FreeUpMover(
+            store, lib, copies, running, clock::now, batchSize = FreeUpLimits.BATCH_SIZE, elapsed = { elapsed },
+            pause = { ms ->
+                elapsed += ms
+                clock.t += ms
+                if (!jumped) clock.t += 3_600_000 // the clock is set an hour ahead while the dialog is up
+                jumped = true
+                yield()
+            },
+        )
+        val r = runBlocking { withTimeout(20_000) { mover.move(requests, { false }) {} } }
+        assertEquals(MoveEnd.NO_ANSWER, r.end)
+        assertTrue("waited ${elapsed} ms", elapsed >= TrashWait.TIMEOUT_MS)
+    }
+
+    @Test
+    fun aPutBackWhoseRowIsOutOfViewIsStillInTrashNotGone() {
+        checked(1L..1L)
+        val r = move()
+        lib.absenceTells = false
+        lib.delete(1)
+        assertEquals(0, runBlocking { mover().putBack(requests, r.batch) })
+        assertEquals(FreeUpState.IN_TRASH, stateOf(1))
+    }
 }

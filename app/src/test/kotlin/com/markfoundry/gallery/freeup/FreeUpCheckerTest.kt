@@ -47,6 +47,15 @@ class FreeUpCheckerTest {
         assertEquals(lib.entries.getValue(1).row.generation, rec.generation)
         assertEquals(listOf(1L to false), lib.opens)
         assertEquals(listOf(c.record.destPath), copies.reads)
+        assertEquals("external_primary", rec.volume)
+    }
+
+    @Test
+    fun aRecordKeepsHowManyItsGroupHadSoAHalfCheckedGroupNeverMoves() {
+        val a = photo(1).copy(group = "pair", groupSize = 2)
+        val b = photo(2).copy(group = "pair", groupSize = 2)
+        checker().check(listOf(a, b), CheckControl())
+        assertEquals(listOf(2, 2), listOf(1L, 2L).map { store.get(dest.target, it)!!.groupSize })
     }
 
     @Test
