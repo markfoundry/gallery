@@ -70,7 +70,12 @@ class OriginalWritesArmingTest {
         "writeInPlace" to { w -> w.writeInPlace(item, refused = { "refused" }) { "written" } },
         "removeLocation" to { w -> w.removeLocation(item, DateSaveMode.WRITE_FILE) },
         "writeDates" to { w -> w.writeDates(emptyList(), DateSaveMode.WRITE_FILE, ZoneOffset.UTC, { false }) { } },
-        "undoDates" to { w -> w.undoDates(w.writeDates(emptyList(), DateSaveMode.WRITE_FILE, ZoneOffset.UTC, { false }) { }, ZoneOffset.UTC) },
+        // The write it undoes arms once itself: the count starts again after it, so only the undo's own arm is counted.
+        "undoDates" to { w ->
+            val written = w.writeDates(emptyList(), DateSaveMode.WRITE_FILE, ZoneOffset.UTC, { false }) { }
+            armed.set(0)
+            w.undoDates(written, ZoneOffset.UTC)
+        },
         "recoverOnce" to { w -> w.recoverOnce() },
         "sweepExpired" to { w -> w.sweepExpired() },
     )
@@ -82,7 +87,7 @@ class OriginalWritesArmingTest {
     fun everyWriteThatCanLeaveAnOriginalArmsTheTimerWhateverTheOutcome() {
         for ((name, call) in driven) {
             val (result, count) = armsOf(call)
-            assertTrue("$name must arm the hour timer ($result)", count > 0)
+            assertEquals("$name must arm the hour timer, once ($result)", 1, count)
         }
     }
 
@@ -92,7 +97,7 @@ class OriginalWritesArmingTest {
         for (name in listOf("replace", "undoReplace", "removeLocation")) {
             val (result, count) = armsOf(driven.getValue(name))
             assertFalse("$name: $result", result is ReplaceOutcome.Replaced || (result is LocationOutcome.Removed))
-            assertTrue("$name armed after a refusal", count > 0)
+            assertEquals("$name armed after a refusal", 1, count)
         }
         assertEquals(ReplaceOutcome.Failed(ReplaceProblem.LOCATION_HIDDEN), armsOf(driven.getValue("replace")).first)
         assertEquals(UndoPlan.UNKNOWN, armsOf(driven.getValue("undoPlan")).first)
