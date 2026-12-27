@@ -315,8 +315,9 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
             d.models.isEmpty() -> "None downloaded. ${AppInfo.NAME} asks before it downloads one"
             else -> d.models.joinToString(", ") { (title, bytes) -> "$title ${Formatter.formatShortFileSize(context, bytes)}" }
         }
+        // Not "Downloaded models": that is the name of the group of rows above, and one name should mean one thing on a page.
         InfoRow(
-            "Downloaded models", modelsWhy,
+            "Model files", modelsWhy,
             d?.let { Formatter.formatShortFileSize(context, it.models.sumOf { m -> m.second }) } ?: "...", Icons.Outlined.CloudDownload, segmentShape(4, rows), false,
         )
         // Live Text (12-25): the words found in photos, kept as plain text in the app's own storage.
