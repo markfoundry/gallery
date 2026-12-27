@@ -71,9 +71,9 @@ internal class DialogAnswer(private val timeoutMs: Long = TIMEOUT_MS) {
         if (waiting === wait) waiting = null
     }
 
-    /** The system's answer, from whichever [MediaActions] got it, through the launcher of [kind]. */
+    /** The system's answer, from whichever [MediaActions] got it, through the launcher of [kind]: always given, so no answer is taken for a write's by default. */
     @Synchronized
-    fun answer(allowed: Boolean, kind: Kind = Kind.WRITE): Delivered {
+    fun answer(allowed: Boolean, kind: Kind): Delivered {
         if (kind == Kind.OTHER) return Delivered.NOT_A_WRITE
         val wait = waiting
         waiting = null
