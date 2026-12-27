@@ -114,10 +114,20 @@ class PrivacyClaimsTest {
 
     /**
      * "It never sends an identifier" is the owner's sentence and stays. A backup request does carry the key ID of the user's bucket key
-     * (the `Authorization` header of every S3 request), to the provider the user chose: the pages that make the promise say so beside it.
+     * (the `Authorization` header of every S3 request), to the provider the user chose: **every paragraph that makes the promise says so in the same
+     * paragraph** (a page that says it somewhere else is not enough: the promise is read alone), in the app's own Privacy card as much as on the pages.
      */
     @Test
-    fun everyPageThatPromisesNoIdentifierSaysThatABackupRequestCarriesTheKeyId() {
+    fun everyParagraphThatPromisesNoIdentifierSaysThatABackupRequestCarriesTheKeyId() {
+        val promise = "never sends an identifier"
+        val clause = "A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent."
+        val files = documents + listOf("site/privacy.html", "docs/play/PRIVACY-POLICY.md")
+        val promising = files.flatMap { path -> text(path).lines().withIndex().filter { (_, line) -> promise in line }.map { (i, line) -> Triple(path, i + 1, line) } }
+        assertTrue("the promise is made in the README and on the pages: ${promising.map { it.first }.distinct()}", promising.map { it.first }.distinct().containsAll(listOf("README.md", "PRIVACY.md", "site/index.html")))
+        val without = promising.filter { (_, _, line) -> !line.contains(clause) }.map { (path, n, _) -> "$path:$n" }
+        assertTrue("These paragraphs promise 'it never sends an identifier' and do not say next to it that a backup request carries the key ID:\n" + without.joinToString("\n"), without.isEmpty())
+        // The app's own sentence (the Privacy card and the consent sheet) says it in the same string.
+        assertTrue(com.markfoundry.gallery.settings.PrivacyReport.HONEST_SENTENCE.contains(promise) && com.markfoundry.gallery.settings.PrivacyReport.HONEST_SENTENCE.contains(clause))
         val pages = listOf("README.md", "PRIVACY.md", "site/index.html", "site/privacy.html", "docs/play/PRIVACY-POLICY.md")
         val missing = pages.filter { !Regex("""key ID""").containsMatchIn(text(it)) }
         assertTrue("These pages talk about the cloud backup and do not say it sends the key ID: $missing", missing.isEmpty())

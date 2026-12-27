@@ -4,12 +4,12 @@ A photo gallery for Android that works on your phone.
 
 *Photos is a working name. The final name is not chosen yet.*
 
-Photos is for people who want to look through, sort and edit their pictures without handing them to anyone. There is no account, no ads and no analytics. Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.
+Photos is for people who want to look through, sort and edit their pictures without handing them to anyone. There is no account, no ads and no analytics. Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent.
 
 ## Why use it
 
 - **Your photos stay where they are.** Photos reads the same library as your camera and your other apps. It does not move your pictures into a cloud or a hidden store.
-- **The internet is for model downloads and a cloud backup you set up.** Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. Photos asks first, shows the files and where they come from, and works fully offline once they are here. Model downloads are off until you allow one. You can check the permission in App info, and on the app's own Privacy page.
+- **The internet is for model downloads and a cloud backup you set up.** Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent. Photos asks first, shows the files and where they come from, and works fully offline once they are here. Model downloads are off until you allow one. You can check the permission in App info, and on the app's own Privacy page.
 - **No account, no ads, no analytics.** Nothing to sign up for. Nothing counts what you do.
 - **Quick to open and scroll.** It keeps a small index of your library on the phone, so it opens straight to your photos. Full images load only when you open one.
 - **Careful with originals.** Deleting moves things to Trash first. Edits save as a copy unless you choose otherwise.
