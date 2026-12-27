@@ -72,7 +72,7 @@ Read from main b309490 on 25 Dec 2026. "No hits" means a case-insensitive grep o
 
 | Check | Result |
 |---|---|
-| Network classes | `java.net` is used only in `net/JdkTransport.kt`. `NetworkOnlyInNetTest` fails the build if a network class appears anywhere else, including `URL(`, `URI(`, `Socket`, `WebView`, `openStream`, `MediaPlayer`. No OkHttp, Retrofit, Ktor, Coil network module |
+| Network classes | A connection is opened only in `net/JdkTransport.kt`, for the model downloads and for the cloud backup (the other `java.net` uses parse addresses or encode text). `NetworkOnlyInNetTest` fails the build if a network class appears anywhere outside `net/`, including `URL(`, `URI(`, `Socket`, `WebView`, `openStream`, `MediaPlayer`. No OkHttp, Retrofit, Ktor, Coil network module |
 | Libraries on the release classpath | `app/src/test/resources/shipped-artifacts.txt` lists every artifact (192 artifact lines at b309490) and the test fails on any difference. Groups: androidx, Compose, Coil core and gif (no network artifact), Media3, kotlinx, okio, guava, Tink, Bouncy Castle, ONNX Runtime. No Firebase, Play Services, analytics, ads, crash reporting or attribution SDK |
 | Web addresses in code | Only the model catalogue (`ml/ModelCatalog.kt`) and XMP namespace strings that are never opened. No links to web pages, no feedback or rate-the-app button, no `mailto:` |
 | Media playback | Players only take `file` and `content` addresses (`LocalOnlyPlayback`, `LocalUris.isLocal`) |
@@ -90,10 +90,10 @@ For each type on the form, what the app touches, and the answer. All are "not co
 
 | Form category | What the app does with it | Leaves the phone? | Answer |
 |---|---|---|---|
-| Location > Approximate / Precise | Reads the GPS tag inside each photo (ACCESS_MEDIA_LOCATION) for the Map and Trips; saved in `places/locations.bin`. No device location is read: no ACCESS_FINE or COARSE_LOCATION | No | Not collected |
+| Location > Approximate / Precise | Reads the GPS tag inside each photo (ACCESS_MEDIA_LOCATION) for the Map and Trips; saved in `places/locations.bin`. No device location is read: no ACCESS_FINE or COARSE_LOCATION | Only inside the photo files of a cloud backup the user sets up, encrypted on the phone (section 7) | Not collected |
 | Personal info (name, email, address, phone, IDs, other) | Names of people the user types in People are stored, encrypted, on the phone. No account, no sign-up | No | Not collected |
 | Financial, Health and fitness, Messages, Contacts, Calendar | Not touched | n/a | Not collected |
-| Photos and videos | Reads the library, makes thumbnails, indexes, edits, converts, cuts out, scans for faces (People, opt-in) and for search (Smart search, opt-in), all on the phone | No. Only if the user chooses Share, copy to a folder, Vault export or a drive backup, which are user-initiated transfers (section 2) | Not collected |
+| Photos and videos | Reads the library, makes thumbnails, indexes, edits, converts, cuts out, scans for faces (People, opt-in) and for search (Smart search, opt-in), all on the phone | Only if the user chooses Share, copy to a folder, Vault export or a drive backup, which are user-initiated transfers (section 2), or sets up a cloud backup: the files, their thumbnails and an index of them (names, folders, types, sizes, dates, dimensions, a fingerprint, the private-folder flag), encrypted on the phone, to the user's own bucket (section 7) | Not collected (the cloud backup row of section 7 is for the owner to re-confirm) |
 | Audio files > Music files | Library > Audio lists and plays the phone's audio | No | Not collected |
 | Files and docs | Reads files the user picks (Smart search model files, Vault import) | No | Not collected |
 | App activity > In-app search history | Recent searches are stored in `recent_searches.json` on the phone | No | Not collected |
@@ -103,7 +103,7 @@ For each type on the form, what the app touches, and the answer. All are "not co
 | Device or other IDs | None read | n/a | Not collected |
 | Biometric or face data | Not a category on the form. Face vectors are computed on the phone, encrypted with an Android Keystore key, kept in `no_backup/people`, never sent. The Vault fingerprint check is done by Android; the app gets yes or no only | No | Not collected. Say it plainly in the privacy policy (done) |
 
-**Share, Vault export, settings backup, drive backup.** These send the user's own file to a place the user picks. Google's page lists user-initiated transfers as not "sharing" (section 2). OWNER RE-CONFIRMS the phrase in the live form. A drive backup to a folder that is really a cloud provider (the picker can show cloud apps) is still the user's choice of destination. Say so in the in-app text and the listing, which already says the app is not a cloud backup.
+**Share, Vault export, settings backup, drive backup.** These send the user's own file to a place the user picks. Google's page lists user-initiated transfers as not "sharing" (section 2). OWNER RE-CONFIRMS the phrase in the live form. A drive backup to a folder that is really a cloud provider (the picker can show cloud apps) is still the user's choice of destination. Say so in the in-app text and the listing. The listing does not say the app is not a cloud backup (it no longer can): it names the optional cloud backup to a bucket of the user's own, encrypted on the phone first, which is the row of section 7.
 
 ## 7. What changes the answers
 
