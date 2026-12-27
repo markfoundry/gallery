@@ -363,12 +363,18 @@ class CloudSetupFlowTest {
         assertEquals(emptyList<String>(), events)
         assertTrue(kept.isEmpty())
         // The same for a code typed for a backup that is already there.
+        // A backup whose marker is missing: a setup that is kept writes the marker, and a setup that is refused must not.
         rig.writeRepo()
+        rig.server.objects.remove("repo.json")
         currentBucketId = null
         val again = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        assertNull(again.check)
         currentBucketId = "cloud:old/place/"
+        val writesBefore = writes().size
         val typed = flow.finishExisting(again, rig.code.text) as CloudSetupFlow.Finished.Problem
         assertTrue(typed.body, "Stop using first" in typed.body)
+        assertEquals("nothing was written to the bucket for a setup that was refused", writesBefore, writes().size)
+        assertFalse(rig.server.objects.containsKey("repo.json"))
         assertArrayEquals(before, secretsFile.readBytes())
         assertTrue(kept.isEmpty())
     }
