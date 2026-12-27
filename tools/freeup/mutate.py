@@ -261,7 +261,7 @@ MUTATIONS = [
     ("SB2b the drive name not stored", [(F + "FreeUpStore.kt", ".put(\"destName\", r.destName)", "")], []),
     ("SB4a the cloud is no destination", [(F + "FreeUpRules.kt", "fun isCloud(treeUri: String?, hasDestination: Boolean): Boolean = treeUri == null && hasDestination", "fun isCloud(treeUri: String?, hasDestination: Boolean): Boolean = false")], []),
     ("SB4b cloud rule not asked", [(F + "FreeUpRules.kt", "        if (isCloud(config.treeUri, config.hasDestination)) return null to FreeUpRefusal.CLOUD_DESTINATION\n", "")], []),
-    ("SB3 a held recover compacts", [(F + "FreeUp.kt", "        if (settle(dest).busy) return@withContext\n", "        settle(dest)\n")], []),
+    ("SB3 a held recover compacts", [(F + "FreeUp.kt", "        if (settle(dest).busy) return@withContext\n", "        if (settle(dest).busy && false) return@withContext\n")], []),
 ]
 
 def run(cmd, **kw):

@@ -370,6 +370,23 @@ class FreeUpMoverTest {
         assertEquals(FreeUpState.PUT_BACK, stateOf(1))
     }
 
+    @Test
+    fun aChangedPhotoTrashedAgainBeforeRecoveryRanIsNeverPutBack() {
+        checked(1L..1L)
+        requests.defaultAnswer = FakeRequests.Answer.NOTHING
+        move()
+        lib.edit(1)
+        lib.trash(1)
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
+        assertEquals(FreeUpWhy.CHANGED_WHILE_MOVED, store.get(dest.target, 1)!!.why)
+        // Taken out by hand and trashed again (by the Vault, say) a day later, with no recovery in between: another trash.
+        lib.trashAgain(1, laterMs = 24 * 3600_000L)
+        assertTrue(mover().changedInTrash().isEmpty())
+        assertEquals(0, runBlocking { mover().putBackChanged(requests) })
+        assertTrue(requests.restoreCalls.isEmpty())
+        assertEquals(true, lib.trashed(1))
+    }
+
     /** [ids] checked, and an earlier request for [asked] that was put back to checked when no answer came. */
     private fun askedBefore(ids: LongRange, asked: Long) {
         checked(ids)
