@@ -9,6 +9,8 @@ class HttpResponse(
     val code: Int,
     private val headers: Map<String, String>,
     val body: InputStream?,
+    /** What a bucket said when it did not say 2xx: at most 4 KiB of its error text, to read the error code. Never logged. */
+    val errorBody: ByteArray = ByteArray(0),
     private val onClose: () -> Unit = {},
 ) : Closeable {
     /** The address this answer came from (after redirects); set by the gateway. */

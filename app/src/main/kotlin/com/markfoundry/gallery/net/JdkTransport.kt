@@ -9,9 +9,10 @@ import java.net.URL
  * call, no redirect following (the gateway checks each hop), no cache (`useCaches = false`; the JDK then adds a fixed
  * `Cache-Control: no-cache` and `Pragma: no-cache`, Android's own stack adds nothing), and no cookie jar is installed. It sets exactly the
  * headers it is given, so the default user agent (which names the Android version and the phone) is never sent.
- * Cleartext is refused unless [allowCleartext], which only tests and the debug harness pass.
+ * Cleartext is refused unless [allowCleartext], which only tests and the debug harness pass. [send] is the same for a bucket:
+ * any method, a streamed body, no redirects, and only the headers it is handed.
  */
-class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCleartext: Boolean) : HttpTransport {
+class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCleartext: Boolean) : HttpTransport, BucketTransport {
     constructor() : this(allowCleartext = false)
 
     override fun get(url: String, headers: Map<String, String>): HttpResponse {
@@ -46,7 +47,7 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
             for ((name, values) in connection.headerFields) if (name != null && values.isNotEmpty()) answer.putIfAbsent(name, values.first())
             val body = if (code in 200..299) connection.inputStream else null
             if (body == null) runCatching { connection.errorStream?.close() }
-            return HttpResponse(code, answer, body) { connection.disconnect() }
+            return HttpResponse(code, answer, body, onClose = { connection.disconnect() })
         } catch (e: NetError) {
             connection.disconnect()
             throw e
@@ -59,8 +60,80 @@ class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCl
         }
     }
 
+    /**
+     * One request to a bucket, with any method. A body is streamed to the socket with a fixed length (`setFixedLengthStreamingMode`),
+     * so a large part is never held twice and a redirect cannot make the library send it again; headers are exactly the ones given plus
+     * `Accept-Encoding: identity`. An answer that is not 2xx carries up to 4 KiB of its error text. The connect timeout is 20 s and the
+     * read timeout 60 s: a bucket that goes quiet ends the request instead of holding it for ever.
+     */
+    override fun send(request: BucketRequest): HttpResponse {
+        val address = try {
+            URL(request.url)
+        } catch (_: IOException) {
+            throw NetError.BadUrl()
+        }
+        val scheme = address.protocol.lowercase()
+        if (scheme != "https" && !(allowCleartext && scheme == "http")) throw NetError.InsecureUrl(scheme)
+        val connection = try {
+            address.openConnection() as HttpURLConnection
+        } catch (e: IOException) {
+            throw NetError.Unreachable(e)
+        }
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = CONNECT_TIMEOUT_MS
+            connection.readTimeout = BUCKET_READ_TIMEOUT_MS
+            connection.requestMethod = request.method
+            connection.useCaches = false
+            for ((name, value) in request.headers) {
+                try {
+                    connection.setRequestProperty(name, value)
+                } catch (_: IllegalArgumentException) {
+                    throw NetError.BadRequestHeader(name)
+                }
+            }
+            connection.setRequestProperty("Accept-Encoding", "identity")
+            request.body?.let { body ->
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(body.length)
+                connection.outputStream.use { out -> body.writeTo(out) }
+            }
+            val code = connection.responseCode
+            val answer = LinkedHashMap<String, String>()
+            for ((name, values) in connection.headerFields) if (name != null && values.isNotEmpty()) answer.putIfAbsent(name, values.first())
+            if (code in 200..299) {
+                return HttpResponse(code, answer, if (request.method == "HEAD") null else connection.inputStream, onClose = { connection.disconnect() })
+            }
+            val error = runCatching { connection.errorStream?.use { readCapped(it) } }.getOrNull() ?: ByteArray(0)
+            return HttpResponse(code, answer, null, error, onClose = { connection.disconnect() })
+        } catch (e: NetError) {
+            connection.disconnect()
+            throw e
+        } catch (e: IOException) {
+            connection.disconnect()
+            throw NetError.Unreachable(e)
+        } catch (e: RuntimeException) {
+            connection.disconnect()
+            throw NetError.Unreachable(e)
+        }
+    }
+
+    /** Up to [ERROR_BODY_CAP] bytes of [input] (InputStream.readNBytes is not on Android 11 and 12). */
+    private fun readCapped(input: java.io.InputStream): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(1024)
+        while (out.size() < ERROR_BODY_CAP) {
+            val n = input.read(buf, 0, minOf(buf.size, ERROR_BODY_CAP - out.size()))
+            if (n < 0) break
+            out.write(buf, 0, n)
+        }
+        return out.toByteArray()
+    }
+
     private companion object {
         const val CONNECT_TIMEOUT_MS = 20_000
         const val READ_TIMEOUT_MS = 20_000
+        const val BUCKET_READ_TIMEOUT_MS = 60_000
+        const val ERROR_BODY_CAP = 4096
     }
 }
