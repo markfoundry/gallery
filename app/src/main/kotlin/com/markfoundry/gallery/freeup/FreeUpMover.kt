@@ -244,7 +244,22 @@ class FreeUpMover(
      * that changed while moved and is still in Trash stays [FreeUpState.LEFT]; a group member still in Trash stays
      * [FreeUpState.IN_TRASH].
      */
+    /**
+     * Takes [items] out of Trash in requests of at most [batchSize], groups whole ([FreeUpRules.putBackChunks]), one after the other.
+     * It stops at the first request that did not bring every item of it back (declined, no answer, could not ask): the rest stay
+     * where they are, in Trash under their records, for the next try. Returns the settled records of the requests sent.
+     */
     private suspend fun restore(items: List<FreeUpRecord>, requests: TrashRequests): List<FreeUpRecord> {
+        val out = ArrayList<FreeUpRecord>(items.size)
+        for (chunk in FreeUpRules.putBackChunks(items, batchSize)) {
+            val settled = restoreOnce(chunk, requests)
+            out += settled
+            if (settled.any { it.state == FreeUpState.IN_TRASH || it.isChangedLeft }) break
+        }
+        return out
+    }
+
+    private suspend fun restoreOnce(items: List<FreeUpRecord>, requests: TrashRequests): List<FreeUpRecord> {
         val seen = requests.answered
         val seenUnasked = requests.unasked
         requests.restore(items.map { it.item() })?.join()
@@ -284,11 +299,20 @@ class FreeUpMover(
         }
     }
 
-    /** "Put them back": the items of the move [batch] that are in Trash are taken out again. Their count, from MediaStore. */
-    suspend fun putBack(requests: TrashRequests, batch: String): Int = locked {
+    /**
+     * "Put them back": the items of the move [batch] that are in Trash are taken out again, [batchSize] a request. How many came back
+     * of how many, from MediaStore; what is still in Trash is put back by the next call.
+     */
+    suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult = locked {
         val items = store.all().filter { it.state == FreeUpState.IN_TRASH && (it.batch == batch || it.batch.startsWith("$batch/")) }
-        if (items.isEmpty()) 0 else restore(items.map { it.copy(why = FreeUpWhy.TAKEN_BACK) }, requests).count { it.state == FreeUpState.PUT_BACK }
-    } ?: 0
+        if (items.isEmpty()) {
+            PutBackResult(0, 0, 0)
+        } else {
+            val back = restore(items.map { it.copy(why = FreeUpWhy.TAKEN_BACK) }, requests).count { it.state == FreeUpState.PUT_BACK }
+            val left = store.all().count { it.state == FreeUpState.IN_TRASH && (it.batch == batch || it.batch.startsWith("$batch/")) }
+            PutBackResult(back, items.size, left)
+        }
+    } ?: PutBackResult(0, 0, 0, busy = true)
 
     /** Items whose bytes in Trash were not the checked ones (found by recovery) are taken out of Trash. Their count. */
     suspend fun putBackChanged(requests: TrashRequests): Int = tryPutBackChanged(requests) ?: 0

@@ -74,6 +74,7 @@ object FreeUpRules {
      * not the phone's own, is [volumeRefusal]'s question.
      */
     fun destinationOf(config: BackupConfig, name: String = config.destName): Pair<FreeUpDestination?, FreeUpRefusal?> {
+        if (isCloud(config.treeUri, config.hasDestination)) return null to FreeUpRefusal.CLOUD_DESTINATION
         val tree = config.treeUri ?: return null to FreeUpRefusal.NO_DESTINATION
         if (config.folderOnThisPhone != null || TreeIds.isPhoneStorage(tree)) return null to FreeUpRefusal.ON_THIS_PHONE
         if (TreeIds.authority(tree) != TreeIds.EXTERNAL_STORAGE) return null to FreeUpRefusal.UNKNOWN_STORAGE
@@ -96,6 +97,13 @@ object FreeUpRules {
         if (id.lowercase(Locale.ROOT) in phoneRoots || same.any { it.primary }) return FreeUpRefusal.ON_THIS_PHONE
         return if (same.any { it.mounted }) null else FreeUpRefusal.NOT_CONNECTED
     }
+
+    /**
+     * The backup has a destination that is not a folder: the cloud (a bucket has no tree; `BackupConfig.hasDestination` counts its
+     * cloud target). Free up space works with a drive backup only for now, so it says so rather than "Back up first". Never true
+     * before the cloud backup is merged, where a destination is always a tree.
+     */
+    fun isCloud(treeUri: String?, hasDestination: Boolean): Boolean = treeUri == null && hasDestination
 
     /**
      * A tree inside `Android/` of its volume (`Android/data/...`, `Android/media/...`): Android deletes those folders with the app
@@ -338,6 +346,22 @@ object FreeUpRules {
         val units = here.groupBy { it.group.ifEmpty { "id:${it.mediaId}" } }.values
             .filter { members -> members.size <= limit && members.all { isValid(it, destination, nowMs) } && isWhole(members, offered) }
             .sortedWith(compareBy({ unit -> unit.minOf { it.takenMs } }, { unit -> unit.minOf { it.mediaId } }))
+        return pack(units, limit)
+    }
+
+    /**
+     * [records] to take out of Trash, in requests of at most [size] (Android 16 takes no more than [FreeUpLimits.MAX_URIS] in one),
+     * each group whole in one request, so a request declined between two never leaves half a pair in Trash. A group bigger than
+     * [size] (none is, in practice) is split rather than never put back.
+     */
+    fun putBackChunks(records: Collection<FreeUpRecord>, size: Int = FreeUpLimits.BATCH_SIZE): List<List<FreeUpRecord>> {
+        val limit = size.coerceIn(1, FreeUpLimits.MAX_URIS)
+        val units = records.groupBy { it.group.ifEmpty { "id:${it.mediaId}" } }.values.flatMap { it.sortedBy { r -> r.mediaId }.chunked(limit) }
+        return pack(units, limit)
+    }
+
+    /** [units] in order, into lists of at most [limit], a unit never split. */
+    private fun pack(units: Collection<List<FreeUpRecord>>, limit: Int): List<List<FreeUpRecord>> {
         val out = ArrayList<List<FreeUpRecord>>()
         var current = ArrayList<FreeUpRecord>()
         for (unit in units) {

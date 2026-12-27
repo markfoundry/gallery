@@ -267,4 +267,18 @@ class FreeUpGuardsTest {
         assertTrue(Regex("""work\.launch \{\s*if \(!store\.saveOptions\(options\)\)[^\n]*\n\s*FreeUpScheduler\.start\(app, options\)""").containsMatchIn(start))
         assertTrue(service.contains("SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler"))
     }
+
+    @Test
+    fun theScreensGettersAndTheCloudRuleAreWired() {
+        val service = source("freeup/FreeUp.kt")
+        assertTrue(service.contains("override suspend fun savedOptions(): FreeUpOptions? = withContext(Dispatchers.IO) { store.options() }"))
+        // recover(null) settles only, and does nothing while another job holds the engine.
+        val recover = service.substring(service.indexOf("override suspend fun recover("))
+        assertTrue(Regex("""if \(settle\(dest\)\.busy\) return@withContext[\s\S]{0,160}if \(requests != null\) restorer\(\)\.putBackChanged\(requests\)""").containsMatchIn(recover))
+        // A destination that is not a folder (the cloud, once merged) is told apart before "no destination" (FreeUpRulesTest: isCloud).
+        val rules = source("freeup/FreeUpRules.kt")
+        val of = rules.substring(rules.indexOf("fun destinationOf("))
+        assertTrue(of.substringBefore("val tree = config.treeUri").contains("if (isCloud(config.treeUri, config.hasDestination)) return null to FreeUpRefusal.CLOUD_DESTINATION"))
+        assertTrue(source("freeup/FreeUpChecker.kt").contains("destName = dest.name"))
+    }
 }

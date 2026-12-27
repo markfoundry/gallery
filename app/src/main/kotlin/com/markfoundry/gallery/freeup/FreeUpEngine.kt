@@ -153,6 +153,9 @@ enum class FreeUpRefusal {
      * when an app is uninstalled or its data is cleared, so a copy there is not one to free a photo against.
      */
     IN_ANDROID_FOLDER,
+
+    /** The backup goes to the cloud: Free up space works with a drive backup for now (it reads copies back from a drive only). */
+    CLOUD_DESTINATION,
 }
 
 /**
@@ -295,6 +298,14 @@ enum class MoveEnd {
     NOTHING_TO_MOVE,
 }
 
+/**
+ * What "Put them back" did, read from MediaStore: [back] of the [total] items of the move that were in Trash came out; [stillInTrash]
+ * are there still (a request declined or not answered: Android takes at most [FreeUpLimits.MAX_URIS] a request, so a big move is put
+ * back [FreeUpLimits.BATCH_SIZE] at a time, and the first that does not come back whole stops it). Calling again puts those back.
+ * [busy]: another job held the engine and nothing was asked.
+ */
+data class PutBackResult(val back: Int, val total: Int, val stillInTrash: Int, val busy: Boolean = false)
+
 /** [moved] of [total] are in Trash so far (read from MediaStore). */
 data class MoveProgress(val moved: Int, val total: Int)
 
@@ -383,12 +394,18 @@ interface FreeUpEngine {
      */
     suspend fun move(requests: TrashRequests, stop: () -> Boolean, progress: (MoveProgress) -> Unit): MoveResult
 
-    /** "Put them back" and Undo: takes the items of the move [batch] out of Trash again. The count is read from MediaStore. */
-    suspend fun putBack(requests: TrashRequests, batch: String): Int
+    /**
+     * "Put them back" and Undo: takes the items of the move [batch] out of Trash again, at most [FreeUpLimits.BATCH_SIZE] a request,
+     * groups whole, stopping at the first request that does not come back whole. How many of how many, read from MediaStore; the
+     * rest is put back by calling again.
+     */
+    suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult
 
     /**
      * Settles what a kill or a late answer left (design 3.3): from MediaStore and the bytes, never by sending a Trash request. With
-     * [requests], an item whose bytes in Trash were not the checked ones is put back.
+     * [requests], an item whose bytes in Trash were not the checked ones is put back (Android's Restore dialog may show: say why
+     * first, [FreeUpTrashText.changedAtStart]). With null it only settles: no request, no dialog, so a screen may call it on every
+     * opening. While a check or a move holds the engine it does nothing.
      */
     suspend fun recover(requests: TrashRequests?)
 
@@ -413,4 +430,10 @@ interface FreeUpEngine {
      * can make slow, so the confirm is shown first with [trashNote] and this fills its line in later.
      */
     suspend fun trashLook(ids: Collection<Long>): FreeUpTrashNote? = trashNote(ids)
+
+    /**
+     * The choices of the last check (what [startCheck] saved, which [move] uses again), so the Choose and Ready screens of a new
+     * process can start from them; null when none were saved or they cannot be read whole (then [move] moves nothing).
+     */
+    suspend fun savedOptions(): FreeUpOptions? = null
 }

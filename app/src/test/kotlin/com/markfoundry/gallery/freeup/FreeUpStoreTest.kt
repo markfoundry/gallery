@@ -26,7 +26,7 @@ class FreeUpStoreTest {
     @Test
     fun everyFieldComesBackAfterARestartAndAfterCompaction() {
         val store = storeIn(tmp.root)
-        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7, volume = "external_primary", groupSize = 2)
+        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7, volume = "external_primary", groupSize = 2, destName = "Stick")
         val b = rec(102, FreeUpState.NO_MATCH)
         store.put(listOf(a, b))
         assertEquals(listOf(a, b), storeIn(tmp.root).all())
@@ -143,12 +143,13 @@ class FreeUpStoreTest {
     @Test
     fun aRecordFromBeforeTheVolumeAndGroupSizeWereKeptHasNeither() {
         val store = storeIn(tmp.root)
-        val old = FreeUpStore.encode(rec(3, FreeUpState.IN_TRASH)).apply { remove("volume"); remove("groupSize") }
+        val old = FreeUpStore.encode(rec(3, FreeUpState.IN_TRASH).copy(destName = "Stick")).apply { remove("volume"); remove("groupSize"); remove("destName") }
         store.dir.mkdirs()
         File(store.dir, FreeUpStore.JOURNAL).writeText(JSONObject().put("v", 1).put("op", "put").put("r", old).toString() + "\n")
         val back = storeIn(tmp.root).get(dest.target, 3)!!
         assertEquals("", back.volume)
         assertEquals(0, back.groupSize)
+        assertEquals("", back.destName) // from before the drive's name was kept: kept, with no name
     }
 
     @Test

@@ -234,7 +234,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         FreeUpRefusal.LOCATION_ACCESS_OFF, FreeUpRefusal.NO_PHOTO_ACCESS -> MoveEnd.LOCATION_ACCESS_LOST
         FreeUpRefusal.NOT_CONNECTED, FreeUpRefusal.NO_GRANT -> MoveEnd.DESTINATION_GONE
         FreeUpRefusal.VAULT_IMPORT_OPEN, FreeUpRefusal.BACKUP_RUNNING -> MoveEnd.BUSY
-        FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.ON_THIS_PHONE, FreeUpRefusal.UNKNOWN_STORAGE, FreeUpRefusal.IN_ANDROID_FOLDER, null -> MoveEnd.DESTINATION_CHANGED
+        FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.ON_THIS_PHONE, FreeUpRefusal.UNKNOWN_STORAGE, FreeUpRefusal.IN_ANDROID_FOLDER,
+        FreeUpRefusal.CLOUD_DESTINATION, null -> MoveEnd.DESTINATION_CHANGED
     }
 
     private fun settle(dest: FreeUpDestination?): RecoveryOutcome {
@@ -248,17 +249,17 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         }
     }
 
-    override suspend fun putBack(requests: TrashRequests, batch: String): Int = withContext(Dispatchers.IO) {
+    override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult = withContext(Dispatchers.IO) {
         restorer().putBack(requests, batch).also { store.compact() }
     }
 
     override suspend fun recover(requests: TrashRequests?) = withContext(Dispatchers.IO) {
         val dest = destination().first
-        settle(dest)
+        // Held by a check or a move: nothing was settled, and the store is left to the job that holds it.
+        if (settle(dest).busy) return@withContext
         // Taking a photo out of Trash needs no copy: it works with the destination forgotten or changed.
         if (requests != null) restorer().putBackChanged(requests)
         store.compact()
-        Unit
     }
 
     /**
@@ -298,6 +299,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     override suspend fun trashNote(ids: Collection<Long>): FreeUpTrashNote? = withContext(Dispatchers.IO) { note(ids, look = false) }
 
     override suspend fun trashLook(ids: Collection<Long>): FreeUpTrashNote? = withContext(Dispatchers.IO) { note(ids, look = true) }
+
+    override suspend fun savedOptions(): FreeUpOptions? = withContext(Dispatchers.IO) { store.options() }
 
     /**
      * The confirm's note: the records against their rows in Trash (one query), a record whose row is not the one it put there made

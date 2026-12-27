@@ -100,7 +100,8 @@ data class FreeUpDestination(val target: String, val stamp: String, val treeUri:
  * request was written, [expiresSec] the DATE_EXPIRES Android gave it in Trash. [volume] is the photo's VOLUME_NAME when it was
  * checked (a row that is not there is only "gone" while that volume is mounted and photo access is full); [groupSize] how many
  * library items its group had when it was checked (a group moves only with every one of them checked; 0 for a record from before
- * it was kept, which never moves as part of a group).
+ * it was kept, which never moves as part of a group). [destName] is the drive's name as the backup showed it at the check (the Freed
+ * up list says where each copy is, after a drive change too); "" for a record from before it was kept. Shown, never logged.
  */
 data class FreeUpRecord(
     val target: String,
@@ -130,6 +131,7 @@ data class FreeUpRecord(
     val freedAt: Long = 0,
     val volume: String = "",
     val groupSize: Int = 0,
+    val destName: String = "",
 ) {
     /** A Trash request was sent for it once: if it is ever found in Trash, its bytes there decide whether it is ours. */
     val askedOnce: Boolean get() = sentAt > 0

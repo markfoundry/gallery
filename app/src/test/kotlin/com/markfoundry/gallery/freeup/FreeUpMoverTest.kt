@@ -349,7 +349,7 @@ class FreeUpMoverTest {
         checked(1L..3L)
         val r = move()
         val back = runBlocking { mover().putBack(requests, r.batch) }
-        assertEquals(3, back)
+        assertEquals(PutBackResult(3, 3, 0), back)
         (1L..3L).forEach {
             assertEquals(false, lib.trashed(it))
             assertEquals(FreeUpState.PUT_BACK, stateOf(it))
@@ -476,7 +476,7 @@ class FreeUpMoverTest {
         checked(1L..2L)
         val r = move()
         val noDrive = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it; yield() })
-        assertEquals(2, runBlocking { noDrive.putBack(requests, r.batch) })
+        assertEquals(2, runBlocking { noDrive.putBack(requests, r.batch) }.back)
         assertEquals(false, lib.trashed(1))
         // A move through it ends before anything is asked.
         checked(3L..3L)
@@ -511,7 +511,7 @@ class FreeUpMoverTest {
         val r = move()
         lib.absenceTells = false
         lib.delete(1)
-        assertEquals(0, runBlocking { mover().putBack(requests, r.batch) })
+        assertEquals(0, runBlocking { mover().putBack(requests, r.batch) }.back)
         assertEquals(FreeUpState.IN_TRASH, stateOf(1))
     }
 
@@ -545,7 +545,7 @@ class FreeUpMoverTest {
         checked(1L..2L)
         val r = move()
         requests.onRestore = { ids -> ids.forEach(lib::delete) } // the Trash screen emptied them at that moment
-        assertEquals(0, runBlocking { mover().putBack(requests, r.batch) })
+        assertEquals(0, runBlocking { mover().putBack(requests, r.batch) }.back)
         assertEquals(listOf(FreeUpState.FREED, FreeUpState.FREED), listOf(stateOf(1), stateOf(2)))
         assertTrue(store.get(dest.target, 1)!!.freedAt > 0)
     }
@@ -563,5 +563,35 @@ class FreeUpMoverTest {
         // The move's own start (FreeUpService.move settles first) or the next start's recovery checks it in Trash.
         FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, clock::now).recover(dest)
         assertEquals(FreeUpState.IN_TRASH, stateOf(1))
+    }
+
+    @Test
+    fun aBigMoveIsPutBackTwoHundredARequestAndADeclineLeavesTheRestForTheNextTry() {
+        checked(1L..450L)
+        val r = move()
+        assertEquals(450, r.moved)
+        requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.ALLOW, FakeRequests.Answer.DENY))
+        val first = runBlocking { withTimeout(20_000) { mover().putBack(requests, r.batch) } }
+        assertEquals(PutBackResult(back = 200, total = 450, stillInTrash = 250), first)
+        assertEquals(listOf(200, 200), requests.restoreCalls.map { it.size }) // the decline stopped it: no third request
+        val second = runBlocking { withTimeout(20_000) { mover().putBack(requests, r.batch) } }
+        assertEquals(PutBackResult(back = 250, total = 250, stillInTrash = 0), second)
+        assertTrue(requests.restoreCalls.all { it.size <= FreeUpLimits.BATCH_SIZE })
+        assertTrue((1L..450L).all { lib.trashed(it) == false && stateOf(it) == FreeUpState.PUT_BACK })
+    }
+
+    @Test
+    fun aPutBackRequestNeverSplitsAPairAndABusyEngineSaysSo() {
+        checked(1L..4L, group = { if (it >= 3) "pair" else "" })
+        val r = move()
+        assertEquals(4, r.moved)
+        val small = FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, batchSize = 3)
+        requests.restoreAnswers = ArrayDeque(listOf(FakeRequests.Answer.ALLOW, FakeRequests.Answer.DENY))
+        assertEquals(PutBackResult(2, 4, 2), runBlocking { small.putBack(requests, r.batch) })
+        assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), requests.restoreCalls)
+        assertEquals(listOf(true, true), listOf(lib.trashed(3), lib.trashed(4))) // the pair stays together in Trash
+        running.tryEnter()
+        assertEquals(PutBackResult(0, 0, 0, busy = true), runBlocking { small.putBack(requests, r.batch) })
+        running.exit()
     }
 }

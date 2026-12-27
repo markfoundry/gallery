@@ -190,6 +190,10 @@ class FreeUpRulesTest {
     @Test
     fun aDestinationOnThisPhoneOrOfAnotherProviderIsRefused() {
         assertEquals(FreeUpRefusal.NO_DESTINATION, FreeUpRules.destinationOf(BackupConfig()).second)
+        // A destination without a tree is the cloud (after the cloud backup's merge): not "Back up first".
+        assertTrue(FreeUpRules.isCloud(treeUri = null, hasDestination = true))
+        assertFalse(FreeUpRules.isCloud(treeUri = null, hasDestination = false))
+        assertFalse(FreeUpRules.isCloud(treeUri = FakeCopies.TREE, hasDestination = true))
         assertEquals(FreeUpRefusal.ON_THIS_PHONE, FreeUpRules.destinationOf(BackupConfig(treeUri = "content://com.android.externalstorage.documents/tree/primary%3ABackups")).second)
         assertEquals(FreeUpRefusal.UNKNOWN_STORAGE, FreeUpRules.destinationOf(BackupConfig(treeUri = "content://com.example.provider/tree/root")).second)
         val (d, why) = FreeUpRules.destinationOf(config)
