@@ -234,9 +234,10 @@ fun EntryRow(entry: Entry, shape: Shape, ctx: PageContext) {
 }
 
 /**
- * The icon of each card row that has an icon well, by card key. A row draws its icon from here and has none when its key is not
- * here, so these keys ARE [SettingsIndex.iconWellCards] (CardIconsTest holds them equal) and SettingsIndexTest's rule, a well on
- * every row of a group or on none, is a rule about the rows that are drawn.
+ * The icon of each card row that [CardRow] builds itself and that has an icon well, by card key: such a row draws its icon from
+ * here and has none when its key is not here. These keys ARE [SettingsIndex.iconWellCards] (CardIconsTest holds them equal), so
+ * SettingsIndexTest's rule (a well on every row of a group or on none) is about the rows drawn. Rows that are composables of their
+ * own (the licences link, the model rows, the Smart search and Live Text cards) draw their own icons and sit alone in their group.
  */
 internal val cardWellIcons: Map<String, () -> ImageVector> = SettingsRegistry.Cards.let { c ->
     mapOf(

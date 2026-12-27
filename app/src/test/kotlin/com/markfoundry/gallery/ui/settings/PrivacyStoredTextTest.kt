@@ -96,8 +96,20 @@ class PrivacyStoredTextTest {
     }
 
     @Test
-    fun theSheetNamesTheGroupItLists() {
+    fun theSheetOfEachLongGroupNamesTheGroupItLists() {
         assertEquals("What is in the library index", storedSheetTitle(StoreGroup.INDEXES))
-        assertEquals(WHAT_IS_IN_IT, storedSheetTitle(StoreGroup.CHOICES))
+        assertEquals("What is in your settings and choices", storedSheetTitle(StoreGroup.CHOICES))
+        assertEquals("What is in the temporary copies", storedSheetTitle(StoreGroup.TEMPORARY))
+        // Every group that has a "What is in it" button (the three long ones) gets a title of its own, not the button's words.
+        for (group in covered.keys) assertTrue("$group", storedSheetTitle(group) != WHAT_IS_IN_IT)
+        assertEquals(covered.keys.size, covered.keys.map(::storedSheetTitle).toSet().size)
+    }
+
+    @Test
+    fun theSentencesPresentTheirListsAsExamplesNotAsTheWholeStory() {
+        for (group in covered.keys) {
+            val line = storedSummary(group).lowercase()
+            assertTrue("$group: $line", "for example" in line || "such as" in line)
+        }
     }
 }
