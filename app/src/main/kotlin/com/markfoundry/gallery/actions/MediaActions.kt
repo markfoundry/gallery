@@ -47,6 +47,7 @@ import java.io.FileOutputStream
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,9 +90,11 @@ class MediaActions internal constructor(
         preparer = { SharePreparer(Sharing(), File(app.cacheDir, SHARE_DIR)) },
     )
 
-    fun trash(items: List<MediaItem>) {
-        engine.run(BulkKind.TRASH, items)
-    }
+    /**
+     * Moves [items] to Trash. The Job (null for no items) ends once the direct writes are done and any system request was sent, before the
+     * user answers it: what moved is read from MediaStore afterwards, never from the Job.
+     */
+    fun trash(items: List<MediaItem>): Job? = engine.run(BulkKind.TRASH, items)
 
     /**
      * "Move to Vault" (design 5.32): hands [items] to the Vault and opens it. After the PIN the Vault copies,
@@ -112,9 +115,8 @@ class MediaActions internal constructor(
         }
     }
 
-    fun restore(items: List<MediaItem>) {
-        engine.run(BulkKind.RESTORE, items)
-    }
+    /** Takes [items] out of Trash; the Job as for [trash]. */
+    fun restore(items: List<MediaItem>): Job? = engine.run(BulkKind.RESTORE, items)
 
     fun setFavorite(items: List<MediaItem>, favorite: Boolean) {
         engine.run(if (favorite) BulkKind.FAVORITE else BulkKind.UNFAVORITE, items)
@@ -125,10 +127,10 @@ class MediaActions internal constructor(
      * screen's list can be older than the Trash (Restore all just ran), so only what is still in the Trash when this runs goes;
      * [onDeleting] then gets those items (before any is deleted), and only they go on the recently-deleted list.
      */
-    fun deletePermanently(items: List<MediaItem>, onlyStillTrashed: Boolean = false, onDeleting: (List<MediaItem>) -> Unit = {}) {
+    fun deletePermanently(items: List<MediaItem>, onlyStillTrashed: Boolean = false, onDeleting: (List<MediaItem>) -> Unit = {}): Job? {
         // albums3: albums of the user's own drop these at their next reconcile instead of after the grace.
         if (!onlyStillTrashed) OrganizeStores.recentlyDeleted.add(items.map { it.id })
-        engine.run(BulkKind.DELETE, items, onlyStillTrashed = onlyStillTrashed) { going ->
+        return engine.run(BulkKind.DELETE, items, onlyStillTrashed = onlyStillTrashed) { going ->
             if (onlyStillTrashed) OrganizeStores.recentlyDeleted.add(going.map { it.id })
             onDeleting(going)
         }
@@ -269,6 +271,11 @@ class MediaActions internal constructor(
     var answered: Int = 0
         private set
 
+    /** How many Trash, Restore, Favorites or delete requests could not be shown at all (no dialog opened): a caller that waits on one ends at once. */
+    @Volatile
+    var unasked: Int = 0
+        private set
+
     /** Called (on the main thread) after any dialog this launched is answered: a Trash request of a conversion that gave up waiting settles on it. */
     @Volatile
     var onAnswered: (() -> Unit)? = null
@@ -354,6 +361,7 @@ class MediaActions internal constructor(
             // No dialog could open (the screen went, or too many items for one request): nothing changed, and the
             // user is told so instead of nothing happening.
             if (sent.isFailure) {
+                unasked++
                 Log.w(TAG, "request: could not ask for ${kind.name} of ${items.size} items", sent.exceptionOrNull())
                 changed()
                 say(ActionText.couldNotAsk(kind))
