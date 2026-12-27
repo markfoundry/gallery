@@ -1,6 +1,6 @@
 # Privacy policy
 
-This is the text to publish at the privacy policy URL. Replace every `<...>` placeholder before it goes live. It is written to match what the app really does (read from the code and from `PRIVACY.md`, `docs/models.md` section 10 and the manifest on main b309490). If the app changes, change this page first.
+This is the text to publish at the privacy policy URL. Replace every `<...>` placeholder before it goes live. It is written to match what the app really does (read from the code and from `PRIVACY.md`, `docs/models.md` section 10 and the manifest on main b309490; the cloud backup from `docs/CLOUD_BACKUP.md`, and the notifications and background work from the code, on 28 Dec 2026). If the app changes, change this page first, then `site/privacy.html` (a test compares the two).
 
 Placeholders to fill:
 
@@ -22,9 +22,9 @@ Effective <effective date>. App by <developer name>.
 ## The short version
 
 - <app name> keeps your photos on your phone, and sends copies only to a bucket of your own if you set up a cloud backup. It has no account, no ads and no analytics.
-- <app name> does not collect your data. It has no server of its own, so there is nowhere for your data to go.
+- <app name> does not collect your data. It has no server of its own, so none of your data comes to us.
 - The app can connect to the internet for two reasons, both only when you choose. One is to download model files, so that features like Smart search can run on your phone; it sends none of your photos or data when it does. The other is a cloud backup that you set up yourself: your photos and videos are encrypted on your phone, with a code only you hold, and sent on an unmetered network (usually Wi-Fi) to a storage bucket you own at a provider you chose. We never receive them and cannot read them. Each backup request carries the key ID of your bucket's key, because the provider needs it to check the request; the application key itself is never sent. The folder name you give the backup is part of the address of each request, so the provider sees it (the network on the way does not: the connection is encrypted) and the app does not encrypt it. Keep anything private out of the folder name.
-- Everything the app makes (indexes, settings, face groups, the Vault) stays in the app's private storage on your phone. Android does not back it up. Uninstalling the app removes it.
+- What the app makes (indexes, settings, face groups, the Vault) is kept in the app's private storage on your phone. Android does not back it up, and uninstalling the app removes it. A cloud backup you set up is the one exception: besides the files it copies, it sends their thumbnails and an index of them (names, folders on the phone, file types, sizes, dates, dimensions, a fingerprint of each file, and whether its folder is one you blur), all encrypted on your phone first, and the bucket's address and the folder name you give it.
 
 ## What the app can see on your phone
 
@@ -56,7 +56,7 @@ Settings > Privacy in the app lists every file with its size.
 
 ## What stays on your phone
 
-Your face data, names, tags, searches and settings are never sent anywhere. Your photos and videos, with what is inside them such as the place they were taken, leave the phone only in a cloud backup you set up: encrypted on your phone first, to a bucket of your own (see the short version above). The app has no account, no sign-in and no server of ours.
+Your face data, the names you give people, your tags, ratings and searches are never sent anywhere. Your settings stay on the phone too, except what a cloud backup needs to reach your bucket: its address, the bucket's name and the folder name you give it. Your photos and videos, with what is inside them such as the place they were taken, leave the phone only in a cloud backup you set up, to a bucket of your own. It carries, encrypted on your phone first: each photo and video, their thumbnails, and an index of them (names, folders on the phone, file types, sizes, dates, dimensions, a fingerprint of each file, and whether its folder is one you blur). See "Network use: cloud backup" below. The app has no account, no sign-in and no server of ours.
 
 When you use Share, the file you pick goes to the app you pick, as with any Android app. The app removes the photo's location from the shared copy by default. You can change that in Settings.
 
@@ -73,7 +73,19 @@ Some features need AI model files that are too big to put inside the app. The ap
 - **When.** On Wi-Fi unless you allow mobile data, and not while the battery is low. A download shows a notification and you can pause or cancel it.
 - **After that.** The model runs on your phone with no connection.
 
-Nothing else in the app uses the network: no analytics, no crash reports, no update checks, no ads, no links that load web pages inside the app.
+## Network use: cloud backup
+
+Library > Back up photos can copy your photos and videos to a storage bucket of your own, at Backblaze B2, Cloudflare R2, Amazon S3 or another S3-compatible service. It is off until you set it up.
+
+- **You decide first.** Nothing is sent until you fill in your bucket's details and allow that exact address and bucket on a sheet that says what is sent. A changed address or bucket asks again.
+- **When.** A backup to a bucket runs only after you tap Back up now. It goes on by itself after Android or the phone stopped it (a lost network or charger, a time limit), and when the bucket could not be reached it tries again up to six times within an hour. It waits for an unmetered network (usually Wi-Fi) and, unless you turn that off, for the charger. It does not start when you open the app: that choice is for drives only.
+- **Where to.** Only the address and bucket you allowed, over an encrypted https connection. Any other address, plain http and redirects are refused.
+- **What is sent, encrypted on your phone first.** Each photo and video, with what is inside the file such as the place it was taken; a thumbnail of each when Android can make one (about 320 pixels; a frame for a video); and an index of them: names, folders on the phone, file types, sizes, dates, dimensions, a fingerprint (SHA-256) of each file, and whether its folder is one you blur. They are locked with a key that only your recovery code opens. The code is shown to you once and never leaves the phone. The bucket also keeps that key, locked by the code, and one small file in plain text with the backup's format version and a check value made from the code, which cannot be turned back into it.
+- **What your provider can see.** The key ID and the folder name (see the short version above), how many files there are, the exact size of each and when each was written, and, like any server, your phone's IP address. It cannot read the photos, the thumbnails or the index. The application key and the recovery code are never sent.
+- **Who holds it.** The provider you chose keeps what is in your bucket, under its own terms and privacy policy. <developer name> does not receive it and cannot read it.
+- **Stopping.** Library > Back up photos > Stop using this bucket makes the app forget the bucket, its key, the recovery code and its notes of what was copied, on this phone. Nothing is deleted in the bucket: this version of the app never deletes anything there, also when you delete a photo on the phone. Delete the copies with your provider's own tools.
+
+Apart from these downloads and the cloud backup, nothing in the app uses the network: no analytics, no crash reports, no update checks, no ads, no links that load web pages inside the app.
 
 One note about something the app does not control. Android's emoji library may ask the phone's own font provider (on most phones, Google Play services) for a current emoji font. That request is made by Android and the font provider, not by this app, and it hands over nothing of yours.
 
@@ -117,15 +129,16 @@ Photos can carry the place they were taken. With the photo-location permission t
 | Permission to download models | Settings > Privacy > Allow model downloads: off |
 | Recent searches | Settings > Privacy > Clear recent searches |
 | The Vault | Vault settings > Delete Vault |
+| A cloud backup | Library > Back up photos > Stop using this bucket: the app forgets the bucket, its key and the recovery code on this phone. It deletes nothing in the bucket (this version never deletes there), so delete the copies with your provider's own tools |
 | Everything the app keeps | Android Settings > Apps > <app name> > Storage > Clear storage, or uninstall the app |
 
-Clearing storage or uninstalling does not touch your photos in the shared library, or export and backup files you saved elsewhere.
+Clearing storage or uninstalling does not touch your photos in the shared library, export and backup files you saved elsewhere, or the copies in a cloud backup's bucket. It does remove that backup's key and recovery code from the phone: only the code you wrote down opens the backup then.
 
 Because <developer name> holds none of your data, there is nothing to look up, correct or send back on request. If you still want to ask, write to <support email>.
 
 ## Third parties
 
-No third party receives your data from the app. The libraries inside the app run on your phone, and their licences are listed in the app under Settings > About > Open source licences. The only outside parties your phone talks to are the file hosts above, and only when you download a model.
+The app has no analytics, ads or crash reporting, and the libraries inside it run on your phone; their licences are listed in the app under Settings > About > Open source licences. Your phone talks to outside parties in two cases only: the file hosts above, when you download a model, and the storage provider you chose, when a cloud backup you set up runs. That provider receives your backup encrypted (see "Network use: cloud backup").
 
 ## Changes
 

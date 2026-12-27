@@ -86,6 +86,15 @@ class PrivacyClaimsTest {
         Regex("""(?i)unmetered[^\n]{0,60}never (use )?mobile data|never (use|uses) mobile data""") to "an unmetered network can be a mobile plan the phone counts as unmetered, and the connections are not bound to the network the work waited for",
         Regex("""No connection except a model download you chose\.|Nothing connects until you allow a download\b(?! or a bucket)|^\| Internet \| Only to download|<td>Internet</td><td>Only to download""") to "the app also connects, only if the user sets one up and allows it, for a cloud backup",
         Regex("""\.part\b(?!\.json)[^\n]{0,60}(unfinished|not finished|download)|(unfinished|not finished|download)[^\n]{0,60}`?\.part`?\b""") to "a download's unfinished file is .dl, .part is the folder copy",
+        // Review of 27 Dec (the cloud backup): each was a sentence of a page that the backup made false.
+        Regex("""(?i)nothing else in the app uses the network""") to "the cloud backup uses the network too: say \"apart from these downloads and the cloud backup\"",
+        Regex("""(?i)only (outside )?parties[^\n]{0,120}file hosts(?![^\n]*provider)""") to "the storage provider the user chose receives the encrypted backup",
+        Regex("""(?i)(everything the app makes|what it makes) [^\n]{0,80}\bstays\b""") to "a cloud backup uploads an encrypted index and thumbnails: say what is kept, and the exception",
+        Regex("""(?i)\bnames, tags, searches and settings are never sent|faces, names, tags and searches are never sent""") to "file names go in the encrypted index and the backup's folder name is a setting sent in clear: say \"the names you give people\"",
+        Regex("""(?i)no photo data in any request""") to "a cloud backup request carries photos, encrypted",
+        Regex("""(?i)nothing connects except a model download you chose(?! and)""") to "the cloud backup connects too",
+        Regex("""(?i)already says the app is not a cloud backup""") to "the listing names the optional cloud backup",
+        Regex("""(?i)no third party (receives|gets) (any of )?your data(?! from \S+ except)""") to "the storage provider the user chose receives the encrypted backup",
     )
 
     /** Lines that name the first hosts of a download must also say the download servers they hand the file to. */
@@ -232,6 +241,18 @@ class PrivacyClaimsTest {
             "and for a cloud backup you set up and allow, over Wi-Fi and encrypted on this phone first",
             "- No connection except a model download you chose. No account, no server of ours.",
             "| Internet | Only to download the model files described below | Nothing connects until you allow a download |",
+            // The lines review 27 Dec found false once the cloud backup existed, as they were written.
+            "Nothing else in the app uses the network: no analytics, no crash reports, no update checks.",
+            "The only outside parties your phone talks to are the file hosts above, and only when you download a model.",
+            "The only parties your phone talks to are the file hosts above, and only when you download a model.",
+            "- Everything the app makes (indexes, settings, face groups, the Vault) stays in the app's private storage on your phone.",
+            "- **What it makes stays on your phone,** in the app's own storage.",
+            "Your face data, names, tags, searches and settings are never sent anywhere.",
+            "- Your faces, names, tags and searches are never sent anywhere.",
+            "- No cookies, no identifier and no photo data in any request.",
+            "- Nothing connects except a model download you chose (see above).",
+            "Say so in the in-app text and the listing, which already says the app is not a cloud backup.",
+            "No third party receives your data from the app.",
         )
         for (line in lines) assertTrue(line, staleHits("x", line).isNotEmpty())
         val fine = listOf(
@@ -246,6 +267,12 @@ class PrivacyClaimsTest {
             "- <app name> keeps your photos on your phone, and sends copies only to a bucket of your own if you set up a cloud backup.",
             "and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first",
             "- No connection except a model download you chose and a cloud backup you set up. No account, no server of ours.",
+            "Apart from these downloads and the cloud backup, nothing in the app uses the network: no analytics, no crash reports.",
+            "The only outside parties your phone talks to are the model file hosts, when you download a model, and the storage provider you chose.",
+            "- What the app makes (indexes, settings, face groups, the Vault) is kept in the app's private storage on your phone.",
+            "Your face data, the names you give people, your tags, ratings and searches are never sent anywhere.",
+            "- Nothing connects except a model download you chose and a cloud backup you set up and allowed (see above).",
+            "No third party gets your data from Photos except the storage provider you chose for a cloud backup, and that only encrypted.",
         )
         for (line in fine) assertEquals(line, emptyList<String>(), staleHits("x", line))
     }
@@ -410,5 +437,46 @@ class PrivacyClaimsTest {
         val freeUp = File(main, "kotlin/com/markfoundry/gallery/ui/freeup")
         val asks = freeUp.walkTopDown().filter { it.isFile && it.extension == "kt" }.filter { "POST_NOTIFICATIONS" in it.readText() }.map { it.name }.toList()
         assertEquals("no Free up space screen asks for notifications", emptyList<String>(), asks)
+    }
+
+    // ---- The privacy policy: the site's copy is the policy's text, and what a cloud backup sends is said the same way (review 28 Dec) ----
+
+    /** The words of [text], in order: what a reader reads, whatever the markup. */
+    private fun words(text: String): List<String> = Regex("""[\p{L}\p{N}]+""").findAll(text).map { it.value }.toList()
+
+    private fun unescape(html: String) = html.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+
+    @Test
+    fun theSitesPrivacyPageSaysWordForWordWhatThePolicySays() {
+        val md = text("docs/play/PRIVACY-POLICY.md").substringAfter("\n---\n")
+        val page = text("site/privacy.html")
+        val body = page.substring(page.indexOf("<main"), page.indexOf("</main>")).replace(Regex("""<[^>]+>"""), " ")
+        val a = words(md.replace(Regex("""(?m)^\|[-| ]+\|$"""), ""))
+        val b = words(unescape(body))
+        val at = a.indices.firstOrNull { it >= b.size || a[it] != b[it] } ?: if (b.size > a.size) a.size else -1
+        assertEquals(
+            "site/privacy.html differs from docs/play/PRIVACY-POLICY.md at word $at: policy '${a.drop(maxOf(0, at - 8)).take(16).joinToString(" ")}', site '${b.drop(maxOf(0, at - 8)).take(16).joinToString(" ")}'",
+            -1, at,
+        )
+    }
+
+    @Test
+    fun thePagesThatDescribeTheCloudBackupSayWhatItSendsAndHowToStopIt() {
+        val stop = com.markfoundry.gallery.ui.backup.CloudText.FORGET_TITLE
+        for (path in listOf("docs/play/PRIVACY-POLICY.md", "site/privacy.html", "PRIVACY.md")) {
+            val body = unescape(text(path))
+            for (fact in listOf("thumbnail", "an index of them", "a fingerprint", "whether its folder is one you blur", "never deletes", "key ID", "unmetered network")) {
+                assertTrue("$path: $fact", body.contains(fact))
+            }
+            val row = cells(path, "A cloud backup")[1]
+            assertTrue("$path: the deletion table says how to stop, in the app's words ($stop): $row", row.contains(stop))
+            assertTrue("$path: and that the bucket keeps the copies: $row", row.contains("deletes nothing in the bucket"))
+        }
+        for (path in listOf("docs/play/PRIVACY-POLICY.md", "site/privacy.html")) {
+            val body = unescape(text(path))
+            assertTrue(path, body.contains("Network use: cloud backup"))
+            assertTrue("$path: the network section says the backup uses it", body.contains("Apart from these downloads and the cloud backup, nothing in the app uses the network"))
+        }
+        assertTrue("the Data safety page's photos row names the cloud backup", cells("docs/play/DATA-SAFETY.md", "Photos and videos")[2].contains("cloud backup"))
     }
 }
