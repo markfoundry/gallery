@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-28: core design and UX fixes (Photos, viewer, editor, Library, Search, Map, Memories, Stats, Trash, open with)
+- The rail's Photos item works from Library and Search in landscape: `selectTab` reads the screen when the item is tapped (the rail's `::selectTab` kept the route of an early composition); the three outcomes are `Route.tabStep`.
+- Info sheet at a large font (Dot): Edit wraps under the time line and the folder button goes under its text from font scale 1.5. Video controls sit on a pill; open with keeps the status bar icons light; Delete permanently uses the dark scheme's red on the viewer pill; the filter sheet has no count until something is asked.
+- Search start: People's card says "Group photos by the people you name" and shares one layout with the Smart search card; `PeopleOptInTest` now fails on "Find photos by who is in them" (a find/search verb with "by who").
+- Not changed on purpose: the default accent (core-9, an owner decision), VIEW of a library photo landing in the app's task (core-8, needs a real sender), a way to make an album from the Library tab (core-20, a new feature).
+- Known gap (core-29): the viewer is not restored after the process is killed. With a photo open, Home and a kill, the app returns to the Photos grid at the top (an album page is restored). `AppRoot` pops the viewer when its session (held by the view model) is gone; saving the open item's id and reopening it is the fix.
+
 ## 2026-12-28: recovery and date-write hardening (#1595 #1596 #1598 #1599)
 - A write keeps the new bytes as `{id}.new` beside the pending copy until its note settles (an Undo writes the kept file, which is those bytes, and makes no copy; that file stays past its hour until the Undo is settled). At recovery a photo that is, page by page (4 KiB), a start of either and then only zeros, and never longer, is the app's own write cut short: the original goes back and nothing is saved; when the app may not write it without asking, the cut-short photo stays and the original is saved next to it as a copy. Anything else is another app's save. `_unfinished` is made only for a write note an older build left (no `{id}.new` at all): a photo no longer than the new bytes that is no start of the original is saved once (a `{id}.held` mark names its bytes), then the original goes back.
 - A replace needs room for the photo, the new file and 16 MiB (before: the photo and 16 MiB); an Undo still needs the photo and 16 MiB.
