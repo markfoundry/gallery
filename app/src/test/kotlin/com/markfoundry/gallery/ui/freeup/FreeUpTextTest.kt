@@ -319,10 +319,18 @@ class FreeUpTextTest {
             "Put back 200 items. Some photos are still being settled. Tap Put them back again for them.",
             FreeUpText.putBackDone(PutBackResult(200, 200, 0), US, unsettled = true),
         )
-        // A put back that ended the result says nothing of the journal: the page does, while it is true, and a note that kept saying
-        // it would outlive it.
-        assertEquals("Nothing was put back.", FreeUpText.putBackDone(PutBackResult(0, 0, 0), US, unsettled = true))
-        assertEquals("Nothing was put back.", FreeUpText.putBackDone(PutBackResult(0, 8, 0, gone = 0), US, unsettled = true))
+        // Photos being settled keep the result, so the words are said whatever this tap did (the engine's counts add up to the total).
+        assertEquals("Nothing was put back. Some photos are still being settled.", FreeUpText.putBackDone(PutBackResult(0, 0, 0), US, unsettled = true))
+        assertEquals(
+            "Nothing was put back. 8 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are. " +
+                "Some photos are still being settled.",
+            FreeUpText.putBackDone(PutBackResult(0, 8, 0, gone = 8), US, unsettled = true),
+        )
+        // The same answer again: no invitation to tap, still the journal's words.
+        assertEquals(
+            "Put back 200 items. Some photos are still being settled.",
+            FreeUpText.putBackDone(PutBackResult(200, 200, 0), US, unsettled = true, stalled = true),
+        )
         // Nothing came back but some are still in Trash: the result stays, and the journal is said.
         assertEquals(
             "Nothing was put back yet. 3 items are still in Trash. Tap Put them back to try again. Some photos are still being settled.",
@@ -344,8 +352,7 @@ class FreeUpTextTest {
             FreeUpText.putBackDone(PutBackResult(0, 1, 1), US, stalled = true),
         )
         assertEquals(
-            "a stalled tap does not say the journal: the result is gone and the page says it",
-            "Nothing was put back. 3 items are still in Trash. Open Trash to see which are there.",
+            "Nothing was put back. 3 items are still in Trash. Open Trash to see which are there. Some photos are still being settled.",
             FreeUpText.putBackDone(PutBackResult(0, 8, 3), US, unsettled = true, stalled = true),
         )
         assertFalse(FreeUpText.putBackDone(PutBackResult(0, 8, 3), US, stalled = true).contains("Tap Put them back"))

@@ -89,10 +89,11 @@ data class FreeUpUi(
  * What "Put them back" said. [batch] ties it to the result it was said about (empty: the put back ended the result, and the words stay
  * until they are let go): it is dropped with that result, or when the journal's count in Trash is no longer [inTrashAt] (the items were
  * deleted or restored since, so "50 are still in Trash" would be a claim about the past). [movingAt] is the journal's count of photos
- * still being settled when it was said (-1: none were): when that count is no longer the journal's, the note is dropped, since an Allow
- * that landed since makes "still being settled" (or a tap that put nothing back) a statement about the past. [left] is the engine's
- * count of the move's own items still in Trash, [gone] of those no longer in Trash as Free up space left them. [idle]: that tap put
- * nothing back; a second idle tap with the same count left ends the offer (it would never end otherwise).
+ * still being settled when it was said, and only when the words say so (-1: they do not): when that count is no longer the journal's,
+ * the note is dropped, since an Allow that landed since makes "still being settled" a statement about the past. [left] is the
+ * engine's count of the move's own items still in Trash, [gone] of those no longer in Trash as Free up space left them, [back] how
+ * many this tap put back: a tap that gives the same three counts again with no request sent changes nothing. [waits]: there is
+ * nothing for another tap to do until the journal changes, so the button looks it (and the note going with [movingAt] gives it back).
  */
 data class PutBackNote(
     val text: String,
@@ -100,8 +101,9 @@ data class PutBackNote(
     val left: Int,
     val gone: Int,
     val inTrashAt: Int = -1,
-    val idle: Boolean = false,
+    val back: Int = -1,
     val movingAt: Int = -1,
+    val waits: Boolean = false,
 )
 
 enum class NoteTone { INFO, NEUTRAL, WARNING }
@@ -371,7 +373,11 @@ object FreeUpPages {
         // A changed photo that was moved before its change was seen, and whose Restore was declined, is in Trash with no checked copy.
         val trashHoldsSome = inTrashNow || r.changed > 0 || ui.moveFailed
         addAll(notices(ui, locale, trashAction = !trashHoldsSome))
-        val ended = if (ui.moveFailed) FreeUpText.moveStoppedNote(waitingNow = waitingNow) else FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
+        val ended = when {
+            ui.moveFailed -> FreeUpText.moveStoppedNote(waitingNow = waitingNow)
+            r.end == MoveEnd.NO_ANSWER && s.moving == 0 -> null
+            else -> FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
+        }
         if (ended != null) {
             // What the user chose (no, Stop) and what only needs time is not a warning; what went wrong is.
             val tone = if (ui.moveFailed) NoteTone.WARNING else when (r.end) {
@@ -382,12 +388,15 @@ object FreeUpPages {
             add(FreeUpBlock.Note(ended, tone, endActions(r, s.verified, ui.busy, locale)))
         }
         // A move that threw has no counts to list: nothing of what it says is a figure of its own.
-        if (!ui.moveFailed) FreeUpText.leftLines(r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
+        // What waits for Android is what the journal holds now: after an Allow that landed, "has not answered" and "N are waiting" are false.
+        if (!ui.moveFailed) FreeUpText.leftLines(if (s.moving > 0) r else r.copy(waiting = 0), drive, locale).forEach { add(FreeUpBlock.Text(it)) }
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
         if (inTrashNow) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
         val primary = if (trashHoldsSome) act(FreeUpAction.OPEN_TRASH, locale = locale) else null
         val secondary = buildList {
-            if (r.moved > 0 && r.batch.isNotEmpty() && (s.inTrash > 0 || s.moving > 0)) add(act(FreeUpAction.PUT_BACK, locale = locale, enabled = !ui.busy))
+            if (r.moved > 0 && r.batch.isNotEmpty() && (s.inTrash > 0 || s.moving > 0)) {
+                add(act(FreeUpAction.PUT_BACK, locale = locale, enabled = !ui.busy && ui.putBack?.takeIf { it.batch == r.batch }?.waits != true))
+            }
             add(act(FreeUpAction.DONE, locale = locale))
         }
         add(FreeUpBlock.Buttons(primary, secondary))

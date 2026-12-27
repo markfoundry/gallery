@@ -96,7 +96,7 @@ internal fun anItem(id: Long = 7) = MediaItem(
 /** The requests a screen hands the engine: they only count, the fake engine decides what "moves". */
 internal class FakeRequests : TrashRequests {
     override var answered = 0
-    override val unasked = 0
+    override var unasked = 0
     val trashed = ArrayList<List<MediaItem>>()
     val restored = ArrayList<List<MediaItem>>()
 
@@ -192,9 +192,13 @@ internal class FakeFreeUpEngine : FreeUpEngine {
         return moveAnswer(requests, stop, progress)
     }
 
+    /** Runs inside every put back, as the engine's own requests would (a request shown, answered or not, moves the shell's counts). */
+    var onPutBack: () -> Unit = {}
+
     override suspend fun putBack(requests: TrashRequests, batch: String): PutBackResult {
         calls += "putBack:$batch"
         boom("putBack")
+        onPutBack()
         putBackGate?.await()
         return PutBackResult(putBackAnswer, putBackTotal ?: (putBackAnswer + putBackStill + putBackGone), putBackStill, putBackBusy, putBackGone)
     }
