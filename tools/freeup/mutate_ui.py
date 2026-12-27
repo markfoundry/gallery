@@ -85,6 +85,7 @@ UI = [
     ("P31 a wait is a warning", [(P, "val tone = if (refusal == FreeUpRefusal.BACKUP_RUNNING || refusal == FreeUpRefusal.VAULT_IMPORT_OPEN) NoteTone.INFO else NoteTone.WARNING", "val tone = NoteTone.WARNING")], []),
     ("P32 a no is a warning", [(P, "                MoveEnd.DECLINED, MoveEnd.STOPPED -> NoteTone.NEUTRAL\n", "")], []),
     ("P33 a failure is calm", [(P, "                else -> NoteTone.WARNING\n            }\n            add(FreeUpBlock.Note(ended", "                else -> NoteTone.NEUTRAL\n            }\n            add(FreeUpBlock.Note(ended")], []),
+    ("P34 a late landing has no way to Trash", [(P, "        val inTrashNow = r.moved + r.landedEarlier > 0\n", "        val inTrashNow = r.moved > 0\n")], []),
     ("P30 not backed up offers back up now when done", [(P, "            if (!done) add(FreeUpBlock.Buttons(act(FreeUpAction.BACK_UP_NOW, locale = locale)))\n", "            add(FreeUpBlock.Buttons(act(FreeUpAction.BACK_UP_NOW, locale = locale)))\n")], []),
 
     # The words.
@@ -110,6 +111,13 @@ UI = [
     ("X20 declined says nothing stays", [(X, "if (r.moved == 0) \"${items(stay, locale)} stay on this phone$until.\"", "if (r.moved == 0) \"Nothing moved$until.\"")], []),
 
     # Folders and the freed list.
+    ("X21 total leaves out not offered", [(X, "r.putBack + r.waiting + r.notOffered", "r.putBack + r.waiting")], []),
+    ("X22 total leaves out a late landing", [(X, "r.moved + r.landedEarlier + r.notMoved", "r.moved + r.notMoved")], []),
+    ("X23 a late landing not said", [(X, "            if (r.landedEarlier > 0) add(", "            if (false) add(")], []),
+    ("X24 not offered not said", [(X, "            if (r.notOffered > 0) add(", "            if (false) add(")], []),
+    ("X25 the moving line drops the leave-alone words", [(X, " Android may ask you to allow it. Leave these photos as they are until this is done.\"", " Android may ask you to allow it.\"")], []),
+    ("X26 a copy just written is not said", [(X, "            KeptReason.COPY_JUST_WRITTEN -> \"$c backed up very recently.", "            KeptReason.COPY_JUST_WRITTEN -> \"$c recently.")], []),
+    ("X27 the confirm no longer says checked against its copy", [(X, "Each one was checked against its copy on", "Each one has its copy on")], []),
     ("F1 every folder is none", [(U + "FreeUpFolders.kt", "if (chosen == null) all.mapTo(HashSet()) { norm(it.key) } else", "if (chosen == null) HashSet() else")], []),
     ("F2 all ticked stays a list", [(U + "FreeUpFolders.kt", "return if (all.all { norm(it.key) in now }) null else", "return if (false) null else")], []),
     ("F3 folders matched with case", [(U + "FreeUpFolders.kt", "private fun norm(key: String) = BackupSelection.normal(key)", "private fun norm(key: String) = key")], []),
