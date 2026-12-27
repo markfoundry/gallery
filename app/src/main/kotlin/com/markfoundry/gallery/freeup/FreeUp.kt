@@ -64,8 +64,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     /** A backup is inside its work, or its worker runs. */
     fun backupRunning(): Boolean = !BackupRunning.global.awaitIdle(0) || FreeUpScheduler.backupWorkRunning(app)
 
-    /** [refusal], blocking. The drive's root is asked once whether it answers; nothing is listed. */
-    fun refusalNow(): FreeUpRefusal? {
+    /** [refusal], blocking. With [askDrive] the drive's root is asked once whether it answers; it is never listed. */
+    fun refusalNow(askDrive: Boolean = true): FreeUpRefusal? {
         val (dest, why) = destination()
         if (why != null || dest == null) return why ?: FreeUpRefusal.NO_DESTINATION
         if (MediaAccess.current(app) == Access.NONE) return FreeUpRefusal.NO_PHOTO_ACCESS
@@ -74,7 +74,7 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
         // Photos offered to the Vault are in the library in the clear until the import ends: nothing is freed meanwhile.
         if (VaultImportHold.isOpen(app) || VaultInbox.shared.count.value > 0) return FreeUpRefusal.VAULT_IMPORT_OPEN
         if (backupRunning()) return FreeUpRefusal.BACKUP_RUNNING
-        if (!DriveSource.isReachable(app, dest.treeUri)) return FreeUpRefusal.NOT_CONNECTED
+        if (askDrive && !DriveSource.isReachable(app, dest.treeUri)) return FreeUpRefusal.NOT_CONNECTED
         return null
     }
 
@@ -97,7 +97,8 @@ internal class FreeUpService(private val app: Context) : FreeUpEngine {
     override suspend fun refusal(): FreeUpRefusal? = withContext(Dispatchers.IO) { refusalNow() }
 
     override suspend fun offer(options: FreeUpOptions): FreeUpOffer? = withContext(Dispatchers.IO) {
-        if (refusalNow() != null) return@withContext null
+        // The numbers come from the ledger and the library: the drive is not woken for them.
+        if (refusalNow(askDrive = false) != null) return@withContext null
         val dest = destination().first ?: return@withContext null
         val choice = choice(options) ?: return@withContext null
         val t = now

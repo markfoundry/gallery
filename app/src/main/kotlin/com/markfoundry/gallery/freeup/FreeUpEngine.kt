@@ -293,10 +293,16 @@ data class FreeUpTrashNote(val count: Int, val destination: String)
  * empties it (owner rule of 24 Dec).
  */
 interface FreeUpEngine {
-    /** Why it cannot start now, or null. Reads the backup's settings, the grant, the permissions and the Vault; does not list the drive. */
+    /**
+     * Why it cannot start now, or null. Reads the backup's settings, the grant, the permissions, the Vault and whether a backup runs,
+     * then asks the drive's root once whether it answers ([FreeUpRefusal.NOT_CONNECTED]); it never lists the drive.
+     */
     suspend fun refusal(): FreeUpRefusal?
 
-    /** The Choose screen's numbers for [options]; null when [refusal] is not null. From the ledger and the library only. */
+    /**
+     * The Choose screen's numbers for [options]; null when a refusal other than [FreeUpRefusal.NOT_CONNECTED] holds. From the
+     * ledger and the library only: the drive is not asked.
+     */
     suspend fun offer(options: FreeUpOptions): FreeUpOffer?
 
     /** Starts the check of what [offer] offers (a foreground worker; one at a time, a second start while one runs does nothing). */
