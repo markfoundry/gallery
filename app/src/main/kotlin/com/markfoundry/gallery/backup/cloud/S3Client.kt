@@ -73,10 +73,13 @@ class S3Client(
                 }
                 val error = errorOf(r)
                 r.close()
-                // The phone's clock is off: the bucket's own time is used for the signature from now on, and the request is made once more.
-                if (error.code == "RequestTimeTooSkewed" && error.serverDateMs != null && !clockFixed) {
+                // The phone's clock is off: the bucket's own time (its `Date` header, which every answer has, a HEAD's too) is used for the
+                // signature from now on, and the request is made once more. The code says so when the provider does; when it only says
+                // "forbidden" the Date is compared with the clock the request was signed with.
+                val server = error.serverDateMs
+                if (!clockFixed && server != null && error.status == 403 && (error.code in SKEW_CODES || Math.abs(server - gateway.nowMs()) > SKEW_LIMIT_MS)) {
                     clockFixed = true
-                    gateway.adjustClock(error.serverDateMs)
+                    gateway.adjustClock(server)
                     attempt--
                     continue
                 }
@@ -140,17 +143,6 @@ class S3Client(
     }
 
     // ----------------------------------------------------------------------------------------------------- bucket level
-
-    /** `HEAD` of the bucket: throws [S3Error] (404 `NoSuchBucket`, 403 ...) when it cannot be reached with this key. */
-    fun headBucket() {
-        try {
-            exec(BucketCall("HEAD", null)).close()
-        } catch (e: S3Error) {
-            // A HEAD has no error text: a 404 for the bucket itself can only be a bucket that is not there.
-            if (e.status == 404) throw S3Error(404, "NoSuchBucket")
-            throw e
-        }
-    }
 
     class Page(val objects: List<S3Object>, val next: String?)
 
@@ -342,6 +334,11 @@ class S3Client(
     companion object {
         const val OCTETS = "application/octet-stream"
         const val TAG_HEADER = "x-amz-meta-gcb-m"
+        /** The codes a bucket gives for a request signed with a time too far from its own. */
+        private val SKEW_CODES = setOf("RequestTimeTooSkewed", "RequestExpired")
+
+        /** A clock further than this from the bucket's `Date` is blamed for a plain 403 (S3 itself tolerates 15 minutes). */
+        private const val SKEW_LIMIT_MS = 5 * 60_000L
         private const val MAX_WAIT_S = 64L
         private const val SLICE_MS = 200L
         private const val MIN_REPUT_MS = 1000L

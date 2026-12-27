@@ -73,7 +73,9 @@ class BucketBackupTarget(
     // ------------------------------------------------------------------------------------------------------ preflight
 
     override fun preflight() = startOfRun {
-        s3.headBucket()
+        // A listing of one key is the first request: it needs only the right to list, answers with an error text a clock or a key can be told
+        // from (a HEAD of the bucket has none), and tells a missing bucket from a missing object.
+        s3.list("", maxKeys = 1)
         val repo = s3.get("repo.json", limit = 4096)?.let(CloudRepo::parseRepo)
         if (repo == null || repo.version > CloudFormat.VERSION || repo.check != CloudRepo.check(code)) {
             throw CloudUnavailable(if (repo != null && repo.version > CloudFormat.VERSION) CloudWhy.NEWER_FORMAT else CloudWhy.WRONG_CODE)

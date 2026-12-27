@@ -47,6 +47,9 @@ class BucketGateway(
         skewMs = serverMs - clock()
     }
 
+    /** The time a request is signed with now: the phone's clock plus what a bucket's own time taught it. */
+    fun nowMs(): Long = clock() + skewMs
+
     val host: String get() = policy.host
     val bucket: String get() = policy.bucket
 
@@ -61,7 +64,7 @@ class BucketGateway(
         policy.check(url)
         val signed = SigV4.sign(
             credentials(), region, call.method, path, call.query,
-            call.headers + ("Host" to policy.hostHeader), call.payloadSha256, STAMP.format(Instant.ofEpochMilli(clock() + skewMs)),
+            call.headers + ("Host" to policy.hostHeader), call.payloadSha256, STAMP.format(Instant.ofEpochMilli(nowMs())),
         )
         val sent = LinkedHashMap<String, String>()
         sent.putAll(call.headers)

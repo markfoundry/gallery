@@ -261,14 +261,15 @@ class CloudResilienceTest {
         val a = phone.add(1, size = 300)
         engine().run(listOf(a))
         fun lists() = rig.server.requests("GET").count { it.has("list-type") }
-        assertEquals("the first run listed the objects and the segments", 2, lists())
+        assertEquals("the first run listed the folder at its start, then the objects and the segments", 3, lists())
         val checked = rig.state().reconciledAtMs()
         engine().run(listOf(a))
-        assertEquals("a second run the same day lists nothing", 2, lists())
+        assertEquals("a second run the same day lists nothing", 3, lists())
         // Offline for the listings after the week is over: the run goes on, and the check is tried again next time.
         rig.nowMs += 8 * day
         var offline = true
-        rig.server.inject(times = 1000, fault = Fault.Drop) { offline && it.method == "GET" && it.has("list-type") }
+        // (Only the listings of the check: the first request of the run, a listing of the whole folder, still gets through.)
+        rig.server.inject(times = 1000, fault = Fault.Drop) { offline && it.method == "GET" && it.has("list-type") && it.param("prefix").orEmpty().isNotEmpty() }
         val b = phone.add(2, size = 300)
         val r = engine().run(listOf(a, b))
         assertEquals(BackupEnd.Complete, r.end)
@@ -282,7 +283,7 @@ class CloudResilienceTest {
     @Test
     fun aBucketThatCannotBeAskedAtTheStartEndsTheRunAsNoConnectionAndAStopIsAStop() {
         val a = phone.add(1, size = 300)
-        rig.server.inject(times = 1000, fault = Fault.Drop) { it.method == "HEAD" && it.key.isEmpty() }
+        rig.server.inject(times = 1000, fault = Fault.Drop) { it.method == "GET" && it.has("list-type") }
         assertEquals(BackupEnd.Cloud(CloudWhy.NO_CONNECTION), engine().run(listOf(a)).end)
         rig.stopped = true
         assertEquals("a stop asked while the bucket is looked at", BackupEnd.Stopped, engine().run(listOf(a)).end)
@@ -401,6 +402,44 @@ class CloudResilienceTest {
             Math.abs(System.currentTimeMillis() - at) > 15 * 60_000L
         }
         assertEquals("only the first request was signed with the phone's own clock", 1, wrong)
+    }
+
+    @Test
+    fun aProviderThatOnlySaysForbiddenForASkewedClockIsStillCorrectedFromItsDateHeader() {
+        for (code in listOf("SignatureDoesNotMatch", "RequestExpired", "AccessDenied")) {
+            val folder = tmp.newFolder()
+            CloudRig(folder).use { r ->
+                r.writeRepo()
+                r.server.maxSkewMs = 15 * 60_000L
+                r.server.skewCode = code
+                r.clockOffsetMs = -3_600_000L
+                val result = BackupEngine(r.target(), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(phone.add(1, size = 300)))
+                assertEquals(code, BackupEnd.Complete, result.end)
+                assertEquals(code, 1, result.copied)
+            }
+        }
+    }
+
+    @Test
+    fun anAnswerWithNoErrorTextStillTeachesTheClockFromItsDateHeader() {
+        // A HEAD gets no text from a real server: the code cannot be read, the Date header can.
+        rig.server.maxSkewMs = 15 * 60_000L
+        rig.clockOffsetMs = 7_200_000L
+        assertNull(rig.s3().head("o/" + "a".repeat(64)))
+        val sent = rig.server.requests.filter { it.method == "HEAD" }
+        assertEquals("one refused, one signed with the bucket's time", 2, sent.size)
+    }
+
+    @Test
+    fun aWrongKeyWithAnAccurateClockIsNotMistakenForTheClock() {
+        val before = rig.server.requests.size
+        try {
+            rig.s3(com.markfoundry.gallery.net.BucketCredentials(rig.server.credentials.keyId, "not-the-secret")).list("", maxKeys = 1)
+            org.junit.Assert.fail("a wrong secret was accepted")
+        } catch (e: S3Error) {
+            assertEquals("SignatureDoesNotMatch", e.code)
+        }
+        assertEquals("refused once, not tried again with another time", 1, rig.server.requests.size - before)
     }
 
     @Test

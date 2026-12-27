@@ -70,6 +70,9 @@ class FakeS3Server(
     /** When set, a request signed with a time further than this from the real one is refused the way S3 does (`RequestTimeTooSkewed`, 403, with the right time in `Date`). */
     @Volatile var maxSkewMs: Long? = null
 
+    /** The error code a skewed request gets (a provider that only says "forbidden" gives `SignatureDoesNotMatch` or `AccessDenied`; the `Date` header is right in every case). */
+    @Volatile var skewCode = "RequestTimeTooSkewed"
+
     /** When set, a plain PUT answers an ETag that is not the MD5 of what arrived (a provider that stored something else). */
     @Volatile var wrongEtags = false
 
@@ -119,10 +122,10 @@ class FakeS3Server(
                     Fault.Drop -> return
                     is Fault.Slow -> {
                         Thread.sleep(f.ms)
-                        write(c, answer(seen))
+                        write(c, answer(seen), seen.method == "HEAD")
                     }
-                    is Fault.Status -> write(c, fail(f))
-                    null -> write(c, answer(seen))
+                    is Fault.Status -> write(c, fail(f), seen.method == "HEAD")
+                    null -> write(c, answer(seen), seen.method == "HEAD")
                 }
             } catch (_: Exception) {
                 // The client went away: nothing to do.
@@ -167,7 +170,9 @@ class FakeS3Server(
         return Seen(method, path, query, headers, body, problem == null, problem)
     }
 
-    private fun write(c: Socket, r: Reply) {
+    private fun write(c: Socket, reply: Reply, head: Boolean = false) {
+        // A real server sends no error text with the answer to a HEAD.
+        val r = if (head && reply.code >= 400) Reply(reply.code, reply.headers, ByteArray(0), 0) else reply
         val reason = when (r.code) {
             200 -> "OK"
             204 -> "No Content"
@@ -231,7 +236,7 @@ class FakeS3Server(
     private fun answer(r: Seen): Reply {
         maxSkewMs?.let { limit ->
             val at = r.headers["x-amz-date"]?.let { runCatching { java.time.LocalDateTime.parse(it, java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")).toInstant(java.time.ZoneOffset.UTC).toEpochMilli() }.getOrNull() }
-            if (at != null && Math.abs(System.currentTimeMillis() - at) > limit) return error(403, "RequestTimeTooSkewed", "The difference between the request time and the current time is too large.")
+            if (at != null && Math.abs(System.currentTimeMillis() - at) > limit) return error(403, skewCode, "The difference between the request time and the current time is too large.")
         }
         r.problem?.let { return if (it == "InvalidAccessKeyId") error(403, "InvalidAccessKeyId") else error(403, "SignatureDoesNotMatch", it) }
         val segments = r.path.removePrefix("/").split('/', limit = 2)

@@ -24,20 +24,19 @@ object CloudSetup {
         data class Failed(val why: CloudWhy?, val cause: IOException) : Probe
     }
 
-    /** The bucket can be reached with this key (`HEAD`, then a look at the folder); what it holds of ours. Writes nothing. */
+    /** The bucket can be reached with this key (a listing of the folder, then `repo.json`); what it holds of ours. Writes nothing. */
     fun probe(s3: S3Client): Probe {
         try {
-            s3.headBucket()
+            val first = s3.list("", maxKeys = 2).objects.map { it.key }
             val repo = s3.get("repo.json", limit = 4096)
             if (repo != null) {
                 val parsed = CloudRepo.parseRepo(repo) ?: return Probe.NotEmpty
                 if (parsed.version > CloudFormat.VERSION) return Probe.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
                 return Probe.Existing(parsed.check)
             }
-            val names = s3.list("", maxKeys = 2).objects.map { it.key }
             return when {
-                names.isEmpty() -> Probe.New
-                names == listOf("k") -> Probe.Partial
+                first.isEmpty() -> Probe.New
+                first == listOf("k") -> Probe.Partial
                 else -> Probe.NotEmpty
             }
         } catch (e: IOException) {

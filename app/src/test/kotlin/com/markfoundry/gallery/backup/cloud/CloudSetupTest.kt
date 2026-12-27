@@ -29,6 +29,22 @@ class CloudSetupTest {
     }
 
     @Test
+    fun aPhoneClockAnHourOffDoesNotStopTheLookAtTheBucket() {
+        rig.server.maxSkewMs = 15 * 60_000L
+        rig.clockOffsetMs = -3_600_000L
+        assertEquals(CloudSetup.Probe.New, CloudSetup.probe(rig.s3()))
+        assertTrue(puts().isEmpty())
+    }
+
+    @Test
+    fun aMissingBucketIsToldFromTheFirstRequestNotFromAHead() {
+        rig.server.inject(times = 5, fault = Fault.Status(404, "NoSuchBucket", "The specified bucket does not exist")) { it.method == "GET" }
+        val failed = CloudSetup.probe(rig.s3()) as CloudSetup.Probe.Failed
+        assertEquals(CloudWhy.NO_BUCKET, failed.why)
+        assertTrue("no HEAD of the bucket is made any more", rig.server.requests.none { it.method == "HEAD" && it.key.isEmpty() })
+    }
+
+    @Test
     fun aFolderWithOtherFilesButNoMarkerIsNotEmptyAndNothingIsMadeThere() {
         rig.server.objects["o/" + "a".repeat(64)] = FakeS3Server.Stored(ByteArray(10), emptyMap())
         assertEquals(CloudSetup.Probe.NotEmpty, CloudSetup.probe(rig.s3()))
