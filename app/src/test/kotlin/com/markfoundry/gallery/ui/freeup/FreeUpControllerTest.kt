@@ -1899,6 +1899,24 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun aTapThatSentARequestIsNeverTheSameAnswerWhateverTheTapBeforeDid() {
+        movedTwoHundred()
+        engine.putBackAnswer = 0
+        engine.putBackStill = 200
+        engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 1)
+        // The first tap sends nothing (a Trash row that cannot be read).
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the first answer") { engine.count("putBack:m1") == 1 && !c.ui.value.busy }
+        // The second raises a dialog that the owner declines: the counts are the same, and a third tap may be allowed.
+        engine.onPutBack = { requests.answered++ }
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the second answer") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertTrue(putBackButton()!!.enabled)
+        assertEquals("Nothing was put back yet. 200 items are still in Trash. Tap Put them back to try again.", c.ui.value.putBack?.text)
+    }
+
+    @Test
     fun aPutBackThatPutNothingBackAndLeavesFewerOfTheMovesOwnInTrashIsNotTheSameAnswerEvenWhenTheJournalsCountIsTheSame() {
         movedTwoHundred()
         engine.putBackAnswer = 0
