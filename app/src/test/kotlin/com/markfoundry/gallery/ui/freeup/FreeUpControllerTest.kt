@@ -4,6 +4,7 @@ import com.markfoundry.gallery.data.ManageStatus
 import com.markfoundry.gallery.freeup.CheckEnd
 import com.markfoundry.gallery.freeup.FreeUpCheckState
 import com.markfoundry.gallery.freeup.FreeUpKinds
+import com.markfoundry.gallery.freeup.FreeUpOptions
 import com.markfoundry.gallery.freeup.FreeUpRefusal
 import com.markfoundry.gallery.freeup.MoveEnd
 import com.markfoundry.gallery.freeup.MoveProgress
@@ -174,10 +175,17 @@ class FreeUpControllerTest {
     fun checkAsksTheDriveOnceThenStartsTheWorkerWithTheChoices() {
         c.open()
         c.setAge(90)
+        c.setKinds(FreeUpKinds.PHOTOS)
+        c.setFolders(setOf("DCIM/Camera/"))
+        c.setIncludeFavourites(true)
+        c.setIncludePrivate(true)
         c.check()
         assertEquals(1, engine.count("refusal"))
         assertEquals(1, engine.count("startCheck"))
-        assertEquals(90, engine.startedWith!!.ageDays)
+        // The move runs the rules again with these exact choices (the engine saves them at the start of the check): the object the
+        // Choose page shows is the one the check starts with, not the defaults.
+        assertEquals(FreeUpOptions(ageDays = 90, kinds = FreeUpKinds.PHOTOS, folders = setOf("DCIM/Camera/"), includeFavourites = true, includePrivate = true), engine.startedWith)
+        assertEquals(c.ui.value.options, engine.startedWith)
         assertEquals(FreeUpStep.CHECKING, c.step)
     }
 

@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.freeup
 
 import com.markfoundry.gallery.freeup.FreeUpState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -42,5 +43,13 @@ class FreedListTest {
         // The engine hands over freed records only; the list does not look at anything else.
         assertEquals(FreeUpState.FREED, record(1).state)
         assertEquals(1, FreedList.months(listOf(record(1)), UTC, US).sumOf { it.rows.size })
+    }
+
+    @Test
+    fun theDaysTheirCopiesWereCheckedAreTheFirstAndTheLastThatSayAnything() {
+        val items = listOf(record(1, verifiedAt = 1_799_000_000_000L), record(2, verifiedAt = 0), record(3, verifiedAt = 1_800_000_000_000L), record(4, verifiedAt = 1_799_500_000_000L))
+        assertEquals(1_799_000_000_000L..1_800_000_000_000L, FreedList.checked(items))
+        assertNull("records with no check say nothing", FreedList.checked(listOf(record(1), record(2))))
+        assertNull(FreedList.checked(emptyList()))
     }
 }

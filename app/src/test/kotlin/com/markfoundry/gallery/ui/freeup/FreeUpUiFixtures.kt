@@ -71,10 +71,10 @@ internal fun loaded(
     offer = offer, summary = summary, check = check, manage = manage, nowMs = 1_700_000_000_000L,
 )
 
-internal fun record(id: Long, state: FreeUpState = FreeUpState.FREED, size: Long = 1_000, freedAt: Long = 1_800_000_000_000L, why: FreeUpWhy? = null) = FreeUpRecord(
+internal fun record(id: Long, state: FreeUpState = FreeUpState.FREED, size: Long = 1_000, freedAt: Long = 1_800_000_000_000L, why: FreeUpWhy? = null, verifiedAt: Long = 0) = FreeUpRecord(
     target = "saf:tree", stamp = "vol:1234-abcd", mediaId = id, key = "k$id", name = "IMG_$id.jpg", folder = "DCIM/Camera/", mime = "image/jpeg", video = false,
     untyped = false, sizeBytes = size, modifiedMs = 1_000, generation = 1, sha256 = "aa", destPath = "p/$id", favorite = false, takenMs = 1, group = "",
-    state = state, why = why, freedAt = freedAt,
+    state = state, why = why, freedAt = freedAt, verifiedAt = verifiedAt,
 )
 
 /** The requests a screen hands the engine: they only count, the fake engine decides what "moves". */

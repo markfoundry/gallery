@@ -409,7 +409,20 @@ object FreeUpText {
     fun freedHeadline(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =
         "${items(count, locale)}, ${SizeFormat.bytes(bytes, locale)}, left this phone."
 
-    fun freedOnlyCopy(drive: String): String = "Their only copy is on ${drive(drive)}. Keep it safe."
+    /**
+     * The only copy, as it was last seen: a past check (never "is there now": nobody has looked since). [checked] is the first and the
+     * last day their copies were checked, in epoch milliseconds; null when no record says.
+     */
+    fun freedOnlyCopy(drive: String, checked: LongRange? = null, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
+        val first = checked?.let { day(it.first / 1000, zone, locale) }
+        val last = checked?.let { day(it.last / 1000, zone, locale) }
+        val on = when {
+            first == null -> ""
+            first == last -> ", checked on $first"
+            else -> ", checked between $first and $last"
+        }
+        return "Their only copy is the one on ${drive(drive)}$on. Keep it safe."
+    }
 
     fun phoneFree(bytes: Long, locale: Locale = Locale.getDefault()): String = "This phone now has ${SizeFormat.bytes(bytes, locale)} free."
 

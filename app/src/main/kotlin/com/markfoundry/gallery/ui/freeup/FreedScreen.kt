@@ -94,7 +94,7 @@ fun FreedScreen(controller: FreeUpController, onBack: () -> Unit, onOpenTrash: (
                 item(key = "head") {
                     Column(Modifier.padding(horizontal = Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                         Text(FreeUpText.freedHeadline(list.size, list.sumOf { it.sizeBytes }), style = MaterialTheme.typography.titleMedium)
-                        Text(FreeUpText.freedOnlyCopy(ui.driveName), style = MaterialTheme.typography.bodyMedium)
+                        Text(FreeUpText.freedOnlyCopy(ui.driveName, FreedList.checked(list)), style = MaterialTheme.typography.bodyMedium)
                         free?.let { Text(FreeUpText.phoneFree(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         Text(FreeUpText.freedHowToGetBack(ui.driveName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }

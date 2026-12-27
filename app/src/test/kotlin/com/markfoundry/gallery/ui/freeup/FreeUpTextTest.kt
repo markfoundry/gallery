@@ -62,6 +62,7 @@ class FreeUpTextTest {
         add(FreeUpText.freedLine(9_790, 41_000_000_000L, US))
         add(FreeUpText.freedHeadline(9_790, 41_000_000_000L, US))
         add(FreeUpText.freedOnlyCopy(drive))
+        add(FreeUpText.freedOnlyCopy(drive, 1_799_000_000_000L..1_800_000_000_000L, UTC, US))
         add(FreeUpText.phoneFree(63_000_000_000L, US))
         add(FreeUpText.freedHowToGetBack(drive))
         add(FreeUpText.freedInTrash(3, US))
@@ -334,7 +335,12 @@ class FreeUpTextTest {
     @Test
     fun theFreedUpTextSaysTheOnlyCopyAndHowToGetOneBack() {
         assertEquals("9,790 items, 41.0 GB, left this phone.", FreeUpText.freedHeadline(9_790, 41_000_000_000L, US))
-        assertEquals("Their only copy is on Backup SSD. Keep it safe.", FreeUpText.freedOnlyCopy(drive))
+        assertEquals("Their only copy is the one on Backup SSD. Keep it safe.", FreeUpText.freedOnlyCopy(drive))
+        // A past check, with its day; never a promise that the copy is there now.
+        val day1 = 1_799_000_000_000L
+        val day2 = 1_800_000_000_000L
+        assertEquals("Their only copy is the one on Backup SSD, checked on 3 Jan. Keep it safe.", FreeUpText.freedOnlyCopy(drive, day1..day1, UTC, US))
+        assertEquals("Their only copy is the one on Backup SSD, checked between 3 Jan and 15 Jan. Keep it safe.", FreeUpText.freedOnlyCopy(drive, day1..day2, UTC, US))
         assertEquals("This phone now has 63.0 GB free.", FreeUpText.phoneFree(63_000_000_000L, US))
         assertTrue(FreeUpText.freedHowToGetBack(drive).contains("Drives and folders"))
         assertEquals("January 2027", FreeUpText.month(1_800_000_000_000L, UTC, US))
