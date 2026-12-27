@@ -8,6 +8,7 @@ import com.markfoundry.gallery.backup.TargetEntry
 import com.markfoundry.gallery.backup.TargetFile
 import com.markfoundry.gallery.backup.TargetFileTooBig
 import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.SigV4
 import com.markfoundry.gallery.domain.BackupRecord
 import java.io.IOException
@@ -220,6 +221,8 @@ class BucketBackupTarget(
     private fun reconcile() {
         val objects = s3.listAll("o/").associate { it.key.removePrefix("o/") to it.size }
         val read = index.read()
+        // Warnings, not damage: counts only, nothing of a name.
+        if (read.duplicateSeqs > 0 || read.strays > 0) Log.w("BucketBackupTarget", "reconcile: index segments sharing a number=${read.duplicateSeqs}, objects under x/ not named like a segment=${read.strays}")
         val named = read.entries.mapTo(HashSet()) { it.id }
         val missing = read.entries.filter { objects[it.id] != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, it.size) }.mapTo(LinkedHashSet()) { it.id }
         // Only a full entry counts as "indexed" for a file this run finds again: one made from an object's own block (a cut name, no hash) is written over by it.
@@ -237,6 +240,8 @@ class BucketBackupTarget(
     /** An object of `o/` that no index entry names: its own metadata block says what it is (an object of someone else's, or one that does not open, is left alone). */
     private fun adopt(hex: String, length: Long) {
         val id = CloudKeys.fromHex(hex)?.takeIf { it.size == CloudFormat.ID_BYTES } ?: return
+        // Shorter than the header and the block: not an original of ours, and not worth a read.
+        if (length < CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)) return
         val entry = metaOf(id, hex) ?: return
         if (CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, entry.size) != length) return
         // The block's own time and a mark: a full entry of this id, written by this or another phone, beats this one whatever the times (CloudEntry.merge).

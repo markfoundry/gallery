@@ -2,8 +2,11 @@
 
 Written 27 Dec 2026 (branch `feat/cloud-backup`). This is the spec the code is built to; section 12 says what was checked
 and what only a real bucket can confirm. Phase 2 (a cloud library to scroll, open and restore from) builds on this format
-and is **not** built here: the format is designed so a reader needs nothing but the bucket, the recovery code and the
-endpoint.
+and is **not** built here: the format is designed so a reader needs nothing but the bucket's objects, the recovery code and a way to
+read them. **What reading them takes:** the endpoint and a key that may list and read (the key id and the application key, or pre-signed links),
+unless the bucket is public; and a reader that runs **in a browser** also needs a **CORS rule on the bucket** that allows `GET` and `HEAD` from its
+origin with the headers a request carries (`Authorization`, `x-amz-date`, `x-amz-content-sha256`, `Range`) and exposes `Content-Range`, `Content-Length` and
+`ETag` (a bucket made for an app has none, and a browser reader gets nothing without it).
 
 Owner decisions (final): files are **encrypted on the phone before upload**; **thumbnails are encrypted too**; **any
 S3-compatible endpoint** the user types (Backblaze B2 is the one that is tested and recommended; presets for B2,
@@ -12,6 +15,10 @@ Cloudflare R2, AWS S3 and Custom).
 ## 1. What is in the bucket
 
 Everything is under an optional folder prefix the user typed (plain text: it is their own word, for example `phone/`).
+**The prefix rule:** the typed text is trimmed of spaces and of `/` at both ends; what is left is at most 100 characters, has no backslash and no control
+character, and none of its `/`-separated parts is empty, `.` or `..`; the prefix **always ends in one `/`** (`phone` and `phone/` are the same, an empty
+one is the bucket's root). **Every key below is the prefix followed by the name in the table.** When a rule here says "the order the provider lists them", it
+means ascending by key, compared as UTF-8 bytes (S3 and B2 list so).
 
 | Object key | Kind | What it is |
 |---|---|---|
@@ -36,10 +43,14 @@ in the encrypted metadata, because it says what the file is.
     random bytes. The 20 bytes `secret || check` (**the secret first**) are written as one bit string, **most significant
     bit first**, cut into 5-bit groups (160 bits: 32 groups, no padding), each shown as a character of the Crockford
     alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, then grouped in 8 groups of 4.
+  - **The forgiving typing** (what a reader does to typed text before it decodes it): upper-case it, drop spaces, tabs, newlines and `-`, then map
+    `O` to `0` and `I` and `L` to `1`. What is left must be 32 characters of the alphabet above, or the typing is refused (a wrong length, a character
+    outside the alphabet, a checksum that does not match; a code whose checksum matches the Vault's label is told as a Vault code).
   - **"`code`" below is the 16 raw `secret` bytes** (the HKDF input), never the 32-character text and never the check.
 - The **master key** `M` is 256 random bits, made once at setup.
 - `k` holds `M`: kind 4, key `HKDF-SHA256(ikm = code, salt = header salt, info = "gcb1/obj" || 0x04 || 32 zero bytes)`,
   one chunk whose plaintext is `0x01 || M` (33 bytes), the authenticated data being `"gcb1" || header || 32 zero bytes`.
+  **A reader refuses a plaintext that is not exactly 33 bytes, or whose first byte is not `0x01`** (the key object's own version, equal to `gcb`'s).
   A wrong code fails the tag.
 - `repo.json`'s `check` is `HMAC-SHA256(HKDF(code, salt = "gcb1", info = "gcb1/check", 32), "gcb1 key check")`, base64url
   without padding. It proves the code, not `M`, and it is **informational only, never a gate**: opening `k` is the only
@@ -70,7 +81,10 @@ in the encrypted metadata, because it says what the file is.
 
 `id = HMAC-SHA256(idKey, "gcb1/id" || u16(len(key)) || key || u64(size) || u64(modifiedMs))`
 
-- `key` is the ledger's source key (the folder and name on the phone, with `#<library id>` when two files share one).
+- `key` is the ledger's source key: **the folder on the phone (its relative path, ending in `/`) followed by the file's name, with `#<library id>` appended
+  when two files on the phone would share one**, as UTF-8 with **no normalisation** (not NFC, not case-folded), and `u16(len(key))` is the length of those UTF-8 bytes
+  (a key over 65,535 bytes is refused). **A reader never works an id out: it is opaque** (it needs `idKey`, which only the phone holds, and a reader only takes ids from
+  the objects' names and the entries, which must agree).
 - `size` and `modifiedMs` are what the backup planner already compares to say a file is unchanged. **Including them is
   how a changed file is kept next to its older copy** (the drive backup's rule: never over the old copy). Plain S3 and R2
   keep no versions unless the bucket is set to; Backblaze B2 always does (see section 9). A stable id would overwrite
@@ -94,6 +108,7 @@ header (24 bytes)
   8  16  random salt
 [kind 1 only] metadata block (2064 bytes) = AES-256-GCM(2048-byte plaintext), tag 16
   plaintext = u16 length || JSON || zero padding; nonce = 12 zero bytes (the key is used once)
+  **the padding is all zero bytes: a block whose padding holds any other byte is refused**, as is a length above 2046
 chunks: n = max(1, ceil(P / C)) chunks of AES-256-GCM, every one C plaintext bytes except the last (0..C)
   nonce  = 12 bytes: bytes 0 to 2 are zero, **bytes 3 to 10 are the 64-bit chunk counter (0, 1, 2 ...) in big-endian**,
            byte 11 is the flag (0 = more follow, 1 = the last chunk)
@@ -112,8 +127,15 @@ chunks: n = max(1, ceil(P / C)) chunks of AES-256-GCM, every one C plaintext byt
 - **Length is a function of the plaintext length `P`:** the fixed overhead (24 bytes of header, and 2064 more for kind 1) plus
   `P` plus **16 bytes per chunk**, `n = max(1, ceil(P / C))` chunks: `24 [+ 2064 for kind 1] + P + 16 * n`. A target can say
   what a complete object must weigh before it is uploaded, and `HEAD` can check it.
+- **The inverse, for kinds 2, 3 and 4, which carry no authenticated length.** A kind 1 object's block says `P` (authenticated). A thumbnail, a segment or the
+  key object does not, so a reader works the chunk count out of **the object's length `L`**: with `body = L - 24` and `step = C + 16`, **`n = ceil(body / step)`
+  (at least 1) and `P = body - 16 * n`**. The object is well formed only if `body` is at least 16, and the **last chunk (`body - (n - 1) * step` bytes) is at least 16
+  bytes, and 17 or more unless the content is empty** (`n = 1`): **a full chunk followed by an empty last chunk is not canonical and is refused**, since no
+  writer makes it (a writer holds one chunk back so the last carries at least a byte). Chunk `i` is the last one exactly when `i = n - 1`, which is the flag
+  its nonce must carry.
 - **Ranged reads:** chunk `i` of a kind 1 object starts at `24 + 2064 + i * (C + 16)`. A reader first reads the object's
-  first 2088 bytes (header and metadata block: one ranged `GET`), whose block says the content size `s` **authenticated**
+  first 2088 bytes (header and metadata block: one ranged `GET`, which **must be a `206` whose `Content-Range` says `bytes 0-2087/<total>`**; a `200`,
+  which is a server that ignored `Range`, is not read from, and an object shorter than 2088 bytes is not an original of ours), whose block says the content size `s` **authenticated**
   (a server's `Content-Length` is never trusted for it), so it knows the length and which chunk is the last. To read bytes
   `[a, b]` of a video it then makes **one** ranged `GET` of whole chunks `a / C` to `b / C`, decrypts each with its own
   counter, and drops the excess. The answer must be `206` with a `Content-Range` that says exactly the range asked and the
@@ -146,12 +168,21 @@ last byte, and for a file found again after a lost ledger, which is not read aga
 `at` the upload time.
 
 - **Required fields are `id`, `n` and `s` only.** Every other field is optional and has a default: `v` 1, `d` and `m` empty,
-  `mod`, `t`, `w`, `h` and `at` 0, `p` and `th` false, `h256` absent (a JSON `null` reads as absent, never as the text
-  "null"). A reader must not refuse a line for a missing optional field. Unknown fields are ignored.
-- A line whose `v` is more than 1 is **skipped** by a version 1 reader, never guessed at, and is not damage. **A line that is
-  not JSON, or has no `id`, `n` or `s`, is damage**: counted the way an unreadable segment is (below), never skipped silently.
-- **Cutting to fit.** If the metadata block's JSON is over 2046 bytes, `d` is emptied first and then `n` is shortened, **by
-  whole Unicode code points** (never half of a surrogate pair), until it fits. The index segment keeps the entry whole.
+  `mod`, `t`, `w`, `h` and `at` 0, `p`, `th` and `rb` false, `h256` absent (a JSON `null` reads as absent for `h256` and only there, never as the text
+  "null"). A reader must not refuse a line for a **missing** optional field. Unknown fields are ignored.
+- **Types are checked and never coerced** (Android's `org.json` turns a number into a string and may read a JSON `null` as the text "null", so a reader that
+  asks for "a string" gets one whatever was there): `id`, `n`, `d`, `m` and `h256` are JSON **strings**; `s`, `mod`, `t`, `w`, `h`, `at` and `v` are JSON
+  **integers** (not `5.0`, not `"5"`); `p`, `th` and `rb` are JSON **booleans**; `id` is **exactly 64 lower-case hex characters** and `s` is not negative.
+  **A field of the wrong type is damage, optional or not**, and so is a missing required one.
+- A line whose `v` is more than 1 is **skipped** by a version 1 reader, never guessed at, whatever else is in it, and is not damage. **A line that is
+  not JSON, has no `id`, `n` or `s`, or has a field of the wrong type, is damage**: counted the way an unreadable segment is (below), never skipped silently.
+- **`rb`** (`true`, written only when true) marks an entry that was **rebuilt from an object's own metadata block** because no segment named it: its `n` and `d`
+  may be cut and it has no `h256`. A reader that merges **prefers an entry without `rb`** of the same id whatever the times, and the phone writes a full entry
+  over a rebuilt one when it finds the file again. A reader that does not know `rb` merges by `at` alone, and a rebuilt entry carries the block's own `at`,
+  not the time it was rebuilt, so it does not win by being new.
+- **Cutting to fit.** If the metadata block's JSON is over 2046 bytes, `d` is emptied first and then `n` is shortened **8 Unicode code points at a time**
+  (never half of a surrogate pair), until it fits. The index segment keeps the entry whole. **A reader checks only that the block's `n` is a prefix of the
+  index entry's `n`** (and its `d` empty or a prefix of the entry's), never that it is cut at any particular place.
 
 It is written **twice**: in the object itself (the metadata block, padded to 2048 bytes; `d`, then `n`, are cut to fit
 if a very long path needs it) and in an **index segment**, so that listing a library does not cost one request per photo.
@@ -161,11 +192,13 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
   **The 16 bytes of the name are in its key and its authentication** (section 2). A segment holds up to 256 entries (about 80 KB). **A library of 20,000 photos is about 100 segments:
   one `ListObjectsV2` of `x/` and about 100 small `GET`s**, not 20,000.
 - **The first line** is `{"seg":1,"seq":<N>,"replaces":[...]}` (**the order of its fields is not significant**: a reader looks
-  for the line's `seg` field, not for its text). `seq` numbers the segments the repository ever wrote
+  for the line's `seg` field, not for its text). **It is the first non-blank line, and blank lines anywhere else are ignored. `seg` is the integer 1 and `seq` an
+  integer of 1 or more** (`replaces`, when there, an array of such integers): **a segment without such a first line is unreadable** (counted, and it leaves a gap), never read as
+  entries with no number. `seq` numbers the segments the repository ever wrote
   (1, 2, 3 ...; a phone that has lost its state file reads the bucket's own numbers before it writes one, so a number is
   never used twice), so a reader sees a **gap** where one is gone. `replaces` is empty in version 1; it is there so that
-  a later version can write a compacted segment that stands in for several old ones (a reader skips the numbers a segment
-  replaces, and a number it replaces is not a gap). A version 1 entry parser drops the first line (it has no `id`).
+  a later version can write a compacted segment that stands in for several old ones: **a reader does not read the entries of a segment whose number another segment
+  lists in `replaces`** (the one that replaces it stands in for it; a segment that lists its own number does not replace itself), and a number a segment replaces is not a gap. A version 1 entry parser drops the first line (it has no `id`).
   **No compaction is built in version 1**: segments grow with the number of runs (a run that copies one photo writes a
   segment of one entry), not only with the number of files, and phase 2 compacts.
 - **Segments are written during a run, not only at its end.** Each finished file adds its entry to a local journal
@@ -181,8 +214,12 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
   id is kept** (an entry rewritten for a file found again has none, and must not erase the hash: the hash of the latest write
   that has one). **A tie on `at` goes to the entry listed first**: the segments in the order the provider lists them (S3 lists
   by ascending key), the lines of a segment in their order. A reader counts what it could not read (a segment that does not
-  open, does not parse, has a damaged line, or whose name is not 32 hex characters) and every gap, and never skips either
-  silently.
+  open, has no valid first line, or whose name is not **32 lower-case** hex characters) and every gap, and never skips either
+  silently. **The damage unit:** a segment is counted once as unreadable if it cannot be read at all, and **a segment with a good header and some damaged
+  lines is counted once as damaged while its good lines are kept**; lines and segments are counted separately, and a line of a newer format is neither.
+  **Two segments with one `seq` are a warning**: both are read and merged, and the duplicate is counted, never merged silently. **An object under `o/`,
+  `t/` or `x/` whose name is not what the table says** (a `.bzEmpty`, a stray file, an upper-case name) is a **warning**: it is counted and left alone, and is
+  never read as one of ours.
 - **What a gap cannot say.** A segment's number is only known from the segments that are there: **removing the segment with the
   highest number leaves no gap** (nothing later says it was there). The reconcile covers that case another way: the objects it
   listed are in the `o/` listing, so each one that no entry names is rebuilt from its own metadata block (below).
@@ -290,7 +327,7 @@ The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/ko
   all (a new phone), one listing of `o/` (about one request per 1,000 objects) answers instead of one `HEAD` per file. A
   plaintext hash is **never** put in a header. The keyed tag `x-amz-meta-gcb-m` is still sent but nothing depends on it (a
   provider that drops metadata must not matter).
-- **Request headers:** `Authorization`, `x-amz-date`, `x-amz-content-sha256`, `x-amz-meta-gcb-m`, `Content-Type`
+- **Request headers:** `Authorization`, `x-amz-date`, `x-amz-content-sha256`, `x-amz-meta-gcb-m` (**on `o/` objects only**: a thumbnail, a segment, `k` and `repo.json` carry no metadata header), `Content-Type`
   (`application/octet-stream`; `application/xml` for the body of Complete), `Range` and a fixed `User-Agent`. No cookie,
   referer or identifier. Any `3xx` is an error, never followed (the `Authorization` header must not reach another host).
   `If-None-Match` and `x-amz-tagging` are **not** used (B2 documents the second as rejected, and the first is unconfirmed).
@@ -446,8 +483,10 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
 them being true, or fails loudly when one is false):
 
 - a `206` and a matching `Content-Range` on a ranged `GET` (the ranged reader refuses anything else; the lost-ledger check
-  and the reconcile read 2088 bytes this way and treat a `200` as "read only the first bytes", and a first-bytes read that
-  does not open as "not ours");
+  and the reconcile read 2088 bytes this way and **also require a `206`**, so a provider that ignores `Range` makes them see nothing: the file is then
+  uploaded again under the same id, and no entry is rebuilt; a first-bytes read that does not open is "not ours"). **Accepted spellings of
+  `Content-Range`:** `bytes a-b/N` with the unit in any case, one or more spaces after it and spaces around the value, and the numbers exactly as asked;
+  an unknown total (`*`) is refused;
 - `x-amz-meta-*` kept and returned on `HEAD` (nothing depends on it);
 - the server checking `x-amz-content-sha256` against the body (the app sends the real hash and also compares a plain MD5
   `ETag`);

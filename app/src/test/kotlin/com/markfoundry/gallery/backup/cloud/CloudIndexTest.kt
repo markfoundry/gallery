@@ -190,9 +190,11 @@ class CloudIndexTest {
         val copied = rig.index().read()
         assertEquals(1, copied.unreadable)
         assertEquals(2, copied.entries.size)
-        // An object under x/ that has no segment's name (not 16 bytes in hex) is counted too.
+        // An object under x/ that has no segment's name (not 16 bytes in hex) is a warning of its own: counted apart, not read, and not damage.
         rig.server.objects["x/readme.txt"] = a
-        assertEquals(2, rig.index().read().unreadable)
+        val stray = rig.index().read()
+        assertEquals(1, stray.unreadable)
+        assertEquals(1, stray.strays)
     }
 
     @Test

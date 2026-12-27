@@ -542,6 +542,16 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun anObjectTooShortToHoldAHeaderAndABlockIsLeftAloneWithoutAReadAndAServerThatIgnoresRangeIsNotReadFrom() {
+        rig.server.objects["o/" + "ab".repeat(32)] = FakeS3Server.Stored(ByteArray(0), emptyMap())
+        rig.server.objects["o/" + "cd".repeat(32)] = FakeS3Server.Stored(ByteArray(300), emptyMap())
+        val r = engine().run(emptyList())
+        assertEquals(BackupEnd.Complete, r.end)
+        assertTrue("no ranged read of an object shorter than a header and a block", rig.server.requests("GET").none { it.key.startsWith("o/") })
+        assertTrue(rig.indexEntries().isEmpty())
+    }
+
+    @Test
     fun aKeyObjectThatWentMissingIsWrittenAgainFromThePhonesOwnKeyAndReadBack() {
         rig.server.objects.remove("k")
         val r = engine().run(listOf(phone.add(1)))

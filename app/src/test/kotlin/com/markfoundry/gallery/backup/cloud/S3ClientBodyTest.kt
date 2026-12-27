@@ -57,7 +57,7 @@ class S3ClientBodyTest {
         val xml = "<ListBucketResult></ListBucketResult>".toByteArray()
         // 206: a ranged read only takes the body of a partial answer.
         val reads = listOf<Triple<(S3Client) -> Any?, ByteArray, Int>>(
-            Triple({ it.firstBytes("o/x", 2) }, two, 200),
+            Triple({ it.firstBytes("o/x", 2) }, two, 206),
             Triple({ it.getRanged("o/x", 0, 1) }, two, 206),
             Triple({ it.list("o/") }, xml, 200),
             Triple({ it.listUploads("o/") }, xml, 200),

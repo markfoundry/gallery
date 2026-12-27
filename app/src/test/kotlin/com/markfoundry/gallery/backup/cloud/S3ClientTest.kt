@@ -141,6 +141,23 @@ class S3ClientTest {
     }
 
     @Test
+    fun theFirstBytesOfAnObjectAreOnlyReadFromA206ThatNamesThem() {
+        val bytes = ByteArray(5000) { (it % 251).toByte() }
+        rig.server.objects["pre/o/big"] = FakeS3Server.Stored(bytes, emptyMap())
+        rig.server.objects["pre/o/small"] = FakeS3Server.Stored(ByteArray(100), emptyMap())
+        assertArrayEquals(bytes.copyOf(2088), s3.firstBytes("o/big", 2088))
+        assertNull("shorter than asked: not an original of ours", s3.firstBytes("o/small", 2088))
+        assertNull("not there", s3.firstBytes("o/none", 2088))
+        // A server that ignores Range sends the whole object with a 200: nothing is taken from that, and no one reads a whole video to find out.
+        rig.server.ignoresRange = true
+        assertNull(s3.firstBytes("o/big", 2088))
+        // A 206 for another range than the one asked for is not the first bytes either, whatever its length.
+        rig.server.ignoresRange = false
+        rig.server.rangeShift = 3
+        assertNull(s3.firstBytes("o/big", 2088))
+    }
+
+    @Test
     fun aMismatchWhoseStoredLengthIsWrongIsStillRetriedAndTheComparisonStaysOn() {
         rig.server.storesWrongCount = 1
         val s3 = s3

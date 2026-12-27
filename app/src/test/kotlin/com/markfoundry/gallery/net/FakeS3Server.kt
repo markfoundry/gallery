@@ -85,6 +85,12 @@ class FakeS3Server(
     /** The next this many plain PUTs and parts answer an ETag that is not the MD5, then the right one (the same provider, early on). */
     @Volatile var wrongEtagCount = 0
 
+    /** When set, a `Range` header is ignored and the whole object comes back with `200` (a server that does not honour it). */
+    @Volatile var ignoresRange = false
+
+    /** When set, a ranged answer starts this many bytes late and says so in its `Content-Range` (a server that answers another range than it was asked for). */
+    @Volatile var rangeShift = 0
+
     /** When set, a listing of the parts of an upload ignores `part-number-marker` and starts at the first part (a provider that does not honour it). */
     @Volatile var listPartsFromStart = false
 
@@ -378,14 +384,14 @@ class FakeS3Server(
             }
             r.method == "HEAD" || r.method == "GET" -> {
                 val o = objects[key] ?: return if (r.method == "HEAD") Reply(404) else error(404, "NoSuchKey")
-                val range = r.headers["range"]?.let { Regex("""bytes=(\d+)-(\d*)""").matchEntire(it) }
+                val range = if (ignoresRange) null else r.headers["range"]?.let { Regex("""bytes=(\d+)-(\d*)""").matchEntire(it) }
                 val meta = o.meta.map { it.key to it.value }
                 if (range == null) {
                     val headers = listOf("ETag" to etag(o.bytes), "Accept-Ranges" to "bytes") + meta
                     return if (r.method == "HEAD") Reply(200, headers, ByteArray(0), o.bytes.size) else Reply(200, headers, o.bytes)
                 }
-                val from = range.groupValues[1].toInt()
-                val to = minOf(o.bytes.size - 1, range.groupValues[2].toIntOrNull() ?: (o.bytes.size - 1))
+                val from = range.groupValues[1].toInt() + rangeShift
+                val to = minOf(o.bytes.size - 1, (range.groupValues[2].toIntOrNull() ?: (o.bytes.size - 1)) + rangeShift)
                 if (from >= o.bytes.size) return Reply(416, listOf("Content-Range" to "bytes */${o.bytes.size}"))
                 Reply(206, listOf("Content-Range" to "bytes $from-$to/${o.bytes.size}") + meta, o.bytes.copyOfRange(from, to + 1))
             }

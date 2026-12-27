@@ -21,6 +21,8 @@ class IndexRead(
     val maxSeq: Int,
     /** Segments that carry a sequence number another segment carries too (a warning: both are read and merged, none is dropped silently). */
     val duplicateSeqs: Int = 0,
+    /** Objects under `x/` whose name is not a segment's (a placeholder, a stray file): a warning. They are counted and left alone, and never read (not even fetched). */
+    val strays: Int = 0,
 )
 
 /**
@@ -168,18 +170,20 @@ class CloudIndex(
     fun read(): IndexRead {
         val segments = ArrayList<CloudEntry.Companion.Segment>()
         var unreadable = 0
+        var strays = 0
         val listed = s3.listAll("x/")
         val master = keys.master()
         try {
             for (o in listed) {
-                val bytes = s3.get(o.key)
-                if (bytes == null) {
-                    unreadable++
-                    continue
-                }
-                // An object under x/ whose name is not a segment's name (16 bytes in lower-case hex) is not ours: it cannot open, and is counted.
+                // An object under x/ whose name is not a segment's name (16 bytes in lower-case hex) is not ours: a warning, counted, and **not fetched** (it may be as big as
+                // anyone made it); the name is looked at before any read.
                 val id = segmentId(o.key.removePrefix("x/"))
                 if (id == null) {
+                    strays++
+                    continue
+                }
+                val bytes = s3.get(o.key)
+                if (bytes == null) {
                     unreadable++
                     continue
                 }
@@ -205,7 +209,7 @@ class CloudIndex(
         val max = seqs.maxOrNull() ?: 0
         val gaps = (1..max).filter { it !in seqs && it !in replaced }
         val entries = segments.filter { it.seq !in replaced }.flatMap { it.entries }
-        return IndexRead(CloudEntry.merge(entries), listed.size, unreadable, gaps, max, duplicateSeqs = seqs.size - seqs.toSet().size)
+        return IndexRead(CloudEntry.merge(entries), listed.size, unreadable, gaps, max, duplicateSeqs = seqs.size - seqs.toSet().size, strays = strays)
     }
 
     /** The merged entries of the bucket's index (a reader's view); see [read] for what it could not read. */

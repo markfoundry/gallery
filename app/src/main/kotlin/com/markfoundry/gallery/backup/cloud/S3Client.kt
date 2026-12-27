@@ -299,30 +299,21 @@ class S3Client(
     }
 
     /**
-     * The first [count] bytes of [name] (`Range: bytes=0-N`), or null when it is not there. A server that ignores `Range` answers 200 with the
-     * whole object: only the first [count] bytes are read from it and the rest is left unread (the connection is dropped), so nothing big is held.
+     * The first [count] bytes of [name] (`Range: bytes=0-N`), or null when it is not there, is shorter than that, or the answer is not **a `206` whose
+     * `Content-Range` says bytes 0 to N**. A server that ignores `Range` answers `200` with the whole object: nothing is read from that (a ranged read
+     * that is not honoured is no read, as for [getRanged]), so nothing big is held and the object is left alone.
      */
     fun firstBytes(name: String, count: Int): ByteArray? {
         var first = ByteArray(0)
         val call = BucketCall("GET", key(name), headers = mapOf("Range" to "bytes=0-${count - 1}"))
-        exec(call, accept404 = true, verify = { r -> first = r.body?.let { readFirst(it, count) } ?: ByteArray(0) }).use { r ->
+        exec(call, accept404 = true, verify = { r -> if (r.code == 206) first = r.body?.let { readCapped(it, count) } ?: ByteArray(0) }).use { r ->
             if (r.code == 404) {
                 if (tag(String(r.errorBody, Charsets.UTF_8), "Code") == "NoSuchBucket") throw S3Error(404, "NoSuchBucket")
                 return null
             }
-            return first
+            if (r.code != 206 || !contentRangeStarts(r.header("Content-Range"), count)) return null
+            return first.takeIf { it.size == count }
         }
-    }
-
-    private fun readFirst(input: java.io.InputStream, count: Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream(count)
-        val buf = ByteArray(minOf(count, 8192))
-        while (out.size() < count) {
-            val n = input.read(buf, 0, minOf(buf.size, count - out.size()))
-            if (n < 0) break
-            out.write(buf, 0, n)
-        }
-        return out.toByteArray()
     }
 
     /** One ranged read, `[from, toInclusive]`: the status, the `Content-Range` and the bytes (nothing is read from an answer that is not a 206). */

@@ -478,6 +478,12 @@ internal fun contentRangeIs(header: String?, from: Long, to: Long, total: Long):
     return m.groupValues[1].toLongOrNull() == from && m.groupValues[2].toLongOrNull() == to && m.groupValues[3].toLongOrNull() == total
 }
 
+/** Whether a `Content-Range` header says bytes 0 to [count] - 1 (of any total): the spellings [contentRangeIs] accepts. */
+internal fun contentRangeStarts(header: String?, count: Int): Boolean {
+    val m = Regex("""(?i)bytes +(\d+)-(\d+)/(\d+)""").matchEntire(header?.trim() ?: return false) ?: return false
+    return m.groupValues[1].toLongOrNull() == 0L && m.groupValues[2].toLongOrNull() == count - 1L
+}
+
 /** `sha256` of [data], for a part's `x-amz-content-sha256`. */
 internal fun sha256Hex(data: ByteArray, off: Int = 0, len: Int = data.size): String =
     MessageDigest.getInstance("SHA-256").also { it.update(data, off, len) }.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
