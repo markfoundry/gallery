@@ -306,6 +306,7 @@ MUTATIONS = [
     ("U10c turns unreadable said as a stop", [(A + "ActionEngine.kt", "                lostTrash -> ui.trashUnreadable(done, items.size)\n", "")], ["com.markfoundry.gallery.actions.ActionEngineTest"]),
     ("U10d left out not told", [(A + "ActionEngine.kt", "                    if (leftOut > 0) {\n                        onStopped()\n                        ui.stopped(kind, done, items.size)\n                    }\n", "")], ["com.markfoundry.gallery.actions.ActionEngineTest"]),
     ("U10e Trash screen says its own count too", [(M + "ui/albums/TrashScreen.kt", "if (told || count == null || count == 0)", "if (count == null || count == 0)")], ["com.markfoundry.gallery.ui.albums.TrashDeleteGuardTest"]),
+    ("U10f Trash screen reads its count before the engine ends", [(M + "ui/albums/TrashScreen.kt", "            job?.join()\n", "")], ["com.markfoundry.gallery.ui.albums.TrashDeleteGuardTest"]),
     ("U11a other choices keep the waiting check", [(F + "FreeUpRules.kt", "fun replacesCheck(before: FreeUpOptions?, asked: FreeUpOptions): Boolean = before != asked", "fun replacesCheck(before: FreeUpOptions?, asked: FreeUpOptions): Boolean = false")], []),
     ("U11b scheduler always keeps", [(F + "FreeUpWorker.kt", "if (replace) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP", "ExistingWorkPolicy.KEEP")], []),
 ]

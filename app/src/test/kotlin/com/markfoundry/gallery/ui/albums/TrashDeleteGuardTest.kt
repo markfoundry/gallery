@@ -25,8 +25,9 @@ class TrashDeleteGuardTest {
         // Some left out (restored meanwhile), a Trash that could not be read part way, or Cancel: the engine says "X of Y", so the
         // screen's "Deleted N" from its first look is not said as well.
         val file = SourceScan.files().single { it.first == "ui/albums/TrashScreen.kt" }.second.readText()
-        assertTrue(file.contains("actions.deletePermanently(items, onlyStillTrashed = true, onStopped = { told = true })"))
-        assertTrue(file.contains("if (told || count == null || count == 0) return@afterLeaving"))
+        assertTrue(file.contains("val job = actions.deletePermanently(items, onlyStillTrashed = true, onStopped = { told = true })"))
+        // Read after the engine's job ended: a refresh of the list during a long delete can come before its end.
+        assertTrue(Regex("""afterLeaving\(items\) \{\s*(//[^\n]*\s*)?job\?\.join\(\)\s*val count = deleting\s*if \(told \|\| count == null \|\| count == 0\) return@afterLeaving""").containsMatchIn(file))
         val actions = SourceScan.files().single { it.first == "actions/MediaActions.kt" }.second.readText()
         assertTrue(actions.contains("engine.run(BulkKind.DELETE, items, onlyStillTrashed = onlyStillTrashed, onStopped = onStopped)"))
         assertTrue(actions.contains("override fun trashUnreadable(done: List<MediaItem>, total: Int) = say(ActionText.trashUnreadableAfter(done.size, total))"))
