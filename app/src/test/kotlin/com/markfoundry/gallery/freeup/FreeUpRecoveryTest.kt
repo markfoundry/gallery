@@ -2,6 +2,7 @@ package com.markfoundry.gallery.freeup
 
 import com.markfoundry.gallery.actions.Fingerprint
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -31,7 +32,8 @@ class FreeUpRecoveryTest {
         return FreeUpRecord(
             dest.target, dest.stamp, id, "DCIM/Camera/${e.item.name}", e.item.name, "DCIM/Camera/", "image/jpeg", false, false,
             e.row.sizeBytes, e.row.modifiedSec * 1000, e.row.generation, print.sha256, "2025/11/${e.item.name}", false, e.item.takenMs, "",
-            state, verifiedAt = clock.t - 1000, batch = if (state == FreeUpState.MOVING) "m1/0" else "", sentAt = clock.t - 500,
+            state, verifiedAt = clock.t - 1000, batch = if (state == FreeUpState.MOVING) "m1/0" else "",
+            sentAt = if (state == FreeUpState.CHECKING || state == FreeUpState.VERIFIED) 0 else clock.t - 500,
         )
     }
 
@@ -69,7 +71,9 @@ class FreeUpRecoveryTest {
         clock.t += com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS
         assertEquals(1, r.recover(dest).backToVerified)
         assertEquals(FreeUpState.VERIFIED, stateOf(1))
-        assertEquals("", store.get(dest.target, 1)!!.batch)
+        // The request may still be answered: its batch and time stay, so a late Allow is checked in Trash.
+        assertEquals("m1/0", store.get(dest.target, 1)!!.batch)
+        assertTrue(store.get(dest.target, 1)!!.askedOnce)
     }
 
     @Test
@@ -215,5 +219,90 @@ class FreeUpRecoveryTest {
                 if (where != "trash") assertTrue(state != FreeUpState.IN_TRASH)
             }
         }
+    }
+
+    /** A move whose answer was not seen was put back to checked; the request was still up and Allow came later. */
+    private fun revertedAfterAsking(id: Long) = recordOf(id, FreeUpState.VERIFIED).copy(batch = "m1/0", sentAt = clock.t - 500)
+
+    @Test
+    fun aLateAllowAfterTheRevertIsCheckedInTrashAndCountsAsMoved() {
+        lib.add(1)
+        store.put(revertedAfterAsking(1))
+        lib.trash(1)
+        val out = recovery().recover(dest)
+        assertEquals(1, out.inTrash)
+        assertEquals(FreeUpState.IN_TRASH, stateOf(1))
+        assertEquals(listOf(1L to true), lib.opens) // its bytes were read again, in Trash
+    }
+
+    @Test
+    fun aLateAllowOfAPhotoChangedWhileItWasAskedIsLeftAndTakenOutOfTrash() {
+        lib.add(1)
+        store.put(revertedAfterAsking(1))
+        lib.edit(1)
+        lib.trash(1)
+        assertEquals(1, recovery().recover(dest).changedWhileMoved)
+        assertEquals(FreeUpWhy.CHANGED_WHILE_MOVED, store.get(dest.target, 1)!!.why)
+        // Restoring needs no drive: it works with the destination forgotten.
+        val requests = FakeRequests(lib)
+        val back = runBlocking { FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it }).putBackChanged(requests) }
+        assertEquals(1, back)
+        assertEquals(listOf(listOf(1L)), requests.restoreCalls)
+        assertEquals(false, lib.trashed(1))
+        assertEquals(FreeUpState.PUT_BACK, stateOf(1))
+    }
+
+    @Test
+    fun aRevertedItemStillInTheLibraryStaysCheckedAndOneNeverAskedIsNotLookedAt() {
+        lib.add(1)
+        lib.add(2)
+        store.put(listOf(revertedAfterAsking(1), recordOf(2, FreeUpState.VERIFIED)))
+        lib.trash(2) // trashed by something else; never asked by Free up space
+        recovery().recover(dest)
+        assertEquals(FreeUpState.VERIFIED, stateOf(1))
+        assertEquals(FreeUpState.VERIFIED, stateOf(2))
+        assertTrue(lib.opens.isEmpty())
+    }
+
+    @Test
+    fun theTwoMinutesRunOnTheElapsedClockFromTheLaterOfTheStartAndTheRequest() {
+        lib.add(1)
+        store.put(recordOf(1, FreeUpState.MOVING))
+        var elapsed = 50_000L
+        val sent = SentTimes()
+        val r = FreeUpRecovery(store, lib, running, elapsed, clock::now, elapsed = { elapsed }, sent = sent)
+        // The wall clock jumps ahead an hour (set by hand, or a time zone fix): nothing has waited yet.
+        clock.t += 3_600_000
+        assertEquals(1, r.recover(dest).stillMoving)
+        // This process sent the request a minute after it started: the wait counts from then.
+        sent.mark(listOf(store.get(dest.target, 1)!!.storeKey), elapsed + 60_000)
+        elapsed += com.markfoundry.gallery.convert.TrashWait.TIMEOUT_MS
+        assertEquals(1, r.recover(dest).stillMoving)
+        elapsed += 60_000
+        assertEquals(1, r.recover(dest).backToVerified)
+    }
+
+    @Test
+    fun aRowThatIsNotVisibleIsNotTakenAsGone() {
+        lib.absenceTells = false // photo access is partial now, or the card it was on is out
+        lib.add(1)
+        lib.add(2)
+        lib.add(3)
+        lib.add(4)
+        store.put(listOf(recordOf(1, FreeUpState.MOVING), recordOf(2, FreeUpState.IN_TRASH), recordOf(3, FreeUpState.EMPTYING), revertedAfterAsking(4)))
+        (1L..4L).forEach(lib::delete)
+        clock.t += 10 * 60_000
+        val out = recovery(startMs = clock.t - 10 * 60_000).recover(dest)
+        assertEquals(3, out.notVisible)
+        assertEquals(FreeUpState.MOVING, stateOf(1))
+        assertEquals(FreeUpState.IN_TRASH, stateOf(2))
+        assertEquals(FreeUpState.EMPTYING, stateOf(3))
+        assertEquals(FreeUpState.VERIFIED, stateOf(4))
+        assertEquals(0, out.freed)
+        // With full access and the volume mounted, the same rows are gone.
+        lib.absenceTells = true
+        val seen = recovery(startMs = clock.t - 10 * 60_000).recover(dest)
+        assertEquals(2, seen.freed)
+        assertEquals(FreeUpState.LEFT, stateOf(1))
     }
 }

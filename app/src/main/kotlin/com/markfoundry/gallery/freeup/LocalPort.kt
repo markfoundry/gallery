@@ -40,16 +40,26 @@ interface LocalPort {
     fun row(ref: LocalRef): LocalRow?
 
     /**
-     * [row] for many items at once (recovery looks at thousands): an entry for each of [refs], null for one that has no row. Throws
-     * [IOException] when MediaStore did not answer, for any of them.
+     * [row] for many items at once (recovery looks at thousands): an entry for each of [refs], null for one that has no row, and no
+     * entry for one whose row cannot be believed (no size): that one is unknown, the others are answered. Throws [IOException] when
+     * MediaStore did not answer, for any of them.
      */
     fun rows(refs: List<LocalRef>): Map<Long, LocalRow?> = refs.associate { it.id to row(it) }
 
     /**
-     * The original bytes of [ref]; [trashed]: it is in Trash now (asked with MATCH_TRASHED). Throws [LocationAccessLost] when the
-     * permission is gone, any other [IOException] or [SecurityException] when it cannot be read.
+     * The original bytes of [ref]; [trashed]: it is in Trash now. The phone's port opens both the same way (by id, as the original):
+     * MediaStore opens an item in Trash by its id, measured on the emulator (docs/FREE_UP_SPACE.md section 10, unknown 2); a fake may
+     * use it. Throws [LocationAccessLost] when the permission is gone, any other [IOException] or [SecurityException] when it cannot
+     * be read.
      */
     fun openOriginal(ref: LocalRef, trashed: Boolean): InputStream
+
+    /**
+     * Whether a row that is not there means the item is gone: true only when this app sees every item (full photo access, not
+     * Android 14's partial access) and the volume [volume] (VOLUME_NAME) is mounted now. Otherwise a missing row may be one the app
+     * cannot see (access taken back, a card removed, MediaStore rebuilding), and nothing about the item changes. False by default.
+     */
+    fun absenceIsGone(volume: String): Boolean = false
 }
 
 /** What a bracketed read of a photo found ([BracketedRead.read]). */

@@ -21,11 +21,22 @@ class FreeUpStoreFull(cause: Throwable? = null) : IOException("the free-up list 
  *   starts again. A kill between the two replays the journal over the snapshot, which changes nothing: each line is a whole record.
  *
  * A write that fails throws [FreeUpStoreFull] and changes nothing. Safe for the worker and the screen at once (one lock).
+ *
+ * A snapshot that cannot be read (put aside as `items.json.bak` by this load, or unreadable where it is), or a record this version
+ * cannot read whole, makes the store [damaged] for the process: it is not compacted, so nothing it could not read is written over
+ * or dropped, and the journal keeps every change. A `.bak` put aside in an earlier run is never written by the store.
+ * Beside them: `options.json`, the choices of the last check (the move takes the same ones), and `away.json`, when each drive was
+ * last seen unplugged (a copy written before that cannot be read back from the phone's memory).
  */
 class FreeUpStore(val dir: File) {
     private val journal = File(dir, JOURNAL)
     private val snapshot = File(dir, SNAPSHOT)
     private var records: LinkedHashMap<String, FreeUpRecord>? = null
+
+    /** The snapshot could not be read whole: see the class comment. */
+    @Volatile
+    var damaged: Boolean = false
+        private set
 
     @Synchronized
     private fun loaded(): LinkedHashMap<String, FreeUpRecord> = records ?: load().also { records = it }
@@ -33,19 +44,23 @@ class FreeUpStore(val dir: File) {
     private fun load(): LinkedHashMap<String, FreeUpRecord> {
         val out = LinkedHashMap<String, FreeUpRecord>()
         val snap = DurableJson.load(snapshot, DurableJson::isObject)
+        // A record this version cannot read whole (a newer version wrote it) is left out, and must not be compacted away.
+        var unread = 0
         snap.text?.let { text ->
             val items = JSONObject(text).optJSONArray("items") ?: JSONArray()
-            for (i in 0 until items.length()) decode(items.optJSONObject(i))?.let { out[it.storeKey] = it }
+            for (i in 0 until items.length()) decode(items.optJSONObject(i))?.let { out[it.storeKey] = it } ?: unread++
         }
         if (journal.isFile) {
             journal.forEachLine { line ->
+                // A line cut by a kill is not JSON: it never held a whole record.
                 val o = runCatching { JSONObject(line) }.getOrNull() ?: return@forEachLine
                 when (o.optString("op")) {
-                    "put" -> decode(o.optJSONObject("r"))?.let { out[it.storeKey] = it }
+                    "put" -> decode(o.optJSONObject("r"))?.let { out[it.storeKey] = it } ?: unread++
                     "rm" -> o.optString("k").takeIf { it.isNotEmpty() }?.let { out.remove(it) }
                 }
             }
         }
+        if (snap.readOnly || snap.movedAside != null || unread > 0) damaged = true
         return out
     }
 
@@ -89,12 +104,44 @@ class FreeUpStore(val dir: File) {
     fun compact(): Boolean {
         if (!journal.exists()) return true
         val map = loaded()
+        // Never over a snapshot that could not be read: what it held stays where it is.
+        if (damaged) return false
         dir.mkdirs()
         val items = JSONArray()
         map.values.forEach { items.put(encode(it)) }
         if (!DurableJson.write(snapshot, JSONObject().put("version", VERSION).put("items", items).toString())) return false
         return !journal.exists() || journal.delete()
     }
+
+    /** Keeps [options] for the move that follows the check (false when it could not be written: the move then moves nothing). */
+    @Synchronized
+    fun saveOptions(options: FreeUpOptions): Boolean {
+        dir.mkdirs()
+        return DurableJson.write(File(dir, OPTIONS), encodeOptions(options).toString())
+    }
+
+    /**
+     * The choices of the last check; null when there are none or they cannot be read whole. Never the defaults: they can offer
+     * more than the last check chose (every folder, an age under the one chosen), and the move must offer no more than that.
+     */
+    @Synchronized
+    fun options(): FreeUpOptions? = DurableJson.load(File(dir, OPTIONS), DurableJson::isObject).text?.let { decodeOptions(JSONObject(it)) }
+
+    /** When the drive with [volumeId] was last seen unplugged; 0 when never. */
+    @Synchronized
+    fun awayAt(volumeId: String): Long = awayMap()?.optLong(volumeId.lowercase(java.util.Locale.ROOT), 0L) ?: 0L
+
+    /** Notes that the drive with [volumeId] is not mounted at [atMs] (written at most once a minute). */
+    @Synchronized
+    fun markAway(volumeId: String, atMs: Long) {
+        val key = volumeId.lowercase(java.util.Locale.ROOT)
+        val map = awayMap() ?: JSONObject()
+        if (atMs - map.optLong(key, 0L) < 60_000L) return
+        dir.mkdirs()
+        DurableJson.write(File(dir, AWAY), map.put(key, atMs).toString())
+    }
+
+    private fun awayMap(): JSONObject? = DurableJson.load(File(dir, AWAY), DurableJson::isObject).text?.let { JSONObject(it) }
 
     /** Reads the files again (another process, or a test that cut the journal). */
     @Synchronized
@@ -126,7 +173,26 @@ class FreeUpStore(val dir: File) {
         const val DIR = "freeup"
         const val JOURNAL = "journal.jsonl"
         const val SNAPSHOT = "items.json"
+        const val OPTIONS = "options.json"
+        const val AWAY = "away.json"
         const val VERSION = 1
+
+        fun encodeOptions(o: FreeUpOptions): JSONObject = JSONObject().put("age", o.ageDays).put("kinds", o.kinds.name)
+            .put("favourites", o.includeFavourites).put("private", o.includePrivate)
+            .apply { o.folders?.let { put("folders", JSONArray(it.sorted())) } }
+
+        /** Null when anything is missing or unknown: no choice is guessed. A missing "folders" is every folder, as written. */
+        fun decodeOptions(o: JSONObject): FreeUpOptions? = try {
+            FreeUpOptions(
+                ageDays = o.getInt("age"),
+                kinds = FreeUpKinds.valueOf(o.getString("kinds")),
+                folders = if (o.has("folders")) o.getJSONArray("folders").let { a -> (0 until a.length()).mapTo(HashSet()) { a.getString(it) } } else null,
+                includeFavourites = o.getBoolean("favourites"),
+                includePrivate = o.getBoolean("private"),
+            )
+        } catch (e: Exception) {
+            null
+        }
 
         fun encode(r: FreeUpRecord): JSONObject = JSONObject()
             .put("target", r.target).put("stamp", r.stamp).put("id", r.mediaId).put("key", r.key).put("name", r.name).put("folder", r.folder)
@@ -134,6 +200,7 @@ class FreeUpStore(val dir: File) {
             .put("gen", r.generation).put("sha", r.sha256).put("dest", r.destPath).put("fav", r.favorite).put("taken", r.takenMs)
             .put("group", r.group).put("state", r.state.name).put("why", r.why?.name ?: "").put("verified", r.verifiedAt)
             .put("batch", r.batch).put("sent", r.sentAt).put("trashed", r.trashedAt).put("expires", r.expiresSec).put("freed", r.freedAt)
+            .put("volume", r.volume).put("groupSize", r.groupSize)
 
         /** Null for a record that cannot be read whole (a state or a field this version does not know): it is left out, never guessed. */
         fun decode(o: JSONObject?): FreeUpRecord? {
@@ -148,6 +215,8 @@ class FreeUpStore(val dir: File) {
                     takenMs = o.getLong("taken"), group = o.getString("group"), state = FreeUpState.valueOf(o.getString("state")),
                     why = if (why.isEmpty()) null else FreeUpWhy.valueOf(why), verifiedAt = o.getLong("verified"), batch = o.getString("batch"),
                     sentAt = o.getLong("sent"), trashedAt = o.getLong("trashed"), expiresSec = o.getLong("expires"), freedAt = o.getLong("freed"),
+                    // Kept since round 2: a record from before has none (an unknown volume, a group never whole).
+                    volume = o.optString("volume", ""), groupSize = o.optInt("groupSize", 0),
                 ).takeIf { it.target.isNotEmpty() && it.mediaId > 0 }
             } catch (e: Exception) {
                 null

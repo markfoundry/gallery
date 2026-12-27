@@ -18,15 +18,20 @@ import org.json.JSONObject
  * A small value kept in one JSON file in app-private storage. Read once, then updated in memory at once and written
  * in the background, in order, through a fsynced temp file and a rename (so a crash never leaves half a file). A
  * file [isValid] rejects is kept as `<name>.bak` instead of being replaced; a file [isNewer] says a newer version of
- * the app wrote is read but never written over.
+ * the app wrote is read but never written over. [healthy] is false when either happened (or the file could not be read at all):
+ * what the store holds now is not all the file held, and a reader that must not guess (Free up space) takes it as unknown.
  */
 class JsonFileState<T> private constructor(
     private val file: File,
     private val encode: (T) -> String,
     private val writer: Executor,
-    private val readOnly: Boolean,
+    val readOnly: Boolean,
     initial: T,
+    val movedAside: Boolean = false,
 ) {
+    /** The file was read whole and is written as usual: neither put aside as damaged, nor unreadable, nor from a newer version. */
+    val healthy: Boolean get() = !readOnly && !movedAside
+
     constructor(
         file: File,
         decode: (String?) -> T,
@@ -37,7 +42,7 @@ class JsonFileState<T> private constructor(
     ) : this(file, encode, writer, DurableJson.load(file, isValid, isNewer), decode)
 
     private constructor(file: File, encode: (T) -> String, writer: Executor, loaded: DurableJson.Loaded, decode: (String?) -> T) :
-        this(file, encode, writer, loaded.readOnly, decode(loaded.text))
+        this(file, encode, writer, loaded.readOnly, decode(loaded.text), loaded.movedAside != null)
 
     private val state = MutableStateFlow(initial)
     val flow: StateFlow<T> = state.asStateFlow()
@@ -68,7 +73,7 @@ class JsonFileState<T> private constructor(
             writer: Executor = SHARED_WRITER,
         ): JsonFileState<T> {
             val loaded = DurableJson.loadObject(file, versionKey, version)
-            return JsonFileState(file, encode, writer, loaded.readOnly, decode(loaded.obj))
+            return JsonFileState(file, encode, writer, loaded.readOnly, decode(loaded.obj), loaded.movedAside != null)
         }
     }
 }

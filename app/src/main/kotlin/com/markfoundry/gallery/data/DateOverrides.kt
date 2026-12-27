@@ -166,6 +166,9 @@ class DateOverrides private constructor(val entries: List<DateOverride>) {
 class DateOverrideStore internal constructor(private val state: JsonFileState<DateOverrides>) {
     val flow: StateFlow<DateOverrides> get() = state.flow
 
+    /** The saved dates were read whole ([JsonFileState.healthy]). */
+    val healthy: Boolean get() = state.healthy
+
     /**
      * Sets each item's date to its epoch ms, in Photos only (the file is not changed); [estimated]: ids whose new date
      * was shifted from an estimate.

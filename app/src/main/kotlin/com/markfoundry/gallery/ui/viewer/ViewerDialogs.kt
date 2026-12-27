@@ -55,13 +55,19 @@ import com.markfoundry.gallery.ui.theme.isDot
 
 /** Design 6.6: the question as title, the consequence as body, a filled error button that repeats the verb. */
 @Composable
-internal fun DeletePermanentlyDialog(isVideo: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+internal fun DeletePermanentlyDialog(isVideo: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit, freedUp: String? = null) {
     val cs = MaterialTheme.colorScheme
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = GalleryShape.xl,
         title = { Text("Delete permanently?") },
-        text = { Text("${if (isVideo) "This video" else "This photo"} will be removed from this phone. This cannot be undone.") },
+        text = {
+            Column {
+                Text("${if (isVideo) "This video" else "This photo"} will be removed from this phone. This cannot be undone.")
+                // Free up space moved it here: when and against which drive its copy was checked (design 4.4).
+                freedUp?.let { Text(it, Modifier.padding(top = Spacing.s)) }
+            }
+        },
         confirmButton = {
             Button(onClick = onConfirm, colors = ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError)) {
                 Text(dotCase("Delete permanently"))

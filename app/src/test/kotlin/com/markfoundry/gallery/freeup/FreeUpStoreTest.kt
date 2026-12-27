@@ -3,6 +3,7 @@ package com.markfoundry.gallery.freeup
 import java.io.File
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -25,7 +26,7 @@ class FreeUpStoreTest {
     @Test
     fun everyFieldComesBackAfterARestartAndAfterCompaction() {
         val store = storeIn(tmp.root)
-        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7)
+        val a = rec(1, FreeUpState.VERIFIED, "ab").copy(batch = "m1/0", sentAt = 3, trashedAt = 4, expiresSec = 9, freedAt = 7, volume = "external_primary", groupSize = 2)
         val b = rec(102, FreeUpState.NO_MATCH)
         store.put(listOf(a, b))
         assertEquals(listOf(a, b), storeIn(tmp.root).all())
@@ -137,5 +138,96 @@ class FreeUpStoreTest {
         store.remove(emptyList())
         assertTrue(store.compact())
         assertTrue(!store.dir.exists())
+    }
+
+    @Test
+    fun aRecordFromBeforeTheVolumeAndGroupSizeWereKeptHasNeither() {
+        val store = storeIn(tmp.root)
+        val old = FreeUpStore.encode(rec(3, FreeUpState.IN_TRASH)).apply { remove("volume"); remove("groupSize") }
+        store.dir.mkdirs()
+        File(store.dir, FreeUpStore.JOURNAL).writeText(JSONObject().put("v", 1).put("op", "put").put("r", old).toString() + "\n")
+        val back = storeIn(tmp.root).get(dest.target, 3)!!
+        assertEquals("", back.volume)
+        assertEquals(0, back.groupSize)
+    }
+
+    @Test
+    fun aSnapshotThatCannotBeReadIsKeptAsideAndNeverCompactedOver() {
+        val store = storeIn(tmp.root)
+        store.put(rec(1))
+        assertTrue(store.compact())
+        val snapshot = File(store.dir, FreeUpStore.SNAPSHOT)
+        snapshot.writeText("{\"items\": [")
+        val damaged = storeIn(tmp.root)
+        damaged.put(rec(2))
+        assertTrue(damaged.damaged)
+        assertFalse(damaged.compact())
+        // What could not be read stays where it was put, and every change since stays in the journal.
+        assertEquals("{\"items\": [", File(store.dir, FreeUpStore.SNAPSHOT + ".bak").readText())
+        assertTrue(File(store.dir, FreeUpStore.JOURNAL).exists())
+        assertEquals(listOf(2L), storeIn(tmp.root).all().map { it.mediaId })
+    }
+
+    @Test
+    fun aRecordANewerVersionWroteIsNeverCompactedAway() {
+        val store = storeIn(tmp.root)
+        store.put(rec(1))
+        assertTrue(store.compact())
+        val newer = FreeUpStore.encode(rec(6, FreeUpState.VERIFIED, "aa")).put("state", "SOMETHING_NEW")
+        File(store.dir, FreeUpStore.JOURNAL).appendText(JSONObject().put("v", 1).put("op", "put").put("r", newer).toString() + "\n")
+        val later = storeIn(tmp.root)
+        later.put(rec(2))
+        assertTrue(later.damaged)
+        assertFalse(later.compact())
+        assertTrue(File(store.dir, FreeUpStore.JOURNAL).readText().contains("SOMETHING_NEW"))
+    }
+
+    @Test
+    fun aHealthyStoreCompactsEveryTimeAndADamagedCopyPutAsideEarlierStopsNothing() {
+        val store = storeIn(tmp.root)
+        store.put(rec(1))
+        assertTrue(store.compact())
+        store.put(rec(2))
+        assertTrue(store.compact())
+        assertFalse(store.damaged)
+        // A run that found the snapshot damaged put it aside; the next run starts from its journal and compacts again.
+        File(store.dir, FreeUpStore.SNAPSHOT).writeText("not json")
+        storeIn(tmp.root).put(rec(3))
+        val next = storeIn(tmp.root)
+        next.put(rec(4))
+        assertFalse(next.damaged)
+        assertTrue(next.compact())
+        assertEquals("not json", File(store.dir, FreeUpStore.SNAPSHOT + ".bak").readText())
+        assertEquals(listOf(3L, 4L), storeIn(tmp.root).all().map { it.mediaId })
+    }
+
+    @Test
+    fun theChoicesOfTheLastCheckComeBackAndAnythingUnknownIsNoChoiceAtAll() {
+        val store = storeIn(tmp.root)
+        assertNull(store.options())
+        val chosen = FreeUpOptions(ageDays = 90, kinds = FreeUpKinds.VIDEOS, folders = setOf("DCIM/Camera/"), includeFavourites = true, includePrivate = true)
+        assertTrue(store.saveOptions(chosen))
+        assertEquals(chosen, storeIn(tmp.root).options())
+        val everyFolder = FreeUpOptions(ageDays = 365)
+        assertTrue(store.saveOptions(everyFolder))
+        assertEquals(everyFolder, storeIn(tmp.root).options())
+        // Never the defaults, which could offer more than the check chose (every folder, a younger age).
+        for (text in listOf("""{"age": 90, "kinds": "SOMETHING_NEW", "favourites": false, "private": false}""", """{"kinds": "PHOTOS", "favourites": false, "private": false}""", "[")) {
+            File(store.dir, FreeUpStore.OPTIONS).writeText(text)
+            assertNull(text, storeIn(tmp.root).options())
+        }
+    }
+
+    @Test
+    fun aDriveSeenUnpluggedIsRememberedByItsVolumeAtMostOnceAMinute() {
+        val store = storeIn(tmp.root)
+        assertEquals(0L, store.awayAt("1234-ABCD"))
+        store.markAway("1234-ABCD", 1_000_000)
+        assertEquals(1_000_000L, storeIn(tmp.root).awayAt("1234-abcd"))
+        store.markAway("1234-ABCD", 1_030_000)
+        assertEquals(1_000_000L, store.awayAt("1234-ABCD"))
+        store.markAway("1234-ABCD", 1_070_000)
+        assertEquals(1_070_000L, store.awayAt("1234-ABCD"))
+        assertEquals(0L, store.awayAt("5678-EF01"))
     }
 }

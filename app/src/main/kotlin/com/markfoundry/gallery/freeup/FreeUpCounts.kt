@@ -28,15 +28,44 @@ object FreeUpCounts {
     }
 
     /**
-     * For the Trash screen's confirm: of [ids] about to be deleted for good, those Free up space moved there itself (whose check
-     * after the move passed). [destination] names their copy's drive when it is the current one; "" when it is not known.
+     * For a permanent delete's confirm: of [ids] about to be deleted for good, those Free up space moved there itself (whose check
+     * after the move passed). [destination] names their copy's drive when it is the current one; "" when it is not known. [looks]
+     * is what [CopyReader.look] gave for [trashCopies] just now, null when the drive was not looked at.
      */
-    fun trashNote(records: List<FreeUpRecord>, ids: Collection<Long>, destination: FreeUpDestination?): FreeUpTrashNote? {
-        val wanted = ids.toHashSet()
-        val ours = records.filter { it.state == FreeUpState.IN_TRASH && it.mediaId in wanted }
+    fun trashNote(
+        records: List<FreeUpRecord>,
+        ids: Collection<Long>,
+        destination: FreeUpDestination?,
+        looks: Map<String, CopyLook>? = null,
+    ): FreeUpTrashNote? {
+        val ours = inTrash(records, ids)
         if (ours.isEmpty()) return null
-        val name = if (destination != null && ours.all { it.target == destination.target }) destination.name else ""
-        return FreeUpTrashNote(ours.size, name)
+        val current = destination?.takeIf { d -> ours.all { it.target == d.target } }
+        val name = current?.name.orEmpty()
+        val seen = if (current != null) looks else null
+        val found = seen?.let { l -> ours.map { l[it.destPath] ?: CopyLook.NOT_CHECKED } }.orEmpty()
+        val checked = ours.map { it.verifiedAt }.filter { it > 0 }
+        return FreeUpTrashNote(
+            count = ours.size,
+            destination = name,
+            firstCheckedMs = checked.minOrNull() ?: 0,
+            lastCheckedMs = checked.maxOrNull() ?: 0,
+            looked = seen != null && found.any { it != CopyLook.NOT_CHECKED },
+            notFound = found.count { it == CopyLook.MISSING || it == CopyLook.OTHER_SIZE },
+            notListed = if (seen == null) 0 else found.count { it == CopyLook.NOT_CHECKED },
+        )
+    }
+
+    /** The copies [trashNote] looks at: those of [ids] Free up space moved, when all were copied to [destination] (path to size). */
+    fun trashCopies(records: List<FreeUpRecord>, ids: Collection<Long>, destination: FreeUpDestination): Map<String, Long> {
+        val ours = inTrash(records, ids)
+        if (ours.isEmpty() || ours.any { it.target != destination.target }) return emptyMap()
+        return ours.associate { it.destPath to it.sizeBytes }
+    }
+
+    private fun inTrash(records: List<FreeUpRecord>, ids: Collection<Long>): List<FreeUpRecord> {
+        val wanted = ids.toHashSet()
+        return records.filter { it.state == FreeUpState.IN_TRASH && it.mediaId in wanted }
     }
 
     /** The Freed up list: what left the phone, newest first. */

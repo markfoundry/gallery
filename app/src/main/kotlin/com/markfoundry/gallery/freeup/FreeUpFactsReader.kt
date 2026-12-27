@@ -13,6 +13,7 @@ import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.data.PrivateFoldersStore
 import com.markfoundry.gallery.data.TagStore
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.settings.DurableJson
 import com.markfoundry.gallery.ui.memories.MemoriesHub
 import java.io.File
 
@@ -43,9 +44,26 @@ object FreeUpFactsReader {
                 Log.w(TAG, "read: the $which store could not be read, ${e.javaClass.simpleName}")
             }
         }
-        store("dates") { DateOverrideStore.get(app).flow.value.entries.forEach { idData += it.id } }
-        store("albums") { OrganizeStores.virtualAlbums(app).flow.value.albums.forEach { a -> a.members.forEach { idData += it.id } } }
-        store("covers") { idData += MemoriesHub.prefs(app).flow.value.covers.values }
+        // A store that loaded empty because its file was damaged (put aside), unreadable or from a newer version holds less than it
+        // should: no one can tell which photos it names, so all stay.
+        fun known(healthy: Boolean, name: String) {
+            if (!readWhole(healthy, File(app.filesDir, name))) idUnknown = true
+        }
+        store("dates") {
+            val dates = DateOverrideStore.get(app)
+            known(dates.healthy, DateOverrideStore.FILE_NAME)
+            dates.flow.value.entries.forEach { idData += it.id }
+        }
+        store("albums") {
+            val albums = OrganizeStores.virtualAlbums(app)
+            known(albums.healthy, VIRTUAL_ALBUMS)
+            albums.flow.value.albums.forEach { a -> a.members.forEach { idData += it.id } }
+        }
+        store("covers") {
+            val memories = MemoriesHub.prefs(app)
+            known(memories.healthy, MEMORIES)
+            idData += memories.flow.value.covers.values
+        }
         store("tags") {
             val tags = TagStore.get(app)
             // While the saved tags cannot be read, no one can tell which photos have tags: all stay.
@@ -56,8 +74,11 @@ object FreeUpFactsReader {
                 for (item in items) if (library.entryOf(item)?.isEmpty == false) idData += item.id
             }
         }
+        var privateUnknown = false
         val privateFolders = try {
-            PrivateFoldersStore.of(app).flow.value.keys
+            val folders = PrivateFoldersStore.of(app)
+            privateUnknown = !readWhole(folders.healthy, File(app.filesDir, PrivateFoldersStore.FILE_NAME))
+            folders.flow.value.keys
         } catch (e: Exception) {
             Log.w(TAG, "read: the private folders could not be read, ${e.javaClass.simpleName}")
             return FreeUpFacts(idDataUnknown = true, inUseUnknown = true)
@@ -94,7 +115,22 @@ object FreeUpFactsReader {
             inUse = inUse,
             inUseUnknown = inUseUnknown,
             volumes = volumes(app),
+            privateUnknown = privateUnknown,
         )
+    }
+
+    /** The files of the id-keyed stores (their owners' own names). */
+    internal const val VIRTUAL_ALBUMS = "virtual_albums.json"
+    internal const val MEMORIES = "memories.json"
+
+    /**
+     * A store read whole: its loader says so ([healthy]), and no damaged copy of [file] is kept aside that the file has not been
+     * written over since (a store loaded again after its file was put aside starts empty and looks well; the `.bak` tells).
+     */
+    internal fun readWhole(healthy: Boolean, file: File): Boolean {
+        if (!healthy) return false
+        val bak = DurableJson.backupOf(file)
+        return !bak.exists() || (file.exists() && file.lastModified() > bak.lastModified())
     }
 
     /** Each library item's VOLUME_NAME, in one query; empty when MediaStore did not answer (then every item's volume is unknown, and it stays). */

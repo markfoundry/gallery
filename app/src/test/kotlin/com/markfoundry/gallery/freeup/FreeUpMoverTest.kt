@@ -46,6 +46,7 @@ class FreeUpMoverTest {
                 dest.target, dest.stamp, id, item.relativePath + item.name, item.name, item.relativePath, item.mime, false, false,
                 row.sizeBytes, row.modifiedSec * 1000, row.generation, Fingerprint.of(bytes.inputStream()).sha256, path, false,
                 item.takenMs, group(id), FreeUpState.VERIFIED, verifiedAt = clock.t - 60_000,
+                groupSize = if (group(id).isEmpty()) 1 else ids.count { group(it) == group(id) },
             )
         }
         store.put(out)
@@ -239,7 +240,7 @@ class FreeUpMoverTest {
         assertEquals(FreeUpState.LEFT, stateOf(1))
         assertEquals(listOf(listOf(2L)), requests.trashCalls)
         // Trash emptied: only ours becomes freed, and only ours is in the Trash screen's note.
-        assertEquals(FreeUpTrashNote(1, "Stick"), FreeUpCounts.trashNote(store.all(), listOf(1L, 2L), dest))
+        assertEquals(1 to "Stick", FreeUpCounts.trashNote(store.all(), listOf(1L, 2L), dest)?.let { it.count to it.destination })
         lib.delete(1)
         lib.delete(2)
         FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
@@ -367,5 +368,162 @@ class FreeUpMoverTest {
         assertEquals(1, runBlocking { mover().putBackChanged(requests) })
         assertEquals(false, lib.trashed(1))
         assertEquals(FreeUpState.PUT_BACK, stateOf(1))
+    }
+
+    /** [ids] checked, and an earlier request for [asked] that was put back to checked when no answer came. */
+    private fun askedBefore(ids: LongRange, asked: Long) {
+        checked(ids)
+        store.put(store.get(dest.target, asked)!!.copy(batch = "m0/0", sentAt = clock.t - 600_000))
+    }
+
+    @Test
+    fun aLateAllowFoundAtTheGateIsCheckedInTrashAndNotAskedAgain() {
+        askedBefore(1L..2L, asked = 1)
+        lib.trash(1) // the earlier dialog was answered after all
+        val r = move()
+        assertEquals(listOf(listOf(2L)), requests.trashCalls)
+        assertEquals(FreeUpState.IN_TRASH, stateOf(1))
+        assertEquals(1, r.landedEarlier)
+        assertEquals(0, r.alreadyInTrash)
+        assertTrue(lib.opens.contains(1L to true)) // its bytes were read in Trash
+    }
+
+    @Test
+    fun aLateAllowOfAPhotoChangedSinceIsTakenOutOfTrashAtTheGate() {
+        askedBefore(1L..2L, asked = 1)
+        lib.edit(1)
+        lib.trash(1)
+        val r = move()
+        assertEquals(listOf(listOf(1L)), requests.restoreCalls)
+        assertEquals(false, lib.trashed(1))
+        assertEquals(FreeUpState.PUT_BACK, stateOf(1))
+        assertEquals(FreeUpWhy.CHANGED_WHILE_MOVED, store.get(dest.target, 1)!!.why)
+        assertEquals(1, r.putBack)
+        assertEquals(1, r.moved)
+    }
+
+    @Test
+    fun aDeclineKeepsTheRequestOnRecordSoALateAllowIsStillChecked() {
+        checked(1L..1L)
+        requests.defaultAnswer = FakeRequests.Answer.DENY
+        val r = move()
+        assertEquals(MoveEnd.DECLINED, r.end)
+        val after = store.get(dest.target, 1)!!
+        assertEquals(FreeUpState.VERIFIED, after.state)
+        assertTrue(after.askedOnce)
+        assertEquals("${r.batch}/0", after.batch)
+    }
+
+    @Test
+    fun anItemTheRulesNoLongerOfferIsNotMoved() {
+        checked(1L..3L)
+        val r = runBlocking { FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, offered = mapOf(1L to 1, 3L to 1)).move(requests, { false }) {} }
+        assertEquals(listOf(listOf(1L, 3L)), requests.trashCalls)
+        assertEquals(1, r.notOffered)
+        assertEquals(FreeUpState.VERIFIED, stateOf(2))
+    }
+
+    @Test
+    fun aPairWithOnlyOneHalfCheckedDoesNotMove() {
+        checked(1L..2L) { "pair" }
+        store.remove(listOf(store.get(dest.target, 2)!!.storeKey)) // the check stopped between the two
+        val r = move()
+        assertEquals(MoveEnd.NOTHING_TO_MOVE, r.end)
+        assertTrue(requests.trashCalls.isEmpty())
+    }
+
+    @Test
+    fun theDestinationIsAskedBeforeEveryBatch() {
+        for ((answer, end) in listOf((null to FreeUpRefusal.NOT_CONNECTED) to MoveEnd.DESTINATION_GONE, (dest.copy(stamp = "vol:other") to null) to MoveEnd.DESTINATION_CHANGED)) {
+            requests.trashCalls.clear()
+            store.remove(store.all().map { it.storeKey })
+            lib.entries.clear()
+            checked(1L..3L)
+            var asked = 0
+            val mover = FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, batchSize = 1, current = { if (++asked == 1) dest to null else answer })
+            val r = runBlocking { withTimeout(20_000) { mover.move(requests, { false }) {} } }
+            assertEquals(end, r.end)
+            assertEquals(listOf(listOf(1L)), requests.trashCalls)
+            assertEquals(2, r.notMoved)
+        }
+    }
+
+    @Test
+    fun aRowOutOfViewAfterTheRequestWaitsAsMovingAndIsNeverCountedGone() {
+        checked(1L..1L)
+        lib.absenceTells = false // photo access made partial while the dialog was up
+        requests.onAsk = { ids -> ids.forEach(lib::delete) }
+        val r = move()
+        assertEquals(1, r.waiting)
+        assertEquals(0, r.alreadyInTrash)
+        assertEquals(FreeUpState.MOVING, stateOf(1))
+    }
+
+    @Test
+    fun aRowThatLeavesTheLibraryEndsTheWaitAtOnce() {
+        checked(1L..1L)
+        requests.defaultAnswer = FakeRequests.Answer.NOTHING
+        requests.onAsk = { ids -> ids.forEach(lib::delete) } // deleted by something else while the dialog was up
+        val start = clock.t
+        move()
+        assertTrue(clock.t - start < TrashWait.TIMEOUT_MS)
+        assertEquals(FreeUpState.LEFT, stateOf(1))
+        assertEquals(FreeUpWhy.GONE, store.get(dest.target, 1)!!.why)
+    }
+
+    @Test
+    fun putThemBackNeedsNoDrive() {
+        checked(1L..2L)
+        val r = move()
+        val noDrive = FreeUpMover(store, lib, NoDrive, running, clock::now, pause = { clock.t += it; yield() })
+        assertEquals(2, runBlocking { noDrive.putBack(requests, r.batch) })
+        assertEquals(false, lib.trashed(1))
+        // A move through it ends before anything is asked.
+        checked(3L..3L)
+        assertTrue(runBlocking { noDrive.move(requests, { false }) {} }.end != MoveEnd.DONE)
+        assertEquals(1, requests.trashCalls.size)
+    }
+
+    @Test
+    fun theWaitRunsOnTheElapsedClockWhateverTheWallClockDoes() {
+        checked(1L..1L)
+        requests.defaultAnswer = FakeRequests.Answer.NOTHING
+        var elapsed = 0L
+        var jumped = false
+        val mover = FreeUpMover(
+            store, lib, copies, running, clock::now, batchSize = FreeUpLimits.BATCH_SIZE, elapsed = { elapsed },
+            pause = { ms ->
+                elapsed += ms
+                clock.t += ms
+                if (!jumped) clock.t += 3_600_000 // the clock is set an hour ahead while the dialog is up
+                jumped = true
+                yield()
+            },
+        )
+        val r = runBlocking { withTimeout(20_000) { mover.move(requests, { false }) {} } }
+        assertEquals(MoveEnd.NO_ANSWER, r.end)
+        assertTrue("waited ${elapsed} ms", elapsed >= TrashWait.TIMEOUT_MS)
+    }
+
+    @Test
+    fun aPutBackWhoseRowIsOutOfViewIsStillInTrashNotGone() {
+        checked(1L..1L)
+        val r = move()
+        lib.absenceTells = false
+        lib.delete(1)
+        assertEquals(0, runBlocking { mover().putBack(requests, r.batch) })
+        assertEquals(FreeUpState.IN_TRASH, stateOf(1))
+    }
+
+    @Test
+    fun aRowOutOfViewAtTheGateIsUnknownNotGone() {
+        checked(1L..2L)
+        lib.absenceTells = false // a card taken out, or photo access made partial, since the check
+        lib.delete(1)
+        val r = move()
+        assertEquals(listOf(listOf(2L)), requests.trashCalls)
+        assertEquals(FreeUpState.VERIFIED, stateOf(1))
+        assertEquals(0, r.alreadyInTrash)
+        assertEquals(1, r.notMoved)
     }
 }

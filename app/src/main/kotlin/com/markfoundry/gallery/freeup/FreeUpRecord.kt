@@ -97,7 +97,10 @@ data class FreeUpDestination(val target: String, val stamp: String, val treeUri:
  * GENERATION_MODIFIED, a fast "something changed" signal only (it resets when MediaStore rebuilds). [sha256] and [sizeBytes] are
  * the original bytes the check read; [destPath] is where the copy is, under the backup folder. [group] ties a pair, a RAW with its
  * JPEG or a burst together (empty when alone): they move all or none. [batch] is the move it went to Trash in, [sentAt] when that
- * request was written, [expiresSec] the DATE_EXPIRES Android gave it in Trash.
+ * request was written, [expiresSec] the DATE_EXPIRES Android gave it in Trash. [volume] is the photo's VOLUME_NAME when it was
+ * checked (a row that is not there is only "gone" while that volume is mounted and photo access is full); [groupSize] how many
+ * library items its group had when it was checked (a group moves only with every one of them checked; 0 for a record from before
+ * it was kept, which never moves as part of a group).
  */
 data class FreeUpRecord(
     val target: String,
@@ -125,7 +128,12 @@ data class FreeUpRecord(
     val trashedAt: Long = 0,
     val expiresSec: Long = 0,
     val freedAt: Long = 0,
+    val volume: String = "",
+    val groupSize: Int = 0,
 ) {
+    /** A Trash request was sent for it once: if it is ever found in Trash, its bytes there decide whether it is ours. */
+    val askedOnce: Boolean get() = sentAt > 0
+
     /** The id the store files it under: one record per library id and destination. */
     val storeKey: String get() = keyOf(target, mediaId)
 

@@ -109,7 +109,7 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         when {
             result.end == CheckEnd.DONE -> {
                 val summary = FreeUpCounts.summary(service.store.all(), dest, System.currentTimeMillis())
-                if (summary.verified > 0) notifier.done(FreeUpNotices.done(summary.verifiedBytes))
+                if (FreeUpNotices.doneWanted(summary.verified, Perf.appVisible)) notifier.done(FreeUpNotices.done(summary.verifiedBytes))
                 Result.success(FreeUpScheduler.ended(CheckEnd.DONE, null))
             }
             // Paused by the phone, stopped by Android's limits or held by a backup: it goes on by itself.
