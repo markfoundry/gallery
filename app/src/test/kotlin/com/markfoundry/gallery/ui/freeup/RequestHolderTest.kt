@@ -110,10 +110,13 @@ class RequestHolderTest {
         holder.take(b, onTop)
         holder.release(a, changingConfigurations = false)
         assertSame(onTop, holder.current)
-        // And a hold taken again moves to the top.
+        // The screen underneath comes back and takes its requests again, over the one on top: a late release of it leaves the one on
+        // top live. With one owner only, a's second take would have made it the owner and its release the last one: none.
         val again = FakeRequests()
-        holder.take(b, again)
+        holder.take(a, again)
         assertSame(again, holder.current)
+        holder.release(a, changingConfigurations = false)
+        assertSame("the one on top has them, not nothing", onTop, holder.current)
         holder.release(b, changingConfigurations = false)
         assertSame(NoRequests, holder.current)
     }
@@ -141,6 +144,55 @@ class RequestHolderTest {
         assertSame("a took them again after b, so a is the latest left", ra2, holder.current)
         holder.release(a, changingConfigurations = false)
         assertSame(rb, holder.current)
+    }
+
+    @Test
+    fun aHoldComposeForgetsLetsGoAndOneItAbandonsLetsGoToo() {
+        val holder = RequestHolder()
+        val first = FakeRequests()
+        val second = FakeRequests()
+        val a = ShellHold(holder, first) { false }
+        assertSame("taken the moment it is made, while the screen composes", first, holder.current)
+        a.onRemembered()
+        val b = ShellHold(holder, second) { false }
+        assertSame(second, holder.current)
+        // The composition of b was thrown away before it was applied: it is never remembered, so never forgotten, and still lets go.
+        b.onAbandoned()
+        assertSame("the screen underneath has them back", first, holder.current)
+        a.onForgotten()
+        assertSame(NoRequests, holder.current)
+    }
+
+    @Test
+    fun anAbandonedHoldNeverComesBackFromUnderneathAfterTheScreenOnTopLeaves() {
+        val holder = RequestHolder()
+        val abandoned = ShellHold(holder, FakeRequests()) { false }
+        val live = ShellHold(holder, shell) { false }
+        live.onRemembered()
+        abandoned.onAbandoned()
+        assertSame(shell, holder.current)
+        live.onForgotten()
+        assertSame("a dead composition's requests are not a hold underneath", NoRequests, holder.current)
+    }
+
+    @Test
+    fun aHoldAsksWhetherTheActivityIsBeingMadeAgainWhenItLetsGoNotWhenItIsMade() {
+        val holder = RequestHolder()
+        var changing = false
+        val hold = ShellHold(holder, shell) { changing }
+        hold.onRemembered()
+        changing = true
+        hold.onForgotten()
+        assertSame("kept until the new screen takes over", shell, holder.current)
+        // Abandoned in a configuration change is kept the same way: nothing is underneath, so they stay as they were.
+        val nextRequests = FakeRequests()
+        val next = ShellHold(holder, nextRequests) { changing }
+        next.onAbandoned()
+        assertSame(nextRequests, holder.current)
+        changing = false
+        val last = ShellHold(holder, shell) { false }
+        last.onForgotten()
+        assertSame("neither of the gone holds comes back", NoRequests, holder.current)
     }
 
     @Test
@@ -228,7 +280,6 @@ class RequestHolderTest {
         c.confirmMove()
         assertEquals("the batch in the gap still had the shell's requests", 1, shell.trashed.size)
         assertEquals("and the next batch, after the new screen took over, went to the new screen's", 1, next.trashed.size)
-        assertEquals("not twice, and not to the old ones", 1, shell.trashed.size)
     }
 
     @Test

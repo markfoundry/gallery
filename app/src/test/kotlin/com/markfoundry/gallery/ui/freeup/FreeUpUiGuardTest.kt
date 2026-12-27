@@ -196,14 +196,13 @@ class FreeUpUiGuardTest {
     }
 
     @Test
-    fun theHostHandsOverAndReleasesTheShellsRequestsWithATokenOfItsOwnPerComposition() {
+    fun theHostHandsOverAndReleasesTheShellsRequestsWithAHoldOfItsOwnPerComposition() {
         // The behaviour is in RequestHolderTest; this pins that the host and its Composable use it the way that test drives it.
         val host = ui().single { it.first == "ui/freeup/FreeUpHost.kt" }.second
-        assertTrue("one token per composition and per set of actions", host.contains("val token = remember(host, actions) { Any() }"))
-        assertTrue(host.contains("host.takeRequests(token, actions)"))
-        assertTrue("a release is told about a change of configuration", host.contains("host.releaseRequests(token, owner.isChangingConfigurations)"))
+        assertTrue("one hold per composition and per set of actions", host.contains("remember(host, actions) { actions?.let { host.holdRequests(it) { owner.isChangingConfigurations } } }"))
+        assertTrue("a release is told about a change of configuration", host.contains("owner.isChangingConfigurations"))
+        assertTrue("the hold is let go by Compose forgetting or abandoning it, not by a committed effect only", host.contains("ShellHold(holder, from.freeUpRequests(), changingConfigurations)") && !host.contains("DisposableEffect"))
         assertTrue("the holder is told when a move runs", host.contains("RequestHolder { controller.ui.value.move != null }"))
-        assertTrue(host.contains("holder.release(token, changingConfigurations)"))
         assertFalse("no request is compared with another: that is what cleared the live ones", host.contains("requestsFrom"))
         assertTrue("an engine call nobody caught is logged by class and does not end the app", host.contains("CoroutineExceptionHandler") && host.contains("javaClass.simpleName"))
         assertTrue("on the main thread, as the screen is; the engine moves its own work to IO", host.contains("SupervisorJob() + Dispatchers.Main.immediate"))
