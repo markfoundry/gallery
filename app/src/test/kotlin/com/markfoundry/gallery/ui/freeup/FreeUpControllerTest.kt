@@ -1059,6 +1059,19 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun theHeadlineUsesTheEnginesCountOfThisMovesItemsStillInTrashEvenWhenOlderOnesAreThereToo() {
+        movedTwoHundred()
+        // 150 of this move's 200 came back, 50 are left; older items make the journal count 260, which is not fewer than 200.
+        engine.putBackAnswer = 150
+        engine.putBackStill = 50
+        engine.summaryAnswer = aSummary(inTrash = 260, inTrashBytes = 1_300_000_000L, trashEndsSec = 1_800_000_000L)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the notice") { c.ui.value.notice != null }
+        val sub = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Headline>().single().sub!!
+        assertTrue("the figure is what is in Trash now: $sub", sub.contains("is in Trash now"))
+    }
+
+    @Test
     fun aPutBackWhileTheEngineIsBusyAsksToTryAgainAndKeepsTheResult() {
         movedTwoHundred()
         engine.putBackBusy = true
