@@ -86,6 +86,17 @@ class PrivacyClaimsTest {
         Regex("""(?i)unmetered[^\n]{0,60}never (use )?mobile data|never (use|uses) mobile data""") to "an unmetered network can be a mobile plan the phone counts as unmetered, and the connections are not bound to the network the work waited for",
         Regex("""No connection except a model download you chose\.|Nothing connects until you allow a download\b(?! or a bucket)|^\| Internet \| Only to download|<td>Internet</td><td>Only to download""") to "the app also connects, only if the user sets one up and allows it, for a cloud backup",
         Regex("""\.part\b(?!\.json)[^\n]{0,60}(unfinished|not finished|download)|(unfinished|not finished|download)[^\n]{0,60}`?\.part`?\b""") to "a download's unfinished file is .dl, .part is the folder copy",
+        // Review of 27 Dec (the cloud backup): each was a sentence of a page that the backup made false.
+        Regex("""(?i)nothing else in the app uses the network""") to "the cloud backup uses the network too: say \"apart from these downloads and the cloud backup\"",
+        Regex("""(?i)only (outside )?parties[^\n]{0,120}file hosts(?![^\n]*provider)""") to "the storage provider the user chose receives the encrypted backup",
+        Regex("""(?i)(everything the app makes|what it makes) [^\n]{0,80}\bstays\b""") to "a cloud backup uploads an encrypted index and thumbnails: say what is kept, and the exception",
+        Regex("""(?i)\bnames, tags, searches and settings are never sent|faces, names, tags and searches are never sent""") to "file names go in the encrypted index and the backup's folder name is a setting sent in clear: say \"the names you give people\"",
+        Regex("""(?i)no photo data in any request""") to "a cloud backup request carries photos, encrypted",
+        Regex("""(?i)nothing connects except a model download you chose(?! and)""") to "the cloud backup connects too",
+        Regex("""(?i)already says the app is not a cloud backup""") to "the listing names the optional cloud backup",
+        Regex("""(?i)no third party (receives|gets) (any of )?your data(?! from \S+ except)""") to "the storage provider the user chose receives the encrypted backup",
+        Regex("""(?i)runs in the foreground only as part of a job the user started|automatic runs of 1 to 5 show no notification|it never copies on its own""") to "a conversion and a backup also start without a tap (a wait for the charger, the drive's automatic start, the reruns)",
+        Regex("""(?i)model download you start\b""") to "with Allow model downloads on, a download starts without a tap",
     )
 
     /** Lines that name the first hosts of a download must also say the download servers they hand the file to. */
@@ -232,11 +243,27 @@ class PrivacyClaimsTest {
             "and for a cloud backup you set up and allow, over Wi-Fi and encrypted on this phone first",
             "- No connection except a model download you chose. No account, no server of ours.",
             "| Internet | Only to download the model files described below | Nothing connects until you allow a download |",
+            // The lines review 27 Dec found false once the cloud backup existed, as they were written.
+            "Nothing else in the app uses the network: no analytics, no crash reports, no update checks.",
+            "The only outside parties your phone talks to are the file hosts above, and only when you download a model.",
+            "The only parties your phone talks to are the file hosts above, and only when you download a model.",
+            "- Everything the app makes (indexes, settings, face groups, the Vault) stays in the app's private storage on your phone.",
+            "- **What it makes stays on your phone,** in the app's own storage.",
+            "Your face data, names, tags, searches and settings are never sent anywhere.",
+            "- Your faces, names, tags and searches are never sent anywhere.",
+            "- No cookies, no identifier and no photo data in any request.",
+            "- Nothing connects except a model download you chose (see above).",
+            "Say so in the in-app text and the listing, which already says the app is not a cloud backup.",
+            "No third party receives your data from the app.",
+            "All six run through one WorkManager service. Each runs in the foreground only as part of a job the user started with a tap on a button.",
+            "> The user taps Back up now. The app copies new photos to it with a progress notification. It never copies on its own.",
+            "| Notifications | Only for a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start |",
+            // Fine before the cloud backup and Allow model downloads, now an overclaim of who starts the work.
+            "Only for a scan or a model download you start",
+            "To finish a scan or a model download you start, with a notification",
         )
         for (line in lines) assertTrue(line, staleHits("x", line).isNotEmpty())
         val fine = listOf(
-            "Only for a scan or a model download you start",
-            "To finish a scan or a model download you start, with a notification",
             "Plain GET requests, at least one for each file.",
             "The only requests are for model files you chose, to huggingface.co or github.com and the download servers they hand the files to.",
             "It waits for Wi-Fi unless you allow mobile data.",
@@ -246,6 +273,13 @@ class PrivacyClaimsTest {
             "- <app name> keeps your photos on your phone, and sends copies only to a bucket of your own if you set up a cloud backup.",
             "and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first",
             "- No connection except a model download you chose and a cloud backup you set up. No account, no server of ours.",
+            "Apart from these downloads and the cloud backup, nothing in the app uses the network: no analytics, no crash reports.",
+            "The only outside parties your phone talks to are the model file hosts, when you download a model, and the storage provider you chose.",
+            "- What the app makes (indexes, settings, face groups, the Vault) is kept in the app's private storage on your phone.",
+            "Your face data, the names you give people, your tags, ratings and searches are never sent anywhere.",
+            "- Nothing connects except a model download you chose and a cloud backup you set up and allowed (see above).",
+            "No third party gets your data from Photos except the storage provider you chose for a cloud backup, and that only encrypted.",
+            "| Notifications | To show the progress of a scan, a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model download |",
         )
         for (line in fine) assertEquals(line, emptyList<String>(), staleHits("x", line))
     }
@@ -371,7 +405,7 @@ class PrivacyClaimsTest {
     fun everyPlaceThatSaysWhatNotificationsAndBackgroundWorkAreForSaysTheSameThings() {
         // The things that start a foreground service with a notification (a scan, a conversion, a backup, a Free up space check, a copy
         // from a drive, a download): each place names every one, so no page promises less than the app does.
-        val things = listOf("scan", "conversion", "backup", "Free up space check", "copy from a drive", "download")
+        val things = listOf("scan", "conversion", "compress", "backup", "Free up space check", "copy from a drive", "download")
         for ((page, row) in notificationRows) for (t in things) assertTrue("$page: the notifications row leaves out $t: $row", row.contains(t, ignoreCase = true))
         for ((page, row) in backgroundRows) {
             for (t in things) assertTrue("$page: the background row leaves out $t: $row", row.contains(t, ignoreCase = true))
@@ -403,12 +437,183 @@ class PrivacyClaimsTest {
             "docs/play/PERMISSIONS.md" to cells("docs/play/PERMISSIONS.md", "`POST_NOTIFICATIONS`")[4],
         )
         for ((page, cell) in asked) assertFalse("$page: $cell", saysTheCheckAsksOrNotNot(cell))
-        // And the Play page does not list a screen of Free up space as where the permission is asked.
+        // The code: nothing of the check asks for it. The one ask on the Free up space screen is its Back up now button, through the backup's own ask.
+        val freeUp = listOf(File(main, "kotlin/com/markfoundry/gallery/ui/freeup"), File(main, "kotlin/com/markfoundry/gallery/freeup"))
+        val asks = freeUp.flatMap { dir -> dir.walkTopDown().filter { it.isFile && it.extension == "kt" }.filter { "ask.launch(Manifest.permission.POST_NOTIFICATIONS)" in it.readText() }.map { it.name } }
+        assertEquals("no Free up space code asks for notifications itself", emptyList<String>(), asks)
+        val screen = File(main, "kotlin/com/markfoundry/gallery/ui/freeup/FreeUpScreen.kt").readText()
+        assertEquals("the backup's ask is used once", 1, Regex("""nav\.startBackup\(\)""").findAll(screen).count())
+        assertTrue("by Back up now only", screen.contains("FreeUpAction.BACK_UP_NOW -> nav.startBackup()"))
+    }
+
+    // ---- Who asks for the notification permission, in the code, and what the pages say about it (review 28 Dec) ----
+
+    /**
+     * The files whose code asks for POST_NOTIFICATIONS: those that launch the request, and those that call the composables of theirs that do
+     * (`rememberScanNow` is People's and also Smart search's and Live Text's; `rememberStartBackup` is the backup page's and also Free up space's).
+     */
+    private fun askingFiles(): Set<String> {
+        val sources = mainSources()
+        val roots = sources.filter { (_, text) -> "ask.launch(Manifest.permission.POST_NOTIFICATIONS)" in text }
+        // A composable of a root file whose own body launches the request (up to the end of the top-level function).
+        val helpers = roots.flatMap { (_, text) ->
+            Regex("""fun (remember\w+)\(""").findAll(text).filter { m ->
+                val end = text.indexOf("\n}\n", m.range.last).let { if (it < 0) text.length else it }
+                "ask.launch(Manifest.permission.POST_NOTIFICATIONS)" in text.substring(m.range.first, end)
+            }.map { it.groupValues[1] }.toList()
+        }.toSet()
+        val callers = sources.filter { (_, text) -> helpers.any { h -> Regex("""(?<!fun )\b$h\s*[({]""").containsMatchIn(text) } }
+        return (roots + callers).map { it.first }.toSet()
+    }
+
+    @Test
+    fun theFilesThatAskForNotificationsAreTheOnesThePlayPageNames() {
+        val asking = askingFiles()
+        assertEquals(
+            setOf("ui/people/PeopleGrid.kt", "ui/settings/SmartSearchPage.kt", "ui/settings/LiveTextPage.kt", "ui/cleanup/HeicConvertScreen.kt", "ui/backup/BackupEntry.kt", "ui/freeup/FreeUpScreen.kt"),
+            asking,
+        )
         val where = cells("docs/play/PERMISSIONS.md", "`POST_NOTIFICATIONS`")[2]
-        assertFalse(where, where.contains("freeup", ignoreCase = true))
-        // The code: no screen of Free up space asks for it.
-        val freeUp = File(main, "kotlin/com/markfoundry/gallery/ui/freeup")
-        val asks = freeUp.walkTopDown().filter { it.isFile && it.extension == "kt" }.filter { "POST_NOTIFICATIONS" in it.readText() }.map { it.name }.toList()
-        assertEquals("no Free up space screen asks for notifications", emptyList<String>(), asks)
+        val named = Regex("""`(ui/[\w/]+\.kt)`""").findAll(where).map { it.groupValues[1] }.toSet()
+        assertEquals("the Play page's 'where it is asked' names each file that asks, and no other", asking, named)
+        // What does not ask: the selection's Convert to HEIC and Compress, the workers, Copy to phone and the model downloads.
+        for ((path, text) in mainSources()) {
+            if (path.startsWith("ui/viewer/convert/") || path.startsWith("convert/") || path.startsWith("ui/drives/") || path.startsWith("ml/") || path.startsWith("backup/")) {
+                assertFalse("$path asks for notifications", path in asking || "ask.launch(Manifest.permission.POST_NOTIFICATIONS)" in text)
+            }
+        }
+    }
+
+    /** A flow that never asks, named in a sentence that does not say so, is a claim that it asks. */
+    private val notAsking = Regex("""(?i)\b(not|never) ask""")
+    private val flowsThatDoNotAsk = Regex("""(?i)\bconvert to heic\b|\bcompress\b|back up again|\bautomatic|\bretr(y|ies)\b|free up space check|\bcop(y|ies) from a drive\b|copy to phone|\bdownloads?\b|\ba (scan|conversion|backup)\b|\bstart (a|one)\b""")
+
+    /** What is wrong with a "when it is asked" cell: a flow that does not ask named as asking, an asking one left out, a non-asking one left out. */
+    private fun askedCellProblems(cell: String): List<String> {
+        val sentences = cell.replace("&gt;", ">").split(Regex("""(?<=\.)\s+"""))
+        val problems = ArrayList<String>()
+        for (s in sentences) if (!notAsking.containsMatchIn(s)) flowsThatDoNotAsk.find(s)?.let { problems += "says '${it.value}' asks: $s" }
+        val asking = sentences.filter { !notAsking.containsMatchIn(it) }.joinToString(" ")
+        for (flow in listOf("Scan now", "Resume", "Smart search", "Live Text", "Convert in Cleanup", "Back up now")) if (flow !in asking) problems += "leaves out that $flow asks"
+        val never = sentences.filter { notAsking.containsMatchIn(it) }.joinToString(" ")
+        for (flow in listOf("Convert to HEIC", "Compress", "automatic backup", "Back up again", "Free up space check", "copy from a drive", "model download")) if (flow !in never) problems += "does not say that $flow never asks"
+        return problems
+    }
+
+    @Test
+    fun everyPageSaysTheSameTrueThingAboutWhenNotificationsAreAsked() {
+        // What the pages said before review 28 Dec: each names a flow that never asks, or leaves out one that does.
+        assertTrue(askedCellProblems("When you tap Scan now, Back up now or Convert. A Free up space check, a copy from a drive and a model download do not ask for it").isNotEmpty())
+        assertTrue(askedCellProblems("When you start a scan, a conversion or a backup. A Free up space check, a copy from a drive and a download do not ask for it").isNotEmpty())
+        val asked = mapOf(
+            "PRIVACY.md" to cells("PRIVACY.md", "`POST_NOTIFICATIONS`")[3],
+            "README.md" to cells("README.md", "Notifications")[2],
+            "docs/play/PRIVACY-POLICY.md" to cells("docs/play/PRIVACY-POLICY.md", "Notifications")[2],
+            "site/privacy.html" to cells("site/privacy.html", "Notifications")[2],
+            "docs/play/PERMISSIONS.md" to cells("docs/play/PERMISSIONS.md", "`POST_NOTIFICATIONS`")[4],
+        )
+        for ((page, cell) in asked) assertEquals("$page: $cell", emptyList<String>(), askedCellProblems(cell))
+    }
+
+    // ---- The foreground uses: the Play declaration names every one the code has (review 28 Dec) ----
+
+    private val kotlinRoot = File(main, "kotlin/com/markfoundry/gallery")
+
+    private fun mainSources(): List<Pair<String, String>> =
+        kotlinRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { it.relativeTo(kotlinRoot).invariantSeparatorsPath to it.readText() }.toList()
+
+    /** The workers that ask for the foreground, and whether only a Scan now run does. */
+    private fun foregroundWorkers(): Map<String, Boolean> = mainSources()
+        .filter { (_, text) -> Regex("""\bsetForeground\(""").containsMatchIn(text) && text.contains("CoroutineWorker(") }
+        .associate { (path, text) -> path to (text.contains("manual && goForeground()") || text.contains("WorkerPass.run(")) }
+
+    /** The rows of the table in PERMISSIONS.md section 5: the file its Code cell names, and its "In the foreground" cell. */
+    private fun declaredForeground(): Map<String, String> {
+        val page = text("docs/play/PERMISSIONS.md")
+        val section = page.substring(page.indexOf("### How the app uses it"), page.indexOf("### Flags for playtech"))
+        return section.lines().filter { Regex("""^\| \d+ \|""").containsMatchIn(it) }.associate { row ->
+            val c = row.trim().trim('|').split("|").map { it.trim() }
+            (Regex("""`([\w/]+\.kt)`""").find(c[3])?.groupValues?.get(1) ?: error("no file in: $row")) to c[4]
+        }
+    }
+
+    @Test
+    fun thePlayPageNamesEveryForegroundUseOfTheCode() {
+        val code = foregroundWorkers()
+        assertEquals("nine, all dataSync through WorkManager's one service", 9, code.size)
+        val page = declaredForeground()
+        assertEquals("every worker that asks for the foreground has a row, and every row is such a worker", code.keys, page.keys)
+        for ((path, manualOnly) in code) {
+            val cell = page.getValue(path)
+            if (manualOnly) assertTrue("$path goes in the foreground only for Scan now: $cell", cell.startsWith("Only"))
+            else assertTrue("$path asks for the foreground on every run: $cell", cell.startsWith("Every run"))
+        }
+        // Every ForegroundInfo the app makes says dataSync (the scans share ScanNotifications.progress for theirs).
+        val made = mainSources().flatMap { (path, text) -> text.lines().filter { "ForegroundInfo(" in it && ": ForegroundInfo" !in it && "import " !in it }.map { path to it } }
+        assertTrue("the workers make their ForegroundInfo: $made", made.size >= 7)
+        for ((path, line) in made) assertTrue("$path: the dataSync type: ${line.trim()}", line.contains("ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC"))
+        assertTrue(File(main, "AndroidManifest.xml").readText().contains("android:foregroundServiceType=\"dataSync\""))
+        assertTrue("the page says how many", text("docs/play/PERMISSIONS.md").contains("There are nine foreground uses."))
+    }
+
+    // ---- The privacy policy: the site's copy is the policy's text, and what a cloud backup sends is said the same way (review 28 Dec) ----
+
+    /** The words of [text], in order: what a reader reads, whatever the markup. */
+    private fun words(text: String): List<String> = Regex("""[\p{L}\p{N}]+""").findAll(text).map { it.value }.toList()
+
+    private fun unescape(html: String) = html.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+
+    @Test
+    fun theSitesPrivacyPageSaysWordForWordWhatThePolicySays() {
+        val md = text("docs/play/PRIVACY-POLICY.md").substringAfter("\n---\n")
+        val page = text("site/privacy.html")
+        val body = page.substring(page.indexOf("<main"), page.indexOf("</main>")).replace(Regex("""<[^>]+>"""), " ")
+        val a = words(md.replace(Regex("""(?m)^\|[-| ]+\|$"""), ""))
+        val b = words(unescape(body))
+        val at = a.indices.firstOrNull { it >= b.size || a[it] != b[it] } ?: if (b.size > a.size) a.size else -1
+        assertEquals(
+            "site/privacy.html differs from docs/play/PRIVACY-POLICY.md at word $at: policy '${a.drop(maxOf(0, at - 8)).take(16).joinToString(" ")}', site '${b.drop(maxOf(0, at - 8)).take(16).joinToString(" ")}'",
+            -1, at,
+        )
+    }
+
+    @Test
+    fun thePagesThatDescribeTheCloudBackupSayWhatItSendsAndHowToStopIt() {
+        val stop = com.markfoundry.gallery.ui.backup.CloudText.FORGET_TITLE
+        for (path in listOf("docs/play/PRIVACY-POLICY.md", "site/privacy.html", "PRIVACY.md")) {
+            val body = unescape(text(path))
+            for (fact in listOf("thumbnail", "an index of them", "a fingerprint", "whether its folder is one you blur", "never deletes", "key ID", "unmetered network")) {
+                assertTrue("$path: $fact", body.contains(fact))
+            }
+            val row = cells(path, "A cloud backup")[1]
+            assertTrue("$path: the deletion table says how to stop, in the app's words ($stop): $row", row.contains(stop))
+            assertTrue("$path: and that the bucket keeps the copies: $row", row.contains("deletes nothing in the bucket"))
+        }
+        for (path in listOf("docs/play/PRIVACY-POLICY.md", "site/privacy.html")) {
+            val body = unescape(text(path))
+            assertTrue(path, body.contains("Network use: cloud backup"))
+            assertTrue("$path: the network section says the backup uses it", body.contains("Apart from these downloads and the cloud backup, nothing in the app uses the network"))
+        }
+        assertTrue("the Data safety page's photos row names the cloud backup", cells("docs/play/DATA-SAFETY.md", "Photos and videos")[2].contains("cloud backup"))
+    }
+
+    /**
+     * Every sentence of the app that says which connections it makes says the one sentence of About's Network row (review 28 Dec): the
+     * "Allow all model downloads?" dialog said the app connects only to download model files, while a cloud backup can connect too.
+     */
+    @Test
+    fun theModelDownloadDialogNamesEveryConnectionInAboutsWords() {
+        val connections = "The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set one up and allow it, a cloud backup to a bucket of your own."
+        for (shown in listOf(true, false)) assertTrue("About's Network row", com.markfoundry.gallery.ui.settings.AboutText.network(shown).contains(connections))
+        assertTrue("the sentence of the download sheets", com.markfoundry.gallery.settings.PrivacyReport.DOWNLOAD_SENTENCE.contains(connections))
+        assertTrue("the Allow all model downloads dialog", com.markfoundry.gallery.ui.models.ModelsText.allowBody().contains(connections))
+        val onlyDownloads = Regex("""(?i)\b(connects?|goes online|can connect to the internet) only to download model files""")
+        val bad = (mainSources() + ("docs/ONBOARDING.md" to text("docs/ONBOARDING.md"))).flatMap { (path, body) ->
+            body.lines().withIndex().filter { (_, line) -> onlyDownloads.containsMatchIn(line) }.map { (i, line) -> "$path:${i + 1}: ${line.trim().take(120)}" }
+        }
+        assertTrue("Says the app connects only for model downloads, but a cloud backup connects too:\n" + bad.joinToString("\n"), bad.isEmpty())
+        assertTrue(onlyDownloads.containsMatchIn("${AppInfo.NAME} can connect to the internet only to download model files you choose."))
+        assertTrue(onlyDownloads.containsMatchIn("it says the honest sentence: connects only to download model files"))
+        assertFalse(onlyDownloads.containsMatchIn("Smart search never sends a photo or a search. ${AppInfo.NAME} goes online for it only to download the model files."))
     }
 }

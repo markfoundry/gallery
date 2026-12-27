@@ -229,10 +229,12 @@ now declares (and `ReleaseHygieneTest` pins):
   title "Looking through your photos", text "4,120 of 15,312 photos" with a determinate bar, updated per
   batch of 200, a "Pause" action (`WorkManager.createCancelPendingIntent`), tap opens the app. Counts only:
   it never names a person or shows a face. It goes when the scan ends.
-- All four permissions are on the Privacy page (`settings/PrivacyReport`): "Notifications: Only for a scan
-  or a model download you start" and "Work in the background: To finish a scan or a model download you start, with a
-  notification" (the foreground service, its type and the wake lock share that row; since the model downloads, section 10,
-  the same service, notification and wake lock serve them too). The scan itself uses no network; a download does,
+- All four permissions are on the Privacy page (`settings/PrivacyReport`): "Notifications: To show the progress of a scan,
+  a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model download" and "Work in the
+  background: To keep a scan, a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model
+  download going after you leave the app, with a notification while it runs in the foreground" (the foreground service, its
+  type and the wake lock share that row; the same service, notification and wake lock serve all nine foreground uses,
+  docs/play/PERMISSIONS.md section 5). The scan itself uses no network; a download does,
   through `net/ModelGateway` only.
 
 ## 7. Engine API and the screens

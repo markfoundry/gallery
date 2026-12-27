@@ -9,8 +9,8 @@ never typed in the screens: they are read from `ml/ModelCatalog.kt`.
 
 First run, in order:
 
-1. **Welcome** (`PermissionGate`, `WelcomeScreen`). Fact 1 is "Nothing of yours is sent": the app goes online only to download model files
-   you agree to, never your photos or data (`OnboardingCopy`); the button asks Android for photo access.
+1. **Welcome** (`PermissionGate`, `WelcomeScreen`). Fact 1 is "Nothing of yours is sent unless you ask": the app goes online to download model files
+   you agree to and to back up, encrypted first, to a bucket the user set up, nothing else (`OnboardingCopy`); the button asks Android for photo access.
 2. **The smart features step** (`SmartFeaturesStep`), right after the permission result, before anything else. The library is read
    behind it. Headline "One download for the smart features", three lines (search by what is in a photo, Live Text from photos,
    lift a subject), the size ("About 175 MB", `SmartSetup.sizeLine` over `ModelCatalog.all`), how it goes (Wi-Fi, in the

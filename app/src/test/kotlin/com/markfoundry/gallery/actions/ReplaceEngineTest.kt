@@ -2623,7 +2623,7 @@ class ReplaceEngineTest {
         phone.canManage = false
         assertEquals(ReplaceOutcome.Failed(ReplaceProblem.COULD_NOT_ASK), runBlocking { withTimeout(10_000) { engine.replace(item, newFile) } })
         assertArrayEquals("nothing was touched", old, phone.original.readBytes())
-        assertEquals("a late answer is told apart from a lost one", DialogAnswer.Delivered.TOO_LATE, answers.answer(true))
+        assertEquals("a late answer is told apart from a lost one", DialogAnswer.Delivered.TOO_LATE, answers.answer(true, DialogAnswer.Kind.WRITE))
         runBlocking { withTimeout(2_000) { PhotoWriteLocks.withLock(item.id) { } } }
         // The retry shows the dialog again, and an answer that comes from anywhere in the process completes it.
         val retry = DialogAnswer(timeoutMs = 10_000)
@@ -2631,7 +2631,7 @@ class ReplaceEngineTest {
         runBlocking {
             val r = async(Dispatchers.Default) { engine.replace(item, newFile) }
             withTimeout(10_000) { while (!retry.isWaiting) delay(10) }
-            assertEquals(DialogAnswer.Delivered.TO_WAITER, retry.answer(true))
+            assertEquals(DialogAnswer.Delivered.TO_WAITER, retry.answer(true, DialogAnswer.Kind.WRITE))
             assertEquals(ReplaceOutcome.Replaced(item, undoable = true), withTimeout(10_000) { r.await() })
         }
     }

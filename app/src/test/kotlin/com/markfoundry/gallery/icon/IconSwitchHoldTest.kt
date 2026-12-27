@@ -157,12 +157,20 @@ class IconSwitchHoldTest {
         assertEquals(1, Regex("""writes\.removeLocation\(""").findAll(say).count())
         assertEquals(1, Regex("""writes\.undoReplace\(""").findAll(say).count())
         assertEquals(1, Regex("""writes\.trashCopies\(""").findAll(say).count())
-        // The Undo of a replace that outlives the editor (the snackbar's) and the Undo of a compress that replaced the original: each undoReplace is inside a hold.
-        for ((path, why) in listOf("ui/editor/SaveChoiceSheet.kt" to "undo replace", "convert/SingleEngine.kt" to "undo compress replace")) {
-            val text = source(path)
-            assertEquals(path, 1, Regex("""writes\.undoReplace\(""").findAll(text).count())
-            assertTrue(path, Regex("""IconSwitchHold\.during\("$why"\) \{ writes\.undoReplace\(item\) \}""").containsMatchIn(text))
-        }
+        // The Undo of a replace that outlives the editor (the snackbar's): its undoReplace is inside a hold.
+        val sheet = source("ui/editor/SaveChoiceSheet.kt")
+        assertEquals(1, Regex("""writes\.undoReplace\(""").findAll(sheet).count())
+        assertTrue(Regex("""IconSwitchHold\.during\("undo replace"\) \{ writes\.undoReplace\(item\) \}""").containsMatchIn(sheet))
+        // The Undo of a conversion or a compress: the whole of it is held, the Restore dialog of the JPGs (restoreAll) and the write dialog of an
+        // original put back (putOriginalBack) alike, since both show from the activity.
+        val single = source("convert/SingleEngine.kt")
+        val undo = Regex(Regex.escape("""suspend fun undo(dones: List<SingleDone>, replaced: Map<Long, MediaItem> = emptyMap()): Unit = IconSwitchHold.during("undo convert or compress") {""")).find(single)
+        assertTrue("SingleEngine.undo holds the switch for all of it", undo != null)
+        val held = single.substring(undo!!.range.last, SourceScan.close(single, undo.range.last))
+        assertTrue("the plan runs inside the hold", held.contains("SingleUndo.run(SingleUndo.plan(dones), UndoPort(replaced))"))
+        assertEquals("one Undo runs the port", 1, Regex("""UndoPort\(""").findAll(single.substringBefore("private inner class UndoPort")).count())
+        assertEquals(1, Regex("""writes\.undoReplace\(""").findAll(single).count())
+        assertEquals("no hold of its own inside, nested in the whole one", 1, Regex("""IconSwitchHold\.during\(""").findAll(single).count())
         // A Vault task.
         val vault = source("vault/VaultController.kt")
         val launch = vault.substring(vault.indexOf("private fun launchTask("))

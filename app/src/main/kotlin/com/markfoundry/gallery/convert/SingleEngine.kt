@@ -639,11 +639,15 @@ class SingleEngine private constructor(private val app: Context) {
         say(text, if (dones.isEmpty()) null else ActionStatus.UNDO) { scope.launch { undo(dones, replaced) } }
     }
 
-    /** Takes a finished run back, in the order that always leaves one picture ([SingleUndo]), and not beside another run. */
-    suspend fun undo(dones: List<SingleDone>, replaced: Map<Long, MediaItem> = emptyMap()) {
+    /**
+     * Takes a finished run back, in the order that always leaves one picture ([SingleUndo]), and not beside another run. The whole Undo holds the
+     * icon switch: it can need the system's Restore dialog (the JPGs out of Trash) and its write dialog (an original put back), which only the
+     * activity can show (docs/ICON.md).
+     */
+    suspend fun undo(dones: List<SingleDone>, replaced: Map<Long, MediaItem> = emptyMap()): Unit = IconSwitchHold.during("undo convert or compress") {
         if (!gate.enter(RunGate.Who.SINGLE, UNDO_WAIT_MS)) {
             say(SingleText.UNDO_BUSY)
-            return
+            return@during
         }
         try {
             val report = SingleUndo.run(SingleUndo.plan(dones), UndoPort(replaced))
@@ -685,8 +689,8 @@ class SingleEngine private constructor(private val app: Context) {
         override suspend fun putOriginalBack(id: Long): SingleUndo.PutBack {
             val item = replaced[id] ?: return SingleUndo.PutBack.FAILED
             val writes = actions?.originals ?: return SingleUndo.PutBack.FAILED
-            // Undo can need the system write dialog, which only the activity can show: the icon switch waits for it.
-            return when (val r = IconSwitchHold.during("undo compress replace") { writes.undoReplace(item) }) {
+            // Inside the hold of the whole Undo (undo): the system write dialog it can need shows from the activity.
+            return when (val r = writes.undoReplace(item)) {
                 is ReplaceOutcome.Replaced -> if (r.pastEarlierReplace) SingleUndo.PutBack.DONE_WITH_LATER else SingleUndo.PutBack.DONE
                 is ReplaceOutcome.Failed -> if (r.problem == ReplaceProblem.ORIGINAL_SAVED_AS_COPY) SingleUndo.PutBack.SAVED_AS_COPY else SingleUndo.PutBack.FAILED
                 else -> SingleUndo.PutBack.FAILED

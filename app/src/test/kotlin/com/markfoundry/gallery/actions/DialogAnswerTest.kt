@@ -22,14 +22,14 @@ class DialogAnswerTest {
         val wait = dialog.open()
         assertTrue(dialog.isWaiting)
         // The first screen was recreated while Android was asking: the answer reaches the new one, which uses the same object.
-        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true))
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true, DialogAnswer.Kind.WRITE))
         assertEquals(true, withTimeout(5_000) { dialog.await(wait) })
         assertFalse(dialog.isWaiting)
     }
 
     @Test
     fun anAnswerWithNobodyWaitingIsSaidToBeLost() {
-        assertEquals(DialogAnswer.Delivered.NOBODY, DialogAnswer().answer(true))
+        assertEquals(DialogAnswer.Delivered.NOBODY, DialogAnswer().answer(true, DialogAnswer.Kind.WRITE))
     }
 
     @Test
@@ -38,9 +38,9 @@ class DialogAnswerTest {
         val wait = dialog.open()
         assertNull(withTimeout(5_000) { dialog.await(wait) })
         assertFalse(dialog.isWaiting)
-        assertEquals(DialogAnswer.Delivered.TOO_LATE, dialog.answer(true))
+        assertEquals(DialogAnswer.Delivered.TOO_LATE, dialog.answer(true, DialogAnswer.Kind.WRITE))
         // The end is remembered until the next dialog opens, so a second answer is told the same.
-        assertEquals(DialogAnswer.Delivered.TOO_LATE, dialog.answer(true))
+        assertEquals(DialogAnswer.Delivered.TOO_LATE, dialog.answer(true, DialogAnswer.Kind.WRITE))
     }
 
     @Test
@@ -52,9 +52,9 @@ class DialogAnswerTest {
         val second = dialog.open()
         assertEquals(false, withTimeout(5_000) { dialog.await(first) })
         assertTrue(dialog.isWaiting)
-        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true))
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true, DialogAnswer.Kind.WRITE))
         assertEquals(true, withTimeout(5_000) { dialog.await(second) })
-        assertEquals("a fresh dialog's loss is not 'too late'", DialogAnswer.Delivered.NOBODY, dialog.answer(true))
+        assertEquals("a fresh dialog's loss is not 'too late'", DialogAnswer.Delivered.NOBODY, dialog.answer(true, DialogAnswer.Kind.WRITE))
     }
 
     @Test
@@ -76,10 +76,10 @@ class DialogAnswerTest {
         writer.cancel()
         writer.join()
         assertFalse("the dead wait is closed", dialog.isWaiting)
-        assertEquals("the answer that follows is reported lost, not delivered to nobody", DialogAnswer.Delivered.NOBODY, dialog.answer(true))
+        assertEquals("the answer that follows is reported lost, not delivered to nobody", DialogAnswer.Delivered.NOBODY, dialog.answer(true, DialogAnswer.Kind.WRITE))
         // And a new write's dialog is not mixed up with it.
         val next = dialog.open()
-        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true))
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true, DialogAnswer.Kind.WRITE))
         assertEquals(true, withTimeout(5_000) { dialog.await(next) })
     }
 
@@ -114,7 +114,7 @@ class DialogAnswerTest {
         val wait = dialog.open()
         val writer = async(Dispatchers.Default) { dialog.await(wait) }
         withTimeout(5_000) { while (!dialog.isWaiting) delay(5) }
-        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true))
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true, DialogAnswer.Kind.WRITE))
         assertEquals(true, withTimeout(5_000) { writer.await() })
     }
 
@@ -122,9 +122,9 @@ class DialogAnswerTest {
     fun theDeferredStaysUnusedAfterCompletionAndCompletesOnce() = runBlocking {
         val dialog = DialogAnswer()
         val wait: CompletableDeferred<Boolean> = dialog.open()
-        dialog.answer(true)
+        dialog.answer(true, DialogAnswer.Kind.WRITE)
         assertTrue(wait.isCompleted)
-        assertEquals(DialogAnswer.Delivered.NOBODY, dialog.answer(false))
+        assertEquals(DialogAnswer.Delivered.NOBODY, dialog.answer(false, DialogAnswer.Kind.WRITE))
     }
 
     @Test
@@ -132,7 +132,7 @@ class DialogAnswerTest {
         val dialog = DialogAnswer()
         // A Trash dialog whose launcher was disposed (the screen left) never answers: nothing of it is kept here, so the write dialog is not affected.
         val wait = dialog.open()
-        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true))
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true, DialogAnswer.Kind.WRITE))
         assertEquals(true, withTimeout(5_000) { dialog.await(wait) })
     }
 
@@ -152,5 +152,52 @@ class DialogAnswerTest {
         assertEquals("Trash, Restore, Favorites and Delete through the other one", 1, Regex("""\blaunch\(pending\.intentSender\)""").findAll(media).count())
         assertEquals("write launcher feeds launchWrite, other launcher feeds launch", 1, Regex("""launchWrite = \{ writeLauncher\.launch\(""").findAll(media).count())
         assertEquals(1, Regex("""launch = \{ otherLauncher\.launch\(""").findAll(media).count())
+    }
+
+    @Test
+    fun aWriteDialogThatCouldNotBeShownLeavesTheEarlierOnesWaitAndItsAllowReachesIt() = runBlocking {
+        val dialog = DialogAnswer()
+        // The first write dialog is up and its write waits for it.
+        val first = async(Dispatchers.Default) { dialog.ask(Dispatchers.Unconfined, launch = {}) }
+        withTimeout(5_000) { while (!dialog.isWaiting) delay(5) }
+        // A second write's dialog cannot be shown (the activity is going): "could not ask", and nothing of it runs.
+        var shown = false
+        assertNull(dialog.ask(Dispatchers.Unconfined, launch = { throw IllegalStateException("no activity") }, shown = { shown = true }))
+        assertFalse(shown)
+        assertTrue("the first dialog is still waited for", dialog.isWaiting)
+        assertFalse("and was not answered no", first.isCompleted)
+        // The user's Allow on the first dialog reaches its write.
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(true, DialogAnswer.Kind.WRITE))
+        assertEquals(true, withTimeout(5_000) { first.await() })
+    }
+
+    @Test
+    fun aWriteDialogThatIsShownOpensItsWaitAfterTheLaunch() = runBlocking {
+        val dialog = DialogAnswer()
+        val steps = ArrayList<String>()
+        val write = async(Dispatchers.Default) {
+            dialog.ask(Dispatchers.Unconfined, launch = { steps += "launch:" + dialog.isWaiting }, shown = { steps += "shown:" + dialog.isWaiting })
+        }
+        withTimeout(5_000) { while (!dialog.isWaiting) delay(5) }
+        assertEquals("no wait while it launches; the wait is open when it is shown", listOf("launch:false", "shown:true"), steps)
+        assertEquals(DialogAnswer.Delivered.TO_WAITER, dialog.answer(false, DialogAnswer.Kind.WRITE))
+        assertEquals(false, withTimeout(5_000) { write.await() })
+    }
+
+    @Test
+    fun theLauncherOfAnAnswerIsAlwaysSaidNeverTakenToBeTheWrites() {
+        // A default would make a caller that forgets the kind hand a Trash dialog's answer to a waiting write (the unsafe side).
+        val answer = DialogAnswer::class.java.declaredMethods.filter { it.name.startsWith("answer") }
+        assertEquals(listOf("answer"), answer.map { it.name })
+        assertEquals(listOf(Boolean::class.javaPrimitiveType, DialogAnswer.Kind::class.java), answer.single().parameterTypes.toList())
+    }
+
+    @Test
+    fun theWriteRequestOpensItsWaitOnlyThroughAsk() {
+        val media = SourceScan.code(SourceScan.files().single { it.first == "actions/MediaActions.kt" }.second)
+        val at = media.indexOf("private suspend fun askWrite(")
+        val body = media.substring(at, SourceScan.close(media, media.indexOf('{', at)))
+        assertTrue(body.contains("DIALOG.ask(Dispatchers.Main.immediate, launch = { launchWrite(request.intentSender) }, shown = { asking?.value = true })"))
+        assertFalse("no wait is opened before the launch", Regex("""DIALOG\.(open|close|await)\(""").containsMatchIn(media))
     }
 }

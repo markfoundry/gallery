@@ -57,7 +57,7 @@ Options, with counts:
 
 Recommended: the first. "Private" here means what the privacy policy says (nothing leaves the phone except model downloads you choose and a cloud backup you set up, encrypted first); do not write "secure" or "safe".
 
-## 4. Full description (4,000 characters or less; this text is 2,255)
+## 4. Full description (4,000 characters or less; this text is 2,363 with its line breaks, each `<app name>` counted as its 10 characters)
 
 Plain text. Play's full description allows only some formatting; which tags are accepted is UNVERIFIED (not read), so this uses short lines and hyphens only. No emoji. No capitals except at sentence starts. Replace `<app name>`.
 

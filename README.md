@@ -251,8 +251,8 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 | Music and audio | Only for Library > Audio | The first time you open Audio |
 | Media management (optional) | To move, delete and edit without a prompt each time | Offered once. You allow it in Android's settings |
 | Fingerprint or face | To open the Vault | No prompt |
-| Notifications | Only for a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start | When you tap Scan now, Back up now or Convert. A Free up space check, a copy from a drive and a model download do not ask for it; their notification shows only if notifications are allowed |
-| Work in the background | To finish a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start, with a notification | No prompt |
+| Notifications | To show the progress of a scan, a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model download | On Android 13 and newer, when you tap Scan now in People, Smart search or Live Text (or Resume in the last two), Convert in Cleanup > Save space, or Back up now. Each of those runs the same if you say no; only its notification is hidden. Convert to HEIC and Compress on photos you chose, an automatic backup, Back up again, a retry, a Free up space check, a copy from a drive and a model download never ask for it; their notification shows only if notifications are allowed |
+| Work in the background | To keep a scan, a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model download going after you leave the app, with a notification while it runs in the foreground | No prompt |
 | Internet | For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first | Nothing connects until you tap Download on a sheet, turn on Allow model downloads, or allow a cloud backup bucket |
 
 **What Photos keeps on the phone**
@@ -270,9 +270,9 @@ None of it is backed up by Android. Uninstalling Photos removes all of it. The f
 **What never happens**
 
 - No connection except a model download you chose and a cloud backup you set up. No account, no server of ours.
-- No cookies, no identifier and no photo data in any request.
+- No cookies in any request. A model download sends no identifier and no photo data. A cloud backup sends your photos and videos with their thumbnails and an index of them, all encrypted on this phone first, and its requests carry the key ID and the folder name (see the top of this page).
 - No ads, analytics or crash reports.
-- Your faces, names, tags and searches are never sent anywhere. Your photos and videos leave the phone only in a cloud backup you set up, encrypted on this phone first.
+- Your faces, the names you give people, your tags and your searches are never sent anywhere. Your photos and videos leave the phone only in a cloud backup you set up, encrypted on this phone first.
 
 Inside the app, **Settings > Privacy** lists every permission (read from Android, not typed in) and every file the app keeps, with its size.
 

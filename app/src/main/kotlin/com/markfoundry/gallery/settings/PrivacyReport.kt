@@ -37,10 +37,11 @@ object PrivacyReport {
         put(P + "ACCESS_MEDIA_LOCATION", Known(Kind.LOCATION, "Photo locations", "To show where a photo was taken and to group trips; places stay in a local index on this phone"))
         put(P + "MANAGE_MEDIA", Known(Kind.MEDIA_MANAGEMENT, "Media management", "To move and delete without a prompt each time"))
         for (p in listOf("USE_BIOMETRIC", "USE_FINGERPRINT")) put(P + p, Known(Kind.BIOMETRIC, "Fingerprint or face", "To open the Vault"))
-        put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "Only for a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start"))
-        // People "Scan now", "Back up now", the Free up space check, Copy to phone and model downloads: a foreground service with a notification, and the wake lock WorkManager holds while it runs.
+        put(P + "POST_NOTIFICATIONS", Known(Kind.NOTIFICATIONS, "Notifications", "To show the progress of a scan, a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model download"))
+        // The nine foreground uses (docs/play/PERMISSIONS.md section 5): the three Scan now, a conversion in Cleanup, Convert or Compress of a selection, a model
+        // download, a backup, Copy to phone and the Free up space check. A foreground service with a notification, and the wake lock WorkManager holds while it runs.
         for (p in listOf("FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "FOREGROUND_SERVICE_SPECIAL_USE", "WAKE_LOCK")) {
-            put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To finish a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start, with a notification"))
+            put(P + p, Known(Kind.BACKGROUND, "Work in the background", "To keep a scan, a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model download going after you leave the app, with a notification while it runs in the foreground"))
         }
         // Model downloads (owner decision 12-25): the connection, and WorkManager's wait for Wi-Fi. One row, one reason.
         for (p in listOf("INTERNET", "ACCESS_NETWORK_STATE")) put(P + p, Known(Kind.INTERNET, "Internet", INTERNET_WHY))
@@ -65,8 +66,12 @@ object PrivacyReport {
 
     const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.$KEY_ID_CLAUSE$FOLDER_CLAUSE"
 
-    /** What a model download itself does, for the sheets about downloads (the cloud backup is not part of them): the owner's sentence of 25 Dec 2026. */
-    const val DOWNLOAD_SENTENCE = "${AppInfo.NAME} can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier."
+    /**
+     * What a model download itself sends (the owner's words of 25 Dec 2026), and then every connection the app makes, in the words of About's Network
+     * row (AboutText): the "Allow all model downloads?" dialog must not say downloads are the only ones while a cloud backup can connect too.
+     */
+    const val DOWNLOAD_SENTENCE = "A model download never sends your photos, data or any identifier. The only connections ${AppInfo.NAME} makes are a model download you allowed and, " +
+        "only if you set one up and allow it, a cloud backup to a bucket of your own."
 
     fun statement(requested: List<String>): Statement =
         if (offline(requested)) {
@@ -166,7 +171,7 @@ object PrivacyReport {
         Stored(StoreGroup.INDEXES, Folder.DATABASES, "cleanup_index.db", "Fingerprints of photos, to find duplicates, similar shots and blur"),
         Stored(StoreGroup.INDEXES, Folder.FILES, "places/locations.bin", "Where photos were taken, read from the photos, for Trips"),
         // WorkManager keeps its database in no_backup/ from Android 6 on (this app needs 11).
-        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "androidx.work.workdb", "Android's list of background work, for a scan, a backup or a model download you start"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "androidx.work.workdb", "Android's list of background work: scans, conversions and compresses, backups, Free up space checks, copies from a drive and model downloads"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "settings.json", "Settings, and whether the first-run steps (the question about the smart features, the tour) were shown"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "album_prefs.json", "Pinned, hidden and sorted albums"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "virtual_albums.json", "Albums you make and the photos in them"),

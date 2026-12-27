@@ -6,8 +6,8 @@ Photos (working name), version 0.1. Written 25 December 2026.
 
 - **Photos collects nothing.** Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent. The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but Photos does not encrypt it, so keep anything private out of it. There is no server of ours to send anything to.
 - **Model downloads are off until you allow one.** Photos asks on a sheet that names the files, their sizes, where they come from and what is sent. After that the model runs on the phone without a connection.
-- **What it makes stays on your phone,** in the app's own storage. Android does not back it up, and uninstalling Photos removes it.
-- **No third party gets any data.** No account, no ads, no analytics, no crash reports.
+- **What it makes is kept on your phone,** in the app's own storage. Android does not back it up, and uninstalling Photos removes it. A cloud backup you set up is the one exception: besides the files it copies, it sends their thumbnails and an index of them (names, folders, file types, sizes, dates, dimensions, a fingerprint of each file, and whether its folder is one you blur), all encrypted on this phone first.
+- **No account, no ads, no analytics, no crash reports.** The only outside parties your phone talks to are the model file hosts, when you download a model, and the storage provider you chose, which gets a cloud backup you set up, encrypted.
 
 This page matches what the app shows under **Settings > Privacy**. That page reads the permission list from Android while the app runs, and lists every file below with its size.
 
@@ -20,8 +20,8 @@ This page matches what the app shows under **Settings > Privacy**. That page rea
 | `READ_MEDIA_AUDIO` | Music and audio | Only for Library > Audio | The first time you open Audio (Android 13 and newer; before that the storage permission covers it) |
 | `MANAGE_MEDIA` (optional, Android 12 and newer) | Media management | To move, delete and edit without a prompt each time. Deletes still go to Trash first | Offered once. You allow it in Android's settings, or not |
 | `USE_BIOMETRIC` | Fingerprint or face | To open the Vault | No prompt |
-| `POST_NOTIFICATIONS` | Notifications | Only for a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start | When you tap Scan now, Back up now or Convert (Android 13 and newer). A backup or a conversion runs the same if you say no; only its notification is hidden. A Free up space check, a copy from a drive and a model download do not ask for it; their notification shows only if notifications are allowed |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK` | Work in the background | To finish a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start, with a notification | No prompt |
+| `POST_NOTIFICATIONS` | Notifications | To show the progress of a scan, a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model download | On Android 13 and newer, when you tap Scan now in People, Smart search or Live Text (or Resume in the last two), Convert in Cleanup > Save space, or Back up now. Each of those runs the same if you say no; only its notification is hidden. Convert to HEIC and Compress on photos you chose, an automatic backup, Back up again, a retry, a Free up space check, a copy from a drive and a model download never ask for it; their notification shows only if notifications are allowed |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK` | Work in the background | To keep a scan, a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model download going after you leave the app, with a notification while it runs in the foreground | No prompt |
 | `...DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Internal messages | Added by an Android library so the app can talk to itself. Other apps cannot use it | No prompt |
 | `INTERNET`, `ACCESS_NETWORK_STATE` | Internet | For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first | Nothing connects until you tap Download on a sheet, turn on Allow model downloads, or allow a cloud backup bucket |
 
@@ -41,7 +41,7 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `stats-cache.json` | no_backup | The last Stats numbers: counts by year and day, folders, formats and cameras |
 | `places/locations.bin` | files | Where photos were taken, read from the photos, for Trips |
 | `tag-labels.bin` | no_backup | Numbers for about 60 everyday words (beach, food, receipt...), made on this phone from the Smart search model, to suggest tags. Exists only after Smart search is set up |
-| `androidx.work.workdb` | no_backup | Android's list of background work, for a scan, a backup or a model download you start |
+| `androidx.work.workdb` | no_backup | Android's list of background work: scans, conversions and compresses, backups, Free up space checks, copies from a drive and model downloads |
 | `drive-copy-request.json` | no_backup | The names (and Android's ids) of the photos and videos a Copy to phone from a drive is copying, kept only until it is done, so it can go on if Android closes the app. No photo content |
 | `backup-ledger.db` | no_backup | Which photos were copied to your backup folder or drive, and when: the photo's folder, name, size and date, and the name it was given there, the files the drive refused for their size, and how the last run ended. No photo content |
 
@@ -63,6 +63,15 @@ All of it is in the app's private storage, which other apps cannot read. Android
 | `backup.json` | files | Where your backup goes, which folders it takes, how it arranges them, and whether it starts when you open the app |
 
 Each of these may also have a `.tmp` copy while it is saved, and, for the tags database, a `.bak`, `.bak2` or `.bak3` copy (with its journal files) and a `.kept` marker if it was ever found damaged. The databases may have their usual `-journal`, `-wal` and `-shm` files next to them.
+
+**Cloud backup** (only after you set one up)
+
+| File | Folder | What it holds |
+|---|---|---|
+| `cloud.json` | files | Where the cloud backup goes (endpoint, region, bucket, folder), which bucket you allowed, and the charging rule. No key and no code |
+| `cloud-secrets.bin` | no_backup | The backup's key ID, application key, recovery code and the master key that opens the backed-up files, sealed with a key held in the Android Keystore |
+| `cloud-index.journal` | no_backup | Entries of files just sent that are not in the bucket's encrypted list yet, each one encrypted |
+| `cloud-state.json` | no_backup | The backup's bookkeeping: unfinished uploads, when its list was last checked against the bucket, files found missing, the next list number. Nothing secret |
 
 **People** (only after you turn it on)
 
@@ -139,6 +148,8 @@ Any other host is refused. A redirect is checked again, hop by hop, and at most 
 - It runs as background work with a notification, and does not need the notification permission. It continues after the app is closed, resumes where it stopped when the server allows, tries again with growing waits if the connection drops, and you can stop it. Cancel in the app deletes the unfinished file and its record; a file of the model that was already finished and checked stays (Settings > Privacy > Downloaded models deletes it). Pause in the notification keeps the unfinished file for later.
 - After a restart of the phone, a waiting download continues the next time you open Photos.
 
+**The cloud backup** (`docs/CLOUD_BACKUP.md`). Off until you set it up in Library > Back up photos and allow the exact address and bucket on a sheet that says what is sent. It runs after you tap Back up now (never when you open the app: that is for drives), goes on by itself after Android stopped it, and tries again up to six times within an hour when the bucket could not be reached. It waits for an unmetered network (usually Wi-Fi) and, unless you turn that off, the charger. It connects only to the address you allowed, over `https` on port 443, and follows no redirect. What goes there is encrypted on this phone with the backup's own key, which the phone keeps sealed and the bucket gets only locked by your recovery code: each photo and video, a thumbnail of each when Android can make one, and an index of them (names, folders, file types, sizes, dates, dimensions, a fingerprint of each file, and whether its folder is one you blur). The bucket also gets one small plain file with the format version and a check value that cannot be turned back into the code. Your provider can see the key ID and the folder name (above), how many files there are, the exact size of each and when each was written, and your IP address. The application key and the recovery code are never sent. This version never deletes anything in the bucket: Stop using this bucket makes Photos forget it on this phone, and what is in the bucket stays there.
+
 **What never happens.** No connection at all while Allow model downloads is off, no sheet was accepted and no cloud backup is allowed. No analytics, crash reports, update checks or links to the web. Searching, People, editing and every other feature use no connection. The video and audio players, and the readers that look at a photo's or clip's details, are only ever handed files on the phone (`file` and `content` addresses); anything else is refused before it is opened.
 
 **The emoji font (not Photos' code).** Android's emoji library (`androidx.emoji2`, started by the app's startup component) may ask the phone's font provider app (on most phones with Google services, Google Play services) for a current emoji font. That request is made to the font provider through Android, not by Photos: the library's code (emoji2 1.7.0 and the font-provider code of androidx.core) contains no network classes, and it hands over nothing of yours. What the font provider app itself downloads, and from where, is its own business and was not observed here.
@@ -172,17 +183,17 @@ Your photos live in Android's shared library, which your camera and other apps u
 - **Move to folder** moves the file.
 - **Move to Vault** takes the photo out of the library: the encrypted copy is checked first, then the original goes to Trash.
 - **Copy to phone**, from a drive you added, adds new files under Pictures (a video under Pictures or Movies). Nothing on the drive is changed.
-- **Back up photos** only reads your library. It writes copies to the folder or drive you chose, and never changes or deletes anything on the phone.
+- **Back up photos** only reads your library. It writes copies to the folder or drive you chose, or, encrypted, to the bucket of your own you set up, and never changes or deletes anything on the phone.
 
 Dates set with **In Photos only** never touch the file.
 
 ## What never happens
 
-- Nothing connects except a model download you chose (see above).
+- Nothing connects except a model download you chose and a cloud backup you set up and allowed (see above).
 - No account, no sign-in, no server of ours.
 - No ads, analytics, tracking or crash reports.
 - No Android cloud backup or device transfer of the app's data.
-- Your face data, names, tags, searches and settings are never sent anywhere. Your photos and videos leave the phone only in a cloud backup you set up, encrypted on this phone first.
+- Your face data, the names you give people, your tags, ratings and searches are never sent anywhere, and your settings only as far as a cloud backup needs them to reach your bucket (its address, the bucket's name and the folder name). Your photos and videos leave the phone only in a cloud backup you set up, encrypted on this phone first, with their thumbnails and an encrypted index of them.
 
 A few more things the app does to keep data in place:
 
@@ -194,7 +205,7 @@ A few more things the app does to keep data in place:
 ## Drives and backup
 
 - **You choose where.** A drive, card or folder is added with Android's folder picker. Android then lets Photos read that one folder (for a backup destination, also write to it). Photos sees nothing else on the drive. Remove it under Library > Drives and folders, or stop using a backup destination in Back up photos, and Photos gives the permission back.
-- **A backup goes only there.** Copies are written to the folder you picked and nowhere else. Inside it, Photos makes a folder called "Photos backup" with an empty `.nomedia` file, so the gallery does not list the copies as a second set of photos. A copy is written under a temporary name, read back from the drive and checked against the original, and only then renamed. A file already there is never written over. While photos you chose for the Vault are still in your library waiting to move to Trash, nothing is copied, so no photo is backed up without its protection.
+- **A drive backup goes only there.** Copies are written to the folder you picked and nowhere else. Inside it, Photos makes a folder called "Photos backup" with an empty `.nomedia` file, so the gallery does not list the copies as a second set of photos. A copy is written under a temporary name, read back from the drive and checked against the original, and only then renamed. A file already there is never written over. While photos you chose for the Vault are still in your library waiting to move to Trash, nothing is copied, so no photo is backed up without its protection.
 - **The list of what was copied** (`backup-ledger.db`) holds each photo's folder, name, size and date, and the name it was given at the destination, the files the drive refused for their size, and how the last run ended. It holds no photo content and is not backed up by Android.
 - **A backup runs without the notification.** If you do not allow notifications, it still runs; only the progress notice is hidden.
 - **Copy to phone from a drive** runs as work Android keeps going after you leave the app, with its own notification (a count and a Stop button, never a name). If you do not allow notifications it still runs.
@@ -217,13 +228,14 @@ A few more things the app does to keep data in place:
 | Which downloads you allowed | Settings > Privacy > Allow model downloads, turned off |
 | Recent searches | Settings > Privacy > Clear recent searches |
 | The Vault | Vault settings > Delete Vault |
+| A cloud backup | Library > Back up photos > Stop using this bucket: Photos forgets the bucket, its key and the recovery code on this phone. It deletes nothing in the bucket (this version never deletes there), so delete the copies with your provider's own tools |
 | Everything Photos keeps | Android Settings > Apps > Photos > Storage > Clear storage, or uninstall Photos |
 
-Clearing storage or uninstalling removes every file listed above, the Vault and face data included. It does not touch your photos in the shared library, or export and backup files you saved elsewhere.
+Clearing storage or uninstalling removes every file listed above, the Vault and face data included. It does not touch your photos in the shared library, export and backup files you saved elsewhere, or the copies in a cloud backup's bucket. It does remove that backup's key and recovery code from the phone: only the code you wrote down opens the backup then.
 
 ## Third parties
 
-No third party receives any of your data. The code that opens a connection is one file, and tests fail if other code does, or if a networking or analytics library is added. The only parties your phone talks to are the file hosts above, and only when you download a model. They see your IP address and the file you asked for. The two face models for People are inside the app. The Smart search, Live Text and Cutout models are downloaded after you say yes, or added by you. Their licences are in [NOTICE](NOTICE).
+No third party gets your data from Photos except the storage provider you chose for a cloud backup, and that only encrypted. The code that opens a connection is in one place (`net/`), and tests fail if other code does, or if a networking or analytics library is added. The only parties your phone talks to are the file hosts above, when you download a model (they see your IP address and the file you asked for), and that provider, when a cloud backup you set up runs (it sees what is said in the cloud backup paragraph above). The two face models for People are inside the app. The Smart search, Live Text and Cutout models are downloaded after you say yes, or added by you. Their licences are in [NOTICE](NOTICE).
 
 ## Questions
 

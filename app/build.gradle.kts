@@ -120,7 +120,7 @@ android {
             it.inputs.file("src/main/AndroidManifest.xml").withPropertyName("manifest")
             it.inputs.file("src/main/res/xml/network_security_config.xml").withPropertyName("networkConfig")
             it.inputs.file("../tools/play/release-manifest.reviewed.txt").withPropertyName("reviewedManifest")
-            it.inputs.files("../README.md", "../PRIVACY.md", "../NOTICE", "../site/index.html", "../docs").withPropertyName("claims")
+            it.inputs.files("../README.md", "../PRIVACY.md", "../NOTICE", "../site", "../docs").withPropertyName("claims")
         }
     }
 }

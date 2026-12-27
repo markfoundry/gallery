@@ -1,6 +1,8 @@
 package com.markfoundry.gallery
 
 import java.io.File
+import java.util.Base64
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,6 +36,10 @@ class SiteMarkTest {
 
     @Test
     fun theFaviconIsAnInlineImageOfTheSameTile() {
-        assertEquals("one inline favicon, and no file to load", 1, Regex("""<link rel="icon" type="image/png" href="data:image/png;base64,[A-Za-z0-9+/=]{500,}"""").findAll(page).count())
+        val links = Regex("""<link rel="icon" type="image/png" href="data:image/png;base64,([A-Za-z0-9+/=]{500,})"""").findAll(page).toList()
+        assertEquals("one inline favicon, and no file to load", 1, links.size)
+        // The bytes of site/favicon.png, which round5.sh writes and site_inline.py puts inline: a page left with an older favicon fails here.
+        val inline = Base64.getDecoder().decode(links.single().groupValues[1])
+        assertArrayEquals("site/index.html carries another favicon than site/favicon.png: run tools/icon3d/site_inline.py", File(repo, "site/favicon.png").readBytes(), inline)
     }
 }

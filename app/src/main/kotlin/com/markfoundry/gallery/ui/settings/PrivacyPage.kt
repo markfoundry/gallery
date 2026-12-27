@@ -86,9 +86,9 @@ fun readPackageFacts(context: Context): PackageFacts {
 
 /**
  * The statement card (design 5.44): what the installed app can do on the network, read from its own permissions. With the
- * internet permission (every build that downloads models) it says the honest sentence: connects only to download model files
- * you choose, never sends photos, data or an identifier. A build without it says it cannot connect at all. Either way the
- * button opens the system App info page so it can be checked.
+ * internet permission (every build that downloads models) it says the honest sentence: connects to download model files
+ * you choose and, only if set up and allowed, to back up to a bucket of the user's own, never sends an identifier. A build
+ * without it says it cannot connect at all. Either way the button opens the system App info page so it can be checked.
  */
 @Composable
 fun InternetCard(requested: List<String>, onAppInfo: () -> Unit) {

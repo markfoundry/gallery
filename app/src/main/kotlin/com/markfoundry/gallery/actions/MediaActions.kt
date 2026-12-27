@@ -282,24 +282,30 @@ class MediaActions internal constructor(
         override fun changed() = this@MediaActions.changed()
     }
 
-    /** How many system dialogs this launched have been answered: a caller that waits on a Trash or Restore dialog reads it to know the answer came. */
-    @Volatile
-    var answered: Int = 0
-        private set
+    private val others = OtherAnswers()
+
+    /**
+     * How many Trash, Restore, Favorites or Delete dialogs this launched have been answered: a caller that waits on a Trash or Restore dialog reads it
+     * to know the answer came. A write dialog's answer is not counted ([OtherAnswers]).
+     */
+    val answered: Int get() = others.count
 
     /** How many Trash, Restore, Favorites or delete requests could not be shown at all (no dialog opened): a caller that waits on one ends at once. */
     @Volatile
     var unasked: Int = 0
         private set
 
-    /** Called (on the main thread) after any dialog this launched is answered: a Trash request of a conversion that gave up waiting settles on it. */
+    /**
+     * Called (on the main thread) after a Trash, Restore, Favorites or Delete dialog this launched is answered, never after a write dialog: a Trash
+     * request of a conversion that gave up waiting settles on it.
+     */
     @Volatile
     var onAnswered: (() -> Unit)? = null
 
     /** Any system dialog this launched answered, through the launcher of [kind]. */
     internal fun onSystemResult(ok: Boolean, kind: DialogAnswer.Kind) {
-        answered++
-        ProcessDialogs.ANSWERED.incrementAndGet()
+        // Only a Trash, Restore, Favorites or Delete answer counts for their waits: a write answered while one of them is open must not end it.
+        val endsAWait = others.record(kind)
         // The wait may have been started by another MediaActions (the screen was recreated while Android was asking): the answer is the process's.
         val delivered = DIALOG.answer(ok, kind)
         ActionText.lostAnswer(delivered, asked = asking?.value == true, allowed = ok)?.let { text ->
@@ -308,7 +314,7 @@ class MediaActions internal constructor(
         // Only a write dialog's answer ends "a write dialog is up": a Trash dialog answering must not clear it for a write dialog still showing.
         if (kind == DialogAnswer.Kind.WRITE) asking?.value = false
         changed()
-        onAnswered?.invoke()
+        if (endsAWait) onAnswered?.invoke()
     }
 
     /**
@@ -325,13 +331,8 @@ class MediaActions internal constructor(
      */
     private suspend fun askWrite(items: List<MediaItem>): Boolean? {
         val request = runCatching { MediaStore.createWriteRequest(resolver, items.map { it.uri }) }.getOrNull() ?: return null
-        val answer = DIALOG.open()
-        val shown = withContext(Dispatchers.Main.immediate) {
-            runCatching { launchWrite(request.intentSender) }.isSuccess.also { ok ->
-                if (ok) asking?.value = true else DIALOG.close(answer)
-            }
-        }
-        return if (shown) DIALOG.await(answer) else null
+        // The wait opens only once the dialog showed: a launch that fails must not answer an earlier write dialog still up with "no".
+        return DIALOG.ask(Dispatchers.Main.immediate, launch = { launchWrite(request.intentSender) }, shown = { asking?.value = true })
     }
 
     private fun collectionOf(item: MediaItem): Uri =
@@ -614,6 +615,25 @@ class MediaActions internal constructor(
 internal object ProcessDialogs {
     val ANSWERED = AtomicInteger()
     val UNASKED = AtomicInteger()
+}
+
+/**
+ * The answers that end a wait on a Trash, Restore, Favorites or Delete dialog ([DialogAnswer.Kind.OTHER]): one [MediaActions]' own [count], and
+ * [process] ([ProcessDialogs.ANSWERED]) for waits that outlive their screen. A write dialog's answer goes to the write that asked ([DialogAnswer])
+ * and is not counted here, so a write answered while a Trash, Restore or Delete wait is open never ends that wait early.
+ */
+internal class OtherAnswers(private val process: AtomicInteger = ProcessDialogs.ANSWERED) {
+    private val own = AtomicInteger()
+
+    val count: Int get() = own.get()
+
+    /** True (and counted) when the answer that came back through the launcher of [kind] ends such a wait. */
+    fun record(kind: DialogAnswer.Kind): Boolean {
+        if (kind != DialogAnswer.Kind.OTHER) return false
+        own.incrementAndGet()
+        process.incrementAndGet()
+        return true
+    }
 }
 
 /**
