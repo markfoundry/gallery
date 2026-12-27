@@ -7,6 +7,7 @@ import java.text.NumberFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.CancellationException
 
 /** A Free up space notification: counts only, never a photo's name or the drive's, so it is safe on the lock screen. */
 data class FreeUpNotice(val title: String, val text: String, val done: Int, val total: Int) {
@@ -47,14 +48,35 @@ object FreeUpNotices {
 
 /**
  * The line a permanent delete's confirm adds when items Free up space moved to Trash are among those to be deleted (design 4.4):
- * how many, when their copies were checked and against which drive, and whether that drive was looked at just now. It states a
- * past check, never that a copy is there now: a drive can be changed or lost after it was read.
+ * how many, when their copies were checked and against which drive, and whether that drive was looked at just now; and how many
+ * it moved there after they changed, which have no checked copy. It states a past check, never that a copy is there now: a drive
+ * can be changed or lost after it was read. [ofOne]: the confirm is for one photo (the viewer), so it speaks of "this photo".
+ * [looking]: the drive's listing is being read for this confirm, so the line says so instead of what it found.
  */
 object FreeUpTrashText {
-    fun confirmLine(note: FreeUpTrashNote, locale: Locale = Locale.getDefault(), zone: TimeZone = TimeZone.getDefault()): String {
+    fun confirmLine(
+        note: FreeUpTrashNote,
+        locale: Locale = Locale.getDefault(),
+        zone: TimeZone = TimeZone.getDefault(),
+        ofOne: Boolean = false,
+        looking: Boolean = false,
+    ): String {
         val nf = NumberFormat.getIntegerInstance(locale)
+        val parts = ArrayList<String>()
+        if (note.count > 0) parts += freedLines(note, nf, locale, zone, ofOne, looking)
+        if (note.changed > 0) {
+            parts += when {
+                ofOne -> "It was moved here by Free up space after it changed: it has no checked copy."
+                else -> "${nf.format(note.changed)} of these ${if (note.changed == 1) "was" else "were"} moved here by Free up space after ${if (note.changed == 1) "it" else "they"} changed: ${if (note.changed == 1) "it has" else "they have"} no checked copy."
+            }
+        }
+        return parts.joinToString(" ")
+    }
+
+    private fun freedLines(note: FreeUpTrashNote, nf: NumberFormat, locale: Locale, zone: TimeZone, ofOne: Boolean, looking: Boolean): List<String> {
         val one = note.count == 1
-        val drive = note.destination.ifBlank { "the drive they were backed up to" }
+        val copies = if (one) "copy" else "copies"
+        val drive = note.destination.ifBlank { if (one) "the drive it was backed up to" else "the drive they were backed up to" }
         val dates = DateFormat.getDateInstance(DateFormat.MEDIUM, locale).apply { timeZone = zone }
         val first = dates.format(Date(note.firstCheckedMs))
         val last = dates.format(Date(note.lastCheckedMs))
@@ -63,18 +85,71 @@ object FreeUpTrashText {
             first == last -> " on $first"
             else -> " between $first and $last"
         }
-        val freed = if (one) "1 of these was freed up." else "${nf.format(note.count)} of these were freed up."
+        val freed = when {
+            ofOne -> "Free up space moved this here."
+            one -> "1 of these was freed up."
+            else -> "${nf.format(note.count)} of these were freed up."
+        }
         val checked = if (one) "It was checked against its copy on $drive$`when`." else "They were checked against their copies on $drive$`when`."
+        val its = if (one) "its copy was" else "the copies were"
         val now = when {
-            !note.looked && note.destination.isBlank() -> listOf("The copies were not looked at now.")
-            !note.looked -> listOf("${note.destination} is not connected or could not be read, so the copies were not looked at now.")
+            looking && note.destination.isNotBlank() -> listOf("Looking at ${note.destination} now.")
+            !note.looked && note.destination.isBlank() -> listOf("${its.replaceFirstChar { it.uppercase() }} not looked at now.")
+            !note.looked -> listOf("${note.destination} is not connected or could not be read, so $its not looked at now.")
             note.notFound == 0 && note.notListed == 0 ->
                 listOf(if (one) "Just now ${note.destination} listed the copy with the same size." else "Just now ${note.destination} listed every copy with the same size.")
             else -> listOfNotNull(
-                if (note.notFound > 0) "Just now ${nf.format(note.notFound)} of the copies were missing on ${note.destination} or had another size." else null,
-                if (note.notListed > 0) "${nf.format(note.notListed)} of the copies could not be looked at." else null,
+                if (note.notFound > 0) (if (one) "Just now the copy was missing on ${note.destination} or had another size." else "Just now ${nf.format(note.notFound)} of the copies were missing on ${note.destination} or had another size.") else null,
+                if (note.notListed > 0) (if (one) "The copy could not be looked at." else "${nf.format(note.notListed)} of the copies could not be looked at.") else null,
             )
         }
-        return (listOf(freed, checked) + now).joinToString(" ")
+        return listOf(freed, checked) + now
+    }
+
+    /** When Free up space's list could not be read: the confirm asks and says so, rather than say nothing. */
+    const val UNKNOWN = "Free up space could not read its list, so it cannot say whether any of these were freed up."
+
+    /**
+     * The shell's line at start when photos Free up space moved to Trash had changed since their check (design 3.3), with
+     * [PUT_BACK]: tapping it asks Android to take them out of Trash (its dialog follows unless media management is on).
+     */
+    fun changedAtStart(n: Int, locale: Locale = Locale.getDefault()): String =
+        if (n == 1) "A photo changed while Free up space moved it to Trash, so it has no checked copy."
+        else "${NumberFormat.getIntegerInstance(locale).format(n)} photos changed while Free up space moved them to Trash, so they have no checked copy."
+
+    const val PUT_BACK = "Put back"
+}
+
+/**
+ * What a permanent delete's confirm shows from Free up space (the Trash screen and the viewer): its [note], or [unknown] when its
+ * list could not be read. Either one makes the confirm ask whatever the "confirm permanent delete" setting says ([ask]).
+ * [looking]: the quick note, shown while the drive's listing is read ([of] with look, which then takes its place).
+ */
+data class DeleteNote(val note: FreeUpTrashNote?, val unknown: Boolean = false, val looking: Boolean = false) {
+    /** The confirm's extra line; null when Free up space has nothing to say. */
+    fun line(ofOne: Boolean = false): String? = when {
+        unknown -> FreeUpTrashText.UNKNOWN
+        note != null -> FreeUpTrashText.confirmLine(note, ofOne = ofOne, looking = looking)
+        else -> null
+    }
+
+    companion object {
+        /** [engine]'s note for [ids], quick ([FreeUpEngine.trashNote]) or with the drive's listing ([FreeUpEngine.trashLook]). Never throws but to cancel. */
+        suspend fun of(engine: FreeUpEngine, ids: Collection<Long>, look: Boolean = false): DeleteNote = try {
+            DeleteNote(if (look) engine.trashLook(ids) else engine.trashNote(ids))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            DeleteNote(null, unknown = true)
+        }
+
+        /** The confirm asks: Free up space moved some of them there (or cannot tell), or the user asked to be asked. */
+        fun ask(note: DeleteNote, setting: Boolean): Boolean = note.note != null || note.unknown || setting
+
+        /** Whether the drive is worth a look for this confirm: some of them were freed up (a changed one has no copy to look at). */
+        fun looks(note: DeleteNote): Boolean = (note.note?.count ?: 0) > 0
+
+        /** What the confirm shows once the look ended: the looked note, or the quick one (not looked) when the look failed. */
+        fun after(quick: DeleteNote, looked: DeleteNote): DeleteNote = if (looked.note != null) looked else quick.copy(looking = false)
     }
 }

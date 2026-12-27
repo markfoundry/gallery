@@ -219,15 +219,44 @@ class FreeUpStoreTest {
     }
 
     @Test
-    fun aDriveSeenUnpluggedIsRememberedByItsVolumeAtMostOnceAMinute() {
+    fun aFailedSaveLeavesNoEarlierChoicesBehind() {
         val store = storeIn(tmp.root)
-        assertEquals(0L, store.awayAt("1234-ABCD"))
-        store.markAway("1234-ABCD", 1_000_000)
-        assertEquals(1_000_000L, storeIn(tmp.root).awayAt("1234-abcd"))
-        store.markAway("1234-ABCD", 1_030_000)
-        assertEquals(1_000_000L, store.awayAt("1234-ABCD"))
-        store.markAway("1234-ABCD", 1_070_000)
-        assertEquals(1_070_000L, store.awayAt("1234-ABCD"))
-        assertEquals(0L, store.awayAt("5678-EF01"))
+        val withFavourites = FreeUpOptions(includeFavourites = true)
+        assertTrue(store.saveOptions(withFavourites))
+        // The disk is full: the old file goes, the new one cannot be written. No choices are left to move by, in this run or the next.
+        File(store.dir, FreeUpStore.OPTIONS + ".tmp").mkdirs()
+        assertFalse(store.saveOptions(FreeUpOptions()))
+        assertNull(store.options())
+        assertNull(storeIn(tmp.root).options())
+        File(store.dir, FreeUpStore.OPTIONS + ".tmp").delete()
+        // The old file cannot even be deleted: in this run its choices are not believed.
+        assertTrue(store.saveOptions(withFavourites))
+        store.dir.setWritable(false)
+        try {
+            assertFalse(store.saveOptions(FreeUpOptions()))
+            assertNull(store.options())
+        } finally {
+            store.dir.setWritable(true)
+        }
+        assertTrue(store.saveOptions(FreeUpOptions()))
+        assertEquals(FreeUpOptions(), store.options())
+    }
+
+    @Test
+    fun aDriveSeenUnpluggedIsRememberedByItsVolumeAndBootAtMostOnceAMinute() {
+        val store = storeIn(tmp.root)
+        assertNull(store.awayAt("1234-ABCD"))
+        store.markAway("1234-ABCD", 1_000_000, boot = 7)
+        assertEquals(AwayNote(1_000_000, 7), storeIn(tmp.root).awayAt("1234-abcd"))
+        store.markAway("1234-ABCD", 1_030_000, boot = 7)
+        assertEquals(AwayNote(1_000_000, 7), store.awayAt("1234-ABCD"))
+        store.markAway("1234-ABCD", 1_030_000, boot = 8) // another start of the phone: noted at once
+        assertEquals(AwayNote(1_030_000, 8), store.awayAt("1234-ABCD"))
+        store.markAway("1234-ABCD", 1_100_000, boot = 8)
+        assertEquals(AwayNote(1_100_000, 8), store.awayAt("1234-ABCD"))
+        assertNull(store.awayAt("5678-EF01"))
+        // A note of round 2 (a bare time, no boot) says nothing.
+        File(store.dir, FreeUpStore.AWAY).writeText("""{"1234-abcd": 5000}""")
+        assertNull(storeIn(tmp.root).awayAt("1234-ABCD"))
     }
 }

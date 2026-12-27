@@ -256,6 +256,8 @@ class FreeUpMover(
                 // Not known: as if it were still in Trash, so it is never counted as back.
                 looked.isFailure -> r.stillInTrash()
                 row == null && !local.absenceIsGone(r.volume) -> r.stillInTrash()
+                // Gone while it was in Trash (an Empty trash at the same moment): freed, as recovery would say.
+                row == null && r.state == FreeUpState.IN_TRASH -> r.copy(state = FreeUpState.FREED, why = null, freedAt = now())
                 row == null -> r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.GONE)
                 !row.trashed -> r.copy(state = FreeUpState.PUT_BACK, why = r.why ?: FreeUpWhy.TAKEN_BACK)
                 else -> r.stillInTrash()
@@ -289,11 +291,28 @@ class FreeUpMover(
     } ?: 0
 
     /** Items whose bytes in Trash were not the checked ones (found by recovery) are taken out of Trash. Their count. */
-    suspend fun putBackChanged(requests: TrashRequests): Int = locked {
-        val items = store.all().filter { it.state == FreeUpState.LEFT && it.why == FreeUpWhy.CHANGED_WHILE_MOVED }
-            .filter { r -> runCatching { local.row(r.ref)?.trashed }.getOrNull() == true }
+    suspend fun putBackChanged(requests: TrashRequests): Int = tryPutBackChanged(requests) ?: 0
+
+    /** [putBackChanged], or null when another job held the engine (nothing was looked at). */
+    suspend fun tryPutBackChanged(requests: TrashRequests): Int? = locked {
+        val items = changedInTrash()
         if (items.isEmpty()) 0 else restore(items, requests).count { it.state == FreeUpState.PUT_BACK }
-    } ?: 0
+    }
+
+    /**
+     * The photos moved to Trash after they changed that are still in the very trash they were found in ([FreeUpRules.sameTrash]):
+     * one taken out by hand and trashed again later (by the Vault, say) is never put back. One MediaStore query; none on a failure.
+     */
+    fun changedInTrash(): List<FreeUpRecord> {
+        val left = store.all().filter { it.isChangedLeft }
+        if (left.isEmpty()) return emptyList()
+        val rows = try {
+            local.rows(left.map { it.ref })
+        } catch (e: IOException) {
+            return emptyList()
+        }
+        return left.filter { r -> rows[r.mediaId]?.let { FreeUpRules.sameTrash(r, it) } == true }
+    }
 
     private suspend fun <T> locked(block: suspend () -> T): T? {
         if (!running.tryEnter()) return null
@@ -363,8 +382,8 @@ internal object FreeUpGate {
                 when {
                     row == null && !local.absenceIsGone(r.volume) -> unread++
                     row == null -> settled += r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.GONE).also { left++ }
-                    // In Trash after a request of ours (an Allow that came late): ours only if its bytes there are the checked ones.
-                    row.trashed && r.askedOnce -> when (AfterMove.check(local, r, row, before = null)) {
+                    // In Trash soon after a request of ours (an Allow that came late): ours only if its bytes there are the checked ones.
+                    row.trashed && r.askedOnce && FreeUpRules.answers(r, row) -> when (AfterMove.check(local, r, row, before = null)) {
                         AfterMove.Verdict.SAME -> settled += r.copy(state = FreeUpState.IN_TRASH, why = null, trashedAt = nowMs, expiresSec = row.expiresSec).also { landedEarlier++ }
                         AfterMove.Verdict.CHANGED ->
                             r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.CHANGED_WHILE_MOVED, trashedAt = nowMs, expiresSec = row.expiresSec).let {

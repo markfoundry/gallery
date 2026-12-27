@@ -96,7 +96,7 @@ class FreeUpCountsTest {
             line(FreeUpTrashNote(1, "Stick")),
         )
         assertEquals(
-            "1 of these was freed up. It was checked against its copy on Stick on 27 Dec 2026. Stick is not connected or could not be read, so the copies were not looked at now.",
+            "1 of these was freed up. It was checked against its copy on Stick on 27 Dec 2026. Stick is not connected or could not be read, so its copy was not looked at now.",
             lines[0],
         )
         assertEquals(
@@ -108,7 +108,7 @@ class FreeUpCountsTest {
             "5 of these were freed up. They were checked against their copies on Stick on 27 Dec 2026. Just now 3 of the copies were missing on Stick or had another size. 2 of the copies could not be looked at.",
             lines[3],
         )
-        assertEquals("1 of these was freed up. It was checked against its copy on Stick. Stick is not connected or could not be read, so the copies were not looked at now.", lines[4])
+        assertEquals("1 of these was freed up. It was checked against its copy on Stick. Stick is not connected or could not be read, so its copy was not looked at now.", lines[4])
         // A past check, never a promise about now.
         lines.forEach { assertFalse(it, it.contains("only copy") || it.contains("copy is on") || it.contains("copies are on")) }
     }
@@ -119,4 +119,124 @@ class FreeUpCountsTest {
         assertEquals(listOf(2L, 1L), FreeUpCounts.freed(records).map { it.mediaId })
         assertEquals(listOf(3L), FreeUpCounts.noMatches(records, dest).map { it.mediaId })
     }
+
+    /** A row in Trash for [r] as Free up space left it, trashed [laterMs] after its expiry date's trash. */
+    private fun trashedRow(r: FreeUpRecord, size: Long = r.sizeBytes, laterMs: Long = 0) =
+        LocalRow(r.mediaId, size, r.modifiedMs / 1000, 7, trashed = true, expiresSec = r.expiresSec + laterMs / 1000, volume = "external_primary")
+
+    @Test
+    fun theNoteVouchesOnlyForRowsStillAsFreeUpSpaceLeftThem() {
+        val records = listOf(
+            rec(1, FreeUpState.IN_TRASH, expires = 2_000_000),
+            rec(2, FreeUpState.IN_TRASH, expires = 2_000_000), // put back, edited and trashed again
+            rec(3, FreeUpState.IN_TRASH, expires = 2_000_000), // put back and trashed again, unchanged
+            rec(4, FreeUpState.LEFT, FreeUpWhy.CHANGED_WHILE_MOVED, expires = 2_000_000), // changed while moved, still there
+            rec(5, FreeUpState.LEFT, FreeUpWhy.CHANGED_WHILE_MOVED, expires = 2_000_000), // ...then taken out and trashed again
+        )
+        val rows = mapOf(
+            1L to trashedRow(records[0]),
+            2L to trashedRow(records[1], size = 999),
+            3L to trashedRow(records[2], laterMs = 86_400_000),
+            4L to trashedRow(records[3]),
+            5L to trashedRow(records[4], laterMs = 60_000),
+        )
+        val ids = (1L..5L).toList()
+        val note = FreeUpCounts.trashNote(records, ids, dest, rows = rows)!!
+        assertEquals(1, note.count)
+        assertEquals(1, note.changed)
+        assertEquals(mapOf("p1" to 1000L), FreeUpCounts.trashCopies(records, ids, dest, rows))
+        assertEquals(listOf(2L, 3L), FreeUpCounts.notOursAnyMore(records, ids, rows).map { it.mediaId })
+        assertTrue(FreeUpCounts.notOursAnyMore(records, ids, rows).all { it.state == FreeUpState.LEFT && it.why == FreeUpWhy.PHOTO_CHANGED })
+        // Only the changed one: the confirm still asks, and says it has no checked copy.
+        val onlyChanged = FreeUpCounts.trashNote(records, listOf(4L), dest, rows = rows)!!
+        assertEquals(0, onlyChanged.count)
+        assertEquals(1, onlyChanged.changed)
+        // None of them as Free up space left them: no note at all.
+        assertNull(FreeUpCounts.trashNote(records, listOf(2L, 3L, 5L), dest, rows = rows))
+        // MediaStore did not answer: the records are counted as they are.
+        assertEquals(3, FreeUpCounts.trashNote(records, ids, dest, rows = null)!!.count)
+    }
+
+    @Test
+    fun theLineSaysWhichHaveNoCheckedCopyAndSpeaksOfOnePhotoInTheViewer() {
+        val uk = Locale.UK
+        val utc = TimeZone.getTimeZone("UTC")
+        val hour = 3_600_000L
+        fun line(note: FreeUpTrashNote, one: Boolean = false) = FreeUpTrashText.confirmLine(note, uk, utc, ofOne = one)
+        assertEquals("3 of these were moved here by Free up space after they changed: they have no checked copy.", line(FreeUpTrashNote(0, "", changed = 3)))
+        assertEquals("1 of these was moved here by Free up space after it changed: it has no checked copy.", line(FreeUpTrashNote(0, "", changed = 1)))
+        assertEquals(
+            "2 of these were freed up. They were checked against their copies on Stick on 27 Dec 2026. Stick is not connected or could not be read, so the copies were not looked at now. 1 of these was moved here by Free up space after it changed: it has no checked copy.",
+            line(FreeUpTrashNote(2, "Stick", now - hour, now - hour, changed = 1)),
+        )
+        assertEquals(
+            "Free up space moved this here. It was checked against its copy on Stick on 27 Dec 2026. Just now Stick listed the copy with the same size.",
+            line(FreeUpTrashNote(1, "Stick", now - hour, now - hour, looked = true), one = true),
+        )
+        assertEquals(
+            "Free up space moved this here. It was checked against its copy on Stick on 27 Dec 2026. Just now the copy was missing on Stick or had another size.",
+            line(FreeUpTrashNote(1, "Stick", now - hour, now - hour, looked = true, notFound = 1), one = true),
+        )
+        assertEquals("It was moved here by Free up space after it changed: it has no checked copy.", line(FreeUpTrashNote(0, "", changed = 1), one = true))
+        val start = FreeUpTrashText.changedAtStart(2, uk)
+        assertEquals("2 photos changed while Free up space moved them to Trash, so they have no checked copy.", start)
+        assertEquals("A photo changed while Free up space moved it to Trash, so it has no checked copy.", FreeUpTrashText.changedAtStart(1, uk))
+    }
+
+    /** An engine for the confirm's decision: its note, or a failure reading the store. */
+    private class NoteOnly(private val note: FreeUpTrashNote?, private val fails: Boolean = false) : FreeUpEngine by unsupported {
+        var looks = 0
+
+        override suspend fun trashNote(ids: Collection<Long>): FreeUpTrashNote? = if (fails) throw java.io.IOException("store") else note
+
+        override suspend fun trashLook(ids: Collection<Long>): FreeUpTrashNote? {
+            looks++
+            return note?.copy(looked = true)
+        }
+    }
+
+
+    @Test
+    fun aDeleteAsksForWhatFreeUpSpaceMovedOrCannotTellWhateverTheSetting() = kotlinx.coroutines.runBlocking {
+        val freed = FreeUpTrashNote(1, "Stick", now, now)
+        val none = DeleteNote.of(NoteOnly(null), listOf(1L))
+        assertFalse(DeleteNote.ask(none, setting = false)) // nothing of Free up space's, setting off: deleted at once
+        assertTrue(DeleteNote.ask(none, setting = true))
+        assertNull(none.line())
+        val moved = DeleteNote.of(NoteOnly(freed), listOf(1L))
+        assertTrue(DeleteNote.ask(moved, setting = false)) // the viewer's and the Trash screen's forced confirm
+        assertTrue(moved.line(ofOne = true)!!.startsWith("Free up space moved this here."))
+        val broken = DeleteNote.of(NoteOnly(null, fails = true), listOf(1L))
+        assertTrue(broken.unknown)
+        assertTrue(DeleteNote.ask(broken, setting = false)) // a store that cannot be read never deletes without asking
+        assertEquals(FreeUpTrashText.UNKNOWN, broken.line())
+        val engine = NoteOnly(freed)
+        assertTrue(DeleteNote.of(engine, listOf(1L), look = true).note!!.looked)
+        assertEquals(1, engine.looks)
+    }
+
+    @Test
+    fun theConfirmOpensWithThePastCheckAndSaysTheDriveIsBeingLookedAtUntilTheLookEnds() = kotlinx.coroutines.runBlocking {
+        val freed = DeleteNote.of(NoteOnly(FreeUpTrashNote(2, "Stick", now, now)), listOf(1L, 2L))
+        assertTrue(DeleteNote.looks(freed))
+        val quick = freed.copy(looking = true).line(ofOne = false)!!
+        assertTrue(quick, quick.contains("They were checked against their copies on Stick"))
+        assertTrue(quick, quick.endsWith("Looking at Stick now."))
+        assertFalse(quick, quick.contains("not connected")) // nothing is said about the drive before it was looked at
+        // A look that failed leaves the quick note, now saying the copies were not looked at.
+        val failed = DeleteNote.after(freed.copy(looking = true), DeleteNote(null, unknown = true))
+        assertTrue(failed.line()!!.endsWith("Stick is not connected or could not be read, so the copies were not looked at now."))
+        val looked = DeleteNote(FreeUpTrashNote(2, "Stick", now, now, looked = true))
+        assertEquals(looked, DeleteNote.after(freed.copy(looking = true), looked))
+        // Only freed-up items are worth a look: a changed one has no copy.
+        assertFalse(DeleteNote.looks(DeleteNote(FreeUpTrashNote(0, "Stick", changed = 1))))
+        assertFalse(DeleteNote.looks(DeleteNote(null, unknown = true)))
+    }
 }
+
+/** Every [FreeUpEngine] call throws: a fake overrides only what its test uses. */
+private val unsupported: FreeUpEngine = java.lang.reflect.Proxy.newProxyInstance(
+    FreeUpEngine::class.java.classLoader,
+    arrayOf(FreeUpEngine::class.java),
+    java.lang.reflect.InvocationHandler { _, _, _ -> throw UnsupportedOperationException() },
+) as FreeUpEngine

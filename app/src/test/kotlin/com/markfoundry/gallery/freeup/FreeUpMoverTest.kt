@@ -373,7 +373,7 @@ class FreeUpMoverTest {
     /** [ids] checked, and an earlier request for [asked] that was put back to checked when no answer came. */
     private fun askedBefore(ids: LongRange, asked: Long) {
         checked(ids)
-        store.put(store.get(dest.target, asked)!!.copy(batch = "m0/0", sentAt = clock.t - 600_000))
+        store.put(store.get(dest.target, asked)!!.copy(batch = "m0/0", sentAt = clock.t - 60_000))
     }
 
     @Test
@@ -525,5 +525,43 @@ class FreeUpMoverTest {
         assertEquals(FreeUpState.VERIFIED, stateOf(1))
         assertEquals(0, r.alreadyInTrash)
         assertEquals(1, r.notMoved)
+    }
+
+    @Test
+    fun aTrashLongAfterAnEarlierRequestIsNotTakenAsItsAllowAtTheGate() {
+        checked(1L..2L)
+        store.put(store.get(dest.target, 1)!!.copy(batch = "m0/0", sentAt = clock.t - 3_600_000)) // declined an hour ago
+        lib.trash(1) // the Vault took it now
+        val r = move()
+        assertEquals(listOf(listOf(2L)), requests.trashCalls)
+        assertEquals(FreeUpState.LEFT, stateOf(1))
+        assertEquals(FreeUpWhy.ALREADY_IN_TRASH, store.get(dest.target, 1)!!.why)
+        assertEquals(0, r.landedEarlier)
+        assertEquals(1, r.alreadyInTrash)
+    }
+
+    @Test
+    fun aPutBackThatMeetsAnEmptyTrashIsFreed() {
+        checked(1L..2L)
+        val r = move()
+        requests.onRestore = { ids -> ids.forEach(lib::delete) } // the Trash screen emptied them at that moment
+        assertEquals(0, runBlocking { mover().putBack(requests, r.batch) })
+        assertEquals(listOf(FreeUpState.FREED, FreeUpState.FREED), listOf(stateOf(1), stateOf(2)))
+        assertTrue(store.get(dest.target, 1)!!.freedAt > 0)
+    }
+
+    @Test
+    fun withTheOfferedMapALateAllowIsLeftToRecoveryNotMovedAgain() {
+        askedBefore(1L..2L, asked = 1)
+        lib.trash(1) // the earlier dialog was answered after all; the library read no longer has it, so the rules do not offer it
+        val offered = mapOf(2L to 1)
+        val r = runBlocking { FreeUpMover(store, lib, copies, running, clock::now, pause = { clock.t += it; yield() }, offered = offered).move(requests, { false }) {} }
+        assertEquals(listOf(listOf(2L)), requests.trashCalls)
+        assertEquals(1, r.notOffered)
+        assertEquals(0, r.landedEarlier)
+        assertEquals(FreeUpState.VERIFIED, stateOf(1))
+        // The move's own start (FreeUpService.move settles first) or the next start's recovery checks it in Trash.
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t, clock::now).recover(dest)
+        assertEquals(FreeUpState.IN_TRASH, stateOf(1))
     }
 }

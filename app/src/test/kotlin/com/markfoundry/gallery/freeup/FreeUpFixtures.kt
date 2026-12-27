@@ -129,6 +129,21 @@ class FakeLibrary(private val clock: FakeClock = FakeClock()) : LocalPort {
         return entries[ref.id]?.row
     }
 
+    /** The ids each [rows] query asked for, in order. */
+    val rowsAsked = mutableListOf<List<Long>>()
+
+    override fun rows(refs: List<LocalRef>): Map<Long, LocalRow?> {
+        rowsAsked += refs.map { it.id }
+        return super.rows(refs)
+    }
+
+    /** Takes [id] out of Trash and trashes it again [laterMs] later: a new DATE_EXPIRES, the bytes as they are. */
+    fun trashAgain(id: Long, laterMs: Long = 60_000) {
+        restore(id)
+        clock.t += laterMs
+        trash(id)
+    }
+
     override fun openOriginal(ref: LocalRef, trashed: Boolean): InputStream {
         opens += ref.id to trashed
         if (!canReadOriginals) throw LocationAccessLost()
@@ -170,6 +185,9 @@ class FakeRequests(private val lib: FakeLibrary) : TrashRequests {
     val trashCalls = mutableListOf<List<Long>>()
     val restoreCalls = mutableListOf<List<Long>>()
     var onAsk: ((List<Long>) -> Unit)? = null
+
+    /** Runs when a Restore request is made, before it lands. */
+    var onRestore: ((List<Long>) -> Unit)? = null
     override var answered = 0
     override var unasked = 0
 
@@ -186,6 +204,7 @@ class FakeRequests(private val lib: FakeLibrary) : TrashRequests {
     override fun restore(items: List<MediaItem>): Job? {
         val ids = items.map { it.id }
         restoreCalls += ids
+        onRestore?.invoke(ids)
         answer(restoreAnswers.removeFirstOrNull() ?: Answer.ALLOW, ids, lib::restore)
         return done()
     }

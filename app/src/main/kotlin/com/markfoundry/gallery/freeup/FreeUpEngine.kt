@@ -30,6 +30,18 @@ object FreeUpLimits {
      * also have been written before the phone last started or before the drive was last seen unplugged ([FreeUpFacts]).
      */
     const val COPY_SETTLE_MS = 24L * 60 * 60 * 1000
+
+    /** Android keeps an item in Trash this long, and sets its DATE_EXPIRES that far after the moment it was trashed (measured). */
+    const val TRASH_KEEPS_MS = 30L * 24 * 60 * 60 * 1000
+
+    /**
+     * A trash found after a request whose answer was not seen counts as that request's Allow only when it happened within this
+     * long after the request was sent: later, the Vault, JPG to HEIC or the user may have trashed the same bytes.
+     */
+    const val LATE_ALLOW_MS = 10L * 60 * 1000
+
+    /** DATE_EXPIRES is in whole seconds and set by Android a moment after the request: this much before the request still counts. */
+    const val TRASH_TIME_SLACK_MS = 5_000L
 }
 
 /** Photos and videos, or one of them (the Choose screen's picker). */
@@ -135,6 +147,12 @@ enum class FreeUpRefusal {
 
     /** A backup is running or queued: the check waits for it. */
     BACKUP_RUNNING,
+
+    /**
+     * The backup folder is inside `Android/` on the drive or card (`Android/data`, `Android/media`): Android deletes those folders
+     * when an app is uninstalled or its data is cleared, so a copy there is not one to free a photo against.
+     */
+    IN_ANDROID_FOLDER,
 }
 
 /**
@@ -286,8 +304,10 @@ data class MoveProgress(val moved: Int, val total: Int)
  * could not ask). [changed] dropped at the last look before the request, [inUse] held by another write, [copyMissing] whose copy
  * was not there at the last look, [alreadyInTrash] put there by something else, [putBack] changed while moved and put back,
  * [waiting] with no answer yet. [batch] names the move, for "Put them back". [notOffered]: checked, but the rules no longer offer
- * them (put in an album, tagged, given a date since, or the choices of the check were others): they stay. [landedEarlier]: found in
- * Trash from an earlier request of ours whose answer came late, their bytes there the checked ones (in Trash now, not in [moved]).
+ * them: put in an album, tagged or given a date since, changed, deleted, out of view, already in Trash (a late Allow, settled by
+ * recovery), or the choices of the check were others; they are not moved. [landedEarlier]: an earlier request of ours whose
+ * Allow landed between the rules' read of the library and the gate, their bytes in Trash the checked ones (in Trash now, not in
+ * [moved]); rare, as the rules leave out what is in Trash already.
  */
 data class MoveResult(
     val end: MoveEnd,
@@ -311,6 +331,9 @@ data class MoveResult(
  * [destination] ("" when it is not the current backup drive) between [firstCheckedMs] and [lastCheckedMs]; that is a past check,
  * never a promise that the copies are there now. [looked]: the drive was connected and its listing was read just now, which found
  * [notFound] copies missing or of another size and could not list [notListed]. Not looked means the copies were not seen now.
+ * Only items whose row in Trash is still the one Free up space put there count (same size, modified time and expiry date).
+ * [changed]: items Free up space moved there that had changed since their check and are still in Trash: they have no checked
+ * copy, and a confirm always asks for them.
  */
 data class FreeUpTrashNote(
     val count: Int,
@@ -320,6 +343,7 @@ data class FreeUpTrashNote(
     val looked: Boolean = false,
     val notFound: Int = 0,
     val notListed: Int = 0,
+    val changed: Int = 0,
 )
 
 /**
@@ -377,9 +401,16 @@ interface FreeUpEngine {
     /** The items Free up space freed, newest first (the Freed up list). */
     suspend fun freed(): List<FreeUpRecord>
 
-    /**
-     * For a permanent delete's confirm (Trash screen and viewer): how many of [ids] were moved there by Free up space, when their
-     * copies were checked, and what the drive lists for them now when it is connected (a listing, nothing read); null when none.
+        /**
+     * For a permanent delete's confirm (Trash screen and viewer): how many of [ids] Free up space moved there and are still as it put
+     * them, when their copies were checked, and how many it moved there after they changed (no checked copy); null when none.
+     * Quick: MediaStore and the store only, the drive is not looked at (see [trashLook]).
      */
     suspend fun trashNote(ids: Collection<Long>): FreeUpTrashNote?
+
+    /**
+     * [trashNote] with what the drive lists for those copies now, when it is mounted: a listing per folder, which a sleeping drive
+     * can make slow, so the confirm is shown first with [trashNote] and this fills its line in later.
+     */
+    suspend fun trashLook(ids: Collection<Long>): FreeUpTrashNote? = trashNote(ids)
 }

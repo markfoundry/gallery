@@ -101,7 +101,8 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 ),
             )
         }
-        if (result.busy) return@withContext Result.success()
+        // Another Free up job held the engine (a move, a recovery): nothing was checked, so the check runs again later.
+        if (result.busy) return@withContext Result.retry()
         service.store.compact()
         val reason = if (isStopped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else -1
         Log.i(TAG, "doWork: ended ${result.end}, verified ${result.verified}, no match ${result.noMatch}, looked ${result.looked} of ${result.total}, stop reason $reason")
@@ -226,7 +227,10 @@ object FreeUpScheduler {
         .apply { o.folders?.let { putStringArray(KEY_FOLDERS, it.toTypedArray()) } }
         .build()
 
-    /** The options a start was given; anything missing is the default, which keeps more. */
+    /**
+     * The options a start was given; anything missing is the default (which may check more than was chosen: every folder, a younger
+     * age). That only checks: the move takes the choices `startCheck` saved, and moves nothing without them.
+     */
     fun optionsOf(d: Data): FreeUpOptions = FreeUpOptions(
         ageDays = d.getInt(KEY_AGE, FreeUpLimits.DEFAULT_AGE_DAYS),
         kinds = runCatching { FreeUpKinds.valueOf(d.getString(KEY_KINDS) ?: "") }.getOrDefault(FreeUpKinds.PHOTOS_AND_VIDEOS),

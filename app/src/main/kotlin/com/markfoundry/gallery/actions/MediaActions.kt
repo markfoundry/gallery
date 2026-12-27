@@ -40,6 +40,7 @@ import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.edit.DecodeBudget
 import com.markfoundry.gallery.edit.Saver
 import com.markfoundry.gallery.freeup.FreeUp
+import com.markfoundry.gallery.freeup.FreeUpTrashText
 import com.markfoundry.gallery.freeup.freeUpRequests
 import com.markfoundry.gallery.vault.ImportCandidate
 import com.markfoundry.gallery.vault.VaultInbox
@@ -605,10 +606,20 @@ fun rememberMediaActions(onChanged: () -> Unit, onOpenVault: (() -> Unit)? = nul
             onDispose { if (ShellActions.current === actions) ShellActions.current = null }
         }
         LaunchedEffect(actions) { actions.originals.recoverOnce() }
-        // Free up space settles what a kill left (design 3.3) from MediaStore, and takes out of Trash at once any photo that changed
-        // while it was moved (the one request it may send from here: restoring is the safe direction, and Android deletes Trash
-        // after 30 days whether or not the Free up screen is ever opened again). Once a process: see recoverAtStart.
-        LaunchedEffect(actions) { FreeUp.service(context).recoverAtStart(actions.freeUpRequests()) }
+        // Free up space settles what a kill left (design 3.3) from MediaStore and, once a process, offers to take out of Trash any
+        // photo that changed while it was moved, with a line that says why before Android's dialog (Android deletes Trash after 30
+        // days whether or not the Free up screen is ever opened again). No request goes out unless Put back is tapped.
+        val startScope = rememberCoroutineScope()
+        LaunchedEffect(actions) {
+            val freeUp = FreeUp.service(context)
+            freeUp.recoverAtStart { n ->
+                val status = ActionStatus.shared ?: return@recoverAtStart false
+                status.message(FreeUpTrashText.changedAtStart(n), FreeUpTrashText.PUT_BACK) {
+                    startScope.launch { freeUp.putBackChanged(actions.freeUpRequests()) }
+                }
+                true
+            }
+        }
         // A process that stays alive for days still drops each kept original an hour after it was made (it holds the photo's location).
         val sweeper = rememberCoroutineScope()
         LifecycleResumeEffect(actions) {

@@ -14,7 +14,6 @@ import com.markfoundry.gallery.data.MediaAccess
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
-import java.util.Locale
 
 /**
  * [LocalPort] on the phone: MediaStore rows and the original bytes. Unlike the backup's reader it never falls back to the redacted
@@ -96,13 +95,14 @@ class LocalOriginals(context: Context) : LocalPort {
 
     /** Full photo access, and [volume] (VOLUME_NAME) among the volumes MediaStore has mounted now. */
     override fun absenceIsGone(volume: String): Boolean {
-        if (volume.isBlank() || MediaAccess.current(app) != Access.FULL) return false
-        val mounted = try {
+        if (volume.isBlank()) return false
+        val full = MediaAccess.current(app) == Access.FULL
+        val mounted = if (!full) null else try {
             MediaStore.getExternalVolumeNames(app)
         } catch (e: RuntimeException) {
-            return false
+            null
         }
-        return volume.lowercase(Locale.ROOT) in mounted.map { it.lowercase(Locale.ROOT) }
+        return Absence.isGone(volume, full, mounted)
     }
 
     override fun openOriginal(ref: LocalRef, trashed: Boolean): InputStream {

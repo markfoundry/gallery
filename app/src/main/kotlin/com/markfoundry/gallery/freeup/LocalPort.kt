@@ -21,6 +21,18 @@ data class LocalRow(
     val volume: String,
 )
 
+/**
+ * When a row that is not there means the photo is gone (design 3.3): only with full photo access (partial access hides what the user
+ * did not pick) and the photo's [volume] among the volumes MediaStore has mounted now ([mounted]; null when it did not answer: a
+ * card taken out hides its photos). Names compared without case; a blank volume (a record from before it was kept) never tells.
+ */
+object Absence {
+    fun isGone(volume: String, fullAccess: Boolean, mounted: Collection<String>?): Boolean {
+        if (volume.isBlank() || !fullAccess || mounted == null) return false
+        return mounted.any { it.equals(volume, ignoreCase = true) }
+    }
+}
+
 /** The photo-location permission was taken back while Free up space ran: the run ends, it never falls back to a redacted read. */
 class LocationAccessLost(cause: Throwable? = null) : IOException("location access is off", cause)
 

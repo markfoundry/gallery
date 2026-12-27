@@ -351,4 +351,137 @@ class FreeUpRulesTest {
             dir.deleteRecursively()
         }
     }
+
+    private fun row(trashedAtMs: Long?, size: Long = 10, modifiedSec: Long = 5) = LocalRow(
+        1, size, modifiedSec, 3, trashed = trashedAtMs != null,
+        expiresSec = trashedAtMs?.let { (it + FreeUpLimits.TRASH_KEEPS_MS) / 1000 } ?: 0, volume = "external_primary",
+    )
+
+    private fun asked(sentAt: Long, expiresSec: Long = 0) = FreeUpRecord(
+        dest.target, dest.stamp, 1, "k", "n", "f", "image/jpeg", false, false, 10, 5_000, 3, "sha", "d", false, 0, "",
+        FreeUpState.VERIFIED, verifiedAt = sentAt - 1, sentAt = sentAt, expiresSec = expiresSec,
+    )
+
+    @Test
+    fun aTrashIsALateAllowOnlyWithinTenMinutesOfTheRequest() {
+        val sent = clock.t
+        assertEquals(sent, FreeUpRules.trashedAtMs(row(sent)))
+        assertTrue(FreeUpRules.answers(asked(sent), row(sent + 1_000)))
+        assertTrue(FreeUpRules.answers(asked(sent), row(sent + FreeUpLimits.LATE_ALLOW_MS)))
+        assertTrue(FreeUpRules.answers(asked(sent), row(sent - 4_000))) // Android's whole seconds, a moment before the request returned
+        assertFalse(FreeUpRules.answers(asked(sent), row(sent + FreeUpLimits.LATE_ALLOW_MS + 1_000))) // the Vault, an hour later
+        assertFalse(FreeUpRules.answers(asked(sent), row(sent - 60_000))) // trashed before the request
+        assertFalse(FreeUpRules.answers(asked(0), row(sent))) // never asked
+        assertFalse(FreeUpRules.answers(asked(sent), row(sent).copy(expiresSec = 0))) // no expiry date: not known
+        assertFalse(FreeUpRules.answers(asked(sent), row(null)))
+        assertEquals(10L * 60 * 1000, FreeUpLimits.LATE_ALLOW_MS)
+        assertEquals(30L * 24 * 3600 * 1000, FreeUpLimits.TRASH_KEEPS_MS)
+    }
+
+    @Test
+    fun aRecordInTrashIsStillOursOnlyWhileItsRowIsTheOneItPutThere() {
+        val moved = row(clock.t)
+        val r = asked(clock.t).copy(state = FreeUpState.IN_TRASH, expiresSec = moved.expiresSec)
+        assertTrue(FreeUpRules.stillAsMoved(r, moved))
+        assertFalse(FreeUpRules.stillAsMoved(r, row(clock.t + 60_000))) // taken out and trashed again: a new expiry date
+        assertFalse(FreeUpRules.stillAsMoved(r, moved.copy(sizeBytes = 11))) // edited
+        assertFalse(FreeUpRules.stillAsMoved(r, moved.copy(modifiedSec = 6)))
+        assertFalse(FreeUpRules.stillAsMoved(r, moved.copy(trashed = false)))
+        assertTrue(FreeUpRules.stillAsMoved(r.copy(expiresSec = 0), row(clock.t + 60_000))) // no expiry kept: size and time decide
+        val changed = r.copy(state = FreeUpState.LEFT, why = FreeUpWhy.CHANGED_WHILE_MOVED, sizeBytes = 99)
+        assertTrue(FreeUpRules.sameTrash(changed, moved))
+        assertFalse(FreeUpRules.sameTrash(changed, row(clock.t + 60_000)))
+        assertFalse(FreeUpRules.sameTrash(changed.copy(expiresSec = 0), moved))
+        assertFalse(FreeUpRules.sameTrash(changed, moved.copy(trashed = false)))
+    }
+
+    @Test
+    fun anUnplugIsNotedOnlyWhenAndroidAnsweredWithTheWholeList() {
+        val phone = StorageVolumeInfo(null, primary = true, mounted = true)
+        assertTrue(FreeUpRules.unplugSeen(listOf(phone), FreeUpRefusal.NOT_CONNECTED))
+        assertFalse(FreeUpRules.unplugSeen(null, FreeUpRefusal.NOT_CONNECTED)) // no answer
+        assertFalse(FreeUpRules.unplugSeen(emptyList(), FreeUpRefusal.NOT_CONNECTED)) // a list without the phone's own is not whole
+        assertFalse(FreeUpRules.unplugSeen(listOf(phone), null))
+        assertEquals(FreeUpRefusal.NOT_CONNECTED, FreeUpRules.volumeRefusal(dest, null))
+    }
+
+    @Test
+    fun copiesSettleAtTheStartOfThePhoneOrAnUnplugOfThisBoot() {
+        val started = clock.t - 3_600_000
+        fun settled(away: AwayNote?, boot: Int? = 5) = FreeUpRules.settledBefore(clock.t, 3_600_000, boot, away)
+        assertEquals(started, settled(null))
+        assertEquals(clock.t - 60_000, settled(AwayNote(clock.t - 60_000, 5)))
+        assertEquals(started, settled(AwayNote(clock.t - 60_000, 4))) // another boot
+        assertEquals(started, settled(AwayNote(clock.t + 3_600_000, 5))) // after now: the clock was set back since
+        assertEquals(started, settled(AwayNote(clock.t - 60_000, -1), boot = null)) // the boot cannot be told
+        assertEquals(started, settled(AwayNote(clock.t - 60_000, -1)))
+        assertEquals(started, settled(AwayNote(clock.t - 7_200_000, 5))) // before the start: the start counts
+    }
+
+    @Test
+    fun theRefusalsComeInTheirOrderAndEachIsAskedOnlyWhenTheOnesBeforePassed() {
+        val asked = mutableListOf<String>()
+        fun refusal(
+            destination: Pair<FreeUpDestination?, FreeUpRefusal?> = dest to null,
+            volume: FreeUpRefusal? = null,
+            photos: Boolean = true,
+            location: Boolean = true,
+            grant: Boolean = true,
+            vault: Boolean = false,
+            backup: Boolean = false,
+            reachable: Boolean? = true,
+        ): FreeUpRefusal? {
+            asked.clear()
+            return FreeUpRules.refusalOf(
+                destination,
+                volume = { asked += "volume"; volume },
+                photoAccess = { asked += "photos"; photos },
+                locationAccess = { asked += "location"; location },
+                grant = { asked += "grant"; grant },
+                vaultOpen = { asked += "vault"; vault },
+                backupRunning = { asked += "backup"; backup },
+                reachable = reachable?.let { r -> { asked += "reachable"; r } },
+            )
+        }
+        assertEquals(FreeUpRefusal.NO_DESTINATION, refusal(destination = null to null))
+        assertEquals(FreeUpRefusal.IN_ANDROID_FOLDER, refusal(destination = null to FreeUpRefusal.IN_ANDROID_FOLDER))
+        assertTrue(asked.isEmpty())
+        assertEquals(FreeUpRefusal.ON_THIS_PHONE, refusal(volume = FreeUpRefusal.ON_THIS_PHONE, photos = false))
+        assertEquals(listOf("volume"), asked)
+        assertEquals(FreeUpRefusal.NO_PHOTO_ACCESS, refusal(photos = false, location = false))
+        assertEquals(FreeUpRefusal.LOCATION_ACCESS_OFF, refusal(location = false, grant = false))
+        assertEquals(FreeUpRefusal.NO_GRANT, refusal(grant = false, vault = true))
+        assertEquals(FreeUpRefusal.VAULT_IMPORT_OPEN, refusal(vault = true, backup = true))
+        assertEquals(FreeUpRefusal.BACKUP_RUNNING, refusal(backup = true, volume = FreeUpRefusal.NOT_CONNECTED))
+        // An unplugged drive comes after a backup that runs (the check waits for the backup, then finds the drive gone).
+        assertEquals(FreeUpRefusal.NOT_CONNECTED, refusal(volume = FreeUpRefusal.NOT_CONNECTED, reachable = false))
+        assertEquals(listOf("volume", "photos", "location", "grant", "vault", "backup"), asked)
+        assertEquals(FreeUpRefusal.NOT_CONNECTED, refusal(reachable = false))
+        assertEquals(null, refusal(reachable = null)) // the Choose numbers never wake the drive
+        assertFalse("reachable" in asked)
+        assertEquals(null, refusal())
+        assertEquals(listOf("volume", "photos", "location", "grant", "vault", "backup", "reachable"), asked)
+    }
+
+    @Test
+    fun aFolderInsideAndroidIsRefusedWhereverItIs() {
+        fun of(path: String) = FreeUpRules.destinationOf(BackupConfig(treeUri = "content://com.android.externalstorage.documents/tree/1234-ABCD%3A$path", destName = "Stick")).second
+        assertEquals(FreeUpRefusal.IN_ANDROID_FOLDER, of("Android%2Fmedia%2Fcom.example"))
+        assertEquals(FreeUpRefusal.IN_ANDROID_FOLDER, of("android%2Fdata"))
+        assertEquals(FreeUpRefusal.IN_ANDROID_FOLDER, of("Android"))
+        assertEquals(null, of("AndroidBackups"))
+        assertEquals(null, of("Pictures%2FAndroid"))
+        assertEquals(null, of("Backup"))
+        assertEquals(null, of(""))
+    }
+
+    @Test
+    fun aMissingRowIsGoneOnlyWithFullAccessAndItsVolumeMounted() {
+        assertTrue(Absence.isGone("external_primary", fullAccess = true, mounted = listOf("external_primary")))
+        assertTrue(Absence.isGone("1234-abcd", fullAccess = true, mounted = listOf("external_primary", "1234-ABCD")))
+        assertFalse(Absence.isGone("1234-abcd", fullAccess = true, mounted = listOf("external_primary"))) // the card is out
+        assertFalse(Absence.isGone("external_primary", fullAccess = false, mounted = listOf("external_primary"))) // partial access
+        assertFalse(Absence.isGone("external_primary", fullAccess = true, mounted = null)) // MediaStore did not answer
+        assertFalse(Absence.isGone("", fullAccess = true, mounted = listOf(""))) // a record from before the volume was kept
+    }
 }

@@ -134,6 +134,9 @@ data class FreeUpRecord(
     /** A Trash request was sent for it once: if it is ever found in Trash, its bytes there decide whether it is ours. */
     val askedOnce: Boolean get() = sentAt > 0
 
+    /** Moved to Trash by Free up space after it changed since its check: no checked copy, and to be put back. */
+    val isChangedLeft: Boolean get() = state == FreeUpState.LEFT && why == FreeUpWhy.CHANGED_WHILE_MOVED
+
     /** The id the store files it under: one record per library id and destination. */
     val storeKey: String get() = keyOf(target, mediaId)
 

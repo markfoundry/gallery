@@ -150,7 +150,8 @@ class FreeUpHarnessActivity : ComponentActivity() {
         val volumes = FreeUp.service(this).volumes()
         val onVolume = dest?.let { FreeUpRules.volumeRefusal(it, volumes) }
         Log.i(TAG, "tree: systemProvider=$system root=$root raw=${docId?.startsWith("raw:")} depth=$depth refusal=$why volumeRefusal=$onVolume")
-        Log.i(TAG, "tree: volumes=${volumes.size} mounted=${volumes.count { it.mounted }} removable=${volumes.count { !it.primary }} ids=${volumes.map { it.uuid ?: "(phone)" }}")
+        val listed = volumes.orEmpty()
+        Log.i(TAG, "tree: volumesAnswered=${volumes != null} volumes=${listed.size} mounted=${listed.count { it.mounted }} removable=${listed.count { !it.primary }} ids=${listed.map { it.uuid ?: "(phone)" }}")
     }
 
     private fun tinyJpeg(i: Int): ByteArray {
