@@ -15,7 +15,7 @@ import java.time.format.DateTimeParseException
  * What a bucket said when it did not say 2xx: the status and the S3 error code (and message) read from its error text. The
  * exception's own message names the status and code only: nothing the bucket sent back is logged, and no key is in it.
  */
-class S3Error(val status: Int, val code: String?, val detail: String = "") : IOException("the bucket answered $status${code?.let { " $it" } ?: ""}") {
+class S3Error(val status: Int, val code: String?, val detail: String = "", val serverDateMs: Long? = null) : IOException("the bucket answered $status${code?.let { " $it" } ?: ""}") {
     /** Trying the same request again later can help. */
     val retryable: Boolean get() = status == 408 || status == 429 || status in 500..599 && status != 501 && status != 505
 }
@@ -41,38 +41,58 @@ class S3Client(
     private val stop: () -> Boolean = { false },
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
     private val maxTries: Int = 5,
+    private val now: () -> Long = System::currentTimeMillis,
 ) {
+    /** When each name was last written by a plain PUT (a few are kept: a thumbnail's PUT sits between two PUTs of one object). */
+    private val putAt = LinkedHashMap<String, Long>()
+
     private fun key(name: String) = prefix + name
 
     /** Sends [call] and returns a 2xx answer (the caller closes it); anything else is thrown as [S3Error] or [NetError]. */
     private fun exec(call: BucketCall, accept404: Boolean = false, urgent: Boolean = false): HttpResponse {
         var attempt = 0
+        var clockFixed = false
         val tries = if (urgent) 1 else maxTries
         while (true) {
             if (!urgent && stop()) throw InterruptedIOException("stopped")
             attempt++
             var wait = 0L
+            // A provider can refuse two quick writes of one name: a second PUT of an object waits until a second has passed since the first.
+            val plainPut = call.method == "PUT" && call.query.isEmpty()
+            if (plainPut && !urgent) putAt[call.key ?: ""]?.let { pause(it + MIN_REPUT_MS - now()) }
             try {
                 val r = gateway.send(call)
+                if (plainPut) {
+                    val at = now()
+                    putAt.values.removeAll { at - it > MIN_REPUT_MS }
+                    putAt[call.key ?: ""] = at
+                }
                 if (r.code in 200..299 || (accept404 && r.code == 404)) {
                     failedInARow = 0
                     return r
                 }
                 val error = errorOf(r)
                 r.close()
+                // The phone's clock is off: the bucket's own time is used for the signature from now on, and the request is made once more.
+                if (error.code == "RequestTimeTooSkewed" && error.serverDateMs != null && !clockFixed) {
+                    clockFixed = true
+                    gateway.adjustClock(error.serverDateMs)
+                    attempt--
+                    continue
+                }
                 // A bucket that answers (even with a refusal) is reachable; only a request that kept failing counts against it.
                 if (!error.retryable) failedInARow = 0
                 if (!error.retryable || attempt >= tries) {
                     if (error.retryable) failedInARow++
                     throw error
                 }
-                wait = retryAfterMs(r) ?: backoffMs(attempt)
+                wait = maxOf(MIN_REPUT_MS, retryAfterMs(r) ?: backoffMs(attempt))
             } catch (e: NetError) {
                 if (!e.retryable || attempt >= tries) {
                     if (e.retryable) failedInARow++
                     throw e
                 }
-                wait = backoffMs(attempt)
+                wait = maxOf(MIN_REPUT_MS, backoffMs(attempt))
             }
             pause(wait)
         }
@@ -84,7 +104,13 @@ class S3Client(
 
     private fun errorOf(r: HttpResponse): S3Error {
         val text = String(r.errorBody, Charsets.UTF_8)
-        return S3Error(r.code, tag(text, "Code") ?: tag(text, "code"), tag(text, "Message").orEmpty())
+        return S3Error(r.code, tag(text, "Code") ?: tag(text, "code"), tag(text, "Message").orEmpty(), r.header("Date")?.let(::dateMs))
+    }
+
+    private fun dateMs(text: String): Long? = try {
+        java.time.ZonedDateTime.parse(text.trim(), java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
+    } catch (_: DateTimeParseException) {
+        null
     }
 
     private fun retryAfterMs(r: HttpResponse): Long? = r.header("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it in 0..MAX_WAIT_S }?.let { it * 1000 }
@@ -93,6 +119,7 @@ class S3Client(
 
     private fun pause(ms: Long) {
         var left = ms
+        if (left <= 0) return
         while (left > 0) {
             if (stop()) throw InterruptedIOException("stopped")
             val slice = minOf(left, SLICE_MS)
@@ -211,7 +238,49 @@ class S3Client(
 
     /** Writes [bytes] as [name] with `x-amz-meta-*` [meta]. */
     fun put(name: String, bytes: ByteArray, len: Int = bytes.size, meta: Map<String, String> = emptyMap(), sha256: String = SigV4.sha256Hex(bytes, 0, len)) {
-        exec(BucketCall("PUT", key(name), headers = meta + ("Content-Type" to OCTETS), body = body(bytes, len), payloadSha256 = sha256)).close()
+        exec(BucketCall("PUT", key(name), headers = meta + ("Content-Type" to OCTETS), body = body(bytes, len), payloadSha256 = sha256)).use { r -> checkEtag(r, bytes, len) }
+    }
+
+    /**
+     * A provider is not known to check `x-amz-content-sha256`, so what came back is looked at too: an ETag that is a plain MD5 (32 hex
+     * characters; a provider that uses another form is not compared) must be the MD5 of what was sent.
+     */
+    private fun checkEtag(r: HttpResponse, bytes: ByteArray, len: Int) {
+        val etag = r.header("ETag")?.trim('"', ' ') ?: return
+        if (etag.length != 32 || !etag.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return
+        val md5 = java.security.MessageDigest.getInstance("MD5").also { it.update(bytes, 0, len) }.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        if (!etag.equals(md5, ignoreCase = true)) throw S3Error(500, "ChecksumMismatch")
+    }
+
+    /**
+     * The first [count] bytes of [name] (`Range: bytes=0-N`), or null when it is not there. A server that ignores `Range` answers 200 with the
+     * whole object: only the first [count] bytes are read from it and the rest is left unread (the connection is dropped), so nothing big is held.
+     */
+    fun firstBytes(name: String, count: Int): ByteArray? {
+        exec(BucketCall("GET", key(name), headers = mapOf("Range" to "bytes=0-${count - 1}")), accept404 = true).use { r ->
+            if (r.code == 404) {
+                if (tag(String(r.errorBody, Charsets.UTF_8), "Code") == "NoSuchBucket") throw S3Error(404, "NoSuchBucket")
+                return null
+            }
+            val out = java.io.ByteArrayOutputStream(count)
+            val input = r.body ?: return ByteArray(0)
+            val buf = ByteArray(minOf(count, 8192))
+            while (out.size() < count) {
+                val n = input.read(buf, 0, minOf(buf.size, count - out.size()))
+                if (n < 0) break
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        }
+    }
+
+    /** One ranged read, `[from, toInclusive]`: the status, the `Content-Range` and the bytes (nothing is read from an answer that is not a 206). */
+    fun getRanged(name: String, from: Long, toInclusive: Long): RangedAnswer {
+        val want = (toInclusive - from + 1).toInt()
+        exec(BucketCall("GET", key(name), headers = mapOf("Range" to "bytes=$from-$toInclusive"))).use { r ->
+            if (r.code != 206) return RangedAnswer(r.code, r.header("Content-Range"), ByteArray(0))
+            return RangedAnswer(206, r.header("Content-Range"), readCapped(r.body ?: return RangedAnswer(206, r.header("Content-Range"), ByteArray(0)), want))
+        }
     }
 
     fun delete(name: String) {
@@ -230,6 +299,7 @@ class S3Client(
     /** Uploads one part; returns its ETag. The server checks [sha256] (the real hash) against what arrived. */
     fun uploadPart(name: String, uploadId: String, number: Int, bytes: ByteArray, len: Int, sha256: String): String {
         exec(BucketCall("PUT", key(name), listOf("partNumber" to number.toString(), "uploadId" to uploadId), mapOf("Content-Type" to OCTETS), body(bytes, len), sha256)).use { r ->
+            checkEtag(r, bytes, len)
             return r.header("ETag") ?: throw S3Error(r.code, "NoETag")
         }
     }
@@ -274,6 +344,7 @@ class S3Client(
         const val TAG_HEADER = "x-amz-meta-gcb-m"
         private const val MAX_WAIT_S = 64L
         private const val SLICE_MS = 200L
+        private const val MIN_REPUT_MS = 1000L
         private const val SLICE_BYTES = 64 * 1024
         private const val MAX_XML = 8 * 1024 * 1024
         private const val MAX_OBJECT = 64 * 1024 * 1024

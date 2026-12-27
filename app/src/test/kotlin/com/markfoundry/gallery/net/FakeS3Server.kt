@@ -67,6 +67,12 @@ class FakeS3Server(
     val objects = ConcurrentHashMap<String, Stored>()
     val uploads = ConcurrentHashMap<String, Upload>()
 
+    /** When set, a request signed with a time further than this from the real one is refused the way S3 does (`RequestTimeTooSkewed`, 403, with the right time in `Date`). */
+    @Volatile var maxSkewMs: Long? = null
+
+    /** When set, a plain PUT answers an ETag that is not the MD5 of what arrived (a provider that stored something else). */
+    @Volatile var wrongEtags = false
+
     /** Time the server reports for an upload's `Initiated`. */
     @Volatile var nowMs: Long = 1_700_000_000_000L
     private val rules = CopyOnWriteArrayList<Rule>()
@@ -172,6 +178,7 @@ class FakeS3Server(
         val out = c.getOutputStream()
         val head = StringBuilder("HTTP/1.1 ${r.code} $reason\r\n")
         for ((k, v) in r.headers) head.append(k).append(": ").append(v).append("\r\n")
+        if (r.headers.none { it.first.equals("Date", ignoreCase = true) }) head.append("Date: ").append(java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC))).append("\r\n")
         head.append("Content-Length: ").append(r.declaredLength ?: r.body.size).append("\r\nConnection: close\r\n\r\n")
         out.write(head.toString().toByteArray(Charsets.ISO_8859_1))
         out.write(r.body)
@@ -218,6 +225,10 @@ class FakeS3Server(
     // ------------------------------------------------------------------------------------------------------- the bucket
 
     private fun answer(r: Seen): Reply {
+        maxSkewMs?.let { limit ->
+            val at = r.headers["x-amz-date"]?.let { runCatching { java.time.LocalDateTime.parse(it, java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")).toInstant(java.time.ZoneOffset.UTC).toEpochMilli() }.getOrNull() }
+            if (at != null && Math.abs(System.currentTimeMillis() - at) > limit) return error(403, "RequestTimeTooSkewed", "The difference between the request time and the current time is too large.")
+        }
         r.problem?.let { return if (it == "InvalidAccessKeyId") error(403, "InvalidAccessKeyId") else error(403, "SignatureDoesNotMatch", it) }
         val segments = r.path.removePrefix("/").split('/', limit = 2)
         if (segments[0] != bucket) return error(404, "NoSuchBucket", "The specified bucket does not exist")
@@ -291,7 +302,7 @@ class FakeS3Server(
             }
             r.method == "PUT" -> {
                 objects[key] = Stored(r.body, metaOf(r))
-                Reply(200, listOf("ETag" to etag(r.body)))
+                Reply(200, listOf("ETag" to if (wrongEtags) etag(r.body + 1) else etag(r.body)))
             }
             r.method == "HEAD" || r.method == "GET" -> {
                 val o = objects[key] ?: return if (r.method == "HEAD") Reply(404) else error(404, "NoSuchKey")

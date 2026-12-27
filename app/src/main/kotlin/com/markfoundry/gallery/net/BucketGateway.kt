@@ -39,6 +39,14 @@ class BucketGateway(
     private val region: String,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
+    /** How far the phone's clock is from the bucket's, learned from a `RequestTimeTooSkewed` answer: added to the time a request is signed with. */
+    @Volatile private var skewMs = 0L
+
+    /** The bucket said what time it is ([serverMs]): requests are signed with that from now on. */
+    fun adjustClock(serverMs: Long) {
+        skewMs = serverMs - clock()
+    }
+
     val host: String get() = policy.host
     val bucket: String get() = policy.bucket
 
@@ -53,7 +61,7 @@ class BucketGateway(
         policy.check(url)
         val signed = SigV4.sign(
             credentials(), region, call.method, path, call.query,
-            call.headers + ("Host" to policy.hostHeader), call.payloadSha256, STAMP.format(Instant.ofEpochMilli(clock())),
+            call.headers + ("Host" to policy.hostHeader), call.payloadSha256, STAMP.format(Instant.ofEpochMilli(clock() + skewMs)),
         )
         val sent = LinkedHashMap<String, String>()
         sent.putAll(call.headers)
