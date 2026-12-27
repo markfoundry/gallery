@@ -34,6 +34,19 @@ class TrashDeleteGuardTest {
     }
 
     @Test
+    fun theViewersDeletePermanentlyTakesThePhotoOnlyWhileItIsStillInTheTrash() {
+        val file = SourceScan.files().single { it.first == "ui/viewer/ViewerScreen.kt" }.second
+        val calls = SourceScan.calls(SourceScan.code(file), "deletePermanently")
+        val checked = calls.filter { (_, args) -> args.any { it.replace(" ", "") == "onlyStillTrashed=true" } }
+        // Delete permanently, without and after its confirm; Remove from library (a photo whose file is gone, not in the Trash) is the third.
+        assertEquals(2, checked.size)
+        assertEquals(3, calls.size)
+        val text = file.readText()
+        val remove = text.substring(text.indexOf("confirmRemove?.let { item ->"))
+        assertTrue(remove.substring(0, remove.indexOf("onDismiss")).contains("actions.deletePermanently(listOf(item))\n"))
+    }
+
+    @Test
     fun theTrashIsReadByIdsAndADirectDeleteTakesOnlyWhatIsStillInIt() {
         val actions = SourceScan.files().single { it.first == "actions/MediaActions.kt" }.second.readText()
         // One small query per chunk of ids, in the Trash only, never the whole Trash per chunk of a long delete.
