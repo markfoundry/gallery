@@ -4,7 +4,7 @@ Photos (working name), version 0.1. Written 25 December 2026.
 
 ## The short version
 
-- **Photos collects nothing.** Photos can connect to the internet only to download model files you choose. It never sends your photos, data or any identifier. There is no server of ours to send anything to.
+- **Photos collects nothing.** Photos can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone. There is no server of ours to send anything to.
 - **Model downloads are off until you allow one.** Photos asks on a sheet that names the files, their sizes, where they come from and what is sent. After that the model runs on the phone without a connection.
 - **What it makes stays on your phone,** in the app's own storage. Android does not back it up, and uninstalling Photos removes it.
 - **No third party gets any data.** No account, no ads, no analytics, no crash reports.
@@ -23,7 +23,7 @@ This page matches what the app shows under **Settings > Privacy**. That page rea
 | `POST_NOTIFICATIONS` | Notifications | Only for a scan, a backup or a model download you start | When you tap Scan now or Back up now (Android 13 and newer). A backup runs the same if you say no; only its notification is hidden. A model download does not ask for it; its notification shows only if notifications are allowed |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK` | Work in the background | To finish a scan, a backup, a copy from a drive or a model download you start, with a notification | No prompt |
 | `...DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Internal messages | Added by an Android library so the app can talk to itself. Other apps cannot use it | No prompt |
-| `INTERNET`, `ACCESS_NETWORK_STATE` | Internet | Only for model downloads you allow, which wait for Wi-Fi unless you allow mobile data. Never your photos or data | Nothing connects until you tap Download on a sheet or turn on Allow model downloads |
+| `INTERNET`, `ACCESS_NETWORK_STATE` | Internet | For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, over Wi-Fi and encrypted on this phone first | Nothing connects until you tap Download on a sheet, turn on Allow model downloads, or allow a cloud backup bucket |
 
 `RECEIVE_BOOT_COMPLETED`, which a library adds, is removed. Nothing else is added: a build check lists the permissions of the finished app and fails on any other, on a setting that would allow plain http, and on any trust of certificates you installed yourself.
 

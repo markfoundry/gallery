@@ -55,7 +55,7 @@ Options, with counts:
 | A private photo gallery. No account, no ads, no analytics. Stays on your phone. | 79 |
 | Photo gallery with no account, no ads, no analytics. Photos stay on your phone. | 79 |
 
-Recommended: the first. "Private" here means what the privacy policy says (nothing leaves the phone except model downloads you choose); do not write "secure" or "safe".
+Recommended: the first. "Private" here means what the privacy policy says (nothing leaves the phone except model downloads you choose and a cloud backup you set up, encrypted first); do not write "secure" or "safe".
 
 ## 4. Full description (4,000 characters or less; this text is 2,183)
 
@@ -96,7 +96,7 @@ Make it yours
 - Large text, TalkBack support and reduced motion.
 
 About the internet
-<app name> connects to the internet only to download model files you choose (Smart search, Live Text and Cutout use them). It asks first, names the files and where they come from, and sends none of your photos or data. Everything else works offline.
+<app name> connects to the internet to download model files you choose (Smart search, Live Text and Cutout use them) and, only if you set it up, to back up to a bucket of your own, encrypted on your phone first. It asks first, names the files and where they come from, and sends none of your photos or data in a model download. Everything else works offline.
 
 Needs Android 11 or newer. Photo access is asked for at first start. On Android 14 and newer you can allow only some photos.
 ```

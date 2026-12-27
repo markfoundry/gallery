@@ -23,7 +23,7 @@ Effective <effective date>. App by <developer name>.
 
 - <app name> keeps your photos on your phone. It has no account, no ads and no analytics.
 - <app name> does not collect your data. It has no server of its own, so there is nowhere for your data to go.
-- The app can connect to the internet for one reason: to download model files you choose, so that features like Smart search can run on your phone. It sends none of your photos or data when it does.
+- The app can connect to the internet for two reasons, both only when you choose. One is to download model files, so that features like Smart search can run on your phone; it sends none of your photos or data when it does. The other is a cloud backup that you set up yourself: your photos and videos are encrypted on your phone, with a code only you hold, and sent over Wi-Fi to a storage bucket you own at a provider you chose. We never receive them and cannot read them.
 - Everything the app makes (indexes, settings, face groups, the Vault) stays in the app's private storage on your phone. Android does not back it up. Uninstalling the app removes it.
 
 ## What the app can see on your phone
