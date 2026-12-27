@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.backup.BackupEnd
+import com.markfoundry.gallery.backup.BackupEndings
 import com.markfoundry.gallery.backup.BackupEngine
 import com.markfoundry.gallery.backup.BackupMessage
 import com.markfoundry.gallery.backup.BackupMessages
@@ -544,6 +545,23 @@ class CloudResilienceTest {
         assertEquals(1, ok.copied)
         assertEquals("a run that copied a file ends the series", 0, target.noteEnd(ok))
         assertEquals(0, rig.state().unreachableRuns())
+    }
+
+    @Test
+    fun afterTheSixRetriesAreUsedAndTheMessageShownTheNextPressStartsANewSeries() {
+        val a = phone.add(1, size = 300)
+        rig.server.inject(times = 100_000, fault = Fault.Drop) { it.method == "GET" && it.has("list-type") }
+        val minutes = ArrayList<Long?>()
+        repeat(BackupEndings.CLOUD_RETRIES + 2) {
+            val target = rig.target()
+            val r = engine(target).run(listOf(a))
+            minutes.add(BackupEndings.cloudRetryMinutes(r, target.noteEnd(r)))
+        }
+        assertEquals(
+            "six waits, the message, and then a first run again with its short wait",
+            BackupEndings.CLOUD_RETRY_MINUTES + listOf(null, BackupEndings.CLOUD_RETRY_MINUTES.first()), minutes,
+        )
+        assertEquals("what the file kept is the count of the new series", 1, rig.state().unreachableRuns())
     }
 
     @Test

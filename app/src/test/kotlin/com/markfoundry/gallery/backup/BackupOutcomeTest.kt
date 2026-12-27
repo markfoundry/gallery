@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -101,5 +102,18 @@ class BackupOutcomeTest {
         assertEquals(0, BackupEndings.unreachableAfter(5, cloudEnd(com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY)))
         assertEquals("stopped before it learned anything: as it was", 5, BackupEndings.unreachableAfter(5, BackupResult(BackupEnd.Stopped, 0, 0, 0, 1, 9)))
         assertEquals("stopped after copying: the bucket was reached", 0, BackupEndings.unreachableAfter(5, BackupResult(BackupEnd.Stopped, 4, 0, 0, 1, 9)))
+    }
+
+    @Test
+    fun theCountIsKeptWhileTriesRemainAndStartsAgainOnceTheSeriesEndedWithTheMessage() {
+        val none = cloudEnd(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION).copy(copied = 0)
+        for (count in 1..BackupEndings.CLOUD_RETRIES) {
+            assertEquals("run $count still has its retry", count, BackupEndings.unreachableToKeep(none, count))
+            assertNotNull(BackupEndings.cloudRetryMinutes(none, count))
+        }
+        val last = BackupEndings.CLOUD_RETRIES + 1
+        assertNull("the run after the last retry says it", BackupEndings.cloudRetryMinutes(none, last))
+        assertEquals("and the series is over: the next press is a first one", 0, BackupEndings.unreachableToKeep(none, last))
+        assertEquals("another ending keeps what it was given", 3, BackupEndings.unreachableToKeep(cloudEnd(com.markfoundry.gallery.backup.cloud.CloudWhy.WRONG_KEY), 3))
     }
 }

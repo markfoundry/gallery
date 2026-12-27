@@ -140,6 +140,13 @@ object BackupEndings {
     }
 
     /**
+     * The count to keep after a run that ended as [result] with [count] runs in a row that could not reach the bucket ([unreachableAfter]): **zero when the series
+     * is over** (the last retry has been used and the page says so), so the next press starts a series again and does not find the count already spent.
+     */
+    fun unreachableToKeep(result: BackupResult, count: Int): Int =
+        if (result.end == BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION) && cloudRetryMinutes(result, count) == null) 0 else count
+
+    /**
      * Minutes until a cloud run that ended as [result] is run again, or null when it is not (it did not end for want of the bucket, or it has been
      * tried [CLOUD_RETRIES] times without reaching it, and says so). [unreachable] is [unreachableAfter] for this ending.
      */
