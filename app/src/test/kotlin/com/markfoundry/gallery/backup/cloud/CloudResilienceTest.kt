@@ -168,6 +168,26 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aRunThatEndsBeforeItLooksNeitherForgetsARecordedLossNorSaysNothingIsLost() {
+        val a = phone.add(1, size = 400)
+        val b = phone.add(2, size = 400)
+        engine().run(listOf(a, b))
+        rig.server.objects.remove("o/" + rig.idOf(a))
+        rig.nowMs += 8 * day
+        assertEquals(1, engine().run(listOf(b)).lost)
+        // Stopped before the first file, so before the bucket was looked at.
+        val stopped = engine().run(listOf(b), com.markfoundry.gallery.backup.BackupControl(stop = { true }))
+        assertEquals(BackupEnd.Stopped, stopped.end)
+        assertEquals("the loss is still said", 1, stopped.lost)
+        assertEquals("and still written down", 1, rig.state().lostIds().size)
+        // On hold (a Vault import is open): the same.
+        val held = engine().run(listOf(b), com.markfoundry.gallery.backup.BackupControl(hold = { true }))
+        assertEquals(BackupEnd.VaultImportOpen, held.end)
+        assertEquals(1, held.lost)
+        assertEquals("the next run that looks still reports it", 1, engine().run(listOf(b)).lost)
+    }
+
+    @Test
     fun anObjectOfTheWrongLengthIsLostToo() {
         val a = phone.add(1, size = 400)
         engine().run(listOf(a))

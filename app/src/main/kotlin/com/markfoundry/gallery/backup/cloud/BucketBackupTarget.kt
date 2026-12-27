@@ -61,11 +61,14 @@ class BucketBackupTarget(
     private var listing: Map<String, Long>? = null
     private var partBuffer = ByteArray(0)
 
-    /** Ids the index lists whose object is missing or the wrong length, and not written again by this run. */
-    private val lostIds = HashSet<String>()
+    /**
+     * Ids the index lists whose object is missing or the wrong length, and not written again by this run. What the last check found stays
+     * here from the start, so a run that ends before it checks (a stop, a hold) neither forgets it nor says "nothing is lost".
+     */
+    private val lostIds = HashSet<String>(state.lostIds())
 
     /** Index segments that cannot be read, or numbers no segment carries: files may be missing from the list with them. */
-    private var damagedSegments = 0
+    private var damagedSegments = state.damagedSegments()
 
     // ------------------------------------------------------------------------------------------------------ preflight
 
@@ -394,6 +397,7 @@ class BucketBackupTarget(
     }
 
     override fun finishRun() {
+        // A run that ended before it looked (a stop, a hold) writes down what it started with: nothing changes.
         try {
             state.setLoss(lostIds, damagedSegments)
         } catch (_: IOException) {
