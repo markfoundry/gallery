@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PushPin
@@ -31,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,7 +46,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.domain.Album
@@ -166,7 +162,8 @@ internal fun AlbumOptionsSheet(
                     onChange { it.hide(album.key) }
                     close { onHidden(before) }
                 })
-                add(SheetEntry(Icons.Outlined.DriveFileRenameOutline, "Rename") { dialog = OptionsDialog.RENAME })
+                // The sheet leaves first, then the name dialog opens on its own, as New album does (core-19).
+                add(SheetEntry(Icons.Outlined.DriveFileRenameOutline, "Rename") { scope.launch { state.hide() }.invokeOnCompletion { dialog = OptionsDialog.RENAME } })
                 // statsblur: per folder, saved; an album of the user's own has no folder of its own to blur.
                 if (PrivateFolders.canBlur(album.key)) {
                     val blurred = PrivateBlur.current.isMarked(album.key)
@@ -205,17 +202,32 @@ internal fun AlbumOptionsSheet(
 
     when (dialog) {
         OptionsDialog.DETAILS -> FolderDetailsDialog(album, name, createdMs = own?.createdMs) { dialog = null }
-        OptionsDialog.RENAME -> if (own != null) {
-            RenameOwnAlbumDialog(name, own.nameProblem, onDismiss = { dialog = null }) { newName ->
-                own.rename(newName)
+        OptionsDialog.RENAME -> {
+            // Ending the dialog ends the (hidden) sheet with it.
+            val finish = {
                 dialog = null
-                close()
+                onDismiss()
             }
-        } else {
-            RenameDialog(album, name, onDismiss = { dialog = null }) { newName ->
-                onChange { it.rename(album, newName) }
-                dialog = null
-                close()
+            if (own != null) {
+                RenameOwnAlbumDialog(name, own.nameProblem, onDismiss = finish) { newName ->
+                    own.rename(newName)
+                    finish()
+                }
+            } else {
+                // A blank name (or the folder's own) goes back to the folder's name, so nothing is a problem.
+                NameDialog(
+                    title = "Rename album",
+                    label = "Album name",
+                    initial = name,
+                    problem = { null },
+                    confirm = "Rename",
+                    onDismiss = finish,
+                    onConfirm = { newName ->
+                        onChange { it.rename(album, newName) }
+                        finish()
+                    },
+                    supporting = { "Only ${AppInfo.NAME} shows this name. The folder on your phone stays “${album.name}”." },
+                )
             }
         }
         OptionsDialog.DELETE -> DeleteOwnAlbumDialog(name, album.count, onDismiss = { dialog = null }) {
@@ -293,36 +305,6 @@ internal fun FolderDetailsDialog(album: Album, name: String, createdMs: Long? = 
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(dotCase("Close")) } },
-    )
-}
-
-@Composable
-private fun RenameDialog(album: Album, current: String, onDismiss: () -> Unit, onRename: (String) -> Unit) {
-    var text by remember { mutableStateOf(current) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Rename album") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    singleLine = true,
-                    label = { Text("Name") },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { onRename(text) }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    "Only ${AppInfo.NAME} shows this name. The folder on your phone stays “${album.name}”.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = Spacing.s),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = { onRename(text) }) { Text(dotCase("Rename")) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(dotCase("Cancel")) } },
     )
 }
 

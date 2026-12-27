@@ -121,6 +121,7 @@ private fun ToolRow(tool: Tool, shape: Shape) {
                     style = MaterialTheme.typography.labelMedium,
                     color = scheme.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.clearAndSetSemantics { contentDescription = status },
                 )
             }

@@ -153,4 +153,13 @@ class SchemeContrastTest {
         // AMOLED with neutral surfaces uses the design ramp.
         assertEquals(Neutrals.Amoled.surfaceContainer, galleryColorScheme(2, true, true, wallpaper, true).surfaceContainer.toArgb())
     }
+
+    @Test
+    fun deletePermanentlyIsReadableOnTheViewersCharcoalPill() {
+        // core-7: the pill is white 14% over black (0x242424) in every theme; the light scheme's error is dim on it.
+        val pill = 0xFF242424.toInt()
+        assertTrue(ColorMath.contrast(pill, ErrorOnBlack) >= 4.5)
+        assertTrue(ColorMath.contrast(pill, accentScheme(5, dark = false).error) < 3.0)
+        assertEquals(accentScheme(5, dark = true).error, ErrorOnBlack)
+    }
 }

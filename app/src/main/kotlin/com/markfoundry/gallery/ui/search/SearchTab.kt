@@ -495,7 +495,7 @@ fun SearchTab(
         FilterSheet(
             initial = filters,
             folders = folders,
-            count = { draft -> index?.let { Search.count(it, QueryParser.parse(text) + draft.terms { k -> names[k] ?: k }) } },
+            count = { draft -> sheetCount(QueryParser.parse(text) + draft.terms { k -> names[k] ?: k }) { terms -> index?.let { Search.count(it, terms) } } },
             onApply = {
                 filters = it
                 submitted = text.trim()

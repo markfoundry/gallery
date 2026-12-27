@@ -60,7 +60,9 @@ class PeopleOptInTest {
     /** Phrases that claim the app knows who someone is, in any user-facing string of the app. */
     private val identifying = Regex(
         "(?i)face recogni|facial recogni|recogni[sz](e|es|ed|ing|er) (a |the |your )?(face|people|person|who)|identif(y|ies|ied|ying) (a |the |your )?(face|people|person)|" +
-            "match(es|ed|ing)? (a |the |your )?(face|people|person)|who (this|they|he|she) (is|are)|verif(y|ies|ied|ying) (a |the |your )?(face|person|people)",
+            "match(es|ed|ing)? (a |the |your )?(face|people|person)|who (this|they|he|she) (is|are)|verif(y|ies|ied|ying) (a |the |your )?(face|person|people)|" +
+            // Finding or looking up a photo "by who is in it" says the app knows who someone is; grouping by names the user gives does not.
+            "(find|search|look|locate|spot)[a-z]*( for| up)? (photos?|pictures?|people|persons?|someone) (by|of) (who|whom|the people|which people|the person)",
     )
     private val literal = Regex(""""(?:[^"\\\n]|\\.)*"""")
 
@@ -95,12 +97,19 @@ class PeopleOptInTest {
 
     @Test
     fun theWordingScannerSeesWhatItShould() {
-        for (bad in listOf("Face recognizer", "face recognition", "identify people", "Matches faces", "It recognises who is in a photo", "verify a person")) {
+        for (bad in listOf("Face recognizer", "face recognition", "identify people", "Matches faces", "It recognises who is in a photo", "verify a person", "Find photos by who is in them", "Search for pictures of who is in them")) {
             assertTrue(bad, identifying.containsMatchIn(bad))
         }
-        for (fine in listOf("Group photos by who is in them", "Face grouping model", "Face detector", "It does not recognise what is in a photo.")) {
+        for (fine in listOf("Group photos by who is in them", "Group photos by the people you name", "Find photos by what is in them", "Face grouping model", "Face detector", "It does not recognise what is in a photo.")) {
             assertFalse(fine, identifying.containsMatchIn(fine))
         }
+    }
+
+    @Test
+    fun theSearchStartCardGroupsByNamesTheUserGives() {
+        // core-25: the card said "Find photos by who is in them", a claim that the app knows who someone is.
+        assertEquals("Group photos by the people you name", com.markfoundry.gallery.ui.search.PeopleCardText.SENTENCE)
+        assertFalse(identifying.containsMatchIn(com.markfoundry.gallery.ui.search.PeopleCardText.SENTENCE))
     }
 
     @Test

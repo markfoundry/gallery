@@ -194,7 +194,9 @@ fun MediaGrid(
     val base = sectionRows ?: traced("GridRows.rows") { sections.rows(grouping) }
     // Top content sits at the start edge, so a bottom-up grid has it last, next to the bar.
     val rows = remember(base, topContent != null, bottomUp) { if (topContent != null) RowsWithTop(base, atEnd = bottomUp) else base }
-    val sectionText = remember(sections) { SectionText() }
+    // The configuration's locale, read here so a language change (the system's per-app language) rebuilds the labels, which hold their formatters (core-10).
+    val locale = LocalConfiguration.current.locales[0]
+    val sectionText = remember(sections, locale) { SectionText(locale) }
 
     BackHandler(enabled = selection.active) { selection.clear() }
     LaunchedEffect(items, selection) { selection.retain(items) }
@@ -220,7 +222,7 @@ fun MediaGrid(
     val leadStyle = remember(typography, tokens.headerSerif) {
         typography.titleLarge.let { if (tokens.headerSerif) it.copy(fontFamily = FontFamily.Serif) else it }.copy(color = Color.White)
     }
-    val labels = remember { ScrollLabels() }
+    val labels = remember(locale) { ScrollLabels(locale) }
     val press = remember(scope) { PressFeedback(scope) }
     val touch = remember(state, selection, zoom, press) { GridTouch(state, selection, zoom, press) }
     // One of each per grid, shared by every tile (docs/PERFORMANCE.md, round 4).

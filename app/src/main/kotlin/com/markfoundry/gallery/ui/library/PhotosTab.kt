@@ -48,7 +48,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
@@ -126,9 +128,12 @@ fun PhotosTab(
     val snackbars = rememberTrashUndo(snackbar, actions, allState)
     val direction = settings.gridDirection
     val bottomUp = direction == GridDirection.BOTTOM_UP
-    // A bottom-up grid opens at its newest end with photos under the bar, so the title starts collapsed (tinted).
+    // A bottom-up grid opens at its newest end with photos under the bar, so the title starts collapsed (tinted); so does a short
+    // window (landscape on a phone), where the large title and the memory strip would leave a sliver of the grid (core-12).
+    val short = shortWindow(LocalConfiguration.current.screenHeightDp)
+    val startCollapsed = bottomUp || short
     val collapsePx = with(LocalDensity.current) { Spacing.xl.toPx() }
-    val barState = rememberTopAppBarState(initialHeightOffsetLimit = -collapsePx, initialHeightOffset = if (bottomUp) -collapsePx else 0f)
+    val barState = rememberTopAppBarState(initialHeightOffsetLimit = -collapsePx, initialHeightOffset = if (startCollapsed) -collapsePx else 0f)
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(barState)
     // The bar learns its real collapse distance when it first lays out (a little more than the guess): settle a bar
     // that opened collapsed on it, or it stays part-expanded and part-tinted.
@@ -136,6 +141,10 @@ fun PhotosTab(
         snapshotFlow { barState.heightOffsetLimit }.collect { limit ->
             if (abs(barState.heightOffset + collapsePx) < 0.5f) barState.heightOffset = limit
         }
+    }
+    // Turning the phone to landscape collapses the title too; turning back leaves it as the user has it.
+    LaunchedEffect(short) {
+        if (short) barState.heightOffset = barState.heightOffsetLimit
     }
     val selecting by remember(selection) { derivedStateOf { selection.active } }
     val scope = rememberCoroutineScope()
@@ -244,7 +253,11 @@ fun PhotosTab(
                     windowInsets = barInsets,
                     scrollBehavior = scrollBehavior,
                     // Dot: the canvas colour with a hairline along the bottom once the title has collapsed.
-                    modifier = Modifier.onSizeChanged { barHeight = it.height }.dotBarHairline { scrollBehavior.state.collapsedFraction },
+                    modifier = Modifier
+                        .onSizeChanged { barHeight = it.height }
+                        .dotBarHairline { scrollBehavior.state.collapsedFraction }
+                        // While selecting, the selection bar is the one top bar: the title and the gear under it are not read (core-23).
+                        .then(if (selecting) Modifier.clearAndSetSemantics { } else Modifier),
                 )
                 // Same height as the title bar under it, so nothing below moves when selection starts.
                 AnimatedVisibility(
@@ -330,3 +343,8 @@ private suspend fun scrollToStartEdge(grid: LazyGridState, bar: TopAppBarScrollB
     val to = if (direction == GridDirection.BOTTOM_UP) bar.state.heightOffsetLimit else 0f
     if (reduced) bar.state.heightOffset = to else animate(bar.state.heightOffset, to) { v, _ -> bar.state.heightOffset = v }
 }
+
+/** Windows shorter than this many dp (a phone in landscape) start with the large title collapsed. */
+internal const val SHORT_WINDOW_DP = 480
+
+internal fun shortWindow(heightDp: Int): Boolean = heightDp < SHORT_WINDOW_DP

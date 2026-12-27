@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.stats
 
+import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,8 +17,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.domain.LibraryStats
 import com.markfoundry.gallery.domain.NamedCount
@@ -187,16 +190,17 @@ private fun HighlightsCard(ui: StatsUi, s: LibraryStats, onSlice: (StatsSlice) -
 @Composable
 private fun HoursCard(s: LibraryStats, onSlice: (StatsSlice) -> Unit) {
     val peak = StatsText.peakHour(s.hours)
+    val is24h = DateFormat.is24HourFormat(LocalContext.current)
     StatsCard("Time of day") {
-        HoursBody(s.hours, onHour = { onSlice(StatsSlice.Hour(it)) })
+        HoursBody(s.hours, onHour = { onSlice(StatsSlice.Hour(it)) }, is24Hour = is24h)
         if (peak != null) {
-            val label = StatsText.hourLabel(peak)
+            val label = StatsText.hourLabel(peak, is24h)
             ValueRow(
                 "Busiest hour", label, "Busiest hour, $label, ${SizeFormat.items(s.hours[peak])}. Opens them",
                 Modifier.padding(top = Spacing.xs), supporting = SizeFormat.items(s.hours[peak]), onClick = { onSlice(StatsSlice.Hour(peak)) },
             )
         }
-        Caption("From the ${SizeFormat.items(s.hours.sum())} that have a capture time", Modifier.padding(top = Spacing.xs))
+        Caption(StatsText.hoursNote(s.hours.sum(), s.totals.count), Modifier.padding(top = Spacing.xs))
     }
 }
 
@@ -221,15 +225,19 @@ private fun FoldersCard(s: LibraryStats, onSlice: (StatsSlice) -> Unit) {
 private fun FormatsCard(s: LibraryStats, onSlice: (StatsSlice) -> Unit) {
     val max = s.formats.maxOf { it.count }
     val total = s.totals.count
+    // Whole percents that add up to 100, not each rounded alone (core-28).
+    val shares = remember(s.formats, total) {
+        if (s.formats.sumOf { it.count.toLong() } == total.toLong()) StatsText.percents(s.formats.map { it.count.toLong() }) else s.formats.map { StatsText.percent(it.count, total) }
+    }
     StatsCard("Formats") {
-        for (f in s.formats) {
+        for ((i, f) in s.formats.withIndex()) {
             // "Other" gathers many small ones, so there is no single set of photos behind it.
             val open = if (f.label == StatsCompute.OTHER) null else ({ onSlice(StatsSlice.Format(f.label)) })
             BarRow(
                 label = f.label,
-                value = "${StatsText.percent(f.count, total)}, ${SizeFormat.count(f.count)}",
+                value = "${shares[i]}, ${SizeFormat.count(f.count)}",
                 fraction = StatsText.barFraction(f.count, max),
-                spoken = "${f.label}, ${StatsText.percent(f.count, total)}, ${SizeFormat.items(f.count)}" + if (open != null) ". Opens them" else "",
+                spoken = "${f.label}, ${shares[i]}, ${SizeFormat.items(f.count)}" + if (open != null) ". Opens them" else "",
                 onClick = open,
             )
         }

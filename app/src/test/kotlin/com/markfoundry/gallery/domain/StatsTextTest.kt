@@ -28,6 +28,29 @@ class StatsTextTest {
     }
 
     @Test
+    fun theSharesOfAListAddUpToOneHundred() {
+        // core-28: 16, 5 and 1 of 22 read 73% + 23% + 5% = 101% when each is rounded alone.
+        assertEquals(listOf("73%", "23%", "5%"), listOf(16L, 5L, 1L).map { StatsText.percent(it, 22) })
+        assertEquals(listOf("73%", "23%", "4%"), StatsText.percents(listOf(16, 5, 1)))
+        assertEquals(listOf("50%", "50%"), StatsText.percents(listOf(1, 1)))
+        assertEquals(listOf("34%", "33%", "33%"), StatsText.percents(listOf(1, 1, 1)))
+        assertEquals(listOf("100%"), StatsText.percents(listOf(7)))
+        assertEquals(listOf("<1%", "99%"), StatsText.percents(listOf(1, 999)))
+        assertEquals(listOf("0%", "0%"), StatsText.percents(listOf(0, 0)))
+    }
+
+    @Test
+    fun theBusiestHourFollowsTheClockTheUserHas() {
+        assertEquals("22:00", StatsText.hourLabel(22))
+        assertEquals("22:00", StatsText.hourLabel(22, is24Hour = true, locale = us))
+        assertEquals("10:00 PM", StatsText.hourLabel(22, is24Hour = false, locale = us))
+        assertEquals("12:00 AM", StatsText.hourLabel(0, is24Hour = false, locale = us))
+        assertEquals("Busiest around 10:00 PM", StatsText.peakLine(List(24) { if (it == 22) 9 else 0 }, is24Hour = false, locale = us))
+        assertEquals("Counts only the 5 of 23 items that carry a time of day", StatsText.hoursNote(5, 23, us))
+        assertEquals("All 23 items carry a time of day", StatsText.hoursNote(23, 23, us))
+    }
+
+    @Test
     fun theFirstOfEqualHoursWins() {
         assertEquals(5, StatsText.peakHour(List(24) { if (it == 5 || it == 9) 3 else 0 }))
     }

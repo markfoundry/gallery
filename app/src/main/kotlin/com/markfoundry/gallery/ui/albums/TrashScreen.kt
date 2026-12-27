@@ -320,7 +320,7 @@ internal fun TrashScreen(
             title = { Text(Trash.deleteTitle(items.size)) },
             text = {
                 Column {
-                    Text("This cannot be undone. They will be removed from this phone.")
+                    Text(Trash.deleteBody(items.size))
                     confirmNote?.line()?.let { Text(it, Modifier.padding(top = Spacing.s)) }
                 }
             },

@@ -223,9 +223,14 @@ object Albums {
         }
     }
 
-    /** "9,412 items, DCIM/Camera": the album detail subtitle. */
-    fun detailLine(album: Album, locale: Locale = Locale.getDefault()): String =
-        listOf(SizeFormat.items(album.count, locale), album.path.trimEnd('/')).filter { it.isNotEmpty() }.joinToString(", ")
+    /**
+     * "9,412 items, DCIM/Camera": the album detail subtitle. The folder is left out when it is what the title already says
+     * ("3 items" under "Download", not "3 items, Download").
+     */
+    fun detailLine(album: Album, locale: Locale = Locale.getDefault(), title: String = ""): String {
+        val path = album.path.trimEnd('/').takeUnless { it == title }.orEmpty()
+        return listOf(SizeFormat.items(album.count, locale), path).filter { it.isNotEmpty() }.joinToString(", ")
+    }
 
     /** "Album, Camera, 9,412 items, pinned": what TalkBack reads for an album cover ("your album" for one the user made). */
     fun describe(name: String, count: Int, pinned: Boolean, locale: Locale = Locale.getDefault(), virtual: Boolean = false): String =

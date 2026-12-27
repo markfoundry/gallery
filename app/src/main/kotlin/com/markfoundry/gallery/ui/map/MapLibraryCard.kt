@@ -3,7 +3,9 @@ package com.markfoundry.gallery.ui.map
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -14,7 +16,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.markfoundry.gallery.domain.ClusterLevel
 import com.markfoundry.gallery.ui.components.SegmentedListItem
-import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.components.Tool
+import com.markfoundry.gallery.ui.components.ToolGroup
 import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.MapSizes
@@ -30,13 +33,23 @@ import kotlinx.coroutines.withContext
 @Composable
 fun MapLibraryCard(data: MapData?, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val dot = LocalUiStyle.current.isDot
+    val status = MapText.libraryStatus(data?.summary, data?.canRead ?: true)
+    if (dot) {
+        // Dot (core-21): a row like the other tools, the name in mono capitals and the status at the end.
+        ToolGroup(listOf(Tool(Icons.Outlined.Map, "Map", status, onOpen)), modifier)
+        return
+    }
     SegmentedListItem(
         headline = "Map",
-        supporting = MapText.libraryStatus(data?.summary, data?.canRead ?: true),
-        shape = if (dot) segmentShape(0, 1) else GalleryShape.l,
+        supporting = status,
+        shape = GalleryShape.l,
         icon = Icons.Outlined.Map,
         onClick = onOpen,
-        trailing = { MapPreview(data) },
+        // The chevron Audio's row has: both rows open a page.
+        trailing = {
+            MapPreview(data)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        },
         modifier = modifier,
     )
 }

@@ -207,7 +207,7 @@ private fun Legend() {
  * [onHour]; the accessible way to the same photos is the "busiest hour" row under the chart.
  */
 @Composable
-internal fun HoursBody(hours: List<Int>, onHour: (Int) -> Unit, modifier: Modifier = Modifier) {
+internal fun HoursBody(hours: List<Int>, onHour: (Int) -> Unit, modifier: Modifier = Modifier, is24Hour: Boolean = true) {
     val peak = StatsText.peakHour(hours)
     val max = hours.maxOrNull() ?: 0
     val ink = heatInk()
@@ -217,7 +217,7 @@ internal fun HoursBody(hours: List<Int>, onHour: (Int) -> Unit, modifier: Modifi
     val labelStyle = MaterialTheme.typography.labelSmall.monoIfDot().copy(color = MaterialTheme.colorScheme.onSurfaceVariant)
     val height = Spacing.xxl + Spacing.xl
     val labelH = Spacing.m + Spacing.xs
-    val spoken = StatsText.peakLine(hours)?.let { "Photos by hour of the day. $it." } ?: "Photos by hour of the day."
+    val spoken = StatsText.peakLine(hours, is24Hour)?.let { "Photos by hour of the day. $it." } ?: "Photos by hour of the day."
     Canvas(
         modifier
             .fillMaxWidth()

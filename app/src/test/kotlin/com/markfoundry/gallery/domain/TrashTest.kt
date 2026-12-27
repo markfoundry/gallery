@@ -85,6 +85,8 @@ class TrashTest {
     fun dialogAndSnackbarCopy() {
         assertEquals("Delete 12 items permanently?", Trash.deleteTitle(12, Locale.US))
         assertEquals("Delete 1 item permanently?", Trash.deleteTitle(1, Locale.US))
+        assertEquals("They will be removed from this phone. This cannot be undone.", Trash.deleteBody(12))
+        assertEquals("It will be removed from this phone. This cannot be undone.", Trash.deleteBody(1))
         assertEquals("Restored 3 items", Trash.restoredMessage(3, Locale.US))
         assertEquals("Deleted 1,200 items permanently", Trash.deletedMessage(1200, Locale.US))
     }

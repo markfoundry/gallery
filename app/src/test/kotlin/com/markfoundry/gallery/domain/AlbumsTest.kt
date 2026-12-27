@@ -143,6 +143,10 @@ class AlbumsTest {
         val l = java.util.Locale.US
         val big = Album("DCIM/Camera/", "Camera", "DCIM/Camera/", List(9412) { item(it.toLong()) })
         assertEquals("9,412 items, DCIM/Camera", Albums.detailLine(big, l))
+        // core-22: the folder is not said again under a title that is already its name.
+        val download = Album("Download/", "Download", "Download/", List(3) { item(it.toLong()) })
+        assertEquals("3 items", Albums.detailLine(download, l, title = "Download"))
+        assertEquals("3 items, Download", Albums.detailLine(download, l, title = "Saved files"))
         assertEquals("Album, Camera, 9,412 items, pinned", Albums.describe("Camera", 9412, pinned = true, locale = l))
         assertEquals("Album, Camera, 1 item", Albums.describe("Camera", 1, pinned = false, locale = l))
     }

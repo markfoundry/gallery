@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -17,17 +18,26 @@ import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material.icons.outlined.ViewAgenda
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -78,6 +88,7 @@ import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.MediaGrid
+import com.markfoundry.gallery.ui.components.MenuMinWidth
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.components.dot.dotBarHairline
@@ -212,7 +223,7 @@ fun AlbumDetailScreen(
                             title = prefs.nameOf(album),
                             onBack = onBack,
                             scroll = scroll,
-                            subtitle = Albums.detailLine(album),
+                            subtitle = Albums.detailLine(album, title = prefs.nameOf(album)),
                             subtitleFade = rememberSubtitleFade(grid),
                             actions = {
                                 ToolbarIconButton(ToolbarAction("Search in album", Icons.Outlined.Search, { searching = true }))
@@ -375,23 +386,28 @@ private fun AlbumMenu(
     var open by remember { mutableStateOf(false) }
     Box {
         ToolbarIconButton(ToolbarAction("More options", Icons.Outlined.MoreVert, { open = true }))
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.widthIn(min = MenuMinWidth)) {
+            // An icon for every entry, as the Photos, selection and viewer menus have (core-22).
             val entries = listOfNotNull(
-                "Sort by..." to onSort,
-                "Group by..." to onGroup,
-                (if (inRow) "Unpin from Library" else "Pin to Library") to onToggleRow,
-                "Hide album" to onHide,
-                if (advanced) "App look for this album..." to onLook else null,
-                if (album.count > 0) "Select" to onSelect else null,
+                Triple("Sort by...", Icons.AutoMirrored.Outlined.Sort, onSort),
+                Triple("Group by...", Icons.Outlined.ViewAgenda, onGroup),
+                Triple(if (inRow) "Unpin from Library" else "Pin to Library", Icons.Outlined.PushPin, onToggleRow),
+                Triple("Hide album", Icons.Outlined.VisibilityOff, onHide),
+                if (advanced) Triple("App look for this album...", Icons.Outlined.Palette, onLook) else null,
+                if (album.count > 0) Triple("Select", Icons.Outlined.CheckCircle, onSelect) else null,
                 // An album the user made (design 5.17 has no menu for these; they follow the options sheet).
-                onRename?.let { "Rename..." to it },
-                onDelete?.let { "Delete album" to it },
+                onRename?.let { Triple("Rename...", Icons.Outlined.DriveFileRenameOutline, it) },
+                onDelete?.let { Triple("Delete album", Icons.Outlined.DeleteOutline, it) },
             )
-            for ((label, action) in entries) {
-                DropdownMenuItem(text = { Text(label) }, onClick = {
-                    open = false
-                    action()
-                })
+            for ((label, icon, action) in entries) {
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    leadingIcon = { Icon(icon, contentDescription = null) },
+                    onClick = {
+                        open = false
+                        action()
+                    },
+                )
             }
         }
     }

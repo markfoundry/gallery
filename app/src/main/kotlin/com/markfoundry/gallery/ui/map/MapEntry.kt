@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -359,11 +362,22 @@ private fun MapEmpty(data: MapData?, onOpenRoute: (String) -> Unit) {
     var asked by rememberSaveable { mutableStateOf(false) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { asked = true }
     val summary = data?.summary
+    // The words sit on a band of the page's own colour, fading out above and below: the dotted land behind them no longer crosses the text (core-26).
+    val surface = MaterialTheme.colorScheme.surface
+    val scrim = Modifier.background(
+        Brush.verticalGradient(
+            0f to Color.Transparent,
+            SCRIM_FULL_FROM to surface.copy(alpha = SCRIM_ALPHA),
+            SCRIM_FULL_TO to surface.copy(alpha = SCRIM_ALPHA),
+            1f to Color.Transparent,
+        ),
+    )
     when {
-        data == null -> EmptyState(Icons.Outlined.Map, "Looking for places", tone = EmptyTone.WORKING)
+        data == null -> EmptyState(Icons.Outlined.Map, "Looking for places", scrim, tone = EmptyTone.WORKING)
         !data.canRead -> EmptyState(
             Icons.Outlined.LocationOff,
             "Allow photo locations",
+            scrim,
             body = "${AppInfo.NAME} reads the place a camera saved in each photo, on this phone only. Nothing is sent anywhere.",
             actionLabel = if (asked) "Open settings" else "Allow",
             onAction = {
@@ -377,12 +391,14 @@ private fun MapEmpty(data: MapData?, onOpenRoute: (String) -> Unit) {
         summary != null && summary.reading -> EmptyState(
             Icons.Outlined.Place,
             "Reading places",
+            scrim,
             body = "${SizeFormat.count(summary.unread)} photos left to read. Places appear here as they are found.",
             tone = EmptyTone.WORKING,
         )
         else -> EmptyState(
             Icons.Outlined.LocationOff,
             "No photo has a place",
+            scrim,
             body = "Cameras save a place in a photo only when location tags are on. Photos you take with them on appear here.",
             actionLabel = "Privacy settings",
             onAction = { onOpenRoute(PRIVACY_SETTINGS_ROUTE) },
@@ -477,6 +493,9 @@ private fun decodeRef(text: String): ClusterRef? {
 
 private const val PAGE_MAP = "map"
 private const val PAGE_NONE = "none"
+private const val SCRIM_ALPHA = 0.94f
+private const val SCRIM_FULL_FROM = 0.28f
+private const val SCRIM_FULL_TO = 0.72f
 private const val PAGE_CLUSTER = "cluster:"
 private const val PUSH_SCALE = 0.96f
 private const val POP_SCALE = 0.9f

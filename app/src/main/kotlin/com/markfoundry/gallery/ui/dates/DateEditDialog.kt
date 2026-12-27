@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.dates
 
 import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.fadeIn
@@ -246,6 +247,8 @@ fun DateEditDialog(
                     }
                 },
             ) {
+                // Several items came from the choice of where the date goes: system Back returns to it, as the Back button does.
+                BackHandler(enabled = many) { step = Step.CHOOSE }
                 // Several items chose where the date goes first: the picker says it. One chooses after the time.
                 val line = when {
                     files == null -> DateEditText.PHOTOS_ONLY_LINE
@@ -264,7 +267,8 @@ fun DateEditDialog(
             TimePickerDialog(
                 onDismissRequest = onDismiss,
                 shape = GalleryShape.xl,
-                title = { Text(reading ?: DateEditText.TITLE, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) },
+                // Room between the title and the time fields (core-18).
+                title = { Text(reading ?: DateEditText.TITLE, Modifier.padding(bottom = Spacing.s).semantics { liveRegion = LiveRegionMode.Polite }) },
                 confirmButton = {
                     TextButton(enabled = reading == null, onClick = {
                         val day = pickedDay ?: DateEdits.pickerDay(startMs, zone)
@@ -288,6 +292,8 @@ fun DateEditDialog(
                     }
                 },
             ) {
+                // System Back is the Back button: one step, the picked day kept (core-17).
+                BackHandler { step = Step.DATE }
                 if (typing) TimeInput(time) else TimePicker(time)
             }
         }

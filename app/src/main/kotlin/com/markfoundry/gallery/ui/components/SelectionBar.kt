@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Favorite
@@ -28,7 +29,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Transform
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -254,7 +255,7 @@ fun SelectionChrome(
             )
             // The menu opens from the More button at the toolbar's end.
             Box(Modifier.align(Alignment.TopEnd).padding(end = Spacing.s).size(Spacing.touchTarget)) {
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.widthIn(min = MenuMinWidth)) {
                     // vault3: Move to Vault hands the selection to the vault, which opens to finish it.
                     MenuAction("Move to Vault", Icons.Outlined.Lock) {
                         menu = false
@@ -294,11 +295,11 @@ fun SelectionChrome(
                             extra.onClick()
                         }
                     }
-                    // heicsingle: for the JPGs (convert) or JPG, PNG and WebP photos (compress) of the selection; before Details and Tag.
+                    // heicsingle: for the JPGs (convert) or JPG, PNG and WebP photos (compress) of the selection; before Tag and Details.
                     val chosenForSingle = selection.selected(items)
                     val heicUnavailable = rememberHeicUnavailable()
                     if (!heicUnavailable && chosenForSingle.any(SingleMenu::canConvert)) {
-                        MenuAction(SingleSheetText.CONVERT_MENU, Icons.Outlined.Transform) {
+                        MenuAction(SingleSheetText.CONVERT_MENU, Icons.Outlined.SwapHoriz) {
                             menu = false
                             singleRequest = SingleRequest(SingleKind.CONVERT, chosenForSingle.map { it.id })
                         }
@@ -309,14 +310,15 @@ fun SelectionChrome(
                             singleRequest = SingleRequest(SingleKind.COMPRESS, chosenForSingle.map { it.id })
                         }
                     }
-                    MenuAction("Details", Icons.Outlined.Info) {
-                        menu = false
-                        details = selection.selected(items)
-                    }
-                    // Tags (12-25), last in the menu: add or remove tags for every selected photo, and set a rating or a colour label.
+                    // Tags (12-25): add or remove tags for every selected photo, and set a rating or a colour label.
                     MenuAction("Tag...", Icons.Outlined.Sell) {
                         menu = false
                         tagging = selection.selected(items)
+                    }
+                    // Details last (core-15): the entry that only shows what the selection is.
+                    MenuAction("Details", Icons.Outlined.Info) {
+                        menu = false
+                        details = selection.selected(items)
                     }
                 }
             }

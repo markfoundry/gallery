@@ -70,6 +70,7 @@ import com.markfoundry.gallery.ui.viewer.ImageProblemState
 import com.markfoundry.gallery.ui.viewer.PagePose
 import com.markfoundry.gallery.ui.viewer.VideoControls
 import com.markfoundry.gallery.ui.viewer.VideoPage
+import com.markfoundry.gallery.ui.viewer.ViewerSystemBars
 import com.markfoundry.gallery.ui.viewer.ZoomableImage
 import com.markfoundry.gallery.ui.viewer.rememberViewerVideo
 import com.markfoundry.gallery.ui.viewer.rememberZoomState
@@ -163,6 +164,8 @@ internal fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, startIndex
     val video = rememberViewerVideo(muted = false, loop = false)
     val colors = viewerColors(ViewerBackground.BLACK)
     var chrome by remember { mutableStateOf(true) }
+    // As the library viewer: light status and navigation icons over the black page (dark on black were invisible in the light theme), and the bars leave with the chrome.
+    ViewerSystemBars(visible = chrome, lightIcons = colors.lightIcons)
     val height = remember { mutableFloatStateOf(0f) }
     val pose = remember {
         PagePose(

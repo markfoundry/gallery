@@ -347,6 +347,8 @@ object Memories {
         val sorted = items.sortedWith(chronological)
         val count = SizeFormat.items(sorted.size, text.locale)
         val title = text.recentTitle(date)
+        // An older day is titled by its date: the long date is then the title, said once ("21 December, 1 item").
+        val dated = text.titleIsDate(date)
         return Memory(
             id = id,
             kind = MemoryKind.DAY,
@@ -354,8 +356,8 @@ object Memories {
             subtitle = count,
             shortSubtitle = count,
             detailLine = "${text.date(date)}, $count",
-            spoken = "$title, ${text.longDate(date)}, $count",
-            stripSpoken = "Memory: $title, ${text.longDate(date, yearIfOther = true)}, $count",
+            spoken = if (dated) "${text.longDate(date)}, $count" else "$title, ${text.longDate(date)}, $count",
+            stripSpoken = "Memory: " + if (dated) "${text.longDate(date, yearIfOther = true)}, $count" else "$title, ${text.longDate(date, yearIfOther = true)}, $count",
             items = sorted,
             cover = Highlights.cover(sorted, prefs.covers[id]),
             startDay = day,
@@ -501,15 +503,15 @@ object Memories {
     }
 }
 
-/** The design's date copy (5.37), for one [today]: "Today", "Tue 22", "24 Dec 2025", "19 to 21 Dec 2026". */
+/** The design's date copy (5.37), for one [today]: "Today", "Tuesday", "24 Dec 2025", "19 to 21 Dec 2026". */
 internal class MemoryText(val locale: Locale, val today: LocalDate) {
     private val dayMonth = DateTimeFormatter.ofPattern("d MMM", locale)
     private val dayMonthYear = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
-    private val weekday = DateTimeFormatter.ofPattern("EEE d", locale)
+    private val weekday = DateTimeFormatter.ofPattern("EEEE", locale)
     private val longDayMonth = DateTimeFormatter.ofPattern("d MMMM", locale)
     private val longDayMonthYear = DateTimeFormatter.ofPattern("d MMMM yyyy", locale)
 
-    /** "Today", "Yesterday", "Tue 22" within the week, then "22 Nov" (and the year when it is not this one). */
+    /** "Today", "Yesterday", "Tuesday" within the week (the date is the line under it), then "22 Nov" (and the year when it is not this one). */
     fun recentTitle(date: LocalDate): String {
         val ago = today.toEpochDay() - date.toEpochDay()
         return when {
@@ -520,6 +522,9 @@ internal class MemoryText(val locale: Locale, val today: LocalDate) {
             else -> dayMonthYear.format(date)
         }
     }
+
+    /** True when [recentTitle] is the date itself, so nothing else needs to say it. */
+    fun titleIsDate(date: LocalDate): Boolean = today.toEpochDay() - date.toEpochDay() !in 0..6
 
     fun date(date: LocalDate): String = dayMonthYear.format(date)
 

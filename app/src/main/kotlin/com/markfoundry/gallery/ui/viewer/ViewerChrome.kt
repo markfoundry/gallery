@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -139,6 +140,14 @@ internal val VIEWER_TOP_BAR_HEIGHT = ViewerSizes.topBar
 
 internal fun topScrim(colors: ViewerColors) = Brush.verticalGradient(listOf(colors.scrim.copy(alpha = 0.58f), colors.scrim.copy(alpha = 0f)))
 internal fun bottomScrim(colors: ViewerColors) = Brush.verticalGradient(listOf(colors.scrim.copy(alpha = 0f), colors.scrim.copy(alpha = 0.6f)))
+
+/** The video's own picture runs behind its seek and control rows, above the bottom scrim: a pill keeps the white time labels readable on any video (core-5). */
+internal fun Modifier.videoControlsBacking(colors: ViewerColors): Modifier =
+    padding(horizontal = Spacing.s)
+        .background(colors.scrim.copy(alpha = VIDEO_CONTROLS_BACKING_ALPHA), GalleryShape.l)
+        .padding(vertical = Spacing.xs)
+
+internal const val VIDEO_CONTROLS_BACKING_ALPHA = 0.6f
 
 @Immutable
 private data class TitleLines(val title: String, val subtitle: String, val page: Int, val itemId: Long)
@@ -275,6 +284,7 @@ private fun MoreMenu(entries: List<MenuEntry>, colors: ViewerColors) {
         DropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
+            modifier = Modifier.widthIn(min = com.markfoundry.gallery.ui.components.MenuMinWidth),
             shape = GalleryShape.m,
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
         ) {
