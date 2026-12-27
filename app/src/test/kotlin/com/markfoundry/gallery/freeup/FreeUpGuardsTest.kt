@@ -221,6 +221,8 @@ class FreeUpGuardsTest {
         val service = source("freeup/FreeUp.kt")
         val note = service.substring(service.indexOf("private fun note("))
         assertTrue(note.contains("val looks = if (!look) null else current().first?.let { dest ->"))
+        // Rows that cannot be read make the note unknown, never a count of the records as they are (FreeUpCountsTest does the rest).
+        assertTrue(Regex("""\} catch \(e: IOException\) \{\s*return FreeUpTrashNote\(0, "", unknown = true\)""").containsMatchIn(note))
     }
 
     @Test
