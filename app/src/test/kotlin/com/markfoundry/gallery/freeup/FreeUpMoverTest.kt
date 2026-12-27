@@ -681,6 +681,27 @@ class FreeUpMoverTest {
     }
 
     @Test
+    fun aChangedPhotoWhoseTrashRowHasNoSizeStaysWhereItIsAndMakesTheConfirmAsk() {
+        checked(1L..2L)
+        requests.trashAnswers = ArrayDeque(listOf(FakeRequests.Answer.NOTHING))
+        move()
+        listOf(1L, 2L).forEach {
+            lib.edit(it)
+            lib.trash(it)
+        }
+        FreeUpRecovery(store, lib, FreeUpRunning(), clock.t).recover(dest)
+        assertTrue(store.get(dest.target, 1)!!.isChangedLeft && store.get(dest.target, 2)!!.isChangedLeft)
+        lib.sizeless += 1L // whether it is still in the trash Free up space saw cannot be told
+        assertEquals(listOf(2L), mover().changedInTrash().map { it.mediaId })
+        assertTrue(runBlocking { mover().putBackChangedAtStart(requests) })
+        assertEquals(listOf(listOf(2L)), requests.restoreCalls) // never pulled out of Trash on a doubt
+        assertEquals(true, lib.trashed(1))
+        // At delete time it makes the note unknown, so the confirm asks whatever the setting says.
+        val asked = store.all().filter { it.mediaId == 1L }
+        assertTrue(FreeUpCounts.trashNote(asked, listOf(1L), dest, rows = lib.rows(asked.map { it.ref }))!!.unknown)
+    }
+
+    @Test
     fun theStartUpPutBackRanOnceItsRequestWentOutOrNoneIsLeft() {
         fun changedInTrash(id: Long) {
             checked(id..id)

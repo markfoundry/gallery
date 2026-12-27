@@ -124,6 +124,9 @@ class FakeLibrary(private val clock: FakeClock = FakeClock()) : LocalPort {
 
     fun bytes(id: Long): ByteArray = entries.getValue(id).bytes
 
+    /** Rows MediaStore gives with no size, as the phone's port sees them: [row] cannot read one, [rows] leaves it out. */
+    val sizeless = mutableSetOf<Long>()
+
     /** Runs once, at the next row read: an answer to a request that lands while its caller looks at the library. */
     var onNextRead: (() -> Unit)? = null
 
@@ -133,6 +136,7 @@ class FakeLibrary(private val clock: FakeClock = FakeClock()) : LocalPort {
             it()
         }
         if (rowsFail) throw IOException("MediaStore did not answer")
+        if (ref.id in sizeless) throw IOException("MediaStore gave no size")
         return entries[ref.id]?.row
     }
 
@@ -141,7 +145,7 @@ class FakeLibrary(private val clock: FakeClock = FakeClock()) : LocalPort {
 
     override fun rows(refs: List<LocalRef>): Map<Long, LocalRow?> {
         rowsAsked += refs.map { it.id }
-        return super.rows(refs)
+        return super.rows(refs.filter { it.id !in sizeless })
     }
 
     /** Takes [id] out of Trash and trashes it again [laterMs] later: a new DATE_EXPIRES, the bytes as they are. */
