@@ -103,4 +103,38 @@ class FreedListTest {
         val text = FreeUpText.freedOnlyCopy(DRIVE, 1_797_000_000_000L..1_799_000_000_000L, UTC, US)
         assertEquals("Their only copy is the one on Backup SSD, checked between 11 Dec 2026 and 3 Jan 2027. Keep it safe.", text)
     }
+
+    @Test
+    fun everyRowShowsWhereItsCopyIsAndWhereToOpenTheDriveAtThatFolder() {
+        val here = record(1).copy(destPath = "2026/12/IMG_1.jpg")
+        val old = record(2, target = "saf:content://old/tree/x", stamp = "vol:old").copy(destPath = "IMG_2.jpg")
+        val page = FreedList.page(listOf(here, old), destination(), DRIVE, UTC, US)
+        val (now, before) = page.sections
+        val row = now.months.single().rows.single()
+        assertEquals("Copy: 2026/12/IMG_1.jpg", row.copy)
+        assertEquals(FreedOpen("tree", "2026/12", "Open Backup SSD"), row.open)
+        val other = before.months.single().rows.single()
+        assertEquals("Copy: IMG_2.jpg", other.copy)
+        assertEquals("a copy at the root of its drive opens the drive", FreedOpen("content://old/tree/x", "", "Open the drive"), other.open)
+        assertFalse("the other drive's row never names the backup drive", other.open!!.label.contains(DRIVE))
+    }
+
+    @Test
+    fun aTargetThatCannotBeOpenedFromHereHasNoOpenButStillShowsItsCopy() {
+        val r = record(1, target = "bucket:photos").copy(destPath = "2026/IMG_1.jpg")
+        val row = FreedList.months(listOf(r), UTC, US).single().rows.single()
+        assertNull(row.open)
+        assertEquals("Copy: 2026/IMG_1.jpg", row.copy)
+        assertEquals("", FreedList.months(listOf(r.copy(destPath = "")), UTC, US).single().rows.single().copy)
+    }
+
+    @Test
+    fun theScreenNeverSaysAPhotoCanBePutBackFromItsCopyAndSaysWhatACopyDoesNotBring() {
+        val page = FreedList.page(listOf(record(1), record(2, target = "saf:old", stamp = "vol:old")), destination(), DRIVE, UTC, US)
+        val said = (listOf(page.headline, page.whatIsLost) + page.sections.flatMap { listOf(it.title, it.line, it.onlyCopy, it.howToGetBack) }).joinToString(" ")
+        assertFalse(said, Regex("""\b(restores?|restored|brings? it back|put back from)\b""", RegexOption.IGNORE_CASE).containsMatchIn(said.replace("Restore in Trash", "").replace("is not restored", "")))
+        assertTrue(page.whatIsLost.contains("a new item"))
+        assertTrue(page.whatIsLost.contains("not in its old folder or albums"))
+        assertTrue(page.whatIsLost.contains("no tags") && page.whatIsLost.contains("not a favorite") && page.whatIsLost.contains("not restored"))
+    }
 }

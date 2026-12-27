@@ -153,6 +153,7 @@ import com.markfoundry.gallery.ui.audio.AudioEntry // formats
 import com.markfoundry.gallery.ui.tags.TagsEntry // tags
 import com.markfoundry.gallery.ui.tags.rememberTagReconcile // tags
 import com.markfoundry.gallery.ui.backup.BackupEntry // usbbackup
+import com.markfoundry.gallery.ui.drives.DriveStart
 import com.markfoundry.gallery.ui.drives.DrivesEntry // usbbackup
 import com.markfoundry.gallery.ui.open.LibraryOpenRequests // formats
 import com.markfoundry.gallery.ui.stats.StatsEntry // statsblur
@@ -535,7 +536,14 @@ private fun Routes(
                 screen(Route.TAGS) { TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // tags
                 screen(Route.STATS) { StatsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // statsblur
                 // usbbackup
-                screen(Route.DRIVES) { DrivesEntry(vm, settings, onBack = { nav.popBackStack() }, onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } }) }
+                screen(Route.DRIVES) { entry ->
+                    // Freed up opens a drive at the folder of a copy: the place travels in the entry's own state and is used once.
+                    DrivesEntry(
+                        vm, settings, onBack = { nav.popBackStack() }, onOpenBackup = { nav.navigate(Route.BACKUP) { launchSingleTop = true } },
+                        start = DriveStart.of(entry.savedStateHandle.get<ArrayList<String>>(DRIVE_START)),
+                        onStartUsed = { entry.savedStateHandle.remove<ArrayList<String>>(DRIVE_START) },
+                    )
+                }
                 screen(Route.BACKUP) { BackupEntry(vm, onBack = { nav.popBackStack() }, onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } }) }
                 // freeup: the Trash requests of Free up space go through the shell's media actions, nothing else.
                 screen(Route.FREEUP) {
@@ -555,6 +563,10 @@ private fun Routes(
                         onBack = { nav.popBackStack() },
                         onOpenTrash = { nav.navigate("collection/${CollectionKind.TRASH.name}") },
                         onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } },
+                        onOpenDriveAt = { start ->
+                            nav.navigate(Route.DRIVES) { launchSingleTop = true }
+                            nav.currentBackStackEntry?.savedStateHandle?.set(DRIVE_START, start.flat())
+                        },
                     )
                 }
                 screen(Route.HIDDEN_ALBUMS) {
@@ -641,6 +653,9 @@ private fun Routes(
         }
     }
 }
+
+/** The key under which Freed up hands the Drives entry the folder to open (tree and folder), used once. */
+private const val DRIVE_START = "driveStart"
 
 /** A destination that provides its animated visibility scope for shared elements. */
 private fun NavGraphBuilder.screen(

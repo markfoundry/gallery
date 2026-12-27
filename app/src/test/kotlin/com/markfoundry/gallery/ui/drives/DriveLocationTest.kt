@@ -54,4 +54,35 @@ class DriveLocationTest {
     fun aHalfSavedStepIsDropped() {
         assertEquals(root, DriveLocation.of(listOf(tree, "1234-ABCD:Trips")))
     }
+
+    @Test
+    fun aFolderBelowTheRootIsOneStepForEachNameOfItsPath() {
+        // A tree at the root of a volume: its id ends with a colon and the children follow it with no slash.
+        val here = DriveLocation.inside(tree, "2026/12")
+        assertEquals(listOf(DriveStep("1234-ABCD:2026", "2026"), DriveStep("1234-ABCD:2026/12", "12")), here.steps)
+        assertEquals("1234-ABCD:2026/12", here.docId("1234-ABCD:"))
+        assertEquals("My card / 2026 / 12", here.path("My card"))
+        assertEquals(here, DriveLocation.of(here.flat()))
+        // A tree at a folder of the volume: its id has no trailing colon, the children follow with a slash.
+        val inFolder = "content://com.android.externalstorage.documents/tree/1234-ABCD%3ABackup"
+        assertEquals(listOf(DriveStep("1234-ABCD:Backup/2026", "2026")), DriveLocation.inside(inFolder, "2026/").steps)
+    }
+
+    @Test
+    fun theRootOfTheDriveIsTheFallbackWhenAFolderCannotBeNamed() {
+        assertEquals(root, DriveLocation.inside(tree, ""))
+        assertEquals(root, DriveLocation.inside(tree, "/"))
+        val other = "content://com.example.provider/tree/abc"
+        assertEquals("another provider's ids are opaque: the root", DriveLocation(other), DriveLocation.inside(other, "2026/12"))
+        assertEquals(DriveLocation("not a tree"), DriveLocation.inside("not a tree", "2026"))
+    }
+
+    @Test
+    fun theStartIsKeptAsTwoStringsAndOnlyWhenItIsWhole() {
+        val start = DriveStart(tree, "2026/12")
+        assertEquals(start, DriveStart.of(start.flat()))
+        assertNull(DriveStart.of(null))
+        assertNull(DriveStart.of(listOf(tree)))
+        assertNull(DriveStart.of(listOf("", "2026")))
+    }
 }

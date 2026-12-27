@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.ui.drives
 
+import com.markfoundry.gallery.data.drive.TreeIds
+
 /** One folder on the way down: its document id (what the provider lists by) and its name (what the screen shows). */
 data class DriveStep(val docId: String, val name: String)
 
@@ -27,11 +29,38 @@ data class DriveLocation(val tree: String, val steps: List<DriveStep> = emptyLis
     fun flat(): List<String> = listOf(tree) + steps.flatMap { listOf(it.docId, it.name) }
 
     companion object {
+        /**
+         * The folder [relativeFolder] ("2026/12", below the tree's root; empty for the root itself) of [tree]. Only the system's storage
+         * provider puts the path in its document ids ("1234-ABCD:Backup/2026/12"); for any other provider, or an id that cannot be read,
+         * the drive's root is the place, never a guess at an id.
+         */
+        fun inside(tree: String, relativeFolder: String): DriveLocation {
+            val root = TreeIds.treeDocumentId(tree)
+            if (root == null || TreeIds.authority(tree) != TreeIds.EXTERNAL_STORAGE) return DriveLocation(tree)
+            var id: String = root
+            val steps = relativeFolder.split('/').filter { it.isNotEmpty() }.map { name ->
+                // A tree at the root of a volume has the id "1234-ABCD:", whose children are "1234-ABCD:DCIM", with no slash between.
+                id = if (id.endsWith(":") || id.endsWith("/")) id + name else "$id/$name"
+                DriveStep(id, name)
+            }
+            return DriveLocation(tree, steps)
+        }
+
         /** The location [flat] saved; null for nothing. A half step at the end is dropped. */
         fun of(flat: List<String>): DriveLocation? {
             val tree = flat.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return null
             val steps = flat.drop(1).chunked(2).filter { it.size == 2 }.map { DriveStep(it[0], it[1]) }
             return DriveLocation(tree, steps)
         }
+    }
+}
+
+/** Where the Drives screen is asked to open: a [tree] and a folder below its root ([DriveLocation.inside]). */
+data class DriveStart(val tree: String, val folder: String) {
+    /** For a place to keep it across a recreated entry (a nav entry's saved state holds strings). */
+    fun flat(): ArrayList<String> = arrayListOf(tree, folder)
+
+    companion object {
+        fun of(flat: List<String>?): DriveStart? = flat?.takeIf { it.size == 2 && it[0].isNotEmpty() }?.let { DriveStart(it[0], it[1]) }
     }
 }

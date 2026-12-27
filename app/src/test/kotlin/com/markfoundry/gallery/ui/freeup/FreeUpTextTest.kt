@@ -352,7 +352,8 @@ class FreeUpTextTest {
         assertEquals("Their only copy is the one on Backup SSD, checked on 3 Jan 2027. Keep it safe.", FreeUpText.freedOnlyCopy(drive, day1..day1, UTC, US))
         assertEquals("Their only copy is the one on Backup SSD, checked between 3 Jan 2027 and 15 Jan 2027. Keep it safe.", FreeUpText.freedOnlyCopy(drive, day1..day2, UTC, US))
         assertEquals("This phone now has 63.0 GB free.", FreeUpText.phoneFree(63_000_000_000L, US))
-        assertTrue(FreeUpText.freedHowToGetBack(drive).contains("Drives and folders"))
+        val how = FreeUpText.freedHowToGetBack(drive)
+        assertTrue(how, how.contains("Put them back") && how.contains("Restore in Trash") && how.contains("Copy to phone") && how.contains("copied back from $drive"))
         assertEquals("January 2027", FreeUpText.month(1_800_000_000_000L, UTC, US))
         assertEquals("120 items, 1.2 GB", FreeUpText.monthLine(120, 1_200_000_000L, US))
     }

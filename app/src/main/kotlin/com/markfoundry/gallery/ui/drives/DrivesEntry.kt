@@ -101,7 +101,14 @@ private val LocationSaver = listSaver<DriveLocation?, String>(save = { it?.flat(
  * this phone.
  */
 @Composable
-fun DrivesEntry(vm: LibraryViewModel, settings: AppSettings, onBack: () -> Unit, onOpenBackup: () -> Unit) {
+fun DrivesEntry(
+    vm: LibraryViewModel,
+    settings: AppSettings,
+    onBack: () -> Unit,
+    onOpenBackup: () -> Unit,
+    start: DriveStart? = null,
+    onStartUsed: () -> Unit = {},
+) {
     val context = LocalContext.current
     // The drives and the backup's choices are read from their files off the main thread, the first time.
     val grantsStore = rememberOpenedStore(DriveStores::grants)
@@ -128,6 +135,24 @@ fun DrivesEntry(vm: LibraryViewModel, settings: AppSettings, onBack: () -> Unit,
     if (grantsStore == null) {
         Box(Modifier.fillMaxSize())
         return
+    }
+    // Asked to open at a folder (Freed up's "Open <drive>"): the drive is added first when it is not in the list, since a visit to a
+    // folder that is not in the list ends at once. It is the person's own backup drive and they asked to see it; nothing on it changes.
+    var startUsed by rememberSaveable { mutableStateOf(false) }
+    var startAdding by remember { mutableStateOf(false) }
+    LaunchedEffect(start, grants) {
+        if (start == null || startUsed) return@LaunchedEffect
+        if (grants.has(start.tree)) {
+            startUsed = true
+            location = DriveLocation.inside(start.tree, start.folder)
+            onStartUsed()
+        } else if (!startAdding) {
+            startAdding = true
+            if (!DriveAdd.add(context, start.tree)) {
+                startUsed = true
+                onStartUsed()
+            }
+        }
     }
     // A folder removed from the list ends the visit to it.
     LaunchedEffect(grants, here?.tree) { if (here != null && !grants.has(here.tree)) location = null }

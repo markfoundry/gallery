@@ -6,8 +6,17 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
-/** One row of the Freed up list: the file's name and what is known of it now. */
-data class FreedRow(val name: String, val detail: String)
+/**
+ * Where the copy of a freed photo can be opened: the backup [tree] and the [folder] of the copy below its root. [label] is the button's
+ * words ("Open Backup SSD").
+ */
+data class FreedOpen(val tree: String, val folder: String, val label: String)
+
+/**
+ * One row of the Freed up list: the file's name, what is known of it, [copy] the copy's folder and name on the drive (shown on this
+ * screen only, never logged or put in a notification) and [open] to see it there; null when the drive cannot be opened from here.
+ */
+data class FreedRow(val name: String, val detail: String, val copy: String = "", val open: FreedOpen? = null)
 
 /** The items freed in one month, newest month first. */
 data class FreedMonth(val title: String, val line: String, val rows: List<FreedRow>)
@@ -27,7 +36,7 @@ data class FreedSection(
 )
 
 /** What Freed up draws: the total, and one section for each drive the freed photos were backed up to. */
-data class FreedPage(val headline: String, val sections: List<FreedSection>)
+data class FreedPage(val headline: String, val whatIsLost: String, val sections: List<FreedSection>)
 
 /** The Freed up list (design 2.3, screen 6): what left this phone, by drive and month, from the free-up store's own record. */
 object FreedList {
@@ -64,19 +73,32 @@ object FreedList {
                 line = FreeUpText.monthLine(items.size, items.sumOf { it.sizeBytes }, locale),
                 onlyCopy = FreeUpText.freedOnlyCopy(name, checked(items), zone, locale),
                 howToGetBack = FreeUpText.freedHowToGetBack(name),
-                months = months(items, zone, locale),
+                months = months(items, zone, locale, name),
             )
         }
-        return FreedPage(FreeUpText.freedHeadline(freed.size, freed.sumOf { it.sizeBytes }, locale), sections)
+        return FreedPage(FreeUpText.freedHeadline(freed.size, freed.sumOf { it.sizeBytes }, locale), FreeUpText.FREED_WHAT_IS_LOST, sections)
     }
 
-    fun months(freed: List<FreeUpRecord>, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): List<FreedMonth> {
+    /** The backup tree a record's target names (`saf:<tree>`), or null for a target this screen cannot open. */
+    fun treeOf(r: FreeUpRecord): String? = r.target.removePrefix(SAF).takeIf { r.target.startsWith(SAF) && it.isNotEmpty() }
+
+    private const val SAF = "saf:"
+
+    /** [drive] is the drive's name when it is the backup drive now (for "Open <drive>"), else null. */
+    fun months(freed: List<FreeUpRecord>, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), drive: String? = null): List<FreedMonth> {
         fun monthOf(r: FreeUpRecord) = Instant.ofEpochMilli(r.freedAt).atZone(zone).let { it.year * 12 + it.monthValue }
         return freed.sortedByDescending { it.freedAt }.groupBy(::monthOf).entries.sortedByDescending { it.key }.map { (_, items) ->
             FreedMonth(
                 title = FreeUpText.month(items.first().freedAt, zone, locale),
                 line = FreeUpText.monthLine(items.size, items.sumOf { it.sizeBytes }, locale),
-                rows = items.map { FreedRow(it.name, FreeUpText.freedRow(it.sizeBytes, it.freedAt, zone, locale)) },
+                rows = items.map { r ->
+                    FreedRow(
+                        r.name,
+                        FreeUpText.freedRow(r.sizeBytes, r.freedAt, zone, locale),
+                        copy = r.destPath.takeIf { it.isNotBlank() }?.let(FreeUpText::freedCopyAt).orEmpty(),
+                        open = treeOf(r)?.let { FreedOpen(it, r.destPath.substringBeforeLast('/', ""), FreeUpText.openDrive(drive)) },
+                    )
+                },
             )
         }
     }

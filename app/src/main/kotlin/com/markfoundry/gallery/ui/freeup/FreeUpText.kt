@@ -16,6 +16,7 @@ import com.markfoundry.gallery.freeup.MoveResult
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanCondition
 import com.markfoundry.gallery.perf.ScanStatusText
+import com.markfoundry.gallery.ui.drives.DriveText
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -479,8 +480,22 @@ object FreeUpText {
 
     fun phoneFree(bytes: Long, locale: Locale = Locale.getDefault()): String = "This phone now has ${SizeFormat.bytes(bytes, locale)} free."
 
+    /** How a photo comes back, for the drive's section: still in Trash, or already emptied. */
     fun freedHowToGetBack(drive: String?): String =
-        "To get one back, open ${driveOr(drive)} on a computer, or add it in Drives and folders and copy it to this phone."
+        "A photo still in Trash comes back with ${actionLabel(FreeUpAction.PUT_BACK)} or Restore in Trash. " +
+            "A photo already emptied from Trash can be copied back from ${driveOr(drive)}: open it from its row, pick it and use ${DriveText.COPY}."
+
+    /** What a copy from the drive is not (design 2.5's put-back is not built): said as it is, never as "the photo is back". */
+    const val FREED_WHAT_IS_LOST =
+        "A copy comes back as a new item in Pictures, in a folder named after the folder it was copied from. " +
+            "The picture, and the date and place saved inside the file, are the same. It is not in its old folder or albums, has no tags " +
+            "and is not a favorite, and a date you set in Photos is not restored."
+
+    /** The copy's place on the drive: folder and name, for the row of a freed photo. */
+    fun freedCopyAt(destPath: String): String = "Copy: $destPath"
+
+    /** The row's way to the drive: its name when it is the backup drive now. */
+    fun openDrive(drive: String?): String = if (drive == null) "Open the drive" else "Open ${drive(drive)}"
 
     const val FREED_EMPTY = "Nothing has been freed yet."
 
