@@ -216,6 +216,8 @@ class CloudResilienceTest {
         val r = engine().run(sources)
         assertEquals("no file is missing, only the list has a hole", 0, r.lost)
         assertEquals(2, r.damaged)
+        // A run that ends before it looks still says so.
+        assertEquals(2, engine().run(sources, com.markfoundry.gallery.backup.BackupControl(stop = { true })).damaged)
         assertEquals("every file is in the list again", 4, rig.indexEntries().size)
         assertEquals(0, r.copied)
     }
@@ -421,6 +423,60 @@ class CloudResilienceTest {
     }
 
     @Test
+    fun aProviderThatSaysSkewedAtThreeMinutesIsBelievedEvenWhenTheDateIsWithinFive() {
+        // A tighter provider than S3: its own code says the clock is off, whatever the difference looks like.
+        for (code in listOf("RequestTimeTooSkewed", "RequestExpired")) {
+            CloudRig(tmp.newFolder()).use { r ->
+                r.writeRepo()
+                r.server.maxSkewMs = 60_000L
+                r.server.skewCode = code
+                r.clockOffsetMs = -180_000L
+                val result = BackupEngine(r.target(), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(phone.add(1, size = 300)))
+                assertEquals(code, BackupEnd.Complete, result.end)
+            }
+        }
+    }
+
+    @Test
+    fun aPlainForbiddenAtTenMinutesOffIsCorrectedButAtOneMinuteIsLeftAsAKeyProblem() {
+        CloudRig(tmp.newFolder()).use { r ->
+            r.writeRepo()
+            r.server.maxSkewMs = 30_000L
+            r.server.skewCode = "AccessDenied"
+            r.clockOffsetMs = -600_000L
+            assertEquals(BackupEnd.Complete, BackupEngine(r.target(), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(phone.add(1, size = 300))).end)
+        }
+        CloudRig(tmp.newFolder()).use { r ->
+            r.writeRepo()
+            r.server.maxSkewMs = 30_000L
+            r.server.skewCode = "AccessDenied"
+            r.clockOffsetMs = -60_000L
+            val before = r.server.requests.size
+            try {
+                r.s3().list("", maxKeys = 1)
+                org.junit.Assert.fail("a refused request was accepted")
+            } catch (e: S3Error) {
+                assertEquals("AccessDenied", e.code)
+            }
+            assertEquals("a minute is not blamed: refused once, not tried again", 1, r.server.requests.size - before)
+        }
+    }
+
+    @Test
+    fun onlyAForbiddenTeachesTheClock() {
+        rig.clockOffsetMs = 7_200_000L
+        rig.server.inject(times = 1, fault = Fault.Status(400, "InvalidRequest")) { it.method == "GET" }
+        val before = rig.server.requests.size
+        try {
+            rig.s3().list("", maxKeys = 1)
+            org.junit.Assert.fail("a refused request was accepted")
+        } catch (e: S3Error) {
+            assertEquals(400, e.status)
+        }
+        assertEquals(1, rig.server.requests.size - before)
+    }
+
+    @Test
     fun anAnswerWithNoErrorTextStillTeachesTheClockFromItsDateHeader() {
         // A HEAD gets no text from a real server: the code cannot be read, the Date header can.
         rig.server.maxSkewMs = 15 * 60_000L
@@ -460,7 +516,7 @@ class CloudResilienceTest {
 
     @Test
     fun aBucketThatEncryptsWithItsOwnKeyBacksUpEveryFileAndTheEngineNeverSeesAChecksumFailure() {
-        rig.server.kmsEncrypted = true
+        rig.server.encryptionHeaders = mapOf("x-amz-server-side-encryption" to "aws:kms", "x-amz-server-side-encryption-aws-kms-key-id" to "arn:aws:kms:eu-central-1:000000000000:key/example")
         val sources = (1L..3L).map { phone.add(it, size = 300) }
         val r = engine().run(sources)
         assertEquals(BackupEnd.Complete, r.end)

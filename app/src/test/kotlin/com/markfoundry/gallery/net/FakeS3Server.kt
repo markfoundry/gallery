@@ -79,8 +79,11 @@ class FakeS3Server(
     /** The next this many plain PUTs and parts answer a wrong ETag, then the right one (one bad answer among good ones). */
     @Volatile var wrongEtagCount = 0
 
-    /** A bucket whose default encryption is SSE-KMS: every write answers `x-amz-server-side-encryption: aws:kms` and an ETag that looks like an MD5 and is not one. */
-    @Volatile var kmsEncrypted = false
+    /**
+     * A bucket that encrypts with a key of its own (SSE-KMS, SSE-C): every write answers these headers, and an ETag that looks like an MD5
+     * and is not one. Which headers is the test's choice (a provider may send only one of them).
+     */
+    @Volatile var encryptionHeaders: Map<String, String> = emptyMap()
 
     /** Called for every request as it arrives, before it is answered (a test that needs something to happen "in the middle" of a call). */
     @Volatile var onRequest: ((Seen) -> Unit)? = null
@@ -236,10 +239,10 @@ class FakeS3Server(
     private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 
     private fun etag(b: ByteArray) =
-        if (kmsEncrypted) "\"" + hex(MessageDigest.getInstance("SHA-256").digest(b)).take(32) + "\"" else "\"" + hex(MessageDigest.getInstance("MD5").digest(b)) + "\""
+        if (encryptionHeaders.isNotEmpty()) "\"" + hex(MessageDigest.getInstance("SHA-256").digest(b)).take(32) + "\"" else "\"" + hex(MessageDigest.getInstance("MD5").digest(b)) + "\""
 
     private fun writeHeaders(etag: String): List<Pair<String, String>> =
-        listOf("ETag" to etag) + if (kmsEncrypted) listOf("x-amz-server-side-encryption" to "aws:kms", "x-amz-server-side-encryption-aws-kms-key-id" to "arn:aws:kms:eu-central-1:000000000000:key/example") else emptyList()
+        listOf("ETag" to etag) + encryptionHeaders.toList()
 
     /** What a write answers as its ETag: the right one, except for the bad answers a test asked for. */
     private fun answeredEtag(b: ByteArray): String {

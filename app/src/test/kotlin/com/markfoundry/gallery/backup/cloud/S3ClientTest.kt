@@ -22,16 +22,41 @@ class S3ClientTest {
     fun stop() = rig.close()
 
     @Test
-    fun aBucketEncryptedWithKmsAnswersAnEtagThatIsNotTheMd5AndNothingIsFailedForIt() {
-        rig.server.kmsEncrypted = true
-        val bytes = ByteArray(1000) { it.toByte() }
-        s3.put("o/kms", bytes)
-        assertArrayEquals(bytes, s3.get("o/kms"))
-        // A part of a multipart upload too: its ETag (the KMS kind) goes into the completion as it came.
-        val upload = s3.createUpload("o/big", emptyMap())
-        val etag = s3.uploadPart("o/big", upload, 1, bytes, bytes.size, com.markfoundry.gallery.net.SigV4.sha256Hex(bytes))
-        assertTrue(etag.isNotEmpty())
-        assertEquals("no retry was made for an ETag that cannot be compared", 1, rig.server.requests("PUT").count { it.has("partNumber") })
+    fun aBucketThatEncryptsWithAKeyOfItsOwnAnswersAnEtagThatIsNotTheMd5AndNothingIsFailedForIt() {
+        // Each sign alone is enough (a provider may send only one of them).
+        val signs = listOf(
+            mapOf("x-amz-server-side-encryption" to "aws:kms"),
+            mapOf("x-amz-server-side-encryption" to "aws:kms:dsse"),
+            mapOf("x-amz-server-side-encryption-aws-kms-key-id" to "arn:aws:kms:eu-central-1:000000000000:key/example"),
+            mapOf("x-amz-server-side-encryption-customer-algorithm" to "AES256"),
+            mapOf("x-amz-server-side-encryption-customer-key-md5" to "AAAAAAAAAAAAAAAAAAAAAA=="),
+        )
+        for (sign in signs) {
+            rig.server.requests.clear()
+            rig.server.encryptionHeaders = sign
+            val bytes = ByteArray(1000) { it.toByte() }
+            s3.put("o/kms", bytes)
+            assertArrayEquals("$sign", bytes, s3.get("o/kms"))
+            // A part of a multipart upload too: its ETag goes into the completion as it came.
+            val upload = s3.createUpload("o/big", emptyMap())
+            val etag = s3.uploadPart("o/big", upload, 1, bytes, bytes.size, com.markfoundry.gallery.net.SigV4.sha256Hex(bytes))
+            assertTrue("$sign", etag.isNotEmpty())
+            assertEquals("$sign: no retry for an ETag that cannot be compared", 1, rig.server.requests("PUT").count { it.has("partNumber") })
+            assertEquals("$sign", 1, rig.server.requests("PUT").count { it.key == "pre/o/kms" })
+        }
+    }
+
+    @Test
+    fun anEtagThatIsAnMd5StaysComparedWhenTheBucketOnlyUsesItsOwnPlainEncryption() {
+        // SSE-S3 (AES256) keeps the ETag an MD5 of the bytes: a wrong one is still an error.
+        rig.server.encryptionHeaders = mapOf("x-amz-server-side-encryption" to "AES256")
+        rig.server.wrongEtags = true
+        try {
+            s3.put("o/plain", ByteArray(10))
+            fail("a wrong ETag was believed")
+        } catch (e: S3Error) {
+            assertEquals("ChecksumMismatch", e.code)
+        }
     }
 
     @Test
