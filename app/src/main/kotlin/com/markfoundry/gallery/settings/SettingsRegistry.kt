@@ -725,8 +725,8 @@ object SettingsRegistry {
             listOf("trash", "bin", "restore", "deleted"), needsRoutes = true,
         )
         val freeUpSpace = CardEntry(
-            "freeUpSpace", "Free up space", "Duplicates, similar shots and large files", Page.DELETE_SHARE,
-            listOf("cleanup", "clean", "storage", "space", "duplicates", "large"), needsRoutes = true,
+            "freeUpSpace", "Free up space", "Backed-up photos, duplicates, similar shots and large files", Page.DELETE_SHARE,
+            listOf("cleanup", "clean", "storage", "space", "duplicates", "large", "free up", "backed up", "backup", "drive", "remove", "trash"), needsRoutes = true,
         )
         val mediaManagement = CardEntry(
             "mediaManagement", "Media management", "Move to Trash and edit without a prompt for every photo", Page.DELETE_SHARE,
