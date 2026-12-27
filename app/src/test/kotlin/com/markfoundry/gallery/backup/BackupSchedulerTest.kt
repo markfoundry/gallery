@@ -70,10 +70,44 @@ class BackupSchedulerTest {
     }
 
     @Test
+    fun aLooserChargerRuleLeavesARunningUploadAloneAndOnlyRequeuesWhatWaitsAStricterOneStopsEverything() {
+        val running = listOf(WorkInfo.State.RUNNING)
+        val waiting = listOf(WorkInfo.State.ENQUEUED)
+        assertEquals(BackupScheduler.ReapplyPlan.STOP_ALL, BackupScheduler.reapplyPlan(running, stricter = true))
+        assertEquals(BackupScheduler.ReapplyPlan.STOP_ALL, BackupScheduler.reapplyPlan(waiting, stricter = true))
+        assertEquals("a run that began on the battery is not killed because the user now allows the battery", BackupScheduler.ReapplyPlan.NOTHING, BackupScheduler.reapplyPlan(running, stricter = false))
+        assertEquals(BackupScheduler.ReapplyPlan.CANCEL_WAITING, BackupScheduler.reapplyPlan(waiting, stricter = false))
+        assertEquals(BackupScheduler.ReapplyPlan.CANCEL_WAITING, BackupScheduler.reapplyPlan(listOf(WorkInfo.State.RUNNING, WorkInfo.State.BLOCKED), stricter = false))
+        for (stricter in listOf(true, false)) {
+            assertEquals(BackupScheduler.ReapplyPlan.NOTHING, BackupScheduler.reapplyPlan(emptyList(), stricter))
+            assertEquals(BackupScheduler.ReapplyPlan.NOTHING, BackupScheduler.reapplyPlan(listOf(WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED), stricter))
+        }
+    }
+
+    @Test
+    fun nothingIsStartedAfterAReapplyThatAStopOrAChangeOfDestinationOvertook() {
+        assertTrue(BackupScheduler.startsAfterReapply(3, 3, "cloud:a", "cloud:a"))
+        assertFalse("Stop was pressed between", BackupScheduler.startsAfterReapply(3, 4, "cloud:a", "cloud:a"))
+        assertFalse("a drive was chosen between", BackupScheduler.startsAfterReapply(3, 3, "cloud:a", null))
+        assertFalse("another bucket was chosen between", BackupScheduler.startsAfterReapply(3, 3, "cloud:a", "cloud:b"))
+        assertFalse(BackupScheduler.startsAfterReapply(3, 3, null, null))
+    }
+
+    @Test
+    fun aStartAskedForABucketDoesNothingWhenAnotherDestinationIsChosenAndStopCountsAsAStop() {
+        val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
+        val check = worker.substringAfter("inputData.getString(KEY_FOR_TARGET)?.let { asked ->").substringBefore("val auto = ")
+        assertTrue(check.contains("asked != (cloud ?: tree?.let(BackupTargetIds::saf))") && check.contains("return Result.success()"))
+        assertTrue("the re-application's start is bound to the bucket it was asked for", worker.contains("start(app, forTarget = target)"))
+        assertTrue("a Stop is counted before the work is cancelled", worker.substringAfter("fun stop(context: Context) {").take(120).contains("stops.incrementAndGet()"))
+        assertTrue("the check after the stop looks at the stop count and the target again", worker.contains("startsAfterReapply(stopsSeen, stops.get(), target, BackupStores.config(app).flow.value.cloudTarget)"))
+    }
+
+    @Test
     fun theChargerSwitchAndTheDrivePickerUseTheSchedulerAsTheyMust() {
         val page = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
         val toggle = page.substringAfter("it.copy(chargingOnly = !it.chargingOnly)")
-        assertTrue("the charger switch starts waiting work again under the new rule", toggle.take(400).contains("BackupScheduler.reapplyRules(context)"))
+        assertTrue("the charger switch starts waiting work again under the new rule", toggle.take(500).contains("BackupScheduler.reapplyRules(context, stricter = !cloud.chargingOnly)"))
         assertTrue("a new drive ends work that waited for the cloud", page.contains("store.flow.value.endsWorkWhenChangedTo(chosen)"))
     }
 

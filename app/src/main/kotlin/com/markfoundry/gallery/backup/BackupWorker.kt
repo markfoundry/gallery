@@ -86,6 +86,13 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val cloud = config.cloudTarget
         val tree = config.treeUri
         if (tree == null && cloud == null) return Result.success()
+        // A start that was asked for one destination (a charger rule re-applied to the bucket) and finds another chosen now does nothing: nobody asked for it.
+        inputData.getString(KEY_FOR_TARGET)?.let { asked ->
+            if (asked != (cloud ?: tree?.let(BackupTargetIds::saf))) {
+                Log.i(TAG, "doWork: the destination changed since this start was asked for, nothing to do")
+                return Result.success()
+            }
+        }
         val auto = inputData.getBoolean(KEY_AUTO, false)
         // An automatic start that waited for a retry (or for the battery) after the user turned "When I open the app" off.
         if (auto && !config.autoOnOpen) {
@@ -227,6 +234,9 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
     companion object {
         const val KEY_AUTO = "auto"
+
+        /** The destination a start was asked for (the ledger id), or absent for a start that takes whatever is chosen: a start for a destination that is no longer the chosen one does nothing. */
+        const val KEY_FOR_TARGET = "forTarget"
         const val KEY_DONE = "done"
         const val KEY_TOTAL = "total"
         const val KEY_BYTES = "bytes"
@@ -366,20 +376,20 @@ object BackupScheduler {
      * "Back up now", or a run started by opening the app with the drive in ([auto]: not on a low battery). A run to the cloud also
      * waits for an unmetered network (Wi-Fi), and for the charger unless the user turned that off ([constraints]).
      */
-    fun start(context: Context, auto: Boolean = false) {
+    fun start(context: Context, auto: Boolean = false, forTarget: String? = null) {
         val app = context.applicationContext
         BackupOutcomes.consumed(app)
         // Off the main thread: the stores are read and WorkManager has its own database.
         scope.launch {
-            WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request(app, auto))
+            WorkManager.getInstance(app).enqueueUniqueWork(uniqueFor(auto), ExistingWorkPolicy.KEEP, request(app, auto, forTarget = forTarget))
         }
     }
 
-    private fun request(app: Context, auto: Boolean, delayMinutes: Long = 0, retry: Boolean = false): OneTimeWorkRequest {
+    private fun request(app: Context, auto: Boolean, delayMinutes: Long = 0, retry: Boolean = false, forTarget: String? = null): OneTimeWorkRequest {
         val cloud = BackupStores.config(app).flow.value.isCloud
         return OneTimeWorkRequestBuilder<BackupWorker>()
             .setConstraints(constraints(auto, cloud = cloud, chargingOnly = CloudStores.config(app).flow.value.chargingOnly))
-            .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto))
+            .setInputData(workDataOf(BackupWorker.KEY_AUTO to auto, BackupWorker.KEY_FOR_TARGET to forTarget))
             // A run that stopped early (the phone said pause, the library did not answer, the system ended a slice) is tried again after this
             // long, then 2x, 3x (linear), not after WorkManager's default of 30 s doubling toward hours. Fine here: the request does not need an idle phone.
             .setBackoffCriteria(BackoffPolicy.LINEAR, backoffSeconds(cloud), TimeUnit.SECONDS)
@@ -445,17 +455,45 @@ object BackupScheduler {
     }
 
     /**
-     * The cloud's rules (the charger) were changed: work that is queued or running was started under the old ones, so it is stopped and
-     * started again under the new ones. Nothing is started when nothing was active. Off the main thread.
+     * The cloud's rules (the charger) were changed: work that was started under the old ones is started again under the new ones. **A rule that is
+     * stricter ([stricter]: "only while charging" was turned on) stops what is running too** (it began on the battery), and one that is looser does not:
+     * a running upload goes on, and only work that is still waiting (for a charger it no longer needs) is cancelled and queued again. Nothing is started
+     * when nothing was active, and **nothing is started that nobody asked for**: the new start is bound to the destination this was asked for
+     * ([KEY_FOR_TARGET]; a worker that finds another one does nothing), and a Stop pressed meanwhile ends it ([stops]). Off the main thread.
      */
-    fun reapplyRules(context: Context) {
+    fun reapplyRules(context: Context, stricter: Boolean) {
         val app = context.applicationContext
+        val stopsSeen = stops.get()
         scope.launch {
-            if (!anyActive(WorkManager.getInstance(app).getWorkInfosByTag(TAG).get().map { it.state })) return@launch
-            stopAndWait(app)
-            start(app)
+            val wm = WorkManager.getInstance(app)
+            val infos = wm.getWorkInfosByTag(TAG).get()
+            val target = BackupStores.config(app).flow.value.cloudTarget ?: return@launch
+            when (reapplyPlan(infos.map { it.state }, stricter)) {
+                ReapplyPlan.NOTHING -> return@launch
+                ReapplyPlan.STOP_ALL -> stopAndWait(app)
+                ReapplyPlan.CANCEL_WAITING -> infos.filter { waiting(listOf(it.state)) }.forEach { wm.cancelWorkById(it.id).result.get() }
+            }
+            if (!startsAfterReapply(stopsSeen, stops.get(), target, BackupStores.config(app).flow.value.cloudTarget)) return@launch
+            start(app, forTarget = target)
         }
     }
+
+    /** What re-applying the rules does to the work in [states]. */
+    internal enum class ReapplyPlan { NOTHING, STOP_ALL, CANCEL_WAITING }
+
+    internal fun reapplyPlan(states: List<WorkInfo.State>, stricter: Boolean): ReapplyPlan = when {
+        !anyActive(states) -> ReapplyPlan.NOTHING
+        stricter -> ReapplyPlan.STOP_ALL
+        // A looser rule leaves a run that is going alone; work that waits for what it no longer needs is queued again.
+        waiting(states) -> ReapplyPlan.CANCEL_WAITING
+        else -> ReapplyPlan.NOTHING
+    }
+
+    /** The new start happens only if no Stop was pressed since the rules changed and the destination is still the one they were changed for. */
+    internal fun startsAfterReapply(stopsBefore: Long, stopsNow: Long, targetBefore: String?, targetNow: String?): Boolean = stopsBefore == stopsNow && targetBefore != null && targetBefore == targetNow
+
+    /** How many times the user stopped the backup ([stop]): a re-application that began before one does not start anything after it. */
+    private val stops = java.util.concurrent.atomic.AtomicLong()
 
     /** Whether any piece of work with these [states] is queued, blocked or running. */
     internal fun anyActive(states: List<WorkInfo.State>): Boolean = waiting(states) || states.any { it == WorkInfo.State.RUNNING }
@@ -468,6 +506,7 @@ object BackupScheduler {
 
     /** "Stop": what was copied stays, and the next run goes on from there. */
     fun stop(context: Context) {
+        stops.incrementAndGet()
         WorkManager.getInstance(context).cancelAllWorkByTag(TAG)
         // A "Paused: ..." line left by a deferred start says nothing once nothing will run.
         Perf.status.clear(BackupPass.JOB)

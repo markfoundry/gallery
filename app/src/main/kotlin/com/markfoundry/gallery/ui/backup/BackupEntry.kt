@@ -379,8 +379,8 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                         segmentShape(2, CLOUD_ROWS),
                         onClick = {
                             cloudState?.update { it.copy(chargingOnly = !it.chargingOnly) }
-                            // Work that is waiting or running was started under the old rule: it is started again under the new one.
-                            BackupScheduler.reapplyRules(context)
+                            // Work that is waiting was started under the old rule and is queued again under the new one; a run that is going is stopped only when the new rule is the stricter.
+                            BackupScheduler.reapplyRules(context, stricter = !cloud.chargingOnly)
                         },
                         role = Role.Switch,
                         semantics = { toggleableState = ToggleableState(cloud.chargingOnly) },
