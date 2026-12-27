@@ -314,7 +314,7 @@ UI = [
     ("M11 Freed up says Try again with no button", [(U + "FreedScreen.kt", "FreeUpText.COULD_NOT_READ_LIST, icon", "FreeUpText.COULD_NOT_READ, icon")], []),
     ("M12 the no-match sheet says Try again with no button", [(U + "FreeUpChoices.kt", "Text(FreeUpText.COULD_NOT_READ_SHEET,", "Text(FreeUpText.COULD_NOT_READ,")], []),
     ("M13 the unreadable list names the wrong list", [(X, '"Could not read the list. Leave this page', '"Could not read the list of backed-up photos. Try again. Leave this page')], []),
-    ("M14 the no-match sheet says to leave a page", [(X, '"Could not read the list. Close this and open it again."', '"Could not read the list. Leave this page and open it again."')], []),
+    ("M15 the no-match sheet says to leave a page", [(X, '"Could not read the list. Close this and open it again."', '"Could not read the list. Leave this page and open it again."')], []),
     ("H3 a request with no screen is not counted as not asked", [(U + "RequestHolder.kt", "    override fun trash(items: List<MediaItem>): Job? {\n        ProcessDialogs.UNASKED.incrementAndGet()", "    override fun trash(items: List<MediaItem>): Job? {\n        ProcessDialogs.ANSWERED.get()")], []),
     ("H4 a restore with no screen is not counted as not asked", [(U + "RequestHolder.kt", "    override fun restore(items: List<MediaItem>): Job? {\n        ProcessDialogs.UNASKED.incrementAndGet()", "    override fun restore(items: List<MediaItem>): Job? {\n        ProcessDialogs.ANSWERED.get()")], []),
     ("H5 no screen reports no unasked of the process", [(U + "RequestHolder.kt", "override val unasked: Int get() = ProcessDialogs.UNASKED.get()", "override val unasked: Int get() = 0")], []),
