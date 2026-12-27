@@ -837,10 +837,10 @@ func pair(_ n: Int, _ tile: String, _ glyph: String, _ out: String, _ six: [Icon
     print("icon \(n) / tile \(t.name) / glyph \(g)")
 }
 
-// MARK: - Brand kit for the final icon (icon 1, tile Persimmon, glyph White)
+// MARK: - Brand kit for the final icon (icon 6, Bloom sunrise: tile Ink, glyph Afterglow)
 
 enum Brand {
-    static let icon = 1, tile = "Persimmon", glyph = "White"
+    static let icon = 6, tile = "Ink", glyph = "Afterglow"
     static let persimmon: UInt32 = 0xCC4A1E, light: UInt32 = 0xF58B45, deep: UInt32 = 0xAE3610, onLight: UInt32 = 0xA83E12
     static let ink: UInt32 = 0x1D1B1A, ink2: UInt32 = 0x4C4744, paper: UInt32 = 0xFCFAF8, cream: UInt32 = 0xFFF3E4
     static let night: UInt32 = 0x141312, onDark: UInt32 = 0xE7E2DF, accentOnDark: UInt32 = 0xFFB599
@@ -890,7 +890,7 @@ final class Kit {
     init(_ six: [Icon], name: String, out: String) {
         let i = six[Brand.icon - 1], t = tileList.first { $0.name == Brand.tile }!
         icon = i; tile = t; self.name = name; self.out = out
-        big = canvas(1024, crop: true) { drawTile($0, t, hill: false); drawGlyph($0, Brand.icon, i, Brand.glyph) }
+        big = canvas(1024, crop: true) { drawTile($0, t, hill: Brand.icon == 6); drawGlyph($0, Brand.icon, i, Brand.glyph) }
     }
     func ctx(_ w: Int, _ h: Int, _ bg: UInt32?) -> CGContext {
         let c = makeCtx(w, h)
@@ -899,12 +899,18 @@ final class Kit {
     }
     /// The icon as a squircle.
     func mark(_ c: CGContext, _ r: CGRect, shadow: Bool = false) { drawMasked(c, r.width >= 512 ? big : resized(big, Int(r.width) * 2), "squircle", r, shadow: shadow) }
-    /// The glyph alone, in one colour (same paths as the themed icon). `r` is the 72 dp window.
+    /// The 72 dp window of the adaptive icon, as the rounded square the mark and the site draw.
+    static let window = CGRect(x: 18, y: 18, width: 72, height: 72)
+    static let windowRadius: CGFloat = 16.5
+
+    /// The glyph alone, in one colour (same paths as the themed icon). `r` is the 72 dp window. The hill of icon 6 runs past the window, so
+    /// the glyph is cut to the window's own rounded square.
     func glyph(_ c: CGContext, _ r: CGRect, _ ink: UInt32) {
         c.saveGState()
         c.translateBy(x: r.minX, y: r.maxY); c.scaleBy(x: r.width / 72, y: -r.width / 72); c.translateBy(x: -18, y: -18)
+        c.addPath(roundedRect(Kit.window, Kit.windowRadius)); c.clip()
         for p in icon.mono { c.addPath(p) }
-        c.setFillColor(rgb(ink)); c.fillPath()
+        c.setFillColor(rgb(ink)); c.fillPath(using: .evenOdd)
         c.restoreGState()
     }
     func wordWidth(_ size: CGFloat) -> CGFloat { text(makeCtx(4, 4), name, x: 0, y: 0, size: size, ink: 0, weight: .semibold, kern: -size * 0.02, draw: false) }
@@ -915,7 +921,9 @@ final class Kit {
         let W = horizontal ? pad * 2 + m + 56 + ww : pad * 2 + max(m, ww), H = horizontal ? pad * 2 + m : pad * 2 + m + 150
         let c = ctx(Int(W), Int(H), dark ? Brand.night : Brand.paper), ink = dark ? Brand.onDark : Brand.ink
         let box = horizontal ? CGRect(x: pad, y: pad, width: m, height: m) : CGRect(x: (W - m) / 2, y: H - pad - m, width: m, height: m)
-        if mono { glyph(c, box.insetBy(dx: -m * 0.12, dy: -m * 0.12), ink) } else { mark(c, box) }
+        // Icon 1's leaves sit inside the window with room round them, so the glyph is drawn larger; icon 6 fills its window (the hill) and is drawn at the tile's size.
+        let grow = Brand.icon == 6 ? 0 : m * 0.12
+        if mono { glyph(c, box.insetBy(dx: -grow, dy: -grow), ink) } else { mark(c, box) }
         if horizontal { word(c, x: pad + m + 56, y: pad + m / 2 - size * 0.34, size: size, ink: ink) } else { word(c, x: (W - ww) / 2, y: pad + 6, size: size, ink: ink) }
         return c.makeImage()!
     }
@@ -977,7 +985,7 @@ final class Kit {
 
     func svgPath(_ p: CGPath) -> String {
         var s = ""
-        func f(_ q: P) -> String { String(format: "%.1f %.1f", q.x, q.y) }
+        func f(_ q: P) -> String { String(format: "%.2f %.2f", q.x, q.y) }
         p.applyWithBlock { e in
             let q = e.pointee.points
             switch e.pointee.type {
@@ -993,7 +1001,7 @@ final class Kit {
     func sheet() -> CGImage {
         let W = 1800, H = 1200, c = ctx(W, H, Brand.paper), h = CGFloat(H)
         text(c, "\(name): brand sheet", x: 80, y: h - 110, size: 44, ink: Brand.ink, weight: .semibold)
-        text(c, "One mark: five turning leaves on a Persimmon tile. The name is live text and can change.", x: 80, y: h - 152, size: 22, ink: Brand.ink2)
+        text(c, "One mark: a bloom of five leaves in five colours rising over a persimmon hill, on an ink tile. The name is live text and can change.", x: 80, y: h - 152, size: 22, ink: Brand.ink2)
         mark(c, CGRect(x: 80, y: h - 560, width: 340, height: 340), shadow: true)
         var x: CGFloat = 470
         for s in [192, 96, 48, 24] as [CGFloat] { mark(c, CGRect(x: x, y: h - 560, width: s, height: s), shadow: true); text(c, "\(Int(s))", x: x, y: h - 590, size: 16, ink: Brand.ink2); x += s + 30 }
@@ -1022,11 +1030,56 @@ final class Kit {
         }
         text(c, "RULES", x: 80, y: h - 970, size: 16, ink: Brand.ink2, weight: .semibold, kern: 1.5)
         for (k, line) in ["Keep clear space of one leaf width around the mark.", "Smallest size 24 px. Below 48 px use the tile, never the glyph alone on a busy ground.",
-                          "Leaves are white on the tile, or one flat colour when themed. No other colours, no outline, no shadow on the glyph.",
-                          "Do not rotate, stretch or re-space the leaves. Text on light grounds uses #A83E12, never the tile colour."].enumerated() {
+                          "Keep the five colours on the ink tile, or one flat colour when themed. No outline, no shadow on the glyph.",
+                          "Do not rotate, stretch or re-space the leaves. Text on light grounds uses #A83E12, never the persimmon colour."].enumerated() {
             text(c, line, x: 80, y: h - 1010 - CGFloat(k) * 34, size: 20, ink: Brand.ink)
         }
         return c.makeImage()!
+    }
+
+    /// The SVG clip of the 72 dp window: the rounded square every vector of the mark is cut to (the hill of icon 6 runs past it).
+    private var windowClip: String {
+        let w = Kit.window
+        return "<clipPath id=\"mark-window\"><rect x=\"\(w.minX)\" y=\"\(w.minY)\" width=\"\(w.width)\" height=\"\(w.height)\" rx=\"\(Kit.windowRadius)\"/></clipPath>"
+    }
+
+    /// The glyph in one colour as a vector (the themed icon's paths), cut to the window.
+    func monoSVG() -> String {
+        let d = icon.mono.map(svgPath).joined()
+        return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"18 18 72 72\" width=\"432\" height=\"432\"><defs>\(windowClip)</defs><g clip-path=\"url(#mark-window)\"><path fill=\"#\(String(format: "%06X", Brand.ink))\" fill-rule=\"evenodd\" d=\"\(d)\"/></g></svg>\n"
+    }
+
+    /// The two ends of each part's gradient for the glyph the kit draws (the same rule as `drawGlyph`): icon 6 with a five-colour bloom, or a one-colour soft glyph.
+    private func partStops(_ i: Int) -> [(Double, UInt32)] {
+        if Brand.icon == 6, let pal = bloomPals.first(where: { $0.0 == Brand.glyph }) { let h = pal.1[i % 5]; return [(0, mix(h, 0xFFFFFF, 0.24)), (1, h)] }
+        let (deep, light) = solids[Brand.glyph]!
+        return [(0, deep), (0.6, light), (1, light)]
+    }
+
+    /// The whole mark as a vector: the tile with its faint lift, the hill of icon 6, and the glyph, each part with its own gradient. Cut to the window.
+    func markSVG() -> String {
+        func hex(_ v: UInt32) -> String { String(format: "#%06X", v) }
+        func stops(_ list: [(Double, UInt32)]) -> String { list.map { "<stop offset=\"\($0.0)\" stop-color=\"\(hex($0.1))\"/>" }.joined() }
+        func gradient(_ id: String, _ a: P, _ b: P, _ list: [(Double, UInt32)]) -> String {
+            "<linearGradient id=\"\(id)\" gradientUnits=\"userSpaceOnUse\" x1=\"\(a.x)\" y1=\"\(a.y)\" x2=\"\(b.x)\" y2=\"\(b.y)\">\(stops(list))</linearGradient>"
+        }
+        let tileStops = tile.stops.enumerated().map { (Double($0.offset) / Double(tile.stops.count - 1), $0.element) }
+        let w = Kit.window
+        var defs = windowClip + gradient("mark-tile", P(x: 20, y: 18), P(x: 88, y: 92), tileStops)
+        var body = "<rect x=\"\(w.minX)\" y=\"\(w.minY)\" width=\"\(w.width)\" height=\"\(w.height)\" fill=\"url(#mark-tile)\"/>"
+        if tile.lift > 0 {
+            defs += "<radialGradient id=\"mark-lift\" gradientUnits=\"userSpaceOnUse\" cx=\"30\" cy=\"24\" r=\"58\"><stop offset=\"0\" stop-color=\"#FFFFFF\" stop-opacity=\"\(tile.lift)\"/><stop offset=\"1\" stop-color=\"#FFFFFF\" stop-opacity=\"0\"/></radialGradient>"
+            body += "<rect x=\"\(w.minX)\" y=\"\(w.minY)\" width=\"\(w.width)\" height=\"\(w.height)\" fill=\"url(#mark-lift)\"/>"
+        }
+        if Brand.icon == 6 {
+            defs += gradient("mark-hill", P(x: 30, y: 62), P(x: 70, y: 96), [(0, tile.hill.0), (1, tile.hill.1)])
+            body += "<circle cx=\"38\" cy=\"131\" r=\"68\" fill=\"url(#mark-hill)\"/>"
+        }
+        for (i, p) in icon.parts.enumerated() {
+            defs += gradient("mark-leaf-\(i)", p.a, p.b, partStops(i))
+            body += "<path fill=\"url(#mark-leaf-\(i))\" d=\"\(svgPath(p.path))\"/>"
+        }
+        return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"18 18 72 72\" width=\"512\" height=\"512\"><defs>\(defs)</defs><g clip-path=\"url(#mark-window)\">\(body)</g></svg>\n"
     }
 
     func build(site: String) {
@@ -1037,10 +1090,8 @@ final class Kit {
             let c = makeCtx(512, 512); glyph(c, CGRect(x: 0, y: 0, width: 512, height: 512), ink); savePNG(c.makeImage()!, "\(out)/mark-mono-\(suffix).png")
             let ww = wordWidth(150), w = makeCtx(Int(ww) + 80, 240); word(w, x: 40, y: 70, size: 150, ink: ink); savePNG(w.makeImage()!, "\(out)/wordmark-\(suffix).png")
         }
-        let leaves = icon.mono.map(svgPath).joined()
-        try! "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"18 18 72 72\" width=\"432\" height=\"432\"><path fill=\"#1D1B1A\" d=\"\(leaves)\"/></svg>\n".write(toFile: "\(out)/mark-mono.svg", atomically: true, encoding: .utf8)
-        let stops = tile.stops.enumerated().map { "<stop offset=\"\(Double($0.offset) / Double(tile.stops.count - 1))\" stop-color=\"\(String(format: "#%06X", $0.element))\"/>" }.joined()
-        try! "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"18 18 72 72\" width=\"512\" height=\"512\"><defs><linearGradient id=\"mark-tile\" gradientUnits=\"userSpaceOnUse\" x1=\"20\" y1=\"18\" x2=\"88\" y2=\"92\">\(stops)</linearGradient></defs><rect x=\"18\" y=\"18\" width=\"72\" height=\"72\" rx=\"16.5\" fill=\"url(#mark-tile)\"/><path fill=\"#FFFFFF\" d=\"\(leaves)\"/></svg>\n".write(toFile: "\(out)/mark.svg", atomically: true, encoding: .utf8)
+        try! monoSVG().write(toFile: "\(out)/mark-mono.svg", atomically: true, encoding: .utf8)
+        try! markSVG().write(toFile: "\(out)/mark.svg", atomically: true, encoding: .utf8)
         for h in [true, false] { for d in [false, true] { for m in [false, true] {
             savePNG(lockup(horizontal: h, dark: d, mono: m), "\(out)/lockup-\(h ? "horizontal" : "stacked")\(m ? "-mono" : "")-\(d ? "dark" : "light").png")
         } } }
