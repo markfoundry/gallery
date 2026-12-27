@@ -52,7 +52,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.sp
 import com.markfoundry.gallery.backup.BackupScheduler
-import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudField
 import com.markfoundry.gallery.backup.cloud.CloudForm
@@ -102,7 +101,7 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
             newClient = { config, creds, consent -> CloudSession.client(config, { creds }, consent) },
             secrets = CloudStores.secrets(context),
             forgetLocal = { CloudStores.forgetLocal(context) },
-            forgetLedger = { id -> BackupStores.ledger(context).clear(id) },
+            forgetLedger = { id -> CloudStores.forgetLedger(context, id) },
             stopRun = { BackupScheduler.stopAndWait(context) },
         )
     }

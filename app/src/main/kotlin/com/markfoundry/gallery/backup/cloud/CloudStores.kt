@@ -54,8 +54,11 @@ object CloudStores {
     fun forget(context: Context, targetId: String?) {
         secrets(context).clear()
         forgetLocal(context)
-        targetId?.let { BackupStores.ledger(context.applicationContext).clear(it) }
+        targetId?.let { forgetLedger(context, it) }
     }
+
+    /** The backup ledger's rows of [targetId]: they belong to the files of another repository, or to a bucket that is forgotten. Blocks: off the main thread. */
+    fun forgetLedger(context: Context, targetId: String) = BackupStores.ledger(context.applicationContext).clear(targetId)
 
     const val SECRETS_FILE = "cloud-secrets.bin"
     const val JOURNAL_FILE = "cloud-index.journal"

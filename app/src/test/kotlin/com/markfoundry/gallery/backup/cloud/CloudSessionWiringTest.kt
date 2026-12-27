@@ -30,7 +30,8 @@ class CloudSessionWiringTest {
 
     @Test
     fun forgettingABucketAlsoClearsTheLedgerRowsOfItsTarget() {
-        assertTrue(session.contains("targetId?.let { BackupStores.ledger(context.applicationContext).clear(it) }"))
+        assertTrue(session.contains("targetId?.let { forgetLedger(context, it) }"))
+        assertTrue(session.contains("BackupStores.ledger(context.applicationContext).clear(targetId)"))
         val entry = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
         assertTrue("the page passes the target it is forgetting", entry.contains("CloudStores.forget(context, cloudTarget)"))
     }
