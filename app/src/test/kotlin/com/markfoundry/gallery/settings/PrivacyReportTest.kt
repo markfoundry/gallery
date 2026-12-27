@@ -200,8 +200,8 @@ class PrivacyReportTest {
         val rows = PrivacyReport.rows(merged)
         assertEquals("To open the Vault", rows.single { it.kind == PrivacyReport.Kind.BIOMETRIC }.why)
         // Review 25 Dec, P3: the foreground service and its notification also serve backups, copies from a drive and model downloads.
-        assertEquals("Only for a scan, a backup, a Free up space check or a model download you start", rows.single { it.kind == PrivacyReport.Kind.NOTIFICATIONS }.why)
-        assertEquals("To finish a scan, a backup, a Free up space check, a copy from a drive or a model download you start, with a notification", rows.single { it.kind == PrivacyReport.Kind.BACKGROUND }.why)
+        assertEquals("Only for a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start", rows.single { it.kind == PrivacyReport.Kind.NOTIFICATIONS }.why)
+        assertEquals("To finish a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start, with a notification", rows.single { it.kind == PrivacyReport.Kind.BACKGROUND }.why)
         // The foreground service, its type and the wake lock WorkManager holds are one row with one reason.
         val background = rows.single { it.kind == PrivacyReport.Kind.BACKGROUND }
         assertEquals(

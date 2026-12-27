@@ -19,7 +19,7 @@ Code state read: main aa92dc7 (manifest; the model catalogue in `ml/ModelCatalog
 | `ACCESS_MEDIA_LOCATION` | Without it Android hides the GPS tag in photos. Used for the Map, Trips, and to keep or remove location when saving | `ui/map/MapEntry.kt`, `ui/viewer/InfoSheet.kt`, `ui/cleanup/HeicConvertScreen.kt` | No page names it (UNVERIFIED), see section 3 | Runtime, when the user taps Allow |
 | `MANAGE_MEDIA` | Optional "media management": trash, restore, move and edit without a system dialog each time | `ui/onboarding/ManageMediaSheet.kt` (offered once), `Settings > Privacy` | No Play page names it (section 4). **UNVERIFIED** whether the Console flags it | Special access in Android settings, never a dialog |
 | `USE_BIOMETRIC` | Fingerprint or face unlock for the Vault, through Android's BiometricPrompt | `vault/android`, `ui/vault/VaultEntry.kt`, `VaultUnlock.kt` | No. A normal permission | None |
-| `POST_NOTIFICATIONS` | Progress notification for a scan, a conversion, a backup, a Free up space check or a model download the user starts | `ui/people/PeopleGrid.kt` (Scan now), `ui/cleanup/HeicConvertScreen.kt` (Convert), `ui/freeup/FreeUpScreen.kt` (Check) | No. CONFIRMED (https://developer.android.com/develop/ui/views/notifications/notification-permission, read 25 Dec 2026): "Apps don't need to request the POST_NOTIFICATIONS permission in order to launch a foreground service." If the user denies it, on Android 13+ they "still see notices related to foreground services in the Task Manager but don't see them in the notification drawer" | Runtime, Android 13+, only when the user starts such a job |
+| `POST_NOTIFICATIONS` | Progress notification for a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download the user starts | `ui/people/PeopleGrid.kt` (Scan now), `ui/cleanup/HeicConvertScreen.kt` (Convert), `ui/backup/BackupEntry.kt` (Back up now) | No. CONFIRMED (https://developer.android.com/develop/ui/views/notifications/notification-permission, read 25 Dec 2026): "Apps don't need to request the POST_NOTIFICATIONS permission in order to launch a foreground service." If the user denies it, on Android 13+ they "still see notices related to foreground services in the Task Manager but don't see them in the notification drawer" | Runtime, Android 13+, asked only when the user taps Scan now, Convert or Back up now. The Free up space check (`freeup/FreeUpWorker.kt` only checks the permission), a copy from a drive and a model download never ask: their notification shows only if the user has allowed notifications |
 | `FOREGROUND_SERVICE` | Required by Android to run a foreground service | none (declared only) | See section 5 | None. CONFIRMED (https://developer.android.com/about/versions/14/changes/fgs-types-required, "Users cannot revoke these permissions") |
 | `FOREGROUND_SERVICE_DATA_SYNC` | The type permission for the WorkManager service (`foregroundServiceType="dataSync"`) | Manifest line for `androidx.work.impl.foreground.SystemForegroundService` | **Yes**: Foreground service declaration for `dataSync` (section 5) | None |
 | `WAKE_LOCK` | WorkManager holds a wake lock while a worker runs in the foreground | none (library) | No | None |
@@ -98,7 +98,7 @@ Text to keep ready (if a declaration form or a reviewer asks):
 
 ### How the app uses it (code read 25 Dec 2026)
 
-All six run through one WorkManager service declared as `dataSync` in the manifest. Each starts in the foreground **only when the user taps a button**. Automatic runs show no notification and are not foreground services.
+All six run through one WorkManager service declared as `dataSync` in the manifest. Each is started by the user tapping a button. Automatic runs of 1 to 5 show no notification and are not foreground services. The Free up space check (6) has no automatic start of its own: once the user has started it, it carries on by itself after a pause or a stop by the phone or by Android, and each of those runs goes in the foreground too (`goForeground()` in `FreeUpWorker`).
 
 | # | Feature | Trigger | Code | Foreground only when |
 |---|---|---|---|---|
@@ -107,7 +107,7 @@ All six run through one WorkManager service declared as `dataSync` in the manife
 | 3 | JPG to HEIC conversion | The user taps Convert (Cleanup) | `convert/ConvertWorker.kt` | Always, it is user-started |
 | 4 | Model download | The user taps Download on the consent sheet or on Download on Wi-Fi in the first-start step that lists the three models, or turned on Allow model downloads | `ml/ModelDownloadWorker.kt` | The download runs as foreground work when Android allows it |
 | 5 | Back up now (`feat/usbbackup`, not merged yet) | The user taps Back up now | `backup/BackupWorker.kt` | User-started |
-| 6 | Free up space: Check | The user taps Check on Free up space (Library > Cleanup). Nothing starts it by itself | `freeup/FreeUpWorker.kt` (notifications 4126 for progress and 4127 for the end, counts only, with Stop) | Always, it is user-started. A start Android refuses runs as plain background work |
+| 6 | Free up space: Check | The user taps Check on Free up space (Library > Cleanup). Nothing else starts a check | `freeup/FreeUpWorker.kt` (notifications 4126 for progress and 4127 for the end, counts only, with Stop) | Every run of a check the user started, until it ends or the user stops it: the first, and the retries WorkManager makes by itself after the phone or Android paused or stopped it (heat, low battery, a backup running, the service's time limit). A start Android refuses runs as plain background work |
 
 If Android refuses the foreground start (work began in the background, or the 6-hour budget is used), the code catches it and carries on as plain background work, resuming from its checkpoint later (`goForeground()` in `ScanWorker` and `SmartScanWorker`).
 
@@ -147,7 +147,7 @@ The form wants one entry for the type `dataSync`. Choose the use case "Local pro
 
 **Use case 6: Free up space, Check:**
 
-> The user taps Check on Free up space (Library > Cleanup > Free up space). The app compares each backed-up photo with its copy on the backup drive, one by one, with a progress notification showing counts only and a Stop button. It never starts by itself, and it moves, deletes and sends nothing: moving photos to Trash is a separate step with its own confirm. Stopping keeps what was checked, and the next check goes on from there.
+> The user taps Check on Free up space (Library > Cleanup > Free up space). The app compares each backed-up photo with its copy on the backup drive, one by one, with a progress notification showing counts only and a Stop button. Only the user's tap starts a check. If the phone or Android pauses or stops it, it carries on by itself with the same notification until it ends or the user stops it. It moves, deletes and sends nothing: moving photos to Trash is a separate step with its own confirm. Stopping keeps what was checked, and the next check goes on from there.
 
 ### Video scripts: see section 6 (videos B to F)
 

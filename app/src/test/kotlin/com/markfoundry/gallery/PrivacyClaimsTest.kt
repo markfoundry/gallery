@@ -327,4 +327,88 @@ class PrivacyClaimsTest {
             assertTrue("$page lists the background work and does not name the Free up space check", Regex("""(?i)in the background[^\n]{0,400}Free up space check""").containsMatchIn(text(page)))
         }
     }
+
+    // ---- Notifications and background work: what the pages say is one thing, and the check does not ask ----
+
+    /** The cells of the row that starts with [start]: a markdown table row, or an html `<tr>`. */
+    private fun cells(page: String, start: String): List<String> {
+        val body = text(page)
+        // The site's table is on one line: its row is found by its own tags.
+        Regex("""<tr><td>${Regex.escape(start)}</td>.*?</tr>""").find(body)?.let { row ->
+            return Regex("""<td>(.*?)</td>""").findAll(row.value).map { it.groupValues[1] }.toList()
+        }
+        val row = body.lines().firstOrNull { it.trimStart().startsWith("| $start") } ?: error("$page has no row that starts with $start")
+        return row.trim().trim('|').split("|").map { it.trim() }
+    }
+
+    private fun report(kind: String): String {
+        val src = File(main, "kotlin/com/markfoundry/gallery/settings/PrivacyReport.kt").readText()
+        return Regex("""Kind\.$kind, "[^"]+", "([^"]+)"""").find(src)?.groupValues?.get(1) ?: error("PrivacyReport has no $kind row")
+    }
+
+    /** What each page says the notifications are for, and what the background work is for. */
+    private val notificationRows: Map<String, String>
+        get() = mapOf(
+            "PRIVACY.md" to cells("PRIVACY.md", "`POST_NOTIFICATIONS`")[2],
+            "README.md" to cells("README.md", "Notifications")[1],
+            "docs/play/PRIVACY-POLICY.md" to cells("docs/play/PRIVACY-POLICY.md", "Notifications")[1],
+            "site/privacy.html" to cells("site/privacy.html", "Notifications")[1],
+            "site/index.html" to Regex("""<li>Notifications <span>(.*?)</span></li>""").find(text("site/index.html"))!!.groupValues[1],
+            "docs/play/PERMISSIONS.md" to cells("docs/play/PERMISSIONS.md", "`POST_NOTIFICATIONS`")[1],
+            "PrivacyReport.kt" to report("NOTIFICATIONS"),
+        )
+
+    private val backgroundRows: Map<String, String>
+        get() = mapOf(
+            "PRIVACY.md" to cells("PRIVACY.md", "`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `WAKE_LOCK`")[2],
+            "README.md" to cells("README.md", "Work in the background")[1],
+            "docs/play/PRIVACY-POLICY.md" to cells("docs/play/PRIVACY-POLICY.md", "Run in the background")[1],
+            "site/privacy.html" to cells("site/privacy.html", "Run in the background")[1],
+            "PrivacyReport.kt" to report("BACKGROUND"),
+        )
+
+    @Test
+    fun everyPlaceThatSaysWhatNotificationsAndBackgroundWorkAreForSaysTheSameThings() {
+        // The things that start a foreground service with a notification (a scan, a conversion, a backup, a Free up space check, a copy
+        // from a drive, a download): each place names every one, so no page promises less than the app does.
+        val things = listOf("scan", "conversion", "backup", "Free up space check", "copy from a drive", "download")
+        for ((page, row) in notificationRows) for (t in things) assertTrue("$page: the notifications row leaves out $t: $row", row.contains(t, ignoreCase = true))
+        for ((page, row) in backgroundRows) {
+            for (t in things) assertTrue("$page: the background row leaves out $t: $row", row.contains(t, ignoreCase = true))
+            assertTrue("$page: the background row does not say it has a notification: $row", row.contains("notification", ignoreCase = true))
+        }
+    }
+
+    /** True when the "when it is asked" text does not say plainly that the Free up space check never asks, or says a check does. */
+    private fun saysTheCheckAsksOrNotNot(asked: String): Boolean {
+        val sentences = asked.split(Regex("""(?<=\.)\s+"""))
+        val notAsking = Regex("""(?i)\b(not|never) ask""")
+        val mentionsCheck = { sentence: String -> Regex("""(?i)\bchecks?\b""").containsMatchIn(sentence) }
+        val checkAsks = sentences.any { mentionsCheck(it) && !notAsking.containsMatchIn(it) }
+        val saidItDoesNot = sentences.any { Regex("""(?i)free up space check""").containsMatchIn(it) && notAsking.containsMatchIn(it) }
+        return checkAsks || !saidItDoesNot
+    }
+
+    @Test
+    fun noPageSaysTheFreeUpSpaceCheckAsksForNotifications() {
+        // The check goes straight from the tap to the controller and the worker only looks at the permission: it never asks.
+        assertTrue(saysTheCheckAsksOrNotNot("When you tap Scan now, Back up now or Check (Android 13 and newer)."))
+        assertTrue(saysTheCheckAsksOrNotNot("When you tap Scan now, Back up now or Convert. A Free up space check asks too."))
+        assertTrue("silence about it is not enough", saysTheCheckAsksOrNotNot("When you start one of those"))
+        val asked = mapOf(
+            "PRIVACY.md" to cells("PRIVACY.md", "`POST_NOTIFICATIONS`")[3],
+            "README.md" to cells("README.md", "Notifications")[2],
+            "docs/play/PRIVACY-POLICY.md" to cells("docs/play/PRIVACY-POLICY.md", "Notifications")[2],
+            "site/privacy.html" to cells("site/privacy.html", "Notifications")[2],
+            "docs/play/PERMISSIONS.md" to cells("docs/play/PERMISSIONS.md", "`POST_NOTIFICATIONS`")[4],
+        )
+        for ((page, cell) in asked) assertFalse("$page: $cell", saysTheCheckAsksOrNotNot(cell))
+        // And the Play page does not list a screen of Free up space as where the permission is asked.
+        val where = cells("docs/play/PERMISSIONS.md", "`POST_NOTIFICATIONS`")[2]
+        assertFalse(where, where.contains("freeup", ignoreCase = true))
+        // The code: no screen of Free up space asks for it.
+        val freeUp = File(main, "kotlin/com/markfoundry/gallery/ui/freeup")
+        val asks = freeUp.walkTopDown().filter { it.isFile && it.extension == "kt" }.filter { "POST_NOTIFICATIONS" in it.readText() }.map { it.name }.toList()
+        assertEquals("no Free up space screen asks for notifications", emptyList<String>(), asks)
+    }
 }

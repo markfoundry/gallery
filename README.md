@@ -251,8 +251,8 @@ Some parts need a newer Android: media management and AVIF need Android 12, choo
 | Music and audio | Only for Library > Audio | The first time you open Audio |
 | Media management (optional) | To move, delete and edit without a prompt each time | Offered once. You allow it in Android's settings |
 | Fingerprint or face | To open the Vault | No prompt |
-| Notifications | Only for a scan, a backup, a Free up space check or a model download you start | When you tap Scan now, Back up now or Check |
-| Work in the background | To finish a scan, a backup, a Free up space check, a copy from a drive or a model download you start, with a notification | No prompt |
+| Notifications | Only for a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start | When you tap Scan now, Back up now or Convert. A Free up space check, a copy from a drive and a model download do not ask for it; their notification shows only if notifications are allowed |
+| Work in the background | To finish a scan, a conversion, a backup, a Free up space check, a copy from a drive or a model download you start, with a notification | No prompt |
 | Internet | For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first | Nothing connects until you tap Download on a sheet, turn on Allow model downloads, or allow a cloud backup bucket |
 
 **What Photos keeps on the phone**
