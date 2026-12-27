@@ -128,13 +128,15 @@ object BackupEndings {
 
     /**
      * What a worker does after a run that ended as [result] and for which [cloudRetryMinutes] said [retryIn]. [changed]: the destination was changed under the run.
-     * [stopped]: the work was stopped (a Stop, or the system ending it, which WorkManager then runs again by itself). **A stopped worker queues nothing**: a run that was
+     * [stopped]: the work was stopped (a Stop, or the system ending it, which WorkManager then runs again by itself). **A stopped worker queues nothing and shows no error**: a run that was
      * ending without the bucket (its journal flush waits up to a minute offline) and was stopped meanwhile would otherwise queue a new one after the Stop had already
      * cancelled everything, and it would start minutes later, unasked. [queue] asks for the next try and says whether it was accepted ([RetryGate]).
      */
     fun afterRun(result: BackupResult, retryIn: Long?, changed: Boolean, stopped: Boolean, queue: (Long) -> Boolean): RunAfter = when {
         result.end == BackupEnd.Stopped -> RunAfter.STOPPED
-        retryIn != null && stopped -> RunAfter.STOPPED
+        // Whatever the count says (the first try of a series has no retry to ask for): a run that was stopped while it ended without the bucket was stopped. The user's Stop shows
+        // "Stopped"; a stop by the system (a lost network or charger) is run again by WorkManager and shows nothing.
+        stopped && result.end == BackupEnd.Cloud(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION) -> RunAfter.STOPPED
         retryIn != null && !changed -> if (queue(retryIn)) RunAfter.RETRY_QUEUED else RunAfter.RETRY_REFUSED
         else -> RunAfter.SHOW
     }

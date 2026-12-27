@@ -73,6 +73,20 @@ class RetryRaceTest {
     }
 
     @Test
+    fun aRunStoppedWhileItEndedWithoutTheBucketIsAStopWhateverTheCountOfRetriesSays() {
+        // The first try of a series has no retry to ask for (the worker's count gives none), and a stopped run is still a stop, never "Could not reach the bucket".
+        for (retryIn in listOf(null, 2L, 15L)) {
+            val after = BackupEndings.afterRun(noBucket, retryIn = retryIn, changed = false, stopped = true) { throw AssertionError("a stopped run asked for a retry") }
+            assertEquals("retry in $retryIn", BackupEndings.RunAfter.STOPPED, after)
+        }
+        // A run that ended without the bucket and was not stopped, and has no retry left, shows the ending.
+        assertEquals(BackupEndings.RunAfter.SHOW, BackupEndings.afterRun(noBucket, retryIn = null, changed = false, stopped = false) { throw AssertionError("no retry is left") })
+        // Another ending of a stopped run is shown as it was (it was reached before the stop).
+        val wrongKey = BackupResult(BackupEnd.Cloud(CloudWhy.WRONG_KEY), 0, 0, 0, 0, 0)
+        assertEquals(BackupEndings.RunAfter.SHOW, BackupEndings.afterRun(wrongKey, retryIn = null, changed = false, stopped = true) { throw AssertionError("not a retry") })
+    }
+
+    @Test
     fun aStopThatCameBeforeTheWorkerLooksIsSeenFromItsFlag() {
         val s = FakeScheduler(FakeQueue(), "cloud:a")
         val stopped = AtomicBoolean(false)
