@@ -47,6 +47,16 @@ object BackupPageText {
         return "Could not reach the bucket. Trying again in about " + if (minutes == 1L) "a minute." else "$minutes minutes."
     }
 
+    /**
+     * How long until [cloudRetry] says something else (the next minute count, or nothing once [retryAtMs] has come), or null when it will not change
+     * ([retryAtMs] is 0 or has come). The line is drawn from the clock: this is when it must be drawn again.
+     */
+    fun cloudRetryRedrawMs(retryAtMs: Long, nowMs: Long): Long? {
+        val left = retryAtMs - nowMs
+        if (retryAtMs <= 0 || left <= 0) return null
+        return (left - 1) % 60_000 + 1
+    }
+
     /** The line under a cloud destination's name: whether it is allowed to send, and the rules of when it does. */
     fun cloudDestination(hasKey: Boolean, allowed: Boolean, chargingOnly: Boolean): String = when {
         !hasKey -> "The key is missing on this phone. Set it up again."

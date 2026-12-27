@@ -169,6 +169,8 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
                 // "Only while charging" is the user's rule for this phone: setting up another bucket (Change) does not turn it back on.
                 cloudStore.update { done.copy(chargingOnly = it.chargingOnly) }
                 configStore.update { it.withCloud(BackupTargetIds.cloud(done.host, done.bucket, done.prefix), done.displayName) }
+                // A retry the old destination's run asked for in its last moments: cancelled now that the choice is made (and refused if it comes later: it is bound to its destination).
+                withContext(Dispatchers.IO) { BackupScheduler.cancelRetries(context) }
                 if (old != null && DriveGrants.canRelease(old, drives, null)) withContext(Dispatchers.IO) { SafGrants.release(context, old) }
                 BackupOutcomes.consumed(context)
                 askFolders = true
@@ -257,6 +259,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
             // for the cloud's rules (an unmetered network, the charger) must not be left to start for the drive.
             if (store.flow.value.endsWorkWhenChangedTo(chosen)) withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
             store.update { it.withDestination(chosen, name) }
+            withContext(Dispatchers.IO) { BackupScheduler.cancelRetries(context) }
             if (leftCloud != null) {
                 // A drive replaces the bucket: the bucket's key, its recovery code and the consent do not stay on a phone that no longer uses it (the same as "Stop using"),
                 // and the page says so. Setting it up again takes its key and the recovery code.
@@ -566,6 +569,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                             cloudState?.update { CloudConfig() }
                         }
                         configState?.update { it.withoutDestination() }
+                        withContext(Dispatchers.IO) { BackupScheduler.cancelRetries(context) }
                         // A drive that is also in "Drives and folders" keeps its permission.
                         if (old != null && DriveGrants.canRelease(old, drives, null)) withContext(Dispatchers.IO) { SafGrants.release(context, old) }
                         BackupOutcomes.consumed(context)
@@ -670,9 +674,17 @@ private fun StatusCard(
                         )
                     }
                 }
+                // The retry line counts down in minutes from the clock, which nothing else here changes: it is drawn again at each change and when its time passes.
+                val retryAt = work.retryAtMs
+                val nowMs by produceState(System.currentTimeMillis(), retryAt) {
+                    while (true) {
+                        value = System.currentTimeMillis()
+                        delay(BackupPageText.cloudRetryRedrawMs(retryAt, value) ?: break)
+                    }
+                }
                 if (work.active) {
                     // A cloud run that could not reach the bucket waits out a short delay of its own: it says so, and "Back up now" tries at once.
-                    val retryLine = if (config.isCloud && work.queued) BackupPageText.cloudRetry(work.retryAtMs, System.currentTimeMillis()) else null
+                    val retryLine = if (config.isCloud && work.queued) BackupPageText.cloudRetry(retryAt, nowMs) else null
                     Text(
                         retryLine ?: if (config.isCloud && work.queued) BackupPageText.cloudQueued(cloud.chargingOnly) else BackupPageText.progress(work),
                         style = MaterialTheme.typography.bodyMedium,

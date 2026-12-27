@@ -28,6 +28,7 @@ import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.ml.ScanPolicy
 import com.markfoundry.gallery.perf.Perf
@@ -94,6 +95,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
         val auto = inputData.getBoolean(KEY_AUTO, false)
+        // How many times all work was cancelled (Stop, forgetting, a new destination) before this run began: a retry this run asks for is refused if one happened since.
+        val cancelsAtStart = BackupScheduler.cancelsSeen()
         // An automatic start that waited for a retry (or for the battery) after the user turned "When I open the app" off.
         if (auto && !config.autoOnOpen) {
             Log.i(TAG, "doWork: automatic backup is off now, nothing to do")
@@ -193,20 +196,32 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val changed = BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud }
         // A bucket keeps its own count of runs that could not reach it (reset by one that copied a file): WorkManager's attempt count grows
         // with every start of the work, whatever ended it, and says nothing of that.
-        val unreachable = keyed?.noteEnd(result) ?: 0
+        // A run that was stopped while it ended without the bucket says nothing of the bucket: it is not counted as one more that could not reach it.
+        val counted = if (isStopped && result.end == BackupEnd.Cloud(CloudWhy.NO_CONNECTION)) result.copy(end = BackupEnd.Stopped) else result
+        val unreachable = keyed?.noteEnd(counted) ?: 0
         val retryIn = BackupEndings.cloudRetryMinutes(result, unreachable)
-        return if (result.end == BackupEnd.Stopped) {
-            // A cancelled job has the state CANCELLED already; one the system stopped is still running, and WorkManager runs it again.
-            val byUser = changed || cancelledByUser()
-            BackupEndings.toShow(result, byUser)?.let { ended(it) }
-            if (byUser) Result.success() else Result.retry()
-        } else if (retryIn != null && !changed) {
-            Log.i(TAG, "doWork: the bucket could not be reached, trying again in $retryIn minutes, runs in a row=$unreachable")
-            BackupScheduler.retryIn(app, auto, retryIn)
-            Result.success()
-        } else {
-            ended(result, free)
-            Result.success()
+        val after = BackupEndings.afterRun(result, retryIn, changed, isStopped) { minutes ->
+            Log.i(TAG, "doWork: the bucket could not be reached, trying again in $minutes minutes, runs in a row=$unreachable")
+            // Bound to this destination, and refused when a Stop or a change of destination came while the run was ending (its journal flush can wait a minute offline).
+            BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)
+        }
+        return when (after) {
+            BackupEndings.RunAfter.STOPPED -> {
+                // A cancelled job has the state CANCELLED already; one the system stopped is still running, and WorkManager runs it again.
+                val byUser = changed || cancelledByUser()
+                BackupEndings.toShow(result.copy(end = BackupEnd.Stopped), byUser)?.let { ended(it) }
+                if (byUser) Result.success() else Result.retry()
+            }
+            BackupEndings.RunAfter.RETRY_QUEUED -> Result.success()
+            BackupEndings.RunAfter.RETRY_REFUSED -> {
+                Log.i(TAG, "doWork: a Stop or a change came first, no retry is scheduled")
+                BackupEndings.toShow(result.copy(end = BackupEnd.Stopped), cancelledByUser = true)?.let { ended(it) }
+                Result.success()
+            }
+            BackupEndings.RunAfter.SHOW -> {
+                ended(result, free)
+                Result.success()
+            }
         }
     }
 
@@ -415,9 +430,30 @@ object BackupScheduler {
      * "Back up now", which uses another name, runs at once during it. A retry still waiting is replaced: the newest wait stands. Blocking
      * (called by the worker, which then ends; a worker that replaces itself ends the same way).
      */
-    internal fun retryIn(context: Context, auto: Boolean, minutes: Long) {
+    internal fun retryIn(context: Context, auto: Boolean, minutes: Long, forTarget: String, cancelsSeen: Long): Boolean {
         val app = context.applicationContext
-        WorkManager.getInstance(app).enqueueUniqueWork(UNIQUE_RETRY, ExistingWorkPolicy.REPLACE, request(app, auto, minutes, retry = true))
+        return retryGate.enqueue(cancelsSeen, forTarget, { BackupStores.config(app).flow.value.let { it.cloudTarget ?: it.treeUri?.let(BackupTargetIds::saf) } }) {
+            WorkManager.getInstance(app).enqueueUniqueWork(UNIQUE_RETRY, ExistingWorkPolicy.REPLACE, request(app, auto, minutes, retry = true, forTarget = forTarget))
+        }
+    }
+
+    /**
+     * What makes a retry unable to beat a Stop: every cancel of the work goes through this gate and is counted, and a retry is queued through it only if no
+     * cancel happened since the run that asks for it began and the destination is still the one it was asked for. Both are decided under one lock, so a Stop
+     * (or a change of destination) that comes at any moment of a run's ending either cancels the retry or finds it refused.
+     */
+    internal val retryGate = RetryGate()
+
+    /** How many cancels of all the work there have been ([RetryGate.cancels]): a run notes it when it begins. */
+    internal fun cancelsSeen(): Long = retryGate.cancels()
+
+    /**
+     * The destination was changed or forgotten (a drive chosen, "Stop using", a bucket set up): a retry that waits for the old one is cancelled **after the change**,
+     * and one that the old run is still about to ask for is refused. Blocking: off the main thread.
+     */
+    fun cancelRetries(context: Context) {
+        val wm = WorkManager.getInstance(context.applicationContext)
+        retryGate.cancelling { wm.cancelUniqueWork(UNIQUE_RETRY) }.result.get()
     }
 
     /** What a run waits for before it starts: a drive's run only a battery that is not low (automatic); the cloud's also an unmetered network, and the charger when asked. */
@@ -507,7 +543,7 @@ object BackupScheduler {
     /** "Stop": what was copied stays, and the next run goes on from there. */
     fun stop(context: Context) {
         stops.incrementAndGet()
-        WorkManager.getInstance(context).cancelAllWorkByTag(TAG)
+        retryGate.cancelling { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }
         // A "Paused: ..." line left by a deferred start says nothing once nothing will run.
         Perf.status.clear(BackupPass.JOB)
     }
@@ -518,7 +554,7 @@ object BackupScheduler {
      * also stops by itself when the destination in the settings is not the one it started with.
      */
     fun stopAndWait(context: Context) {
-        WorkManager.getInstance(context).cancelAllWorkByTag(TAG).result.get()
+        retryGate.cancelling { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }.result.get()
         Perf.status.clear(BackupPass.JOB)
         // WorkManager calls the job cancelled at once; the run is out of its last chunk only when it has left.
         if (!BackupRunning.global.awaitIdle(STOP_WAIT_MS)) Log.w("PhotoBackup", "stopAndWait: the run is still going after ${STOP_WAIT_MS / 1000} s")
@@ -531,8 +567,7 @@ object BackupScheduler {
         val running = infos.firstOrNull { it.state == WorkInfo.State.RUNNING }
         val queued = infos.any { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
         val p = running?.progress
-        // A retry the app scheduled and that is still inside its own delay: its time is the start of the waiting words the page shows.
-        val retryAt = if (running != null) 0L else infos.filter { WorkInfo.State.ENQUEUED == it.state && BackupScheduler.TAG_RETRY in it.tags }.minOfOrNull { it.nextScheduleTimeMillis } ?: 0L
+        val retryAt = if (running != null) 0L else retryAtOf(infos.map { RetryWork(it.state, it.tags, it.runAttemptCount, it.nextScheduleTimeMillis) })
         BackupWorkState(
             running = running != null,
             queued = queued && running == null,
@@ -540,7 +575,42 @@ object BackupScheduler {
             total = p?.getInt(BackupWorker.KEY_TOTAL, 0) ?: 0,
             bytesDone = p?.getLong(BackupWorker.KEY_BYTES, 0) ?: 0,
             bytesTotal = p?.getLong(BackupWorker.KEY_BYTES_TOTAL, 0) ?: 0,
-            retryAtMs = retryAt.takeIf { it != Long.MAX_VALUE } ?: 0L,
+            retryAtMs = retryAt,
         )
+    }
+
+    /** What the page needs of a piece of work to tell a retry that is waiting out its delay from work that only waits for the network or the charger. */
+    internal class RetryWork(val state: WorkInfo.State, val tags: Set<String>, val runAttemptCount: Int, val nextScheduleMs: Long)
+
+    /**
+     * When the app's own retry that is still inside its delay is run (epoch ms), or 0. **Only work that has not started yet counts** (`runAttemptCount == 0`):
+     * the retry's tag stays on it for its whole life, so after it reached the bucket and WorkManager's own back-off queued it again (heat, memory, battery, a
+     * pacing stop) it is no longer a retry for a bucket that could not be reached, and the card must not say so.
+     */
+    internal fun retryAtOf(work: List<RetryWork>): Long =
+        work.filter { it.state == WorkInfo.State.ENQUEUED && TAG_RETRY in it.tags && it.runAttemptCount == 0 }.minOfOrNull { it.nextScheduleMs }?.takeIf { it != Long.MAX_VALUE } ?: 0L
+}
+
+/**
+ * The order that lets a Stop win against a retry ([BackupScheduler.retryGate]): [cancelling] counts a cancel and issues it under the lock; [enqueue] queues a
+ * retry under the same lock only when no cancel was counted since [seen] and the destination is still [forTarget].
+ */
+internal class RetryGate {
+    private val lock = Any()
+    private var cancels = 0L
+
+    fun cancels(): Long = synchronized(lock) { cancels }
+
+    /** Counts a cancel and issues it ([cancel] must only start it: what it returns is waited for outside the lock). */
+    fun <T> cancelling(cancel: () -> T): T = synchronized(lock) {
+        cancels++
+        cancel()
+    }
+
+    /** Runs [queue] unless a cancel happened since [seen] or the destination ([current]) is no longer [forTarget]. True when it ran. */
+    fun enqueue(seen: Long, forTarget: String, current: () -> String?, queue: () -> Unit): Boolean = synchronized(lock) {
+        if (cancels != seen || current() != forTarget) return false
+        queue()
+        true
     }
 }

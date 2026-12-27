@@ -111,6 +111,34 @@ object BackupEndings {
         else -> 0
     }
 
+    /** What a worker does when its run has ended ([afterRun]). */
+    enum class RunAfter {
+        /** Stopped (by the user, by a change of destination, or by the system): nothing is queued. */
+        STOPPED,
+
+        /** The run ended for want of the bucket and the next try is queued: nothing is shown yet. */
+        RETRY_QUEUED,
+
+        /** A try was asked for and refused (a Stop or a change of destination came first): ends as a stop the user asked for. */
+        RETRY_REFUSED,
+
+        /** The ending is shown to the user. */
+        SHOW,
+    }
+
+    /**
+     * What a worker does after a run that ended as [result] and for which [cloudRetryMinutes] said [retryIn]. [changed]: the destination was changed under the run.
+     * [stopped]: the work was stopped (a Stop, or the system ending it, which WorkManager then runs again by itself). **A stopped worker queues nothing**: a run that was
+     * ending without the bucket (its journal flush waits up to a minute offline) and was stopped meanwhile would otherwise queue a new one after the Stop had already
+     * cancelled everything, and it would start minutes later, unasked. [queue] asks for the next try and says whether it was accepted ([RetryGate]).
+     */
+    fun afterRun(result: BackupResult, retryIn: Long?, changed: Boolean, stopped: Boolean, queue: (Long) -> Boolean): RunAfter = when {
+        result.end == BackupEnd.Stopped -> RunAfter.STOPPED
+        retryIn != null && stopped -> RunAfter.STOPPED
+        retryIn != null && !changed -> if (queue(retryIn)) RunAfter.RETRY_QUEUED else RunAfter.RETRY_REFUSED
+        else -> RunAfter.SHOW
+    }
+
     /**
      * Minutes until a cloud run that ended as [result] is run again, or null when it is not (it did not end for want of the bucket, or it has been
      * tried [CLOUD_RETRIES] times without reaching it, and says so). [unreachable] is [unreachableAfter] for this ending.

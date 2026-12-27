@@ -121,12 +121,27 @@ class BackupSchedulerTest {
     @Test
     fun theWorkerRunsAgainACloudRunThatLostItsConnectionWithAFreshWaitOfItsOwnAndShowsNothingUntilTheLastTry() {
         val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
-        val retry = worker.substringAfter("else if (retryIn != null && !changed) {")
-        assertTrue("a new request with its own delay, not WorkManager's back-off", retry.take(400).contains("BackupScheduler.retryIn(app, auto, retryIn)"))
-        assertFalse("nothing is shown while it will be tried again", retry.take(400).substringBefore("Result.success()").contains("ended("))
-        assertFalse("WorkManager's attempt count (it grows with every start, whatever ended it) decides nothing about the connection", worker.substringAfter("BackupEndings.cloudRetryMinutes").substringBefore("return if (result.end").contains("runAttemptCount"))
-        assertTrue("the count is the destination's own", worker.contains("keyed?.noteEnd(result)"))
-        assertFalse(worker.contains("retriesLater"))
+        val retry = worker.substringAfter("BackupEndings.afterRun(result, retryIn, changed, isStopped)")
+        assertTrue("a new request with its own delay, not WorkManager's back-off, bound to this destination", retry.take(600).contains("BackupScheduler.retryIn(app, auto, minutes, forTarget = targetId, cancelsSeen = cancelsAtStart)"))
+        assertFalse("nothing is shown while it will be tried again", retry.substringAfter("RunAfter.RETRY_QUEUED ->").substringBefore("RunAfter.RETRY_REFUSED").contains("ended("))
+        assertFalse("WorkManager's attempt count (it grows with every start, whatever ended it) decides nothing about the connection", worker.substringAfter("BackupEndings.cloudRetryMinutes").substringBefore("return when (after)").contains("runAttemptCount"))
+        assertTrue("the count is the destination's own", worker.contains("keyed?.noteEnd(counted)"))
+    }
+
+    /**
+     * The race itself is pinned by behaviour in [RetryRaceTest]; this only pins that the app's scheduler is wired through the gate that test uses (WorkManager cannot
+     * run in a unit test): every cancel is issued through it, a retry is queued through it, and a run notes the count before it begins.
+     */
+    @Test
+    fun everyCancelOfTheWorkAndTheRetryGoThroughTheGateTheRaceTestUses() {
+        val worker = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "backup/BackupWorker.kt" }.second)
+        val scheduler = worker.substringAfter("object BackupScheduler")
+        for (fn in listOf("fun stop(context: Context) {", "fun stopAndWait(context: Context) {", "fun cancelRetries(context: Context) {")) {
+            assertTrue("$fn cancels through the gate", scheduler.substringAfter(fn).substringBefore("\n    }\n").contains("retryGate.cancelling {"))
+        }
+        assertTrue("the retry is queued through the gate with the count the run noted and the destination it was asked for", scheduler.substringAfter("internal fun retryIn(").substringBefore("\n    }\n").contains("retryGate.enqueue(cancelsSeen, forTarget"))
+        assertTrue("the count is noted before the run begins", worker.indexOf("val cancelsAtStart = BackupScheduler.cancelsSeen()") in 1 until worker.indexOf("BackupPass.run("))
+        assertFalse("no other cancel of the work", scheduler.replace("retryGate.cancelling { WorkManager.getInstance(context).cancelAllWorkByTag(TAG) }", "").contains("cancelAllWorkByTag"))
     }
 
     @Test
@@ -135,6 +150,7 @@ class BackupSchedulerTest {
         val scheduler = worker.substringAfter("object BackupScheduler")
         val retryIn = scheduler.substringAfter("internal fun retryIn(").substringBefore("\n    }\n")
         assertTrue(retryIn.contains("UNIQUE_RETRY") && retryIn.contains("ExistingWorkPolicy.REPLACE"))
+        assertTrue("it carries the destination it is for", retryIn.contains("forTarget = forTarget"))
         assertFalse("a press is not queued behind the retry", scheduler.substringAfter("fun start(").substringBefore("private fun request").contains("UNIQUE_RETRY"))
         assertTrue("the retry is tagged for Stop and for the page", scheduler.substringAfter("private fun request(").substringBefore("internal fun retryIn").let { it.contains("addTag(TAG)") && it.contains("addTag(TAG_RETRY)") })
         assertTrue("an ending drops a retry that still waits", worker.substringAfter("fun ended(").take(400).contains("BackupScheduler.dropWaitingRetry(app)"))
