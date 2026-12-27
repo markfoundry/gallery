@@ -142,7 +142,7 @@ count; `LEFT` items never do.
 ## 6. The check worker (`FreeUpWorker`, `FreeUpScheduler`)
 
 A `CoroutineWorker`, unique work `free-up-check` (KEEP), a `dataSync` foreground service with notification 4126 (channel
-`free_up`, counts only, Stop) and 4127 when a check ends away from the screen ("41 GB checked. Open Photos to finish"). Paced and paused as the backup
+`free_up`, counts only, Stop) and 4127 when a check ends away from the screen ("41 GB checked. Open <app> to finish", the name from `AppInfo.NAME`). Paced and paused as the backup
 (`BackupPass`, `Perf.runner`: heat, low battery). It stops at the next item when a backup starts, the Vault holds, the
 destination changes or Stop is pressed; a stop by Android (Android 15's `dataSync` time, Android 16's job quota) leaves what
 was checked and retries after 2 minutes; `WorkInfo.getStopReason` is logged as a count. Moving needs the screen: a request
@@ -202,20 +202,27 @@ engine imports no Android, the only Trash request is the gate's, the worker is a
 Stop, the notices are counts only, the journals it reads are the ones their owners write. `NotificationIdsTest` holds 4126
 and 4127.
 
-**Mutation pass** (27 Dec, `tmp/mutate.py` in the worktree: each edit made in the working tree, the tests run, the original
-bytes written back and `git diff --quiet` checked; never `git checkout`). 49 edits, 48 turned at least one test red: the
-design's list 1 to 12 and 15 to 18 (13 and 14 are cloud), plus each kill point, the bracket, the gate's lock and group
-rules, both double starts, the newline repair, the recent, changed-today, not-backed-up, favourite, private, id-data and
-partner rules, the stop mid-read and Back up again. The one that stayed green dropped only the `TreeIds.isPhoneStorage` arm
-of the phone check: it is the same condition as `folderOnThisPhone` (a primary tree always has one), so the edit changes
-nothing; dropping the whole check turns `aDestinationOnThisPhoneOrOfAnotherProviderIsRefused` red.
+**Mutation pass** (27 Dec, `tools/freeup/mutate.py`: each edit is made in the working tree, the Free up space tests run, the
+original bytes are written back and `git diff --quiet` is checked; never `git checkout`). 111 edits; 110 turned at least one
+test red, and each of the 105 tests in `freeup/` went red under at least one edit. They cover the design's list 1 to 12 and
+15 to 18 (13 and 14 are cloud), every kill point, the bracket, the strict listing and read, the gate's locks and groups, the
+check after the move, both double starts, the store (cut lines, unknown states, failed writes, every field, no files
+unused), every rule of 2.3, the guards (a delete call, a name or an exception in a log, a word about people, an Android
+import in the engine, a second Trash request, a foreground type other than `dataSync`, no Stop, a name in a notice) and the
+guard's own scanner. Seven edits stayed green the first time and their tests were made stronger until they went red: a
+failed open on a drive that just went away, a stop or a hold before the next item is opened, the checker's own location
+gate (the bracketed read refuses too, so the test now also asks that no line is written), Show them under another stamp, a
+drive pulled before a batch's look (the move's start refuses too), a whole record with an unknown state. The one that stays
+green drops only the `TreeIds.isPhoneStorage` arm of the phone check: it is the same condition as `folderOnThisPhone` (a
+primary tree always has one), so the edit changes nothing; dropping the whole check turns
+`aDestinationOnThisPhoneOrOfAnotherProviderIsRefused` red.
 
 ## 10. Measured on the emulator
 
 27 Dec 2026, 16:31 to 16:37 IST, emulator-5556 (AVD `stax_test`, Android 15, API 35, MediaProvider module 35), debug build
-with `FreeUpHarnessActivity` (`app/src/debug/`, DUMP-protected, logcat tag `FreeUpHarness`). Procedure: `emu-lock.sh
-acquire`; note the library, the installed build, its grants and `MANAGE_MEDIA`; pull the installed APK; `tmp/mkgps.py`
-(host, sips only) makes a 320 x 240 JPEG with a GPS block (N 48 51 30, E 2 17 40), 65,475 bytes; push it to
+with `FreeUpHarnessActivity` (`app/src/debug/`, DUMP-protected, logcat tag `FreeUpHarness`, probes listed in its header). Procedure: `emu-lock.sh
+acquire`; note the library, the installed build, its grants and `MANAGE_MEDIA`; pull the installed APK;
+`tools/freeup/make_gps_fixture.py` (host, sips only) makes a 320 x 240 JPEG with a GPS block (N 48 51 30, E 2 17 40), 65,475 bytes; push it to
 `Pictures/FreeUpProbePush/` and scan it (`content call --uri content://media --method scan_file`), so its owner is
 `com.android.shell`, another app; install the debug build; run the probes; then delete every probe row and folder,
 reinstall the build found, and check the library, the grants and `MANAGE_MEDIA` are as found; `emu-lock.sh release`.
@@ -224,7 +231,7 @@ reinstall the build found, and check the library, the grants and `MANAGE_MEDIA` 
 |---|---|---|
 | 1 | Does a redacted read keep the file's size? | **Yes.** Without `ACCESS_MEDIA_LOCATION` the plain read gave 65,475 bytes, the same as the file, with another SHA-256; 14 bytes differed, all zeroed in place (the GPS block's values: the N and E letters and the numerators). A bare `setRequireOriginal` open threw `UnsupportedOperationException`; `LocalOriginals` refuses first (`LocationAccessLost`). With the permission both the plain and the original reads gave the file's own bytes. So a copy made with location access off has the right size forever and only a byte compare finds it: the hard gate stays |
 | 2 | Can this app read the bytes of another app's item in Trash? | **Yes.** After a Trash request (media management on, no dialog, `RESULT_OK` in 1.5 s) the item's bracketed read with Trash included gave the same 65,475 bytes and SHA-256 as before, with media management on and again with it back to default. Trashing kept `SIZE` and `DATE_MODIFIED`, raised `GENERATION_MODIFIED` (2182143 to 2182152) and set `DATE_EXPIRES` 30 days ahead: the row fallback of the check after the move compares size and `DATE_MODIFIED` only, as built |
-| 3 | Does a request of 2,000 Uris work? | **Yes on Android 15.** 2,000 of the app's own 8 x 8 photos: `createTrashRequest` made in 10 ms; without media management one dialog, "Allow Photos to move 2000 photos to trash?", Deny gave `RESULT_CANCELED` and 0 moved; with media management no dialog, `RESULT_OK` in 1.9 s, all 2,000 in Trash. 2,001 was also accepted (dialog "move 2001 photos"): this image has no cap. Android 16's 2,000 cap (target 36) was not measured: there is no API 36 image on this machine and nothing was downloaded. The batch stays 200 (owner decision) |
+| 3 | Does a request of 2,000 Uris work? | **Yes on Android 15.** 2,000 of the app's own 8 x 8 photos: `createTrashRequest` made in 10 ms; without media management one dialog, "Allow Photos to move 2000 photos to trash?", Deny gave `RESULT_CANCELED` and 0 moved; with media management no dialog, `RESULT_OK` in 1.9 s, all 2,000 in Trash. 2,001 was also accepted (dialog "move 2001 photos"): this image has no cap. Android 16's 2,000 cap (target 36) was not measured: the only emulator allowed for this work is emulator-5556 (API 35), the only system image on this machine is API 35, and nothing was downloaded. The batch stays 200 (owner decision) |
 
 ## 11. Not verified
 
