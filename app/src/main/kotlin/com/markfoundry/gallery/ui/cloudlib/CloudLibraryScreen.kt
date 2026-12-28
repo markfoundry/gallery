@@ -220,7 +220,8 @@ fun CloudLibraryScreen(
                                 text = {
                                     Column {
                                         Text(CloudLibraryText.CLEAR_SAVED)
-                                        if (clearOff != null) Text(clearOff, style = MaterialTheme.typography.bodySmall)
+                                        // The reason is read at full secondary contrast: the item's own text is drawn at the disabled alpha.
+                                        if (clearOff != null) Text(clearOff, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 },
                                 enabled = clearOff == null,
