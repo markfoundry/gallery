@@ -84,7 +84,10 @@ class CloudTextTest {
     fun theConsentAndItsRowSayTheSameSwitchReadsTheCopiesBackAndWhatThatShowsTheProvider() {
         val body = CloudText.consentBody("h.example.com", "bkt")
         assertTrue(body, CloudText.WHAT_READING_SHOWS in body)
-        for (fact in listOf("read the copies back", "which files are viewed or restored", "roughly which part was watched")) assertTrue("$fact: $body", fact in body)
+        // Review of 28 Dec: the thumbnails fetched for the tiles scrolled past tell the provider which part of the library was looked at.
+        for (fact in listOf("read the copies back", "which files are viewed or restored", "which thumbnails are fetched for the tiles you scroll past", "roughly which part was watched")) {
+            assertTrue("$fact: $body", fact in body)
+        }
         assertFalse("a row that says only sending: ${CloudText.CONSENT_ROW_TITLE}", CloudText.CONSENT_ROW_TITLE.startsWith("Send"))
         assertEquals("Off. Nothing is sent or read.", CloudText.consentRowSummary(false))
         assertTrue(CloudText.consentRowSummary(true), "reading them back" in CloudText.consentRowSummary(true) && "sent or read" in CloudText.consentRowSummary(true))
