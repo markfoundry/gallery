@@ -205,6 +205,14 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
             return bits or Long.MIN_VALUE
         }
 
+        /** The chosen tiles [selected] that [rows] still has: a list read again keeps the choice. None when there is no list. */
+        fun stillThere(selected: Set<Long>, rows: LibraryRows): Set<Long> {
+            if (selected.isEmpty()) return selected
+            val live = HashSet<Long>(rows.size * 2)
+            for (i in 0 until rows.size) live += tileId(rows.id(i))
+            return selected.filterTo(HashSet()) { it in live }
+        }
+
         fun of(rows: LibraryRows, filter: LibraryFilter, notRestored: Set<String> = emptySet()): CloudTiles {
             val keep = ArrayList<Int>(rows.size)
             for (i in 0 until rows.size) {

@@ -171,6 +171,19 @@ class CloudLibraryControllerTest {
         assertTrue("the sheet's own Restore follows the bar's", text.contains("onRestore = if (page.selectEnabled) {"))
     }
 
+    /** Review of 28 Dec: coming back after more than a minute read the list again, and its Reading page cleared the choice. */
+    @Test
+    fun aListReadAgainKeepsTheChosenTilesItStillHas() {
+        val chosen = CloudTiles.of(list, LibraryFilter.ALL).items.map { it.id }.toSet()
+        assertEquals(chosen, CloudTiles.stillThere(chosen, list))
+        val after = rowsOf(row(0), row(2), row(7))
+        assertEquals(setOf(CloudTiles.tileId(testId(0)), CloudTiles.tileId(testId(2))), CloudTiles.stillThere(chosen, after))
+        assertEquals(emptySet<Long>(), CloudTiles.stillThere(chosen, com.markfoundry.gallery.backup.cloud.library.LibraryRows.EMPTY))
+        val text = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
+        assertFalse("the Reading page does not clear it", text.contains("selection.clear() }"))
+        assertTrue(text.contains("LaunchedEffect(page.rows) {") && text.contains("CloudTiles.stillThere(asked, page.rows)") && text.contains("it in kept || it !in asked"))
+    }
+
     @Test
     fun tilesNotMadeYetSayNothingAndAChipWithNoTileSaysNothingHere() {
         assertFalse(CloudTiles.EMPTY.nothingHere)

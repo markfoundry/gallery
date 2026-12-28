@@ -32,7 +32,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -141,7 +143,14 @@ fun CloudLibraryScreen(
     }
     val selecting by remember(selection) { derivedStateOf { selection.active } }
     LaunchedEffect(selecting) { if (!selecting) selectMode = false }
-    LaunchedEffect(page.selectEnabled) { if (!page.selectEnabled) selection.clear() }
+    // A list read again (the screen came back after a while) keeps what was chosen that it still has: while it is read Restore is off, not the
+    // choice. A tile chosen or let go meanwhile stays as the user left it.
+    LaunchedEffect(page.rows) {
+        if (!selection.active) return@LaunchedEffect
+        val asked = selection.ids
+        val kept = withContext(Dispatchers.Default) { CloudTiles.stillThere(asked, page.rows) }
+        selection.set(selection.ids.filterTo(HashSet()) { it in kept || it !in asked })
+    }
     BackHandler(enabled = selectMode && !selecting) { selectMode = false }
 
     val epoch by controller.epoch.collectAsStateWithLifecycle()
