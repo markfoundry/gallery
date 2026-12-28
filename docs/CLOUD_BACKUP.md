@@ -833,7 +833,7 @@ the flag (the 30 s wait the stop order avoids).
 ### 13.7 The fix round: engine and restore
 
 What three reviews found in the engine and the restore, and what changed. Every change has a JVM test that fails without it (mutation-checked:
-76 mutants, all killed). Nothing here was seen on a phone or an emulator: the restore notification's tap, the late-start pause and the
+79 mutants, all killed). Nothing here was seen on a phone or an emulator: the restore notification's tap, the late-start pause and the
 Continue that lands while the run before is still ending are checked in code only.
 
 - **Names only from a list read whole** (`LibraryIndex.entryOrThrow`): a part that cannot be opened, or a list that was not read, throws; the
@@ -847,7 +847,8 @@ Continue that lands while the run before is still ending are checked in code onl
   file has a name of its own (`<name>.<process>-<n>.tmp`), and a sweep removes only another process's.
 - **The network rule before every request**: before every photo window and video window (a photo opened on Wi-Fi does not go on over mobile
   data); before the restore's repository check; and the repository check (`CloudReader.checkRefusal`) before the first thumbnail or original
-  of a session, so another backup or a newer format says so instead of "damaged". A video asks it outside its lock: a close never waits.
+  of a session, so another backup or a newer format says so instead of "damaged". A thumbnail asks it inside its lane (a tile that
+  scrolled away asks nothing); a video asks it outside its lock (a close never waits).
 - **Closing**: a scope's end closes the reader at once and wipes its keys on a thread of its own; a far seek's abandoned client stops at its
   next look, even inside a `Retry-After` wait.
 - **Thumbnails**: a trim goes down to 90% of the cap, each file read once.
