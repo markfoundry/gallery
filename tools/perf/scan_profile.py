@@ -118,7 +118,7 @@ def reset_smart(enabled=True):
     sh(f"rm -rf {d}/no_backup/smartsearch/index.bin* {d}/no_backup/smartsearch/state.json* {d}/no_backup/perf {d}/no_backup/people")
     sh(f"mkdir -p {d}/no_backup/smartsearch/models")
     sh(f"for f in {' '.join(SMART_FILES)}; do [ -f {d}/no_backup/smartsearch/models/$f ] || cp {STAGE}/$f {d}/no_backup/smartsearch/models/$f; done")
-    settings = json.dumps({"schemaVersion": 4, "smartSearchEnabled": enabled, "smartSearchCharging": False, "smartSearchAuto": True})
+    settings = json.dumps({"schemaVersion": 5, "smartSearchEnabled": enabled, "smartSearchCharging": False, "smartSearchAuto": True})
     sh(f"echo '{settings}' > {d}/files/settings.json")
     sh(f"chown -R {u}:{u} {d}/no_backup {d}/files; restorecon -R {d}/no_backup {d}/files")
     # No leftover work queued by an earlier run.
@@ -132,7 +132,7 @@ def reset_people():
     u = uid()
     sh(f"rm -rf {d}/no_backup/people {d}/no_backup/perf")
     sh(f"mkdir -p {d}/no_backup/people {d}/files")
-    settings = json.dumps({"schemaVersion": 4, "smartSearchEnabled": False})
+    settings = json.dumps({"schemaVersion": 5, "smartSearchEnabled": False})
     sh(f"echo '{settings}' > {d}/files/settings.json; chown {u}:{u} {d}/files/settings.json; restorecon {d}/files/settings.json")
     sh(f"echo '{json.dumps({'version': 1, 'consent': 'ENABLED', 'onlyWhileCharging': False})}' > {d}/no_backup/people/people.json")
     sh(f"chown -R {u}:{u} {d}/no_backup/people; restorecon -R {d}/no_backup/people")
@@ -499,7 +499,7 @@ def reset_plain():
     u = uid()
     sh(f"mkdir -p {d}/files")
     sh(f"rm -rf {d}/no_backup/perf {d}/no_backup/people")
-    settings = json.dumps({"schemaVersion": 4, "smartSearchEnabled": False})
+    settings = json.dumps({"schemaVersion": 5, "smartSearchEnabled": False})
     sh(f"echo '{settings}' > {d}/files/settings.json; chown {u}:{u} {d}/files/settings.json; restorecon {d}/files/settings.json")
     sh(f"rm -f {d}/no_backup/androidx.work.workdb*")
 
