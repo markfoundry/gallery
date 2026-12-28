@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup.cloud.restore
 
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
+import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.backup.cloud.CloudEntry
@@ -230,6 +231,19 @@ class RestoreWorkerTest {
         val work = body("doWork")
         assertTrue(work.indexOf("notifier.clearEnd()") > work.indexOf("if (!goForeground(notifier))"))
         assertTrue(worker.contains("NotificationManagerCompat.from(context).cancel(RestoreNotices.DONE_ID)"))
+    }
+
+    @Test
+    fun aTapOnTheRestoresNotificationOpensTheCloudLibrary() {
+        // Immutable, explicit (AppLaunch.intent names the main screen), and with the route the shell opens.
+        assertEquals(1, Regex("""PendingIntent\.getActivity\(context, 5, AppLaunch\.intent\(context, AppLaunch\.ROUTE_CLOUD_LIBRARY\), PendingIntent\.FLAG_IMMUTABLE or PendingIntent\.FLAG_UPDATE_CURRENT\)""").findAll(worker).count())
+        assertFalse("no tap that opens the app as it was", worker.contains("AppLaunch.intent(context)"))
+        assertTrue(AppLaunch.ROUTE_CLOUD_LIBRARY in AppLaunch.ROUTES)
+        val launch = SourceScan.code(SourceScan.files().first { it.first == "AppLaunch.kt" }.second)
+        assertTrue(launch.contains(".setComponent(ComponentName(context, MainActivity::class.java))"))
+        // Its request code is its own among the app's notifications.
+        val codes = SourceScan.files().sumOf { (_, code) -> Regex("""PendingIntent\.getActivity\(context, 5,""").findAll(SourceScan.code(code)).count() }
+        assertEquals(1, codes)
     }
 
     @Test

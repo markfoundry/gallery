@@ -581,7 +581,8 @@ internal class StopWait(private val inside: BackupRunning, private val waitMs: L
 
 /** The restore's notifications: their own quiet channel, counts only, Stop, and a tap opens the app. */
 internal class RestoreNotifier(private val context: Context) {
-    private val open: PendingIntent = PendingIntent.getActivity(context, 5, AppLaunch.intent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    // A tap opens the cloud library, where the restore's card is (request code 5: no other notification of the app uses it).
+    private val open: PendingIntent = PendingIntent.getActivity(context, 5, AppLaunch.intent(context, AppLaunch.ROUTE_CLOUD_LIBRARY), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     private val stop: PendingIntent = RestoreStopReceiver.pending(context)
 
     init {
