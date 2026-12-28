@@ -364,6 +364,21 @@ class ThumbStoreTest {
     }
 
     @Test
+    fun aFileOnThisPhoneIsItsOwnThumbnailWithNoRequest() {
+        val bucket = NoBucket(rig)
+        val r = bucket.reader(reader.stamp)
+        try {
+            val s = ThumbStore(r, root, freeBytes = { free }, phone = LocalCopies { "content://media/external/images/media/" + it.take(4) })
+            assertEquals("content://media/external/images/media/" + id(5).take(4), runBlocking { s.onPhone(id(5)) })
+            for (bad in listOf("../" + id(1).drop(3), id(0xabcdef).uppercase(), id(1) + "0", "")) assertEquals(bad, null, runBlocking { s.onPhone(bad) })
+            assertEquals(null, runBlocking { ThumbStore(r, root, freeBytes = { free }).onPhone(id(5)) })
+        } finally {
+            r.close()
+        }
+        assertEquals(0, bucket.calls.get())
+    }
+
+    @Test
     fun aKeptThumbnailOpensOfflineWithNoRequestAtAll() {
         val plain = putThumb(1)
         putThumb(2)

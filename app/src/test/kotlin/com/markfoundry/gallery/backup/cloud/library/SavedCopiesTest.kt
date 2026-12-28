@@ -343,6 +343,18 @@ class SavedCopiesTest {
     }
 
     @Test
+    fun aFileOnThisPhoneIsOpenedFromItWithNoRequest() {
+        val id = put(1, plain(c))
+        // Any id's own form is looked up; anything else never reaches the phone's port.
+        val local = LocalCopies { "content://media/external/images/media/" + it.take(4) }
+        val o = CloudOriginals(noBucket(), openRoot, { sizes[it] }, { free }, store = store, phone = local)
+        assertEquals("content://media/external/images/media/" + id.take(4), runBlocking { o.onPhone(id) })
+        for (bad in listOf("../" + id.drop(3), id(0xabcdef).uppercase(), id + "0", id.drop(2), "")) assertEquals(bad, null, runBlocking { o.onPhone(bad) })
+        assertEquals("no port: nothing is on the phone", null, runBlocking { originals().onPhone(id) })
+        assertEquals(0, bucket.calls.get())
+    }
+
+    @Test
     fun withoutAStoreEveryByteComesFromTheBucketAsBefore() {
         val p = plain(3 * c)
         val id = put(1, p)

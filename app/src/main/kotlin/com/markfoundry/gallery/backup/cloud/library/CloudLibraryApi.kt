@@ -214,6 +214,13 @@ enum class OpenWhy {
 interface ThumbSource {
     /** Call only for a row whose [LibraryRows.hasThumb] is true. A private row is the caller's to blur: the sharp picture must never reach a cache. */
     suspend fun jpeg(id: String, allowMetered: Boolean): ThumbResult
+
+    /**
+     * The content address of the same file on this phone (docs/CLOUD_BACKUP.md section 13.9), checked now: null when it is not on this phone (then
+     * [jpeg]). Asks nothing of the bucket. A tile made from it is the phone's own thumbnail, blurred for a private row as any other. The default (a
+     * fake, the demo): never on the phone.
+     */
+    suspend fun onPhone(id: String): String? = null
 }
 
 sealed interface ThumbResult {
@@ -241,6 +248,13 @@ interface OriginalOpener {
 
     /** A video to play through a [ChunkSource]; nothing is fetched until the player opens it. Close the handle when the viewer moves on. */
     fun video(id: String, allowMetered: Boolean): VideoHandle
+
+    /**
+     * The content address of the same file on this phone, checked now (docs/CLOUD_BACKUP.md section 13.9): the viewer shows or plays the phone's own
+     * file, and nothing is asked of the bucket; null when it is not on this phone (then [photo] or [video]). A private page stays covered whatever the
+     * source. The default (a fake, the demo): never on the phone.
+     */
+    suspend fun onPhone(id: String): String? = null
 }
 
 sealed interface OpenResult {

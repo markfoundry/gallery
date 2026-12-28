@@ -37,6 +37,8 @@ class ThumbStore(
     private val now: () -> Long = System::currentTimeMillis,
     /** The date taken of an id when the list is at hand (the screens' rows); null: not known now (it counts as not of the last week). */
     private val takenOf: (String) -> Long? = { null },
+    /** The phone's own files ([PhoneCopies]); none: nothing is on the phone. */
+    private val phone: LocalCopies? = null,
 ) : ThumbSource {
     private val dir = File(root, reader.stamp)
     private val none: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -59,6 +61,13 @@ class ThumbStore(
         lanes.withPermit {
             if (metered) meteredLanes.withPermit { fetch(id, raw) } else fetch(id, raw)
         }
+    }
+
+    /** The same file on this phone: its address, with no request (an id's own form only). */
+    override suspend fun onPhone(id: String): String? {
+        val p = phone ?: return null
+        if (!isId(id)) return null
+        return withContext(Dispatchers.IO) { p.uriOf(id) }
     }
 
     /** The kept copy of [id], opened; null when there is none (or it did not open, and is removed so the bucket is asked again). */

@@ -40,7 +40,16 @@ class CloudOriginals(
     private val fetchOf: (BucketReads, String) -> RangeFetch = { reads, id -> RangeFetch { from, to -> reads.getRanged("o/$id", from, to) } },
     /** The sealed copies this phone keeps; none: every byte comes from the bucket. */
     private val store: SealedStore? = null,
+    /** The phone's own files ([PhoneCopies]); none: nothing is on the phone. */
+    private val phone: LocalCopies? = null,
 ) : OriginalOpener {
+
+    /** The same file on this phone: its address, with no request (an id's own form only). */
+    override suspend fun onPhone(id: String): String? {
+        val p = phone ?: return null
+        if (CloudKeys.fromHex(id)?.size != CloudFormat.ID_BYTES || id.length != 2 * CloudFormat.ID_BYTES) return null
+        return withContext(Dispatchers.IO) { p.uriOf(id) }
+    }
 
     /**
      * [fetchOf] behind the network rule and the repository check, both asked before every request and only then (owner decision 1: a photo opened on
