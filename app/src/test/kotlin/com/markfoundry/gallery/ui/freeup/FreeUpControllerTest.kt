@@ -706,6 +706,33 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun aConfirmThatARefusalClosesGivesTheResultBackJudgedByTheJournalOfThatRead() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.STOPPED, moved = 200, movedBytes = 1, notMoved = 9_590, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash >= 0 }
+        engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, inTrash = 195, inTrashBytes = 1, moving = 5)
+        engine.putBackAnswer = 100
+        engine.putBackStill = 0
+        c.refresh()
+        waitFor("settling") { c.ui.value.summary.moving == 5 }
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the note") { c.ui.value.putBack != null && !c.ui.value.busy }
+        assertTrue(c.ui.value.putBack!!.text.contains("still being settled"))
+        c.perform(FreeUpAction.GO_ON)
+        waitFor("the confirm") { c.ui.value.confirming }
+        // One read finds the late Allow landed and a backup running: the confirm closes by the refusal, not by Cancel (nothing re-reads after it).
+        engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, inTrash = 195, inTrashBytes = 1, moving = 0)
+        engine.refusalAnswer = FreeUpRefusal.BACKUP_RUNNING
+        engine.offerAnswer = null
+        c.refresh()
+        waitFor("the refusal") { c.ui.value.refusal == FreeUpRefusal.BACKUP_RUNNING }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertNull("its words are the past: the photos settled", c.ui.value.putBack)
+    }
+
+    @Test
     fun aConfirmClosedWhenNothingCheckedIsLeftGivesTheResultBack() {
         confirmOverAStoppedResult()
         // The copies ran out (or were dropped) while the confirm was up: no Ready page, so no confirm, and the result is what the page says.
@@ -798,6 +825,8 @@ class FreeUpControllerTest {
         c.cancelMove()
         assertEquals("the result stays: there is still something in Trash", "m1", c.ui.value.result?.batch)
         assertNull(c.ui.value.putBack)
+        // What the Trash held when the result was first read stays its baseline, so the page can see that it is not the move's figure now.
+        assertEquals(200, c.ui.value.resultInTrash)
     }
 
     @Test
@@ -1022,6 +1051,8 @@ class FreeUpControllerTest {
         assertEquals(0, c.ui.value.summary.verified)
         assertEquals(FreeUpStep.RESULT, c.step)
         val before = c.ui.value
+        // The engine now holds other choices than the page's memory of them: an ask that went on would take them (the confirm says what they include).
+        engine.savedOptionsAnswer = FreeUpOptions(ageDays = 90)
         c.askMove()
         assertEquals("nothing is checked, so there is nothing to ask about", before, c.ui.value)
     }
