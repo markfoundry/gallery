@@ -177,14 +177,24 @@ class CloudPlayerTest {
         val targets = kotlinx.coroutines.flow.MutableStateFlow<Any?>("v")
         val asked = CompletableDeferred<Unit>()
         val answer = CompletableDeferred<String?>()
+        val calledOff = CompletableDeferred<Unit>()
         val binds = java.util.concurrent.CopyOnWriteArrayList<Pair<String?, String?>>()
         val job = launch(Dispatchers.Default) {
-            bindEach(targets, { asked.complete(Unit); answer.await() }) { playing, phone -> binds += playing to phone }
+            val onPhone: suspend (String) -> String? = {
+                asked.complete(Unit)
+                try {
+                    answer.await()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    calledOff.complete(Unit)
+                    throw e
+                }
+            }
+            bindEach(targets, onPhone) { playing, phone -> binds += playing to phone }
         }
         asked.await()
         targets.value = null
-        // The cover is taken in before the phone answers (it came during the wait).
-        delay(200)
+        // The cover came during the wait: the covered page's ask is called off before the phone answers.
+        withTimeout(5_000) { calledOff.await() }
         answer.complete("content://media/external/video/media/1")
         withTimeout(5_000) { while (binds.isEmpty()) delay(10) }
         delay(100)
