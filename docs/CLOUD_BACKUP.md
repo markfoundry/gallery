@@ -793,3 +793,39 @@ What wave 4 added on top of 13.1 to 13.5, and what it checked.
   row, the worker's list) and 16 for the integration (Back up now off in each place, the stop order in both places, the gate of the row, the
   card's queue and the route, the viewer's saved id, the launch route, the shutter).
 
+**What was seen on an emulator (the merged build).** emulator-5556 (Android 15, API 35), the debug APK, photo, video and location access
+granted, **no network**: the debug `CloudIntegHarnessActivity` seals 66 synthetic files on the phone with the real format (`IntegHarness`: 60
+photos over months, a large PNG, a 10-second video, one already on the phone, one whose original is missing, one whose last chunk is damaged, one
+from a blurred folder; 4 index segments, thumbnails, `repo.json`, `k`) into files of the app's own, keeps a destination as setup keeps one (host
+`s3.harness.invalid`, which never resolves; a key made at run time), and while it is seeded the visit's parts (`CloudLibraryWiring.parts`) and the
+restore's session (`RestoreWiring.open`) read those files through `MemBucket`, a `BucketTransport` that answers `ListObjectsV2`, ranged `GET` and
+`HEAD` and refuses every write. Everything above the transport is the real code: gateway, client, reader, index, caches, screens, scheduler,
+worker, engine, phone port. All rows it made were deleted after.
+
+- **The Back up page** showed the Cloud library row under Destination; the library opened from it with the real reads (`repo.json`, `k`, one
+  listing, 4 segments, then thumbnails only for tiles on screen; scrolling read 32 more). The blurred folder's tile was blurred and read "in a
+  private folder"; the photo already on the phone was marked ("on this phone"). Footer: "66 items, 10.1 MB in the bucket. List as of 16:45".
+- **A photo** opened with two ranged reads and was drawn at full size. **After a kill in the background** the viewer came back on the photo it had
+  been swiped to (one page), and Back showed the saved list at once (one listing to check it, no segment or thumbnail read).
+- **The video** played and a seek to three quarters went to 0:09 of 0:10 (the whole video was inside the chunks already read).
+- **Select all and Restore** (66): the card at the top of the library and on the Back up page; there, "Restoring from the bucket. Back up when it
+  ends." above a greyed Back up now, and a tap on it started nothing. Stop: "Stopped. Restored 11 of 66." with Continue and Clear, and Back up now
+  on again. **A kill -9 mid-restore:** WorkManager started the process again by itself and ran the work with attempt 1; the gate paused it and
+  read nothing. The card then said "Paused: Android allows long transfers about 6 hours a day, or the app was closed. 51 left."; Continue finished
+  it: "Restored 62, 2 already on this phone. 2 could not be restored: 1 is damaged in the bucket, 1 is missing.", no hidden row left. Show them on
+  the Back up page opened the library on Not restored with those two. (The blurred folder's photo had the same bytes as another synthetic photo,
+  so the restore found it on the phone by content while its tile, marked by the cheap tiers only, stayed under Not on this phone.)
+- **Dot dark** (the Back up page with the card, the library) and **font 2.0** (the card's words and buttons wrap, the row wraps). Seen, not
+  changed (not this work): the status card cuts the bucket's name to one line, and Change squeezes the Destination row at font 2.0.
+- **Stop using**: the dialog names the saved list, thumbnails and an unfinished restore; after it no destination and no Cloud library row, and
+  the saved list, thumbnails, open files and queue were gone; the restored files stayed.
+- **The launch route**: without a cloud it went back at once (Back up page; Back went to Settings); with one, and the notification's flags, the
+  app opened on the library over the Back up page.
+- **Not seen:** Classic dark and Dot light; the mobile-data ask on a phone (the emulator was unmetered: JVM tests only); TalkBack itself (its
+  words were read from the accessibility tree); a video longer than one window; the restore notification's tap (not changed, above).
+
+**What only a real bucket or phone can confirm (added by the integration):** the library's and the restore's reads against B2 or R2 (listing
+pages, ranged reads and their latency, the `INTERACTIVE_TRIES` rule under real 503s); the mobile-data ask and the visit's tap on a phone that
+switches between Wi-Fi and mobile data; thumbnails and Select all with thousands of items over real latency; Stop using while a real restore holds
+the flag (the 30 s wait the stop order avoids).
+
