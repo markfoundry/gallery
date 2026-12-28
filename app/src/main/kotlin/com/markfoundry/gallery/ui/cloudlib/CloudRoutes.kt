@@ -1,0 +1,143 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavController
+import com.markfoundry.gallery.backup.BackupScheduler
+import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
+import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
+import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.Route
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * One visit of the Cloud library (routes `cloud-library` and `cloud-viewer`): the real library and the restore queue, kept by the library's back
+ * stack entry so the viewer pushed over it shares them, and ended with that entry. Only object ids pass between the two screens. The ids the viewer
+ * pages over are held here and not in saved state (a list of thousands is too big for it): after the process ended the viewer comes back on its
+ * one saved id ([CloudViewerStart]).
+ */
+class CloudVisitModel(app: Application) : AndroidViewModel(app) {
+    val library = BucketLibrary(PhoneLibraryParts(app))
+    val restore: RestoreQueue = PhoneRestoreQueue(app, library::details)
+
+    /** The ids the viewer pages over, in the order the list showed them; null after the process ended. Main thread. */
+    var viewerIds: List<String>? = null
+
+    override fun onCleared() {
+        library.end()
+    }
+}
+
+/** Whether the Cloud library is there at all: a bucket is the backup's destination and its key is on this phone. */
+object CloudLibraryGate {
+    fun shown(isCloud: Boolean, hasKey: Boolean): Boolean = isCloud && hasKey
+
+    /** [shown] for the files as they are now. Blocking. */
+    fun shownNow(context: Context): Boolean = shown(BackupStores.config(context).flow.value.isCloud, CloudStores.secrets(context).exists())
+}
+
+/** Where the viewer opens: on [saved] in [ids] while the list it came from is known, else on [saved] alone (after the process ended); null for no id. */
+object CloudViewerStart {
+    fun of(ids: List<String>?, saved: String?): Pair<List<String>, Int>? {
+        if (saved == null) return null
+        val at = ids?.indexOf(saved) ?: -1
+        return if (ids != null && at >= 0) ids to at else listOf(saved) to 0
+    }
+}
+
+/** The keys of the two routes' own saved state: the viewer's object id, and the chip the library opens on (used once). */
+const val CLOUD_VIEWER_ID = "cloudViewerId"
+const val CLOUD_START_FILTER = "cloudStartFilter"
+
+/** The library's route. A route asked for with no bucket set up (from outside, or left behind) shows nothing and goes back. */
+@Composable
+fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: AppSettings) {
+    val context = LocalContext.current
+    // Kept with the entry: coming back from the viewer draws the list at once, not a blank frame while the files are read again.
+    var shown by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(Unit) { if (shown == null) shown = withContext(Dispatchers.IO) { CloudLibraryGate.shownNow(context) } }
+    when (shown) {
+        null -> Unit
+        false -> LaunchedEffect(Unit) { nav.popBackStack() }
+        true -> {
+            val visit: CloudVisitModel = viewModel(entry)
+            CountedScreen(visit.library)
+            val host by produceState<String?>(null) { value = withContext(Dispatchers.IO) { CloudStores.config(context).flow.value.host } }
+            val screenNav = remember(visit, nav, context) {
+                CloudLibraryNav(
+                    openBackup = { backToBackup(nav) },
+                    openViewer = { ids, index ->
+                        visit.viewerIds = ids
+                        nav.navigate(Route.CLOUD_VIEWER) { launchSingleTop = true }
+                        ids.getOrNull(index)?.let { nav.currentBackStackEntry?.savedStateHandle?.set(CLOUD_VIEWER_ID, it) }
+                    },
+                    stopBackup = { BackupScheduler.stop(context) },
+                )
+            }
+            val start = entry.savedStateHandle.get<String>(CLOUD_START_FILTER)?.let { name -> LibraryFilter.entries.firstOrNull { it.name == name } }
+            CloudLibraryScreen(
+                visit.library, visit.restore, screenNav,
+                onBack = { nav.popBackStack() },
+                settings = settings,
+                host = host,
+                startFilter = start,
+                onStartFilterUsed = { entry.savedStateHandle.remove<String>(CLOUD_START_FILTER) },
+            )
+        }
+    }
+}
+
+/** The viewer's route, over the library's visit; without the library under it (nothing pushed it) it goes back. */
+@Composable
+fun CloudViewerEntry(entry: NavBackStackEntry, nav: NavController, settings: AppSettings) {
+    val context = LocalContext.current
+    val parent = remember(entry) { runCatching { nav.getBackStackEntry(Route.CLOUD_LIBRARY) }.getOrNull() }
+    if (parent == null) {
+        LaunchedEffect(Unit) { nav.popBackStack() }
+        return
+    }
+    val visit: CloudVisitModel = viewModel(parent)
+    val start = remember(visit) { CloudViewerStart.of(visit.viewerIds, entry.savedStateHandle.get<String>(CLOUD_VIEWER_ID)) }
+    if (start == null) {
+        LaunchedEffect(Unit) { nav.popBackStack() }
+        return
+    }
+    CountedScreen(visit.library)
+    CloudViewerScreen(
+        visit.library, visit.restore, start.first, start.second,
+        nav = remember(nav, context) { CloudViewerNav(openBackup = { backToBackup(nav) }, stopBackup = { BackupScheduler.stop(context) }) },
+        onBack = { nav.popBackStack() },
+        doubleTapPercent = settings.doubleTapZoomPercent,
+        onShown = { entry.savedStateHandle[CLOUD_VIEWER_ID] = it },
+    )
+}
+
+/** A screen of the visit is on while it is started: the visit's session closes when none is ([BucketLibrary.screenStopped]). */
+@Composable
+private fun CountedScreen(library: BucketLibrary) {
+    LifecycleStartEffect(library) {
+        library.screenStarted()
+        onStopOrDispose { library.screenStopped() }
+    }
+}
+
+/** Back to the Back up page the library was opened from, or to a new one (the library came from a notification). */
+private fun backToBackup(nav: NavController) {
+    if (!nav.popBackStack(Route.BACKUP, inclusive = false)) nav.navigate(Route.BACKUP) { launchSingleTop = true }
+}

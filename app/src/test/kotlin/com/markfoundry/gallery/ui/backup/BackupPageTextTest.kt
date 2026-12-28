@@ -2,6 +2,8 @@ package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupWorkState
+import com.markfoundry.gallery.backup.cloud.library.RestoreState
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanCondition
 import java.util.Locale
@@ -13,6 +15,36 @@ import org.junit.Test
 
 class BackupPageTextTest {
     private val us = Locale.US
+
+    @Test
+    fun backUpNowIsOffWhileARestoreFromTheBucketGoesAndSaysWhy() {
+        assertEquals("Restoring from the bucket. Back up when it ends.", BackupPageText.RESTORING)
+        // Going is queued or running: a backup then would find the restore holding the flag and do nothing.
+        assertTrue(BackupPageText.restoring(RestoreState(RestoreStatus.GOING, total = 3)))
+        for (status in RestoreStatus.entries - RestoreStatus.GOING) assertFalse(status.name, BackupPageText.restoring(RestoreState(status, total = 3)))
+        assertTrue(BackupPageText.backUpNowEnabled(connected = true, heldByVault = false, restoring = false))
+        assertFalse(BackupPageText.backUpNowEnabled(connected = true, heldByVault = false, restoring = true))
+        assertFalse(BackupPageText.backUpNowEnabled(connected = false, heldByVault = false, restoring = false))
+        assertFalse(BackupPageText.backUpNowEnabled(connected = true, heldByVault = true, restoring = false))
+    }
+
+    @Test
+    fun theStartOfBackUpNowStartsNothingWhileARestoreGoesAndSaysSo() {
+        var restoring = true
+        var started = 0
+        var refused = 0
+        val start = StartBackup(restoringNow = { restoring }, start = { started++ }, refuse = { refused++ })
+        assertTrue(start.restoring)
+        start()
+        assertEquals("nothing started under a restore", 0, started)
+        assertEquals("and the tap is answered, not dropped", 1, refused)
+        // The restore ended: the same handle starts a backup (it reads the restore's state at the tap, not when it was made).
+        restoring = false
+        assertFalse(start.restoring)
+        start()
+        assertEquals(1, started)
+        assertEquals(1, refused)
+    }
 
     @Test
     fun theCloudLinesSayWhatIsMissingWhatIsAllowedAndWhatTheRunWaitsFor() {

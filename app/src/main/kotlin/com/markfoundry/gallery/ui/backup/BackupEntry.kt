@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
@@ -85,6 +87,9 @@ import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.backup.SafBackupTarget
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
+import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.drive.DriveGrants
 import com.markfoundry.gallery.data.drive.DriveSource
@@ -100,6 +105,10 @@ import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.rememberScanCondition
 import com.markfoundry.gallery.ui.albums.PushedTopBar
+import com.markfoundry.gallery.ui.cloudlib.CloudLibraryGate
+import com.markfoundry.gallery.ui.cloudlib.CloudLibraryText
+import com.markfoundry.gallery.ui.cloudlib.LibraryFilter
+import com.markfoundry.gallery.ui.cloudlib.RestoreCard
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction
 import com.markfoundry.gallery.ui.components.BannerTone
@@ -150,12 +159,19 @@ private data class Dest(val state: DestState, val freeBytes: Long? = null)
  * The destination is a folder or drive the user picked with the system picker; nothing is sent anywhere else.
  */
 @Composable
-fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Unit, onOpenFreeUp: () -> Unit) {
+fun BackupEntry(
+    vm: LibraryViewModel,
+    onBack: () -> Unit,
+    onOpenDrives: () -> Unit,
+    onOpenFreeUp: () -> Unit,
+    // cloudlib: the bucket's list, on a chip when one is asked for (the restore card's Show them opens Not restored).
+    onOpenCloudLibrary: (LibraryFilter?) -> Unit = {},
+) {
     var setup by rememberSaveable { mutableStateOf(false) }
     // After a cloud destination is set up the folders to back up are asked for, once.
     var askFolders by rememberSaveable { mutableStateOf(false) }
     if (!setup) {
-        BackupPage(vm, onBack, onOpenDrives, onOpenFreeUp, onOpenCloud = { setup = true }, askFolders = askFolders, onFoldersAsked = { askFolders = false })
+        BackupPage(vm, onBack, onOpenDrives, onOpenFreeUp, onOpenCloud = { setup = true }, onOpenCloudLibrary, askFolders = askFolders, onFoldersAsked = { askFolders = false })
         return
     }
     val cloudStore = rememberOpenedStore(CloudStores::config) ?: return
@@ -172,7 +188,16 @@ fun BackupEntry(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Un
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: () -> Unit, onOpenFreeUp: () -> Unit, onOpenCloud: () -> Unit, askFolders: Boolean, onFoldersAsked: () -> Unit) {
+private fun BackupPage(
+    vm: LibraryViewModel,
+    onBack: () -> Unit,
+    onOpenDrives: () -> Unit,
+    onOpenFreeUp: () -> Unit,
+    onOpenCloud: () -> Unit,
+    onOpenCloudLibrary: (LibraryFilter?) -> Unit,
+    askFolders: Boolean,
+    onFoldersAsked: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
@@ -198,6 +223,8 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
     var reload by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         reload++
+        // The restore's state as saved: Back up now is off while one goes, and the card shows where it is.
+        RestoreScheduler.refreshSoon(context)
         onPauseOrDispose {}
     }
 
@@ -206,7 +233,13 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
     // The ending of the last run is kept past the app: bring it back for this destination (a different one is not shown).
     LaunchedEffect(targetId) { if (targetId != null) withContext(Dispatchers.IO) { BackupOutcomes.restore(context, targetId) } }
     val finish = shown?.takeIf { targetId != null && it.target == targetId }
-    val hasKey by produceState(true, isCloud, reload) { value = !isCloud || withContext(Dispatchers.IO) { CloudStores.secrets(context).exists() } }
+    // Null until read: the Cloud library row waits for it (never shown for a key that is not there); the rest reads it as there.
+    val keyRead by produceState<Boolean?>(null, isCloud, reload) { value = !isCloud || withContext(Dispatchers.IO) { CloudStores.secrets(context).exists() } }
+    val hasKey = keyRead ?: true
+    val libraryRow = CloudLibraryGate.shown(isCloud, keyRead == true)
+    // A restore from the bucket shows its card here too (design 1 D). Its queue is built only for a bucket: with a drive nothing of it is read.
+    val restore = remember(context, isCloud) { if (isCloud) PhoneRestoreQueue(context) { null } else null }
+    val restoreNow by RestoreScheduler.state.collectAsStateWithLifecycle()
     val dest by produceState(Dest(if (!config.hasDestination) DestState.NONE else DestState.CHECKING), tree, isCloud, cloud, hasKey, reload, work.active) {
         value = when {
             isCloud -> Dest(if (hasKey && cloud.allowed) DestState.CONNECTED else DestState.NO_ACCESS)
@@ -287,6 +320,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                         dest = dest,
                         overview = overview,
                         work = work,
+                        restoring = start.restoring,
                         onChoose = { pick.launch(null) },
                         onChooseCloud = onOpenCloud,
                         onBackUp = {
@@ -295,6 +329,11 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                         },
                         onStop = { BackupScheduler.stop(context) },
                     )
+                }
+                if (restore != null && restoreNow.status != RestoreStatus.IDLE) {
+                    item(key = "restore") {
+                        RestoreCard(restore, onShowFailed = { onOpenCloudLibrary(LibraryFilter.NOT_RESTORED) }, onOpenBackup = null)
+                    }
                 }
                 item(key = "message") {
                     val message = finish?.let { BackupMessages.finish(it.result, config.destName, cloud = isCloud) }
@@ -360,20 +399,33 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                 }
                 item(key = "where") { GroupLabel("Where", Modifier.padding(top = Spacing.sm)) }
                 if (isCloud) {
-                    // The bucket is the destination: its name, the switch that allows sending, the charger rule, the code and forgetting it.
+                    // The bucket is the destination: its name, its library, the switch that allows sending, the charger rule, the code and forgetting it.
+                    val cloudRows = cloudRowCount(libraryRow)
+                    val below = if (libraryRow) 1 else 0
                     item(key = "cloud-destination") {
                         NavRow(
                             title = "Destination",
                             summary = config.destName + "\n" + BackupPageText.cloudDestination(hasKey, cloud.allowed, cloud.chargingOnly),
-                            shape = segmentShape(0, CLOUD_ROWS),
+                            shape = segmentShape(0, cloudRows),
                             onClick = onOpenCloud,
                             icon = Icons.Outlined.Cloud,
                             trailingText = "Change",
                         )
                     }
+                    if (libraryRow) {
+                        item(key = "cloud-library") {
+                            NavRow(
+                                title = CloudLibraryText.TITLE,
+                                summary = CloudLibraryText.BACKUP_PAGE_ROW,
+                                shape = segmentShape(1, cloudRows),
+                                onClick = { onOpenCloudLibrary(null) },
+                                icon = Icons.Outlined.CloudDownload,
+                            )
+                        }
+                    }
                     item(key = "cloud-allow") {
                         RowSurface(
-                            segmentShape(1, CLOUD_ROWS),
+                            segmentShape(1 + below, cloudRows),
                             onClick = { if (cloud.allowed) cloudState?.update { it.withConsent(false) } else allowAsk = true },
                             role = Role.Switch,
                             semantics = { toggleableState = ToggleableState(cloud.allowed) },
@@ -383,7 +435,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                     }
                     item(key = "cloud-charging") {
                         RowSurface(
-                            segmentShape(2, CLOUD_ROWS),
+                            segmentShape(2 + below, cloudRows),
                             onClick = {
                                 cloudState?.update { it.copy(chargingOnly = !it.chargingOnly) }
                                 // Work that is waiting was started under the old rule and is queued again under the new one; a run that is going is stopped only when the new rule is the stricter.
@@ -399,7 +451,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                         NavRow(
                             title = CloudText.SHOW_CODE_ROW,
                             summary = CloudText.SHOW_CODE_SUMMARY,
-                            shape = segmentShape(3, CLOUD_ROWS),
+                            shape = segmentShape(3 + below, cloudRows),
                             onClick = {
                                 val km = context.getSystemService(KeyguardManager::class.java)
                                 val intent = km?.takeIf { it.isDeviceSecure }?.createConfirmDeviceCredentialIntent(CloudText.LOCK_PROMPT_TITLE, CloudText.LOCK_PROMPT_TEXT)
@@ -412,7 +464,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                         NavRow(
                             title = CloudText.FORGET_TITLE,
                             summary = CloudText.FORGET_SUMMARY,
-                            shape = segmentShape(4, CLOUD_ROWS),
+                            shape = segmentShape(4 + below, cloudRows),
                             onClick = { forget = true },
                             icon = Icons.AutoMirrored.Outlined.Undo,
                         )
@@ -436,7 +488,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                     NavRow(
                         title = "Drives and folders",
                         summary = "Browse and copy from a drive, and remove the ones you added",
-                        shape = if (isCloud) segmentShape(CLOUD_ROWS - 1, CLOUD_ROWS) else segmentShape(if (tree == null) 0 else 1, whereRows),
+                        shape = if (isCloud) segmentShape(cloudRowCount(libraryRow) - 1, cloudRowCount(libraryRow)) else segmentShape(if (tree == null) 0 else 1, whereRows),
                         onClick = onOpenDrives,
                         icon = Icons.Outlined.Folder,
                     )
@@ -567,8 +619,12 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                     val wasCloud = isCloud
                     val cloudTarget = config.cloudTarget
                     scope.launch {
-                        // The run ends first, then the choice goes: a run must not be left writing to a forgotten place.
-                        withContext(Dispatchers.IO) { BackupScheduler.stopAndWait(context) }
+                        // The run ends first, then the choice goes: a run must not be left writing to a forgotten place. A restore from the bucket
+                        // stops before the backup: it holds the flag the backup's stop waits for, which would wait out its 30 s for nothing.
+                        withContext(Dispatchers.IO) {
+                            if (wasCloud) RestoreScheduler.stopAndWait(context)
+                            BackupScheduler.stopAndWait(context)
+                        }
                         if (wasCloud) {
                             // The key, the code and what belongs to that bucket's keys go from this phone, and so do the ledger's rows for it; the bucket is left as it is.
                             // A phone with no room to clear the ledger forgets nothing at all, and says so: never a bucket whose key is gone and whose rows are not.
@@ -593,6 +649,9 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
 }
 
 private const val CLOUD_ROWS = 6
+
+/** The rows of the bucket's group: the six, and the Cloud library under the Destination when it is shown. */
+private fun cloudRowCount(libraryRow: Boolean) = if (libraryRow) CLOUD_ROWS + 1 else CLOUD_ROWS
 
 /** The recovery code again, after the screen lock was confirmed: with the details a new phone needs. It is read from the sealed file only now and not kept. */
 @Composable
@@ -651,6 +710,7 @@ private fun StatusCard(
     dest: Dest,
     overview: BackupOverview?,
     work: BackupWorkState,
+    restoring: Boolean,
     onChoose: () -> Unit,
     onChooseCloud: () -> Unit,
     onBackUp: () -> Unit,
@@ -718,7 +778,8 @@ private fun StatusCard(
                         )
                     }
                     LinearProgressIndicator(progress = { BackupPageText.fraction(work) }, modifier = Modifier.fillMaxWidth())
-                    if (retryLine != null) Button(onClick = onBackUp) { Text(dotCase("Back up now")) }
+                    if (retryLine != null && restoring) RestoringLine()
+                    if (retryLine != null) Button(onClick = onBackUp, enabled = !restoring) { Text(dotCase("Back up now")) }
                     OutlinedButton(onClick = onStop) { Text(dotCase("Stop")) }
                 } else {
                     val held = overview?.heldByVault == true
@@ -736,28 +797,62 @@ private fun StatusCard(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Button(onClick = onBackUp, enabled = dest.state == DestState.CONNECTED && !held) { Text(dotCase("Back up now")) }
+                    if (restoring) RestoringLine()
+                    Button(onClick = onBackUp, enabled = BackupPageText.backUpNowEnabled(dest.state == DestState.CONNECTED, held, restoring)) { Text(dotCase("Back up now")) }
                 }
             }
         }
     }
 }
 
+/** Why "Back up now" is off while a restore from the bucket goes (polite: it comes and goes with the restore). */
+@Composable
+private fun RestoringLine() {
+    Text(
+        BackupPageText.RESTORING,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+/**
+ * "Back up now" as Back up photos and Free up space use it. [invoke] starts a backup, or, while a restore from the bucket goes ([restoring]),
+ * starts nothing and says why ([refuse]): the two never run together, and a backup started then would end at once having done nothing.
+ */
+class StartBackup internal constructor(private val restoringNow: () -> Boolean, private val start: () -> Unit, private val refuse: () -> Unit) {
+    /** Read in composition, so a page that shows Back up now draws it again when a restore begins or ends. */
+    val restoring: Boolean get() = restoringNow()
+
+    operator fun invoke() {
+        if (restoringNow()) refuse() else start()
+    }
+}
+
 /**
  * "Back up now" asks once for permission to show the progress notification (Android 13 and later), then starts the
- * run whatever the answer is: the run does not need the notification, it only hides it.
+ * run whatever the answer is: the run does not need the notification, it only hides it. While a restore goes it starts nothing and says so.
  */
 @Composable
-internal fun rememberStartBackup(): () -> Unit {
+internal fun rememberStartBackup(): StartBackup {
     val context = LocalContext.current
+    // The restore's flow says nothing until its queue is read once (after a restart of the app's process too).
+    LaunchedEffect(context) { RestoreScheduler.refreshSoon(context) }
+    val restore = RestoreScheduler.state.collectAsStateWithLifecycle()
+    val refuse = remember(context) { { Toast.makeText(context, BackupPageText.RESTORING, Toast.LENGTH_LONG).show() } }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        BackupScheduler.start(context)
+        // The answer comes after the dialog: a restore that began meanwhile still wins.
+        if (BackupPageText.restoring(restore.value)) refuse() else BackupScheduler.start(context)
     }
-    return remember(context, ask) {
-        {
-            val needs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            if (needs) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else BackupScheduler.start(context)
-        }
+    return remember(context, ask, restore, refuse) {
+        StartBackup(
+            restoringNow = { BackupPageText.restoring(restore.value) },
+            start = {
+                val needs = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                if (needs) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else BackupScheduler.start(context)
+            },
+            refuse = refuse,
+        )
     }
 }

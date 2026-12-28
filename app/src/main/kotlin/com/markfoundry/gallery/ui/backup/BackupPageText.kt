@@ -2,6 +2,8 @@ package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupWorkState
+import com.markfoundry.gallery.backup.cloud.library.RestoreState
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupText
 import com.markfoundry.gallery.domain.CleanupFormat
@@ -22,6 +24,17 @@ object BackupPageText {
     private const val AUTO_NEEDS_DRIVE = "Choose a folder or drive first."
 
     private const val AUTO_ON_NO_DRIVE = "On, and it starts with the next drive you choose. Tap to turn it off."
+
+    /**
+     * While a restore from the bucket runs (queued or going) a backup cannot: the two never run together, and a backup started then would find the
+     * restore holding the flag and do nothing. "Back up now" is off with these words on the page, and says them when it is tapped elsewhere.
+     */
+    const val RESTORING = "Restoring from the bucket. Back up when it ends."
+
+    fun restoring(state: RestoreState): Boolean = state.status == RestoreStatus.GOING
+
+    /** The main "Back up now": a destination that can be written to, nothing the Vault holds back, and no restore going. */
+    fun backUpNowEnabled(connected: Boolean, heldByVault: Boolean, restoring: Boolean): Boolean = connected && !heldByVault && !restoring
 
     /** The switch is on a drive's say, but a user can always turn it off: "Stop using" keeps the choice for the next drive. */
     fun autoEnabled(hasDrive: Boolean, on: Boolean): Boolean = hasDrive || on

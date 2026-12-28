@@ -18,6 +18,9 @@ import java.util.Locale
  */
 object CloudLibraryText {
     const val TITLE = "Cloud library"
+
+    /** The row on the Back up page, under the bucket's Destination (shown only with the bucket's key on this phone). */
+    const val BACKUP_PAGE_ROW = "See what is in the bucket and put photos back on this phone"
     const val SELECT = "Select"
     const val SELECT_HINT = "Tap items to select them"
 

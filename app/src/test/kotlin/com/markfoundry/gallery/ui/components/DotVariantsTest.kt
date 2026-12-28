@@ -99,6 +99,10 @@ class DotVariantsTest {
         assertTrue(shutterApplies("settings", "photos"))
         assertFalse(shutterApplies("photos", "viewer"))
         assertFalse(shutterApplies("viewer", "photos"))
+        // cloudlib: the cloud viewer closes with a swipe down too, so no blades over it either way.
+        assertFalse(shutterApplies("cloud-library", "cloud-viewer"))
+        assertFalse(shutterApplies("cloud-viewer", "cloud-library"))
+        assertTrue(shutterApplies("backup", "cloud-library"))
         assertFalse(shutterApplies("photos", "albums"))
         assertFalse(shutterApplies(null, "photos"))
         assertFalse(shutterApplies("photos", "photos"))

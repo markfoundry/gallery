@@ -68,6 +68,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFormCheck
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudSetupFlow
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.ui.albums.PushedTopBar
@@ -111,7 +112,11 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
             secrets = CloudStores.secrets(context),
             forgetLocal = { CloudStores.forgetLocal(context) },
             forgetLedger = { id -> CloudStores.forgetLedger(context, id) },
-            stopRun = { BackupScheduler.stopAndWait(context) },
+            // A restore from the bucket stops first: it holds the flag the backup's stop waits for (30 s for nothing otherwise).
+            stopRun = {
+                RestoreScheduler.stopAndWait(context)
+                BackupScheduler.stopAndWait(context)
+            },
             currentBucket = { CloudStores.currentBucket(context) },
             keepChoices = { done -> CloudStores.keepNewDestination(context, done) },
         )

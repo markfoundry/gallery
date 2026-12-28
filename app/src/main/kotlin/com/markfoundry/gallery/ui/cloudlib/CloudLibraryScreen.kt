@@ -98,10 +98,19 @@ fun CloudLibraryScreen(
     onBack: () -> Unit,
     settings: AppSettings,
     host: String? = null,
+    // The chip to open on (the Back up page's "Show them" opens Not restored), used once: [onStartFilterUsed] says it was.
+    startFilter: LibraryFilter? = null,
+    onStartFilterUsed: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val hostNow = rememberUpdatedState(host)
     val controller = remember(library, restore) { CloudLibraryController(library, restore, scope, host = { hostNow.value }) }
+    LaunchedEffect(controller, startFilter) {
+        if (startFilter != null) {
+            controller.choose(startFilter)
+            onStartFilterUsed()
+        }
+    }
     LifecycleStartEffect(controller) {
         controller.start()
         onStopOrDispose { controller.stop() }

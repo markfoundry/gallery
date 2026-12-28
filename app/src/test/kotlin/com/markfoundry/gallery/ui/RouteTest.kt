@@ -22,6 +22,7 @@ class RouteTest {
                 "stats", // statsblur
                 "drives", "backup", // usbbackup
                 "freeup", "freed", // freeup
+                "cloud-library", "cloud-viewer", // cloudlib
             ),
             Route.all,
         )
@@ -36,7 +37,8 @@ class RouteTest {
             Route.AUDIO, // formats
             Route.TAGS, Route.STATS, // tags, statsblur
             Route.DRIVES, Route.BACKUP, // usbbackup
-            Route.FREEUP, Route.FREED) // freeup
+            Route.FREEUP, Route.FREED, // freeup
+            Route.CLOUD_LIBRARY, Route.CLOUD_VIEWER) // cloudlib
         assertEquals(Route.all.toSet(), built)
     }
 
@@ -65,8 +67,8 @@ class RouteTest {
     @Test
     fun fullScreenRoutesAreTheViewerEditorAndVault() {
         assertTrue(Route.fullScreen.all { it in Route.all })
-        for (r in listOf(Route.VIEWER, Route.EDITOR, Route.VAULT, Route.VAULT_SETUP)) assertTrue(r, r in Route.fullScreen)
-        for (r in Route.tabs + Route.SETTINGS + Route.ALBUM + Route.CLEANUP) assertFalse(r, r in Route.fullScreen)
+        for (r in listOf(Route.VIEWER, Route.EDITOR, Route.VAULT, Route.VAULT_SETUP, Route.CLOUD_VIEWER)) assertTrue(r, r in Route.fullScreen)
+        for (r in Route.tabs + Route.SETTINGS + Route.ALBUM + Route.CLEANUP + Route.CLOUD_LIBRARY) assertFalse(r, r in Route.fullScreen)
     }
 
     @Test

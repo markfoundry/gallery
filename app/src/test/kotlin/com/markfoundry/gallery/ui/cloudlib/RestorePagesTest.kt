@@ -156,6 +156,18 @@ class RestoreCardPageTest {
     }
 
     @Test
+    fun onTheBackUpPageItselfTheCardHasNoOpenBackUp() {
+        val refused = RestoreState(RestoreStatus.REFUSED, total = 120, restored = 34, refused = CloudWhy.NOT_ALLOWED)
+        assertEquals(listOf(RestoreAction.CLEAR), RestoreCardPage.of(refused, uk, canOpenBackup = false)!!.actions)
+        // Everything else is the same card.
+        for (status in RestoreStatus.entries) {
+            val s = RestoreState(status, total = 10, restored = 4, failed = mapOf(RestoreWhy.DAMAGED to 1), refused = CloudWhy.NOT_ALLOWED)
+            val there = RestoreCardPage.of(s, uk, canOpenBackup = false) ?: continue
+            assertEquals(status.name, RestoreCardPage.of(s, uk)!!.actions - RestoreAction.OPEN_BACKUP, there.actions)
+        }
+    }
+
+    @Test
     fun aCleanEndOffersClearOnly() {
         val p = page(RestoreState(RestoreStatus.DONE, total = 120, restored = 114, alreadyHere = 6))
         assertEquals("Restored 114. 6 were already on this phone.", p.headline)

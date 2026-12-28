@@ -163,6 +163,8 @@ fun CloudViewerScreen(
     nav: CloudViewerNav,
     onBack: () -> Unit,
     doubleTapPercent: Int = 250,
+    // The object id of the page the pager settled on: the shell keeps it (only the id) so the viewer comes back on it after the process ended.
+    onShown: (String) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val motion = LocalMotion.current
@@ -194,9 +196,11 @@ fun CloudViewerScreen(
 
     // Only the settled page plays; swiping away stops the old video at once. A video the last check found missing is not asked for.
     val rowsNow by rememberUpdatedState(rows)
+    val shownNow by rememberUpdatedState(onShown)
     LaunchedEffect(pager, ids) {
         snapshotFlow { pager.settledPage }.collect { page ->
             val id = ids.getOrNull(page)
+            id?.let(shownNow)
             val facts = id?.let { ViewerFacts.of(rowsNow, it) ?: ViewerFacts.of(library.details(it)) }
             player.bind(id?.takeIf { facts?.isVideo == true && !facts.lost }, id != null && id in allowed.value)
         }

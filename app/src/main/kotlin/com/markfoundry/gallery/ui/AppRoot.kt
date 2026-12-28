@@ -94,6 +94,9 @@ import com.markfoundry.gallery.ui.albums.rememberAlbumHub
 import com.markfoundry.gallery.ui.albums.CollectionScreen
 import com.markfoundry.gallery.ui.albums.HiddenAlbumsScreen
 import com.markfoundry.gallery.ui.cleanup.CleanupScreen
+import com.markfoundry.gallery.ui.cloudlib.CLOUD_START_FILTER
+import com.markfoundry.gallery.ui.cloudlib.CloudLibraryEntry
+import com.markfoundry.gallery.ui.cloudlib.CloudViewerEntry
 import com.markfoundry.gallery.ui.albums.LibraryToolStatus
 import com.markfoundry.gallery.ui.components.BarHost
 import com.markfoundry.gallery.ui.components.DockedNavBar
@@ -196,12 +199,14 @@ object Route {
     const val BACKUP = "backup" // usbbackup: Settings > Back up photos
     const val FREEUP = "freeup" // freeup: Library > Cleanup > Free up space
     const val FREED = "freed" // freeup: what Free up space took off this phone
+    const val CLOUD_LIBRARY = "cloud-library" // cloudlib: Back up photos > Cloud library, the bucket's list
+    const val CLOUD_VIEWER = "cloud-viewer" // cloudlib: a photo or video of the bucket's list
 
     /** The three tab roots, in bar order. */
     val tabs = listOf(PHOTOS, ALBUMS, SEARCH)
 
     /** No bar and no rail: the photo (or the vault) fills the screen. */
-    val fullScreen = setOf(VIEWER, EDITOR, VAULT, VAULT_SETUP) // polish4: stub routes removed
+    val fullScreen = setOf(VIEWER, EDITOR, VAULT, VAULT_SETUP, CLOUD_VIEWER) // polish4: stub routes removed; cloudlib: the cloud viewer
 
     val all = listOf(
         PHOTOS, ALBUMS, SEARCH, SETTINGS, SETTINGS_PAGE, ALBUM, COLLECTION, VIEWER, EDITOR, MEMORIES, MEMORY,
@@ -213,6 +218,7 @@ object Route {
         STATS, // statsblur
         DRIVES, BACKUP, // usbbackup
         FREEUP, FREED, // freeup
+        CLOUD_LIBRARY, CLOUD_VIEWER, // cloudlib
     )
 
     fun startOf(tab: StartTab): String = when (tab) {
@@ -254,7 +260,7 @@ private val navItems = listOf(
  * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
  * screen applies the clearance.
  */
-private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY, Route.TAGS, Route.STATS)
+private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY, Route.TAGS, Route.STATS, Route.CLOUD_LIBRARY)
 
 /**
  * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
@@ -304,6 +310,8 @@ fun AppRoot(
     val route = backStack?.destination?.route
     LaunchedEffect(launchRoute, route) {
         if (launchRoute != null && route != null) {
+            // cloudlib: the restore's notification opens the library over the Back up page it is reached from (Back goes there).
+            if (launchRoute == Route.CLOUD_LIBRARY) nav.navigate(Route.BACKUP) { launchSingleTop = true }
             nav.navigate(launchRoute) { launchSingleTop = true }
             onLaunchRouteOpened()
         }
@@ -638,6 +646,10 @@ private fun Routes(
                         onBack = { nav.popBackStack() },
                         onOpenDrives = { nav.navigate(Route.DRIVES) { launchSingleTop = true } },
                         onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } },
+                        onOpenCloudLibrary = { filter ->
+                            nav.navigate(Route.CLOUD_LIBRARY) { launchSingleTop = true }
+                            if (filter != null) nav.currentBackStackEntry?.savedStateHandle?.set(CLOUD_START_FILTER, filter.name)
+                        },
                     )
                 }
                 // freeup: the Trash requests of Free up space go through the shell's media actions, nothing else.
@@ -664,6 +676,9 @@ private fun Routes(
                         },
                     )
                 }
+                // cloudlib: one visit of the bucket's list (its view model is the library entry's), only object ids between the two.
+                screen(Route.CLOUD_LIBRARY) { entry -> CloudLibraryEntry(entry, nav, settings) }
+                screen(Route.CLOUD_VIEWER) { entry -> CloudViewerEntry(entry, nav, settings) }
                 screen(Route.HIDDEN_ALBUMS) {
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }

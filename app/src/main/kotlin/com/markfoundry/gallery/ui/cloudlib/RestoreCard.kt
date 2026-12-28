@@ -61,8 +61,8 @@ data class RestoreCardPage(
     val spoken: String,
 ) {
     companion object {
-        /** The card for [state], or null when no restore is queued (no card). */
-        fun of(state: RestoreState, locale: Locale = Locale.getDefault()): RestoreCardPage? {
+        /** The card for [state], or null when no restore is queued (no card). [canOpenBackup]: false on the Back up page itself (no Open Back up there). */
+        fun of(state: RestoreState, locale: Locale = Locale.getDefault(), canOpenBackup: Boolean = true): RestoreCardPage? {
             if (state.status == RestoreStatus.IDLE) return null
             val headline = when (state.status) {
                 RestoreStatus.IDLE -> return null
@@ -93,7 +93,7 @@ data class RestoreCardPage(
                 RestoreStatus.REFUSED -> listOf(RestoreAction.OPEN_BACKUP, RestoreAction.CLEAR)
                 RestoreStatus.BAD_ANSWERS -> listOf(RestoreAction.CLEAR)
                 RestoreStatus.DONE -> if (state.failedCount > 0) listOf(RestoreAction.SHOW_THEM, RestoreAction.TRY_AGAIN, RestoreAction.CLEAR) else listOf(RestoreAction.CLEAR)
-            }
+            }.filter { canOpenBackup || it != RestoreAction.OPEN_BACKUP }
             val tone = when (state.status) {
                 // Something the user may have to put right first (room, access, the bucket) is a warning; a pause that goes on by a tap is not.
                 RestoreStatus.NO_ROOM, RestoreStatus.CANNOT_TELL, RestoreStatus.REFUSED, RestoreStatus.BAD_ANSWERS -> BannerTone.WARNING
@@ -114,12 +114,13 @@ data class RestoreCardPage(
 fun RestoreCard(
     restore: RestoreQueue,
     onShowFailed: () -> Unit,
-    onOpenBackup: () -> Unit,
+    // Null on the Back up page itself: no Open Back up button there.
+    onOpenBackup: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val state by restore.state.collectAsStateWithLifecycle()
     val locale = LocalConfiguration.current.locales[0]
-    val page = RestoreCardPage.of(state, locale) ?: return
+    val page = RestoreCardPage.of(state, locale, canOpenBackup = onOpenBackup != null) ?: return
     val dot = LocalUiStyle.current.isDot
     val scheme = MaterialTheme.colorScheme
     val outlined = dot && page.tone != BannerTone.WARNING
@@ -156,7 +157,7 @@ fun RestoreCard(
                                     RestoreAction.CLEAR -> restore.clear()
                                     RestoreAction.SHOW_THEM -> onShowFailed()
                                     RestoreAction.TRY_AGAIN -> restore.retryFailed()
-                                    RestoreAction.OPEN_BACKUP -> onOpenBackup()
+                                    RestoreAction.OPEN_BACKUP -> onOpenBackup?.invoke()
                                 }
                             },
                             modifier = Modifier.heightIn(min = Spacing.touchTarget),

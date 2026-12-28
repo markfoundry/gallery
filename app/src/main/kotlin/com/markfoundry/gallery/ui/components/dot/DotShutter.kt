@@ -28,9 +28,11 @@ private const val SHUTTER_CLOSE_STEPS = 3
 private const val SHUTTER_OPEN_STEPS = 4
 private const val SHUTTER_FADE_MS = 100
 
-/** A push or pop between [from] and [to] that gets the shutter: not into or out of the viewer, not between tabs. */
+/** A push or pop between [from] and [to] that gets the shutter: not into or out of a viewer (the library's or the cloud's), not between tabs. */
 fun shutterApplies(from: String?, to: String?): Boolean =
-    from != null && to != null && from != to && from != Route.VIEWER && to != Route.VIEWER && !(Route.isTab(from) && Route.isTab(to))
+    from != null && to != null && from != to && from !in viewers && to !in viewers && !(Route.isTab(from) && Route.isTab(to))
+
+private val viewers = setOf(Route.VIEWER, Route.CLOUD_VIEWER)
 
 /**
  * Which route changes play the shutter: [shutterApplies], except the one a predictive back gesture made (review 1225b,
