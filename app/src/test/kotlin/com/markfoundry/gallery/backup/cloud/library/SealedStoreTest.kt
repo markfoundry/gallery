@@ -669,6 +669,68 @@ class SealedStoreTest {
     }
 
     @Test
+    fun aForgottenStoresOldViewerDeletesNothingTheNewStoreOfItsStampKeeps() {
+        val old = shared(stamp)
+        val length = put(old, 1, chunks = 2)
+        val lease = old.open(id(1))
+        SealedStore.forgetAll(root)
+        // Stop using, then the same bucket and code set up again: the same stamp, a new store, which keeps id 1 again.
+        val fresh = shared(stamp)
+        assertFalse(fresh === old)
+        put(fresh, 1, chunks = 2)
+        val dir = File(root, stamp)
+        // The old viewer goes on: it reads the head again, drops chunks, forgets, sweeps, closes.
+        assertFalse(old.putHead(id(1), head(1), length, 0))
+        old.dropChunk(id(1), 0)
+        old.dropChunk(id(1), 1, head(1).copyOf(CloudFormat.HEADER))
+        old.forget(id(1))
+        old.sweep()
+        lease.close()
+        assertTrue(File(dir, id(1)).isFile && File(dir, id(1) + ".map").isFile)
+        assertTrue(fresh.has(id(1), 0) && fresh.has(id(1), 1))
+        assertEquals("the next process reads it as kept", 1, store().saved().items)
+    }
+
+    @Test
+    fun aStoreForgottenBeforeItsFirstUseLoadsAndMovesNothingOfTheNewStore() {
+        val old = shared(stamp)
+        // The old store is busy (its lock held) while Stop using forgets it; a new store of the same stamp keeps copies meanwhile, one being written.
+        val held = CountDownLatch(1)
+        val loadNow = CountDownLatch(1)
+        val loaded = CountDownLatch(1)
+        val holder = thread {
+            synchronized(old) {
+                held.countDown()
+                loadNow.await(10, TimeUnit.SECONDS)
+                old.saved()
+                loaded.countDown()
+            }
+        }
+        try {
+            assertTrue(held.await(5, TimeUnit.SECONDS))
+            val forgetting = thread { SealedStore.forgetAll(root) }
+            val until = System.currentTimeMillis() + 5_000
+            while (forgetting.state != Thread.State.BLOCKED && System.currentTimeMillis() < until) Thread.sleep(5)
+            assertEquals(Thread.State.BLOCKED, forgetting.state)
+            val fresh = shared(stamp)
+            put(fresh, 1, chunks = 1)
+            val dir = File(root, stamp)
+            // The new store writing id 2: its data first, its map and index line after.
+            val writing = File(dir, id(2)).apply { writeBytes(ByteArray(10)) }
+            loadNow.countDown()
+            assertTrue(loaded.await(5, TimeUnit.SECONDS))
+            forgetting.join(5_000)
+            assertFalse(forgetting.isAlive)
+            assertTrue("the forgotten store's late first load deletes nothing", writing.isFile)
+            assertTrue("and its emptying moves nothing", File(dir, id(1)).isFile)
+            assertEquals(1, fresh.saved().items)
+        } finally {
+            loadNow.countDown()
+            holder.join(5_000)
+        }
+    }
+
+    @Test
     fun whatAKilledProcessLeftSetAsideGoesAtTheStartSweep() {
         put(shared(b), 2, chunks = 1)
         val left = File(root, ".gone-123/" + a).apply { mkdirs() }

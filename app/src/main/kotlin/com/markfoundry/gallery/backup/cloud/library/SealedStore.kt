@@ -42,7 +42,10 @@ class SealedStore(
     private val opens = HashMap<String, Int>()
     private var loaded = false
 
-    /** Forgotten ([forgetAll], [dropOthers]): it keeps nothing and writes nothing from here on, so a lease closed later cannot put a forgotten index back. */
+    /**
+     * Forgotten ([forgetAll], [dropOthers]): it keeps nothing, writes nothing and deletes nothing from here on, so a lease closed later cannot put a
+     * forgotten index back, and an old viewer of it cannot delete what a new store of the same stamp (the same bucket and code set up again) keeps.
+     */
     @Volatile private var dead = false
 
     /** The index on disk is behind what is kept (an object came or went, one was opened): only then is it written again. */
@@ -198,8 +201,10 @@ class SealedStore(
     private fun forgetLocked(id: String): Boolean {
         val had = objects.remove(id) != null
         if (had) dirty = true
-        dataFile(id).delete()
-        mapFile(id).delete()
+        if (!dead) {
+            dataFile(id).delete()
+            mapFile(id).delete()
+        }
         return had
     }
 
@@ -302,11 +307,12 @@ class SealedStore(
      */
     @Synchronized
     private fun emptyInto(trash: File, forever: Boolean) {
-        if (forever) dead = true
-        if (dir.exists()) {
+        // A forgotten store moves nothing: its folder was set aside when it was forgotten, and the one there now may be a new store's.
+        if (!dead && dir.exists()) {
             trash.mkdirs()
             if (!dir.renameTo(File(trash, stamp + "-" + moves.incrementAndGet()))) dir.deleteRecursively()
         }
+        if (forever) dead = true
         objects.clear()
         loaded = true
         dirty = false
@@ -385,6 +391,8 @@ class SealedStore(
     private fun load() {
         if (loaded) return
         loaded = true
+        // Forgotten before its first use: nothing to read, and nothing of the folder (a new store's now, perhaps) to delete.
+        if (dead) return
         val lines = try {
             indexFile().takeIf { it.isFile && it.length() <= MAX_INDEX }?.readText(Charsets.US_ASCII)?.lines()
         } catch (_: IOException) {
