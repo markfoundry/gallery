@@ -295,7 +295,9 @@ fun CloudLibraryScreen(
                 // The tiles not made yet (a moment, off the main thread) draw nothing; "Nothing here" is for a chip with no tile.
                 PageKind.GRID -> if (tiles.nothingHere) {
                     EmptyState(
-                        Icons.Outlined.CloudDownload, CloudLibraryText.FILTER_EMPTY_TITLE, body = CloudLibraryText.FILTER_EMPTY_BODY,
+                        Icons.Outlined.CloudDownload,
+                        if (tiles.phoneNotKnown) CloudLibraryText.PHONE_NOT_KNOWN_TITLE else CloudLibraryText.FILTER_EMPTY_TITLE,
+                        body = if (tiles.phoneNotKnown) CloudLibraryText.PHONE_NOT_KNOWN_BODY else CloudLibraryText.FILTER_EMPTY_BODY,
                         actionLabel = PageAction.SHOW_ALL.label, onAction = { controller.choose(LibraryFilter.ALL) },
                     )
                 } else if (tiles.items.isNotEmpty()) {

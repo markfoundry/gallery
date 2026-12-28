@@ -160,6 +160,18 @@ class CloudThumbsTest {
         assertNull("the same rows while the marks are coming", CloudThumbs.phoneOf(MarksPending(rows), 0))
         assertEquals("the viewer's posters are told so too", true, ViewerFacts.of(rows, testId(1))!!.onPhone)
         assertNull(ViewerFacts.of(MarksPending(rows), testId(1))!!.onPhone)
+        // Review of 29 Dec: not known is never "on this phone" (no badge, no words for TalkBack) and the "Not on this phone" chip lists none, saying why.
+        assertFalse(MarksPending(rows).onPhone(0))
+        assertFalse(CloudLibraryText.tileLabel(false, 0, MarksPending(rows).onPhone(0), false, false, 0).contains("on this phone"))
+        val two = ListRows(listOf(LibraryRow(testId(1), 1, 1, "image/jpeg", onPhone = true), LibraryRow(testId(2), 1, 1, "image/jpeg")))
+        assertEquals("known: the one that is not on it", listOf(1), CloudTiles.of(two, LibraryFilter.NOT_ON_PHONE).items.map { CloudTiles.of(two, LibraryFilter.NOT_ON_PHONE).rowOf(it.id) })
+        assertFalse(CloudTiles.of(two, LibraryFilter.NOT_ON_PHONE).phoneNotKnown)
+        val notKnown = CloudTiles.of(MarksPending(two), LibraryFilter.NOT_ON_PHONE)
+        assertTrue(notKnown.items.isEmpty() && notKnown.phoneNotKnown && notKnown.nothingHere)
+        assertFalse("the other chips are not touched", CloudTiles.of(MarksPending(two), LibraryFilter.ALL).phoneNotKnown)
+        assertEquals(2, CloudTiles.of(MarksPending(two), LibraryFilter.ALL).items.size)
+        assertEquals("Not checked yet", CloudLibraryText.PHONE_NOT_KNOWN_TITLE)
+        assertTrue(source("ui/cloudlib/CloudLibraryScreen.kt").contains("if (tiles.phoneNotKnown) CloudLibraryText.PHONE_NOT_KNOWN_TITLE else CloudLibraryText.FILTER_EMPTY_TITLE,"))
         // The grid is drawn from the state's own rows, through the page and the chip's tiles, so it sees them as not known yet.
         val pending = MarksPending(rows)
         for (state in listOf(LibraryState.Reading(0, 0, pending, 1L), LibraryState.Offline(pending, 1L), LibraryState.Refused(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION, pending, 1L))) {
