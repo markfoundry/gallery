@@ -142,12 +142,14 @@ object CloudViewerModel {
 
     /**
      * The notice of a video that stopped: [unplayable] (the player cannot decode it) has its own words and nothing to try; else the source's reason
-     * ([failure]; none: the copy did not pass its check), said for the [part] that stopped and for a [phoneCopy] that could not be played.
+     * ([failure]), said for the [part] that stopped and for a [phoneCopy] that could not be played. The bucket's source gives a reason for every
+     * failure of its own, damage included, so none is a failure inside the player (a decoder or audio track the phone could not give it now): it
+     * may play when prepared again, and is never said to be damage.
      */
     fun videoNotice(failure: ChunkSourceException?, unplayable: Boolean, phoneCopy: Boolean, sizeBytes: Long, part: Boolean): ViewerNotice? {
         if (unplayable) return ViewerNotice(CloudViewerText.CANNOT_PLAY)
-        val f = failure ?: ChunkSourceException(OpenWhy.DAMAGED)
-        return noticeFor(f.why, f.refused, f.needBytes, true, sizeBytes, part = part, phoneCopy = phoneCopy)
+        if (failure == null) return ViewerNotice(CloudViewerText.NOT_PLAYED_NOW, NoticeAction.TRY_AGAIN)
+        return noticeFor(failure.why, failure.refused, failure.needBytes, true, sizeBytes, part = part, phoneCopy = phoneCopy)
     }
 
     /** The failure a player's error carries: a [ChunkSourceException] anywhere in its causes, or null. */
@@ -176,6 +178,8 @@ object CloudViewerText {
     const val PHONE_VIDEO_OFFLINE = "The copy of this video on this phone cannot be played, and the phone is offline. Connect to the internet to play the backup's copy."
     /** A video whose bytes came in whole (from the phone or checked from the bucket) that this phone's player cannot decode: not damage. */
     const val CANNOT_PLAY = "This phone cannot play this video's format."
+    /** A video that stopped inside the player with no reason from its source and not for its format: Try again prepares it again. */
+    const val NOT_PLAYED_NOW = "This video could not be played just now."
     const val PART_METERED = "Needs your OK for mobile data to play this part."
     const val UNREACHABLE = "Could not reach the bucket."
     const val BAD_ANSWERS = "This bucket's answers cannot be used to open files."

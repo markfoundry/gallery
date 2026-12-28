@@ -136,7 +136,7 @@ data class VideoFlags(
     /** The phone's own file could not be played, so the bucket's copy plays ([CloudViewerText.PHONE_VIDEO_OFFLINE] when that cannot be read either). */
     val phoneFailed: Boolean = false,
     val failed: Boolean = false,
-    /** The reason the source gave, when it did; none: the copy did not pass its check (the words for a damaged copy then). */
+    /** The reason the source gave, when it did; none: a failure inside the player ([CloudViewerText.NOT_PLAYED_NOW], with Try again). */
     val failure: ChunkSourceException? = null,
     /** The player cannot decode it (its format): it stopped, and the bucket was not asked again. */
     val unplayable: Boolean = false,

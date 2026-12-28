@@ -110,7 +110,7 @@ class CloudPlayerTest {
     /**
      * docs/CLOUD_BACKUP.md 13.10 (review of 29 Dec): only a failure of the file's own format (parsing, decoding the stream) is "cannot play", from
      * the phone or the bucket, and asks the bucket nothing; anything else from the phone's file (I/O, a decoder the phone could not make or took back,
-     * the audio track, the rest) plays the bucket's copy from the same place, and from the bucket keeps its old words.
+     * the audio track, the rest) plays the bucket's copy from the same place, and from the bucket stops with no reason of the source's.
      */
     @Test
     fun onlyAFormatTheFileHasIsCannotPlayAndAnythingElseFromThePhonePlaysTheBucketsCopy() {
@@ -140,7 +140,7 @@ class CloudPlayerTest {
         for (code in other) {
             assertFalse("$code", CloudVideoErrors.isFormat(code))
             assertEquals("$code", VideoNext(VideoFlags(fromPhone = false, phoneFailed = true), fromBucket = true), phone.after(code, IOException("x")))
-            assertEquals("the bucket's own keeps the old words: $code", VideoNext(bucket.copy(failed = true), fromBucket = false), bucket.after(code, IOException("x")))
+            assertEquals("the bucket's own stops, no reason of the source's: $code", VideoNext(bucket.copy(failed = true), fromBucket = false), bucket.after(code, IOException("x")))
         }
         val offline = ChunkSourceException(OpenWhy.OFFLINE)
         assertEquals("a part not saved says its reason", VideoNext(bucket.copy(failed = true, failure = offline), false), bucket.after(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, IOException("load", offline)))
@@ -203,6 +203,36 @@ class CloudPlayerTest {
         delay(100)
         assertEquals("held: nothing bound", 1, binds.size)
         job.cancel()
+    }
+
+    /**
+     * Review of 29 Dec: the bucket's source gives a reason for every failure of its own, damage included, so a stop with none is a failure inside
+     * the player (a decoder, an audio track): "could not be played just now" with Try again, from the bucket and after a fine phone file fell back
+     * to it and failed the same way. The words for damage only when the source says damage.
+     */
+    @Test
+    fun aFailureInsideThePlayerIsNotDamageAndCanBeTriedAgain() {
+        fun notice(f: VideoFlags) = CloudViewerModel.videoNotice(f.failure, f.unplayable, f.phoneFailed, sizeBytes = 1, part = false)!!
+        val inside = listOf(
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED, PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED, PlaybackException.ERROR_CODE_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_REMOTE_ERROR, PlaybackException.ERROR_CODE_TIMEOUT, PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK,
+        )
+        val phone = VideoFlags.bound("content://media/external/video/media/12")
+        for (code in inside) {
+            val error = IllegalStateException("decoder")
+            val bucket = VideoFlags.bound(null).after(code, error)
+            assertFalse("$code", bucket.fromBucket)
+            assertEquals("$code", ViewerNotice(CloudViewerText.NOT_PLAYED_NOW, NoticeAction.TRY_AGAIN), notice(bucket.flags))
+            val fell = phone.after(code, error)
+            assertTrue("$code", fell.fromBucket)
+            val same = fell.flags.after(code, error)
+            assertEquals("a fine phone file that fell back and failed the same way: $code", ViewerNotice(CloudViewerText.NOT_PLAYED_NOW, NoticeAction.TRY_AGAIN), notice(same.flags))
+            assertEquals("Try again clears it and plays the bucket's copy again: $code", VideoFlags(phoneFailed = true), same.flags.again())
+        }
+        val damaged = VideoFlags.bound(null).after(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, IOException("load", ChunkSourceException(OpenWhy.DAMAGED)))
+        assertEquals("damage only when the source says so", ViewerNotice(CloudViewerText.DAMAGED), notice(damaged.flags))
     }
 
     /** The phone's own photo is decoded on an I/O thread, never the caller's, and a file that fails in any way is no picture (the bucket's copy then). */

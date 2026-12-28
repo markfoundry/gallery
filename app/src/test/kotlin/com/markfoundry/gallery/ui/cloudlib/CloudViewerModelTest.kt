@@ -111,7 +111,12 @@ class CloudViewerModelTest {
         val cannot = CloudViewerModel.videoNotice(null, unplayable = true, phoneCopy = true, sizeBytes = 1, part = true)!!
         assertEquals("This phone cannot play this video's format.", cannot.text)
         assertNull("nothing to try: the same bytes would fail the same way", cannot.action)
-        assertEquals(CloudViewerText.DAMAGED, CloudViewerModel.videoNotice(null, unplayable = false, phoneCopy = false, sizeBytes = 1, part = false)!!.text)
+        for (phoneCopy in listOf(false, true)) {
+            val inside = CloudViewerModel.videoNotice(null, unplayable = false, phoneCopy = phoneCopy, sizeBytes = 1, part = false)!!
+            assertEquals("no reason of the source's is not damage", "This video could not be played just now.", inside.text)
+            assertEquals(NoticeAction.TRY_AGAIN, inside.action)
+        }
+        assertEquals(CloudViewerText.DAMAGED, CloudViewerModel.videoNotice(ChunkSourceException(OpenWhy.DAMAGED), unplayable = false, phoneCopy = false, sizeBytes = 1, part = false)!!.text)
         assertEquals("only offline changes for the phone's copy", notice(OpenWhy.UNREACHABLE)!!.text, CloudViewerModel.noticeFor(OpenWhy.UNREACHABLE, null, 0, false, 1, uk, phoneCopy = true)!!.text)
     }
 
