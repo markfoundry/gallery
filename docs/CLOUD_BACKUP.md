@@ -854,7 +854,7 @@ Continue that lands while the run before is still ending are checked in code onl
 - **Thumbnails**: a trim goes down to 90% of the cap, each file read once.
 - **Private folders marked during a visit**: a row keeps its folder as a number into the list's distinct folders (about 4 bytes a row), and
   `isPrivate` asks the marks as they are now; the backup's own mark (v1's `p`) stays a reason. The store of the marks is one per process
-  (`PrivateFoldersStore.of`), so the cloud library sees a mark the moment it is made. Given the set of marks (`LibraryIndex(privateMarks = ...)`)
+  (`PrivateFoldersStore.of`), so the cloud library sees a mark made during a visit from the next page or tile it draws (what is already on screen is not redrawn: the rows are not Compose state; section 13.8). Given the set of marks (`LibraryIndex(privateMarks = ...)`)
   each folder is looked up once per change; without it, once per look (one set look-up). 100,000 rows in 5,000 folders stay under 16 MB.
 - **Setup and a restore that did not stop**: "The restore did not stop. Try again." (`RestoreDidNotStop`), not the words about free space.
 - **The listing, bounded by what is kept** (after a second review): strays are counted, not kept; segment names stop at 10,000 and the listing
