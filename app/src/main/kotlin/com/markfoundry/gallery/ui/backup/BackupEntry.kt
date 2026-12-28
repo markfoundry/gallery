@@ -109,6 +109,11 @@ import com.markfoundry.gallery.ui.cloudlib.CloudLibraryGate
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryText
 import com.markfoundry.gallery.ui.cloudlib.LibraryFilter
 import com.markfoundry.gallery.ui.cloudlib.RestoreCard
+import com.markfoundry.gallery.ui.cloudlib.SavedCopies
+import com.markfoundry.gallery.ui.cloudlib.SavedCopiesSheet
+import com.markfoundry.gallery.ui.cloudlib.SavedCopiesText
+import com.markfoundry.gallery.ui.cloudlib.rememberReturns
+import com.markfoundry.gallery.ui.cloudlib.rememberSavedCopies
 import com.markfoundry.gallery.ui.components.Banner
 import com.markfoundry.gallery.ui.components.BannerAction
 import com.markfoundry.gallery.ui.components.BannerTone
@@ -220,6 +225,11 @@ private fun BackupPage(
     var forget by rememberSaveable { mutableStateOf(false) }
     var allowAsk by rememberSaveable { mutableStateOf(false) }
     var showCode by remember { mutableStateOf(false) }
+    // "Saved copies" (docs/CLOUD_BACKUP.md 13.9): its sheet, its Clear's question, and a count read again after a change or a return to the screen.
+    var savedSheet by remember { mutableStateOf(false) }
+    var savedClearing by remember { mutableStateOf(false) }
+    var savedVersion by remember { mutableIntStateOf(0) }
+    val savedReturns = rememberReturns()
     var reload by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
         reload++
@@ -237,6 +247,8 @@ private fun BackupPage(
     val keyRead by produceState<Boolean?>(null, isCloud, reload) { value = !isCloud || withContext(Dispatchers.IO) { CloudStores.secrets(context).exists() } }
     val hasKey = keyRead ?: true
     val libraryRow = CloudLibraryGate.shown(isCloud, keyRead == true)
+    // Read only with a bucket set up (the row is shown with the library's).
+    val saved = if (libraryRow) rememberSavedCopies(savedVersion to savedReturns) else null
     // A restore from the bucket shows its card here too (design 1 D). Its queue is built only for a bucket: with a drive nothing of it is read.
     val restore = remember(context, isCloud) { if (isCloud) PhoneRestoreQueue(context) { null } else null }
     val restoreNow by RestoreScheduler.state.collectAsStateWithLifecycle()
@@ -401,7 +413,7 @@ private fun BackupPage(
                 if (isCloud) {
                     // The bucket is the destination: its name, its library, the switch that allows sending, the charger rule, the code and forgetting it.
                     val cloudRows = cloudRowCount(libraryRow)
-                    val below = if (libraryRow) 1 else 0
+                    val below = if (libraryRow) LIBRARY_ROWS else 0
                     item(key = "cloud-destination") {
                         NavRow(
                             title = "Destination",
@@ -420,6 +432,15 @@ private fun BackupPage(
                                 shape = segmentShape(1, cloudRows),
                                 onClick = { onOpenCloudLibrary(null) },
                                 icon = Icons.Outlined.CloudDownload,
+                            )
+                        }
+                        item(key = "cloud-saved") {
+                            NavRow(
+                                title = SavedCopiesText.TITLE,
+                                summary = saved?.let { SavedCopiesText.summary(it.saved) } ?: "",
+                                shape = segmentShape(2, cloudRows),
+                                onClick = { savedSheet = true },
+                                icon = Icons.Outlined.SdStorage,
                             )
                         }
                     }
@@ -602,6 +623,40 @@ private fun BackupPage(
         )
     }
     if (showCode) RecoveryCodeDialog(cloud, onDismiss = { showCode = false })
+    if (savedSheet) {
+        SavedCopiesSheet(
+            // Off while a restore is on its card, as the library's: the restore reads the saved list.
+            clearOff = CloudLibraryText.clearSavedOff(restoreNow.status),
+            onClear = {
+                savedSheet = false
+                savedClearing = true
+            },
+            onDismiss = {
+                savedSheet = false
+                savedVersion++
+            },
+        )
+    }
+    if (savedClearing) {
+        AlertDialog(
+            onDismissRequest = { savedClearing = false },
+            title = { Text(CloudLibraryText.CLEAR_TITLE) },
+            text = { Text(CloudLibraryText.CLEAR_BODY) },
+            confirmButton = {
+                TextButton(onClick = {
+                    savedClearing = false
+                    // A restore may have begun while the question was open: then nothing is cleared.
+                    if (CloudLibraryText.clearSavedOff(RestoreScheduler.state.value.status) == null) {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { SavedCopies.clearAll(context) }
+                            savedVersion++
+                        }
+                    }
+                }) { Text(dotCase(CloudLibraryText.CLEAR_CONFIRM)) }
+            },
+            dismissButton = { TextButton(onClick = { savedClearing = false }) { Text(dotCase(CloudLibraryText.CANCEL)) } },
+        )
+    }
     if (forget) {
         AlertDialog(
             onDismissRequest = { forget = false },
@@ -662,8 +717,11 @@ private fun BackupPage(
 
 private const val CLOUD_ROWS = 6
 
-/** The rows of the bucket's group: the six, and the Cloud library under the Destination when it is shown. */
-private fun cloudRowCount(libraryRow: Boolean) = if (libraryRow) CLOUD_ROWS + 1 else CLOUD_ROWS
+/** The Cloud library's rows under the Destination when it is shown: the library, and its Saved copies. */
+private const val LIBRARY_ROWS = 2
+
+/** The rows of the bucket's group: the six, and the Cloud library's under the Destination when it is shown. */
+private fun cloudRowCount(libraryRow: Boolean) = if (libraryRow) CLOUD_ROWS + LIBRARY_ROWS else CLOUD_ROWS
 
 /** The recovery code again, after the screen lock was confirmed: with the details a new phone needs. It is read from the sealed file only now and not kept. */
 @Composable

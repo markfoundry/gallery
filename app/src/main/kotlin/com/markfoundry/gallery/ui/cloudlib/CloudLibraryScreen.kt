@@ -135,6 +135,8 @@ fun CloudLibraryScreen(
     var selectMode by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
+    // "Saved copies": the counts, the cap and Clear (docs/CLOUD_BACKUP.md 13.9).
+    var savedSheet by remember { mutableStateOf(false) }
     // The ids a restore was asked for (the sheet of design 1 C reads them): from the bar, or from a tile's TalkBack action.
     var asking by remember { mutableStateOf<List<String>?>(null) }
     // The item whose Info a tile's TalkBack action opened, and whether it was private then.
@@ -214,6 +216,13 @@ fun CloudLibraryScreen(
                                     },
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text(SavedCopiesText.TITLE) },
+                                onClick = {
+                                    menu = false
+                                    savedSheet = true
+                                },
+                            )
                             // Off, with its reason, while a restore is on its card: the restore reads the saved list.
                             val clearOff = CloudLibraryText.clearSavedOff(restoreState.status)
                             DropdownMenuItem(
@@ -369,6 +378,17 @@ fun CloudLibraryScreen(
                 selection.clear()
                 selectMode = false
             },
+        )
+    }
+    if (savedSheet) {
+        SavedCopiesSheet(
+            clearOff = CloudLibraryText.clearSavedOff(restoreState.status),
+            // The same Clear as the menu's, with its question.
+            onClear = {
+                savedSheet = false
+                clearing = true
+            },
+            onDismiss = { savedSheet = false },
         )
     }
     if (clearing) {
