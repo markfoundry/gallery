@@ -90,9 +90,11 @@ object CleanupOverview {
 
     /** The row's count text and the number behind it. */
     private fun countOf(kind: CleanupKind, report: CleanupReport, locale: Locale): Pair<String, Int> = when (kind) {
-        CleanupKind.DUPLICATES -> report.duplicates.sumOf { it.items.size }.let { CleanupFormat.count(it, "item", "items", locale) to it }
+        // The copies that would go, not every item of every set: the size beside it is what those copies free ("2 extra copies, 108 KB").
+        CleanupKind.DUPLICATES -> report.duplicates.sumOf { it.others.size }.let { CleanupFormat.count(it, "extra copy", "extra copies", locale) to it }
         CleanupKind.SIMILAR -> report.similar.size.let { CleanupFormat.count(it, "set", "sets", locale) to it }
-        CleanupKind.SCREENSHOTS -> report.screenshots.size.let { CleanupFormat.count(it, "item", "items", locale) to it }
+        // The same words as the list's own subtitle ("2 photos, 33 KB").
+        CleanupKind.SCREENSHOTS -> CleanupText.mediaCount(report.screenshots, locale) to report.screenshots.size
         CleanupKind.LARGE -> CleanupText.mediaCount(report.large, locale) to report.large.size
         CleanupKind.BLURRY -> report.blurry.size.let { CleanupFormat.count(it, "item", "items", locale) to it }
     }
