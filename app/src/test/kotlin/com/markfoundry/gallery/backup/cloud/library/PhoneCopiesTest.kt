@@ -12,6 +12,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,24 +82,46 @@ class PhoneCopiesTest {
         val counting = object : PhoneSide by phone {
             override fun library(): List<BackupSource> = phone.library().also { reads++ }
         }
-        val session = SessionPhone({ counting }, { HashMap(records) }, { ids++; idOf(it) }) { "content://media/external/images/media/${it.mediaId}" }
+        val session = SessionPhone({ counting }, { HashMap(records) }, { ids++; idOf(it) }, { "content://media/external/images/media/${it.mediaId}" }) { 0L }
         val id = idOf(sourceOf(rows[2].mediaId))
         assertEquals("content://media/external/images/media/${rows[2].mediaId}", session.copies.uriOf(id))
         val match = session.match()!!
         assertTrue(match.isHereCheaply(id))
-        assertEquals("one read of the library a session", 1, reads)
+        assertEquals("one read of the library a look", 1, reads)
         assertEquals("one id a file", 5, ids)
+    }
+
+    @Test
+    fun aFileRestoredAfterTheFirstLookIsSeenOnceThatLookIsTwentySecondsOld() {
+        phone.add("IMG_1.jpg", bytes(31))
+        var clock = 1_000L
+        var ids = 0
+        val session = SessionPhone({ phone }, { HashMap(records) }, { ids++; idOf(it) }, { "content://media/external/images/media/${it.mediaId}" }) { clock }
+        val objectId = "%064x".format(77)
+        assertNull(session.copies.uriOf(objectId))
+        assertFalse(session.match()!!.isHereCheaply(objectId))
+        // A restore finishes while the library stays open: the file is on the phone (today's modified time) and the ledger row names the object.
+        val restored = phone.add("IMG_2.jpg", bytes(32), modifiedMs = 1_800_000_000_000L)
+        val s = sourceOf(restored.mediaId)
+        records[s.key] = BackupRecord(s.key, s.sizeBytes, s.modifiedMs, "o/$objectId", 1L)
+        clock += SessionPhone.FRESH_MS - 1
+        assertNull("the look is not 20 s old yet", session.copies.uriOf(objectId))
+        assertFalse(session.match()!!.isHereCheaply(objectId))
+        clock += 1
+        assertEquals("content://media/external/images/media/${restored.mediaId}", session.copies.uriOf(objectId))
+        assertTrue(session.match()!!.isHereCheaply(objectId))
+        assertEquals("each file's id is made once across the looks", 2, ids)
     }
 
     @Test
     fun aSessionsMarksAskThePhoneAgainAfterAFailureAndAFailingLedgerIsNoMatch() {
         val row = phone.add("IMG_6.jpg", bytes(16))
         phone.libraryFails = true
-        val session = SessionPhone({ phone }, { HashMap(records) }, idOf) { "x" }
+        val session = SessionPhone({ phone }, { HashMap(records) }, idOf, { "x" })
         assertNull(session.match())
         phone.libraryFails = false
         assertTrue(session.match()!!.isHereCheaply(idOf(sourceOf(row.mediaId))))
-        assertNull(SessionPhone({ phone }, { throw LedgerFull() }, idOf) { "x" }.match())
+        assertNull(SessionPhone({ phone }, { throw LedgerFull() }, idOf, { "x" }).match())
     }
 
     @Test
@@ -110,10 +133,10 @@ class PhoneCopiesTest {
             var made = 0
             return { s -> if (++made > 2) throw InterruptedIOException("the reader is closed") else idOf(s) }
         }
-        val marksFirst = SessionPhone({ phone }, { HashMap(records) }, closing()) { "content://media/external/images/media/${it.mediaId}" }
+        val marksFirst = SessionPhone({ phone }, { HashMap(records) }, closing(), { "content://media/external/images/media/${it.mediaId}" })
         assertNull(marksFirst.match())
         assertNull(marksFirst.copies.uriOf(id))
-        val copiesFirst = SessionPhone({ phone }, { HashMap(records) }, closing()) { "content://media/external/images/media/${it.mediaId}" }
+        val copiesFirst = SessionPhone({ phone }, { HashMap(records) }, closing(), { "content://media/external/images/media/${it.mediaId}" })
         assertNull(copiesFirst.copies.uriOf(id))
         assertNull(copiesFirst.match())
     }
@@ -127,14 +150,14 @@ class PhoneCopiesTest {
     }
 
     @Test
-    fun aPhoneThatCannotBeAskedHasNothingOnItAndIsAskedOnceASession() {
+    fun aPhoneThatCannotBeAskedNowHasNothingOnItAndIsAskedAgainAtTheNextLook() {
         val row = phone.add("IMG_4.jpg", bytes(5))
         val id = idOf(sourceOf(row.mediaId))
         phone.libraryFails = true
         val c = copies()
         assertNull(c.uriOf(id))
         phone.libraryFails = false
-        assertNull("the failure holds for the session: one look at the library a session", c.uriOf(id))
+        assertEquals("a failure is not kept (MediaStore busy a moment)", "content://media/external/images/media/${row.mediaId}", c.uriOf(id))
         // A row that cannot be read is not the file either.
         val failing = object : FakeRestorePhone() {
             override fun row(row: com.markfoundry.gallery.backup.cloud.restore.PhoneRow) = throw IOException("no answer")
@@ -142,7 +165,7 @@ class PhoneCopiesTest {
         val r2 = failing.add("IMG_5.jpg", bytes(6))
         val id2 = idOf(failing.sources().single { it.mediaId == r2.mediaId })
         assertNull(copies(failing).uriOf(id2))
-        // The ledger is read once a session too.
+        // Once read, the library and the ledger are kept.
         recordReads = 0
         val once = copies()
         repeat(5) { once.uriOf(id) }

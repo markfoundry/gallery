@@ -1,11 +1,13 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.LedgerFull
+import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRow
 import com.markfoundry.gallery.backup.cloud.restore.PhoneSide
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSource
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /** The phone's own copy of an object of the bucket (docs/CLOUD_BACKUP.md section 13.9): what the cloud library shows from the phone, with no request. */
 fun interface LocalCopies {
@@ -21,8 +23,8 @@ fun interface LocalCopies {
  * this phone" (design 3.4), which name the very file: **A**, a ledger row names `o/<id>` and its file is in the library with the row's size and
  * modified time (a restored file, whose modified time is not the one it was backed up with); **B**, the id a backup would give a library file now is
  * [id]. Then the file's row is read again ([PhoneSide.row]): gone, of another size or time (edited since), or in Trash, and it is not the object. The
- * same tiers as [com.markfoundry.gallery.backup.cloud.restore.LocalMatch.isHereCheaply] (a test holds them equal), which says only yes or no.
- * The library and the ledger are read once, at the first look; a phone that cannot be asked has nothing on it for this session.
+ * same tiers as [LocalMatch.isHereCheaply] (a test holds them equal), which says only yes or no. The library and the ledger are read once, at the
+ * first look that succeeds; a phone that cannot be asked now has nothing on it, and is asked again at the next look.
  */
 class PhoneCopies(
     private val phone: PhoneSide,
@@ -40,23 +42,18 @@ class PhoneCopies(
     }
 
     private var library: Library? = null
-    private var read = false
 
     @Synchronized
-    private fun library(): Library? {
-        if (read) return library
-        read = true
-        library = try {
-            Library(phone.library(), records(), idOf)
-        } catch (e: IOException) {
-            null
-        } catch (e: SecurityException) {
-            null
-        } catch (e: LedgerFull) {
-            // The ledger could not be read (its database failed): nothing is known to be on the phone.
-            null
-        }
-        return library
+    private fun library(): Library? = library ?: try {
+        // Kept only when it was read: one failure (MediaStore busy a moment) does not make the phone empty for the rest of the session.
+        Library(phone.library(), records(), idOf).also { library = it }
+    } catch (e: IOException) {
+        null
+    } catch (e: SecurityException) {
+        null
+    } catch (e: LedgerFull) {
+        // The ledger could not be read (its database failed): nothing is known to be on the phone.
+        null
     }
 
     /** The library file that is the object [id] (tiers A then B), as the library listed it; null when none is. */
@@ -89,36 +86,57 @@ class PhoneCopies(
 }
 
 /**
- * One look at the phone for a whole session, shared by what asks "is it on this phone": the thumbnails and originals ([copies], the file itself) and
- * the library's marks and Info ([match], [com.markfoundry.gallery.backup.cloud.restore.LocalMatch]). The library is read once (a read that failed is
- * tried again at the next question), the ledger once, and the id of each library file is made once, whoever asks first.
+ * One look at the phone, shared in a session by what asks "is it on this phone": the thumbnails and originals ([copies], the file itself) and the
+ * library's marks and Info ([match]). The library and the ledger are read together, and read again once that look is [FRESH_MS] old (a restore that
+ * finished since put files on the phone and the ledger rows that name them); a look that failed is tried again at the next question. The id of each
+ * library file is made once a session, whoever asks first: it is of the file's key, size and modified time, so it stays true across the looks.
+ * Nothing here throws for a phone, a ledger or a session that cannot answer now: it is not on the phone.
  */
 class SessionPhone(
     /** The phone's port, made at the first question. */
     phone: () -> PhoneSide,
-    /** This destination's ledger rows (`BackupLedger.records(targetId)`). */
-    records: () -> Map<String, BackupRecord>,
+    /** This destination's ledger rows (`BackupLedger.records(targetId)`), read at each look. */
+    private val records: () -> Map<String, BackupRecord>,
     idOf: (BackupSource) -> String,
-    address: (BackupSource) -> String,
+    private val address: (BackupSource) -> String,
+    /** Milliseconds that only go forward, for how old a look is (never the wall clock, which can be set back). */
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
-    private val once by lazy { OnceLibrary(phone()) }
-    private val ledger: Map<String, BackupRecord> by lazy(records)
-    private val ids = java.util.concurrent.ConcurrentHashMap<Triple<String, Long, Long>, String>()
+    private val port: PhoneSide by lazy(phone)
+    private val ids = ConcurrentHashMap<Triple<String, Long, Long>, String>()
     private val idOnce: (BackupSource) -> String = { s -> ids.getOrPut(Triple(s.key, s.sizeBytes, s.modifiedMs)) { idOf(s) } }
 
-    /** The phone's own file of an object, for the thumbnails and the originals. */
-    val copies: PhoneCopies by lazy { PhoneCopies(once, { ledger }, idOnce, address) }
+    /** The library and the ledger as they were at [at], and what the copies and the marks make of them (each made at its first question). */
+    private inner class Look(val at: Long, sources: List<BackupSource>, ledger: Map<String, BackupRecord>) {
+        private val side: PhoneSide = object : PhoneSide by port {
+            override fun library(): List<BackupSource> = sources
+        }
+        val copies = PhoneCopies(side, { ledger }, idOnce, address)
 
-    /**
-     * A [com.markfoundry.gallery.backup.cloud.restore.LocalMatch] for the marks and Info over the same look, its library read now and every file's id
-     * made (so the marks and Info it answers later never make one: the session may be closed by then); null when the phone, its ledger or an id cannot
-     * be had now (the session closed during the first look: Home pressed), asked again at the next call. Never throws for those. Blocking.
-     */
-    fun match(): com.markfoundry.gallery.backup.cloud.restore.LocalMatch? = try {
-        val m = com.markfoundry.gallery.backup.cloud.restore.LocalMatch(once, ledger, idOnce)
-        m.isHereCheaply("")
-        if (once.read) m else null
+        /** Its library read and every file's id made now, so the marks and Info it answers later never make one (the session may be closed by then). */
+        val match: LocalMatch by lazy { LocalMatch(side, ledger, idOnce).also { it.isHereCheaply("") } }
+    }
+
+    private var look: Look? = null
+
+    @Synchronized
+    private fun look(): Look {
+        val t = clock()
+        look?.takeIf { t - it.at < FRESH_MS }?.let { return it }
+        look = null
+        return Look(t, port.library(), records()).also { look = it }
+    }
+
+    /** The phone's own file of an object, for the thumbnails and the originals; null when it is not there or the phone cannot tell now. */
+    val copies: LocalCopies = LocalCopies { id -> orNull { look().copies.uriOf(id) } }
+
+    /** A [LocalMatch] for the marks and Info over the same look; null when the phone, its ledger or an id cannot be had now (the session closed during it). Blocking. */
+    fun match(): LocalMatch? = orNull { look().match }
+
+    private inline fun <T> orNull(block: () -> T?): T? = try {
+        block()
     } catch (e: IOException) {
+        // A closed session's InterruptedIOException (Home pressed during the look) among them.
         null
     } catch (e: SecurityException) {
         null
@@ -126,13 +144,8 @@ class SessionPhone(
         null
     }
 
-    /** [phone] whose library is kept once it was read (a failure is not: the next question asks again). */
-    private class OnceLibrary(private val phone: PhoneSide) : PhoneSide by phone {
-        @Volatile private var sources: List<BackupSource>? = null
-
-        val read: Boolean get() = sources != null
-
-        @Synchronized
-        override fun library(): List<BackupSource> = sources ?: phone.library().also { sources = it }
+    companion object {
+        /** How long one look at the phone answers: a restore that finished since is seen this long after at most. */
+        const val FRESH_MS = 20_000L
     }
 }
