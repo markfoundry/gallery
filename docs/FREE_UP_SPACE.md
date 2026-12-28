@@ -21,7 +21,7 @@ last engine round are in section 13.
 
 - **Trash first, always.** Free up space moves items to Trash and stops there. It has no "Empty them from Trash now": the
   owner's rule of 24 Dec stands (permanent delete only from the Trash screen, with a confirm). The result tells the screen
-  what was moved and when Android empties it; the screen says "Empty Trash to get the space now" and opens the Trash screen.
+  what was moved and when Android empties it; the screen says "To get the space now, delete them in Trash. Emptying Trash also deletes anything else in it." and opens the Trash screen.
 - One checked copy, at the current destination ("the only copy").
 - Age: 30 days by default; choices 7, 30, 90, 365; never under 7.
 - A check stays valid 24 hours.
@@ -801,16 +801,34 @@ Left after round 5, the last engine round. Each keeps photos (doubt keeps) unles
   a tap that changes nothing: the words stop inviting another tap and Put them back looks dead until the journal's count moves.
   An answer that says the records were not written (a flag on `PutBackResult`) would let the page say why; not done, the engine
   was not touched in that round.
-- **A result is let go at the ask of the next move** (screens round 10, not changed). "Move N" after a no, "Go on" after Stop and
-  "Try again" after a failed ask all go through `askMove`, which sets the result to null before the confirm shows; `StepOf` ranks
-  RESULT above READY, so keeping it until the confirm is accepted needs `stepOf`, the note and `cancelMove` to change together (more
-  than a few lines). After a Cancel the photos the move put in Trash stay there with the standing "in Trash" note and its Open Trash,
-  and no Put them back (the Trash screen can Restore them).
+- **A result is held aside at the ask of the next move** (screens round 11, was a residual of round 10). "Move N" after a no, "Go on"
+  after Stop and "Try again" after a failed ask go through `askMove`, which now puts the result in `FreeUpUi.held` (always overwritten,
+  so a later ask never brings back an older one) instead of dropping it. Cancel at the confirm brings it back only while the confirm
+  still stands (`s.confirming`): a check that starts clears the confirm (`change()`), so Cancel after it restores nothing. Move and
+  Done clear it. After a Cancel the owner sees the same Result page, with Put them back, as before the ask.
 - **A result stays while any move's photos are in Trash or settling** (round 10): `load()` reads the whole journal, not this
   batch. Another move's photos in Trash keep a result of this one (which moved nothing and got no answer) with a Put them back that
   acts on this batch only and says what it found there.
 - **After a late Allow the headline still says "Moved N items to Trash."** with N the count the move saw; the line under it says the
-  ones that waited for Android are settled and to open Trash for which. No new figure: the journal's batch count is not read for it.
+  ones that waited for Android may be in Trash too and that Put them back puts back this move's photos that are in Trash (only while
+  Put them back is offered). No new figure: the journal's batch count is not read for it. After a put back that leaves some of the
+  move's own items (round 11) the headline is "N items are still in Trash." and the line under it says how many were moved; but a put
+  back that leaves none of them while others settle keeps "Moved N items to Trash.", because the put back's counts are not cumulative.
+- **A move that threw cannot be put back from this page** (round 11, freeup-7). The move id is minted inside the engine's `move()`
+  (`"m${now()}"`) and a thrown move gives `MoveResult(MoveEnd.NO_ANSWER)` with `batch = ""`, so the controller has no batch for Put
+  them back. The page says it cannot tell which photos are in Trash and points to Restore in Trash. The engine would have to expose
+  the id (or a thrown move's batch) for this to change.
+- **Put them back does not cover photos that changed after their copies were checked** (round 11, freeup-5). They are
+  `LEFT / CHANGED_WHILE_MOVED` rows, and `FreeUpMover.putBack(batch)` acts on `IN_TRASH` rows only. The warning under the headline
+  therefore says to restore them in Trash and does not mention Put them back. Whether the engine should put them back too is open.
+- **The put-back words still say "settled"** ("Some photos are still being settled.") in a few lines; the rest of the page now says "waiting
+  for Android". Left as it is: it is the engine's term and the lines are rare.
+- **`CHECK_NO_ROOM` also covers an unreadable `options.json`** (the `options.json` item above): the check's words say Free up space
+  could not save its record, which is the likelier cause on a full phone, and tell the owner to free room and check again.
+- **Screen off probably stops a move** (code reading only, not tried): `FreeUpScreen` stops a move on Back, the top bar's arrow, `ON_STOP`
+  and dispose, and the screen does not stay awake while moving. The Moving note says leaving the screen or the app stops the move
+  after its batch, and does not claim anything about the screen turning off.
+- **The age choice is cut off at font scale 2.0** (freeup-13): done by fix/ux3 in the shared `SegmentedChoice`; not touched here.
 - **A put back with photos settling follows them for about 3 minutes** (`followMoving`, 45 reads 4 s apart), the dialog of a late
   Allow lives up to 10 minutes. After the 3 minutes the button is dead (when the tap had nothing to do) and the words say to open
   Free up space again in a few minutes; opening it reads the journal, and the engine's own start-up settle covers the rest.
@@ -860,7 +878,7 @@ words; the screen's own `recover(null)` runs on each open and never sends a requ
   the move to stop after its batch and keeps the screen until it ends: the system Back and the top bar's arrow are both
   `FreeUpController.back()`, and leaving the app (`ON_STOP`) asks the same stop.
 - The words: what happens, what stays, how to undo (Trash 30 days, Put them back), what "only copy" means (on Choose, Ready, the
-  confirm, Freed up); "Empty Trash to get the space now" and an Open Trash button, never an empty button of its own; no
+  confirm, Freed up); "To get the space now, delete them in Trash. Emptying Trash also deletes anything else in it." and an Open Trash button, never an empty button of its own; no
   pre-ticked "I understand"; no people wording; the app's name only through `AppInfo.NAME`; "favorite" spelling.
 
 **Choices made while building.**
@@ -878,7 +896,7 @@ words; the screen's own `recover(null)` runs on each open and never sends a requ
 
 **Round 2 adaptations** (after the merge of the engine's round 2): the words for `COPY_JUST_WRITTEN` and `SHARES_A_COPY` (rows under
 "Stays on this phone"), for `MoveResult.notOffered` and `landedEarlier` (lines on the Result; a late landing also offers Open
-Trash and the Empty Trash line, and a late landing counts among the moved of a stopped move), the Moving line "Leave these photos as they are
+Trash and the delete-in-Trash line, and a late landing counts among the moved of a stopped move), the Moving line "Leave these photos as they are
 until this is done", and the confirm's "Each one was checked against its copy on <drive>" (a past check, never a promise that
 the copy is there now). The check starts with the same options the Choose page shows (`state.options`), which `move()` needs
 saved. No second start-up `recover(requests)` anywhere in the screens: the one in `rememberMediaActions` is the only one (and the
@@ -1291,7 +1309,7 @@ paragraph says, this is the truer one.
 **Screens round 10** (28 Dec, after the review of round 9 at 45d53db0). The last round for this area: every review found the same family,
 a result dropped or kept at the wrong moment around a late Allow, so this round deletes more than it adds. It does not go as far as "a
 result with a batch is never dropped by `load()`": one is still let go once the journal holds no photo in Trash and none being settled, since
-keeping it then would leave "Moved N items to Trash.", "Empty Trash to get the space now" and Open Trash on a page whose photos all left Trash
+keeping it then would leave "Moved N items to Trash.", "To get the space now, delete them in Trash." and Open Trash on a page whose photos all left Trash
 (Restored or deleted in the Trash screen), and stopping that would take more page rules, not fewer. Where it changes what the round 9
 paragraph says, this is the truer one.
 - *P1, a one-batch move with no answer lost its Put them back.* 200 or fewer photos, `NO_ANSWER`, `moved` 0, `waiting` 200: the late
@@ -1337,8 +1355,55 @@ paragraph says, this is the truer one.
   Trash. Some photos are still being settled. Open Free up space again in a few minutes." and a greyed Put them back. Not walked: the
   location Allow with a kept result (no scenario).
 
-**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 295 after screens round 10): `FreeUpTextTest` (29, every sentence and
-plural), `FreeUpPagesTest` (74, every step, refusal and failure state), `FreeUpControllerTest` (130, on `FakeFreeUpEngine` which records
+**Screens round 11** (28 Dec, the words round, after the reviewer's audit of the Free up space screens against the code, findings
+freeup-1 to freeup-24; each was checked in this tree before it was changed, and every changed sentence was checked against this
+document and the engine). Done, in the order asked:
+- *freeup-5 (P1), changed photos.* The note sits right under the headline in the warning tone (`NoteTone.WARNING`), before every other
+  note: "N photos changed after their copies were checked. Any of them in Trash has no checked copy. Restore them in Trash before Trash
+  is emptied." (singular variant). It does not say "Put them back", because that would be false: `putBack(batch)` acts on `IN_TRASH`
+  rows and a changed photo is a `LEFT / CHANGED_WHILE_MOVED` row (section 12). The old changed line in `leftLines` is gone and the
+  "delete them in Trash" line is not shown while any photo changed.
+- *freeup-6, Empty Trash.* Ready no longer has "Empty Trash..." anywhere. The line is now "To get the space now, delete them in Trash.
+  Emptying Trash also deletes anything else in it." on the Result, the standing in-Trash note and the card ("X in Trash. Delete them in
+  Trash to free the space"); it is not shown after a put back or beside changed photos. Open Trash stays the way on, with no Empty
+  button. *Primary button (my judgment):* on a clean result Done is the filled primary and Open Trash and Put them back are outlined,
+  so the accent does not lead to the one step that cannot be undone; where the page itself sends the owner to Trash (changed photos,
+  a move that threw, photos that settled late) Open Trash stays the primary.
+- *freeup-1, 2, 3, 4, 18, Ready and Choose words.* Ready says "Move sends these N photos and videos on this phone to Trash. They stay
+  there 30 days and you can put them back. When Trash is emptied, <drive> holds the only copy. Keep it safe." (singular variant; the
+  sentence "Nothing happens until you tap Move" is dropped); the button is "Move N items to Trash"; the only-copy line and the Choose
+  card note are no longer quiet text; the confirm body is three short paragraphs (Trash for 30 days and put them back; the drive then
+  holds the only copy; the checked and favorites lines); the card says "About X is backed up on <drive>. Check the copies to free it.".
+- *freeup-7, 8, 9, 15, stopped and waiting words.* A move that threw says "The move stopped." and a note that says an error stopped it,
+  that some photos may be in Trash and that this page cannot tell which, with Restore in Trash as the way (the id is not exposed: section
+  12). Failed writes have words of their own for the check (`CHECK_NO_ROOM`) and the move (`MOVE_NO_ROOM`, which says the photos not
+  moved stay on this phone). "N photos are waiting for Android's answer. If its dialog is open, answer it. This page looks again by
+  itself for a few minutes. They are on this phone or in Trash." (`followMoving` reads for about 3 minutes, so the sentence is time
+  bounded); the Open Trash action there only when nothing is in Trash yet. "Android has not answered yet. This page looks again by
+  itself for a few minutes."
+- *freeup-10, 11, after a put back.* With some of the move's own items still in Trash the headline is "N items are still in Trash.",
+  with what will be free (when the journal agrees) and "9,790 were moved to Trash." under it; "all put back" is not used (the note's
+  counts are not cumulative and photos may still settle). The put-back line says what could not be put back and why ("they were deleted
+  from Trash, or put there again later. A deleted one has its only copy on <drive>, as last checked.").
+- *freeup-12, the Moving note* ends "Stay on this screen: leaving it or the app stops the move after the batch it is on." (true of
+  `FreeUpScreen`; nothing is claimed about the screen turning off).
+- *freeup-14, a result kept through the ask.* `FreeUpUi.held` (section 12): Cancel at the confirm brings the Result page back.
+- *freeup-16, 17, 19, 20, 21, 22, 23, 24.* Dates read "will be free when Trash is emptied. Android starts emptying Trash by itself from
+  D." and "checked until D, 8:00 AM"; the "backed up too recently to check" row gets a quiet how-to under Stays; a blocked page with
+  nothing the owner did wrong (no destination, a cloud destination, the drive is this phone) is neutral, a running backup or a vault
+  import is info, the rest warning; Stop is an outlined button on Checking and Moving; Freed up moves the "what is lost" paragraph under
+  the first section, labels its rows with the muted colour, gives the second drive's heading more room, says "left Trash by D" and
+  offers "Open Drives and folders"; labels "See them" and "Open Back up"; "Waiting for the backup to finish. This page looks again by
+  itself."; a queued check says "Waiting to start" and why; "Android's confirmation could not be shown. Try again."; and the
+  harness scenario `result` now reaches a real Done result with `--es then ask,confirm` (freeup-24).
+- *Skipped, and why.* freeup-13 (the age choice cut off at font scale 2.0): done by fix/ux3 in the shared `SegmentedChoice`, which this
+  round may not edit. freeup-22 in part: the EmptyState component is a `fillMaxSize` scrolling composable and cannot sit inside the
+  LazyColumn the pages are drawn in, so only its words changed. The headline "Moved N items to Trash." after a late Allow, and
+  after a put back that leaves none while photos settle, stays (section 12).
+- *Emulator.* Not walked this round unless a later line here says so.
+
+**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 307 after screens round 11): `FreeUpTextTest` (32, every sentence and
+plural), `FreeUpPagesTest` (80, every step, refusal and failure state), `FreeUpControllerTest` (133, on `FakeFreeUpEngine` which records
 every call and can run a hook at each read of the journal), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (18),
 `ProgressSpeechTest` (6), `RequestHolderTest` (14) and `FreeUpRowTest` (3), plus the new routes in `RouteTest`, `AppLaunchTest`
 (3), `BannerActionTest`, and `PrivacyReportTest` and `PrivacyClaimsTest` (19) for the privacy pages. Whole suite at round 4: 466 result files, 4,808 tests, 0 failures, 10 skipped; at
@@ -1424,6 +1489,17 @@ them back offer for a no answer alone and for waiting photos alone: a new page t
 a thrown move's result moves nothing, so `r.moved > 0` already keeps the line away, and the clause `!ui.moveFailed` was deleted rather than
 tested). The re-run of those and of Q18, Q19, P5 and P6 killed all. The other 291 entries were not run: their anchors match exactly once
 and their code did not change, but a test that only an older entry killed may have changed meaning.
+
+**Screens round 11 mutation pass.** `mutate_ui.py` has 393 entries (362, 31 new in family V: the held result and its restore, the changed
+warning's place and tone, the accent button on a clean result, the headline after a put back, the blocked tones, the outlined Stop, the
+how-to under Stays, the queued reason and the joins of lines; 50 older ones that were rewritten or sit next to lines this round changed: C6,
+C27, C33, K8, K11, P5 to P7, P21 to P23, P29, P31, P35, P36, S26, S30, S31, S33, S34, S37, G3, G6, G9, T1, T5, N3, X6, X12, X13, X17, X25, X26,
+X42, X44, X48, Q7 to Q19 and Q23). Run, one at a time and alone behind the load gate: 81 entries (the 31 new and those 50). 79 were
+killed at once. One survived: Q17 (a late Allow with a put-back note that lost some: the note carried a second Open Trash beside the
+button), killed after a page test for it. One did not compile (V6 as first written left a nullable unchecked; rewritten to keep the
+check and add an always-false clause) and is killed. Ten entries fail only on their anchors (W4 to W13: the privacy pages and docs that
+other builders changed in `main`; not this round's and left as they are). The other 302 were not run: their anchors match exactly once and
+their code did not change.
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,
