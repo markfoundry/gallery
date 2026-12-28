@@ -87,6 +87,8 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
         val notifier = RestoreNotifier(app)
         if (!goForeground(notifier)) return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }
+        // A new restore goes: the line an earlier one left ("Restore done") is not this one's.
+        notifier.clearEnd()
         return coroutineScope {
             val session = Job()
             // A stop of the work closes the run's session at once: a read in flight ends, and the run ends at that step, saved.
@@ -130,7 +132,11 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             return ended {}
         }
         // A run Continue replaced is still saving its last step: this one starts after it, so the shared flag below is only ever a backup's.
-        if (!RestoreScheduler.inside.awaitIdle(RestoreScheduler.STOP_WAIT_MS)) Log.w(TAG, "restore: an earlier run is still inside after the wait")
+        if (!RestoreScheduler.inside.awaitIdle(RestoreScheduler.STOP_WAIT_MS)) {
+            // Entered, it would find the earlier run in the way and say a backup is going: it waits for Continue, as any pause.
+            Log.w(TAG, "restore: an earlier run is still inside after the wait, paused")
+            return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }
+        }
         if (!RestoreScheduler.enter(generation)) {
             Log.i(TAG, "restore: a newer start owns the queue, nothing to do")
             return ended {}
@@ -146,7 +152,8 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 idOf = session.idOf,
                 stop = { RestoreGate.stopOf(RestoreScheduler.stoppedSince(stopsAtStart), isStopped, { DeviceLink.now(app) }, allowMetered) },
                 onState = { s ->
-                    if (RestoreScheduler.publishIfCurrent(generation, s) && updates.due()) setForegroundAsync(notifier.info(RestoreNotices.progress(s)))
+                    // A stopped work's foreground is not asked for again (Android may refuse it, or keep a notice nothing ends).
+                    if (RestoreScheduler.publishIfCurrent(generation, s) && !isStopped && updates.due()) setForegroundAsync(notifier.info(RestoreNotices.progress(s)))
                 },
             ).run()
         } finally {
@@ -415,7 +422,15 @@ object RestoreScheduler {
         val gen = synchronized(lock) { ++generation }
         val wm = WorkManager.getInstance(app)
         wm.cancelUniqueWork(UNIQUE).result.get()
-        if (!inside.awaitIdle(STOP_WAIT_MS)) Log.w(TAG, "restart: the run before is still inside after the wait")
+        if (!inside.awaitIdle(STOP_WAIT_MS)) {
+            // The run before is still ending its step: a second one would find it in the way ("a backup is going") and then be paused under it.
+            // Nothing starts; the queue says what is true (a stop stays a stop, a run being stopped is paused) and Continue is there again.
+            Log.w(TAG, "restart: the run before is still inside after the wait, nothing started")
+            synchronized(lock) {
+                if (gen == generation) RestoreQueueFile(queueFile(app), null).pause(RestoreStatus.PAUSED_SYSTEM)?.let { publish(it.state()) }
+            }
+            return false
+        }
         synchronized(lock) {
             if (gen != generation) return false
             val q = change() ?: return false
@@ -605,6 +620,11 @@ internal class RestoreNotifier(private val context: Context) {
     }
 
     /** The line a restore that ended away from the screen leaves; nothing when notifications are off. */
+    /** The line an earlier restore left when it ended away from the screen. */
+    fun clearEnd() {
+        NotificationManagerCompat.from(context).cancel(RestoreNotices.DONE_ID)
+    }
+
     fun end(n: RestoreNotice) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

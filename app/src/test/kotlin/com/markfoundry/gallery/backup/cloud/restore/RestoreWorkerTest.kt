@@ -202,12 +202,34 @@ class RestoreWorkerTest {
         // Stop using stops once and refuses when the run did not stop; the run's last state is told only while it is current.
         assertTrue(body("stopAndWait").contains("return stopWait.await()"))
         val restore = body("restore")
-        assertTrue(restore.contains("if (RestoreScheduler.publishIfCurrent(generation, s) && updates.due())"))
+        assertTrue(restore.contains("if (RestoreScheduler.publishIfCurrent(generation, s) && !isStopped && updates.due()) setForegroundAsync("))
         assertTrue(restore.contains("val current = RestoreScheduler.publishIfCurrent(generation, end)"))
         assertTrue(restore.contains("if (current && RestoreNotices.endWanted(end.status, Perf.appVisible))"))
         assertFalse("nothing else tells the card", restore.contains("RestoreScheduler.publish("))
         assertTrue(RestoreScheduler.publishIfCurrent(RestoreScheduler.generation(), RestoreScheduler.state.value))
         assertFalse(RestoreScheduler.publishIfCurrent(RestoreScheduler.generation() - 1, RestoreState(status = RestoreStatus.DONE)))
+    }
+
+    @Test
+    fun aContinueWhileTheRunBeforeIsStillEndingStartsNothingAndSaysSo() {
+        // restart(): the run before still inside after the wait means no new work, and the queue saved as what it is (a run being stopped: paused).
+        val restart = body("restart")
+        val gaveUp = restart.indexOf("if (!inside.awaitIdle(STOP_WAIT_MS)) {")
+        assertTrue(gaveUp >= 0)
+        val open = restart.indexOf('{', gaveUp)
+        val branch = restart.substring(gaveUp, SourceScan.close(restart, open) + 1)
+        assertTrue(branch.contains("if (gen == generation) RestoreQueueFile(queueFile(app), null).pause(RestoreStatus.PAUSED_SYSTEM)?.let { publish(it.state()) }"))
+        assertTrue("and it ends there", branch.trimEnd().removeSuffix("}").trimEnd().endsWith("return false"))
+        assertTrue("nothing is changed or queued before", gaveUp < restart.indexOf("val q = change()") && gaveUp < restart.indexOf("enqueueUniqueWork"))
+        // The worker: the same wait, then a pause, never an entry that would say a backup is going.
+        val restore = body("restore")
+        val wait = restore.indexOf("if (!RestoreScheduler.inside.awaitIdle(RestoreScheduler.STOP_WAIT_MS)) {")
+        assertTrue(wait >= 0 && wait < restore.indexOf("if (!RestoreScheduler.enter(generation))"))
+        assertTrue(restore.substring(wait, restore.indexOf("if (!RestoreScheduler.enter(generation))")).contains("return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }"))
+        // A new run clears the "Restore done" line of the one before, once its foreground is granted.
+        val work = body("doWork")
+        assertTrue(work.indexOf("notifier.clearEnd()") > work.indexOf("if (!goForeground(notifier))"))
+        assertTrue(worker.contains("NotificationManagerCompat.from(context).cancel(RestoreNotices.DONE_ID)"))
     }
 
     @Test
