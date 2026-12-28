@@ -221,6 +221,11 @@ class BucketLibraryTest {
         fill()
         thumb(3)
         val slow = java.util.concurrent.CountDownLatch(1)
+        // The look ends by itself after 5 s at the latest, so a tile that waited for all of it fails below instead of never ending.
+        Thread {
+            Thread.sleep(5_000)
+            slow.countDown()
+        }.apply { isDaemon = true }.start()
         try {
             val library = BucketLibrary(Parts(slowPhone = slow))
             library.screenStarted()
