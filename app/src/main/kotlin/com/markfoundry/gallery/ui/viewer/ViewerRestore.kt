@@ -85,13 +85,21 @@ internal object ViewerRestore {
      * screenshot it hides, opened from an album) gets the whole library in the same sort and direction. Null when the
      * library does not have it. Sorts a large library: call it off the main thread.
      */
-    fun session(id: Long, library: List<MediaItem>, key: TimelineKey, direction: GridDirection): ViewerSession? {
+    fun session(id: Long, library: List<MediaItem>, key: TimelineKey, direction: GridDirection, restored: Boolean = false): ViewerSession? {
         val grid = TimelineMemo.get(library, key)
         val inGrid = grid.indexOfFirst { it.id == id }
         val shown = if (inGrid >= 0) grid else TimelineMemo.build(library, key.copy(hideScreenshots = false))
         val at = if (inGrid >= 0) inGrid else shown.indexOfFirst { it.id == id }
         if (at < 0) return null
         val (list, index) = GridOrder.forViewer(shown, at, direction)
-        return ViewerSession(list, index)
+        return ViewerSession(list, index, restored)
     }
+
+    /**
+     * The photo the viewer's veil treats as "opened by the user" and shows sharp even in a blurred folder (docs/PRIVATE-BLUR.md):
+     * [startId], the item the viewer starts on. After a [restored] viewer there is none: the item it comes back on is wherever
+     * the user had swiped to, not one they tapped open, and the app was gone from the screen in between, so a page of a
+     * blurred folder is covered again until it is tapped (and the Vault's lock agrees).
+     */
+    fun opened(restored: Boolean, startId: Long?): Long? = if (restored) null else startId
 }

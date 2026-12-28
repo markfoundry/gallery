@@ -388,8 +388,8 @@ fun AppRoot(
             is ViewerRestore.Step.Open -> {
                 val library = items ?: return@LaunchedEffect
                 val key = TimelineKey(settings)
-                val restored = withContext(Dispatchers.Default) { ViewerRestore.session(step.id, library, key, settings.gridDirection) }
-                if (restored == null) nav.popBackStack() else vm.openViewer(restored.items, restored.index)
+                val restored = withContext(Dispatchers.Default) { ViewerRestore.session(step.id, library, key, settings.gridDirection, restored = true) }
+                if (restored == null) nav.popBackStack() else vm.openViewer(restored.items, restored.index, restored = true)
             }
             ViewerRestore.Step.Leave -> nav.popBackStack()
             ViewerRestore.Step.Stay -> Unit

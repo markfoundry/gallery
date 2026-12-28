@@ -7,9 +7,12 @@ import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.testItem
+import com.markfoundry.gallery.ui.privacy.ViewerVeil
 import com.markfoundry.gallery.ui.library.TimelineKey
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** core-29: a viewer route that comes back after the process was killed reopens on its item, in the grid's order, or leaves quietly. */
@@ -116,6 +119,26 @@ class ViewerRestoreTest {
         assertEquals(0, ViewerRestore.session(1, library, photos, GridDirection.TOP_DOWN)!!.index)
         assertEquals(4, ViewerRestore.session(5, library, photos, GridDirection.TOP_DOWN)!!.index)
         assertEquals(4, ViewerRestore.session(1, library, photos, GridDirection.BOTTOM_UP)!!.index)
+    }
+
+    @Test
+    fun aRestoredSessionIsFlaggedAndATappedOneIsNot() {
+        assertTrue(ViewerRestore.session(4, library, photos, GridDirection.TOP_DOWN, restored = true)!!.restored)
+        assertFalse(ViewerRestore.session(4, library, photos, GridDirection.TOP_DOWN)!!.restored)
+        assertFalse(ViewerSession(library, 0).restored)
+    }
+
+    @Test
+    fun aRestoredViewerHasNoOpenedPhotoSoAPageOfABlurredFolderStaysCovered() {
+        val diary = testItem(7).copy(relativePath = "Pictures/Diary/", bucket = "Diary")
+        val folders = PrivateFolders().blur("Pictures/Diary/")
+        // Opened by a tap in a grid: the photo is shown as it always was.
+        assertFalse(ViewerVeil(enabled = false, openedId = ViewerRestore.opened(restored = false, startId = 7)).covers(diary, folders))
+        // Restored on that very page (the user had swiped to it, or tapped it before the app was killed): covered until tapped, behind the lock.
+        val restored = ViewerVeil(enabled = false, openedId = ViewerRestore.opened(restored = true, startId = 7))
+        assertTrue(restored.covers(diary, folders))
+        assertTrue(restored.needsGate(diary))
+        assertNull(ViewerRestore.opened(restored = true, startId = null))
     }
 
     // --- "Open in" from the standalone viewer: the same lookup, with the checks of a request that any app may send ---
