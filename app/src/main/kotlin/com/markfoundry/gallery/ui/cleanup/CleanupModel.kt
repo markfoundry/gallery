@@ -182,6 +182,9 @@ data class Hero(val checking: Boolean, val preselected: Boolean, val bytes: Long
 
 /** Words shared by the review screens. */
 object CleanupText {
+    /** Under the title of the Screenshots, Blurry and Large files lists: a tap selects, a long press opens the photo to compare. */
+    const val SELECT_HINT = "Tap to select. Press and hold to look closer."
+
     /** "38 videos", "3 photos", "41 items" when mixed. */
     fun mediaCount(items: List<MediaItem>, locale: Locale = Locale.getDefault()): String = when {
         items.isNotEmpty() && items.all { it.isVideo } -> CleanupFormat.count(items.size, "video", "videos", locale)

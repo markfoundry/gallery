@@ -129,4 +129,17 @@ class CleanupHeroTest {
         val dot = tool.substring(tool.indexOf("if (dot) {"), tool.indexOf("} else {", tool.indexOf("if (dot) {")))
         assertTrue("Dot: the outline of every other Dot card and no fill", dot.contains("containerFill(") && dot.contains(".dotOutlined()") && dot.contains("containerShape(GalleryShape.l)"))
     }
+
+    // ---- how a list is used (backup2-14) ----
+
+    @Test
+    fun theReviewListsSayHowToSelectUntilSomethingIsSelected() {
+        assertEquals("Tap to select. Press and hold to look closer.", CleanupText.SELECT_HINT)
+        assertFalse("no em dash", '\u2014' in CleanupText.SELECT_HINT)
+        val code = SourceScan.code(File(SourceScan.main, "ui/cleanup/ReviewListScreen.kt"))
+        assertTrue("shown for a list with items and while nothing is selected", code.contains("if (ready && all.isNotEmpty() && !selection.active) SelectHint()"))
+        // The hint says what the grid really does: a tap toggles, a long press compares.
+        assertTrue(code.contains("onOpen = { i -> sections.items.getOrNull(i)?.let { selection.toggle(it.id) } }") && code.contains("onLongPress = ::compare"))
+        assertTrue(code.contains("onToggle = { selection.toggle(it.id) }") && code.contains("compare(i)"))
+    }
 }

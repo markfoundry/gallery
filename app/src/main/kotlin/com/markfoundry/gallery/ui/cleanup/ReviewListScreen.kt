@@ -214,6 +214,8 @@ internal fun ReviewListScreen(
                 }
                 // Under the bar whether or not anything is selected (5.36: the disclaimer must stay visible).
                 if (kind == CleanupKind.BLURRY) Disclaimer()
+                // How the list is used, until the first photo is chosen: a tap selects, a long press looks closer.
+                if (ready && all.isNotEmpty() && !selection.active) SelectHint()
                 if (kind == CleanupKind.LARGE && ready && all.isNotEmpty()) {
                     LargeChips(
                         filter,
@@ -347,6 +349,17 @@ private fun ReviewTokens(kind: CleanupKind, content: @Composable () -> Unit) {
 }
 
 private const val REVIEW_COLUMNS = 3
+
+/** "Tap to select. Press and hold to look closer." under the title while nothing is selected: the lists have no checkboxes to say it. */
+@Composable
+private fun SelectHint() {
+    Text(
+        CleanupText.SELECT_HINT,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.fillMaxWidth().padding(start = Spacing.screenMargin, end = Spacing.screenMargin, bottom = Spacing.s),
+    )
+}
 
 /** "Blur is estimated. Check before removing." under the title (5.36). */
 @Composable
