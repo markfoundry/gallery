@@ -6,6 +6,7 @@ import com.markfoundry.gallery.backup.cloud.restore.PhoneRow
 import com.markfoundry.gallery.backup.cloud.restore.PhoneSide
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.gallery.log.Log
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -87,8 +88,9 @@ class PhoneCopies(
 
 /**
  * One look at the phone, shared in a session by what asks "is it on this phone": the thumbnails and originals ([copies], the file itself) and the
- * library's marks and Info ([match]). The library and the ledger are read together and every file's id made, on the reading thread. **Only the
- * very first look is waited for.** Once one is [FRESH_MS] old, the next question still answers from it
+ * library's marks and Info ([match]). The ledger and then the library are read, every file's id made and the copies' and marks' maps made of them,
+ * all on the reading thread. **Only the very first look is waited for**, and a first look that failed is not asked again for [FRESH_MS] (the
+ * questions meanwhile answer at once: not known). Once a look is [FRESH_MS] old, the next question still answers from it
  * at once and starts one read again on a thread of its own ([background]), which replaces it when done (a restore that finished since put files
  * on the phone and the ledger rows that name them); a read again that fails keeps the look in use, and is tried again once [FRESH_MS] has passed
  * once more. [match] prefers the phone as it is now: a look that is due is read again on its own thread, unless a read is going on already, which
@@ -111,7 +113,7 @@ class SessionPhone(
     private val ids = ConcurrentHashMap<Triple<String, Long, Long>, String>()
     private val idOnce: (BackupSource) -> String = { s -> ids.getOrPut(Triple(s.key, s.sizeBytes, s.modifiedMs)) { idOf(s) } }
 
-    /** The library and the ledger as they were read, with every file's id made: no question of this look makes one or reads the phone's library. */
+    /** The library and the ledger as they were read, with every file's id and every map made: no question of this look makes one or waits for one. */
     private inner class Look(sources: List<BackupSource>, ledger: Map<String, BackupRecord>) {
         private val side: PhoneSide = object : PhoneSide by port {
             override fun library(): List<BackupSource> = sources
@@ -120,9 +122,10 @@ class SessionPhone(
         val match = LocalMatch(side, ledger, idOnce)
 
         init {
-            // Every file's id made here, on the reading thread (throws when the session closed meanwhile): the marks, Info and copies this look
-            // answers later never make one (the copies' maps are made of the ids kept, at their first question).
+            // Every file's id and every map made here, on the reading thread (throws when the session closed meanwhile; the look in use then stays):
+            // the marks, Info and copies this look answers later never make one, nor wait behind one question that does.
             match.isHereCheaply("")
+            copies.sourceOf("")
         }
     }
 
@@ -136,21 +139,54 @@ class SessionPhone(
     /** A read again is going on. Under [lock]. */
     private var reading = false
 
+    /** When the first look last failed (none in use yet), or null. Under [first]. */
+    private var firstFailedAt: Long? = null
+
+    /** A look made now: the ledger first (a broken one fails before the library is read), then the library, every id and map. Blocking; throws. */
+    private fun read(): Look {
+        val ledger = records()
+        return Look(port.library(), ledger)
+    }
+
     /** The look in use. The very first is read here (the one wait); one that is due starts a read again on [background] and still answers. */
     private fun current(): Look {
         look?.let { l ->
-            if (claim()) background(Runnable { readAgain() })
+            if (claim()) startReadAgain()
             return l
         }
         synchronized(first) {
             look?.let { return it }
             val t = clock()
-            return Look(port.library(), records()).also {
-                synchronized(lock) {
-                    askedAt = t
-                    look = it
-                }
+            // A first look that failed a moment ago: not asked again yet, so the tiles waiting here do not each read the phone in turn.
+            firstFailedAt?.let { if (t - it < FRESH_MS) throw IOException("the phone could not be read a moment ago") }
+            val made = try {
+                read()
+            } catch (e: Throwable) {
+                firstFailedAt = t
+                throw e
             }
+            firstFailedAt = null
+            synchronized(lock) {
+                askedAt = t
+                look = made
+            }
+            return made
+        }
+    }
+
+    /** The read again [claim]ed, on [background]: nothing it throws (an OutOfMemoryError among them) leaves that thread, and one that cannot start is let go. */
+    private fun startReadAgain() {
+        try {
+            background(Runnable {
+                try {
+                    readAgain()
+                } catch (e: Throwable) {
+                    Log.w(TAG, "readAgain: the look in use stays, ${e.javaClass.simpleName}")
+                }
+            })
+        } catch (e: Throwable) {
+            synchronized(lock) { reading = false }
+            Log.w(TAG, "startReadAgain: not started, ${e.javaClass.simpleName}")
         }
     }
 
@@ -165,7 +201,7 @@ class SessionPhone(
 
     /** The read again the caller claimed. The look it made, or the one in use when it failed (tried again once due). Never throws. */
     private fun readAgain(): Look = try {
-        Look(port.library(), records()).also { synchronized(lock) { look = it } }
+        read().also { synchronized(lock) { look = it } }
     } catch (e: Exception) {
         // The phone, the ledger or the session could not answer: the look in use stays.
         checkNotNull(look)
@@ -199,6 +235,8 @@ class SessionPhone(
     companion object {
         /** How old a look is before it is read again: a restore that finished since is seen this long after, and a read later, at most. */
         const val FRESH_MS = 20_000L
+
+        private const val TAG = "SessionPhone"
 
         /** A read again: on a thread of its own, low priority, that never keeps the process alive. */
         internal fun onLowThread(work: Runnable) {

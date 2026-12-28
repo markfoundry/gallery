@@ -312,11 +312,105 @@ class PhoneCopiesTest {
     fun aSessionsMarksAskThePhoneAgainAfterAFailureAndAFailingLedgerIsNoMatch() {
         val row = phone.add("IMG_6.jpg", bytes(16))
         phone.libraryFails = true
-        val session = SessionPhone({ phone }, { HashMap(records) }, idOf, { "x" })
+        var clock = 1_000L
+        val session = SessionPhone({ phone }, { HashMap(records) }, idOf, { "x" }, { clock })
         assertNull(session.match())
         phone.libraryFails = false
+        clock += SessionPhone.FRESH_MS
         assertTrue(session.match()!!.isHereCheaply(idOf(sourceOf(row.mediaId))))
         assertNull(SessionPhone({ phone }, { throw LedgerFull() }, idOf, { "x" }).match())
+    }
+
+    @Test
+    fun aFirstLookThatFailedIsNotAskedAgainForTwentySecondsAndABrokenLedgerFailsBeforeTheLibrary() {
+        val row = phone.add("IMG_7.jpg", bytes(17))
+        val id = idOf(sourceOf(row.mediaId))
+        var libraryReads = 0
+        var ledgerReads = 0
+        var broken = true
+        val counting = object : PhoneSide by phone {
+            override fun library(): List<BackupSource> = phone.library().also { libraryReads++ }
+        }
+        var clock = 1_000L
+        val session = SessionPhone({ counting }, { ledgerReads++; if (broken) throw LedgerFull() else HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock })
+        // Every tile of the visit asks: one read of the ledger, none of the library, and the rest answer at once (not known).
+        repeat(5) { assertNull(session.copies.uriOf(id)) }
+        assertNull(session.match())
+        assertEquals(1, ledgerReads)
+        assertEquals("a broken ledger fails before the library is read", 0, libraryReads)
+        broken = false
+        clock += SessionPhone.FRESH_MS - 1
+        assertNull(session.copies.uriOf(id))
+        assertEquals(1, ledgerReads)
+        clock += 1
+        assertEquals("content://media/external/images/media/${row.mediaId}", session.copies.uriOf(id))
+        assertEquals(2, ledgerReads)
+        assertEquals(1, libraryReads)
+    }
+
+    @Test
+    fun aReadAgainThatRunsOutOfMemoryOrCannotStartLeavesTheSessionAbleToReadAgain() {
+        val kept = phone.add("IMG_8.jpg", bytes(18))
+        val keptId = idOf(sourceOf(kept.mediaId))
+        val address = "content://media/external/images/media/${kept.mediaId}"
+        var clock = 1_000L
+        var ledgerReads = 0
+        val later = Later()
+        // The maps of a big library do not fit once: on the read again's own thread that must not end the app.
+        val session = SessionPhone({ phone }, { if (++ledgerReads == 2) throw OutOfMemoryError("maps") else HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }, later)
+        assertEquals(address, session.copies.uriOf(keptId))
+        clock += SessionPhone.FRESH_MS
+        assertEquals(address, session.copies.uriOf(keptId))
+        later.runAll()
+        assertEquals("the look in use stays", address, session.copies.uriOf(keptId))
+        clock += SessionPhone.FRESH_MS
+        session.copies.uriOf(keptId)
+        assertEquals("read again once due", 1, later.queue.size)
+        later.runAll()
+        assertEquals(3, ledgerReads)
+        // A thread that cannot start: the question still answers, and the next due one starts a read again.
+        var starts = 0
+        val failingFirst: (Runnable) -> Unit = { r -> if (++starts == 1) throw OutOfMemoryError("unable to create native thread") else later(r) }
+        val other = SessionPhone({ phone }, { HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }, failingFirst)
+        assertEquals(address, other.copies.uriOf(keptId))
+        clock += SessionPhone.FRESH_MS
+        assertEquals(address, other.copies.uriOf(keptId))
+        clock += SessionPhone.FRESH_MS
+        other.copies.uriOf(keptId)
+        assertEquals(1, later.queue.size)
+    }
+
+    @Test
+    fun aReadAgainMakesTheCopiesMapsOnItsThreadNeverOnTheFirstQuestionAfter() {
+        val kept = phone.add("IMG_9.jpg", bytes(19))
+        val keptId = idOf(sourceOf(kept.mediaId))
+        // The library as each read gave it, and the threads that went through it.
+        val walked = java.util.concurrent.CopyOnWriteArrayList<Pair<Int, Thread>>()
+        var reads = 0
+        val watching = object : PhoneSide by phone {
+            override fun library(): List<BackupSource> {
+                val n = ++reads
+                val list = phone.library()
+                return object : AbstractList<BackupSource>() {
+                    override val size get() = list.size
+                    override fun get(index: Int) = list[index]
+                    override fun iterator(): Iterator<BackupSource> = list.iterator().also { walked += n to Thread.currentThread() }
+                }
+            }
+        }
+        var clock = 1_000L
+        val later = Later()
+        val session = SessionPhone({ watching }, { HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }, later)
+        assertEquals("content://media/external/images/media/${kept.mediaId}", session.copies.uriOf(keptId))
+        clock += SessionPhone.FRESH_MS
+        session.copies.uriOf(keptId)
+        val reader = kotlin.concurrent.thread { later.runAll() }
+        reader.join(5_000)
+        walked.clear()
+        assertEquals("content://media/external/images/media/${kept.mediaId}", session.copies.uriOf(keptId))
+        assertTrue(session.match()!!.isHereCheaply(keptId))
+        assertEquals(2, reads)
+        assertEquals("no map of the new look made on a question's thread", emptyList<Pair<Int, Thread>>(), walked.filter { it.first == 2 })
     }
 
     @Test
