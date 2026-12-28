@@ -616,6 +616,41 @@ class RestoreEngineTest {
         assertTrue(states.isEmpty())
         assertTrue(ledger.records(rig.targetId).isEmpty())
         assertTrue(phone.publishes.isEmpty())
+        assertTrue("the hidden row made just before went", phone.pending.isEmpty())
+    }
+
+    @Test
+    fun aRowWhoseUriCouldNotBeSavedGoesAtOnce() {
+        val a = put(1, plain(500, 1))
+        begin(a)
+        var full = false
+        phone.onEvent = { if (it == "create") full = true }
+        val q = queue { f, b -> if (full) throw java.io.IOException("no room") else RestoreQueueFile.writeSynced(f, b) }
+        assertEquals(RestoreStatus.NO_ROOM, engine(queue = q).run().status)
+        assertTrue("the hidden row nothing knows of went", phone.pending.isEmpty())
+        assertEquals("delete", phone.events.last())
+        assertEquals("the queue is as it was", Step.WAITING, queue().load()!!.items.single().step)
+    }
+
+    @Test
+    fun aRestoredFileDeletedSinceIsNoReasonToSkipTheSameBytesOnTryAgain() {
+        val bytes = plain(900, 5)
+        val b = put(2, bytes, name = "IMG_1 copy.jpg", folder = "Pictures/")
+        val a = put(1, bytes)
+        tamper(b, 0)
+        begin(b, a)
+        val first = run()
+        assertEquals(1, first.restored)
+        assertEquals(1, first.failedCount)
+        // The restored copy is deleted on the phone, and b's object is whole again: Try again must restore b, not count it as here.
+        phone.items.remove(phone.copiesOf(bytes).single().mediaId)
+        put(2, bytes, name = "IMG_1 copy.jpg", folder = "Pictures/")
+        queue().retryFailed()
+        val second = run()
+        assertEquals(2, second.restored)
+        assertEquals(0, second.alreadyHere)
+        assertEquals(1, phone.copiesOf(bytes).size)
+        assertEquals(2, phone.publishes.size)
     }
 
     @Test

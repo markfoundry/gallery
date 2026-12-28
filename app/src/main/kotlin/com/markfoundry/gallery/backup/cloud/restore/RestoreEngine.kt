@@ -121,9 +121,6 @@ class RestoreEngine(
     private lateinit var data: QueueData
     private var match: LocalMatch? = null
 
-    /** Hashes of the files this queue restored: a later entry of the same bytes is on the phone now, so it is restored once. */
-    private val restoredHashes = HashSet<String>()
-
     /** Runs the queue as far as it goes and answers the state it ended in. A queue that is not going (stopped, paused, done) is left as it is. */
     fun run(): RestoreState {
         data = queue.load() ?: return RestoreState()
@@ -173,7 +170,6 @@ class RestoreEngine(
             CloudReader.RepoCheck.Closed -> throw Halt(stopped())
         }
         match = LocalMatch(phone, ledger.records(), idOf)
-        for (it in data.items) if (it.step == Step.RESTORED) entryOf(it.id)?.sha256?.lowercase()?.let(restoredHashes::add)
         for (index in data.items.indices) {
             if (data.items[index].step.ended) continue
             stop()?.let { throw Halt(it.status) }
@@ -190,7 +186,7 @@ class RestoreEngine(
         if (q.step == Step.PUBLISHED) {
             return when (val s = look(q.uri!!)) {
                 // The ledger row only for the file exactly as its publish showed it: one edited since is not the object's bytes any more.
-                is RowState.Published -> if (q.shown?.same(s.row) == true && s.row.sizeBytes == q.size) record(index, s.row, null) else shownChanged(index)
+                is RowState.Published -> if (q.shown?.same(s.row) == true && s.row.sizeBytes == q.size) record(index, s.row) else shownChanged(index)
                 // Published, then removed by someone else before its ledger row was written: it was restored all the same.
                 RowState.Gone -> set(index) { it.copy(step = Step.RESTORED) }
                 // Published is saved only after the publish: a row that is still hidden was never shown, and is checked again from its bytes.
@@ -207,7 +203,6 @@ class RestoreEngine(
     }
 
     private fun fresh(index: Int, entry: CloudEntry) {
-        if (entry.sha256?.let { it.lowercase() in restoredHashes } == true) return set(index) { it.copy(step = Step.HERE) }
         when (val found = matcher().find(entry)) {
             is Found.Here -> return here(index, entry, found)
             Found.InTrash -> return set(index) { it.copy(step = Step.IN_TRASH) }
@@ -228,7 +223,13 @@ class RestoreEngine(
         } catch (e: IOException) {
             return fail(index, null, RestoreWhy.NOT_WRITTEN)
         }
-        set(index) { it.copy(step = Step.WRITING, uri = uri, done = 0) }
+        try {
+            set(index) { it.copy(step = Step.WRITING, uri = uri, done = 0) }
+        } catch (e: QueueNotSaved) {
+            throw forgetRow(uri, e)
+        } catch (e: QueueForgotten) {
+            throw forgetRow(uri, e)
+        }
         fetch(index, entry, obj, uri, 0)
     }
 
@@ -323,10 +324,10 @@ class RestoreEngine(
                 Found.NotHere, Found.NeedsDownload -> Unit
             }
         }
-        publish(index, entry, sha)
+        publish(index, entry)
     }
 
-    private fun publish(index: Int, entry: CloudEntry, sha: String?) {
+    private fun publish(index: Int, entry: CloudEntry) {
         val uri = data.items[index].uri!!
         keepDate(index, entry, uri)
         val row = try {
@@ -337,7 +338,7 @@ class RestoreEngine(
         }
         if (row.sizeBytes != entry.size) return shownUnlike(index)
         set(index) { it.copy(step = Step.PUBLISHED, done = entry.size, shown = Shown.of(row)) }
-        record(index, row, sha)
+        record(index, row)
     }
 
     /**
@@ -377,9 +378,8 @@ class RestoreEngine(
     }
 
     /** Design 3.6: the new file maps to the object already in the bucket, so a backup finds it backed up and uploads nothing for it. */
-    private fun record(index: Int, row: PublishedRow, sha: String?) {
+    private fun record(index: Int, row: PublishedRow) {
         recordFile(data.items[index].id, row)
-        sha?.let { restoredHashes += it.lowercase() }
         set(index) { it.copy(step = Step.RESTORED, done = it.size) }
     }
 
@@ -468,6 +468,16 @@ class RestoreEngine(
     private fun fail(index: Int, uri: String?, why: RestoreWhy) {
         if (uri != null) drop(uri)
         set(index) { it.copy(step = Step.FAILED, why = why, uri = null, done = 0) }
+    }
+
+    /** A row made just now whose Uri could not be saved: nothing would know of it after this run, so it goes now. Answers [e] to throw. */
+    private fun forgetRow(uri: String, e: RuntimeException): RuntimeException {
+        try {
+            phone.delete(uri)
+        } catch (_: IOException) {
+            // Android removes a forgotten hidden row after about a week.
+        }
+        return e
     }
 
     private fun drop(uri: String) {

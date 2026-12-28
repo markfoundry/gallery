@@ -221,7 +221,7 @@ class RestoreQueueFile(
             ),
         )
 
-    /** The queue in [o], or null when it is not this destination's, of another version, or not whole. */
+    /** The queue in [o], or null when it is not this destination's, of another version, or not whole (a row it names by anything but a MediaStore Uri, a step that needs a row and names none). */
     private fun parse(o: JSONObject): QueueData? {
         if (o.optInt("v") != VERSION || (stamp != null && o.optString("stamp") != stamp)) return null
         val list = o.getJSONArray("items")
@@ -233,12 +233,16 @@ class RestoreQueueFile(
             val done = i.getLong("done")
             require(size >= 0 && done in 0..size) { "not a size" }
             val shown = i.optJSONArray("shown")?.let { Shown(it.getLong(0), it.getLong(1), it.getLong(2)) }
+            val step = Step.valueOf(i.getString("step"))
+            val uri = i.optString("uri").ifEmpty { null }
+            // A row being written or shown is named by its Uri; only MediaStore's own are ever saved.
+            require(uri?.let(::isMediaUri) ?: (step != Step.WRITING && step != Step.PUBLISHED)) { "not a row" }
             QueuedItem(
-                id, size, Step.valueOf(i.getString("step")), i.optString("uri").ifEmpty { null }, done,
+                id, size, step, uri, done,
                 if (i.has("why")) RestoreWhy.valueOf(i.getString("why")) else null, i.optBoolean("dl"), shown,
             )
         }
-        val orphans = o.optJSONArray("orphans")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+        val orphans = o.optJSONArray("orphans")?.let { a -> (0 until a.length()).map { a.getString(it).also { u -> require(isMediaUri(u)) { "not a row" } } } }.orEmpty()
         return QueueData(
             RestoreStatus.valueOf(o.getString("status")),
             items,
@@ -254,6 +258,11 @@ class RestoreQueueFile(
         const val FILE_NAME = "cloud-restore.json"
 
         private fun isId(text: String) = text.length == 64 && text.all { it in '0'..'9' || it in 'a'..'f' }
+
+        /** A MediaStore row's Uri, as the phone port makes them: a queue that names anything else is not one of ours. */
+        internal fun isMediaUri(text: String) = text.startsWith(MEDIA_URI) && text.length > MEDIA_URI.length && text.none { it.isWhitespace() }
+
+        private const val MEDIA_URI = "content://media/"
 
         private fun rawOf(file: File): JSONObject? = try {
             if (file.isFile) JSONObject(file.readText()).takeIf { it.optInt("v") == VERSION } else null
