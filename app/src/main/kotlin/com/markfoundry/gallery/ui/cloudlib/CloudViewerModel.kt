@@ -101,7 +101,12 @@ object CloudViewerModel {
                 CloudWhy.NEWER_FORMAT -> CloudViewerText.NEWER_FORMAT
                 else -> CloudLibraryText.refusedTitle(refused)
             },
-            if (refused == CloudWhy.NO_CONNECTION) NoticeAction.TRY_AGAIN else NoticeAction.OPEN_BACKUP,
+            // Back up cannot help with "Update the app", and the app has no update path of its own: nothing is offered.
+            when (refused) {
+                CloudWhy.NO_CONNECTION -> NoticeAction.TRY_AGAIN
+                CloudWhy.NEWER_FORMAT -> null
+                else -> NoticeAction.OPEN_BACKUP
+            },
         )
     }
 

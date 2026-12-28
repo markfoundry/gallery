@@ -104,10 +104,10 @@ class CloudViewerModelTest {
         val newer = notice(OpenWhy.REFUSED, CloudWhy.NEWER_FORMAT)!!
         assertEquals(CloudViewerText.NEWER_FORMAT, newer.text)
         assertTrue(newer.text.contains("newer version of ${com.markfoundry.gallery.AppInfo.NAME}"))
-        for (n in listOf(code, newer)) {
-            assertEquals(NoticeAction.OPEN_BACKUP, n.action)
-            assertFalse(n.text.contains("damaged") || n.text.contains("check"))
-        }
+        for (n in listOf(code, newer)) assertFalse(n.text.contains("damaged") || n.text.contains("check"))
+        assertEquals(NoticeAction.OPEN_BACKUP, code.action)
+        // Review of 28 Dec: Open Back up cannot help with "Update the app".
+        assertEquals(null, newer.action)
         // The video says the same through its source's failure.
         val video = CloudViewerModel.noticeFor(OpenWhy.REFUSED, CloudWhy.NEWER_FORMAT, 0, true, 0)!!
         assertEquals(CloudViewerText.NEWER_FORMAT, video.text)
