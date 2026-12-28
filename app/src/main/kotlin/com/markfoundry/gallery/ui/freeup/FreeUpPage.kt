@@ -83,7 +83,12 @@ data class FreeUpUi(
     /** What the journal held in Trash when the result was first read after the move (-1: not read yet): a later difference means the figure under the headline is no longer the move's. */
     val resultInTrash: Int = -1,
     val nowMs: Long = 0,
+    /** The result a tap on Move, Go on or Try again put aside while the confirm is up: Cancel brings it back (see [FreeUpController.cancelMove]). */
+    val held: HeldResult? = null,
 )
+
+/** A result put aside for the confirm, with what goes with it, exactly as it was: the page is the Ready page while the confirm is up, and the result's own once it is cancelled. */
+data class HeldResult(val result: MoveResult, val moveFailed: Boolean, val putBack: PutBackNote?, val resultInTrash: Int)
 
 /**
  * What "Put them back" said. [batch] ties it to the result it was said about (empty: the put back ended the result, and the words stay
@@ -168,14 +173,15 @@ object FreeUpPages {
     /** What is in Trash and what was freed, at the top of the pages that are not busy: the state the engine's journal holds. */
     private fun standing(ui: FreeUpUi, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
         val s = ui.summary
-        if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.STILL_MOVING, NoteTone.WARNING))
+        // The way to Trash is this note's button unless the Trash note below has it (photos in Trash too).
+        if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.stillMoving(s.moving, locale), NoteTone.WARNING, if (s.inTrash == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
         if (s.inTrash > 0) {
             add(FreeUpBlock.Note(FreeUpText.inTrash(s.inTrashBytes, s.trashEndsSec, zone, locale), NoteTone.INFO, listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))
         }
         if (s.freed > 0) {
             add(FreeUpBlock.Note(FreeUpText.freedLine(s.freed, s.freedBytes, locale), NoteTone.NEUTRAL, listOf(act(FreeUpAction.FREED_UP, locale = locale))))
         }
-        addAll(notices(ui, locale, trashAction = s.inTrash == 0))
+        addAll(notices(ui, locale, trashAction = s.inTrash == 0 && s.moving == 0))
     }
 
     /**
@@ -196,8 +202,13 @@ object FreeUpPages {
         } else {
             // Try again asks the engine: a second tap while it does nothing, and the button looks it.
             val action = FreeUpText.refusalAction(refusal, ui.locationAsked)?.let { act(it, locale = locale, enabled = it != FreeUpAction.TRY_AGAIN || !ui.busy) }
-            // Two of them pass by themselves (a backup or an import finishing): a calm note, not a warning.
-            val tone = if (refusal == FreeUpRefusal.BACKUP_RUNNING || refusal == FreeUpRefusal.VAULT_IMPORT_OPEN) NoteTone.INFO else NoteTone.WARNING
+            // Two of them pass by themselves (a backup or an import finishing): a calm note, not a warning. Three are what is not set up yet
+            // (no drive, the cloud, a folder on the phone): nothing went wrong, so they are neutral too.
+            val tone = when (refusal) {
+                FreeUpRefusal.BACKUP_RUNNING, FreeUpRefusal.VAULT_IMPORT_OPEN -> NoteTone.INFO
+                FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.CLOUD_DESTINATION, FreeUpRefusal.ON_THIS_PHONE -> NoteTone.NEUTRAL
+                else -> NoteTone.WARNING
+            }
             add(FreeUpBlock.Note(FreeUpText.refusal(refusal, ui.driveName), tone, listOfNotNull(action)))
         }
         addAll(standing(ui, locale, zone))
@@ -229,11 +240,13 @@ object FreeUpPages {
             add(FreeUpBlock.Text(FreeUpText.nothingEligible(offer.kept, ui.options.effectiveAgeDays)))
         }
         add(FreeUpBlock.Text(FreeUpText.explain(drive)))
-        add(FreeUpBlock.Text(FreeUpText.onlyCopy(drive), quiet = true))
-        add(FreeUpBlock.Text(FreeUpText.cardNote(drive), quiet = true))
+        // What can be lost is not the quietest text on the page: the only copy and the memory card are said as plainly as the rest.
+        add(FreeUpBlock.Text(FreeUpText.onlyCopy(drive)))
+        add(FreeUpBlock.Text(FreeUpText.cardNote(drive)))
         add(FreeUpBlock.Choices)
         val rows = KeptReason.entries.mapNotNull { r -> offer.kept[r]?.takeIf { it > 0 }?.let { FreeUpText.kept(r, it, drive, ui.options.effectiveAgeDays, locale) } }
         if (rows.isNotEmpty()) add(FreeUpBlock.Stays(rows))
+        if ((offer.kept[KeptReason.COPY_JUST_WRITTEN] ?: 0) > 0) add(FreeUpBlock.Text(FreeUpText.recentCopiesHowTo(drive), quiet = true))
         add(FreeUpBlock.Text(FreeUpText.ALWAYS_KEPT, quiet = true))
         if (offer.count > 0) {
             add(FreeUpBlock.Buttons(act(FreeUpAction.CHECK, offer.count, locale, enabled = !ui.busy)))
@@ -268,8 +281,10 @@ object FreeUpPages {
             !c.running && c.queued -> FreeUpText.CHECK_QUEUED
             else -> FreeUpText.checking(c.done, c.total, locale)
         }
-        add(FreeUpBlock.Progress(fraction, line, FreeUpText.checkBytes(c.bytesDone, c.bytesTotal, locale)))
-        add(FreeUpBlock.Buttons(act(FreeUpAction.STOP_CHECK, locale = locale)))
+        val queuedWhy = FreeUpText.CHECK_QUEUED_WHY.takeIf { !c.running && c.queued && !resuming }
+        add(FreeUpBlock.Progress(fraction, line, queuedWhy ?: FreeUpText.checkBytes(c.bytesDone, c.bytesTotal, locale)))
+        // Stop is not the page's accent: the accent says "go on", and the only button here ends the work.
+        add(FreeUpBlock.Buttons(null, listOf(act(FreeUpAction.STOP_CHECK, locale = locale))))
         add(FreeUpBlock.Text(FreeUpText.CHECKING_NOTE, quiet = true))
     }
 
@@ -293,7 +308,7 @@ object FreeUpPages {
                 add(FreeUpBlock.Note(FreeUpText.noMatch(noMatch, locale), NoteTone.WARNING, actions))
             }
             if (s.verified > 0) {
-                add(FreeUpBlock.Text(FreeUpText.readyOnlyCopy(drive)))
+                add(FreeUpBlock.Text(FreeUpText.readyOnlyCopy(drive, s.verified, locale)))
                 FreeUpText.mediaManagement(ui.manage, s.verified, locale)?.let { line ->
                     val actions = if (ui.manage == ManageStatus.NOT_ALLOWED) listOf(act(FreeUpAction.ALLOW_MEDIA_MANAGEMENT, locale = locale)) else emptyList()
                     add(FreeUpBlock.Note(line, NoteTone.NEUTRAL, actions))
@@ -322,7 +337,7 @@ object FreeUpPages {
         val fraction = if (m.total > 0) (m.moved.toFloat() / m.total).coerceIn(0f, 1f) else null
         return buildList {
             add(FreeUpBlock.Progress(fraction, FreeUpText.moving(m.moved, m.total, locale), if (m.stopping) FreeUpText.STOPPING else null))
-            add(FreeUpBlock.Buttons(act(FreeUpAction.STOP_MOVE, locale = locale, enabled = !m.stopping)))
+            add(FreeUpBlock.Buttons(null, listOf(act(FreeUpAction.STOP_MOVE, locale = locale, enabled = !m.stopping))))
             add(FreeUpBlock.Text(FreeUpText.MOVING_NOTE, quiet = true))
         }
     }
@@ -346,6 +361,8 @@ object FreeUpPages {
         // Trash after a late Allow, and what the move said (the counts it saw, "Waiting for Android") no longer says how it ended.
         val waited = r.end == MoveEnd.NO_ANSWER || r.waiting > 0
         val settledLate = waited && nothingWaits
+        // Put them back is offered while the journal holds photos of a move that has a batch, in Trash or still with Android.
+        val putBackOffered = r.batch.isNotEmpty() && (r.moved > 0 || waited) && (s.inTrash > 0 || s.moving > 0)
         // The headline is a live region: a person using a screen reader hears how the move ended without looking for it.
         when {
             // A move that threw says that it stopped and where to look, with no count (a difference of two reads of the journal is not
@@ -362,28 +379,42 @@ object FreeUpPages {
                 val ownLeft = ui.putBack?.takeIf { r.batch.isNotEmpty() && it.batch == r.batch && it.left > 0 }?.left
                 // A batch that settled late is in Trash too, so the move's figure (its first batches' bytes and date) is not the Trash's.
                 val changedSince = ui.resultInTrash >= 0 && ui.resultInTrash != s.inTrash || settledLate
+                val putBackLeft = ownLeft != null && ownLeft < r.moved
                 val sub = when {
-                    ownLeft != null && ownLeft < r.moved ->
-                        if (s.inTrash in 1..ownLeft) FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale) else FreeUpText.someOfThemStillInTrash(ownLeft, locale)
+                    // After a put back that left some: the headline is what is in Trash now, and the move is its history.
+                    putBackLeft -> listOfNotNull(
+                        FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale).takeIf { s.inTrash in 1..ownLeft!! },
+                        FreeUpText.wereMoved(r.moved, locale),
+                    ).joinToString(" ")
                     changedSince -> null
                     ownLeft == null && s.inTrash in 1 until r.moved -> FreeUpText.inTrashNowWillBeFree(s.inTrashBytes, s.trashEndsSec, zone, locale)
                     else -> FreeUpText.willBeFree(r.movedBytes, r.trashEndsSec, zone, locale)
                 }
-                add(FreeUpBlock.Headline(FreeUpText.movedHeadline(r.moved, locale), sub, live = true))
+                val big = if (putBackLeft) FreeUpText.stillInTrashHeadline(ownLeft!!, locale) else FreeUpText.movedHeadline(r.moved, locale)
+                add(FreeUpBlock.Headline(big, sub, live = true))
             }
             // Android has not answered, or photos are still with it: they may be in Trash already, so "nothing was moved" would be a claim.
             // Once a read shows that nothing waits any more they have settled, and where to look is all that is known.
-            waited -> add(FreeUpBlock.Headline(if (settledLate) FreeUpText.MAY_BE_IN_TRASH else FreeUpText.WAITING_FOR_ANDROID, null, live = true))
+            waited -> add(
+                if (settledLate) {
+                    FreeUpBlock.Headline(FreeUpText.MAY_BE_IN_TRASH, FreeUpText.PUT_BACK_FINDS_THEM.takeIf { putBackOffered }, live = true)
+                } else {
+                    FreeUpBlock.Headline(FreeUpText.WAITING_FOR_ANDROID, null, live = true)
+                },
+            )
             r.landedEarlier > 0 -> add(FreeUpBlock.Headline(FreeUpText.NOTHING_NEW_MOVED, null, live = true))
             else -> add(FreeUpBlock.Headline(FreeUpText.nothingMoved(), null, live = true))
         }
+        // A photo that changed before its move was seen and was not put back is in Trash with no checked copy: said straight under the headline,
+        // in the page's loudest tone, and the page does not invite emptying Trash while it stands.
+        if (r.changed > 0) add(FreeUpBlock.Note(FreeUpText.changedAfterCheck(r.changed, locale), NoteTone.WARNING))
         // What "Put them back" said when some are still in Trash (the result stays, with its button, for the rest).
         val inTrashNow = !ui.moveFailed && r.moved + r.landedEarlier > 0
         // A changed photo that was moved before its change was seen, and whose Restore was declined, is in Trash with no checked copy.
         val trashHoldsSome = inTrashNow || r.changed > 0 || ui.moveFailed || settledLate
         addAll(notices(ui, locale, trashAction = !trashHoldsSome))
         val ended = when {
-            ui.moveFailed -> FreeUpText.moveStoppedNote(waitingNow = waitingNow)
+            ui.moveFailed -> FreeUpText.MOVE_STOPPED_NOTE
             r.end == MoveEnd.NO_ANSWER && nothingWaits -> null
             else -> FreeUpText.moveEnded(r, drive, s.verifiedUntilMs, zone, locale)
         }
@@ -399,15 +430,24 @@ object FreeUpPages {
         // A move that threw has no counts to list: nothing of what it says is a figure of its own.
         // What waits for Android is what the journal holds now: after an Allow that landed, "has not answered" and "N are waiting" are false.
         if (!ui.moveFailed) FreeUpText.leftLines(if (nothingWaits) r.copy(waiting = 0) else r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
-        if (settledLate && r.moved > 0) add(FreeUpBlock.Text(FreeUpText.WAITING_SETTLED))
+        if (settledLate && r.moved > 0 && putBackOffered) add(FreeUpBlock.Text(FreeUpText.WAITING_SETTLED))
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
-        if (inTrashNow) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
-        val primary = if (trashHoldsSome) act(FreeUpAction.OPEN_TRASH, locale = locale) else null
+        // Not after a put back (the owner just undid it: the way to delete is no news), and not beside changed photos (the page asks for Restore).
+        if (inTrashNow && r.changed == 0 && ui.putBack == null) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
+        // The accent does not lead to the one step that cannot be undone. Where the page itself sends the owner to Trash (an error, photos that
+        // settled late, changed photos) Open Trash leads; on a clean result it is Done, with Open Trash and Put them back outlined.
+        val leadsToTrash = r.changed > 0 || ui.moveFailed || settledLate
+        val primary = when {
+            leadsToTrash -> act(FreeUpAction.OPEN_TRASH, locale = locale)
+            trashHoldsSome -> act(FreeUpAction.DONE, locale = locale)
+            else -> null
+        }
         val secondary = buildList {
-            if (r.batch.isNotEmpty() && (r.moved > 0 || waited) && (s.inTrash > 0 || s.moving > 0)) {
+            if (trashHoldsSome && !leadsToTrash) add(act(FreeUpAction.OPEN_TRASH, locale = locale))
+            if (putBackOffered) {
                 add(act(FreeUpAction.PUT_BACK, locale = locale, enabled = !ui.busy && ui.putBack?.takeIf { it.batch == r.batch }?.waits != true))
             }
-            add(act(FreeUpAction.DONE, locale = locale))
+            if (primary?.action != FreeUpAction.DONE) add(act(FreeUpAction.DONE, locale = locale))
         }
         add(FreeUpBlock.Buttons(primary, secondary))
     }

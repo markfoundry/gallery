@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.MediaActions
@@ -114,7 +115,6 @@ fun FreedScreen(
                     Column(Modifier.padding(horizontal = Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                         Text(page.headline, style = MaterialTheme.typography.titleMedium)
                         free?.let { Text(FreeUpText.phoneFree(it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        Text(page.whatIsLost, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 item(key = "drives") {
@@ -125,7 +125,8 @@ fun FreedScreen(
             }
             page.sections.forEachIndexed { s, section ->
                 item(key = "s:$s") {
-                    Column(Modifier.padding(horizontal = Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+                    // A drive's heading sits apart from the last row of the one before it, more than a month heading does.
+                    Column(Modifier.padding(start = Spacing.xs, end = Spacing.xs, top = if (s > 0) Spacing.l else 0.dp), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
                         // One drive needs no heading; several do, each with only what is known of it.
                         if (page.sections.size > 1) {
                             Text(section.title, style = MaterialTheme.typography.titleMedium)
@@ -133,6 +134,12 @@ fun FreedScreen(
                         }
                         Text(section.onlyCopy, style = MaterialTheme.typography.bodyMedium)
                         Text(section.howToGetBack, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                // How to get a copy back comes first (above); what a copy is not comes after it, once for every drive.
+                if (s == 0) {
+                    item(key = "lost") {
+                        Text(page.whatIsLost, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Spacing.xs))
                     }
                 }
                 for (month in section.months) {
@@ -164,7 +171,8 @@ private fun FreedRowView(row: FreedRow, onOpenDriveAt: (DriveStart) -> Unit) {
             Text(row.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (row.copy.isNotEmpty()) Text(row.copy, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (open != null) Text(dotCase(open.label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        // The whole row is the button: its label is a hint, not a second accent on every row.
+        if (open != null) Text(dotCase(open.label), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -30,6 +30,8 @@ class FreeUpTextTest {
     private fun everyText(): List<String> = buildList {
         val r = MoveResult(MoveEnd.DONE, moved = 3, movedBytes = 5_000_000, trashEndsSec = 1_800_000_000L, notMoved = 2, changed = 1, inUse = 1, copyMissing = 1, alreadyInTrash = 1, putBack = 1, waiting = 1, batch = "m1", notOffered = 1, landedEarlier = 1)
         for (reason in KeptReason.entries) add(FreeUpText.kept(reason, 5, drive, 30, US))
+        add(FreeUpText.changedAfterCheck(1, US))
+        add(FreeUpText.changedAfterCheck(18, US))
         for (reason in FreeUpRefusal.entries) add(FreeUpText.refusal(reason, drive))
         for (end in CheckEnd.entries) FreeUpText.checkEnded(end, 12, drive, US)?.let(::add)
         for (end in MoveEnd.entries) FreeUpText.moveEnded(r.copy(end = end), drive, 1_800_000_000_000L, UTC, US)?.let(::add)
@@ -46,7 +48,9 @@ class FreeUpTextTest {
         add(FreeUpText.explain(drive))
         add(FreeUpText.onlyCopy(drive))
         add(FreeUpText.cardNote(drive))
-        add(FreeUpText.readyOnlyCopy(drive))
+        add(FreeUpText.readyOnlyCopy(drive, 9_790, US))
+        add(FreeUpText.readyOnlyCopy(drive, 1, US))
+        add(FreeUpText.emptyTrashNow())
         add(FreeUpText.moveTitle(9_790, US))
         add(FreeUpText.moveBody(drive))
         add(FreeUpText.matchHeadline(9_790, US))
@@ -57,7 +61,10 @@ class FreeUpTextTest {
         add(FreeUpText.willBeFree(41_000_000_000L, 1_800_000_000L, UTC, US))
         add(FreeUpText.BACKUP_PAGE_ROW)
         add(FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 1_800_000_000L, UTC, US))
-        add(FreeUpText.someOfThemStillInTrash(50, US))
+        add(FreeUpText.stillInTrashHeadline(50, US))
+        add(FreeUpText.wereMoved(9_790, US))
+        add(FreeUpText.recentCopiesHowTo(drive))
+        add(FreeUpText.CHECK_QUEUED_WHY)
         add(FreeUpText.emptyTrashNow())
         add(FreeUpText.movedHeadline(9_790, US))
         add(FreeUpText.nothingMoved())
@@ -87,9 +94,9 @@ class FreeUpTextTest {
             listOf(
                 FreeUpText.TITLE, FreeUpText.FREED_TITLE, FreeUpText.CHECK_NOTE, FreeUpText.STAYS_HEADING, FreeUpText.CHOICES_HEADING, FreeUpText.KINDS_TITLE,
                 FreeUpText.FOLDERS_TITLE, FreeUpText.FOLDERS_SHEET_TITLE, FreeUpText.FOLDERS_SHEET_BODY, FreeUpText.KEEP_FAVORITES, FreeUpText.KEEP_FAVORITES_BODY,
-                FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, FreeUpText.ALWAYS_KEPT, FreeUpText.COULD_NOT_READ, FreeUpText.COULD_NOT_READ_LIST, FreeUpText.COULD_NOT_READ_SHEET, FreeUpText.MAY_BE_IN_TRASH, FreeUpText.WAITING_SETTLED, FreeUpText.MOVE_STOPPED, FreeUpText.moveStoppedNote(true), FreeUpText.moveStoppedNote(false), FreeUpText.LOCATION_FIRST, FreeUpText.BACKUP_WAIT,
-                FreeUpText.CHECKING_NOTE, FreeUpText.CHECK_QUEUED, FreeUpText.CHECK_PAUSED, FreeUpText.NO_ROOM, FreeUpText.MOVING_NOTE, FreeUpText.STOPPING, FreeUpText.NO_ANSWER,
-                FreeUpText.STILL_MOVING, FreeUpText.NO_MATCH_TITLE, FreeUpText.NO_MATCH_BODY, FreeUpText.FREED_EMPTY,
+                FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, FreeUpText.ALWAYS_KEPT, FreeUpText.COULD_NOT_READ, FreeUpText.COULD_NOT_READ_LIST, FreeUpText.COULD_NOT_READ_SHEET, FreeUpText.MAY_BE_IN_TRASH, FreeUpText.WAITING_SETTLED, FreeUpText.MOVE_STOPPED, FreeUpText.MOVE_STOPPED_NOTE, FreeUpText.PUT_BACK_FINDS_THEM, FreeUpText.LOCATION_FIRST, FreeUpText.BACKUP_WAIT,
+                FreeUpText.CHECKING_NOTE, FreeUpText.CHECK_QUEUED, FreeUpText.CHECK_PAUSED, FreeUpText.CHECK_NO_ROOM, FreeUpText.MOVE_NO_ROOM, FreeUpText.MOVING_NOTE, FreeUpText.STOPPING, FreeUpText.NO_ANSWER,
+                FreeUpText.stillMoving(200, US), FreeUpText.stillMoving(1, US), FreeUpText.NO_MATCH_TITLE, FreeUpText.NO_MATCH_BODY, FreeUpText.FREED_EMPTY,
             ),
         )
         for (reason in Reason.entries) FreeUpText.pausedLine(ScanCondition.Paused(reason))?.let(::add)
@@ -156,7 +163,7 @@ class FreeUpTextTest {
         assertEquals("18 not backed up as they are now", FreeUpText.kept(KeptReason.NOT_BACKED_UP_AS_NOW, 18, drive, 30, US))
         assertEquals("7 changed in the last day", FreeUpText.kept(KeptReason.CHANGED_TODAY, 7, drive, 30, US))
         assertEquals(
-            "40 backed up in the last day or since the phone last started. Restart the phone, or unplug Backup SSD and plug it in again while Free up space is open, then check again after a day",
+            "40 backed up too recently to check",
             FreeUpText.kept(KeptReason.COPY_JUST_WRITTEN, 40, drive, 30, US),
         )
         assertEquals("1 identical to a photo that has the same copy on Backup SSD. Only one of them is offered", FreeUpText.kept(KeptReason.SHARES_A_COPY, 1, drive, 30, US))
@@ -204,7 +211,7 @@ class FreeUpTextTest {
             FreeUpText.refusal(FreeUpRefusal.LOCATION_ACCESS_OFF, drive),
         )
         assertEquals("Finish adding to the Vault first.", FreeUpText.refusal(FreeUpRefusal.VAULT_IMPORT_OPEN, drive))
-        assertEquals("Waiting for the backup to finish.", FreeUpText.refusal(FreeUpRefusal.BACKUP_RUNNING, drive))
+        assertEquals("Waiting for the backup to finish. This page looks again by itself.", FreeUpText.refusal(FreeUpRefusal.BACKUP_RUNNING, drive))
         assertEquals(
             "This backup folder is inside Android/ on the drive, which Android empties with the app it belongs to. Choose another folder for the backup.",
             FreeUpText.refusal(FreeUpRefusal.IN_ANDROID_FOLDER, drive),
@@ -241,7 +248,7 @@ class FreeUpTextTest {
         assertTrue(FreeUpText.checkCanGoOn(CheckEnd.DESTINATION_GONE))
         assertEquals(listOf(CheckEnd.DESTINATION_GONE), CheckEnd.entries.filter { FreeUpText.checkCanGoOn(it) })
         assertEquals("The backup destination changed. Check again.", FreeUpText.checkEnded(CheckEnd.DESTINATION_CHANGED, 0, drive, US))
-        assertEquals("Not enough room on this phone to keep the list.", FreeUpText.checkEnded(CheckEnd.NO_ROOM, 0, drive, US))
+        assertEquals("The check stopped: Free up space could not save its record. If this phone is low on room, free some, then check again.", FreeUpText.checkEnded(CheckEnd.NO_ROOM, 0, drive, US))
         // The endings that need no note.
         for (end in listOf(null, CheckEnd.DONE, CheckEnd.STOPPED, CheckEnd.PAUSED, CheckEnd.BACKUP_RUNNING, CheckEnd.REFUSED)) assertNull("$end", FreeUpText.checkEnded(end, 0, drive, US))
     }
@@ -253,12 +260,37 @@ class FreeUpTextTest {
         assertEquals("41.0 GB can leave this phone.", FreeUpText.canLeave(41_000_000_000L, US))
         assertEquals("22 copies do not match. Those photos stay on this phone.", FreeUpText.noMatch(22, US))
         assertEquals("1 copy does not match. That photo stays on this phone.", FreeUpText.noMatch(1, US))
-        val only = FreeUpText.readyOnlyCopy(drive)
-        assertTrue(only.contains("Nothing happens until you tap Move."))
-        assertTrue(only.contains("They stay in Trash for 30 days, and you can put them back."))
-        assertTrue(only.contains("Empty Trash to get the space now."))
-        assertTrue(only.contains("Backup SSD holds the only copy. Keep it safe."))
+        assertEquals(
+            "Move sends these 9,790 photos and videos on this phone to Trash. They stay there 30 days and you can put them back. When Trash is emptied, Backup SSD holds the only copy. Keep it safe.",
+            FreeUpText.readyOnlyCopy(drive, 9_790, US),
+        )
+        assertEquals(
+            "Move sends this photo or video on this phone to Trash. It stays there 30 days and you can put it back. When Trash is emptied, Backup SSD holds the only copy. Keep it safe.",
+            FreeUpText.readyOnlyCopy(drive, 1, US),
+        )
+        assertEquals("To get the space now, delete them in Trash. Emptying Trash also deletes anything else in it.", FreeUpText.emptyTrashNow())
         assertEquals("Checked until 15 Jan, 8:00 AM. After that, check them again before moving.", FreeUpText.checkedUntil(1_800_000_000_000L, UTC, US).replace(" ", " "))
+    }
+
+    @Test
+    fun theLabelsAndTheLinesOfRoundElevenAreSaidAsWritten() {
+        assertEquals("See them", FreeUpText.actionLabel(FreeUpAction.FREED_UP))
+        assertEquals("Open Back up", FreeUpText.actionLabel(FreeUpAction.BACK_UP_PHOTOS))
+        assertEquals("Open Drives and folders", FreeUpText.actionLabel(FreeUpAction.DRIVES))
+        assertEquals("64 backed up too recently to check", FreeUpText.kept(KeptReason.COPY_JUST_WRITTEN, 64, drive, 30, US))
+        assertEquals(
+            "To check the ones backed up too recently, restart the phone, or unplug Backup SSD and plug it in again while Free up space is open. A copy must also be a day old.",
+            FreeUpText.recentCopiesHowTo(drive),
+        )
+        assertEquals("Waiting to start", FreeUpText.CHECK_QUEUED)
+        assertEquals("If a backup is running, the check starts after it.", FreeUpText.CHECK_QUEUED_WHY)
+        assertEquals("Waiting for the backup to finish. This page looks again by itself.", FreeUpText.BACKUP_WAIT)
+        assertEquals("90 more are in Trash too, from an earlier request that Android answered late.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, landedEarlier = 90), drive, US).single())
+        // The day Trash starts to be emptied, never "emptied on", and the time a check lasts until.
+        assertEquals(
+            "5 items stay on this phone, checked until 15 Jan, 8:00 AM.",
+            FreeUpText.moveEnded(MoveResult(MoveEnd.DECLINED, notMoved = 5), drive, 1_800_000_000_000L, UTC, US),
+        )
     }
 
     @Test
@@ -266,12 +298,20 @@ class FreeUpTextTest {
         assertEquals("Move 9,790 items to Trash?", FreeUpText.moveTitle(9_790, US))
         assertEquals("Move 1 item to Trash?", FreeUpText.moveTitle(1, US))
         val body = FreeUpText.moveBody(drive)
-        assertTrue(body.startsWith("Each one was checked against its copy on Backup SSD."))
-        assertTrue(body.contains("When Trash is emptied, Backup SSD holds the only copy. Keep it safe."))
-        assertTrue(body.contains("you can put them back"))
+        // Short paragraphs: how long and how to undo it, then the only copy, then what was checked.
+        assertEquals(
+            listOf(
+                "They go to Trash for 30 days. Until Trash is emptied you can put them back.",
+                "After that Backup SSD holds the only copy. Keep it safe.",
+                "Each one was checked against its copy on Backup SSD. Favorites and photos in private folders are moved too if you chose to check them.",
+            ),
+            body.split("\n\n"),
+        )
         assertEquals("Move to Trash", FreeUpText.actionLabel(FreeUpAction.CONFIRM_MOVE))
         assertEquals("Cancel", FreeUpText.actionLabel(FreeUpAction.CANCEL_MOVE))
-        assertEquals("Move 9,790 to Trash", FreeUpText.actionLabel(FreeUpAction.MOVE, 9_790, US))
+        // One noun for what leaves the phone, in the button, the title and the result: items. "Copies" are what is on the drive.
+        assertEquals("Move 9,790 items to Trash", FreeUpText.actionLabel(FreeUpAction.MOVE, 9_790, US))
+        assertEquals("Move 1 item to Trash", FreeUpText.actionLabel(FreeUpAction.MOVE, 1, US))
     }
 
     @Test
@@ -293,26 +333,41 @@ class FreeUpTextTest {
     @Test
     fun theResultSaysWhereTheItemsAreAndWhenAndroidEmptiesThem() {
         assertEquals("Moved 9,790 items to Trash.", FreeUpText.movedHeadline(9_790, US))
-        assertEquals("41.0 GB will be free when Trash is emptied, on 15 Jan.", FreeUpText.willBeFree(41_000_000_000L, 1_800_000_000L, UTC, US))
+        assertEquals("41.0 GB will be free when Trash is emptied. Android starts emptying Trash by itself from 15 Jan.", FreeUpText.willBeFree(41_000_000_000L, 1_800_000_000L, UTC, US))
         assertEquals("41.0 GB will be free when Trash is emptied.", FreeUpText.willBeFree(41_000_000_000L, 0, UTC, US))
-        assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied, on 15 Jan.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 1_800_000_000L, UTC, US))
+        assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied. Android starts emptying Trash by itself from 15 Jan.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 1_800_000_000L, UTC, US))
         assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 0, UTC, US))
-        assertEquals("50 of them are still in Trash.", FreeUpText.someOfThemStillInTrash(50, US))
-        assertEquals("1 of them is still in Trash.", FreeUpText.someOfThemStillInTrash(1, US))
-        assertEquals("Empty Trash to get the space now. Android also empties it by itself after 30 days.", FreeUpText.emptyTrashNow())
+        assertEquals("50 items are still in Trash.", FreeUpText.stillInTrashHeadline(50, US))
+        assertEquals("1 item is still in Trash.", FreeUpText.stillInTrashHeadline(1, US))
+        assertEquals("9,790 were moved to Trash.", FreeUpText.wereMoved(9_790, US))
+        assertEquals("To get the space now, delete them in Trash. Emptying Trash also deletes anything else in it.", FreeUpText.emptyTrashNow())
         // There is no "empty now" in Free up space: the Trash screen does that.
         assertTrue(FreeUpAction.entries.none { FreeUpText.actionLabel(it, 1, US).contains("Empty") })
     }
 
     @Test
     fun theRoundSixWordsAreSaidAsWritten() {
-        assertEquals("Some photos are still being settled. Android has not answered yet. Free up space settles them when it opens.", FreeUpText.STILL_MOVING)
-        assertEquals("The move stopped with an error.", FreeUpText.moveStoppedHeadline(waitingNow = false))
+        assertEquals(
+            "200 photos are waiting for Android's answer. If its dialog is open, answer it. This page looks again by itself for a few minutes. They are on this phone or in Trash.",
+            FreeUpText.stillMoving(200, US),
+        )
+        assertEquals(
+            "1 photo is waiting for Android's answer. If its dialog is open, answer it. This page looks again by itself for a few minutes. It is on this phone or in Trash.",
+            FreeUpText.stillMoving(1, US),
+        )
+        assertEquals("The move stopped.", FreeUpText.moveStoppedHeadline(waitingNow = false))
         assertEquals("Waiting for Android", FreeUpText.moveStoppedHeadline(waitingNow = true))
-        assertEquals("Some photos may be in Trash now. Open Trash to see which are there.", FreeUpText.moveStoppedNote(waitingNow = false))
-        assertEquals(FreeUpText.MAY_BE_IN_TRASH, FreeUpText.moveStoppedNote(waitingNow = false))
-        assertEquals("The ones that were waiting for Android are settled now. Open Trash to see which are there.", FreeUpText.WAITING_SETTLED)
-        assertEquals("The move stopped with an error. Some photos may be in Trash now. Open Trash to see which are there.", FreeUpText.moveStoppedNote(waitingNow = true))
+        // The engine's move id is not known here, so no sentence promises that Trash shows which photos are the move's.
+        assertEquals(
+            "An error stopped the move. Some photos may be in Trash now, but this page cannot tell which. Open Trash to look: Restore there puts photos back.",
+            FreeUpText.MOVE_STOPPED_NOTE,
+        )
+        assertEquals("Some photos may be in Trash now.", FreeUpText.MAY_BE_IN_TRASH)
+        assertEquals("Put them back puts back this move's photos that are in Trash.", FreeUpText.PUT_BACK_FINDS_THEM)
+        assertEquals("The ones that were waiting for Android may be in Trash too. Put them back puts back this move's photos that are in Trash.", FreeUpText.WAITING_SETTLED)
+        for (said in listOf(FreeUpText.MOVE_STOPPED_NOTE, FreeUpText.MAY_BE_IN_TRASH, FreeUpText.WAITING_SETTLED, FreeUpText.NO_ANSWER)) {
+            assertFalse(said, said.contains("to see which") || said.contains("settled"))
+        }
         assertEquals("Could not read the list. Leave this page and open it again.", FreeUpText.COULD_NOT_READ_LIST)
         assertEquals("Could not read the list. Close this and open it again.", FreeUpText.COULD_NOT_READ_SHEET)
         // Photos still being settled are not said to be "of this move" (the journal can hold others'), and the way to tap again is
@@ -324,7 +379,7 @@ class FreeUpTextTest {
         // Photos being settled keep the result, so the words are said whatever this tap did (the engine's counts add up to the total).
         assertEquals("Nothing was put back. Some photos are still being settled.", FreeUpText.putBackDone(PutBackResult(0, 0, 0), US, unsettled = true))
         assertEquals(
-            "Nothing was put back. 8 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are. " +
+            "Nothing was put back.\n8 could not be put back: they were deleted from Trash, or put there again later. A deleted one has its only copy on your backup drive, as last checked. " +
                 "Some photos are still being settled.",
             FreeUpText.putBackDone(PutBackResult(0, 8, 0, gone = 8), US, unsettled = true),
         )
@@ -345,26 +400,26 @@ class FreeUpTextTest {
         )
         // Nothing came back but some are still in Trash: the result stays, and the journal is said.
         assertEquals(
-            "Nothing was put back yet. 3 items are still in Trash. Tap Put them back to try again. Some photos are still being settled.",
+            "Nothing was put back yet.\n3 items are still in Trash. Tap Put them back to try again. Some photos are still being settled.",
             FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, unsettled = true),
         )
         assertEquals(
-            "Put back 100 of 300 items. 200 are still in Trash. Tap Put them back again for them. Some photos are still being settled.",
+            "Put back 100 of 300 items.\n200 are still in Trash. Tap Put them back again for them. Some photos are still being settled.",
             FreeUpText.putBackDone(PutBackResult(100, 300, 200), US, unsettled = true),
         )
         assertEquals("Free up space is busy. Try again in a moment.", FreeUpText.putBackDone(PutBackResult(0, 0, 0, busy = true), US, unsettled = true))
         assertEquals("Put back 200 items.", FreeUpText.putBackDone(PutBackResult(200, 200, 0), US))
         // The same answer twice running: no way to put them back again, and where they are instead.
         assertEquals(
-            "Nothing was put back. 3 items are still in Trash. Open Trash to see which are there.",
+            "Nothing was put back.\n3 items are still in Trash. Restore in Trash puts them back.",
             FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, stalled = true),
         )
         assertEquals(
-            "Nothing was put back. 1 item is still in Trash. Open Trash to see which is there.",
+            "Nothing was put back.\n1 item is still in Trash. Restore in Trash puts it back.",
             FreeUpText.putBackDone(PutBackResult(0, 1, 1), US, stalled = true),
         )
         assertEquals(
-            "Nothing was put back. 3 items are still in Trash. Open Trash to see which are there. Some photos are still being settled.",
+            "Nothing was put back.\n3 items are still in Trash. Restore in Trash puts them back. Some photos are still being settled.",
             FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, unsettled = true, stalled = true),
         )
         assertFalse(FreeUpText.putBackDone(PutBackResult(0, 3, 3), US, stalled = true).contains("Tap Put them back"))
@@ -382,29 +437,42 @@ class FreeUpTextTest {
         assertNull(line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 200)))
         // Every batch was asked and some were left (more than Android takes at once): said, never left as if all had moved.
         assertEquals(
-            "2,000 moved to Trash. 500 items stay on this phone, checked until 15 Jan, not moved yet.",
+            "2,000 moved to Trash. 500 items stay on this phone, checked until 15 Jan, 8:00 AM, not moved yet.",
             line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 2_000, notMoved = 500)),
         )
         // What an earlier request of ours put in Trash has its own line: the count here is this move's, never a sum.
         assertEquals(
-            "2,000 moved to Trash. 500 items stay on this phone, checked until 15 Jan, not moved yet.",
+            "2,000 moved to Trash. 500 items stay on this phone, checked until 15 Jan, 8:00 AM, not moved yet.",
             line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 2_000, notMoved = 500, landedEarlier = 5)),
         )
-        assertEquals("200 items stay on this phone, checked until 15 Jan.", line(MoveEnd.DECLINED))
-        assertEquals("The next batch was not allowed. 200 items stay on this phone, checked until 15 Jan.", line(MoveEnd.DECLINED, base.copy(moved = 400)))
+        assertEquals("200 items stay on this phone, checked until 15 Jan, 8:00 AM.", line(MoveEnd.DECLINED))
+        assertEquals("The next batch was not allowed. 200 items stay on this phone, checked until 15 Jan, 8:00 AM.", line(MoveEnd.DECLINED, base.copy(moved = 400)))
         assertEquals(
-            "Stopped: 4,000 moved to Trash. 5,790 items stay on this phone, checked until 15 Jan, not moved yet.",
+            "Stopped: 4,000 moved to Trash. 5,790 items stay on this phone, checked until 15 Jan, 8:00 AM, not moved yet.",
             line(MoveEnd.STOPPED, MoveResult(MoveEnd.STOPPED, moved = 4_000, notMoved = 5_790)),
         )
-        assertEquals("Could not ask Android. Try again.", line(MoveEnd.COULD_NOT_ASK))
-        assertEquals("Android has not answered yet. Open Free up space again to see what moved.", line(MoveEnd.NO_ANSWER))
+        assertEquals("Android's confirmation could not be shown. Try again.", line(MoveEnd.COULD_NOT_ASK))
+        assertEquals("Android has not answered yet. This page looks again by itself for a few minutes.", line(MoveEnd.NO_ANSWER))
         assertEquals("Plug in Backup SSD. Each copy is looked at once more before its photo moves.", line(MoveEnd.DESTINATION_GONE))
         assertEquals("The backup destination changed. Check again.", line(MoveEnd.DESTINATION_CHANGED))
         assertEquals(FreeUpText.LOCATION_FIRST, line(MoveEnd.LOCATION_ACCESS_LOST))
-        assertEquals("Not enough room on this phone to keep the list.", line(MoveEnd.NO_ROOM))
+        assertEquals("The move stopped: Free up space could not save its record. The photos not moved stay on this phone. Free some room, then move again.", line(MoveEnd.NO_ROOM))
         assertEquals("Nothing checked is waiting. Check the copies first.", line(MoveEnd.NOTHING_TO_MOVE))
         assertTrue(line(MoveEnd.BUSY).orEmpty().contains("maybe in another window"))
         for (end in MoveEnd.entries) if (end != MoveEnd.DONE) assertTrue("$end", line(end) != null)
+    }
+
+    @Test
+    fun theWarningForChangedPhotosSaysWhatIsTrueAndWhatToDo() {
+        assertEquals(
+            "1 photo changed after its copy was checked. If it is in Trash it has no checked copy. Restore it in Trash before Trash is emptied.",
+            FreeUpText.changedAfterCheck(1, US),
+        )
+        assertEquals(
+            "18 photos changed after their copies were checked. Any of them in Trash has no checked copy. Restore them in Trash before Trash is emptied.",
+            FreeUpText.changedAfterCheck(18, US),
+        )
+        assertEquals("1,200 photos changed", FreeUpText.changedAfterCheck(1_200, US).substringBefore(" after"))
     }
 
     @Test
@@ -412,28 +480,27 @@ class FreeUpTextTest {
         val r = MoveResult(MoveEnd.DONE, moved = 10, changed = 18, inUse = 2, copyMissing = 3, alreadyInTrash = 3, putBack = 1, waiting = 4, notOffered = 5, landedEarlier = 6)
         assertEquals(
             listOf(
-                "18 changed since the check and have no checked copy now. They are on this phone or in Trash.",
                 "5 are not offered any more, so they were not moved: since the check they were put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
                 "2 are in use by another change and stay on this phone.",
                 "3 did not match their copy on Backup SSD at the last look and stay on this phone.",
                 "Left alone: 3 were already in Trash or are no longer on this phone.",
                 "1 changed while it was moved and was put back.",
-                "6 were moved by an earlier request and are in Trash too.",
-                "4 are waiting for Android. Open Free up space again to see where they ended up.",
+                "6 more are in Trash too, from an earlier request that Android answered late.",
+                "4 are waiting for Android. If its dialog is open, answer it. They are on this phone or in Trash.",
             ),
             FreeUpText.leftLines(r, drive, US),
         )
         assertEquals(emptyList<String>(), FreeUpText.leftLines(MoveResult(MoveEnd.DONE, moved = 10), drive, US))
         assertEquals("1 is not offered any more, so it was not moved: since the check it was put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, notOffered = 1), drive, US).single())
-        assertEquals("1 was moved by an earlier request and is in Trash too.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, landedEarlier = 1), drive, US).single())
+        assertEquals("1 more is in Trash too, from an earlier request that Android answered late.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, landedEarlier = 1), drive, US).single())
     }
 
     @Test
     fun theCardSaysWhatIsGoingOnInTheOrderThatMatters() {
         assertEquals("Checking copies: 1,204 of 9,812", FreeUpText.cardStatus(1_204 to 9_812, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
         assertEquals("41.0 GB checked. Open to finish", FreeUpText.cardStatus(null, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
-        assertEquals("5.0 GB in Trash. Empty it to free the space", FreeUpText.cardStatus(null, 0, 5_000_000_000L, 9_000_000_000L, drive, US))
-        assertEquals("About 9.0 GB is backed up on Backup SSD and can leave this phone", FreeUpText.cardStatus(null, 0, 0, 9_000_000_000L, drive, US))
+        assertEquals("5.0 GB in Trash. Delete them in Trash to free the space", FreeUpText.cardStatus(null, 0, 5_000_000_000L, 9_000_000_000L, drive, US))
+        assertEquals("About 9.0 GB is backed up on Backup SSD. Check the copies to free it.", FreeUpText.cardStatus(null, 0, 0, 9_000_000_000L, drive, US))
         assertNull(FreeUpText.cardStatus(null, 0, 0, 0, drive, US))
     }
 
@@ -484,7 +551,6 @@ class FreeUpTextTest {
         val lines = FreeUpText.leftLines(MoveResult(MoveEnd.DONE, changed = 1, inUse = 1, copyMissing = 1, notOffered = 1), drive, US)
         assertEquals(
             listOf(
-                "1 changed since the check and has no checked copy now. It is on this phone or in Trash.",
                 "1 is not offered any more, so it was not moved: since the check it was put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.",
                 "1 is in use by another change and stays on this phone.",
                 "1 did not match its copy on $drive at the last look and stays on this phone.",
@@ -492,8 +558,8 @@ class FreeUpTextTest {
             lines,
         )
         val many = FreeUpText.leftLines(MoveResult(MoveEnd.DONE, changed = 2, inUse = 2, copyMissing = 2), drive, US)
-        assertEquals("2 are in use by another change and stay on this phone.", many[1])
-        assertEquals("2 did not match their copy on $drive at the last look and stay on this phone.", many[2])
+        assertEquals("2 are in use by another change and stay on this phone.", many[0])
+        assertEquals("2 did not match their copy on $drive at the last look and stay on this phone.", many[1])
         assertEquals("1 item stays on this phone.", FreeUpText.moveEnded(MoveResult(MoveEnd.DECLINED, notMoved = 1), drive, 0, UTC, US))
     }
 
@@ -502,7 +568,7 @@ class FreeUpTextTest {
         val r = MoveResult(MoveEnd.STOPPED, moved = 3, landedEarlier = 2, notMoved = 5)
         // The headline says "Moved 3": the line under it says 3 too, and the 2 that an earlier request moved have their own line.
         assertEquals("Stopped: 3 moved to Trash. 5 items stay on this phone, not moved yet.", FreeUpText.moveEnded(r, drive, 0, UTC, US))
-        assertEquals("2 were moved by an earlier request and are in Trash too.", FreeUpText.leftLines(r, drive, US).single())
+        assertEquals("2 more are in Trash too, from an earlier request that Android answered late.", FreeUpText.leftLines(r, drive, US).single())
         // Nothing left over: no claim about the rest.
         assertEquals("Stopped: 3 moved to Trash.", FreeUpText.moveEnded(r.copy(notMoved = 0), drive, 0, UTC, US))
     }
@@ -518,41 +584,66 @@ class FreeUpTextTest {
     }
 
     @Test
+    fun theThreeCountsOfAPutBackAreALineEachAndTheOnlyCopyOfADeletedOneIsAPastCheck() {
+        val said = FreeUpText.putBackDone(PutBackResult(100, 300, 150, gone = 50), US, drive = drive)
+        assertEquals(
+            listOf(
+                "Put back 100 of 300 items.",
+                "50 could not be put back: they were deleted from Trash, or put there again later. A deleted one has its only copy on Backup SSD, as last checked.",
+                "150 are still in Trash. Tap Put them back again for them.",
+            ),
+            said.split("\n"),
+        )
+        assertEquals(
+            "Put back 4 of 5 items.\n1 could not be put back: it was deleted from Trash, or put there again later. If it was deleted, its only copy is on Backup SSD, as last checked.",
+            FreeUpText.putBackDone(PutBackResult(4, 5, 0, gone = 1), US, drive = drive),
+        )
+        // What is being settled follows the last count on its own line's end.
+        assertEquals(
+            listOf("Put back 4 of 5 items.", "1 is still in Trash. Tap Put them back again for it. Some photos are still being settled."),
+            FreeUpText.putBackDone(PutBackResult(4, 5, 1), US, unsettled = true).split("\n"),
+        )
+        // The copy is a past check, never "is there now": the drive is not looked at here. No name known: the words the page uses.
+        assertTrue(said, !said.contains(" now"))
+        assertTrue(FreeUpText.putBackDone(PutBackResult(0, 2, 0, gone = 2), US).contains("only copy on your backup drive, as last checked."))
+    }
+
+    @Test
     fun aPutBackSaysHowManyOfHowManyAndNeverAll() {
         assertEquals("Put back 5 items.", FreeUpText.putBackDone(PutBackResult(5, 5, 0), US))
         assertEquals("Put back 1 item.", FreeUpText.putBackDone(PutBackResult(1, 1, 0), US))
         // Some are still in Trash (a request was declined, or Android takes 200 a time): said so, with the way to the rest.
-        assertEquals("Put back 200 of 500 items. 300 are still in Trash. Tap Put them back again for them.", FreeUpText.putBackDone(PutBackResult(200, 500, 300), US))
-        assertEquals("Put back 4 of 5 items. 1 is still in Trash. Tap Put them back again for it.", FreeUpText.putBackDone(PutBackResult(4, 5, 1), US))
+        assertEquals("Put back 200 of 500 items.\n300 are still in Trash. Tap Put them back again for them.", FreeUpText.putBackDone(PutBackResult(200, 500, 300), US))
+        assertEquals("Put back 4 of 5 items.\n1 is still in Trash. Tap Put them back again for it.", FreeUpText.putBackDone(PutBackResult(4, 5, 1), US))
         // Gone only: said with the engine's own words (an item can be still in Trash, but changed, or put there again with a new date: never "gone" alone), and nothing is said to be in Trash or put back again.
-        assertEquals("Put back 5 of 8 items. 3 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are.", FreeUpText.putBackDone(PutBackResult(5, 8, 0, gone = 3), US))
-        assertEquals("Put back 7 of 8 items. 1 is no longer in Trash as Free up space left it (deleted, or moved there again), so it stays as it is.", FreeUpText.putBackDone(PutBackResult(7, 8, 0, gone = 1), US))
-        assertEquals("Nothing was put back. 8 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are.", FreeUpText.putBackDone(PutBackResult(0, 8, 0, gone = 8), US))
+        assertEquals("Put back 5 of 8 items.\n3 could not be put back: they were deleted from Trash, or put there again later. A deleted one has its only copy on your backup drive, as last checked.", FreeUpText.putBackDone(PutBackResult(5, 8, 0, gone = 3), US))
+        assertEquals("Put back 7 of 8 items.\n1 could not be put back: it was deleted from Trash, or put there again later. If it was deleted, its only copy is on your backup drive, as last checked.", FreeUpText.putBackDone(PutBackResult(7, 8, 0, gone = 1), US))
+        assertEquals("Nothing was put back.\n8 could not be put back: they were deleted from Trash, or put there again later. A deleted one has its only copy on your backup drive, as last checked.", FreeUpText.putBackDone(PutBackResult(0, 8, 0, gone = 8), US))
         // Gone and still in Trash: both counts, and only the ones still in Trash get the way to put them back.
         assertEquals(
-            "Nothing was put back yet. 3 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are. 5 items are still in Trash. Tap Put them back to try again.",
+            "Nothing was put back yet.\n3 could not be put back: they were deleted from Trash, or put there again later. A deleted one has its only copy on your backup drive, as last checked.\n5 items are still in Trash. Tap Put them back to try again.",
             FreeUpText.putBackDone(PutBackResult(0, 8, 5, gone = 3), US),
         )
         // All three: what came back, what was gone, what is still in Trash. They add up to the total the engine asked for.
         assertEquals(
-            "Put back 200 of 500 items. 50 are no longer in Trash as Free up space left them (deleted, or moved there again), so they stay as they are. 250 are still in Trash. Tap Put them back again for them.",
+            "Put back 200 of 500 items.\n50 could not be put back: they were deleted from Trash, or put there again later. A deleted one has its only copy on your backup drive, as last checked.\n250 are still in Trash. Tap Put them back again for them.",
             FreeUpText.putBackDone(PutBackResult(200, 500, 250, gone = 50), US),
         )
         assertEquals(
-            "Put back 4 of 6 items. 1 is no longer in Trash as Free up space left it (deleted, or moved there again), so it stays as it is. 1 is still in Trash. Tap Put them back again for it.",
+            "Put back 4 of 6 items.\n1 could not be put back: it was deleted from Trash, or put there again later. If it was deleted, its only copy is on your backup drive, as last checked.\n1 is still in Trash. Tap Put them back again for it.",
             FreeUpText.putBackDone(PutBackResult(4, 6, 1, gone = 1), US),
         )
         // Busy says only that: no count is claimed from a result that asked nothing.
         assertEquals("Free up space is busy. Try again in a moment.", FreeUpText.putBackDone(PutBackResult(0, 0, 0, busy = true, gone = 2), US))
-        assertEquals("Nothing was put back yet. 500 items are still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 500, 500), US))
-        assertEquals("Nothing was put back yet. 1 item is still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 1, 1), US))
+        assertEquals("Nothing was put back yet.\n500 items are still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 500, 500), US))
+        assertEquals("Nothing was put back yet.\n1 item is still in Trash. Tap Put them back to try again.", FreeUpText.putBackDone(PutBackResult(0, 1, 1), US))
         assertEquals("Nothing was put back.", FreeUpText.putBackDone(PutBackResult(0, 0, 0), US))
         assertEquals("Free up space is busy. Try again in a moment.", FreeUpText.putBackDone(PutBackResult(0, 0, 0, busy = true), US))
     }
 
     @Test
     fun theFreedRowsSayWhenTheGoneWasNoticedNotWhenTrashWasEmptied() {
-        assertEquals("2.0 MB, noticed gone on 15 Jan", FreeUpText.freedRow(2_000_000, 1_800_000_000_000L, UTC, US))
+        assertEquals("2.0 MB, left Trash by 15 Jan", FreeUpText.freedRow(2_000_000, 1_800_000_000_000L, UTC, US))
     }
 
     @Test

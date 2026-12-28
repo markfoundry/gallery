@@ -68,12 +68,12 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
     private val readyCounts = counts(verified = 9_790, verifiedBytes = 41_000_000_000L)
     private val refusalOf: FreeUpRefusal? = FreeUpRefusal.entries.firstOrNull { name == "blocked-" + it.name.lowercase().replace("_", "") }
     private var summaryNow: FreeUpSummary = when (name) {
-        "ready", "moving", "ready-confirm", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost", "result-putbackrest", "result-putbackgone", "result-threw", "result-threw-waiting", "result-noroom",
+        "ready", "moving", "ready-confirm", "result", "result-declined", "result-stopped", "result-couldnotask", "result-noanswer", "result-changed", "result-late", "result-rest", "result-locationlost", "result-putbackrest", "result-putbackgone", "result-threw", "result-threw-waiting", "result-noroom",
         "ready-android11", "ready-allowed",
         -> readyCounts
         "ready-mismatch" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
         "ready-nomatch" -> counts(noMatch = mapOf(FreeUpWhy.COPY_MISSING to 12, FreeUpWhy.COPY_DIFFERENT to 10), backUpAgain = 22)
-        "choose-intrash", "result", "card-trash" -> counts(inTrash = 9_790, inTrashBytes = 41_000_000_000L)
+        "choose-intrash", "card-trash" -> counts(inTrash = 9_790, inTrashBytes = 41_000_000_000L)
         "choose-freed", "freed", "freed-two-drives", "card-offer-freed" -> counts(freed = 9_790, freedBytes = 41_000_000_000L)
         "host-ready" -> counts(verified = 9_790, verifiedBytes = 41_000_000_000L, freed = 12, freedBytes = 50_000_000L)
         "choose-both" -> counts(inTrash = 120, inTrashBytes = 480_000_000L, freed = 9_790, freedBytes = 41_000_000_000L)
@@ -88,7 +88,7 @@ internal class ScenarioEngine(val name: String) : FreeUpEngine {
         refusalOf != null && refusalOf != FreeUpRefusal.NOT_CONNECTED -> null
         name == "choose-nothing" -> offer(count = 0, bytes = 0, kept = mapOf(KeptReason.RECENT to 1_340, KeptReason.FAVOURITE to 212, KeptReason.ID_DATA to 96))
         name == "choose-empty" -> offer(count = 0, bytes = 0, backedUp = 0, kept = emptyMap())
-        name == "choose-freed" || name == "result" || name == "choose-intrash" || name == "freed" -> offer(count = 0, bytes = 0, backedUp = 0, kept = emptyMap())
+        name == "choose-freed" || name == "choose-intrash" || name == "freed" -> offer(count = 0, bytes = 0, backedUp = 0, kept = emptyMap())
         name == "choose-unreadable" -> null
         else -> offer()
     }
