@@ -67,4 +67,18 @@ class OpenWithTaskTest {
         // The button's label names the app through AppInfo only.
         assertTrue(code("OpenInApp.kt").contains("\"Open in \${AppInfo.NAME}\""))
     }
+
+    @Test
+    fun theAppsOwnFilesAreDroppedBeforeAnythingIsShownOrHandedOn() {
+        val dir = "src/main/kotlin/com/markfoundry/gallery/ui/open/"
+        val activity = File(dir + "OpenWithActivity.kt").readText()
+        // The filter sits on the list the screen gets, so Share and Open with never see a rejected Uri.
+        assertTrue(activity.contains(".filterNot { own.rejects(it.uri) }"))
+        assertTrue(activity.indexOf("filterNot { own.rejects") < activity.indexOf("setContent"))
+        // A MediaStore row that points into the app's folders is dropped when the screen reads it, and an unreadable item offers no Share.
+        val screen = File(dir + "OpenWithScreen.kt").readText()
+        assertTrue(screen.contains("OwnFiles.of(context).rejectsPath(data)"))
+        assertTrue(screen.contains("if (!current.gone && CoveredPage.offers(PageAction.SHARE, currentCovered))"))
+        assertTrue(screen.contains("if (!current.gone && CoveredPage.offers(PageAction.OPEN_WITH, currentCovered))"))
+    }
 }

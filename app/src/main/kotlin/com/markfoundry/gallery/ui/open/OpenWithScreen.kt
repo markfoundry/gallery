@@ -270,10 +270,10 @@ internal fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, startIndex
                     ).joinToString(" · ")
                     if (sub.isNotEmpty()) Text(sub, color = colors.contentVariant, style = MaterialTheme.typography.bodySmall, maxLines = 1)
                 }
-                if (CoveredPage.offers(PageAction.SHARE, currentCovered)) {
+                if (!current.gone && CoveredPage.offers(PageAction.SHARE, currentCovered)) {
                     ToolbarIconButton(ToolbarAction("Share", Icons.Outlined.Share, { HandOff.share(context, listOf(current.uri), current.mime) }), tint = colors.content)
                 }
-                if (CoveredPage.offers(PageAction.OPEN_WITH, currentCovered)) {
+                if (!current.gone && CoveredPage.offers(PageAction.OPEN_WITH, currentCovered)) {
                     ToolbarIconButton(ToolbarAction("Open with another app", Icons.AutoMirrored.Outlined.OpenInNew, { HandOff.openWith(context, current.uri, current.mime) }), tint = colors.content)
                 }
             }
@@ -349,25 +349,30 @@ private fun resolve(context: Context, inc: Incoming, index: Int): Opened {
     val providerType = decodeOrNull { resolver.getType(uri) }
     val sniffed = head?.let(FormatSniffer::sniff)
     val mime = OpenRequests.mime(inc.mime, providerType, name, sniffed?.format?.mimes?.first()) ?: "application/octet-stream"
-    val (folder, bucket) = folderOf(context, uri)
+    val (folder, bucket, data) = folderOf(context, uri)
+    // A MediaStore row that points into this app's own folders is not a photo another app can hand over (OwnFiles).
+    if (data != null && OwnFiles.of(context).rejectsPath(data)) return Opened(Uri.EMPTY, "application/octet-stream", "", 0L, null, gone = true, index = index)
     val kind = FormatSupport.kindOf(mime, name)
     val libraryId = if (head != null && (kind == FormatKind.IMAGE || kind == FormatKind.VIDEO)) OpenInApp.libraryIdOf(context, inc.uri) else null
     return Opened(uri, mime, name, size, kind, gone = head == null, index = index, animated = sniffed?.animated, folder = folder, bucket = bucket, libraryId = libraryId)
 }
 
-/** The library folder and album name of a handed-over [uri], or "" and "" when it does not say (docs/PRIVATE-BLUR.md). */
-private fun folderOf(context: Context, uri: Uri): Pair<String, String> {
+/**
+ * The library folder and album name of a handed-over [uri], or "" and "" when it does not say (docs/PRIVATE-BLUR.md), and for a
+ * MediaStore row the path of its file (null when MediaStore would not say).
+ */
+private fun folderOf(context: Context, uri: Uri): Triple<String, String, String?> {
     if (uri.authority == MediaStore.AUTHORITY) {
         val row = decodeOrNull {
-            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME), null, null, null)?.use { c ->
-                if (c.moveToFirst()) OpenFolders.normalized(c.getString(0)) to c.getString(1).orEmpty() else null
+            context.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME, MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
+                if (c.moveToFirst()) Triple(OpenFolders.normalized(c.getString(0)), c.getString(1).orEmpty(), c.getString(2)) else null
             }
         }
-        return row ?: ("" to "")
+        return row ?: Triple("", "", null)
     }
     val id = decodeOrNull { DocumentsContract.getDocumentId(uri) }
     val path = OpenFolders.ofDocument(uri.authority, id).orEmpty()
-    return path to path.trimEnd('/').substringAfterLast('/')
+    return Triple(path, path.trimEnd('/').substringAfterLast('/'), null)
 }
 
 /** Share and Open with for handed-over files (only what the sender granted is passed on; no persistable grant). */
