@@ -5,7 +5,12 @@ import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import androidx.media3.common.PlaybackException
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -89,14 +94,12 @@ class CloudPlayerTest {
         }
         val video = source("ui/cloudlib/CloudVideo.kt")
         val bind = video.substring(video.indexOf("fun bind(")).substringBefore("\n    }")
-        assertTrue("only the media library's address is played from the phone, through a content source", bind.contains("if (CloudVideoPhone.plays(phone)) {") && bind.contains("ProgressiveMediaSource.Factory { ContentDataSource(app) }"))
+        assertTrue("only the media library's address is played from the phone, through a content source", bind.contains("if (flags.fromPhone) {") && bind.contains("ProgressiveMediaSource.Factory { ContentDataSource(app) }"))
         val error = video.substring(video.indexOf("override fun onPlayerError(")).substringBefore("override fun onVideoSizeChanged(")
-        assertTrue("the player follows CloudVideoErrors.after: $error", error.contains("when (val step = CloudVideoErrors.after(fromPhone && id != null, error.errorCode, error)) {") &&
-            error.contains("bind(id, allowMeteredNow, durationMs, phone = null, startMs = player.currentPosition.coerceAtLeast(0))") && error.contains("unplayable = step.unplayable") && error.contains("phoneFailed = true"))
+        assertTrue("the player follows VideoFlags.after: $error", error.contains("val next = flags.after(error.errorCode, error)") &&
+            error.contains("bind(id, allowMeteredNow, durationMs, phone = null, startMs = player.currentPosition.coerceAtLeast(0), then = next.flags)") && error.contains("flags = next.flags"))
         val viewer = source("ui/cloudlib/CloudViewer.kt")
-        val settled = viewer.substring(viewer.indexOf("if (target !== HELD) {")).substringBefore("\n            }")
-        assertTrue(settled, settled.indexOf("library.originals.onPhone(it)") in 0 until settled.indexOf("player.bind(playing,"))
-        assertTrue(settled, settled.contains("player.bind(playing, playing != null && playing in allowed.value, phone = phone)"))
+        assertTrue("the settled page's video asks the phone first", viewer.contains("bindEach(snapshotFlow { if (!started.value) HELD else video?.takeUnless { veil.covers(it, isPrivate) } }, library.originals::onPhone) { playing, phone ->\n                player.bind(playing, playing != null && playing in allowed.value, phone = phone)"))
         val photo = viewer.substring(viewer.indexOf("page = PhotoPage.Opening(0, facts.sizeBytes)\n"))
         val askPhone = photo.indexOf("val phoneUri = library.originals.onPhone(id)\n        phoneUri?.let { uri -> decodePhone(context, uri, screenPx) }")
         assertTrue("the photo asks the phone before the bucket", askPhone in 0 until photo.indexOf("library.originals.photo(id, allow)"))
@@ -105,31 +108,91 @@ class CloudPlayerTest {
     }
 
     /**
-     * docs/CLOUD_BACKUP.md 13.10: only a phone file that could not be READ (Media3's I/O codes) plays the bucket's copy; one the player cannot decode
-     * stops with "cannot play" and asks the bucket nothing (the same bytes would fail the same way, and "damaged" would be wrong for a fine file).
+     * docs/CLOUD_BACKUP.md 13.10 (review of 29 Dec): only a failure of the file's own format (parsing, decoding the stream) is "cannot play", from
+     * the phone or the bucket, and asks the bucket nothing; anything else from the phone's file (I/O, a decoder the phone could not make or took back,
+     * the audio track, the rest) plays the bucket's copy from the same place, and from the bucket keeps its old words.
      */
     @Test
-    fun aPhoneFileThatCannotBeReadPlaysTheBucketsCopyAndOneThatCannotBeDecodedStops() {
-        val reads = listOf(
+    fun onlyAFormatTheFileHasIsCannotPlayAndAnythingElseFromThePhonePlaysTheBucketsCopy() {
+        val format = listOf(
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED, PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        )
+        val other = listOf(
+            PlaybackException.ERROR_CODE_UNSPECIFIED, PlaybackException.ERROR_CODE_TIMEOUT, PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK,
             PlaybackException.ERROR_CODE_IO_UNSPECIFIED, PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND, PlaybackException.ERROR_CODE_IO_NO_PERMISSION,
-            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED, PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+            PlaybackException.ERROR_CODE_DRM_UNSPECIFIED, PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED,
         )
-        val decodes = listOf(
-            PlaybackException.ERROR_CODE_DECODING_FAILED, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED, PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
-            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED, PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED, PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
-        )
-        for (code in reads) {
-            assertEquals("$code", VideoStep.FromBucket, CloudVideoErrors.after(true, code, IOException("gone")))
-            assertEquals("the bucket's own read error stops as before: $code", VideoStep.Stop(null, unplayable = false), CloudVideoErrors.after(false, code, IOException("x")))
+        val phone = VideoFlags.bound("content://media/external/video/media/12")
+        val bucket = VideoFlags.bound(null)
+        assertTrue(phone.fromPhone)
+        assertFalse(bucket.fromPhone)
+        for (code in format) {
+            assertTrue("$code", CloudVideoErrors.isFormat(code))
+            assertEquals("$code", VideoNext(phone.copy(failed = true, unplayable = true), fromBucket = false), phone.after(code, null))
+            assertEquals("$code", VideoNext(bucket.copy(failed = true, unplayable = true), fromBucket = false), bucket.after(code, null))
         }
-        for (code in decodes) {
-            assertEquals("$code", VideoStep.Stop(null, unplayable = true), CloudVideoErrors.after(true, code, null))
-            assertEquals("$code", VideoStep.Stop(null, unplayable = true), CloudVideoErrors.after(false, code, null))
+        for (code in other) {
+            assertFalse("$code", CloudVideoErrors.isFormat(code))
+            assertEquals("$code", VideoNext(VideoFlags(fromPhone = false, phoneFailed = true), fromBucket = true), phone.after(code, IOException("x")))
+            assertEquals("the bucket's own keeps the old words: $code", VideoNext(bucket.copy(failed = true), fromBucket = false), bucket.after(code, IOException("x")))
         }
         val offline = ChunkSourceException(OpenWhy.OFFLINE)
-        assertEquals("a part not saved says its reason", VideoStep.Stop(offline, unplayable = false), CloudVideoErrors.after(false, PlaybackException.ERROR_CODE_IO_UNSPECIFIED, IOException("load", offline)))
+        assertEquals("a part not saved says its reason", VideoNext(bucket.copy(failed = true, failure = offline), false), bucket.after(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, IOException("load", offline)))
         val viewer = source("ui/cloudlib/CloudViewer.kt")
         assertTrue(viewer.contains("CloudViewerModel.videoNotice(player.failure, player.unplayable, player.phoneFailed, facts.sizeBytes, part = player.renderedId == id)"))
+    }
+
+    /**
+     * The phone's file failing then the bucket's being offline: the flags the fallback binds with keep "the phone's did not play" through the bind,
+     * so the page says the phone's copy cannot be played (not "not saved"); Try again keeps it; a new video starts clean.
+     */
+    @Test
+    fun theFallbackKeepsThePhonesFailureThroughItsBindAndTheNoticeSaysSo() {
+        val phone = VideoFlags.bound("content://media/external/video/media/12")
+        val next = phone.after(PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND, IOException("gone"))
+        assertTrue(next.fromBucket)
+        assertTrue("bound with the error's flags", next.flags.phoneFailed && !next.flags.fromPhone)
+        val stopped = next.flags.after(PlaybackException.ERROR_CODE_IO_UNSPECIFIED, IOException("load", ChunkSourceException(OpenWhy.OFFLINE))).flags
+        assertTrue(stopped.failed && stopped.phoneFailed)
+        assertEquals(CloudViewerText.PHONE_VIDEO_OFFLINE, CloudViewerModel.videoNotice(stopped.failure, stopped.unplayable, stopped.phoneFailed, 1, part = false)!!.text)
+        assertEquals("Try again keeps where it plays from", VideoFlags(fromPhone = false, phoneFailed = true), stopped.again())
+        assertEquals("a new video starts clean", VideoFlags(), VideoFlags.bound(null))
+        assertFalse("an address of another app is not played from the phone", VideoFlags.bound("content://com.other/a").fromPhone)
+        val video = source("ui/cloudlib/CloudVideo.kt")
+        assertTrue("the player binds with exactly those flags", video.contains("then = next.flags)") && video.contains("flags = then ?: VideoFlags.bound(phone)"))
+    }
+
+    /**
+     * Review of 29 Dec: a page covered while its phone file is being asked is never bound (a private video did not start for a moment behind its
+     * cover): the next target drops the old one. A held player is left as it is.
+     */
+    @Test
+    fun aPageCoveredWhileItsPhoneFileIsAskedIsNeverBound() = runBlocking {
+        val targets = kotlinx.coroutines.flow.MutableStateFlow<Any?>("v")
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<String?>()
+        val binds = java.util.concurrent.CopyOnWriteArrayList<Pair<String?, String?>>()
+        val job = launch(Dispatchers.Default) {
+            bindEach(targets, { asked.complete(Unit); answer.await() }) { playing, phone -> binds += playing to phone }
+        }
+        asked.await()
+        targets.value = null
+        // The cover is taken in before the phone answers (it came during the wait).
+        delay(200)
+        answer.complete("content://media/external/video/media/1")
+        withTimeout(5_000) { while (binds.isEmpty()) delay(10) }
+        delay(100)
+        assertEquals("only the cover's empty bind", listOf<Pair<String?, String?>>(null to null), binds.toList())
+        targets.value = HELD
+        delay(100)
+        assertEquals("held: nothing bound", 1, binds.size)
+        job.cancel()
     }
 
     /** The phone's own photo is decoded on an I/O thread, never the caller's, and a file that fails in any way is no picture (the bucket's copy then). */

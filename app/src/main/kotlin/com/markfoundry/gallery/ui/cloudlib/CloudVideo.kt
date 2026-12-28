@@ -109,27 +109,63 @@ object CloudVideoBuffer {
 object CloudVideoErrors {
     fun atOnce(error: Throwable?): Boolean = CloudViewerModel.chunkFailure(error)?.why.let { it == OpenWhy.OFFLINE || it == OpenWhy.NEEDS_METERED }
 
-    /** A failure to read the file: Media3's I/O codes (`PlaybackException.ERROR_CODE_IO_*`, 2000 to 2999), not its parsing or decoding ones. */
-    fun isRead(errorCode: Int): Boolean = errorCode in 2000..2999
+    /**
+     * A failure of the file's own format: Media3's parsing codes and the decoding ones about the stream itself. A decoder that could not be made or
+     * asked (4001, 4002) or was taken back (4006) is about the phone's resources, not the file; nor are the I/O, audio track, DRM and other codes.
+     */
+    fun isFormat(errorCode: Int): Boolean = errorCode in FORMAT
+
+    private val FORMAT = setOf(
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
+        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    )
+}
+
+/**
+ * What the cloud player knows of the video loaded now, as one value: each change is a pure step ([bound], [again], [after]), so what the page says
+ * after an error, a fallback and a new bind is tested on the JVM.
+ */
+data class VideoFlags(
+    /** It plays from the phone's own file, not the bucket. */
+    val fromPhone: Boolean = false,
+    /** The phone's own file could not be played, so the bucket's copy plays ([CloudViewerText.PHONE_VIDEO_OFFLINE] when that cannot be read either). */
+    val phoneFailed: Boolean = false,
+    val failed: Boolean = false,
+    /** The reason the source gave, when it did; none: the copy did not pass its check (the words for a damaged copy then). */
+    val failure: ChunkSourceException? = null,
+    /** The player cannot decode it (its format): it stopped, and the bucket was not asked again. */
+    val unplayable: Boolean = false,
+) {
+    /** Prepared again where it stopped (Try again, the screen back on): the failure goes, where it plays from stays. */
+    fun again(): VideoFlags = copy(failed = false, failure = null, unplayable = false)
 
     /**
-     * What the player does after [error] (its [errorCode]): the phone's own file that could not be read (it went or changed) plays from the bucket
-     * at the same place; anything else stops with its reason. A decoding or format failure is the file's own, from the phone or checked from the
-     * bucket: it is "cannot play", never damage, and the bucket is not asked for the same bytes again.
+     * After an error with [errorCode] ([error]): a phone file whose format is fine plays the bucket's copy from the same place (it went, changed or
+     * the phone could not play it now), and the next flags say so ([VideoNext.fromBucket]); anything else stops with its reason. A format the player
+     * cannot decode is the file's own, from the phone or checked from the bucket: "cannot play", never damage, and the bucket is not asked again.
      */
-    fun after(fromPhone: Boolean, errorCode: Int, error: Throwable?): VideoStep {
-        if (fromPhone && isRead(errorCode)) return VideoStep.FromBucket
+    fun after(errorCode: Int, error: Throwable?): VideoNext {
+        if (fromPhone && !CloudVideoErrors.isFormat(errorCode)) return VideoNext(bound(phone = null, afterPhone = true), fromBucket = true)
         val failure = CloudViewerModel.chunkFailure(error)
-        return VideoStep.Stop(failure, unplayable = failure == null && !isRead(errorCode))
+        return VideoNext(copy(failed = true, failure = failure, unplayable = failure == null && CloudVideoErrors.isFormat(errorCode)), fromBucket = false)
+    }
+
+    companion object {
+        /** A video bound from [phone] (played only when it is the media library's address) or from the bucket; [afterPhone]: the phone's could not be. */
+        fun bound(phone: String?, afterPhone: Boolean = false): VideoFlags {
+            val local = CloudVideoPhone.plays(phone)
+            return VideoFlags(fromPhone = local, phoneFailed = afterPhone && !local)
+        }
     }
 }
 
-/** What the cloud player does after an error ([CloudVideoErrors.after]). */
-sealed interface VideoStep {
-    data object FromBucket : VideoStep
-
-    data class Stop(val failure: ChunkSourceException?, val unplayable: Boolean) : VideoStep
-}
+/** The flags after an error, and whether the bucket's copy is to be bound now from the same place, with exactly those flags. */
+data class VideoNext(val flags: VideoFlags, val fromBucket: Boolean)
 
 /** The phone's own file of a video (docs/CLOUD_BACKUP.md 13.9): only a content address of the phone's media library is played from the phone. */
 object CloudVideoPhone {
@@ -245,11 +281,12 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
     var buffering by mutableStateOf(false)
         private set
 
+    /** Where it plays from and how it stopped ([VideoFlags]): one value, changed only by its pure steps. */
+    private var flags by mutableStateOf(VideoFlags())
+
     /** Why playback ended, when it did: the reason the source gave, or null for another failure (the words for a damaged copy then). */
-    var failure by mutableStateOf<ChunkSourceException?>(null)
-        private set
-    var failed by mutableStateOf(false)
-        private set
+    val failure: ChunkSourceException? get() = flags.failure
+    val failed: Boolean get() = flags.failed
     var positionMs by mutableLongStateOf(0L)
         private set
     var durationMs by mutableLongStateOf(0L)
@@ -258,16 +295,13 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
         private set
 
     /** The video plays from the phone's own file, not the bucket. */
-    var fromPhone by mutableStateOf(false)
-        private set
+    val fromPhone: Boolean get() = flags.fromPhone
 
-    /** The phone's own file of the loaded video could not be read, so it plays from the bucket ([CloudViewerText.PHONE_VIDEO_OFFLINE] when that cannot be read either). */
-    var phoneFailed by mutableStateOf(false)
-        private set
+    /** The phone's own file of the loaded video could not be played, so it plays from the bucket ([VideoFlags.phoneFailed]). */
+    val phoneFailed: Boolean get() = flags.phoneFailed
 
     /** The player cannot decode the loaded video (its format): it stopped, and the bucket was not asked again. */
-    var unplayable by mutableStateOf(false)
-        private set
+    val unplayable: Boolean get() = flags.unplayable
 
     /** The loaded video's own tap for mobile data. */
     private var allowMeteredNow = false
@@ -286,18 +320,13 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
 
             override fun onPlayerError(error: PlaybackException) {
                 val id = loaded
-                when (val step = CloudVideoErrors.after(fromPhone && id != null, error.errorCode, error)) {
-                    // The phone's own file could not be read (it went or changed meanwhile): the bucket's copy, from the same place.
-                    VideoStep.FromBucket -> if (id != null) {
-                        bind(id, allowMeteredNow, durationMs, phone = null, startMs = player.currentPosition.coerceAtLeast(0))
-                        phoneFailed = true
-                    }
-                    is VideoStep.Stop -> {
-                        failure = step.failure
-                        unplayable = step.unplayable
-                        failed = true
-                        buffering = false
-                    }
+                val next = flags.after(error.errorCode, error)
+                if (next.fromBucket && id != null) {
+                    // The phone's own file did not play (it went or changed meanwhile): the bucket's copy, from the same place, with those flags.
+                    bind(id, allowMeteredNow, durationMs, phone = null, startMs = player.currentPosition.coerceAtLeast(0), then = next.flags)
+                } else {
+                    flags = next.flags
+                    buffering = false
                 }
             }
 
@@ -319,13 +348,11 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
      * this phone ([CloudVideoPhone.plays]), played instead of the bucket's copy. Loading the same id again starts it over, except after [hold]: then
      * the video is prepared again where it was, paused as it was left.
      */
-    fun bind(id: String?, allowMetered: Boolean, knownDurationMs: Long = 0, phone: String? = null, startMs: Long = 0) {
+    fun bind(id: String?, allowMetered: Boolean, knownDurationMs: Long = 0, phone: String? = null, startMs: Long = 0, then: VideoFlags? = null) {
         // A video from the phone's own file has no handle: it too goes on from its place.
         if (held && id != null && id == loaded && (handle != null || fromPhone)) {
             held = false
-            failed = false
-            failure = null
-            unplayable = false
+            flags = flags.again()
             player.prepare()
             return
         }
@@ -335,20 +362,16 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
         player.clearMediaItems()
         closeHandle()
         renderedId = null
-        failed = false
-        failure = null
-        unplayable = false
-        phoneFailed = false
+        // [then]: the flags an error left for the bucket's copy of the same video (the phone's did not play); else a new video's.
+        flags = then ?: VideoFlags.bound(phone)
         buffering = false
         aspect = 0f
         positionMs = 0
         durationMs = knownDurationMs
         loaded = id
-        fromPhone = false
         allowMeteredNow = allowMetered
         if (id == null) return
-        if (CloudVideoPhone.plays(phone)) {
-            fromPhone = true
+        if (flags.fromPhone) {
             val local = ProgressiveMediaSource.Factory { ContentDataSource(app) }.createMediaSource(PlayerItem.fromUri(Uri.parse(phone)))
             player.setMediaSource(local)
         } else {
@@ -368,9 +391,7 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
     /** Try again after a failure: the same video is prepared again where it stopped (what is saved plays with no request). */
     fun retry() {
         if (loaded == null || !failed) return
-        failed = false
-        failure = null
-        unplayable = false
+        flags = flags.again()
         player.prepare()
     }
 
