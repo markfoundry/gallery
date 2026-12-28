@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.takeOrElse
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -63,6 +64,8 @@ data class ToolbarAction(
     val destructive: Boolean = false,
     /** Dot only: draw the icon in the signal red (a favourite that is on, DESIGN-DOT 5). */
     val signal: Boolean = false,
+    /** A test tag for the button itself ([ScreenToolbar]); null for none. */
+    val testTag: String? = null,
 )
 
 /** The actions shown as icon buttons and the ones that go in the overflow menu. */
@@ -141,19 +144,29 @@ fun ViewerToolbar(actions: List<ToolbarAction>, onBlack: Boolean, modifier: Modi
     }
 }
 
-/** A screen's own bottom actions (Trash, Cleanup): one or two labelled buttons on the standard toolbar colours. */
+/**
+ * A screen's own bottom actions (Trash, Cleanup): one or two labelled buttons on the standard toolbar colours. [onBlack]: over the black
+ * viewer, in the viewer toolbar's charcoal pill with a hairline (pure black with the Dot hairline under Dot), white content.
+ */
 @Composable
-fun ScreenToolbar(actions: List<ToolbarAction>, modifier: Modifier = Modifier) {
-    // Dot: the surface with the outline (GalleryFloatingToolbar draws it), not the tonal container.
-    val colors = if (LocalUiStyle.current.isDot) {
-        FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surface)
-    } else {
-        FloatingToolbarDefaults.standardFloatingToolbarColors()
+fun ScreenToolbar(actions: List<ToolbarAction>, modifier: Modifier = Modifier, onBlack: Boolean = false) {
+    val dot = LocalUiStyle.current.isDot
+    val colors = when {
+        onBlack -> FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = if (dot) Color.Black else ViewerPill, toolbarContentColor = Color.White)
+        // Dot: the surface with the outline (GalleryFloatingToolbar draws it), not the tonal container.
+        dot -> FloatingToolbarDefaults.standardFloatingToolbarColors(toolbarContainerColor = MaterialTheme.colorScheme.surface)
+        else -> FloatingToolbarDefaults.standardFloatingToolbarColors()
     }
-    GalleryFloatingToolbar(colors, modifier) {
+    val hairline = when {
+        !onBlack -> null
+        dot -> DotViewerHairline
+        else -> ViewerPillHairline
+    }
+    GalleryFloatingToolbar(colors, modifier, border = !onBlack, hairline = hairline) {
         for (a in actions.take(2)) {
             TextButton(
                 onClick = a.onClick,
+                modifier = if (a.testTag != null) Modifier.testTag(a.testTag) else Modifier,
                 enabled = a.enabled,
                 contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
                 colors = ButtonDefaults.textButtonColors(

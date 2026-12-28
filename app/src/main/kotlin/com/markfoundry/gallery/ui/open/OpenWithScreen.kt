@@ -45,7 +45,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
@@ -290,8 +289,9 @@ internal fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, startIndex
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (openInId != null) {
                         ScreenToolbar(
-                            listOf(ToolbarAction(OpenInApp.label(), Icons.Outlined.PhotoLibrary, { openInApp(context, openInId, onClose) })),
-                            Modifier.testTag(OpenInApp.TAG).then(if (controls) Modifier.padding(bottom = Spacing.s) else Modifier.navigationBarsPadding().padding(bottom = Spacing.m)),
+                            listOf(ToolbarAction(OpenInApp.label(), Icons.Outlined.PhotoLibrary, { openInApp(context, openInId, onClose) }, testTag = OpenInApp.TAG)),
+                            if (controls) Modifier.padding(bottom = Spacing.s) else Modifier.navigationBarsPadding().padding(bottom = Spacing.m),
+                            onBlack = true,
                         )
                     }
                     if (controls) VideoControls(video, colors, Modifier.background(colors.scrim).navigationBarsPadding().padding(bottom = Spacing.s))
