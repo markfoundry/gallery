@@ -215,6 +215,43 @@ class CloudOriginalsTest {
     }
 
     @Test
+    fun aPhotoOpenedOnWiFiStopsAtTheNextWindowWhenThePhoneMovesToMobileDataOrLosesTheNetwork() {
+        val p = plain(10 * c)
+        val id = put(1, p)
+        for ((to, why) in listOf(Link.METERED to OpenWhy.NEEDS_METERED, Link.NONE to OpenWhy.OFFLINE)) {
+            link = Link.UNMETERED
+            rig.server.requests.clear()
+            val result = photo(originals(), id) { done, _ -> if (done > 0) link = to }
+            assertEquals(OpenResult.Failed(why), result)
+            assertEquals("the head and the first window only", listOf(0L, chunkAt(0)), windowStarts())
+        }
+        // With the file's own tap, mobile data goes on.
+        link = Link.UNMETERED
+        assertArrayEquals(p, (photo(originals(), id, allowMetered = true) { done, _ -> if (done > 0) link = Link.METERED } as OpenResult.InMemory).bytes)
+    }
+
+    @Test
+    fun aVideoOpenedOnWiFiAsksForNoWindowOverMobileDataAfterASwitch() {
+        val p = plain(16 * c)
+        val source = video(originals(), put(1, p)).source
+        source.open()
+        assertEquals(10, source.read(0, ByteArray(10), 0, 10))
+        waitUntil("the window ahead came") { chunkAt(4) in windowStarts() && (source as CloudOriginals.VideoSource).fetchIdle() }
+        link = Link.METERED
+        // What came already plays; the next read asks for nothing ahead, and a window not here is refused with its reason.
+        assertEquals(10, source.read(4L * c, ByteArray(10), 0, 10))
+        assertEquals(OpenWhy.NEEDS_METERED, failure { source.read(12L * c, ByteArray(10), 0, 10) }?.why)
+        link = Link.NONE
+        assertEquals(OpenWhy.OFFLINE, failure { source.read(9L * c, ByteArray(10), 0, 10) }?.why)
+        Thread.sleep(300)
+        assertEquals("nothing was asked after the switch", listOf(0L, chunkAt(0), chunkAt(4)), windowStarts())
+        link = Link.UNMETERED
+        val buf = ByteArray(10)
+        assertEquals(10, source.read(12L * c, buf, 0, 10))
+        assertArrayEquals(p.copyOfRange(12 * c, 12 * c + 10), buf)
+    }
+
+    @Test
     fun aServerThatIgnoresRangeOpensNothing() {
         val id = put(1, plain(2 * c))
         rig.server.ignoresRange = true
