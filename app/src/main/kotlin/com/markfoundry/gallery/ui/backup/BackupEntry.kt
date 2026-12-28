@@ -512,7 +512,9 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                             "${CloudText.WHAT_GOES_WITH_THEM} Neither backup deletes anything from the phone, and this one never deletes anything from the bucket. " +
                             "Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, which works with a drive backup for now."
                     } else {
-                        BackupPageText.DRIVE_FOOTER
+                        "Backup copies go only to the folder, drive or bucket you choose. Nothing is sent anywhere else. " +
+                            "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step for drive backups, Library > Cleanup > Free up space, " +
+                            "which you start yourself and which moves them to Trash first."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -117,6 +117,7 @@ class CloudTextTest {
         val other = CloudText.help(CloudProvider.CUSTOM)
         assertEquals(4, setOf(CloudText.help(CloudProvider.B2), r2, s3, other).size)
         assertTrue(r2, ".r2.cloudflarestorage.com" in r2 && "region is auto" in r2 && "Object Read and Write" in r2)
+        assertTrue("it says that token can delete, as the Backblaze help does: $r2", "can also delete" in r2)
         assertTrue(s3, "amazonaws.com" in s3 && "not delete" in s3)
         assertFalse("R2 and AWS do not repeat the Backblaze advice: $r2 $s3", "Backblaze" in r2 || "Backblaze" in s3 || "listFiles" in r2 + s3)
         assertTrue("the keys are named as these providers name them", "access key ID" in r2 && "secret access key" in s3)

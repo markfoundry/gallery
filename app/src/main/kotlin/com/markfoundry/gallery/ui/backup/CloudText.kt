@@ -45,7 +45,7 @@ object CloudText {
     const val B2_HELP = "$B2_STEPS\n$B2_NO_DELETE\n$B2_COMMAND\n$B2_ENDPOINT\n$B2_VERSIONS"
 
     const val R2_HELP = "The endpoint is your account ID followed by .r2.cloudflarestorage.com, and the region is auto. " +
-        "Make an API token with Object Read and Write for the one bucket. The access key ID and the secret access key are shown only once: copy them here."
+        "Make an API token with Object Read and Write for the one bucket. That token can also delete, so keep it to yourself. The access key ID and the secret access key are shown only once: copy them here."
     const val S3_HELP = "The endpoint is s3 and the bucket's region, like s3.eu-central-1.amazonaws.com. " +
         "Use the key of an IAM user that may list, read and write that one bucket and not delete in it. The access key ID and the secret access key are shown only once: copy them here."
     const val OTHER_HELP = "Any service that speaks the S3 standard works. Use a key for the one bucket, with rights to list, read and write but not to delete."

@@ -16,16 +16,8 @@ enum class DestState { NONE, CHECKING, CONNECTED, NOT_CONNECTED, NO_ACCESS }
 
 /** The words of the Back up photos page. Pure, so the wording is tested. */
 object BackupPageText {
-    /**
-     * The closing paragraph while the backup goes to a drive or nothing is chosen yet. The page offers a bucket as well, so it says the copies
-     * go to "the folder, drive or bucket you choose", and that Free up space is for drive backups (it works with no other).
-     */
-    val DRIVE_FOOTER = "Backup copies go only to the folder, drive or bucket you choose. Nothing is sent anywhere else. " +
-        "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step for drive backups, " +
-        "Library > Cleanup > Free up space, which you start yourself and which moves them to Trash first."
-
     /** The switch that starts a backup when the app opens: it needs a drive to start one for, so it waits for one. */
-    val AUTO_TITLE = "Back up when the drive is there"
+    const val AUTO_TITLE = "Back up when the drive is there"
     private const val AUTO_HELP = "Starts a backup of new photos when you open the app."
     private const val AUTO_NEEDS_DRIVE = "Choose a folder or drive first."
 

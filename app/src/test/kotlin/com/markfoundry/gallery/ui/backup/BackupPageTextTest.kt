@@ -152,7 +152,11 @@ class BackupPageTextTest {
 
     @Test
     fun theFooterNamesTheBucketAndSaysFreeUpSpaceIsForDriveBackups() {
-        val footer = BackupPageText.DRIVE_FOOTER
+        val code = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        val at = code.indexOf("\"Backup copies go only to")
+        assertTrue("the footer for a drive or no destination is on the page", at > 0)
+        val branch = code.substring(at, code.indexOf("},", at))
+        val footer = Regex("\"([^\"]*)\"").findAll(branch).joinToString("") { it.groupValues[1] }
         assertTrue("the page offers the cloud, so the copies may go to a bucket: $footer", "folder, drive or bucket you choose" in footer)
         assertFalse("not the old claim that only a folder or drive is used", "only to the folder or drive" in footer)
         assertTrue("Free up space works with a drive backup only: $footer", "separate step for drive backups" in footer)
