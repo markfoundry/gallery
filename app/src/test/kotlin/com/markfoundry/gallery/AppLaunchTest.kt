@@ -1,7 +1,9 @@
 package com.markfoundry.gallery
 
+import android.content.Intent
 import com.markfoundry.gallery.ui.Route
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,5 +37,39 @@ class AppLaunchTest {
         for (other in listOf(0L, -1L, -42L, Long.MIN_VALUE)) assertNull(other.toString(), AppLaunch.viewerOf(other))
         assertNull(AppLaunch.viewerOf(null))
         assertNull(AppLaunch.viewerIn(null))
+    }
+
+    /** An intent whose extras can be read only as [extras] says, and that the system started with [flags]. */
+    private class FakeIntent(private val flagValue: Int, private val route: String? = null, private val viewer: Long? = null, private val unreadable: Boolean = false) : Intent() {
+        override fun getFlags(): Int = flagValue
+        override fun hasExtra(name: String?): Boolean = if (unreadable) throw RuntimeException("bad parcel") else viewer != null
+        override fun getLongExtra(name: String?, defaultValue: Long): Long = if (unreadable) throw RuntimeException("bad parcel") else viewer ?: defaultValue
+        override fun getStringExtra(name: String?): String? = if (unreadable) throw RuntimeException("bad parcel") else route
+    }
+
+    @Test
+    fun anIntentWhoseBundleCannotBeReadAsksForNothingAndNeverThrows() {
+        // Both reads are guarded: the route is read first on every start, so an unreadable bundle must not stop the app there.
+        val bad = FakeIntent(0, unreadable = true)
+        assertNull(AppLaunch.routeIn(bad))
+        assertNull(AppLaunch.viewerIn(bad))
+        assertNull(AppLaunch.safely<String> { throw IllegalStateException("x") })
+        assertEquals("a", AppLaunch.safely { "a" })
+    }
+
+    @Test
+    fun anIntentFromTheRecentAppsListAsksForNothingBecauseItIsTheOldOne() {
+        val history = Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY
+        assertEquals(0x00100000, history)
+        assertTrue(AppLaunch.fromHistory(history))
+        assertTrue(AppLaunch.fromHistory(history or AppLaunch.FLAGS))
+        assertFalse(AppLaunch.fromHistory(AppLaunch.FLAGS))
+        assertFalse(AppLaunch.fromHistory(0))
+        // The same extras that a press brings are dropped when the card brings them back, and read when it is a press.
+        assertEquals(42L, AppLaunch.viewerIn(FakeIntent(AppLaunch.FLAGS, viewer = 42L)))
+        assertNull(AppLaunch.viewerIn(FakeIntent(AppLaunch.FLAGS or history, viewer = 42L)))
+        assertEquals("freeup", AppLaunch.routeIn(FakeIntent(AppLaunch.FLAGS, route = "freeup")))
+        assertNull(AppLaunch.routeIn(FakeIntent(AppLaunch.FLAGS or history, route = "freeup")))
+        assertFalse(AppLaunch.fromHistory(null as Intent?))
     }
 }

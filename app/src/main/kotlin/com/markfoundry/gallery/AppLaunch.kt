@@ -44,14 +44,34 @@ object AppLaunch {
      */
     fun viewerIntent(context: Context, id: Long): Intent = intent(context).putExtra(EXTRA_VIEWER_ID, id)
 
-    /** The library item [intent] asks the viewer for, or null. A bundle that cannot be read counts as none. */
-    fun viewerIn(intent: Intent?): Long? = viewerOf(runCatching { intent?.takeIf { it.hasExtra(EXTRA_VIEWER_ID) }?.getLongExtra(EXTRA_VIEWER_ID, 0L) }.getOrNull())
+    /**
+     * The library item [intent] asks the viewer for, or null. A bundle that cannot be read counts as none, and so does an intent the
+     * system started from the recent-apps list ([fromHistory]): it is the old one the task was made with, not a new press.
+     */
+    fun viewerIn(intent: Intent?): Long? =
+        if (fromHistory(intent)) null else viewerOf(safely { intent?.takeIf { it.hasExtra(EXTRA_VIEWER_ID) }?.getLongExtra(EXTRA_VIEWER_ID, 0L) })
+
+    /**
+     * True for an intent the system started from the recent-apps list. A task whose root activity finished (Back from it, on Android 11)
+     * is relaunched from its card with the intent it was first started with, so an old "Open in" or notification request would come back
+     * with it: it asks for nothing now.
+     */
+    fun fromHistory(intent: Intent?): Boolean = fromHistory(safely { intent?.flags } ?: 0)
+
+    fun fromHistory(flags: Int): Boolean = flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+
+    /** [read] of an intent's extras or flags, or null when the bundle cannot be read (an extra of a class this app does not have throws). */
+    internal inline fun <T> safely(read: () -> T?): T? = try {
+        read()
+    } catch (_: RuntimeException) {
+        null
+    }
 
     /** Only a real MediaStore id (positive) counts: the standalone viewer's own negative ids are never the library's. */
     fun viewerOf(extra: Long?): Long? = extra?.takeIf { it > 0L }
 
     /** The screen [intent] asks for, or null: only a known route counts. */
-    fun routeIn(intent: Intent?): String? = routeOf(intent?.getStringExtra(EXTRA_ROUTE))
+    fun routeIn(intent: Intent?): String? = if (fromHistory(intent)) null else routeOf(safely { intent?.getStringExtra(EXTRA_ROUTE) })
 
     fun routeOf(extra: String?): String? = extra?.takeIf { it in ROUTES }
 }
