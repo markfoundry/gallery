@@ -384,8 +384,15 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** True once this process has opened a viewer: a viewer route with no session after that is a closed one, not a restored one. */
+    @Volatile
+    var viewerOpened = false
+        private set
+
     fun openViewer(items: List<MediaItem>, index: Int) {
-        if (items.isNotEmpty()) _viewer.value = ViewerSession(items, index.coerceIn(0, items.lastIndex))
+        if (items.isEmpty()) return
+        viewerOpened = true
+        _viewer.value = ViewerSession(items, index.coerceIn(0, items.lastIndex))
     }
 
     fun closeViewer() {
