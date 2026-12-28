@@ -53,8 +53,10 @@ object CloudLibraryWiring {
 object CloudLibraryGate {
     fun shown(isCloud: Boolean, hasKey: Boolean): Boolean = isCloud && hasKey
 
-    /** [shown] for the files as they are now. Blocking. */
-    fun shownNow(context: Context): Boolean = shown(BackupStores.config(context).flow.value.isCloud, CloudStores.secrets(context).exists())
+    /** [shown] for the files as they are now, read off the main thread. */
+    suspend fun shownNow(context: Context): Boolean = withContext(Dispatchers.IO) {
+        shown(BackupStores.config(context).flow.value.isCloud, CloudStores.secrets(context).exists())
+    }
 }
 
 /** Where the viewer opens: on [saved] in [ids] while the list it came from is known, else on [saved] alone (after the process ended); null for no id. */
@@ -76,7 +78,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
     val context = LocalContext.current
     // Kept with the entry: coming back from the viewer draws the list at once, not a blank frame while the files are read again.
     var shown by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    LaunchedEffect(Unit) { if (shown == null) shown = withContext(Dispatchers.IO) { CloudLibraryGate.shownNow(context) } }
+    LaunchedEffect(Unit) { if (shown == null) shown = CloudLibraryGate.shownNow(context) }
     when (shown) {
         null -> Unit
         false -> LaunchedEffect(Unit) { nav.popBackStack() }

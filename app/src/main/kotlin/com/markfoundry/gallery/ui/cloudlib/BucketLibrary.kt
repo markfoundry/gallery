@@ -77,7 +77,7 @@ interface LibraryParts {
     fun originals(reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals
 
     /** "Already on this phone" for the marks and Info ([cheapMatch]), with the ledger as it is now; null when the phone cannot be asked. Blocking. */
-    fun match(reader: CloudReader): LocalMatch?
+    suspend fun match(reader: CloudReader): LocalMatch?
 
     /** "Clear saved copies" while there is no session (the bucket cannot be used now): the saved list and the saved thumbnails go all the same. */
     fun forgetSaved()
@@ -505,10 +505,12 @@ class PhoneLibraryParts(context: Context) : LibraryParts {
 
     override fun originals(reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals = CloudCaches.originals(app, reader, sizeOf)
 
-    override fun match(reader: CloudReader): LocalMatch? = try {
-        BucketLibrary.cheapMatch(AndroidRestorePhone(app), BackupStores.ledger(app).records(reader.targetId), ChunkBucket(reader)::idOf)
-    } catch (e: IOException) {
-        null
+    override suspend fun match(reader: CloudReader): LocalMatch? = withContext(Dispatchers.IO) {
+        try {
+            BucketLibrary.cheapMatch(AndroidRestorePhone(app), BackupStores.ledger(app).records(reader.targetId), ChunkBucket(reader)::idOf)
+        } catch (e: IOException) {
+            null
+        }
     }
 
     override fun forgetSaved() {

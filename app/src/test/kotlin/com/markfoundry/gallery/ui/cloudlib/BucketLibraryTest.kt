@@ -85,7 +85,7 @@ class BucketLibraryTest {
         override fun originals(reader: CloudReader, sizeOf: (String) -> Long?) = CloudOriginals(reader, File(dir, "cloud-open"), sizeOf, { FREE })
 
         /** Tier B: the id a backup would give a library file now, here by name. */
-        override fun match(reader: CloudReader): LocalMatch? = phone?.let { p -> BucketLibrary.cheapMatch(p, emptyMap()) { s -> onPhone[s.name] ?: "none" } }
+        override suspend fun match(reader: CloudReader): LocalMatch? = phone?.let { p -> BucketLibrary.cheapMatch(p, emptyMap()) { s -> onPhone[s.name] ?: "none" } }
 
         override fun forgetSaved() {
             File(dir, SegmentCache.ROOT).deleteRecursively()
