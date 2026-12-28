@@ -49,7 +49,7 @@ and a person who once declined one model sees the combined question once.
 
 | Where | What |
 |---|---|
-| `files/settings.json` | `smartFeaturesAsked`, `tourOfferDismissed`, `tourSeen` (booleans, default false), next to the other settings. Additive: `SCHEMA_VERSION` stays 4 |
+| `files/settings.json` | `smartFeaturesAsked`, `tourOfferDismissed`, `tourSeen` (booleans, default false), next to the other settings. Additive: they were added at schema 4 without a bump |
 | `no_backup/model-consent.json` | the per-model consent keys the step adds (nothing new in format) |
 | `no_backup/smartsearch/models` and `no_backup/models` | the downloaded files, as before |
 | WorkManager's own list | the three queued downloads (`model-dl-<id>`) |

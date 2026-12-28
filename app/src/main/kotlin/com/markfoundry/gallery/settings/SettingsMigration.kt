@@ -66,8 +66,9 @@ internal object SettingsMigration {
     /**
      * Schema 5 (owner decision, 28 Dec): the app opens in its own accent, Persimmon, so wallpaper colours are off by
      * default. A file written before it holds `dynamicColor` with every other key, and `true` there is mostly the old
-     * default, not a choice, so it is turned off once; a file already at schema 5 is never touched, which lets a later
-     * deliberate "on" stay. A file without the key reads the new default. [read] has gone through [toV3] when it was
+     * default, not a choice, so it reads as off. The store does not write when it loads, so this runs on every start
+     * until the first change saves the file, which then carries schema 5. A file at schema 5 is never touched, which
+     * lets a later deliberate "on" stay. A file without the key reads the new default. [read] has gone through [toV3] when it was
      * older than 3 (that step reads a missing key as the v2 default, on, to tell a never-picked Blue from a chosen one).
      * Anyone who wants the wallpaper's colours turns them back on in Settings > Theme and colour.
      */
