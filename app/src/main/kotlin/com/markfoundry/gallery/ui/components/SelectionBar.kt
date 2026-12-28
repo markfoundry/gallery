@@ -237,7 +237,7 @@ fun SelectionChrome(
                         ToolbarAction("Add to album", Icons.Outlined.LibraryAdd, { hub.addToAlbum(selection.selected(items), onDone = selection::clear) })
                     },
                     ToolbarAction(
-                        if (allFavorite) "Remove from Favorites" else "Add to Favorites",
+                        if (allFavorite) "Remove from Favourites" else "Add to Favourites",
                         if (allFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                         {
                             val chosen = selection.selected(items)

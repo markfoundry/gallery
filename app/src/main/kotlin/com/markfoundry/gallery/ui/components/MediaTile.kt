@@ -362,7 +362,7 @@ private fun inMemory(context: coil3.PlatformContext, request: ImageRequest): Boo
 internal fun tileDescription(item: MediaItem, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
     val kind = if (item.isVideo) "Video, ${spokenDuration(item.durationMs)}" else "Photo"
     val date = if (item.takenMs > 0) Instant.ofEpochMilli(item.takenMs).atZone(zone).format(DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale)) else null
-    val fav = if (item.favorite) ", favorite" else ""
+    val fav = if (item.favorite) ", favourite" else ""
     return if (date != null) "$kind, $date$fav" else "$kind$fav"
 }
 

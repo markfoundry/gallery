@@ -261,7 +261,7 @@ private fun FavoriteButton(favorite: Boolean, colors: ViewerColors, onToggle: ()
     }
     ToolbarIconButton(
         ToolbarAction(
-            if (favorite) "Remove from Favorites" else "Add to Favorites",
+            if (favorite) "Remove from Favourites" else "Add to Favourites",
             if (favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
             {
                 haptics.perform(if (favorite) HapticFeedbackType.ToggleOff else HapticFeedbackType.ToggleOn)

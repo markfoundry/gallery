@@ -951,7 +951,7 @@ private fun ViewerContent(
                     null
                 },
                 ToolbarAction(
-                    if (item.favorite) "Remove from Favorites" else "Add to Favorites",
+                    if (item.favorite) "Remove from Favourites" else "Add to Favourites",
                     if (item.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     { actions.setFavorite(listOf(item), !item.favorite) },
                     signal = item.favorite,

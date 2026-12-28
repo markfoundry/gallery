@@ -29,7 +29,7 @@ data class Album(
 }
 
 enum class CollectionKind(val title: String) {
-    FAVORITES("Favorites"),
+    FAVORITES("Favourites"),
     VIDEOS("Videos"),
     SCREENSHOTS("Screenshots"),
     RECENT("Recently added"),

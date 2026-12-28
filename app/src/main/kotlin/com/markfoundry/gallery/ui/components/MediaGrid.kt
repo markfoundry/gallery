@@ -637,7 +637,7 @@ internal fun tileAccessibilityActions(
         add(CustomAccessibilityAction("Share") { actions.share(item); true })
         add(CustomAccessibilityAction("Move to Trash") { actions.trash(item); true })
         add(
-            CustomAccessibilityAction(if (item.favorite) "Remove from Favorites" else "Add to Favorites") {
+            CustomAccessibilityAction(if (item.favorite) "Remove from Favourites" else "Add to Favourites") {
                 actions.setFavorite(item, !item.favorite)
                 true
             },

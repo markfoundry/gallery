@@ -180,7 +180,7 @@ fun CollectionScreen(
 
 /** The design's empty copy per kind (5.19 and 5.46). */
 private fun emptyCopy(kind: CollectionKind): Triple<ImageVector, String, String?> = when (kind) {
-    CollectionKind.FAVORITES -> Triple(Icons.Outlined.FavoriteBorder, "No favorites yet", "Tap the heart on a photo to keep it here.")
+    CollectionKind.FAVORITES -> Triple(Icons.Outlined.FavoriteBorder, "No favourites yet", "Tap the heart on a photo to keep it here.")
     CollectionKind.VIDEOS -> Triple(Icons.Outlined.Videocam, "No videos", null)
     CollectionKind.SCREENSHOTS -> Triple(Icons.Outlined.Screenshot, "No screenshots", null)
     CollectionKind.RECENT -> Triple(Icons.Outlined.Schedule, "Nothing new in the last ${Albums.RECENT_DAYS} days", null)

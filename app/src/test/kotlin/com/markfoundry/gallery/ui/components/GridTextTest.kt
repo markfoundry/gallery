@@ -35,8 +35,8 @@ class GridTextTest {
     fun snackbarsUseSingularAndPlural() {
         assertEquals("Moved 1 item to Trash", trashMessage(1))
         assertEquals("Moved 12 items to Trash", trashMessage(12))
-        assertEquals("Added to Favorites", favoriteMessage(true))
-        assertEquals("Removed from Favorites", favoriteMessage(false))
+        assertEquals("Added to Favourites", favoriteMessage(true))
+        assertEquals("Removed from Favourites", favoriteMessage(false))
     }
 
     @Test
@@ -57,7 +57,7 @@ class GridTextTest {
         val video = testItem(2, takenMs = ms, isVideo = true).copy(durationMs = 42_000, favorite = true)
         PhonePatterns.phone {
             assertEquals("Photo, Dec 24, 2026", tileDescription(photo, zone, Locale.US))
-            assertEquals("Video, 42 seconds, Dec 24, 2026, favorite", tileDescription(video, zone, Locale.US))
+            assertEquals("Video, 42 seconds, Dec 24, 2026, favourite", tileDescription(video, zone, Locale.US))
             assertEquals("Photo", tileDescription(testItem(3, takenMs = 0), zone, Locale.US))
         }
     }

@@ -64,7 +64,7 @@ class RotateTextTest {
         assertEquals(RotateText.OfferKind.HEIC_COPY, o.kind)
         assertEquals("Save as HEIC copy", o.confirm)
         assertEquals("Cancel", o.dismiss)
-        for (lost in listOf("gain map", "thumbnail", "8-bit", "new photo", "favorites", "original stays")) {
+        for (lost in listOf("gain map", "thumbnail", "8-bit", "new photo", "favourites", "original stays")) {
             assertTrue("the offer must say: $lost\n${o.body}", o.body.contains(lost))
         }
         assertFalse(o.body.contains("  "))
