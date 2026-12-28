@@ -520,7 +520,7 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
 
 ## 11. Limits of version 1, and what is phase 2
 
-- No delete from the bucket, no restore, no browser (phase 2).
+- No delete from the bucket. The browser and restore are phase 2 (section 13).
 - **Phase 2 (not built, the format supports it):** a cloud library to scroll, open and restore from (it reads `x/` and the
   thumbnails; restore falls back to versions, section 9); **matching local files to index entries after a restore** (by date
   taken, name and size, or by `h256`, so a restored phone does not upload what is in the bucket again under a different key);
@@ -614,3 +614,76 @@ end a blocked one), what a provider really says to a `k` that is far too big, an
 behaves as the check assumes. **Not bound to a network:** a run's connections use the phone's default network (section 11), so a switch from Wi-Fi to a plan the phone does not count as
 unmetered is stopped by WorkManager, not by the connection. Two defensive wipes cannot be observed by any test (the local copy of the code a setup step holds, and the plaintext array of a
 key object after the key is copied out of it); they were mutated and survive, and are left in as the spec section 2 says.
+
+## 13. Phase 2: the cloud library and restore
+
+Phase 2 reads the bucket of section 1 and writes **only to this phone**. Nothing here writes, deletes or repairs anything in the bucket (only a
+backup run does, section 7). This section says what was built, what was checked and what only a real bucket or phone can
+confirm.
+
+### 13.1 What was built
+
+- **A read-only session** (`library/CloudReader.kt`, made by `CloudSession.reader`, the one place that builds a `BucketGateway`): the saved choices,
+  secrets and the v1 reasons not to start, the consent read again before every request, **two tries per request** (`INTERACTIVE_TRIES`: one wait of
+  a second or the bucket's `Retry-After`), the repository check once a session (`repo.json` newer than 1 refuses; `k` must open to this phone's
+  master key; a missing `k` is a note, never a write), and a close that ends every request and wipes the keys when the screen's (or the run's)
+  scope ends.
+- **Originals in chunks** (`library/CloudChunks.kt`): the 2,088-byte head once per file (its authenticated size must be the list's), then windows of
+  whole chunks per ranged `GET`, each opened with its own counter and the last flag; only a `206` with exactly the `Content-Range` asked is read.
+- **Caches** (`library/CloudCaches.kt`): sealed thumbnails in `cache/cloud-thumbs` (64 MB, least recently seen out first, nothing new under 1 GB
+  free), what is open now decrypted in `cache/cloud-open` (deleted on close, swept on a thread at app start, removed by Stop using). Both are
+  measured against the free space of the cache folder's volume. The library's saved list is `no_backup/cloud-library` (the index's segment cache).
+- **The restore** (`restore/`): a durable queue (`no_backup/cloud-restore.json`: object ids, steps, the hidden row's address and the bytes written,
+  never a name), the engine (`RestoreEngine`: match, room, a hidden row whose address is saved before a byte is written, fetch in windows, verify,
+  publish, record the ledger row), the phone port (`AndroidRestorePhone`) and the worker (`RestoreWorker`).
+- **The phone port** writes only into **a new hidden (`IS_PENDING`) row of this app**: in the folder the file came from, else under
+  `Pictures/Restored/<folder>`, else `Pictures/Restored/` (a folder with a `.` or `..` part only ever goes there). Open, publish and delete look at
+  the row first and refuse anything that is not this app's own hidden row, **and** the update and delete themselves carry the selection
+  `is_pending = 1 AND owner_package_name = ?`, so MediaStore itself refuses a shown row or another app's. A publish must change exactly one row and is
+  read back after (the backup's key of the new file, through the same `BackupSelection.sources` rule, and `DATE_MODIFIED`). A name that is taken
+  gets MediaStore's own new name; nothing is ever overwritten. Files are written with `pread`/`pwrite`/`ftruncate`/`fsync` on an `rw` descriptor; a
+  full disk is "no room", never a failed file. At the start of a run the port removes hidden rows a kill left between a create and the save of its
+  address, but only provable ones: this app's, hidden, untracked, made before this process, empty, and in a folder and name a waiting item would get.
+- **The worker** is a `dataSync` foreground job, unique `cloud-restore`, channel `cloud_restore`, notifications 4128 (progress, counts only, Stop) and
+  4129 (the end, only when no screen of the app shows, never for the user's own Stop). Wi-Fi (`UNMETERED`) unless mobile data was allowed for this
+  restore (`CONNECTED`); never the charger. **After any stop it waits for a tap**: WorkManager's own rerun (`runAttemptCount` above 0) transfers
+  nothing, saves the queue as paused by Android and cancels its own work; a foreground Android refuses pauses the same way, so a restore never runs
+  as plain background work; a stop while running ends the run at that step, saved inside `NonCancellable`, and cancels the work. Stop is counted
+  before its cancel (`RestoreStopReceiver`, not exported), so the end is the user's Stop and never a pause. Continue, Try again and Restore queue
+  fresh work with `REPLACE` (attempt 0) after the run before has left; nothing else queues it, and nothing ever retries.
+- **Statuses**: `PAUSED_BACKUP` (a backup got in first; the two never run together through `BackupRunning.global`) and `CANNOT_TELL` (photo access
+  became partial, photo location access was turned off, or MediaStore did not answer: nothing is skipped or restored on a guess).
+- **Stop using** (and a new destination) stops the restore through its counted gate and waits for it **before** the ledger rows of the bucket go
+  (a restore writes them), then removes the library's saved list, the queue (its hidden rows through the port, then the file) and both cache
+  folders, then the v1 files. Restored files stay in the library.
+
+### 13.2 Rules worth knowing
+
+- **Two tries per request** apply to the restore too: a burst of `503` answers longer than one wait pauses the restore ("the network"), and Continue
+  goes on from the last synced chunk. Kept on purpose (one client rule for every reader).
+- **A size mismatch after a publish.** The engine fails an item whose published row reads back with another size than the list's, and asks to
+  delete its row; the port refuses, because the row is shown now. The file stays in the library (it passed every check before it was shown) and
+  the item counts as not restored. Nothing shown is ever deleted.
+- **Clear and Stop using read the queue without a key** (the keyless view keeps the file's own stamp and never begins a queue). They delete only
+  hidden rows; a file published just before a kill whose ledger row was not written yet is backed up again by the next backup (a second copy in the
+  bucket, never a loss). A queue another destination left is removed at the next Restore.
+- **Names come only from the list.** A run reads entries through `RestoreWiring.list`; until the cloud library's index is wired there, a run pauses
+  having changed nothing. The list must answer null only when a complete list lacks the id (the item then fails as missing) and throw when it cannot
+  be read whole.
+
+### 13.3 What the JVM tests check
+
+The real engine over the real phone port, with MediaStore behind a fake that applies the same selection rules (`FakeRestoreStore`): a kill at every
+change of a restore (nothing unverified is ever shown, no hidden row is left, the ledger rows are the ones `BackupSelection` gives); every refusal of
+the port (a shown row, another app's row, a publish that changes 0 or 2 rows, an insert Android refuses, a short write, a full disk); the worker's
+gate, stop reasons, constraints and the order of its calls (read from the source, as `BackupSchedulerTest` does: WorkManager does not run on the JVM);
+the queue's keyless view and its one lock per file (a card's Stop waits for the worker's save); the sheet's refusals; the Stop using order. Every
+safety rule was mutation-checked (the code edited, a test seen red, the file restored from a copy): 23 mutants for the port, 33 for the worker,
+notices, queue and engine statuses, 14 for the caches, the forget order and the network mapping, all killed.
+
+### 13.4 What only a real bucket or phone can confirm
+
+B2's ranged `GET` answers (`206` and an exact `Content-Range`, section 12: if B2 answers `200`, opening and restoring refuse loudly); video seeking
+and a 4 GiB restore over real latency; Android 15's `dataSync` limit ending a restore on a device, and whether `onTimeout` reaches the worker
+cleanly; a foreground start refused on a real Samsung; One UI's MediaStore (its renames, `DATE_TAKEN` after the publish scan, a pending row reopened
+after a kill); how long a 30-second wait for a run that will not leave is in practice.
