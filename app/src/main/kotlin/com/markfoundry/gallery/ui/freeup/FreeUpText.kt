@@ -303,9 +303,13 @@ object FreeUpText {
     /** What Move does, said with the things it moves named (the photos on this phone, never the copies): where they go, how long, and what then. */
     fun readyOnlyCopy(drive: String, count: Int, locale: Locale = Locale.getDefault()): String {
         val one = count == 1
-        val what = if (one) "this ${photosAndVideos(1, locale).removePrefix("1 ")}" else "these ${photosAndVideos(count, locale)}"
-        return "Move sends $what on this phone to Trash. ${if (one) "It stays" else "They stay"} there ${Trash.RETENTION_DAYS} days and you can put ${if (one) "it" else "them"} back. " +
-            "When Trash is emptied, ${drive(drive)} holds the only copy. Keep it safe."
+        // Each one is looked at once more before it goes (changed, in use, copy gone: it stays), so the count is a most.
+        val sends = if (one) {
+            "Move sends this ${photosAndVideos(1, locale).removePrefix("1 ")} on this phone to Trash, unless something changed since its check. It stays in Trash"
+        } else {
+            "Move sends up to ${photosAndVideos(count, locale)} on this phone to Trash. They stay there"
+        }
+        return "$sends ${Trash.RETENTION_DAYS} days and you can put ${if (one) "it" else "them"} back. When Trash is emptied, ${drive(drive)} holds the only copy. Keep it safe."
     }
 
     fun checkedUntil(untilMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
@@ -354,12 +358,13 @@ object FreeUpText {
         if (total <= 0) "Moving to Trash" else "Moving ${n(moved, locale)} of ${n(total, locale)} to Trash"
 
     /**
-     * Back, the top bar's arrow, leaving the app and leaving the screen by the tab bar all stop the move after the batch it is on
-     * ([FreeUpScreen]: a move goes on only while a person is here to answer Android's dialogs), so the page says to stay.
+     * Back, the top bar's arrow, leaving the app, leaving the screen by the tab bar and the screen turning off all stop the move after
+     * the batch it is on ([FreeUpScreen]: a move goes on only while a person is here to answer Android's dialogs), so the page says to
+     * stay. The screen is kept on while it moves, so only an owner who switches it off stops it.
      */
     const val MOVING_NOTE =
         "Each photo is checked once more before it moves, so the number can drop. Android may ask you to allow it. Leave these photos as they are until this is done. " +
-            "Stay on this screen: leaving it or the app stops the move after the batch it is on."
+            "Stay on this screen: leaving it, leaving the app or turning the screen off stops the move after the batch it is on."
     const val STOPPING = "Stopping after this batch."
 
     // ---- Result (screen 5) ----
@@ -376,35 +381,41 @@ object FreeUpText {
 
     /**
      * The warning under that headline. The move's id is made inside the engine and is not known here, so Put them back cannot be offered
-     * for a move that threw, and Trash does not mark which photos Free up space put there: the words say that and where Restore is.
+     * for a move that threw, and Trash does not mark which photos Free up space put there: the words say that and where to look, and
+     * promise nothing of Restore (it cannot be done for this move's photos alone).
      */
     const val MOVE_STOPPED_NOTE =
-        "An error stopped the move. Some photos may be in Trash now, but this page cannot tell which. Open Trash to look: Restore there puts photos back."
+        "An error stopped the move. Some photos may be in Trash now, but this page cannot tell which. Open Trash to look."
 
     /** The headline of a move that got no answer once a read shows that nothing waits any more: the photos may be in Trash, which is all that is known. */
     const val MAY_BE_IN_TRASH = "Some photos may be in Trash now."
 
-    /** Under that headline, and under "Moved N items to Trash." when photos that were waiting for Android have an answer since: the way to the ones of this move. */
-    const val PUT_BACK_FINDS_THEM = "Put them back puts back this move's photos that are in Trash."
+    /**
+     * Under that headline, and under "Moved N items to Trash." when photos that were waiting for Android have an answer since: what Put
+     * them back covers. The engine takes out of Trash only the rows it put there as they were checked ([FreeUpMover.putBack]); a photo of
+     * this move that changed is not one of them, and when the move counted [changed] such photos the line says so.
+     */
+    fun putBackFindsThem(changed: Int = 0): String =
+        "Put them back puts back this move's photos that are in Trash as they were moved." + if (changed > 0) " It does not put back the changed ones." else ""
 
     /** Under "Moved N items to Trash." when photos that were waiting for Android have an answer since: the headline counts only what was seen. */
-    const val WAITING_SETTLED = "The ones that were waiting for Android may be in Trash too. $PUT_BACK_FINDS_THEM"
+    fun waitingSettled(changed: Int = 0): String = "The ones that were waiting for Android may be in Trash too. ${putBackFindsThem(changed)}"
 
     fun moveStoppedHeadline(waitingNow: Boolean): String = if (waitingNow) WAITING_FOR_ANDROID else MOVE_STOPPED
 
-    /** "41.0 GB will be free when Trash is emptied. Android starts emptying Trash by itself from 26 Jan." (the day is when it starts, not when it is done). */
+    /** "41.0 GB will be free when Trash is emptied. Android deletes these items by itself from 26 Jan." (the day is the earliest of them, not when all are done). */
     fun willBeFree(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
         val size = SizeFormat.bytes(bytes, locale)
-        return if (endsSec > 0) "$size will be free when Trash is emptied. Android starts emptying Trash by itself from ${day(endsSec, zone, locale)}." else "$size will be free when Trash is emptied."
+        return if (endsSec > 0) "$size will be free when Trash is emptied. Android deletes these items by itself from ${day(endsSec, zone, locale)}." else "$size will be free when Trash is emptied."
     }
 
     /**
-     * "40.0 GB is in Trash now. It will be free when Trash is emptied. Android starts emptying Trash by itself from 26 Jan." Under "Moved N items to Trash." when fewer are in
+     * "40.0 GB is in Trash now. It will be free when Trash is emptied. Android deletes these items by itself from 26 Jan." Under "Moved N items to Trash." when fewer are in
      * Trash than were moved (some were put back, or Trash was emptied of them): the figure under it is what is there now, not the move's.
      */
     fun inTrashNowWillBeFree(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
         val size = SizeFormat.bytes(bytes, locale)
-        return if (endsSec > 0) "$size is in Trash now. It will be free when Trash is emptied. Android starts emptying Trash by itself from ${day(endsSec, zone, locale)}." else "$size is in Trash now. It will be free when Trash is emptied."
+        return if (endsSec > 0) "$size is in Trash now. It will be free when Trash is emptied. Android deletes these items by itself from ${day(endsSec, zone, locale)}." else "$size is in Trash now. It will be free when Trash is emptied."
     }
 
     /**
@@ -446,21 +457,25 @@ object FreeUpText {
         }
     }
 
-    const val NO_ANSWER = "Android has not answered yet. This page looks again by itself for a few minutes."
+    const val NO_ANSWER = "Android has not answered yet. Open Free up space again in a few minutes."
 
     // No line here says "N of M": a photo whose Restore was declined after a late Allow is in no count of the result, so a total made
     // of the counts could be one short. Each line says its own count.
 
     /**
-     * The warning for photos that changed after their copy was checked: one that was moved before its change was seen, and whose Restore was
-     * declined, is in Trash with no checked copy. Put them back does not cover it (it takes out only what the move left as checked), so the
-     * way back said here is Restore in Trash.
+     * The warning for photos that changed after their copy was checked ([MoveResult.changed] counts two kinds the page cannot tell apart):
+     * one the last look before the request caught is still on this phone, and one that was moved before its change was seen and whose
+     * Restore was declined is in Trash with no checked copy. Put them back does not cover the second (it takes out only what the move left as
+     * checked); the shell's start-up step puts it back when the app next starts ([FreeUpTrashText.changedAtStart]), and Restore in Trash
+     * does it now.
      */
     fun changedAfterCheck(count: Int, locale: Locale = Locale.getDefault()): String =
         if (count == 1) {
-            "1 photo changed after its copy was checked. If it is in Trash it has no checked copy. Restore it in Trash before Trash is emptied."
+            "1 photo changed after its copy was checked, so it has no checked copy. It is on this phone, or in Trash if its Restore was declined. " +
+                "Free up space puts it back when the app next starts if it is in Trash. To do it now, Restore it in Trash."
         } else {
-            "${n(count, locale)} photos changed after their copies were checked. Any of them in Trash has no checked copy. Restore them in Trash before Trash is emptied."
+            "${n(count, locale)} photos changed after their copies were checked, so they have no checked copy. They are on this phone, or in Trash if their Restore was declined. " +
+                "Free up space puts the ones in Trash back when the app next starts. To do it now, Restore them in Trash."
         }
 
     /** The counts of what was left alone, each one only when it is not zero. */
@@ -508,7 +523,8 @@ object FreeUpText {
      * came back, the same ones are left, or the same rows already out of Trash with the journal unable to say so), so the way to put
      * them back is gone and the words point to Trash instead, and a tap that put nothing back does not say that it did. [waits]: the
      * button is dead until the journal moves, which the words say how to wait for. [drive]: the backup drive's name, for the only copy of
-     * a deleted one.
+     * a deleted one. [changed]: the result's count of photos that changed after their check, said again when this put back ends the result
+     * (the warning under its headline goes with it, and what it says is still true).
      */
     fun putBackDone(
         r: PutBackResult,
@@ -517,6 +533,7 @@ object FreeUpText {
         stalled: Boolean = false,
         waits: Boolean = false,
         drive: String = "",
+        changed: Int = 0,
     ): String {
         if (r.busy) return "Free up space is busy. Try again in a moment."
         val head = when {
@@ -550,15 +567,22 @@ object FreeUpText {
             else -> " Some photos are still being settled."
         }
         // The three counts (put back, could not be put back, still in Trash) are a line each; what is being settled goes after the last.
-        return listOf(head, gone, still.trim()).filter { it.isNotEmpty() }.joinToString("\n") + settling
+        // The result is let go with a put back that leaves nothing, and its warning for photos that changed goes with it: it is said here.
+        val changedLine = if (changed > 0) changedAfterCheck(changed, locale) else ""
+        return listOf(head, gone, still.trim()).filter { it.isNotEmpty() }.joinToString("\n") + settling + if (changedLine.isEmpty()) "" else "\n$changedLine"
     }
 
     // ---- What is in Trash, what was freed (Choose, card, Freed up) ----
 
-    fun inTrash(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
-        // The earliest date in a Trash that may hold several moves: the first of them, not all.
-        val by = if (endsSec > 0) " Android starts emptying Trash by itself from ${day(endsSec, zone, locale)}." else ""
-        return "${SizeFormat.bytes(bytes, locale)} in Trash. To get that space now, delete those photos in Trash. Emptying Trash also deletes anything else in it.$by"
+    /**
+     * The standing note. [howToDelete] false right after a put back, whose own note says "Restore in Trash puts them back": the two
+     * would give opposite advice for the same photos.
+     */
+    fun inTrash(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault(), howToDelete: Boolean = true): String {
+        // The earliest date of the photos Free up space put there: the first of them, not all.
+        val by = if (endsSec > 0) " Android deletes those photos by itself from ${day(endsSec, zone, locale)}." else ""
+        val how = if (howToDelete) " To get that space now, delete those photos in Trash. Emptying Trash also deletes anything else in it." else ""
+        return "${SizeFormat.bytes(bytes, locale)} in Trash.$how$by"
     }
 
     fun freedLine(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =
@@ -566,12 +590,13 @@ object FreeUpText {
 
     /**
      * Photos whose Trash request Android has not answered (a move that was left, or one whose dialog is still up): how many, where they may
-     * be, and what to do. The page reads again by itself for a few minutes ([FreeUpController.followMoving]), not for ever, so it says so.
+     * be, and what to do. The page reads again by itself only for a few minutes ([FreeUpController.followMoving]), so what is said to do
+     * is the one thing that stays true: open the screen again later.
      */
     fun stillMoving(count: Int, locale: Locale = Locale.getDefault()): String {
         val one = count == 1
         return "${n(count, locale)} ${if (one) "photo is" else "photos are"} waiting for Android's answer. If its dialog is open, answer it. " +
-            "This page looks again by itself for a few minutes. ${if (one) "It is" else "They are"} on this phone or in Trash."
+            "${if (one) "It is" else "They are"} on this phone or in Trash. Open Free up space again in a few minutes."
     }
 
     // ---- The Cleanup card ----
@@ -586,7 +611,7 @@ object FreeUpText {
     ): String? = when {
         checking != null -> "Checking copies: ${n(checking.first, locale)} of ${n(checking.second, locale)}"
         checkedBytes > 0 -> "${SizeFormat.bytes(checkedBytes, locale)} checked. Open to finish"
-        inTrashBytes > 0 -> "${SizeFormat.bytes(inTrashBytes, locale)} in Trash. Delete them in Trash to free the space"
+        inTrashBytes > 0 -> "${SizeFormat.bytes(inTrashBytes, locale)} in Trash. Delete those photos in Trash to free the space"
         offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is backed up on ${drive(drive)}. Check the copies to free it."
         else -> null
     }

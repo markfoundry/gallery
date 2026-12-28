@@ -32,6 +32,10 @@ class FreeUpTextTest {
         for (reason in KeptReason.entries) add(FreeUpText.kept(reason, 5, drive, 30, US))
         add(FreeUpText.changedAfterCheck(1, US))
         add(FreeUpText.changedAfterCheck(18, US))
+        add(FreeUpText.putBackFindsThem(1))
+        add(FreeUpText.waitingSettled(2))
+        add(FreeUpText.inTrash(5_000_000_000L, 1_800_000_000L, UTC, US, howToDelete = false))
+        add(FreeUpText.putBackDone(PutBackResult(200, 200, 0), US, changed = 2))
         for (reason in FreeUpRefusal.entries) add(FreeUpText.refusal(reason, drive))
         for (end in CheckEnd.entries) FreeUpText.checkEnded(end, 12, drive, US)?.let(::add)
         for (end in MoveEnd.entries) FreeUpText.moveEnded(r.copy(end = end), drive, 1_800_000_000_000L, UTC, US)?.let(::add)
@@ -94,7 +98,7 @@ class FreeUpTextTest {
             listOf(
                 FreeUpText.TITLE, FreeUpText.FREED_TITLE, FreeUpText.CHECK_NOTE, FreeUpText.STAYS_HEADING, FreeUpText.CHOICES_HEADING, FreeUpText.KINDS_TITLE,
                 FreeUpText.FOLDERS_TITLE, FreeUpText.FOLDERS_SHEET_TITLE, FreeUpText.FOLDERS_SHEET_BODY, FreeUpText.KEEP_FAVORITES, FreeUpText.KEEP_FAVORITES_BODY,
-                FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, FreeUpText.ALWAYS_KEPT, FreeUpText.COULD_NOT_READ, FreeUpText.COULD_NOT_READ_LIST, FreeUpText.COULD_NOT_READ_SHEET, FreeUpText.MAY_BE_IN_TRASH, FreeUpText.WAITING_SETTLED, FreeUpText.MOVE_STOPPED, FreeUpText.MOVE_STOPPED_NOTE, FreeUpText.PUT_BACK_FINDS_THEM, FreeUpText.LOCATION_FIRST, FreeUpText.BACKUP_WAIT,
+                FreeUpText.KEEP_PRIVATE, FreeUpText.KEEP_PRIVATE_BODY, FreeUpText.ALWAYS_KEPT, FreeUpText.COULD_NOT_READ, FreeUpText.COULD_NOT_READ_LIST, FreeUpText.COULD_NOT_READ_SHEET, FreeUpText.MAY_BE_IN_TRASH, FreeUpText.waitingSettled(), FreeUpText.MOVE_STOPPED, FreeUpText.MOVE_STOPPED_NOTE, FreeUpText.putBackFindsThem(), FreeUpText.LOCATION_FIRST, FreeUpText.BACKUP_WAIT,
                 FreeUpText.CHECKING_NOTE, FreeUpText.CHECK_QUEUED, FreeUpText.CHECK_PAUSED, FreeUpText.CHECK_NO_ROOM, FreeUpText.MOVE_NO_ROOM, FreeUpText.MOVING_NOTE, FreeUpText.STOPPING, FreeUpText.NO_ANSWER,
                 FreeUpText.stillMoving(200, US), FreeUpText.stillMoving(1, US), FreeUpText.NO_MATCH_TITLE, FreeUpText.NO_MATCH_BODY, FreeUpText.FREED_EMPTY,
             ),
@@ -261,11 +265,11 @@ class FreeUpTextTest {
         assertEquals("22 copies do not match. Those photos stay on this phone.", FreeUpText.noMatch(22, US))
         assertEquals("1 copy does not match. That photo stays on this phone.", FreeUpText.noMatch(1, US))
         assertEquals(
-            "Move sends these 9,790 photos and videos on this phone to Trash. They stay there 30 days and you can put them back. When Trash is emptied, Backup SSD holds the only copy. Keep it safe.",
+            "Move sends up to 9,790 photos and videos on this phone to Trash. They stay there 30 days and you can put them back. When Trash is emptied, Backup SSD holds the only copy. Keep it safe.",
             FreeUpText.readyOnlyCopy(drive, 9_790, US),
         )
         assertEquals(
-            "Move sends this photo or video on this phone to Trash. It stays there 30 days and you can put it back. When Trash is emptied, Backup SSD holds the only copy. Keep it safe.",
+            "Move sends this photo or video on this phone to Trash, unless something changed since its check. It stays in Trash 30 days and you can put it back. When Trash is emptied, Backup SSD holds the only copy. Keep it safe.",
             FreeUpText.readyOnlyCopy(drive, 1, US),
         )
         assertEquals("To get the space now, delete them in Trash. Emptying Trash also deletes anything else in it.", FreeUpText.emptyTrashNow())
@@ -333,9 +337,9 @@ class FreeUpTextTest {
     @Test
     fun theResultSaysWhereTheItemsAreAndWhenAndroidEmptiesThem() {
         assertEquals("Moved 9,790 items to Trash.", FreeUpText.movedHeadline(9_790, US))
-        assertEquals("41.0 GB will be free when Trash is emptied. Android starts emptying Trash by itself from 15 Jan.", FreeUpText.willBeFree(41_000_000_000L, 1_800_000_000L, UTC, US))
+        assertEquals("41.0 GB will be free when Trash is emptied. Android deletes these items by itself from 15 Jan.", FreeUpText.willBeFree(41_000_000_000L, 1_800_000_000L, UTC, US))
         assertEquals("41.0 GB will be free when Trash is emptied.", FreeUpText.willBeFree(41_000_000_000L, 0, UTC, US))
-        assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied. Android starts emptying Trash by itself from 15 Jan.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 1_800_000_000L, UTC, US))
+        assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied. Android deletes these items by itself from 15 Jan.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 1_800_000_000L, UTC, US))
         assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 0, UTC, US))
         assertEquals("50 items are still in Trash.", FreeUpText.stillInTrashHeadline(50, US))
         assertEquals("1 item is still in Trash.", FreeUpText.stillInTrashHeadline(1, US))
@@ -348,24 +352,26 @@ class FreeUpTextTest {
     @Test
     fun theRoundSixWordsAreSaidAsWritten() {
         assertEquals(
-            "200 photos are waiting for Android's answer. If its dialog is open, answer it. This page looks again by itself for a few minutes. They are on this phone or in Trash.",
+            "200 photos are waiting for Android's answer. If its dialog is open, answer it. They are on this phone or in Trash. Open Free up space again in a few minutes.",
             FreeUpText.stillMoving(200, US),
         )
         assertEquals(
-            "1 photo is waiting for Android's answer. If its dialog is open, answer it. This page looks again by itself for a few minutes. It is on this phone or in Trash.",
+            "1 photo is waiting for Android's answer. If its dialog is open, answer it. It is on this phone or in Trash. Open Free up space again in a few minutes.",
             FreeUpText.stillMoving(1, US),
         )
         assertEquals("The move stopped.", FreeUpText.moveStoppedHeadline(waitingNow = false))
         assertEquals("Waiting for Android", FreeUpText.moveStoppedHeadline(waitingNow = true))
         // The engine's move id is not known here, so no sentence promises that Trash shows which photos are the move's.
         assertEquals(
-            "An error stopped the move. Some photos may be in Trash now, but this page cannot tell which. Open Trash to look: Restore there puts photos back.",
+            "An error stopped the move. Some photos may be in Trash now, but this page cannot tell which. Open Trash to look.",
             FreeUpText.MOVE_STOPPED_NOTE,
         )
         assertEquals("Some photos may be in Trash now.", FreeUpText.MAY_BE_IN_TRASH)
-        assertEquals("Put them back puts back this move's photos that are in Trash.", FreeUpText.PUT_BACK_FINDS_THEM)
-        assertEquals("The ones that were waiting for Android may be in Trash too. Put them back puts back this move's photos that are in Trash.", FreeUpText.WAITING_SETTLED)
-        for (said in listOf(FreeUpText.MOVE_STOPPED_NOTE, FreeUpText.MAY_BE_IN_TRASH, FreeUpText.WAITING_SETTLED, FreeUpText.NO_ANSWER)) {
+        assertEquals("Put them back puts back this move's photos that are in Trash as they were moved.", FreeUpText.putBackFindsThem())
+        assertEquals("Put them back puts back this move's photos that are in Trash as they were moved. It does not put back the changed ones.", FreeUpText.putBackFindsThem(1))
+        assertEquals("The ones that were waiting for Android may be in Trash too. Put them back puts back this move's photos that are in Trash as they were moved.", FreeUpText.waitingSettled())
+        assertEquals("The ones that were waiting for Android may be in Trash too. Put them back puts back this move's photos that are in Trash as they were moved. It does not put back the changed ones.", FreeUpText.waitingSettled(2))
+        for (said in listOf(FreeUpText.MOVE_STOPPED_NOTE, FreeUpText.MAY_BE_IN_TRASH, FreeUpText.waitingSettled(), FreeUpText.NO_ANSWER)) {
             assertFalse(said, said.contains("to see which") || said.contains("settled"))
         }
         assertEquals("Could not read the list. Leave this page and open it again.", FreeUpText.COULD_NOT_READ_LIST)
@@ -452,7 +458,7 @@ class FreeUpTextTest {
             line(MoveEnd.STOPPED, MoveResult(MoveEnd.STOPPED, moved = 4_000, notMoved = 5_790)),
         )
         assertEquals("Android's confirmation could not be shown. Try again.", line(MoveEnd.COULD_NOT_ASK))
-        assertEquals("Android has not answered yet. This page looks again by itself for a few minutes.", line(MoveEnd.NO_ANSWER))
+        assertEquals("Android has not answered yet. Open Free up space again in a few minutes.", line(MoveEnd.NO_ANSWER))
         assertEquals("Plug in Backup SSD. Each copy is looked at once more before its photo moves.", line(MoveEnd.DESTINATION_GONE))
         assertEquals("The backup destination changed. Check again.", line(MoveEnd.DESTINATION_CHANGED))
         assertEquals(FreeUpText.LOCATION_FIRST, line(MoveEnd.LOCATION_ACCESS_LOST))
@@ -465,11 +471,13 @@ class FreeUpTextTest {
     @Test
     fun theWarningForChangedPhotosSaysWhatIsTrueAndWhatToDo() {
         assertEquals(
-            "1 photo changed after its copy was checked. If it is in Trash it has no checked copy. Restore it in Trash before Trash is emptied.",
+            "1 photo changed after its copy was checked, so it has no checked copy. It is on this phone, or in Trash if its Restore was declined. " +
+                "Free up space puts it back when the app next starts if it is in Trash. To do it now, Restore it in Trash.",
             FreeUpText.changedAfterCheck(1, US),
         )
         assertEquals(
-            "18 photos changed after their copies were checked. Any of them in Trash has no checked copy. Restore them in Trash before Trash is emptied.",
+            "18 photos changed after their copies were checked, so they have no checked copy. They are on this phone, or in Trash if their Restore was declined. " +
+                "Free up space puts the ones in Trash back when the app next starts. To do it now, Restore them in Trash.",
             FreeUpText.changedAfterCheck(18, US),
         )
         assertEquals("1,200 photos changed", FreeUpText.changedAfterCheck(1_200, US).substringBefore(" after"))
@@ -499,7 +507,7 @@ class FreeUpTextTest {
     fun theCardSaysWhatIsGoingOnInTheOrderThatMatters() {
         assertEquals("Checking copies: 1,204 of 9,812", FreeUpText.cardStatus(1_204 to 9_812, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
         assertEquals("41.0 GB checked. Open to finish", FreeUpText.cardStatus(null, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
-        assertEquals("5.0 GB in Trash. Delete them in Trash to free the space", FreeUpText.cardStatus(null, 0, 5_000_000_000L, 9_000_000_000L, drive, US))
+        assertEquals("5.0 GB in Trash. Delete those photos in Trash to free the space", FreeUpText.cardStatus(null, 0, 5_000_000_000L, 9_000_000_000L, drive, US))
         assertEquals("About 9.0 GB is backed up on Backup SSD. Check the copies to free it.", FreeUpText.cardStatus(null, 0, 0, 9_000_000_000L, drive, US))
         assertNull(FreeUpText.cardStatus(null, 0, 0, 0, drive, US))
     }

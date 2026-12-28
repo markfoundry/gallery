@@ -1412,7 +1412,7 @@ class FreeUpControllerTest {
         c.askMove()
         c.confirmMove()
         waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash == 900 }
-        assertEquals("2.5 GB will be free when Trash is emptied. Android starts emptying Trash by itself from 15 Jan.", headlineSub())
+        assertEquals("2.5 GB will be free when Trash is emptied. Android deletes these items by itself from 15 Jan.", headlineSub())
         // The user restores 400 of them in the Trash screen and comes back: older batches keep the journal's count above the 500.
         engine.summaryAnswer = aSummary(inTrash = 500, inTrashBytes = 2_500_000_000L, trashEndsSec = 1_800_000_000L)
         c.open()
@@ -2021,7 +2021,7 @@ class FreeUpControllerTest {
         assertFalse(pageText(), pageText().contains("has not answered"))
         assertFalse(pageText(), pageText().contains("are waiting for Android"))
         assertTrue(pageText(), pageText().contains("Moved 200 items to Trash."))
-        assertTrue("what the headline cannot count is said", pageText().contains(FreeUpText.WAITING_SETTLED))
+        assertTrue("what the headline cannot count is said", pageText().contains(FreeUpText.waitingSettled()))
         assertNull("no figure of the first batch's bytes and date for the Trash of both", headlineSub())
         // Done lets it go as ever.
         c.dismiss()
