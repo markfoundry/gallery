@@ -14,6 +14,7 @@ import java.io.File
 import java.io.InterruptedIOException
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Where the cloud library keeps its caches on this phone, and the free space they are measured against (design 3.2 and 3.3): the sealed thumbnails
@@ -116,32 +117,45 @@ object CloudCaches {
                 { AndroidRestorePhone(app) },
                 { BackupStores.ledger(app).records(targetId) },
                 { source -> ChunkBucket(ref.get() ?: throw InterruptedIOException("the session is over")).idOf(source) },
-            ) { MediaStoreReader.uriOf(it).toString() }
+                { MediaStoreReader.uriOf(it).toString() },
+            )
         }
     }
 
-    private fun phone(context: Context, reader: CloudReader): LocalCopies {
-        val s = session(context, reader)
-        return LocalCopies { id -> s.copies.uriOf(id) }
-    }
+    private fun phone(context: Context, reader: CloudReader): LocalCopies = session(context, reader).copies
 
     /**
-     * The library's marks and Info ("already on this phone") over the same look at the phone as the session's thumbnails and originals, so the library
-     * and every file's id are read once a session; null when the phone or the ledger cannot be read now. Blocking: off the main thread.
+     * The library's marks and Info ("already on this phone") over the same look at the phone as the session's thumbnails and originals (read again
+     * once it is [SessionPhone.FRESH_MS] old), every file's id made once a session; null when the phone, the ledger or the session cannot answer now.
+     * Blocking: off the main thread.
      */
     fun localMatch(context: Context, reader: CloudReader): LocalMatch? = session(context, reader).match()
 
-    /** App start: what a killed process left open goes, and every saved copy past its time, on a thread of its own ([ChunkCache.sweepOnce] never deletes what is opened since). */
-    fun sweepAtStart(context: Context) {
+    /** App start: [sweepNow]. */
+    fun sweepAtStart(context: Context) = sweepNow(context)
+
+    /**
+     * What a killed process left open goes ([ChunkCache.sweepOnce]: once a process, never what is opened since), and every saved copy past its time,
+     * on a thread of its own: at app start, and when the app comes back to the front (a process that lives for days would otherwise keep a copy past
+     * its day until the next library visit). One at a time: a call while one runs does nothing more. Returns at once.
+     */
+    fun sweepNow(context: Context) {
         val open = openRoot(context)
         val media = mediaRoot(context)
         val cap = cap(context)
         val free = freeBytes(context)
+        if (!sweeping.compareAndSet(false, true)) return
         background("cloud-cache-sweep") {
-            ChunkCache.sweepOnce(open)
-            SealedStore.sweepAll(media, cap, free)
+            try {
+                ChunkCache.sweepOnce(open)
+                SealedStore.sweepAll(media, cap, free)
+            } finally {
+                sweeping.set(false)
+            }
         }
     }
+
+    private val sweeping = AtomicBoolean(false)
 
     private fun background(name: String, work: () -> Unit) {
         Thread(work, name).apply {
