@@ -17,6 +17,8 @@ class IndexMergeTest {
             IndexMerge.build(names, { byName[it] }, strays, lost, privateFolder)
     }
 
+    private fun build(names: List<String>, byName: Map<String, ByteArray>) = IndexMerge.build(names, { byName[it] }, 0, emptySet(), { false })
+
     private fun bucket(vararg segs: Triple<Int, List<CloudEntry>, List<Int>>): Plains =
         Plains(segs.withIndex().associate { (i, s) -> LibraryKit.name(i + 1) to LibraryKit.plain(s.first, s.second, s.third) })
 
@@ -68,17 +70,17 @@ class IndexMergeTest {
         val merged = e(3, name = "NEW.jpg")
         // Segment 3 stands in for 1 and 2 (and says it replaces itself and a number that is not there: neither matters).
         val b = bucket(seg(1, old1, e(7, id = "x"), replaces = emptyList()), seg(2, old2), seg(3, merged, replaces = listOf(1, 2, 3, 40)))
-        val built = IndexMerge.build(b.byName.keys.sorted(), { b.byName[it] })
+        val built = build(b.byName.keys.sorted(), b.byName)
         assertEquals(listOf(merged.id), ids(built.rows))
         assertEquals("1 and 2 are replaced, not gaps", 0, built.stats.gaps)
         assertEquals("the damaged line of a segment that is replaced is not counted", 0, built.stats.badLines)
         assertEquals(3, built.stats.maxSeq)
         assertEquals(0, built.stats.unreadable)
         // The same buckets without the replacing segment hold all three, and the missing numbers are gaps again.
-        val without = IndexMerge.build(listOf(LibraryKit.name(1), LibraryKit.name(2)), { b.byName[it] })
+        val without = build(listOf(LibraryKit.name(1), LibraryKit.name(2)), b.byName)
         assertEquals(2, without.rows.size)
         assertEquals(0, without.stats.gaps)
-        assertEquals(1, IndexMerge.build(listOf(LibraryKit.name(2)), { b.byName[it] }).stats.gaps)
+        assertEquals(1, build(listOf(LibraryKit.name(2)), b.byName).stats.gaps)
     }
 
     @Test
@@ -104,8 +106,8 @@ class IndexMergeTest {
         val second = e(1, name = "SECOND.jpg", at = 5)
         val b = bucket(seg(1, first), seg(2, second))
         val names = listOf(LibraryKit.name(1), LibraryKit.name(2))
-        val inOrder = IndexMerge.build(names, { b.byName[it] })
-        val reversed = IndexMerge.build(names.reversed(), { b.byName[it] })
+        val inOrder = build(names, b.byName)
+        val reversed = build(names.reversed(), b.byName)
         // Which one is read from is the first listed: the segment each row points at is 0 in both.
         assertEquals(0, inOrder.rows.where(first.id)!!.seg)
         assertEquals(0, reversed.rows.where(first.id)!!.seg)

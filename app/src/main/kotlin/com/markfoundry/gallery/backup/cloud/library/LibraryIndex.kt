@@ -89,7 +89,7 @@ class LibraryIndex(
 
     /**
      * Reads the list of the bucket now: checks the network and the repository, lists `x/`, fetches the segments not saved yet and merges. [progress] gets (parts
-     * saved, parts listed) as segments arrive (called on a background thread); [partial] gets the rows of what has arrived so far, at growing intervals (so the
+     * saved, parts listed) as segments arrive, never going down (called on a background thread); [partial] gets the rows of what has arrived so far, at growing intervals (so the
      * tiles show while a first read goes on), and is called on a background thread. Cancelling the caller stops it before the next request; the segments
      * already fetched stay saved, so the next visit fetches only the rest.
      */
@@ -144,6 +144,8 @@ class LibraryIndex(
         val total = distinct.size
         val done = AtomicInteger(total - todo.size)
         progress(done.get(), total)
+        // Lanes finish in any order: what is reported only goes up.
+        val climbing = Climbing(done.get()) { progress(it, total) }
 
         val queue = ConcurrentLinkedQueue(todo)
         val memory = ConcurrentHashMap<String, ByteArray>()
@@ -168,12 +170,12 @@ class LibraryIndex(
                             return@launch
                         }
                         val d = done.incrementAndGet()
-                        progress(d, total)
+                        climbing.to(d)
                         // The rows of what has arrived, when it has grown by half since the last time: the whole merge costs as much as all of these together.
                         if (partial != null && d < total && d >= nextPartial.get() && building.compareAndSet(false, true)) {
                             try {
                                 val have = names.filter { (n, _) -> memory.containsKey(n) || cache.has(n, sizes.getValue(n)) }.map { it.first }
-                                val built = IndexMerge.build(have, { plainOf(it, memory) }, check = { job.ensureActive() })
+                                val built = IndexMerge.build(have, { plainOf(it, memory) }, 0, reader.lostIds, privateFolder) { job.ensureActive() }
                                 current = Snapshot(built.rows, memory)
                                 partial(built.rows)
                                 nextPartial.set(maxOf(d + 1, d * 3 / 2))
@@ -301,5 +303,16 @@ class LibraryIndex(
         private const val PARTIAL_FROM = 4
         private const val TOO_LARGE = "TooLarge"
         private const val TAG = "LibraryIndex"
+    }
+}
+
+/** Reports a count only when it is higher than the last one reported: lanes finish in any order, and a count shown to the user never goes down. */
+internal class Climbing(private var last: Int, private val report: (Int) -> Unit) {
+    @Synchronized
+    fun to(n: Int) {
+        if (n > last) {
+            last = n
+            report(n)
+        }
     }
 }

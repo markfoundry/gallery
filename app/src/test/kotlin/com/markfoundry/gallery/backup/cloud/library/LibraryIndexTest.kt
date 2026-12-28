@@ -370,13 +370,15 @@ class LibraryIndexTest {
     @Test
     fun aListThatCannotBeReadKeepsEverythingSavedAndAFailedSegmentIsTheOnlyOneAskedForAgain() {
         fill(6)
-        done(visit(index()))
+        val firstDone = done(visit(index()))
         val before = listedOnDisk()
         fill(2, from = 7)
         // The listing fails after the tries: the saved copies are untouched, and the saved list is what is shown.
         rig.server.inject(2, Fault.Status(503)) { isList(it) }
         val unreachable = visit(index()) as LibraryIndex.Visit.Unreachable
         assertEquals(18, unreachable.saved!!.rows.size)
+        assertEquals("a list that is whole as it was, with the age it had", LibraryHealth(), unreachable.saved!!.health)
+        assertEquals(firstDone.savedAtMs, unreachable.saved!!.savedAtMs)
         assertEquals(before, listedOnDisk())
         // One segment keeps dropping: the others are saved, and the next visit asks for that one alone.
         val flaky = LibraryKit.name(8)
@@ -385,6 +387,8 @@ class LibraryIndexTest {
         val second = visit(index()) as LibraryIndex.Visit.Unreachable
         // The one before it in the listing was asked for first and is saved: the list on the phone has it, and not the flaky one.
         assertEquals(21, second.saved!!.rows.size)
+        assertEquals("a listed segment that never came is a part of the phone's copy that cannot be read", 1, second.saved!!.health.unreadable)
+        assertEquals(firstDone.savedAtMs, second.saved!!.savedAtMs)
         assertTrue(File(root, "x/" + LibraryKit.name(7)).exists())
         assertFalse(File(root, "x/$flaky").exists())
         flakyNow = false
@@ -482,15 +486,52 @@ class LibraryIndexTest {
     }
 
     @Test
-    fun theRowsOfWhatHasArrivedAreHandedOutAtGrowingIntervalsAndTheEndIsTheWholeList() {
-        fill(48)
+    fun theRowsOfWhatHasArrivedAreHandedOutAtGrowingIntervalsWithTheirMarksAndTheEndIsTheWholeList() {
+        // The first file of every segment is in a folder that is private now, the second is one the backup check found lost: a part of the list marks them as the whole does.
+        for (k in 1..48) LibraryKit.put(rig, LibraryKit.name(k), k, (0 until 3).map { j -> LibraryKit.entry((k - 1) * 3 + j + 1, folder = if (j == 0) "Secret/" else "DCIM/Camera/") })
         rig.server.onRequest = { if (it.method == "GET" && it.key.startsWith("x/")) Thread.sleep(15) }
+        val secret = (1..48).map { LibraryKit.id((it - 1) * 3 + 1) }.toSet()
+        val lost = (1..48).map { LibraryKit.id((it - 1) * 3 + 2) }.toSet()
         val sizes = java.util.concurrent.CopyOnWriteArrayList<Int>()
-        val v = done(visit(index(), partial = { sizes += it.size }))
-        assertEquals(144, v.rows.size)
-        assertTrue("some partial lists: $sizes", sizes.size in 2..14)
-        assertEquals("growing", sizes.sorted(), sizes.toList())
-        assertTrue("each is a part of the whole: $sizes", sizes.all { it in 1..144 })
+        val unmarked = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val progressSeen = java.util.concurrent.CopyOnWriteArrayList<Int>()
+        val marked = rig.reader(link = { link }, lostIds = lost)
+        try {
+            val v = done(
+                runBlocking {
+                    LibraryIndex(marked, cache(), privateFolder = { it == "Secret/" }).visit(
+                        false,
+                        progress = { d, _ -> progressSeen += d },
+                        partial = { rows ->
+                            sizes += rows.size
+                            for (i in 0 until rows.size) {
+                                if (rows.id(i) in secret && !rows.isPrivate(i)) unmarked += "not private"
+                                if (rows.id(i) in lost && !rows.lost(i)) unmarked += "not lost"
+                            }
+                        },
+                    )
+                },
+            )
+            assertEquals(144, v.rows.size)
+            assertEquals(48, (0 until v.rows.size).count { v.rows.isPrivate(it) })
+            assertEquals(48, v.health.lost)
+            assertTrue("some partial lists: $sizes", sizes.size in 2..14)
+            assertEquals("growing", sizes.sorted(), sizes.toList())
+            assertTrue("each is a part of the whole: $sizes", sizes.all { it in 1..144 })
+            assertEquals("a part of the list marks what the whole list marks", emptyList<String>(), unmarked.toList())
+            assertEquals("what is reported never goes down, and ends at the whole", progressSeen.sorted(), progressSeen.toList())
+            assertEquals(48, progressSeen.last())
+        } finally {
+            marked.close()
+        }
+    }
+
+    @Test
+    fun aCountThatIsReportedOnlyGoesUpWhateverOrderTheLanesFinishIn() {
+        val seen = ArrayList<Int>()
+        val c = Climbing(2) { seen += it }
+        for (n in listOf(1, 3, 2, 5, 5, 4, 6)) c.to(n)
+        assertEquals(listOf(3, 5, 6), seen)
     }
 
     @Test

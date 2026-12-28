@@ -41,9 +41,9 @@ internal object IndexMerge {
     fun build(
         names: List<String>,
         plain: (String) -> ByteArray?,
-        strays: Int = 0,
-        lostIds: Set<String> = emptySet(),
-        privateFolder: (String) -> Boolean = { false },
+        strays: Int,
+        lostIds: Set<String>,
+        privateFolder: (String) -> Boolean,
         check: () -> Unit = {},
     ): Built {
         val seqOf = IntArray(names.size)
