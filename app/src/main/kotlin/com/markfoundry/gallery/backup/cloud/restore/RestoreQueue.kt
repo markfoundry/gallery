@@ -69,15 +69,20 @@ data class QueueData(
  * bytes written; **no name, folder or key**. Bound to the destination by [stamp] (a queue of another bucket, folder or key is not this one's).
  * Every save is whole: written beside the file, synced, then renamed over it, so a kill leaves the old queue or the new one, never half of
  * one. A file that cannot be read whole is no queue (its pending rows are hidden, and Android removes them after about a week).
+ *
+ * A [stamp] of null is the view of what holds no key (the card's Stop, Continue and counts, Stop using): it reads the queue whatever its stamp and
+ * keeps the file's own stamp on a save. It may change the status or remove the queue; it never begins one, and only a stamped queue is run.
  */
 class RestoreQueueFile(
     private val file: File,
-    private val stamp: String,
+    private val stamp: String?,
     /** Writes [bytes] into a file and makes them durable (a test's own breaks part way, as a kill would). */
     private val writer: (File, ByteArray) -> Unit = ::writeSynced,
 ) {
-    @Synchronized
-    fun load(): QueueData? {
+    /** Shared by every queue object of this file and by [pauseUnread]: the worker's and the screen's never interleave a look and a save. */
+    private val lock: Any = lockOf(file)
+
+    fun load(): QueueData? = synchronized(lock) {
         if (!file.isFile) return null
         return try {
             parse(JSONObject(file.readText()))
@@ -91,11 +96,11 @@ class RestoreQueueFile(
     }
 
     /** Saves [data] whole (beside, synced, renamed). Throws [IOException] when it could not: the step it was to record has not happened. */
-    @Synchronized
-    fun save(data: QueueData) {
+    fun save(data: QueueData): Unit = synchronized(lock) {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
-        writer(tmp, toJson(data).toString().toByteArray(Charsets.UTF_8))
+        val stamped = stamp ?: rawOf(file)?.optString("stamp")?.takeIf { it.isNotEmpty() } ?: throw IOException("no restore queue to change")
+        writer(tmp, toJson(data, stamped).toString().toByteArray(Charsets.UTF_8))
         if (!tmp.renameTo(file)) throw IOException("could not save the restore queue")
     }
 
@@ -103,8 +108,8 @@ class RestoreQueueFile(
      * A new queue of [items] (object id and size, the user's order; an id named twice is queued once), going. Null when a queue that has not
      * ended is here already: its card is where to go on (Continue or Clear).
      */
-    @Synchronized
-    fun begin(items: List<Pair<String, Long>>, allowMetered: Boolean): QueueData? {
+    fun begin(items: List<Pair<String, Long>>, allowMetered: Boolean): QueueData? = synchronized(lock) {
+        checkNotNull(stamp) { "a queue is begun only for a destination" }
         val now = load()
         if (now != null && now.status != RestoreStatus.DONE) return null
         val seen = HashSet<String>()
@@ -114,15 +119,12 @@ class RestoreQueueFile(
     }
 
     /** The user's Stop: what is done stays done. A queue that ended stays as it is. */
-    @Synchronized
     fun stop(): QueueData? = change { if (it.status == RestoreStatus.DONE) it else it.copy(status = RestoreStatus.STOPPED) }
 
     /** Continue after a pause, a stop, no room or a refusal: going again (the job is started by the caller). */
-    @Synchronized
     fun continueNow(): QueueData? = change { if (it.status == RestoreStatus.DONE) it else it.copy(status = RestoreStatus.GOING, refused = null, needBytes = 0) }
 
     /** Try again: the failed items only are queued again; a pending row a failure left goes with the next run. */
-    @Synchronized
     fun retryFailed(): QueueData? = change { q ->
         if (q.items.none { it.step == Step.FAILED }) {
             q
@@ -138,23 +140,34 @@ class RestoreQueueFile(
         }
     }
 
+    /**
+     * A run that did not go on (Android's own rerun of the work, a foreground it refused, a destination that cannot be read): a queue still going
+     * waits for Continue with [status] ([refused] for [RestoreStatus.REFUSED]). Any other queue stays as it is.
+     */
+    fun pause(status: RestoreStatus, refused: CloudWhy? = null): QueueData? = change {
+        if (it.status == RestoreStatus.GOING) it.copy(status = status, refused = refused.takeIf { status == RestoreStatus.REFUSED }) else it
+    }
+
     /** Forgets the queue (call [RestoreEngine.clear], which removes its hidden rows first). */
-    @Synchronized
-    fun delete() {
+    fun delete(): Unit = synchronized(lock) {
         File(file.parentFile, file.name + ".tmp").delete()
         if (file.exists() && !file.delete()) throw IOException("could not remove the restore queue")
     }
 
-    private inline fun change(block: (QueueData) -> QueueData): QueueData? {
+    /** One look and one save under the file's lock (every queue object of this file, and [pauseUnread], take the same one). */
+    private inline fun change(block: (QueueData) -> QueueData): QueueData? = synchronized(lock) {
         val now = load() ?: return null
         val next = block(now)
         if (next != now) save(next)
         return next
     }
 
-    private fun toJson(d: QueueData): JSONObject = JSONObject()
+    /** Every hidden row's Uri the queue names (its items' and its orphans'): for Clear and Stop using, which delete them (the phone deletes only a hidden row of this app). */
+    fun uris(): List<String> = load()?.let { q -> (q.items.mapNotNull { it.uri } + q.orphans).distinct() }.orEmpty()
+
+    private fun toJson(d: QueueData, stamped: String): JSONObject = JSONObject()
         .put("v", VERSION)
-        .put("stamp", stamp)
+        .put("stamp", stamped)
         .put("status", d.status.name)
         .put("metered", d.allowMetered)
         .put("need", d.needBytes)
@@ -173,7 +186,7 @@ class RestoreQueueFile(
 
     /** The queue in [o], or null when it is not this destination's, of another version, or not whole. */
     private fun parse(o: JSONObject): QueueData? {
-        if (o.optInt("v") != VERSION || o.optString("stamp") != stamp) return null
+        if (o.optInt("v") != VERSION || (stamp != null && o.optString("stamp") != stamp)) return null
         val list = o.getJSONArray("items")
         val items = (0 until list.length()).map { n ->
             val i = list.getJSONObject(n)
@@ -200,6 +213,18 @@ class RestoreQueueFile(
         const val FILE_NAME = "cloud-restore.json"
 
         private fun isId(text: String) = text.length == 64 && text.all { it in '0'..'9' || it in 'a'..'f' }
+
+        private fun rawOf(file: File): JSONObject? = try {
+            if (file.isFile) JSONObject(file.readText()).takeIf { it.optInt("v") == VERSION } else null
+        } catch (e: IOException) {
+            null
+        } catch (e: JSONException) {
+            null
+        }
+
+        private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+        private fun lockOf(file: File): Any = locks.getOrPut(file.absolutePath) { Any() }
 
         /** The default writer: the bytes, then an fsync, before the rename makes them the queue. */
         fun writeSynced(file: File, bytes: ByteArray) {

@@ -540,7 +540,7 @@ class PrivacyClaimsTest {
     @Test
     fun thePlayPageNamesEveryForegroundUseOfTheCode() {
         val code = foregroundWorkers()
-        assertEquals("nine, all dataSync through WorkManager's one service", 9, code.size)
+        assertEquals("ten, all dataSync through WorkManager's one service", 10, code.size)
         val page = declaredForeground()
         assertEquals("every worker that asks for the foreground has a row, and every row is such a worker", code.keys, page.keys)
         for ((path, manualOnly) in code) {
@@ -553,7 +553,7 @@ class PrivacyClaimsTest {
         assertTrue("the workers make their ForegroundInfo: $made", made.size >= 7)
         for ((path, line) in made) assertTrue("$path: the dataSync type: ${line.trim()}", line.contains("ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC"))
         assertTrue(File(main, "AndroidManifest.xml").readText().contains("android:foregroundServiceType=\"dataSync\""))
-        assertTrue("the page says how many", text("docs/play/PERMISSIONS.md").contains("There are nine foreground uses."))
+        assertTrue("the page says how many", text("docs/play/PERMISSIONS.md").contains("There are ten foreground uses."))
     }
 
     // ---- The privacy policy: the site's copy is the policy's text, and what a cloud backup sends is said the same way (review 28 Dec) ----

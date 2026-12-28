@@ -124,9 +124,9 @@ class RestoreEngine(
         data = queue.load() ?: return RestoreState()
         if (data.status != RestoreStatus.GOING) return data.state()
         if (!running.tryEnter()) {
-            // A backup is inside its work: nothing is read, and the card offers Continue.
+            // A backup is inside its work: nothing is read, and the card offers Continue once it ends.
             Log.i(TAG, "run: a backup is going, paused")
-            return end(RestoreStatus.PAUSED_SYSTEM)
+            return end(RestoreStatus.PAUSED_BACKUP)
         }
         try {
             return try {
@@ -221,7 +221,7 @@ class RestoreEngine(
         when (val found = matcher().find(entry)) {
             is Found.Here -> return here(index, entry, found)
             Found.InTrash -> return set(index) { it.copy(step = Step.IN_TRASH) }
-            Found.CannotTell -> throw Halt(RestoreStatus.PAUSED_SYSTEM)
+            Found.CannotTell -> throw Halt(RestoreStatus.CANNOT_TELL)
             Found.NotHere, Found.NeedsDownload -> Unit
         }
         room(entry.size)
@@ -328,7 +328,7 @@ class RestoreEngine(
                     drop(uri)
                     return set(index) { it.copy(step = Step.IN_TRASH, uri = null, done = 0) }
                 }
-                Found.CannotTell -> throw Halt(RestoreStatus.PAUSED_SYSTEM)
+                Found.CannotTell -> throw Halt(RestoreStatus.CANNOT_TELL)
                 Found.NotHere, Found.NeedsDownload -> Unit
             }
         }
@@ -431,7 +431,7 @@ class RestoreEngine(
         phone.look(uri)
     } catch (e: IOException) {
         // MediaStore did not answer: nothing is decided about the row now.
-        throw Halt(RestoreStatus.PAUSED_SYSTEM)
+        throw Halt(RestoreStatus.CANNOT_TELL)
     }
 
     /** The item failed: its hidden row is deleted first (one that will not go is kept to delete later), then the failure is saved. */

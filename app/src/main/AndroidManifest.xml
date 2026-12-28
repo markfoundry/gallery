@@ -160,6 +160,11 @@
             android:name=".backup.BackupStopReceiver"
             android:exported="false" />
 
+        <!-- The restore notification's Stop button: the same rule (an explicit intent from the app itself, not exported, the card's own counted stop). -->
+        <receiver
+            android:name=".backup.cloud.restore.RestoreStopReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

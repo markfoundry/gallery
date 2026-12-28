@@ -243,6 +243,7 @@ object PrivacyReport {
         Stored(StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-secrets.bin", "The cloud backup's key ID, application key, recovery code and the master key that opens the backed-up files, sealed with a key that never leaves this phone's secure hardware"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-index.journal", "Entries of files just sent to the cloud backup that are not in its encrypted list yet, each one encrypted"),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-state.json", "The cloud backup's bookkeeping: unfinished uploads, when its list was last checked against the bucket, files found missing, the next list number. Nothing secret"),
+        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-restore.json", "A restore from the cloud backup while it is queued: which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into. Gone with Clear and Stop using"),
         Stored(
             StoreGroup.INDEXES, Folder.NO_BACKUP, "backup-ledger.db",
             "Which photos and videos were copied to your backup folder, and when: names, sizes and where they went. The copies themselves are in the folder you chose",

@@ -329,6 +329,15 @@ enum class RestoreStatus {
     /** Android stopped it (the daily time limit, the app closed, a start it refused): Continue. */
     PAUSED_SYSTEM,
 
+    /** A backup got in first (the two never run together, owner decision 8): Continue once it ends. Nothing was read. */
+    PAUSED_BACKUP,
+
+    /**
+     * The phone cannot tell now what is on it (photo access became partial, photo location access was turned off, or MediaStore did not
+     * answer): nothing is skipped or restored on a guess. Continue once access is back.
+     */
+    CANNOT_TELL,
+
     /** The phone needs [RestoreState.needBytes] more free space for the next file: Continue. */
     NO_ROOM,
 

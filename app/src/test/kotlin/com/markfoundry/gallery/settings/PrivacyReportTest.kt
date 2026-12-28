@@ -171,6 +171,15 @@ class PrivacyReportTest {
     }
 
     @Test
+    fun theRestoreQueueIsListedAndHoldsNoName() {
+        val row = PrivacyReport.stored.single { it.path == "cloud-restore.json" }
+        assertEquals(PrivacyReport.Folder.NO_BACKUP, row.folder)
+        assertTrue(row.what.contains("never a name"))
+        assertTrue("it says when it goes", row.what.contains("Clear") && row.what.contains("Stop using"))
+        assertEquals(listOf(".tmp", ".bak"), PrivacyReport.companions("cloud-restore.json"))
+    }
+
+    @Test
     fun statesAreRead() {
         val rows = PrivacyReport.rows(merged).associateBy { it.kind }
         val full = PrivacyReport.Facts("FULL", setOf("android.permission.ACCESS_MEDIA_LOCATION"), canManageMedia = false)

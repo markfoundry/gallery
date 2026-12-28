@@ -39,9 +39,12 @@ class BackupStopReceiverTest {
     fun theReceiverIsDeclaredNotExportedAndWithNoIntentFilter() {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         val declared = Regex("""<receiver\b[^>]*?/>|<receiver\b.*?</receiver>""", RegexOption.DOT_MATCHES_ALL).findAll(manifest).map { it.value }.toList()
-        val ours = declared.single { it.contains("BackupStopReceiver") }
-        assertTrue(ours, Regex("""android:exported="false"""").containsMatchIn(ours))
-        assertFalse("an intent filter would make it reachable by name from other apps", ours.contains("<intent-filter"))
-        assertEquals("the app declares no other receiver", 1, declared.size)
+        // The backup's Stop and the restore's Stop (RestoreStopReceiverTest): the same rule for both.
+        for (name in listOf("BackupStopReceiver", "RestoreStopReceiver")) {
+            val ours = declared.single { it.contains(name) }
+            assertTrue(ours, Regex("""android:exported="false"""").containsMatchIn(ours))
+            assertFalse("an intent filter would make it reachable by name from other apps", ours.contains("<intent-filter"))
+        }
+        assertEquals("the app declares no other receiver", 2, declared.size)
     }
 }

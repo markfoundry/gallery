@@ -389,11 +389,43 @@ class RestoreEngineTest {
     }
 
     @Test
+    fun aPhoneThatCannotTellWhatIsOnItPausesAndJudgesNothing() {
+        var lookFails = false
+        phone = object : FakeRestorePhone() {
+            override fun look(uri: String): RowState {
+                if (lookFails) throw java.io.IOException("MediaStore did not answer")
+                return super.look(uri)
+            }
+        }
+        val a = put(1, plain(3 * c, 1))
+        begin(a)
+        for (cannot in listOf<(Boolean) -> Unit>({ phone.everything = !it }, { phone.originals = !it }, { phone.libraryFails = it })) {
+            cannot(true)
+            assertEquals(RestoreStatus.CANNOT_TELL, again().status)
+            cannot(false)
+        }
+        assertTrue("nothing was made", phone.events.isEmpty())
+        assertTrue("nothing of the object was read", rig.server.requests("GET", "o/" + a.id).isEmpty())
+        // MediaStore stops answering while a file is part way: its row is not judged, and stays.
+        var syncs = 0
+        phone.onEvent = { if (it == "sync" && ++syncs == 1) stopWith = RestoreStop.SYSTEM }
+        assertEquals(RestoreStatus.PAUSED_SYSTEM, again().status)
+        stopWith = null
+        phone.onEvent = {}
+        lookFails = true
+        assertEquals(RestoreStatus.CANNOT_TELL, again().status)
+        assertEquals("the hidden row is kept", 1, phone.pending.size)
+        lookFails = false
+        assertEquals(RestoreStatus.DONE, again().status)
+        assertEquals(1, phone.copiesOf(plains.getValue(a.id)).size)
+    }
+
+    @Test
     fun aRestoreNeverRunsBesideABackup() {
         val a = put(1, plain(500, 1))
         begin(a)
         running.enter()
-        assertEquals(RestoreStatus.PAUSED_SYSTEM, run().status)
+        assertEquals("a backup got in first", RestoreStatus.PAUSED_BACKUP, run().status)
         assertTrue(rig.server.requests("GET", "o/").isEmpty())
         running.exit()
         // While the restore runs, a backup cannot get in.

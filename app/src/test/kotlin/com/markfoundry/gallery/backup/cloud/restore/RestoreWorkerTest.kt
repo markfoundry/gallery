@@ -1,0 +1,218 @@
+package com.markfoundry.gallery.backup.cloud.restore
+
+import androidx.work.NetworkType
+import androidx.work.WorkInfo
+import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * The restore's work (design 4, owner decisions 2 and 3): WorkManager's own rerun transfers nothing, a stop is the user's only when counted, Wi-Fi
+ * unless mobile data was allowed and never the charger, and nothing ever starts or retries by itself. The worker cannot run on the JVM, so its
+ * order is read from the source, as BackupSchedulerTest reads the backup's.
+ */
+class RestoreWorkerTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val worker by lazy { SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/restore/RestoreWorker.kt" }.second) }
+
+    private val restoreSources by lazy { SourceScan.files().filter { it.first.startsWith("backup/cloud/restore/") }.map { it.first to SourceScan.code(it.second) } }
+
+    /** The body of `fun [name](` in the worker's source, to its closing brace. */
+    private fun body(name: String): String {
+        val at = worker.indexOf("fun $name(")
+        assertTrue("fun $name is in the worker", at >= 0)
+        val open = worker.indexOf('{', worker.indexOf(')', at))
+        return worker.substring(at, SourceScan.close(worker, open) + 1)
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- the gate
+
+    @Test
+    fun workWorkManagerRunsAgainByItselfTransfersNothingAndPauses() {
+        assertNull("the tap's own start (attempt 0) runs", RestoreGate.begin(0))
+        for (attempt in listOf(1, 2, 7, Int.MAX_VALUE)) assertEquals("attempt $attempt", RestoreStatus.PAUSED_SYSTEM, RestoreGate.begin(attempt))
+    }
+
+    @Test
+    fun theGateComesBeforeTheForegroundTheKeyAndTheEngine() {
+        val work = body("doWork")
+        val gate = work.indexOf("RestoreGate.begin(runAttemptCount)")
+        assertTrue("the gate reads the attempt count", gate >= 0)
+        assertTrue("then the foreground", gate < work.indexOf("goForeground("))
+        assertTrue("then the session (the key)", work.indexOf("goForeground(") < work.indexOf("restore(app"))
+        assertTrue("the gate's own end pauses the queue and does nothing else", work.contains("return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }"))
+        // The count of Stops is read first of all: a Stop counted after it is the user's.
+        assertTrue(work.indexOf("RestoreScheduler.stopsCount()") < gate)
+        val restore = body("restore")
+        assertTrue("the engine runs only after the session", restore.indexOf("RestoreWiring.open(") < restore.indexOf("RestoreEngine("))
+    }
+
+    @Test
+    fun aForegroundAndroidRefusesPausesItNeverRunsAsPlainWork() {
+        val work = body("doWork")
+        assertTrue(work.contains("if (!goForeground(notifier)) return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }"))
+        val fg = worker.substring(worker.indexOf("fun goForeground("), worker.indexOf("private companion object"))
+        assertTrue("both refusals are caught as a refusal", fg.contains("catch (e: IllegalStateException)") && fg.contains("catch (e: SecurityException)"))
+        assertTrue(fg.contains("setForeground(notifier.info("))
+    }
+
+    @Test
+    fun nothingRetriesOrStartsByItself() {
+        for ((path, code) in restoreSources) {
+            assertFalse("$path: never Result.retry()", code.contains("Result.retry("))
+            assertFalse("$path: never a periodic or a delayed start", code.contains("PeriodicWorkRequest") || code.contains("setInitialDelay(") || code.contains("setBackoffCriteria("))
+            assertFalse("$path: the work is never kept or appended (a tap is fresh work)", code.contains("ExistingWorkPolicy.KEEP") || code.contains("ExistingWorkPolicy.APPEND"))
+        }
+        // The one enqueue is the taps' restart, with REPLACE (attempt count 0).
+        assertEquals(1, Regex("""\.enqueue\w*\(""").findAll(worker).count())
+        assertTrue(body("restart").contains("wm.enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request(q.allowMetered))"))
+        assertFalse("the worker itself queues nothing", body("doWork").contains("enqueue") || body("restore").contains("enqueue") || body("ended").contains("enqueue"))
+        // Every end of a run that was stopped (or run again) cancels its own work, so WorkManager does not run it again.
+        assertTrue(body("ended").contains("if (isStopped || runAttemptCount > 0) RestoreScheduler.cancelOwn(applicationContext, id)"))
+        assertTrue(body("ended").contains("return Result.success()"))
+        assertTrue("its own work only, never a newer one", body("cancelOwn").contains("cancelWorkById(id)"))
+    }
+
+    @Test
+    fun theRunIsSavedEvenWhenTheWorkIsCancelledUnderIt() {
+        val work = body("doWork")
+        assertTrue(work.contains("withContext(NonCancellable) { withContext(Dispatchers.IO) { restore("))
+        // A stop of the work closes the session at once (a read in flight ends), whatever the engine is doing.
+        assertTrue(work.contains("awaitCancellation()") && work.contains("session.cancel()"))
+    }
+
+    @Test
+    fun onlyATapMakesAQueueGoAgain() {
+        // continueNow, retryFailed and begin are the taps' own; the card's look and every end of a run only ever pause or stop.
+        for (call in listOf(".continueNow()", ".retryFailed()", ".begin(items, allowMetered)")) assertEquals(call, 1, worker.split(call).size - 1)
+        assertTrue(body("continueNow").contains("tap(app) { RestoreQueueFile(queueFile(app), null).continueNow() }"))
+        assertTrue(body("retryFailed").contains("tap(app) { RestoreQueueFile(queueFile(app), null).retryFailed() }"))
+        assertTrue(worker.substring(worker.indexOf("fun begin(context"), worker.indexOf("fun continueNow(")).contains("restart(app) {"))
+        val refresh = body("refresh")
+        assertTrue("a queue nothing will run waits, paused by Android", refresh.contains("queue.pause(RestoreStatus.PAUSED_SYSTEM)"))
+        assertFalse(refresh.contains("restart(") || refresh.contains("enqueue"))
+        for (end in listOf("pauseIfCurrent", "ended")) assertFalse(end, body(end).contains("continueNow") || body(end).contains("restart("))
+    }
+
+    @Test
+    fun aStopIsTheUsersOnlyWhenCountedAndOtherwiseTheNetworksOrAndroids() {
+        var looked = 0
+        val link = { l: Link -> { looked++; l } }
+        assertEquals(RestoreStop.USER, RestoreGate.stopOf(userStopped = true, workStopped = true, link = link(Link.UNMETERED), allowMetered = false))
+        assertEquals(RestoreStop.USER, RestoreGate.stopOf(userStopped = true, workStopped = false, link = link(Link.NONE), allowMetered = false))
+        assertNull(RestoreGate.stopOf(userStopped = false, workStopped = false, link = link(Link.NONE), allowMetered = false))
+        assertEquals("the network is not read while nothing stops", 0, looked)
+        assertEquals(RestoreStop.NETWORK, RestoreGate.stopOf(false, true, link(Link.NONE), allowMetered = true))
+        assertEquals("mobile data not allowed: the Wi-Fi went away", RestoreStop.NETWORK, RestoreGate.stopOf(false, true, link(Link.METERED), allowMetered = false))
+        assertEquals(RestoreStop.SYSTEM, RestoreGate.stopOf(false, true, link(Link.METERED), allowMetered = true))
+        assertEquals("on Wi-Fi it was Android (the time limit, the app closed)", RestoreStop.SYSTEM, RestoreGate.stopOf(false, true, link(Link.UNMETERED), allowMetered = false))
+        // The worker asks the counted Stop, then whether its work was stopped.
+        assertTrue(body("restore").contains("stop = { RestoreGate.stopOf(RestoreScheduler.stoppedSince(stopsAtStart), isStopped, { DeviceLink.now(app) }, allowMetered) }"))
+    }
+
+    @Test
+    fun theStopIsCountedBeforeItsCancelAndGoesThroughTheReceiver() {
+        val before = RestoreScheduler.stopsCount()
+        var seenInCancel = false
+        RestoreScheduler.stopCounted { seenInCancel = RestoreScheduler.stoppedSince(before) }
+        assertTrue("a run whose work is cancelled sees the count already", seenInCancel)
+        assertTrue(body("stop").contains("stopCounted { WorkManager.getInstance(app).cancelUniqueWork(UNIQUE) }"))
+        assertTrue(body("stopAndWait").contains("stopCounted {"))
+        // The notification's Stop is the receiver's intent, never WorkManager's own cancel (which is not counted).
+        assertTrue(worker.contains("private val stop: PendingIntent = RestoreStopReceiver.pending(context)"))
+        for ((path, code) in restoreSources) assertFalse(path, code.contains("createCancelPendingIntent"))
+    }
+
+    @Test
+    fun wiFiUnlessMobileDataWasAllowedAndNeverTheCharger() {
+        val wifi = RestoreGate.constraints(allowMetered = false)
+        assertEquals(NetworkType.UNMETERED, wifi.requiredNetworkType)
+        val any = RestoreGate.constraints(allowMetered = true)
+        assertEquals(NetworkType.CONNECTED, any.requiredNetworkType)
+        for (c in listOf(wifi, any)) {
+            assertFalse("not tied to the charger", c.requiresCharging())
+            assertFalse(c.requiresBatteryNotLow())
+            assertFalse(c.requiresDeviceIdle())
+            assertFalse(c.requiresStorageNotLow())
+        }
+        for ((path, code) in restoreSources) assertFalse(path, code.contains("setRequiresCharging"))
+        assertTrue(worker.contains("OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).addTag(TAG).build()"))
+    }
+
+    @Test
+    fun aNewerTapOwnsTheQueueAndTheRunBeforeItIsWaitedFor() {
+        val restart = body("restart")
+        val bump = restart.indexOf("++generation")
+        val cancel = restart.indexOf("cancelUniqueWork(UNIQUE)")
+        val wait = restart.indexOf("inside.awaitIdle(")
+        val change = restart.indexOf("change()")
+        assertTrue("bump, cancel, wait for the run before, then change and queue", bump in 0 until cancel && cancel < wait && wait < change && change < restart.indexOf("enqueueUniqueWork"))
+        assertTrue("a run of an older start neither enters nor saves", body("enter").contains("if (gen != generation) return false") && body("pauseIfCurrent").contains("if (gen != generation) return"))
+        assertTrue(body("restore").contains("if (!RestoreScheduler.enter(generation))"))
+        assertTrue("the card's look and a start share the lock", body("refresh").contains("synchronized(lock)") && restart.contains("synchronized(lock)"))
+        assertTrue(RestoreScheduler.anyActive(listOf(WorkInfo.State.ENQUEUED)))
+        assertTrue(RestoreScheduler.anyActive(listOf(WorkInfo.State.SUCCEEDED, WorkInfo.State.RUNNING)))
+        assertFalse(RestoreScheduler.anyActive(listOf(WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED, WorkInfo.State.FAILED)))
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- the sheet
+
+    private fun entry(n: Int, size: Long, mime: String = "image/jpeg") =
+        CloudEntry("%064x".format(n), "IMG_$n.jpg", "DCIM/Camera/", mime, size, 1_700_000_000_000, 1_690_000_000_000, 0, 0, false, null, true, 1_700_000_000_000)
+
+    private val ok = RestoreFacts(seesEverything = true, readsOriginals = true, freeBytes = 64L shl 30, backupActive = false, restoreQueued = false)
+
+    @Test
+    fun theSheetCountsAndRefusesMostUrgentFirst() {
+        val entries = listOf(entry(1, 1000), entry(2, 2000, "video/mp4"), entry(3, 3000))
+        val c = RestoreFacts.check(entries, ok)
+        assertEquals(2, c.photos)
+        assertEquals(1, c.videos)
+        assertEquals(6000L, c.bytes)
+        assertTrue(c.allowed)
+        val all = RestoreFacts.check(entries, RestoreFacts(seesEverything = false, readsOriginals = false, freeBytes = 0, backupActive = true, restoreQueued = true))
+        assertEquals(listOf(RestoreRefusal.PARTIAL_ACCESS, RestoreRefusal.NO_LOCATION_ACCESS, RestoreRefusal.NO_ROOM, RestoreRefusal.BACKUP_RUNNING, RestoreRefusal.RESTORE_RUNNING), all.refusals)
+        assertFalse(all.allowed)
+        // Room: the files plus the reserve the run leaves free.
+        val edge = 6000L + RestoreEngine.RESERVE_BYTES
+        assertTrue(RestoreFacts.check(entries, ok.copy(freeBytes = edge)).allowed)
+        assertEquals(listOf(RestoreRefusal.NO_ROOM), RestoreFacts.check(entries, ok.copy(freeBytes = edge - 1)).refusals)
+        assertFalse("nothing chosen is nothing to restore", RestoreFacts.check(emptyList(), ok).allowed)
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- forgetting
+
+    @Test
+    fun forgettingAQueueDeletesOnlyItsHiddenRowsOfThisAppThenTheFile() {
+        val store = FakeRestoreStore()
+        val phone = AndroidRestorePhone(store)
+        val hidden = phone.create(entry(1, 10))
+        val published = phone.create(entry(2, 10)).also { uri ->
+            phone.open(uri)!!.use { it.write(0, ByteArray(10) { 1 }, 0, 10); it.sync() }
+            phone.publish(uri)
+        }
+        val others = store.uriOf(store.add("theirs.jpg", ByteArray(0), owner = "com.other.app", pending = true))
+        val file = File(tmp.newFolder(), RestoreQueueFile.FILE_NAME)
+        val q = RestoreQueueFile(file, "s".repeat(32))
+        val data = q.begin(listOf("%064x".format(1) to 10L, "%064x".format(2) to 10L), allowMetered = false)!!
+        q.save(data.copy(items = listOf(data.items[0].copy(step = Step.WRITING, uri = hidden), data.items[1].copy(step = Step.PUBLISHED, uri = published)), orphans = listOf(others)))
+        val before = store.rows.size
+        RestoreScheduler.forgetQueue(file, phone)
+        assertFalse(file.exists())
+        assertNull("the hidden row of this app went", store.rows[AndroidRestorePhone.idOf(hidden)])
+        assertEquals("the published file and another app's row stay", before - 1, store.rows.size)
+        assertTrue(store.rows.containsKey(AndroidRestorePhone.idOf(published)))
+        assertTrue(store.rows.containsKey(AndroidRestorePhone.idOf(others)))
+    }
+}
