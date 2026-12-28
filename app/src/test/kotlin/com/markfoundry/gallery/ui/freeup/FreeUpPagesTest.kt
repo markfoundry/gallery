@@ -402,7 +402,9 @@ class FreeUpPagesTest {
         assertEquals(FreeUpAction.STOP_MOVE, p.buttons()!!.primary!!.action)
         assertTrue(p.buttons()!!.primary!!.enabled)
         assertTrue(p.texts().contains(FreeUpText.MOVING_NOTE))
-        assertTrue("the user is told to leave the photos alone while they move", FreeUpText.MOVING_NOTE.endsWith("Leave these photos as they are until this is done."))
+        assertTrue("the user is told to leave the photos alone while they move", FreeUpText.MOVING_NOTE.contains("Leave these photos as they are until this is done."))
+        // And that leaving the screen or the app stops the move after its batch: what FreeUpScreen does (Back, the arrow, ON_STOP, dispose).
+        assertTrue(FreeUpText.MOVING_NOTE.endsWith("Stay on this screen: leaving it or the app stops the move after the batch it is on."))
         assertNull(p.confirm)
     }
 

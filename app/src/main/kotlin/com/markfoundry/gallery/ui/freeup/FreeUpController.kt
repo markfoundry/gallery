@@ -339,8 +339,8 @@ class FreeUpController(
 
     /**
      * "Move N to Trash": shows the confirm. Nothing moves yet. From a result ("Move to Trash" after a no, "Go on" after Stop, "Try again")
-     * the result is let go first, so the confirm is built by the Ready page like any other: the checked copies that are left are what
-     * the confirm is about, and it comes up only for a tap, never by itself later.
+     * the result is put aside first ([FreeUpUi.held]), so the confirm is built by the Ready page like any other: the checked copies that
+     * are left are what the confirm is about, and it comes up only for a tap, never by itself later. Cancel brings the result back.
      */
     fun askMove() {
         val s = state.value
@@ -353,14 +353,24 @@ class FreeUpController(
                 if (it.busy || it.move != null || it.summary.verified <= 0) {
                     it
                 } else {
-                    it.copy(confirming = true, result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1, checkedWith = saved ?: it.checkedWith)
+                    // The result is put aside, not let go: Cancel gives it back with its Put them back (always overwritten, so no older one returns).
+                    val held = it.result?.let { r -> HeldResult(r, it.moveFailed, it.putBack, it.resultInTrash) }
+                    it.copy(confirming = true, result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1, held = held, checkedWith = saved ?: it.checkedWith)
                 }
             }
         }
     }
 
+    /** Cancel on the confirm: the result that was put aside for it comes back as it was, so the photos it moved keep their Put them back. */
     fun cancelMove() {
-        change { it.copy(confirming = false) }
+        change { s ->
+            val h = s.held
+            if (s.confirming && h != null) {
+                s.copy(confirming = false, result = h.result, moveFailed = h.moveFailed, putBack = h.putBack, resultInTrash = h.resultInTrash, held = null)
+            } else {
+                s.copy(confirming = false)
+            }
+        }
     }
 
     /** The confirm's "Move to Trash". Does nothing unless the confirm is up, and nothing while a move runs. */
@@ -368,7 +378,7 @@ class FreeUpController(
         val s = state.value
         if (!s.confirming || s.move != null || s.busy) return
         stopMove.set(false)
-        change { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1) }
+        change { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1, held = null) }
         scope.launch {
             try {
                 var failed = false
@@ -500,7 +510,7 @@ class FreeUpController(
     fun seeChecked() = change { it.copy(choosing = false) }
 
     /** "Done" on the result. */
-    fun dismiss() = change { it.copy(result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1, confirming = false) }
+    fun dismiss() = change { it.copy(result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1, confirming = false, held = null) }
 
     /** The copies that did not match, or null when the journal could not be read (the sheet says so; no read ends the app). */
     suspend fun noMatches(): List<FreeUpRecord>? = readList("noMatches") { engine.noMatches() }

@@ -83,7 +83,12 @@ data class FreeUpUi(
     /** What the journal held in Trash when the result was first read after the move (-1: not read yet): a later difference means the figure under the headline is no longer the move's. */
     val resultInTrash: Int = -1,
     val nowMs: Long = 0,
+    /** The result a tap on Move, Go on or Try again put aside while the confirm is up: Cancel brings it back (see [FreeUpController.cancelMove]). */
+    val held: HeldResult? = null,
 )
+
+/** A result put aside for the confirm, with what goes with it, exactly as it was: the page is the Ready page while the confirm is up, and the result's own once it is cancelled. */
+data class HeldResult(val result: MoveResult, val moveFailed: Boolean, val putBack: PutBackNote?, val resultInTrash: Int)
 
 /**
  * What "Put them back" said. [batch] ties it to the result it was said about (empty: the put back ended the result, and the words stay

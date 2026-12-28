@@ -348,7 +348,13 @@ object FreeUpText {
     fun moving(moved: Int, total: Int, locale: Locale = Locale.getDefault()): String =
         if (total <= 0) "Moving to Trash" else "Moving ${n(moved, locale)} of ${n(total, locale)} to Trash"
 
-    const val MOVING_NOTE = "Each photo is checked once more before it moves, so the number can drop. Android may ask you to allow it. Leave these photos as they are until this is done."
+    /**
+     * Back, the top bar's arrow, leaving the app and leaving the screen by the tab bar all stop the move after the batch it is on
+     * ([FreeUpScreen]: a move goes on only while a person is here to answer Android's dialogs), so the page says to stay.
+     */
+    const val MOVING_NOTE =
+        "Each photo is checked once more before it moves, so the number can drop. Android may ask you to allow it. Leave these photos as they are until this is done. " +
+            "Stay on this screen: leaving it or the app stops the move after the batch it is on."
     const val STOPPING = "Stopping after this batch."
 
     // ---- Result (screen 5) ----

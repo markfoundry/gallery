@@ -606,13 +606,77 @@ class FreeUpControllerTest {
         assertEquals(FreeUpStep.RESULT, c.step)
         c.perform(FreeUpAction.GO_ON)
         assertTrue("on a result, Go on shows the confirm again", FreeUpPages.of(c.ui.value, US, UTC).confirm != null)
+        assertEquals("while the confirm is up the page is the Ready page", FreeUpStep.READY, c.step)
         c.cancelMove()
-        // The result is let go with the ask: Ready is what shows, and Try again there asks the drive, not the move.
-        assertEquals(FreeUpStep.READY, c.step)
+        // Cancel gives the result back with its Put them back: the 200 it moved are not left behind a note.
+        assertEquals(FreeUpStep.RESULT, c.step)
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertTrue(FreeUpAction.PUT_BACK in FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Buttons>().flatMap { b -> listOfNotNull(b.primary) + b.secondary }.map { it.action })
+        assertNull(FreeUpPages.of(c.ui.value, US, UTC).confirm)
         assertEquals(0, engine.count("refusal"))
+        // Done lets it go; Ready is what shows, and Try again there asks the drive, not the move.
+        c.perform(FreeUpAction.DONE)
+        assertEquals(FreeUpStep.READY, c.step)
         c.perform(FreeUpAction.TRY_AGAIN)
         waitFor("the drive asked") { engine.count("refusal") == 1 }
         assertNull(FreeUpPages.of(c.ui.value, US, UTC).confirm)
+    }
+
+    @Test
+    fun cancelOnTheConfirmOfAGoOnBringsBackTheResultItsPutBackNoteAndItsFigures() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.STOPPED, moved = 200, movedBytes = 1, notMoved = 9_590, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash >= 0 }
+        engine.putBackAnswer = 120
+        engine.putBackStill = 80
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the note") { c.ui.value.putBack != null && !c.ui.value.busy }
+        val before = c.ui.value
+        c.perform(FreeUpAction.GO_ON)
+        waitFor("the confirm") { c.ui.value.confirming }
+        assertNull("put aside for the confirm", c.ui.value.result)
+        assertNull(c.ui.value.putBack)
+        c.cancelMove()
+        assertEquals(before.result, c.ui.value.result)
+        assertEquals(before.putBack, c.ui.value.putBack)
+        assertEquals(before.resultInTrash, c.ui.value.resultInTrash)
+        assertNull(c.ui.value.held)
+        assertFalse(c.ui.value.confirming)
+        // And again: the same ask and cancel give the same page.
+        c.perform(FreeUpAction.GO_ON)
+        waitFor("the confirm again") { c.ui.value.confirming }
+        c.cancelMove()
+        assertEquals(before.result, c.ui.value.result)
+    }
+
+    @Test
+    fun theResultPutAsideForAConfirmIsNeverBroughtBackByALaterCancelOrAfterItWasLetGoOrReplaced() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.STOPPED, moved = 200, movedBytes = 1, notMoved = 9_590, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null }
+        // Confirm: the move replaces the result, and what was put aside is gone.
+        c.perform(FreeUpAction.GO_ON)
+        waitFor("the confirm") { c.ui.value.confirming }
+        movesTo(MoveResult(MoveEnd.DONE, moved = 10, movedBytes = 1, batch = "m2"))
+        c.confirmMove()
+        waitFor("the second result") { c.ui.value.result?.batch == "m2" }
+        assertNull(c.ui.value.held)
+        c.cancelMove()
+        assertEquals("a cancel with no confirm brings nothing back", "m2", c.ui.value.result?.batch)
+        // Done while the confirm is up: nothing comes back at a later cancel.
+        engine.summaryAnswer = ready
+        c.refresh()
+        waitFor("ready again") { c.ui.value.summary.verified > 0 }
+        c.dismiss()
+        c.askMove()
+        waitFor("the confirm") { c.ui.value.confirming }
+        assertNull("no result was there: none is put aside", c.ui.value.held)
+        c.cancelMove()
+        assertNull(c.ui.value.result)
     }
 
     @Test
@@ -760,7 +824,7 @@ class FreeUpControllerTest {
     }
 
     @Test
-    fun aCancelledConfirmAfterAResultLeavesTheReadyPageWithNoConfirm() {
+    fun aCancelledConfirmAfterAResultGivesTheResultBackWithNoConfirm() {
         openReady()
         movesTo(MoveResult(MoveEnd.DECLINED, notMoved = 9_790, batch = "m1"))
         c.askMove()
@@ -769,6 +833,9 @@ class FreeUpControllerTest {
         assertTrue(confirmOf() != null)
         c.perform(FreeUpAction.CANCEL_MOVE)
         assertNull(confirmOf())
+        // The result is what shows again (the Move button is under its note); Done is what leads to Ready.
+        assertEquals(FreeUpStep.RESULT, c.step)
+        c.perform(FreeUpAction.DONE)
         assertEquals(FreeUpStep.READY, c.step)
     }
 
