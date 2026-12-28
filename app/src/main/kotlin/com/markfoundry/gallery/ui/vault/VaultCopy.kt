@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.ui.vault
 
 import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.domain.DatePatterns
+import com.markfoundry.gallery.domain.DateSkeleton
 import com.markfoundry.gallery.vault.ExportOutcome
 import com.markfoundry.gallery.vault.FileImportResult
 import com.markfoundry.gallery.vault.ImportResult
@@ -11,7 +13,6 @@ import com.markfoundry.gallery.vault.Vault
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -134,7 +135,7 @@ object VaultCopy {
         "Vault item, ${if (isVideo) "video" else "photo"}" + if (takenMs > 0) ", ${date(takenMs, zone, locale)}" else ""
 
     fun date(ms: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        DateTimeFormatter.ofPattern("d MMMM yyyy", locale).format(Instant.ofEpochMilli(ms).atZone(zone))
+        DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR_LONG, locale).format(Instant.ofEpochMilli(ms).atZone(zone))
 
     fun lockLabel(seconds: Int): String = when {
         seconds <= 0 -> "Right away"

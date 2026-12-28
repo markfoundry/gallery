@@ -55,6 +55,8 @@ import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.DatePatterns
+import com.markfoundry.gallery.domain.DateSkeleton
 import com.markfoundry.gallery.ui.components.dot.dotPickSpec
 import com.markfoundry.gallery.ui.components.dot.dotTileLayer
 import com.markfoundry.gallery.ui.components.dot.drawDotSelection
@@ -64,8 +66,6 @@ import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 
@@ -358,12 +358,10 @@ private fun inMemory(context: coil3.PlatformContext, request: ImageRequest): Boo
     return SingletonImageLoader.get(context).memoryCache?.get(MemoryCache.Key(key)) != null
 }
 
-private val describeDate: DateTimeFormatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-
 /** "Photo, 24 Dec 2026", "Video, 42 seconds, 24 Dec 2026, favorite" (design 5.4). */
 internal fun tileDescription(item: MediaItem, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
     val kind = if (item.isVideo) "Video, ${spokenDuration(item.durationMs)}" else "Photo"
-    val date = if (item.takenMs > 0) Instant.ofEpochMilli(item.takenMs).atZone(zone).format(describeDate.withLocale(locale)) else null
+    val date = if (item.takenMs > 0) Instant.ofEpochMilli(item.takenMs).atZone(zone).format(DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale)) else null
     val fav = if (item.favorite) ", favorite" else ""
     return if (date != null) "$kind, $date$fav" else "$kind$fav"
 }

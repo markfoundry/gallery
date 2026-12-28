@@ -3,13 +3,14 @@ package com.markfoundry.gallery.ui.components
 import androidx.collection.IntList
 import androidx.collection.MutableIntList
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.DatePatterns
+import com.markfoundry.gallery.domain.DateSkeleton
 import com.markfoundry.gallery.domain.Grouping
 import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.SortKey
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** A label on the scroller track at [fraction] of the scroll range. */
@@ -20,8 +21,8 @@ data class TrackMark(val fraction: Float, val label: String)
  * the headers are by year), the first letter for names, the size for sizes.
  */
 class ScrollLabels(private val locale: Locale = Locale.getDefault(), private val zone: ZoneId = ZoneId.systemDefault()) {
-    private val month = DateTimeFormatter.ofPattern("MMM yyyy", locale)
-    private val monthLong = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
+    private val month = DatePatterns.formatter(DateSkeleton.MONTH_YEAR, locale)
+    private val monthLong = DatePatterns.formatter(DateSkeleton.MONTH_YEAR_LONG, locale)
 
     fun bubble(item: MediaItem, sort: SortKey, grouping: Granularity = Granularity.DAY): String {
         val date = Grouping.dateOf(sort) ?: return if (sort == SortKey.NAME) initial(item.name) else formatSize(item.sizeBytes, locale)

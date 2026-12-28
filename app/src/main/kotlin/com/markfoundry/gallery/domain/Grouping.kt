@@ -7,7 +7,6 @@ import com.markfoundry.gallery.settings.SortKey
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** One line of the timeline grid: a section header, a single tile, or the screen's own content above the first section. */
@@ -156,9 +155,9 @@ object Grouping {
     }
 
     private class Labels(locale: Locale, private val currentYear: Int, private val today: Long) {
-        private val day = DateTimeFormatter.ofPattern("EEE, d MMM", locale)
-        private val dayYear = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", locale)
-        private val month = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
+        private val day = DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH, locale)
+        private val dayYear = DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH_YEAR, locale)
+        private val month = DatePatterns.formatter(DateSkeleton.MONTH_YEAR_LONG, locale)
 
         fun label(epochDay: Long, granularity: Granularity): String {
             val d = LocalDate.ofEpochDay(epochDay)
@@ -209,20 +208,20 @@ class SectionText(
     private val todayDate = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
     private val today = todayDate.toEpochDay()
     private val year = todayDate.year
-    private val dayShort = DateTimeFormatter.ofPattern("EEE, d MMM", locale)
-    private val dayShortYear = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", locale)
-    private val dayCompact = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
-    private val monthName = DateTimeFormatter.ofPattern("MMMM", locale)
-    private val monthYear = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
-    private val dayLong = DateTimeFormatter.ofPattern("EEEE, d MMMM", locale)
-    private val dayLongYear = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", locale)
+    private val dayShort = DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH, locale)
+    private val dayShortYear = DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH_YEAR, locale)
+    private val dayCompact = DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale)
+    private val monthName = DatePatterns.formatter(DateSkeleton.MONTH_LONG, locale)
+    private val monthYear = DatePatterns.formatter(DateSkeleton.MONTH_YEAR_LONG, locale)
+    private val dayLong = DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH_LONG, locale)
+    private val dayLongYear = DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH_YEAR_LONG, locale)
     private val numbers = java.text.NumberFormat.getIntegerInstance(locale)
-    private val dotDay = DateTimeFormatter.ofPattern("d MMM", locale)
-    private val dotDayYear = DateTimeFormatter.ofPattern("d MMM yy", locale)
-    private val dotMonth = DateTimeFormatter.ofPattern("MMM yyyy", locale)
-    private val weekday = DateTimeFormatter.ofPattern("EEE", locale)
-    private val spokenDay = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", locale)
-    private val spokenMonth = DateTimeFormatter.ofPattern("MMMM yyyy", locale)
+    private val dotDay = DatePatterns.formatter(DateSkeleton.DAY_MONTH, locale)
+    private val dotDayYear = DatePatterns.formatter(DateSkeleton.DAY_MONTH_SHORT_YEAR, locale)
+    private val dotMonth = DatePatterns.formatter(DateSkeleton.MONTH_YEAR, locale)
+    private val weekday = DatePatterns.formatter(DateSkeleton.WEEKDAY, locale)
+    private val spokenDay = DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH_YEAR_LONG, locale)
+    private val spokenMonth = DatePatterns.formatter(DateSkeleton.MONTH_YEAR_LONG, locale)
 
     /** [videos] of the section's [Row.Header.count] items are videos (only LARGE uses it). */
     fun header(h: Row.Header, style: HeaderStyle, videos: Int = 0): HeaderText {

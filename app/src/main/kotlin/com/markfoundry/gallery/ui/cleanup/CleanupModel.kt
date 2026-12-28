@@ -12,6 +12,8 @@ import com.markfoundry.gallery.domain.BlurryItem
 import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.domain.CleanupLists
+import com.markfoundry.gallery.domain.DatePatterns
+import com.markfoundry.gallery.domain.DateSkeleton
 import com.markfoundry.gallery.domain.DuplicateSet
 import com.markfoundry.gallery.domain.Duplicates
 import com.markfoundry.gallery.domain.LargeSort
@@ -22,7 +24,6 @@ import com.markfoundry.gallery.domain.SimilarSet
 import com.markfoundry.gallery.domain.Trash
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 // The Cleanup screens' logic (design 5.34 to 5.36), kept free of Compose so it is unit-tested on the JVM.
@@ -276,7 +277,7 @@ object CleanupText {
 
     /** A Large files row's third line: "11 Aug 2026, Camera". */
     fun largeWhere(item: MediaItem, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
-        val date = if (item.takenMs > 0) DateTimeFormatter.ofPattern("d MMM yyyy", locale).format(Instant.ofEpochMilli(item.takenMs).atZone(zone)) else null
+        val date = if (item.takenMs > 0) DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale).format(Instant.ofEpochMilli(item.takenMs).atZone(zone)) else null
         return listOfNotNull(date, folder(item)).joinToString(", ")
     }
 

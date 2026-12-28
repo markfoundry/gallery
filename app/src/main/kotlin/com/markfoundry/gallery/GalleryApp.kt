@@ -2,10 +2,12 @@ package com.markfoundry.gallery
 
 import android.app.Application
 import android.content.pm.ApplicationInfo
+import android.text.format.DateFormat
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import com.markfoundry.gallery.domain.DatePatterns
 import com.markfoundry.gallery.icon.AppIconSwitcher
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.MemoryPolicy
@@ -19,6 +21,8 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         // Debug and verbose log lines, and whole stack traces, exist only in a debuggable build (log/Log.kt).
         Log.debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        // Dates and times follow the phone's own order for its language and region (domain/DatePatterns.kt).
+        DatePatterns.resolver = DatePatterns.Resolver { skeleton, locale -> DateFormat.getBestDateTimePattern(locale, skeleton) }
         Perf.init(this)
         // statsblur: the blurred folders are known before the first tile asks for its thumbnail.
         PrivateBlur.init(this)

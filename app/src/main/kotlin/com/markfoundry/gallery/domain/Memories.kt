@@ -505,11 +505,12 @@ object Memories {
 
 /** The design's date copy (5.37), for one [today]: "Today", "Tuesday", "24 Dec 2025", "19 to 21 Dec 2026". */
 internal class MemoryText(val locale: Locale, val today: LocalDate) {
-    private val dayMonth = DateTimeFormatter.ofPattern("d MMM", locale)
-    private val dayMonthYear = DateTimeFormatter.ofPattern("d MMM yyyy", locale)
-    private val weekday = DateTimeFormatter.ofPattern("EEEE", locale)
-    private val longDayMonth = DateTimeFormatter.ofPattern("d MMMM", locale)
-    private val longDayMonthYear = DateTimeFormatter.ofPattern("d MMMM yyyy", locale)
+    private val dayMonth = DatePatterns.formatter(DateSkeleton.DAY_MONTH, locale)
+    private val dayMonthYear = DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale)
+    private val weekday = DatePatterns.formatter(DateSkeleton.WEEKDAY_LONG, locale)
+    private val longDayMonth = DatePatterns.formatter(DateSkeleton.DAY_MONTH_LONG, locale)
+    private val longDayMonthYear = DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR_LONG, locale)
+    private val dayFirst = DatePatterns.dayFirst(locale)
 
     /** "Today", "Yesterday", "Tuesday" within the week (the date is the line under it), then "22 Nov" (and the year when it is not this one). */
     fun recentTitle(date: LocalDate): String {
@@ -545,7 +546,9 @@ internal class MemoryText(val locale: Locale, val today: LocalDate) {
         val head = when {
             start.year != end.year -> withYear.format(start)
             start.month != end.month -> noYear.format(start)
-            else -> start.dayOfMonth.toString()
+            // "19 to 21 Dec 2026" where the day comes first; where the month does ("Dec 19 to Dec 21, 2026") the day alone would not read.
+            dayFirst -> start.dayOfMonth.toString()
+            else -> noYear.format(start)
         }
         return "$head to $tail"
     }

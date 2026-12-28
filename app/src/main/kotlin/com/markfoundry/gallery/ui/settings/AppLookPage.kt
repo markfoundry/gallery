@@ -64,6 +64,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.markfoundry.gallery.domain.DatePatterns
+import com.markfoundry.gallery.domain.DateSkeleton
 import com.markfoundry.gallery.ui.components.dot.DotDivider
 import com.markfoundry.gallery.ui.components.dot.DotText
 import com.markfoundry.gallery.ui.components.dot.DotType
@@ -96,7 +98,6 @@ import com.markfoundry.gallery.ui.thumbs.MediaThumb
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 /** One thumbnail size for every preview, so the home card and App look share Coil's memory cache. */
 private const val PREVIEW_THUMB_PX = 160
@@ -215,7 +216,7 @@ private fun PreviewHeader(tokens: LookTokens, first: MediaItem?) {
     val zone = ZoneId.systemDefault()
     val day = first?.takenMs?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: LocalDate.now(zone)
     val locale = LocalConfiguration.current.locales[0]
-    val date = day.format(DateTimeFormatter.ofPattern("EEE, d MMM", locale))
+    val date = day.format(DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH, locale))
     val title = if (day == LocalDate.now(zone)) "Today" else date
     val t = MaterialTheme.typography
     val c = MaterialTheme.colorScheme
@@ -229,7 +230,7 @@ private fun PreviewHeader(tokens: LookTokens, first: MediaItem?) {
             Text("  $PREVIEW_ITEMS items", style = t.bodySmall, color = c.onSurfaceVariant)
         }
         HeaderStyle.LARGE -> Column(Modifier.padding(top = Spacing.s, bottom = Spacing.xs)) {
-            Text(day.format(DateTimeFormatter.ofPattern("MMMM", locale)), style = t.headlineMedium, maxLines = 1)
+            Text(day.format(DatePatterns.formatter(DateSkeleton.MONTH_LONG, locale)), style = t.headlineMedium, maxLines = 1)
             Text("$PREVIEW_ITEMS photos and videos", style = t.bodyMedium, color = c.onSurfaceVariant)
         }
         HeaderStyle.OVERLINE -> Text(
@@ -248,7 +249,7 @@ private fun DotPreviewHeader(day: LocalDate, today: Boolean) {
     val locale = LocalConfiguration.current.locales[0]
     // The grid edge is 0 under Dot, but the header keeps its 16 dp sides (as in the grid).
     Row(Modifier.fillMaxWidth().padding(start = Spacing.m, end = Spacing.m, top = Spacing.s, bottom = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
-        DotHeaderContent(HeaderText(day.format(DateTimeFormatter.ofPattern("d MMM", locale)).uppercase(), "$PREVIEW_ITEMS", now = today))
+        DotHeaderContent(HeaderText(day.format(DatePatterns.formatter(DateSkeleton.DAY_MONTH, locale)).uppercase(), "$PREVIEW_ITEMS", now = today))
     }
 }
 

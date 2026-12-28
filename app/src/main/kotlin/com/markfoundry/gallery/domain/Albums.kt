@@ -3,7 +3,6 @@ package com.markfoundry.gallery.domain
 import com.markfoundry.gallery.data.MediaItem
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -273,8 +272,8 @@ object Albums {
         if (span == null) return null
         val a = Instant.ofEpochMilli(span.first).atZone(zone)
         val b = Instant.ofEpochMilli(span.second).atZone(zone)
-        if (a.year == b.year && a.month == b.month) return a.format(DateTimeFormatter.ofPattern("MMMM yyyy", locale))
-        val short = DateTimeFormatter.ofPattern("MMM yyyy", locale)
+        if (a.year == b.year && a.month == b.month) return a.format(DatePatterns.formatter(DateSkeleton.MONTH_YEAR_LONG, locale))
+        val short = DatePatterns.formatter(DateSkeleton.MONTH_YEAR, locale)
         return "${a.format(short)} – ${b.format(short)}"
     }
 }

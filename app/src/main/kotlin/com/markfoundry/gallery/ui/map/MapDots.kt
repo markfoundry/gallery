@@ -98,7 +98,7 @@ object MapText {
             if (t > last) last = t
         }
         if (last == Long.MIN_VALUE) return null
-        val format = java.time.format.DateTimeFormatter.ofPattern("MMM yyyy", locale)
+        val format = com.markfoundry.gallery.domain.DatePatterns.formatter(com.markfoundry.gallery.domain.DateSkeleton.MONTH_YEAR, locale)
         fun text(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(zone).format(format)
         val a = text(first)
         val b = text(last)

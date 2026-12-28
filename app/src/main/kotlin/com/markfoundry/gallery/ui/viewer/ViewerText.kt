@@ -2,12 +2,13 @@ package com.markfoundry.gallery.ui.viewer
 
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.DateSource
+import com.markfoundry.gallery.domain.DatePatterns
+import com.markfoundry.gallery.domain.DateSkeleton
 import com.markfoundry.gallery.domain.MediaFormat
 import com.markfoundry.gallery.domain.PhotoDetails
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 
@@ -18,7 +19,7 @@ internal object ViewerText {
         if (ms <= 0 || source == DateSource.UNKNOWN) return "Date unknown"
         val at = Instant.ofEpochMilli(ms).atZone(zone)
         val thisYear = Instant.ofEpochMilli(nowMs).atZone(zone).year == at.year
-        return DateTimeFormatter.ofPattern(if (thisYear) "d MMM" else "d MMM yyyy", locale).format(at)
+        return DatePatterns.formatter(if (thisYear) DateSkeleton.DAY_MONTH else DateSkeleton.DAY_MONTH_YEAR, locale).format(at)
     }
 
     /** Top bar, second line: "18:42, Coorg", or just the time. Empty when the date is unknown. */
@@ -34,19 +35,19 @@ internal object ViewerText {
     /** Info sheet date line: "Thursday, 24 December 2026". */
     fun longDate(ms: Long, zone: ZoneId, locale: Locale): String? {
         if (ms <= 0) return null
-        return DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy", locale).format(Instant.ofEpochMilli(ms).atZone(zone))
+        return DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH_YEAR_LONG, locale).format(Instant.ofEpochMilli(ms).atZone(zone))
     }
 
     /** Info sheet date in dot type (DESIGN-DOT 5, viewer): "24 DEC 2026". The long date is its spoken form. */
     fun dotDate(ms: Long, zone: ZoneId, locale: Locale): String? {
         if (ms <= 0) return null
-        return DateTimeFormatter.ofPattern("d MMM yyyy", locale).format(Instant.ofEpochMilli(ms).atZone(zone)).replace(".", "").uppercase(locale)
+        return DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale).format(Instant.ofEpochMilli(ms).atZone(zone)).replace(".", "").uppercase(locale)
     }
 
     /** Info sheet time line in the Dot style, mono capitals with the weekday first: "THU / 18:42 / GMT+5:30". */
     fun dotTime(ms: Long, zone: ZoneId, locale: Locale, is24Hour: Boolean): String? {
         val time = timeAndZone(ms, zone, locale, is24Hour) ?: return null
-        val day = DateTimeFormatter.ofPattern("EEE", locale).format(Instant.ofEpochMilli(ms).atZone(zone)).replace(".", "")
+        val day = DatePatterns.formatter(DateSkeleton.WEEKDAY, locale).format(Instant.ofEpochMilli(ms).atZone(zone)).replace(".", "")
         return dotLine("$day, $time", locale).replace(", ", " / ")
     }
 
@@ -125,7 +126,7 @@ internal object ViewerText {
         val kind = if (isVideo) "Video" else "Photo"
         if (ms <= 0 || source == DateSource.UNKNOWN) return kind
         val at = Instant.ofEpochMilli(ms).atZone(zone)
-        return "$kind, ${DateTimeFormatter.ofPattern("d MMMM yyyy", locale).format(at)}, ${clock(at, locale, is24Hour)}"
+        return "$kind, ${DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR_LONG, locale).format(at)}, ${clock(at, locale, is24Hour)}"
     }
 
     /** "Seek, 12 seconds of 42 seconds". */
@@ -140,7 +141,7 @@ internal object ViewerText {
     fun speed(value: Float): String = if (value == value.toInt().toFloat()) "${value.toInt()}x" else "${value}x"
 
     private fun clock(at: ZonedDateTime, locale: Locale, is24Hour: Boolean): String =
-        DateTimeFormatter.ofPattern(if (is24Hour) "HH:mm" else "h:mm a", locale).format(at)
+        DatePatterns.clock(is24Hour, locale).format(at)
 
     private fun trimFps(fps: Float): String {
         val r = kotlin.math.round(fps * 100f) / 100f
