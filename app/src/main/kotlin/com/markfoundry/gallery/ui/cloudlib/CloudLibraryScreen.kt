@@ -74,6 +74,7 @@ import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.vault.android.VaultSecureWindow
 
 /** From this text scale up, the top bar keeps its title and Select moves into the menu. */
 private const val LARGE_TEXT = 1.5f
@@ -334,6 +335,9 @@ fun CloudLibraryScreen(
     }
 
     info?.let { id ->
+        // The name and folder of a private item: no screenshot and a blank Recents card while they show, as under the viewer's page.
+        val row = tiles.rows.indexOf(id)
+        if (row >= 0 && tiles.rows.isPrivate(row)) VaultSecureWindow()
         ModalBottomSheet(onDismissRequest = { info = null }) {
             CloudInfoSheet(
                 library, id,

@@ -169,6 +169,8 @@ class CloudLibraryControllerTest {
         assertTrue(text.contains("tiles, loader, paper, ink, wake, page.selectEnabled, settings.blurInViewer,"))
         assertTrue("Info opens the sheet in place", text.contains("onInfo = { info = it },") && text.contains("CloudInfoSheet(") && !text.contains("nav.openViewer(tiles.ids, tiles.indexOfObject"))
         assertTrue("the sheet's own Restore follows the bar's", text.contains("onRestore = if (page.selectEnabled) {"))
+        val sheet = text.substringAfter("info?.let { id ->").substringBefore("ModalBottomSheet(")
+        assertTrue("a private item's sheet holds the secure window", sheet.contains("if (row >= 0 && tiles.rows.isPrivate(row)) VaultSecureWindow()"))
     }
 
     /** Review of 28 Dec: coming back after more than a minute read the list again, and its Reading page cleared the choice. */
