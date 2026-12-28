@@ -11,7 +11,6 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.settings.SettingsStore
-import com.markfoundry.gallery.ui.cloudlib.ForegroundSweep
 import com.markfoundry.gallery.ui.privacy.SecureAppWindow
 import com.markfoundry.gallery.ui.theme.GalleryTheme
 
@@ -27,12 +26,6 @@ import com.markfoundry.gallery.ui.theme.GalleryTheme
  * library has the user's own "Open in" button on the screen, which is the one way on to the app itself ([OpenInApp]).
  */
 class OpenWithActivity : ComponentActivity() {
-    // cloudlib: this is the app coming to the front too, so the saved copies past their time go (docs/CLOUD_BACKUP.md 13.10).
-    override fun onResume() {
-        super.onResume()
-        ForegroundSweep.onForeground(this)
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)

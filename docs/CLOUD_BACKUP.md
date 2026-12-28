@@ -1200,17 +1200,26 @@ and in the Cloud library's menu, not in Settings.
   not to be asks nothing of it. Only `true` is part of the tile's key (`~p`), so a row that turns out not to be on the phone keeps its tile,
   and one that turns out to be is drawn again from the phone. The viewer's posters follow the same three states (`ViewerFacts.onPhone`; an
   item named only by its entry is not known).
+- **A look that fails.** When the visit's first look at the phone fails, the match is none and the list read with it stays `MarksPending`
+  (`marked(rows, null)`), never "not on this phone": its tiles still ask the phone first, until a look succeeds. A row not known yet has no
+  badge and a neutral label (`MarksPending.onPhone` is false), and the "Not on this phone" chip lists nothing while the marks are not
+  known; its empty page says "Not checked yet" and "Which items are on this phone is not known yet." (`CloudTiles.phoneNotKnown`). The
+  session's first look runs in a guard: any failure but a cancel is logged by its class name only and ends neither the app nor the session.
 - Info asks the phone as it is now (`parts.match` at each Info: looks within 20 s are shared, so it is cheap), so a file restored after the
   list was read is "on this phone" in Info at once; the grid's mark still changes only at the next read of the list.
 - A tile on the phone is the phone's own thumbnail (`loadThumbnail`, on IO), blurred for a private row as one from the bucket is. A phone file
   that fails in any way (`CloudThumbs.guarded`: any exception but a cancel, or running out of memory) gives no picture, and the tile goes on to
   the bucket, or to its calm tile when the bucket cannot be read.
 - A photo page asks `onPhone` before `photo(id)` and decodes the content address (`decodedOffMain`, on an IO thread); a video page asks it
-  before binding the player, which plays the address with `ContentDataSource`. Only a **read** error of the phone's file (Media3's I/O codes,
-  2000 to 2999: the file went or changed) plays the bucket's copy from the same place; a parsing or decoding error is the file's own, so the
-  page says "This phone cannot play this video's format." and asks the bucket nothing (`CloudVideoErrors.after`). The same holds for a copy
-  from the bucket that decrypted and passed its checks: "cannot play", never "damaged". A covered (private) page opens nothing either way:
-  `CloudVeil` is unchanged, and the address is asked only for the page that is shown.
+  before binding the player, which plays the address with `ContentDataSource`. Only a **format** error is the file's own
+  (`CloudVideoErrors.isFormat`: Media3's parsing codes 3001 to 3004, and decoding failed, exceeds the device and format not supported,
+  4003 to 4005), so the page says "This phone cannot play this video's format." and asks the bucket nothing. Any other error of the phone's
+  file (a read, a decoder that could not start or was taken back, an audio track, anything else) plays the bucket's copy from the same
+  place, and if that copy fails too its notice names the phone's copy (`VideoFlags.after` returns the whole next state, which the
+  fallback's bind keeps). From the bucket, a format error of a copy that decrypted and passed its checks is "cannot play", never
+  "damaged"; any other error is as before (the source's reason, or that the copy did not pass its check). A covered (private) page opens
+  nothing either way: `CloudVeil` is unchanged, the address is asked only for the page that is shown, and a cover that comes while it is
+  asked cancels that ask before anything is bound (`bindEach`, which collects the latest page only), so a private video never starts.
 - No `OnPhone` variant was added to `ThumbResult` or `OpenResult` (13.9, point 5).
 
 **What is not saved, said calmly**
@@ -1246,9 +1255,11 @@ and in the Cloud library's menu, not in Settings.
   count is a polite live region), UK spelling, no dashes.
 
 **When a copy goes.** Nothing runs in the background. The saved copies are swept at app start, at a visit of the library, after a write, at
-the end of an open, and **when the app comes to the front** (`ForegroundSweep`, from the app root's resume effect and from the resume of
-Open with and of the picker other apps ask for: the engine's `CloudCaches.sweepNow`, asked off the main thread, once a minute at most), so a process that lives for days removes a copy past its time the
-next time the app is opened, not at its next library visit.
+the end of an open, and **when the app comes to the front** (`ForegroundSweep`: one `ActivityLifecycleCallbacks` hook that `GalleryApp`
+registers, so the start of any of the app's activities sweeps, Open with and the picker other apps ask for included; the engine's
+`CloudCaches.sweepNow`, asked off the main thread, which runs one sweep at a time and drops a call that overlaps one). There is no throttle,
+so a copy whose time has passed is gone by the next time the app is opened even a few seconds later, and a process that lives for days
+removes it then, not at its next library visit.
 
 **Privacy words.** No page promises removal at 24 hours: `PrivacyReport` (`cloud-media`), `PRIVACY.md`,
 the policy (docs/play and the site), the README and the Privacy page's sentence for temporary copies say a copy goes by the next time you open
@@ -1283,6 +1294,18 @@ line, the gigabyte), m24 (12: the foreground sweep and every page's new words) a
 and from the picker, Info's fresh look), all killed. One mutant, the wrappers not waiting for the
 look, first hung its test (the tile blocked on the slow phone for good); the test now ends the slow look by itself after 5 s and the mutant
 fails it.
+
+**Second review round (29 Dec).** The once-a-minute limit of the sweep above is gone, and its three resume calls (the app root, Open with,
+the picker) are replaced by the one hook in `GalleryApp` (no new library: `ProcessLifecycleOwner` would have needed one). New behaviour
+tests: `BucketLibraryTest` (a first look that fails leaves the marks not known, and the tiles still asking the phone, until a later look
+succeeds; a first look that throws something other than an I/O error leaves the session open, and the next read uses it), `CloudThumbsTest` (a row not
+known yet has no "on this phone" or "not on this phone" label, and the "Not on this phone" chip lists nothing and says "Not checked yet"
+while the marks are not known, but lists the rows once they are), `CloudPlayerTest` (every Media3 code sorted into a format error or not,
+from the phone and from the bucket; the phone's failure kept through the fallback's bind and named by the notice; a page covered while its
+phone file is asked is never bound to it) and `ForegroundSweepTest` (only an activity's start sweeps, every call runs, off the caller's
+thread). The scan of `SavedCopiesScreenTest` for `1_000_000_000` is gone (the label tests cover it). Mutation-checked: m26 (20: a failed
+look read as "not on the phone", the guard, the pending marks, the chip and its words, collecting every page rather than the latest, the
+format codes either way, the fallback's flags, the sweep hook, a throttle put back), all killed.
 
 **Seen on emulator-5556** (debug build, the harness of 13.6 with its `down` probe; requests counted by clearing logcat before each step and
 counting the harness bucket's `send: request N` lines, which it writes for every request, refused or not).

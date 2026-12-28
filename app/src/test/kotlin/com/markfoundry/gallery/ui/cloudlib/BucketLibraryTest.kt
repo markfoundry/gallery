@@ -75,12 +75,15 @@ class BucketLibraryTest {
         val holdMatch: CompletableDeferred<Unit>? = null,
         /** Every question to the phone's files blocks until this opens, as the engine's does while its first look runs (a slow phone). */
         val slowPhone: java.util.concurrent.CountDownLatch? = null,
+        /** The session's first look at the phone throws this (a failure no one foresaw). */
+        val warmThrows: Throwable? = null,
     ) : LibraryParts {
         val readers = CopyOnWriteArrayList<CloudReader>()
         val asked = CopyOnWriteArrayList<String>()
         val dates = CopyOnWriteArrayList<(String) -> Long?>()
         @Volatile var clearedCopies = 0
         private val local = com.markfoundry.gallery.backup.cloud.library.LocalCopies { id ->
+            if (id == BucketLibrary.WARM_ID) warmThrows?.let { throw it }
             slowPhone?.await()
             asked += id
             copies[id]
@@ -264,6 +267,57 @@ class BucketLibraryTest {
         } finally {
             slow.countDown()
         }
+    }
+
+    /**
+     * Review of 29 Dec: a first look at the phone that fails leaves the list's marks not known (not "none is on this phone"), so a tile of a file on
+     * the phone still asks the phone and the bucket nothing; once the phone answers, the next read marks it.
+     */
+    @Test
+    fun aFirstLookThatFailsLeavesTheMarksNotKnownUntilOneSucceeds() {
+        fill()
+        for (n in 1..9) thumb(n)
+        val here = "content://media/external/images/media/2"
+        val phone = FakeRestorePhone().apply {
+            add("IMG_2.jpg", ByteArray(1002))
+            libraryFails = true
+        }
+        val parts = Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2)), copies = mapOf(LibraryKit.id(2) to here))
+        val first = BucketLibrary(parts)
+        first.screenStarted()
+        first.read(scope(), allowMetered = false)
+        val s = ready(settled(first))
+        val two = s.rows.indexOf(LibraryKit.id(2))
+        assertNull("not known, not \"not on this phone\"", CloudThumbs.phoneOf(s.rows, two))
+        assertFalse("and no row says it is on the phone", (0 until s.rows.size).any(s.rows::onPhone))
+        val tile = CloudThumb(LibraryKit.id(2), 64, false, false, true, 0, 0, phone = CloudThumbs.phoneOf(s.rows, two))
+        val before = rig.server.requests("GET", "t/").size
+        assertEquals(TileAnswer.Phone(here), runBlocking { CloudThumbs.answer(tile, LaneGate(4), { true }, first.thumbs, false) })
+        assertEquals("the bucket was asked nothing for it", before, rig.server.requests("GET", "t/").size)
+        first.end()
+        phone.libraryFails = false
+        val second = BucketLibrary(parts)
+        second.screenStarted()
+        second.read(scope(), allowMetered = false)
+        val again = ready(settled(second))
+        assertEquals(true, CloudThumbs.phoneOf(again.rows, again.rows.indexOf(LibraryKit.id(2))))
+        assertEquals(false, CloudThumbs.phoneOf(again.rows, again.rows.indexOf(LibraryKit.id(3))))
+    }
+
+    /** Review of 29 Dec: whatever the first look at the phone throws, the session goes on (its job is not cancelled, its reader not closed). */
+    @Test
+    fun aFirstLookThatThrowsAnythingDoesNotEndTheSession() {
+        fill()
+        val parts = Parts(warmThrows = IllegalStateException("unforeseen"))
+        val library = BucketLibrary(parts)
+        library.screenStarted()
+        library.read(scope(), allowMetered = false)
+        ready(settled(library))
+        Thread.sleep(200)
+        assertEquals("one session", 1, parts.readers.size)
+        assertFalse("still open", parts.readers.single().closed)
+        assertNotNull(runBlocking { library.details(LibraryKit.id(1)) })
+        assertEquals(1, parts.readers.size)
     }
 
     @Test

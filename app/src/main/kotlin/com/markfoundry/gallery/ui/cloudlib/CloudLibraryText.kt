@@ -61,6 +61,8 @@ object CloudLibraryText {
     const val METERED_TITLE = "On mobile data"
     const val FILTER_EMPTY_TITLE = "Nothing here"
     const val FILTER_EMPTY_BODY = "No item in the list matches this choice."
+    const val PHONE_NOT_KNOWN_TITLE = "Not checked yet"
+    const val PHONE_NOT_KNOWN_BODY = "Which items are on this phone is not known yet."
 
     const val KEY_OBJECT_MISSING = "The bucket's key file is missing. The list was read with this phone's key, and the next backup writes the key file again."
 

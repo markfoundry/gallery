@@ -140,7 +140,6 @@ object CloudViewerModel {
     /** The notice over a page whose item the last backup check found missing: nothing is asked of the bucket. */
     fun lostNotice(): ViewerNotice = ViewerNotice(CloudViewerText.MISSING)
 
-    /** The failure a player's error carries: a [ChunkSourceException] anywhere in its causes, or null. */
     /**
      * The notice of a video that stopped: [unplayable] (the player cannot decode it) has its own words and nothing to try; else the source's reason
      * ([failure]; none: the copy did not pass its check), said for the [part] that stopped and for a [phoneCopy] that could not be played.
@@ -151,6 +150,7 @@ object CloudViewerModel {
         return noticeFor(f.why, f.refused, f.needBytes, true, sizeBytes, part = part, phoneCopy = phoneCopy)
     }
 
+    /** The failure a player's error carries: a [ChunkSourceException] anywhere in its causes, or null. */
     fun chunkFailure(error: Throwable?): ChunkSourceException? {
         var e = error
         var guard = 0

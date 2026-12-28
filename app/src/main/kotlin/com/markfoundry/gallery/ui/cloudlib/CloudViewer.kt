@@ -141,6 +141,7 @@ import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
@@ -234,13 +235,8 @@ fun CloudViewerScreen(
             val video = id?.takeIf { facts?.isVideo == true && !facts.lost }
             val isPrivate = facts?.isPrivate != false
             // While the screen is off the player is held where it is ([CloudPlayer.hold]); when it comes back the page is asked again.
-            snapshotFlow { if (!started.value) HELD else video?.takeUnless { veil.covers(it, isPrivate) } }.collect { target ->
-                if (target !== HELD) {
-                    val playing = target as String?
-                    // The phone's own file first (docs/CLOUD_BACKUP.md 13.9), asked off the main thread before the player is given anything.
-                    val phone = playing?.let { library.originals.onPhone(it) }
-                    player.bind(playing, playing != null && playing in allowed.value, phone = phone)
-                }
+            bindEach(snapshotFlow { if (!started.value) HELD else video?.takeUnless { veil.covers(it, isPrivate) } }, library.originals::onPhone) { playing, phone ->
+                player.bind(playing, playing != null && playing in allowed.value, phone = phone)
             }
         }
     }
@@ -851,7 +847,21 @@ internal fun CloudInfoSheet(library: CloudLibrary, id: String, onRestore: ((Stri
 }
 
 /** What the settled page's player follows while the screen is off: nothing changes, the player is held where it is. */
-private val HELD = Any()
+internal val HELD = Any()
+
+/**
+ * Binds the player to each of [targets] (a video's id, null for nothing, [HELD] to leave it as it is), asking the phone's own file first
+ * ([onPhone], docs/CLOUD_BACKUP.md 13.9) off the main thread. A new target while that is asked drops the old one: a page covered (or swiped away)
+ * during the wait is never bound, so a private video does not start for a moment behind its cover.
+ */
+internal suspend fun bindEach(targets: Flow<Any?>, onPhone: suspend (String) -> String?, bind: (playing: String?, phone: String?) -> Unit) =
+    targets.collectLatest { target ->
+        if (target !== HELD) {
+            val playing = target as String?
+            val phone = playing?.let { onPhone(it) }
+            bind(playing, phone)
+        }
+    }
 
 private val ABOVE_TOOLBAR = Spacing.barHeight + Spacing.barBottom + Spacing.sm
 private const val POSTER_PX = 512

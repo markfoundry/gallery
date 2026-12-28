@@ -158,8 +158,11 @@ object CloudLibraryPage {
  * tile's id to the row and to the object's id. A tile id is negative, so it never shares a key or a shared element with a library photo, and is
  * stable for the object id.
  */
-class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val rowOfTile: Map<Long, Int>) {
+class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val rowOfTile: Map<Long, Int>, val filter: LibraryFilter = LibraryFilter.ALL) {
     fun rowOf(tileId: Long): Int = rowOfTile[tileId] ?: -1
+
+    /** "Not on this phone" while which items are on it is not known ([MarksPending]): it lists none, and says it was not checked, not "Nothing here". */
+    val phoneNotKnown: Boolean get() = filter == LibraryFilter.NOT_ON_PHONE && rows is MarksPending
 
     /** No tile under the chip, once made: "Nothing here". [EMPTY] are the tiles not made yet, which say nothing. */
     val nothingHere: Boolean get() = items.isEmpty() && this !== EMPTY
@@ -218,7 +221,7 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
             for (i in 0 until rows.size) {
                 val shown = when (filter) {
                     LibraryFilter.ALL -> true
-                    LibraryFilter.NOT_ON_PHONE -> !rows.onPhone(i)
+                    LibraryFilter.NOT_ON_PHONE -> CloudThumbs.phoneOf(rows, i) == false
                     LibraryFilter.VIDEOS -> rows.isVideo(i)
                     LibraryFilter.NOT_RESTORED -> rows.id(i) in notRestored
                 }
@@ -236,7 +239,7 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
                     width = rows.width(i), height = rows.height(i), durationMs = 0, bucket = "", relativePath = "", favorite = false,
                 )
             }
-            return CloudTiles(rows, items, map)
+            return CloudTiles(rows, items, map, filter)
         }
     }
 }
