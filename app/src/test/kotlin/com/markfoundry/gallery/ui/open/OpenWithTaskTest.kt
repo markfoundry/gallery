@@ -44,9 +44,7 @@ class OpenWithTaskTest {
 
     @Test
     fun theActivityNeverStartsTheMainScreenOrAnyOtherTask() {
-        val source = File("src/main/kotlin/com/markfoundry/gallery/ui/open/OpenWithActivity.kt").readLines()
-            .filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("/*") }
-            .joinToString("\n") { it.substringBefore("//") }
+        val source = code("OpenWithActivity.kt")
         assertNotNull(source)
         for (banned in listOf("MainActivity", "startActivity", "FLAG_ACTIVITY", "PendingOpen", "TaskStackBuilder")) {
             assertFalse("$banned in OpenWithActivity.kt", source.contains(banned))
@@ -56,11 +54,6 @@ class OpenWithTaskTest {
 
     @Test
     fun theOnlyWayToTheMainScreenIsTheUsersOpenInButton() {
-        val code = { f: String ->
-            File("src/main/kotlin/com/markfoundry/gallery/ui/open/$f").readLines()
-                .filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("/*") }
-                .joinToString("\n") { it.substringBefore("//") }
-        }
         val screen = code("OpenWithScreen.kt")
         assertFalse("MainActivity in OpenWithScreen.kt", screen.contains("MainActivity"))
         assertFalse("FLAG_ACTIVITY in OpenWithScreen.kt", screen.contains("FLAG_ACTIVITY"))
@@ -75,15 +68,26 @@ class OpenWithTaskTest {
 
     @Test
     fun theAppsOwnFilesAreDroppedBeforeAnythingIsShownOrHandedOn() {
-        val dir = "src/main/kotlin/com/markfoundry/gallery/ui/open/"
-        val activity = File(dir + "OpenWithActivity.kt").readText()
-        // The filter sits on the list the screen gets, so Share and Open with never see a rejected Uri.
-        assertTrue(activity.contains(".filterNot { own.rejects(it.uri) }"))
-        assertTrue(activity.indexOf("filterNot { own.rejects") < activity.indexOf("setContent {"))
+        val screen = code("OpenWithScreen.kt")
+        // Built once, off the main thread (inside the IO block that reads the files), and the filtered list is the one that is resolved:
+        // nothing the screen shows or Share and Open with hand on was ever a rejected Uri.
+        val block = screen.substring(screen.indexOf("withContext(Dispatchers.IO) {"), screen.indexOf("val list = opened"))
+        assertEquals(1, Regex("""OwnFiles\.of\(""").findAll(screen).count())
+        assertTrue(block.contains("val own = OwnFiles.of(context)"))
+        assertTrue(block.contains("incoming.filterNot { own.rejects(it.uri) }.mapIndexed { i, inc -> resolve(context, inc, i, own) }"))
+        // The activity hands the screen the raw list and builds nothing itself (no file system on the main thread).
+        val activity = code("OpenWithActivity.kt")
+        assertFalse(activity.contains("OwnFiles"))
+        assertTrue(activity.contains("OpenWithScreen(incoming,"))
         // A MediaStore row that points into the app's folders is dropped when the screen reads it, and an unreadable item offers no Share.
-        val screen = File(dir + "OpenWithScreen.kt").readText()
-        assertTrue(screen.contains("OwnFiles.of(context).rejectsPath(data)"))
+        assertTrue(screen.contains("own.rejectsPath(data)"))
         assertTrue(screen.contains("if (!current.gone && CoveredPage.offers(PageAction.SHARE, currentCovered))"))
         assertTrue(screen.contains("if (!current.gone && CoveredPage.offers(PageAction.OPEN_WITH, currentCovered))"))
     }
+
+    // The source of a file of this folder with its comments left out, so a rule cannot be satisfied (or broken) by a sentence.
+    private fun code(file: String): String =
+        File("src/main/kotlin/com/markfoundry/gallery/ui/open/$file").readLines()
+            .filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("/*") }
+            .joinToString("\n") { it.substringBefore("//") }
 }

@@ -120,7 +120,12 @@ internal data class Opened(
 internal fun OpenWithScreen(incoming: List<Incoming>, onClose: () -> Unit, blurInViewer: Boolean = false) {
     val context = LocalContext.current
     val opened by produceState<List<Opened>?>(null, incoming) {
-        value = withContext(Dispatchers.IO) { incoming.mapIndexed { i, inc -> resolve(context, inc, i) } }
+        value = withContext(Dispatchers.IO) {
+            // What is this app's own (its private folders, its own file provider) is dropped before anything is shown, whoever sent it and
+            // with whatever grant: Share and Open with would hand it on (OwnFiles). Built once, here, off the main thread.
+            val own = OwnFiles.of(context)
+            incoming.filterNot { own.rejects(it.uri) }.mapIndexed { i, inc -> resolve(context, inc, i, own) }
+        }
     }
     val list = opened
     when {
@@ -313,7 +318,7 @@ private fun openInApp(context: Context, libraryId: Long, onClose: () -> Unit) {
 }
 
 /** Reads what can be known about one handed-over Uri: name, size, a readable stream, and its real MIME type. */
-private fun resolve(context: Context, inc: Incoming, index: Int): Opened {
+private fun resolve(context: Context, inc: Incoming, index: Int, own: OwnFiles): Opened {
     val uri = Uri.parse(inc.uri)
     val resolver = context.contentResolver
     var name = ""
@@ -351,7 +356,7 @@ private fun resolve(context: Context, inc: Incoming, index: Int): Opened {
     val mime = OpenRequests.mime(inc.mime, providerType, name, sniffed?.format?.mimes?.first()) ?: "application/octet-stream"
     val (folder, bucket, data) = folderOf(context, uri)
     // A MediaStore row that points into this app's own folders is not a photo another app can hand over (OwnFiles).
-    if (data != null && OwnFiles.of(context).rejectsPath(data)) return Opened(Uri.EMPTY, "application/octet-stream", "", 0L, null, gone = true, index = index)
+    if (data != null && own.rejectsPath(data)) return Opened(Uri.EMPTY, "application/octet-stream", "", 0L, null, gone = true, index = index)
     val kind = FormatSupport.kindOf(mime, name)
     val libraryId = if (head != null && (kind == FormatKind.IMAGE || kind == FormatKind.VIDEO)) OpenInApp.libraryIdOf(context, inc.uri) else null
     return Opened(uri, mime, name, size, kind, gone = head == null, index = index, animated = sniffed?.animated, folder = folder, bucket = bucket, libraryId = libraryId)
