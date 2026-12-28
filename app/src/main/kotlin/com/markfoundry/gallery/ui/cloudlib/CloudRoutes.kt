@@ -34,7 +34,8 @@ import kotlinx.coroutines.withContext
  */
 class CloudVisitModel(app: Application) : AndroidViewModel(app) {
     val library = BucketLibrary(CloudLibraryWiring.parts(app))
-    val restore: RestoreQueue = PhoneRestoreQueue(app, library::details)
+    // The sheet counts from the rows of this visit (sizes, kinds, on this phone); the entry only for an id they do not name.
+    val restore: RestoreQueue = PhoneRestoreQueue(app, library::details) { CloudViewerModel.rowsOf(library.state.value) }
 
     /** The ids the viewer pages over, in the order the list showed them; null after the process ended. Main thread. */
     var viewerIds: List<String>? = null
