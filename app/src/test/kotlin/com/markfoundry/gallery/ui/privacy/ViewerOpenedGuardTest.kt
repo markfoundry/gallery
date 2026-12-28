@@ -13,9 +13,13 @@ class ViewerOpenedGuardTest {
     @Test
     fun theViewerPinsTheOpenedPhotoOnceAndTheVeilReadsThePinnedId() {
         val text = SourceScan.code(SourceScan.files().first { it.first == "ui/viewer/ViewerScreen.kt" }.second)
-        assertTrue("pin it", Regex("""val savedOpenedId\s*=\s*rememberSaveable\s*\{\s*startId\b""").containsMatchIn(text))
-        // A viewer restored after the process was killed (core-29) has no opened photo, and `remember` without a key pins that for good.
-        assertTrue("pin the restored rule once", Regex("""val openedId\s*=\s*remember\s*\{\s*ViewerRestore\.opened\(restored,\s*savedOpenedId""").containsMatchIn(text))
+        assertTrue("pin it", Regex("""val pin\s*=\s*rememberSaveable\s*\{\s*mutableLongStateOf\(startId\b""").containsMatchIn(text))
+        // A viewer restored after the process was killed (core-29) has no opened photo: the saved pin is cleared, not just ignored, so a
+        // later recreation of the activity cannot read it again.
+        assertTrue("clear the saved pin when restored", Regex("""if \(restored && pin\.longValue != Long\.MIN_VALUE\) pin\.longValue = Long\.MIN_VALUE""").containsMatchIn(text))
+        assertTrue("derive it from the pin", Regex("""val openedId\s*=\s*ViewerRestore\.opened\(restored,\s*pin\.longValue""").containsMatchIn(text))
+        // Every other list the viewer gets while it is open (Undo, a converted copy) keeps what the open viewer is: never openViewer from here.
+        assertTrue("no openViewer in the viewer", !text.contains("vm.openViewer("))
         val veil = SourceScan.calls(text, "rememberViewerVeil")
         assertTrue("exactly one veil, made from the pinned id: $veil", veil.size == 1 && veil.single().second.first() == "settings.blurInViewer" && veil.single().second[1].startsWith("openedId"))
     }

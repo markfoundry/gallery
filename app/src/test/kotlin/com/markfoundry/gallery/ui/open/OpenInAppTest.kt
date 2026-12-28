@@ -5,6 +5,8 @@ import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.IndexRow
 import com.markfoundry.gallery.domain.PrivateFolders
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -70,5 +72,23 @@ class OpenInAppTest {
         assertNull(offered(row = row(path = "", bucket = "Hidden bucket"), folders = PrivateFolders(keys = setOf("Hidden bucket"))))
         // Another folder of the same library is fine.
         assertEquals(42L, offered(row = row(path = "DCIM/Camera/"), folders = private))
+    }
+
+    private fun code(path: String) = java.io.File("src/main/kotlin/com/markfoundry/gallery/$path").readLines()
+        .filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("/*") }.joinToString("\n") { it.substringBefore("//") }
+
+    @Test
+    fun theButtonIsTheViewersCharcoalPillWithItsTestTagOnTheButtonItself() {
+        val screen = code("ui/open/OpenWithScreen.kt")
+        // Over the black viewer, in the viewer toolbar's own colours (a surface-coloured pill is white there in the light theme).
+        assertTrue(screen.contains("onBlack = true"))
+        assertTrue(screen.contains("testTag = OpenInApp.TAG"))
+        assertFalse("the tag is on the button, not on the toolbar around it", screen.contains("Modifier.testTag(OpenInApp.TAG)"))
+        val toolbars = code("ui/components/Toolbars.kt")
+        val bar = toolbars.substring(toolbars.indexOf("fun ScreenToolbar("), toolbars.indexOf("private fun GalleryFloatingToolbar("))
+        assertTrue(bar.contains("toolbarContainerColor = if (dot) Color.Black else ViewerPill, toolbarContentColor = Color.White"))
+        assertTrue(bar.contains("modifier = if (a.testTag != null) Modifier.testTag(a.testTag) else Modifier"))
+        // A text button keeps Material's own 48 dp touch target (TouchTargetLintTest watches for a smaller one) and shows the label.
+        assertTrue(bar.contains("Text(dotCase(a.label)"))
     }
 }

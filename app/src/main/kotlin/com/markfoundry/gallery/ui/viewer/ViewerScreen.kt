@@ -73,6 +73,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -158,6 +159,7 @@ import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.dates.DateEditDialog
 import com.markfoundry.gallery.ui.dates.DateEditText
+import com.markfoundry.gallery.ui.onboarding.LibraryLoading
 import com.markfoundry.gallery.ui.components.LocalBarHost
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
@@ -209,7 +211,12 @@ fun ViewerScreen(
     // so the photo has something to fly back from.
     val latch = remember { Holder<ViewerSession?>(null) }
     session?.let { latch.value = it }
-    val s = session ?: latch.value ?: return
+    // A viewer restored after the process was killed waits here for the confirmed library (ViewerRestore): the loading look of the
+    // grid, quiet for a quick read, instead of an empty screen.
+    val s = session ?: latch.value ?: run {
+        LibraryLoading()
+        return
+    }
     val items = remember(s, liveById, trashById) {
         s.items.mapNotNull { if (it.expiresSec > 0) trashById[it.id] else liveById[it.id] }
     }
@@ -406,10 +413,12 @@ private fun ViewerContent(
     // covered page plays and probes nothing, and showing one reached by swiping asks the Vault's lock like Show does.
     // The photo the user opened is pinned once: the session's index moves when a photo is trashed (the next one takes its
     // place) and Undo opens a new session, and neither makes a page reached by swiping an "opened" one.
-    // After a restore (core-29) there is no such photo (ViewerRestore.opened), and the pin is not read again when the session is
-    // replaced (Undo opens a new one): the first one decides for as long as this viewer is open.
-    val savedOpenedId = rememberSaveable { startId ?: Long.MIN_VALUE }
-    val openedId = remember { ViewerRestore.opened(restored, savedOpenedId.takeIf { it != Long.MIN_VALUE }) }
+    // After a restore (core-29) there is no such photo: the saved pin itself is cleared (a pin from the process that was killed comes back
+    // with the saved state, and a later recreation of the activity must not read it again), and a session that replaces a restored one
+    // stays restored (ViewerSession.replaced).
+    val pin = rememberSaveable { mutableLongStateOf(startId ?: Long.MIN_VALUE) }
+    if (restored && pin.longValue != Long.MIN_VALUE) pin.longValue = Long.MIN_VALUE
+    val openedId = ViewerRestore.opened(restored, pin.longValue.takeIf { it != Long.MIN_VALUE })
     val veil = rememberViewerVeil(settings.blurInViewer, openedId)
     val revealGate = rememberRevealGate(onOpenVault, ::say)
     // A photo of a blurred folder shown sharp must not be in the Recents card either, and a half-visible one during a
@@ -506,7 +515,7 @@ private fun ViewerContent(
         val base = vm.viewer.value?.items ?: sessionItems
         val list = ViewerPaging.reinsert(base, back, u.sessionIndex) { a, b -> a.id == b.id }
         jumpTo.value = back.id
-        vm.openViewer(list, list.indexOfFirst { it.id == back.id })
+        vm.replaceViewer(list, list.indexOfFirst { it.id == back.id })
     }
     // A released swipe hands the close to the navigation host; if it did not take it, close the plain way.
     val isExiting by rememberUpdatedState(exiting)
@@ -1069,7 +1078,7 @@ private fun ViewerContent(
         val base = vm.viewer.value?.items ?: sessionItems
         val list = ViewerPaging.reinsert(base, made, sessionIndexOf(currentItems.getOrNull(pager.currentPage) ?: made) + 1) { a, b -> a.id == b.id }
         jumpTo.value = made.id
-        vm.openViewer(list, list.indexOfFirst { it.id == made.id })
+        vm.replaceViewer(list, list.indexOfFirst { it.id == made.id })
     }
     LaunchedEffect(singleJump) {
         if (singleJump != null) {

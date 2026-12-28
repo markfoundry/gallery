@@ -16,8 +16,9 @@ object OpenRequests {
     private const val SEND = "android.intent.action.SEND"
     private const val SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
 
-    private val libraryPath = Regex("""^content://media/[^/]+/(images|video)/media/(\d+)$""")
-    private val filesPath = Regex("""^content://media/[^/]+/file/(\d+)$""")
+    // Any volume but the internal one: the library reads the external volumes (the phone's and a card's).
+    private val libraryPath = Regex("""^content://media/(?!(?i:internal)/)[^/]+/(images|video)/media/(\d+)$""")
+    private val filesPath = Regex("""^content://media/(?!(?i:internal)/)[^/]+/file/(\d+)$""")
     private val documentPath = Regex("""^content://com\.android\.providers\.media\.documents/document/(image|video)(?::|%3A)(\d+)$""", RegexOption.IGNORE_CASE)
 
     /**

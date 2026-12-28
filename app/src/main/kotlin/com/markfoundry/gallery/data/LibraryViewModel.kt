@@ -35,7 +35,13 @@ import kotlinx.coroutines.withContext
  * The list the viewer is paging through and where it starts. [restored]: the viewer came back after the system killed the
  * app's process (core-29), so no page of it counts as one the user just opened (docs/PRIVATE-BLUR.md).
  */
-data class ViewerSession(val items: List<MediaItem>, val index: Int, val restored: Boolean = false)
+data class ViewerSession(val items: List<MediaItem>, val index: Int, val restored: Boolean = false) {
+    /**
+     * The same viewer over another list (a photo trashed or gone, Undo, a converted copy): a restored viewer stays a restored one,
+     * whatever replaces its list, so a page of a blurred folder it came back on can never turn into one shown sharp.
+     */
+    fun replaced(items: List<MediaItem>, index: Int): ViewerSession = copy(items = items, index = index.coerceIn(0, items.lastIndex.coerceAtLeast(0)))
+}
 
 /**
  * [LibraryViewModel.confirmedItems] with the external volumes MediaStore had mounted when the sync that made it read
@@ -285,7 +291,7 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         _viewer.value?.let { s ->
             val ids = _byId.value
             val kept = s.items.filter { it.id in ids || it.expiresSec > 0 }
-            if (kept.size != s.items.size) _viewer.value = if (kept.isEmpty()) null else ViewerSession(kept, s.index.coerceIn(0, kept.lastIndex))
+            if (kept.size != s.items.size) _viewer.value = if (kept.isEmpty()) null else s.replaced(kept, s.index)
         }
         startExifDates()
         return synced.volumes?.let { LibraryStamp.of(access, it) }
@@ -396,6 +402,13 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         if (items.isEmpty()) return
         viewerOpened = true
         _viewer.value = ViewerSession(items, index.coerceIn(0, items.lastIndex), restored)
+    }
+
+    /** Another list for the viewer that is open (Undo, a converted copy): it keeps what the open one is, a restored one included. */
+    fun replaceViewer(items: List<MediaItem>, index: Int) {
+        if (items.isEmpty()) return
+        viewerOpened = true
+        _viewer.value = _viewer.value?.replaced(items, index) ?: ViewerSession(items, index.coerceIn(0, items.lastIndex))
     }
 
     fun closeViewer() {

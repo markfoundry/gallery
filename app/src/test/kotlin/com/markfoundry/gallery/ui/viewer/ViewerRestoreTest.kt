@@ -141,6 +141,25 @@ class ViewerRestoreTest {
         assertNull(ViewerRestore.opened(restored = true, startId = null))
     }
 
+    @Test
+    fun aSessionThatReplacesARestoredOneIsRestoredToo() {
+        // The prune after a load, Undo and a converted copy all give the open viewer another list; none may turn a restored viewer into a tapped-open one.
+        val restored = ViewerSession(library, 3, restored = true)
+        val pruned = restored.replaced(library.filter { it.id != 1L }, 3)
+        assertTrue(pruned.restored)
+        assertEquals(listOf(2L, 3, 4, 5), pruned.items.map { it.id })
+        assertEquals(3, pruned.index)
+        // The index stays inside the new list.
+        assertEquals(1, ViewerSession(library, 4, restored = true).replaced(library.take(2), 4).index)
+        assertFalse(ViewerSession(library, 0).replaced(library, 0).restored)
+        // And the pin of the viewer over such a session stays null: the blurred page it came back on stays covered.
+        val diary = testItem(7).copy(relativePath = "Pictures/Diary/", bucket = "Diary")
+        val folders = PrivateFolders().blur("Pictures/Diary/")
+        val again = pruned.replaced(listOf(diary), 0)
+        val veil = ViewerVeil(enabled = false, openedId = ViewerRestore.opened(again.restored, startId = diary.id))
+        assertTrue(veil.covers(diary, folders))
+    }
+
     // --- "Open in" from the standalone viewer: the same lookup, with the checks of a request that any app may send ---
 
     private fun request(id: Long, access: Access = Access.FULL, library: List<MediaItem>? = this.library, confirmed: List<MediaItem>? = this.library, folders: PrivateFolders = PrivateFolders()) =
@@ -173,5 +192,35 @@ class ViewerRestoreTest {
         assertEquals(ViewerRestore.Step.Leave, request(4, library = private, confirmed = private, folders = folders))
         assertEquals(ViewerRestore.Step.Leave, request(4, library = private, confirmed = private, folders = folders.reveal(true)))
         assertEquals(ViewerRestore.Step.Open(3), request(3, library = private, confirmed = private, folders = folders))
+    }
+
+    @Test
+    fun aRequestThatWaitsForTheLibraryIsDroppedAfterAWhileOrOnceTheUserWentElsewhere() {
+        val ttl = ViewerRestore.REQUEST_TTL_MS
+        assertEquals(10_000L, ttl)
+        // Still waiting, still on the screen it arrived on (or no screen yet).
+        assertFalse(ViewerRestore.stale(askedOn = "photos", now = "photos", waitedMs = 0))
+        assertFalse(ViewerRestore.stale(askedOn = null, now = null, waitedMs = ttl - 1))
+        assertFalse(ViewerRestore.stale(askedOn = null, now = "photos", waitedMs = 5))
+        // Too old, whatever the screen.
+        assertTrue(ViewerRestore.stale("photos", "photos", ttl))
+        assertTrue(ViewerRestore.stale(null, null, ttl + 1))
+        // The user opened another tab or a screen: the press is over.
+        assertTrue(ViewerRestore.stale("photos", "albums", 100))
+        assertTrue(ViewerRestore.stale("photos", "settings", 0))
+    }
+
+    @Test
+    fun aViewerWaitingForTheLibraryShowsTheLoadingLookNotAnEmptyScreen() {
+        val source = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/viewer/ViewerScreen.kt").readText()
+        val start = source.indexOf("val s = session ?: latch.value ?: run {")
+        assertTrue("the no-session branch exists", start >= 0)
+        val branch = source.substring(start, source.indexOf("}", start) + 1)
+        assertTrue(branch.contains("LibraryLoading()"))
+        assertTrue(branch.contains("return"))
+        // The pending-request timer and the screen watch are on the shell's side of it.
+        val shell = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/AppRoot.kt").readText()
+        assertTrue(shell.contains("delay(ViewerRestore.REQUEST_TTL_MS)"))
+        assertTrue(shell.contains("ViewerRestore.stale(askedOn[0], route, 0L)"))
     }
 }

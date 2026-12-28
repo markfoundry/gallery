@@ -47,6 +47,11 @@ class OpenRequestsTest {
         assertNull(OpenRequests.mediaStoreId("content://com.whatsapp.provider.media/item/1"))
         assertNull(OpenRequests.mediaStoreId("content://com.markfoundry.gallery.fileprovider/vault/42"))
         assertNull(OpenRequests.mediaStoreId("content://media/external/images/media/abc"))
+        // The library reads the external volumes: a card's (a volume name) counts, the internal volume does not.
+        assertEquals(5L, OpenRequests.mediaStoreId("content://media/0123-4567/images/media/5"))
+        assertNull(OpenRequests.mediaStoreId("content://media/internal/images/media/5"))
+        assertNull(OpenRequests.mediaStoreId("content://media/INTERNAL/video/media/5"))
+        assertNull(OpenRequests.mediaStoreId("content://media/internal/file/5"))
         assertNull(OpenRequests.mediaStoreId("file:///sdcard/DCIM/a.jpg"))
     }
 

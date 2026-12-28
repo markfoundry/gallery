@@ -29,10 +29,7 @@ class OpenWithActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // What is this app's own (its private folders, its own file provider) never reaches the screen, whoever sent it and with
-        // whatever grant: Share and Open with would hand it on (OwnFiles).
-        val own = OwnFiles.of(applicationContext)
-        val incoming = OpenRequests.items(intent.action, intent.dataString, intent.type, streams(intent), clip(intent.clipData)).filterNot { own.rejects(it.uri) }
+        val incoming = OpenRequests.items(intent.action, intent.dataString, intent.type, streams(intent), clip(intent.clipData))
         val store = SettingsStore(applicationContext)
         setContent {
             val settings by store.flow.collectAsStateWithLifecycle()
