@@ -834,10 +834,13 @@ Left after round 5, the last engine round. Each keeps photos (doubt keeps) unles
   (`recoverAtStart`: it says why, then Android's own dialog unless media management is allowed, which the owner can decline) at the
   next creation of the shell activity in a process that has not offered yet (`MediaActions.kt`'s `LaunchedEffect(actions)`;
   `StartUp.offered`): a cold start, or Back out of the app and open it again, or a change of font or language (which makes the activity
-  again). A return from Home asks nothing (the activity is not made again). A process uses its offer up once its Restore request has
-  gone out, answered or declined, so only a new process asks again after a Deny; a screen that is made again before the request went
-  out (a font change in the moment between the line and Android's dialog, or a dialog that could not open) gives the offer back, and
-  the next creation asks again with the line first. Restore in Trash does it at once. Whether the engine should put them back
+  again). A return from Home asks nothing (the activity is not made again). A process uses its offer up once its Restore dialog has been
+  answered (a Deny too) or has timed out and the engine has seen that: `FreeUpMover.restoreOnce` calls `onSent` after the request's job
+  returns, and the job waits for the answer (`MediaActions.kt`, `ask`). So after a Deny only a new process asks again. A shell activity that
+  is made again before that (a font or language change, or Back, while the line or Android's dialog is up, or in the instant of the
+  answer, before the engine has seen it) cancels the wait and gives the offer back (`StartUp.putBackOnce`), and the next creation
+  asks again with the line first: a font change right after the dialog came up can raise a second dialog, and one after the engine has
+  seen the Deny cannot. A dialog that could not open gives the offer back too. Restore in Trash does it at once. Whether the engine should put them back
   from Put them back too is open.
 - **`MoveResult.changed` counts two kinds of photo** (round 12, words fixed in round 13): one the last look before the request caught
   (never sent, still on this phone: the common case) and one moved before its change was seen that is still in Trash after the move's
@@ -1533,7 +1536,8 @@ a path that lost something.
   page and open it again." (the existing no-button sentence) when `couldNotRead`, which counts as refused too (the confirm used to close
   at once under a button that looked live). No note beside the permission button of a lost location access (its button is live), and none
   where no button is offered. (2) Cancel reads the journal first and closes the confirm with that read, so the result that comes back is
-  never judged by the old figures for a moment; a read that fails closes with the old summary. (3) `HeldResult.result` can be null: a put
+  never judged by the old figures for a moment; a read that fails closes with the old summary. The confirm is still up during the read
+  (a hop to IO on the phone), so the page is busy meanwhile: a tap on Move to Trash then starts nothing, and a second Cancel is ignored. (3) `HeldResult.result` can be null: a put
   back note that ended the result (with its changed warning) is put aside for the confirm and comes back at Cancel on Ready. (4) The docs
   of the start-up ask are corrected (section 12). (5) The round 12 quote of the warning says "asks to put". (6) The standing note and the
   card say "X of photos in Trash.", so "those photos" has something to refer to when the delete sentence is left out, or on the card.
@@ -1552,14 +1556,14 @@ a path that lost something.
 - *Not done, not asked.* The start-up ask is still not offered from Put them back, and a changed photo that landed late stays outside the
   warning (section 12).
 
-**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 332 after screens round 13): `FreeUpTextTest` (32, every sentence and
-plural), `FreeUpPagesTest` (85, every step, refusal and failure state), `FreeUpControllerTest` (151, on `FakeFreeUpEngine` which records
+**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 333 after screens round 13): `FreeUpTextTest` (32, every sentence and
+plural), `FreeUpPagesTest` (85, every step, refusal and failure state), `FreeUpControllerTest` (152, on `FakeFreeUpEngine` which records
 every call and can run a hook at each read of the journal), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (20),
 `ProgressSpeechTest` (6), `RequestHolderTest` (14) and `FreeUpRowTest` (3), plus the new routes in `RouteTest`, `AppLaunchTest`
 (3), `BannerActionTest`, and `PrivacyReportTest` and `PrivacyClaimsTest` (19) for the privacy pages. Whole suite at round 4: 466 result files, 4,808 tests, 0 failures, 10 skipped; at
 round 5 (with `main`'s cloud backup and the engine's 9e47a831): 493 result files, 5,275 tests, 0 failures, 10 skipped; at
 round 6 (the engine head 03a51c67): 493 result files, 5,285 tests, 0 failures, 10 skipped; at screens round 6 (the final engine head
-73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine). Screens round 7 ran only filtered classes (`ui.freeup.*`, `PrivacyClaimsTest`, `settings.*`), 266 + 19 + the settings tests, all green (the count written here then, 265, missed one `RequestHolderTest` test); screens round 8 ran only `ui.freeup.*` and the guard classes, 0 failures; screens round 9 ran `ui.freeup.*` (288) with the round 8 guard classes (402 tests in 25 classes), 0 failures; screens round 10 ran `ui.freeup.*` (295) with the same guard classes (409 tests in 25 classes), 0 failures; screens round 11 ran `ui.freeup.*` (307) with the same guard classes (430 tests in 25 classes), 0 failures, and then the whole chain once, `./gradlew :app:testDebugUnitTest :app:assembleDebug` in the worktree: 505 result files, 5,474 tests, 0 failures, 10 skipped (the ten `ml` tests), the debug APK built, exit code 0; screens round 12 ran `ui.freeup.*` (323) with the same guard classes (446 tests in 25 classes), 0 failures, and the whole chain once on the branch after merging `integ` (round 11 and fix/ux3), run in the worktree because `~/markLab/gallery/tmp/check.sh` does `cd ~/markLab/gallery` (the main checkout): 507 result files, 5,530 tests, 0 failures, 10 skipped, the debug APK built, exit code 0; screens round 13 ran `ui.freeup.*` (332) with the same guard classes (455 tests in 25 classes), 0 failures, and the whole chain once in the worktree (`./gradlew :app:testDebugUnitTest :app:assembleDebug`, the branch already had `integ` at cc82f474): 507 result files, 5,539 tests, 0 failures, 10 skipped, the debug APK built, exit code 0.
+73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine). Screens round 7 ran only filtered classes (`ui.freeup.*`, `PrivacyClaimsTest`, `settings.*`), 266 + 19 + the settings tests, all green (the count written here then, 265, missed one `RequestHolderTest` test); screens round 8 ran only `ui.freeup.*` and the guard classes, 0 failures; screens round 9 ran `ui.freeup.*` (288) with the round 8 guard classes (402 tests in 25 classes), 0 failures; screens round 10 ran `ui.freeup.*` (295) with the same guard classes (409 tests in 25 classes), 0 failures; screens round 11 ran `ui.freeup.*` (307) with the same guard classes (430 tests in 25 classes), 0 failures, and then the whole chain once, `./gradlew :app:testDebugUnitTest :app:assembleDebug` in the worktree: 505 result files, 5,474 tests, 0 failures, 10 skipped (the ten `ml` tests), the debug APK built, exit code 0; screens round 12 ran `ui.freeup.*` (323) with the same guard classes (446 tests in 25 classes), 0 failures, and the whole chain once on the branch after merging `integ` (round 11 and fix/ux3), run in the worktree because `~/markLab/gallery/tmp/check.sh` does `cd ~/markLab/gallery` (the main checkout): 507 result files, 5,530 tests, 0 failures, 10 skipped, the debug APK built, exit code 0; screens round 13 ran `ui.freeup.*` (333) with the same guard classes (456 tests in 25 classes), 0 failures, and the whole chain once in the worktree (`./gradlew :app:testDebugUnitTest :app:assembleDebug`, the branch already had `integ` at cc82f474): 507 result files, 5,540 tests, 0 failures, 10 skipped, the debug APK built, exit code 0.
 **Mutation pass** (`tools/freeup/mutate_ui.py`, 246 edits after round 5 in the controller, pages, words, folders, freed list, guards,
 the launch route and the wiring, same method as `mutate.py`; 110 of them were the first pass): the first pass (94 edits) left 11 loose (an old stop stopping the next move, the move's starting
 total, `Done` not closing the confirm, the Move button live while busy, Put back after a move that moved nothing, the "always
@@ -1670,18 +1674,20 @@ without the baseline of its figures: the test reads `resultInTrash` after Trash 
 the journal's rules: Cancel's own re-read hid it, so a test closes the confirm by a refusal in a read where a late Allow landed).
 All three are killed. A late change (the warning says the app "asks to put back", and the button after a refusal) added Z27 and the N1 rewrite; Z27, N1 and the entries on the changed words (Z17, Z18, Z20, T5) were run again and are killed. Z21 and Z22 (the screen kept on) are killed only by the source-text guard `theScreenIsKeptOnWhileMovingAndLetGoOtherwise`, not by behaviour (a Compose effect has no JVM test); the wake lock on the emulator is the behaviour check. Ten entries fail only on their anchors (W4 to W13, as in round 11). The other 299 were not run.
 
-**Screens round 13 mutation pass.** `mutate_ui.py` has 449 entries (420, 29 new in family Y: a move refused at its start and each condition that
+**Screens round 13 mutation pass.** `mutate_ui.py` has 452 entries (420, 32 new in family Y: a move refused at its start and each condition that
 says it did nothing, what it says and what it brings back, Cancel's read and its order, the put back note that is put aside, the keep-on,
-Done drawn last, the reason under an ending, and the words of the changed warning, the settling sentence and the Trash size). Eight older
-ones were rewritten because their code or words moved (C6, P33, Q24, Z3, Z17, Z18, Z21, Z22). Run, one at a time and alone behind the load
-gate: 51 entries (the 29 new, the 8 rewritten, and 14 older ones on the same code and words: C4, Z1, V5, Z9, Z24, Z25, N1, N3, Z26, Z27, T5,
-K8, K11, Q23). All 51 were killed on the first run, none survived. The tests for Y10, Y12 and Y13 read the page at the second read of the
+Done drawn last, the reason under an ending, the busy page during Cancel's read, and the words of the changed warning, the settling
+sentence and the Trash size). Eight older ones were rewritten because their code or words moved (C6, P33, Q24, Z3, Z17, Z18, Z21, Z22). Run,
+one at a time and alone behind the load gate: 54 entries (the 32 new, the 8 rewritten, and 14 older ones on the same code and words: C4, Z1,
+V5, Z9, Z24, Z25, N1, N3, Z26, Z27, T5, K8, K11, Q23); the cancel ones (C6, Z3, Y12 to Y14, and Y30 to Y32) were run again after the
+review of this round added the busy page and moved their anchors. All were killed on the first run, none survived (Y30, the busy page,
+is killed by the test the review asked for: a Move tapped from inside the journal read). The tests for Y10, Y12 and Y13 read the page at the second read of the
 journal after a move or a cancel, because the read that follows puts the page right whatever the first change did, so the end state alone
 cannot tell them. Y15 to Y18 and Z21 and Z22 (the keep-on written only while moving, let go only by the effect that set it, and Done drawn
 last) are killed only by the source-text guards `theScreenIsKeptOnWhileMovingAndLetGoOtherwise` and
 `theButtonsColumnDrawsThePrimaryLastWhenThePageSaysSo`, not by behaviour (a Compose effect and a column have no JVM test); the wake lock on the
 emulator is the behaviour check for the first. The `onFailure` of `cancelMove`'s launch is not reached by a test: the block cannot throw (the
-summary read catches its own failures), and it only closes the confirm. Ten entries fail only on their anchors (W4 to W13, as in round 11).
+summary read catches its own failures), and it only closes the confirm and lets go of busy. Ten entries fail only on their anchors (W4 to W13, as in round 11).
 The other 388 were not run.
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
