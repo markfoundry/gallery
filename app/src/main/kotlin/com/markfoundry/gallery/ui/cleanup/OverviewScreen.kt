@@ -314,7 +314,7 @@ private fun SummaryCard(report: CleanupReport?, modifier: Modifier = Modifier) {
             }
             // Why a check that has not moved is waiting ("Waiting: Smart search is scanning", "Paused: phone is warm").
             if (checking) rememberScanStatusLine(CleanupEngine.JOB)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
-            // What the bar holds beyond the number above it (the lists nothing pre-selects), so the number and the bar read as the two things they are.
+            // What else could go beyond the number above it, each item counted once: the bar draws each list's own total, and lists that overlap add up to more than this.
             hero.moreLine()?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.padding(top = Spacing.xs)) }
             val segments = CleanupOverview.segments(report)
             val barPad = Modifier.padding(top = Spacing.sm + Spacing.xs / 2, bottom = Spacing.s + Spacing.xs / 2)

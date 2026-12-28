@@ -33,7 +33,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Search results, suggestions | Yes | Code |
 | Smart search: "Photos that look like" row, Best match results, start hint | Yes | Emulator, dark (hint: light only) |
 | Memories, memory detail, hidden memories | Yes | Code |
-| Cleanup overview | Yes (summary card: the legend names share a column as wide as the longest and stack above their dot rows at large text, a "Plus ... more to review" line says what the bar holds beyond the number; the Free up space and HEIC cards are outlined like the rows, with the row title and status type and a chevron) | Emulator, Dot light, font 1.0 and 2.0, 28 Dec 2026 (Free up space card with no drive; the HEIC card needs candidates: code) |
+| Cleanup overview | Yes (summary card: the legend names share a column as wide as the longest and stack above their dot rows at large text, a "Plus ... more to review" line says how much more could go beyond the number, each item counted once, so it is not the sum of the bar's lists, which overlap; the Free up space and HEIC cards are outlined like the rows, with the row title and status type and a chevron) | Emulator, Dot light, font 1.0 and 2.0, 28 Dec 2026 (Free up space card with no drive; the HEIC card needs candidates: code) |
 | Cleanup review list (KEEP pill, inverted "MOVE TO TRASH" capsule) | Yes | Emulator |
 | Cleanup set review, compare pager | Yes | Code |
 | Trash, empty | Yes | Emulator |

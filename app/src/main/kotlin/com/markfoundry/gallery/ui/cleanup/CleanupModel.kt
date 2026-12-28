@@ -165,7 +165,7 @@ data class Hero(val checking: Boolean, val preselected: Boolean, val bytes: Long
     /** The small line above the number. */
     val lead: String get() = if (checking || preselected) "You could free up to" else "Found to review"
 
-    /** The line under the number that says what else the bar holds, or null when the number counts it all. */
+    /** The line under the number that says how much more is found beyond it, each item counted once (the bar's lists can hold an item twice), or null when the number counts it all. */
     fun moreLine(locale: Locale = Locale.getDefault()): String? =
         if (checking || moreBytes <= 0) null else "Plus ${CleanupFormat.size(moreBytes, locale)} more to review in the lists below"
 
