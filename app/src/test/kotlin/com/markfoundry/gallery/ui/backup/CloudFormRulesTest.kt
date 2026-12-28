@@ -133,6 +133,15 @@ class CloudFormRulesTest {
         assertEquals("Leave empty to take it from the endpoint (eu-west-2)", CloudText.regionHint(CloudProvider.S3, "s3.eu-west-2.amazonaws.com"))
         assertEquals("Leave empty for us-east-1", CloudText.regionHint(CloudProvider.CUSTOM, "s3.example.com"))
         assertEquals("Leave empty for auto", CloudText.regionHint(CloudProvider.R2, ""))
+        // An endpoint that carries no region: the default is what is used, and that is what is said.
+        assertEquals("AWS host without a region", "Leave empty for eu-central-1", CloudText.regionHint(CloudProvider.S3, "s3.amazonaws.com"))
+        assertEquals("a Backblaze host on the AWS tab", "Leave empty for eu-central-1", CloudText.regionHint(CloudProvider.S3, "s3.us-west-004.backblazeb2.com"))
+        assertEquals("nothing typed yet", "Leave empty for us-west-004", CloudText.regionHint(CloudProvider.B2, ""))
+        assertEquals("another service on the Backblaze tab", "Leave empty for us-west-004", CloudText.regionHint(CloudProvider.B2, "youraccountid.r2.cloudflarestorage.com"))
+        // What the hint says is what the check uses.
+        for ((p, host) in listOf(CloudProvider.S3 to "s3.amazonaws.com", CloudProvider.B2 to "s3.eu-central-003.backblazeb2.com", CloudProvider.S3 to "s3.ap-south-1.amazonaws.com")) {
+            assertTrue("$p $host", p.regionFor(host) in CloudText.regionHint(p, host))
+        }
     }
 
     // ---- Test connection's lines survive a field being left (P2-1) ----

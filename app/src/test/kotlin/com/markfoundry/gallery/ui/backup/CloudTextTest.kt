@@ -94,9 +94,17 @@ class CloudTextTest {
             CloudText.FORM_INTRO, CloudText.B2_HELP, CloudText.R2_HELP, CloudText.S3_HELP, CloudText.OTHER_HELP, CloudText.CODE_INTRO, CloudText.CODE_ALSO, CloudText.EXISTING_INTRO,
             CloudText.consentBody("h.example.com", "bkt"), CloudText.forgetDialog("x"), CloudText.FORGET_SUMMARY, CloudText.CHARGING_SUMMARY,
         )
-        for (t in all) {
-            assertFalse(t, Regex("(?i)\\\\b(face|faces|recogni[sz]e|recogni[sz]ing|people|person)\\\\b").containsMatchIn(t))
-        }
+        // The pattern is a raw string: "\\\\b" in a normal string is a backslash and a b, which matched nothing and let this test pass for any text.
+        val about = Regex("""(?i)\b(face|faces|recogni[sz]e|recogni[sz]ing|people|person)\b""")
+        for (t in all) assertFalse(t, about.containsMatchIn(t))
+    }
+
+    @Test
+    fun theWordsAboutPeopleCheckCatchesABadSample() {
+        val about = Regex("""(?i)\b(face|faces|recogni[sz]e|recogni[sz]ing|people|person)\b""")
+        for (bad in listOf("Photos can recognise people", "Find a face", "Which Person is this", "It is recognizing faces")) assertTrue(bad, about.containsMatchIn(bad))
+        // Whole words only: "surface" and "interface" are not about faces.
+        for (fine in listOf("A surface", "An interface", "Encrypted on this phone")) assertFalse(fine, about.containsMatchIn(fine))
     }
 
     @Test
@@ -117,10 +125,16 @@ class CloudTextTest {
         val other = CloudText.help(CloudProvider.CUSTOM)
         assertEquals(4, setOf(CloudText.help(CloudProvider.B2), r2, s3, other).size)
         assertTrue(r2, ".r2.cloudflarestorage.com" in r2 && "region is auto" in r2 && "Object Read and Write" in r2)
+        assertTrue("an EU jurisdiction bucket has its own host: $r2", ".eu.r2.cloudflarestorage.com" in r2 && "EU jurisdiction" in r2)
         assertTrue("it says that token can delete, as the Backblaze help does: $r2", "can also delete" in r2)
         assertTrue(s3, "amazonaws.com" in s3 && "not delete" in s3)
         assertFalse("R2 and AWS do not repeat the Backblaze advice: $r2 $s3", "Backblaze" in r2 || "Backblaze" in s3 || "listFiles" in r2 + s3)
-        assertTrue("the keys are named as these providers name them", "access key ID" in r2 && "secret access key" in s3)
+        assertTrue("the keys are named as these providers name them", "secret access key" in r2 && "secret access key" in s3)
+        // Only the secret is shown once: the access key ID stays listed at AWS and R2, and the key ID at Backblaze.
+        for (t in listOf(r2, s3)) assertFalse("the access key ID is not said to be one-time: $t", "access key ID" in t)
+        assertTrue(r2, "The secret access key is shown only once" in r2 && "The secret access key is shown only once" in s3)
+        val b2 = CloudText.help(CloudProvider.B2)
+        assertTrue(b2, "The application key is shown only once: copy it here, with the key ID" in b2 && "key ID and the application key are shown only once" !in b2)
         assertTrue(other, "S3 standard" in other)
         for (p in CloudProvider.entries) assertFalse("${p.name}: no em dash", '\u2014' in CloudText.help(p))
     }

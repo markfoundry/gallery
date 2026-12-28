@@ -27,9 +27,9 @@ object CloudText {
     fun keyIdNoun(p: CloudProvider): String = keyIdLabel(p).replaceFirstChar { it.lowercase() }
     fun secretNoun(p: CloudProvider): String = secretLabel(p).replaceFirstChar { it.lowercase() }
 
-    /** The line under Region: Backblaze and AWS carry the region in the endpoint, the other two have one value to fall back on. */
+    /** The line under Region: when the endpoint carries a region (a Backblaze or AWS host with one in it) that is the one used; otherwise the provider's own default is. */
     fun regionHint(p: CloudProvider, host: String): String =
-        if (p == CloudProvider.B2 || p == CloudProvider.S3) "Leave empty to take it from the endpoint (${p.regionFor(host)})" else "Leave empty for ${p.exampleRegion}"
+        p.regionInHost(host)?.let { "Leave empty to take it from the endpoint ($it)" } ?: "Leave empty for ${p.exampleRegion}"
 
     /** One paragraph of the help under the form; [mono] is a command, drawn on a line of its own in a monospace face. */
     class HelpPart(val text: String, val mono: Boolean = false)
@@ -40,14 +40,20 @@ object CloudText {
     private const val B2_NO_DELETE = "That key can also delete. A key that cannot delete needs the B2 command line:"
     const val B2_COMMAND = "b2 key create --bucket <bucket> <name> listFiles,readFiles,writeFiles"
     private const val B2_ENDPOINT = "The endpoint is on the bucket's page and looks like s3.us-west-004.backblazeb2.com. " +
-        "The key ID and the application key are shown only once: copy them here."
+        "The application key is shown only once: copy it here, with the key ID."
     private const val B2_VERSIONS = "A Backblaze bucket keeps every version of a file, and a key that can write can also hide files, so keep the key to yourself."
     const val B2_HELP = "$B2_STEPS\n$B2_NO_DELETE\n$B2_COMMAND\n$B2_ENDPOINT\n$B2_VERSIONS"
 
-    const val R2_HELP = "The endpoint is your account ID followed by .r2.cloudflarestorage.com, and the region is auto. " +
-        "Make an API token with Object Read and Write for the one bucket. That token can also delete, so keep it to yourself. The access key ID and the secret access key are shown only once: copy them here."
-    const val S3_HELP = "The endpoint is s3 and the bucket's region, like s3.eu-central-1.amazonaws.com. " +
-        "Use the key of an IAM user that may list, read and write that one bucket and not delete in it. The access key ID and the secret access key are shown only once: copy them here."
+    // Only the secret is shown once (the access key ID stays listed at the provider), so only the secret is said to be.
+    private const val R2_ENDPOINT = "The endpoint is your account ID followed by .r2.cloudflarestorage.com, and the region is auto. " +
+        "A bucket with the EU jurisdiction uses your account ID followed by .eu.r2.cloudflarestorage.com."
+    private const val R2_TOKEN = "Make an API token with Object Read and Write for the one bucket. That token can also delete, so keep it to yourself. " +
+        "The secret access key is shown only once: copy it here."
+    const val R2_HELP = "$R2_ENDPOINT\n$R2_TOKEN"
+    private const val S3_ENDPOINT = "The endpoint is s3 and the bucket's region, like s3.eu-central-1.amazonaws.com."
+    private const val S3_KEY = "Use the key of an IAM user that may list, read and write that one bucket and not delete in it. " +
+        "The secret access key is shown only once: copy it here."
+    const val S3_HELP = "$S3_ENDPOINT\n$S3_KEY"
     const val OTHER_HELP = "Any service that speaks the S3 standard works. Use a key for the one bucket, with rights to list, read and write but not to delete."
 
     fun help(p: CloudProvider): String = when (p) {
@@ -57,8 +63,12 @@ object CloudText {
         CloudProvider.CUSTOM -> OTHER_HELP
     }
 
-    fun helpParts(p: CloudProvider): List<HelpPart> =
-        if (p == CloudProvider.B2) listOf(HelpPart(B2_STEPS), HelpPart(B2_NO_DELETE), HelpPart(B2_COMMAND, mono = true), HelpPart(B2_ENDPOINT), HelpPart(B2_VERSIONS)) else listOf(HelpPart(help(p)))
+    fun helpParts(p: CloudProvider): List<HelpPart> = when (p) {
+        CloudProvider.B2 -> listOf(HelpPart(B2_STEPS), HelpPart(B2_NO_DELETE), HelpPart(B2_COMMAND, mono = true), HelpPart(B2_ENDPOINT), HelpPart(B2_VERSIONS))
+        CloudProvider.R2 -> listOf(HelpPart(R2_ENDPOINT), HelpPart(R2_TOKEN))
+        CloudProvider.S3 -> listOf(HelpPart(S3_ENDPOINT), HelpPart(S3_KEY))
+        CloudProvider.CUSTOM -> listOf(HelpPart(OTHER_HELP))
+    }
 
     const val CONSENT_TITLE = "Send encrypted copies to this bucket?"
 
