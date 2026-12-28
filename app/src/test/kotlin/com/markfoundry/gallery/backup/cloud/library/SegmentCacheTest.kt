@@ -94,19 +94,68 @@ class SegmentCacheTest {
     }
 
     @Test
-    fun aListFileThatIsDamagedOrOfAnotherFormIsNoList() {
+    fun aListFileThatIsDamagedOrOfAnotherFormIsNoListAndTheCopiesItGovernedStayUnderTheSameStamp() {
         val c = cache()
         c.save(name(1), bytes(1))
         c.remember(SegmentCache.Manifest(listOf(name(1) to 3000L), 2, 9))
         val manifest = File(root, "list.json")
-        for (damaged in listOf("", "not json", "{}", """{"stamp":"s1","at":1,"strays":0,"names":[["../etc",1]]}""", """{"stamp":"s1","at":1,"strays":0,"names":"x"}""")) {
+        val damage = listOf("", "not json", "{}", """{"stamp":"s1","at":1,"strays":0,"names":[["../etc",1]]}""", """{"stamp":"s1","at":1,"strays":0,"names":"x"}""", "x".repeat(4 * 1024 * 1024 + 1))
+        for (damaged in damage) {
             manifest.writeText(damaged)
             val again = cache()
-            assertNull(damaged, again.manifest()?.takeIf { it.savedAtMs != 0L || it.names.isNotEmpty() })
-            assertEquals("a list that cannot be trusted drops what it governed: $damaged", emptySet<String>(), again.saved())
-            c.save(name(1), bytes(1))
+            assertNull(damaged.take(40), again.manifest()?.takeIf { it.savedAtMs != 0L || it.names.isNotEmpty() })
+            assertEquals("the copies stay, to be listed again: ${damaged.take(40)}", setOf(name(1)), again.saved())
             c.remember(SegmentCache.Manifest(listOf(name(1) to 3000L), 2, 9))
         }
+        // With the stamp file gone too nothing says whose they are: they go.
+        manifest.writeText("not json")
+        File(root, "stamp").delete()
+        assertEquals(emptySet<String>(), cache().saved())
+        // And another stamp drops them whatever the list file says.
+        cache().save(name(2), bytes(2))
+        manifest.writeText("not json")
+        assertEquals(emptySet<String>(), cache("s2").saved())
+    }
+
+    @Test
+    fun theListAndTheNewFieldsAreRememberedAndAnUnknownNameInThemIsNoList() {
+        val c = cache()
+        assertTrue(c.remember(SegmentCache.Manifest(listOf(name(1) to 3000L), 0, 9, cut = true, tooBig = mapOf(name(2) to 1234L))))
+        val m = cache().manifest()!!
+        assertTrue(m.cut)
+        assertEquals(mapOf(name(2) to 1234L), m.tooBig)
+        assertFalse(SegmentCache.Manifest(emptyList(), 0, 0).cut)
+        File(root, "list.json").writeText("""{"v":1,"stamp":"s1","at":1,"strays":0,"names":[],"big":[["../x",1]]}""")
+        assertNull(cache().manifest()?.takeIf { it.savedAtMs != 0L })
+    }
+
+    @Test
+    fun twoCachesOfOneProcessOverOneFolderNeverBreakTheOthersWrites() {
+        // The library screen's and a restore's: one saves and remembers while the other starts (and sweeps) and remembers too.
+        val a = cache()
+        a.saved()
+        val failures = java.util.concurrent.atomic.AtomicInteger()
+        val writer = Thread {
+            repeat(300) { i ->
+                if (!a.save(name(i % 8), bytes(i, 2000))) failures.incrementAndGet()
+                if (!a.remember(SegmentCache.Manifest(listOf(name(i % 8) to 2000L), 0, 1000L + i))) failures.incrementAndGet()
+            }
+        }
+        val other = Thread {
+            repeat(300) { i ->
+                val b = cache()
+                b.saved()
+                b.retain((0 until 8).associate { name(it) to 2000L })
+                if (!b.remember(SegmentCache.Manifest(listOf(name(1) to 2000L), 1, 5000L + i))) failures.incrementAndGet()
+            }
+        }
+        writer.start()
+        other.start()
+        writer.join()
+        other.join()
+        assertEquals("every write took", 0, failures.get())
+        assertNotNull("the list file is whole", cache().manifest()?.takeIf { it.savedAtMs > 0 })
+        assertTrue("no half-written file is left", root.walkTopDown().none { it.name.endsWith(".tmp") })
     }
 
     @Test
@@ -120,18 +169,22 @@ class SegmentCacheTest {
         assertEquals(order, m.names)
         assertEquals(4, m.strays)
         assertEquals(1_800_000_000_123L, m.savedAtMs)
-        assertEquals("written beside and renamed", setOf("list.json"), root.listFiles()!!.filter { it.isFile }.map { it.name }.toSet())
+        assertEquals("written beside and renamed", setOf("list.json", "stamp"), root.listFiles()!!.filter { it.isFile }.map { it.name }.toSet())
     }
 
     @Test
     fun aWriteThatFailsLeavesTheOlderCopyWhole() {
         val c = cache()
         assertTrue(c.save(name(1), bytes(1)))
-        // The place the new bytes are written beside is taken (by a directory): the write cannot start, and the copy that was there is not touched.
-        val beside = File(root, "x/${name(1)}.${Thread.currentThread().id}.tmp").also { it.mkdirs() }
-        assertFalse(c.save(name(1), bytes(2, 4000)))
-        assertArrayEquals(bytes(1), c.read(name(1)))
-        beside.delete()
+        // The folder cannot be written now: the write cannot start, and the copy that was there is not touched.
+        val dir = File(root, "x")
+        assertTrue(dir.setWritable(false))
+        try {
+            assertFalse(c.save(name(1), bytes(2, 4000)))
+            assertArrayEquals(bytes(1), c.read(name(1)))
+        } finally {
+            dir.setWritable(true)
+        }
         assertTrue(c.save(name(1), bytes(2, 4000)))
         assertArrayEquals(bytes(2, 4000), c.read(name(1)))
     }
@@ -152,7 +205,7 @@ class SegmentCacheTest {
         File(other, "x").deleteRecursively()
         File(other, "x").writeText("in the way")
         assertFalse(blocked.save(name(4), bytes(4)))
-        assertEquals(emptyList<String>(), other.walkTopDown().filter { it.isFile && it.name != "list.json" && it.name != "x" }.map { it.name }.toList())
+        assertEquals(emptyList<String>(), other.walkTopDown().filter { it.isFile && it.name != "list.json" && it.name != "stamp" && it.name != "x" }.map { it.name }.toList())
     }
 
     @Test
@@ -165,7 +218,7 @@ class SegmentCacheTest {
             c.drop(bad)
         }
         assertEquals(emptyMap<String, ByteArray>(), files())
-        assertEquals(emptyList<String>(), root.walkTopDown().filter { it.isFile && it.name != "list.json" }.map { it.path }.toList())
+        assertEquals(emptyList<String>(), root.walkTopDown().filter { it.isFile && it.name != "list.json" && it.name != "stamp" }.map { it.path }.toList())
     }
 
     @Test

@@ -39,20 +39,21 @@ class CloudOriginals(
     override suspend fun photo(id: String, allowMetered: Boolean, progress: (done: Long, total: Long) -> Unit): OpenResult = withContext(Dispatchers.IO) {
         val listed = sizeOf(id) ?: return@withContext OpenResult.Failed(OpenWhy.MISSING)
         reader.gate(allowMetered)?.let { return@withContext OpenResult.Failed(it) }
+        reader.checkRefusal()?.let { (why, refused) -> return@withContext OpenResult.Failed(why, refused) }
         var dir: File? = null
         try {
             val fetch = fetchOf(reader.reads, id)
             val obj = CloudChunks.head(reader, id, listed, fetch)
             if (obj.size <= inMemoryMax) {
                 val out = ByteArray(obj.size.toInt())
-                eachWindow(obj, fetch, progress) { index, plain, n -> System.arraycopy(plain, 0, out, (index * CloudChunks.CHUNK).toInt(), n) }
+                eachWindow(obj, fetch, allowMetered, progress) { index, plain, n -> System.arraycopy(plain, 0, out, (index * CloudChunks.CHUNK).toInt(), n) }
                 OpenResult.InMemory(out)
             } else {
                 val need = obj.size + ChunkCache.RESERVE_BYTES - freeBytes()
                 if (need > 0) return@withContext OpenResult.Failed(OpenWhy.NO_ROOM, needBytes = need)
                 val folder = ChunkCache.newFolder(openRoot).also { dir = it; it.mkdirs() }
                 val file = File(folder, "original")
-                disk { FileOutputStream(file) }.use { out -> eachWindow(obj, fetch, progress) { _, plain, n -> disk { out.write(plain, 0, n) } } }
+                disk { FileOutputStream(file) }.use { out -> eachWindow(obj, fetch, allowMetered, progress) { _, plain, n -> disk { out.write(plain, 0, n) } } }
                 // A viewer that went away while the last window came in never gets the result: the folder goes here, not at the next app start.
                 coroutineContext.ensureActive()
                 dir = null
@@ -67,12 +68,14 @@ class CloudOriginals(
         }
     }
 
-    private suspend fun eachWindow(obj: ChunkedObject, fetch: RangeFetch, progress: (Long, Long) -> Unit, sink: (Long, ByteArray, Int) -> Unit) {
+    /** Every window of [obj] in order. The network rule is asked again before each one: a photo opened on Wi-Fi does not go on over mobile data (owner decision 1). */
+    private suspend fun eachWindow(obj: ChunkedObject, fetch: RangeFetch, allowMetered: Boolean, progress: (Long, Long) -> Unit, sink: (Long, ByteArray, Int) -> Unit) {
         var done = 0L
         progress(0, obj.size)
         var first = 0L
         while (first < obj.chunkCount) {
             coroutineContext.ensureActive()
+            reader.gate(allowMetered)?.let { throw ChunkRefused(it, "the network rule refuses the next window") }
             CloudChunks.window(reader, obj, first, CloudChunks.PHOTO_WINDOW, fetch) { index, plain, n ->
                 sink(index, plain, n)
                 done += n
@@ -108,7 +111,6 @@ class CloudOriginals(
             fun covers(index: Long) = index in first..last
         }
 
-        @Synchronized
         override fun open(): Long {
             if (ended) throw ChunkSourceException(OpenWhy.CLOSED)
             obj?.let { return it.size }
@@ -116,6 +118,15 @@ class CloudOriginals(
             reader.gate(allowMetered)?.let { throw ChunkSourceException(it) }
             val cap = ChunkCache.capFor(freeBytes())
             if (cap < MIN_VIDEO_CACHE) throw ChunkSourceException(OpenWhy.NO_ROOM, needBytes = MIN_VIDEO_CACHE - cap)
+            // Outside the lock: the check's requests are not this video's client, and a close must never wait for them.
+            reader.checkRefusal()?.let { (why, refused) -> throw ChunkSourceException(why, refused) }
+            return head(listed, cap)
+        }
+
+        @Synchronized
+        private fun head(listed: Long, cap: Long): Long {
+            if (ended) throw ChunkSourceException(OpenWhy.CLOSED)
+            obj?.let { return it.size }
             val o = try {
                 CloudChunks.head(reader, id, listed, fetchOf(client(), id))
             } catch (e: IOException) {
@@ -168,13 +179,16 @@ class CloudOriginals(
         /** One window ahead of what was read: the first chunk after [index] (within a window's reach) that is not here starts one, when none is in flight. */
         @Synchronized
         private fun ahead(o: ChunkedObject, index: Long) {
-            if (ended || inFlight?.future?.isDone == false) return
+            // On a network the video may not use now, nothing is read ahead (what is asked for says why).
+            if (ended || inFlight?.future?.isDone == false || reader.gate(allowMetered) != null) return
             val c = cache ?: return
             val next = (index + 1..minOf(o.chunkCount - 1, index + CloudChunks.VIDEO_WINDOW)).firstOrNull { !c.has(it) } ?: return
             start(o, next, index)
         }
 
         private fun start(o: ChunkedObject, first: Long, playhead: Long): Window {
+            // Asked again before each window: a video opened on Wi-Fi does not go on over mobile data (owner decision 1).
+            reader.gate(allowMetered)?.let { throw ChunkSourceException(it) }
             val client = try {
                 client()
             } catch (_: InterruptedIOException) {

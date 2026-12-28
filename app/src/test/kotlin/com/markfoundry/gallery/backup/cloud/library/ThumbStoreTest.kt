@@ -1,8 +1,10 @@
 package com.markfoundry.gallery.backup.cloud.library
 
+import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudSeal
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.net.FakeS3Server.Fault
@@ -86,7 +88,8 @@ class ThumbStoreTest {
     fun theKeptCopiesAreTrimmedLeastRecentlyUsedFirstToTheCap() {
         for (n in 1..5) putThumb(n)
         val one = sealedOf(1).size.toLong()
-        val s = store(cap = 3 * one)
+        // Three copies and a half: a trim to 90% of it keeps three.
+        val s = store(cap = 3 * one + one / 2)
         jpeg(s, 1)
         jpeg(s, 2)
         jpeg(s, 3)
@@ -98,6 +101,19 @@ class ThumbStoreTest {
         // A store with a smaller cap over the same folder trims it at first use.
         jpeg(store(cap = one), 5)
         assertEquals(setOf(id(5)), kept().keys)
+    }
+
+    @Test
+    fun aTrimLeavesRoomSoTheNextCopiesDeleteNothing() {
+        for (n in 1..12) putThumb(n)
+        val one = sealedOf(1).size.toLong()
+        val s = store(cap = 10 * one)
+        for (n in 1..10) jpeg(s, n)
+        assertEquals(10, kept().size)
+        jpeg(s, 11)
+        assertEquals("a trim goes down to 90% of the cap", (3..11).map(::id).toSet(), kept().keys)
+        jpeg(s, 12)
+        assertEquals("the next copy deletes nothing", (3..12).map(::id).toSet(), kept().keys)
     }
 
     @Test
@@ -224,6 +240,59 @@ class ThumbStoreTest {
         val second = runBlocking { (13..24).map { n -> async(Dispatchers.IO) { s.jpeg(id(n), true) } }.awaitAll() }
         assertEquals((13..24).map { plains.getValue(it).size }, second.map { (it as ThumbResult.Jpeg).bytes.size })
         assertTrue("two on mobile data: ${most.get()}", most.get() in 1..ThumbStore.METERED_LANES)
+    }
+
+    @Test
+    fun anotherBackupOrANewerFormatSaysSoBeforeAnyThumbnailIsAsked() {
+        putThumb(1)
+        val cases = listOf<Pair<CloudWhy, () -> Unit>>(
+            CloudWhy.WRONG_CODE to { rig.server.objects["k"] = Stored(CloudRepo.wrapMaster(CloudCode.generate(), rig.master), emptyMap()) },
+            CloudWhy.NEWER_FORMAT to { rig.server.objects["repo.json"] = Stored("""{"gcb":2}""".toByteArray(), emptyMap()) },
+        )
+        for ((why, make) in cases) {
+            rig.writeRepo()
+            make()
+            rig.reader(link = { link }).use { other ->
+                val s = ThumbStore(other, root, freeBytes = { free })
+                assertEquals(ThumbResult.Unavailable(OpenWhy.REFUSED, why), runBlocking { s.jpeg(id(1), false) })
+                assertEquals("$why: no thumbnail was asked for", 0, gets())
+            }
+        }
+        rig.writeRepo()
+        // A bucket that does not answer the check: Try again, and nothing asked of t/.
+        var broken = true
+        rig.server.inject(10, Fault.Status(503)) { broken && it.key == "repo.json" }
+        val s = store()
+        assertEquals(ThumbResult.Unavailable(OpenWhy.UNREACHABLE), jpeg(s, 1))
+        assertEquals(0, gets())
+        broken = false
+        // This phone's backup: the thumbnail comes, and the check is not asked again for the next one.
+        val two = putThumb(2)
+        assertTrue(jpeg(s, 1) is ThumbResult.Jpeg)
+        val checks = rig.server.requests.count { it.key == "repo.json" }
+        assertJpeg(two, jpeg(s, 2))
+        assertEquals("the check is kept for the session", checks, rig.server.requests.count { it.key == "repo.json" })
+    }
+
+    @Test
+    fun tilesThatScrolledAwayWhileTheCheckWaitedAskNothing() {
+        val held = java.util.concurrent.CountDownLatch(1)
+        rig.server.onRequest = { if (it.key == "repo.json") held.await(5, java.util.concurrent.TimeUnit.SECONDS) }
+        rig.server.inject(100, Fault.Status(503)) { it.key == "repo.json" }
+        val s = store()
+        runBlocking {
+            val tiles = (1..12).map { n -> async(Dispatchers.IO) { s.jpeg(id(n), false) } }
+            waitUntil("the check was asked") { rig.server.requests.any { it.key == "repo.json" } }
+            Thread.sleep(300)
+            // Scrolled away: every tile is cancelled while the first check hangs.
+            tiles.forEach { it.cancel() }
+            held.countDown()
+            tiles.forEach { runCatching { it.await() } }
+        }
+        rig.server.onRequest = null
+        val checks = rig.server.requests.count { it.key == "repo.json" }
+        assertTrue("at most a lane's worth of checks ($checks requests)", checks <= ThumbStore.LANES * CloudReader.INTERACTIVE_TRIES)
+        assertEquals(0, gets())
     }
 
     @Test

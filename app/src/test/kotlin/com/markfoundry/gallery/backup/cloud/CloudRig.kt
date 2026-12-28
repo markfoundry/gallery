@@ -37,11 +37,13 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         code: CloudCode = this.code.copy(),
         master: ByteArray = this.master,
         lostIds: Set<String> = emptySet(),
+        /** How a client waits between two tries: by default it only counts the wait (tests stay quick); a test of a real wait passes Thread.sleep. */
+        sleep: ((Long) -> Unit)? = null,
     ): com.markfoundry.gallery.backup.cloud.library.CloudReader {
         val keys = CloudKeys(master)
         return com.markfoundry.gallery.backup.cloud.library.CloudReader(
             makeClient = { stop, tries ->
-                S3Client(gateway(transport = JdkTransport(allowCleartext = true)), prefix, stop = { stopped || stop() }, sleep = { sleeps += it }, maxTries = tries, now = { System.currentTimeMillis() + sleeps.sum() })
+                S3Client(gateway(transport = JdkTransport(allowCleartext = true)), prefix, stop = { stopped || stop() }, sleep = sleep ?: { sleeps += it }, maxTries = tries, now = { System.currentTimeMillis() + sleeps.sum() })
             },
             keys = keys, code = code, stamp = keys.stamp(targetId), targetId = targetId, link = link, lostIds = lostIds,
         )

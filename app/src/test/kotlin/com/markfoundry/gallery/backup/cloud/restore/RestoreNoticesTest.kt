@@ -25,6 +25,14 @@ class RestoreNoticesTest {
     }
 
     @Test
+    fun aPauseForTheNetworkSaysWhatWentAway() {
+        val wifi = RestoreNotices.end(RestoreState(RestoreStatus.PAUSED_NETWORK, total = 9, restored = 3), l).text
+        assertTrue(wifi, wifi.startsWith("Paused: the Wi-Fi went away. 6 left."))
+        val any = RestoreNotices.end(RestoreState(RestoreStatus.PAUSED_NETWORK, total = 9, restored = 3, allowMetered = true), l).text
+        assertTrue("mobile data was allowed: not the Wi-Fi: $any", any.startsWith("Paused: the connection went away. 6 left."))
+    }
+
+    @Test
     fun everyItemLookedAtCountsAndTheBytesNeverRunPast() {
         val s = RestoreState(
             RestoreStatus.GOING, total = 120, restored = 30, alreadyHere = 2, inTrash = 1, failed = mapOf(RestoreWhy.DAMAGED to 1),

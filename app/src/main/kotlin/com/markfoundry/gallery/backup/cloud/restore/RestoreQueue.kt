@@ -34,7 +34,8 @@ enum class Step {
 
 /**
  * One item of the queue: an object id and its size, never a name. [why] for [Step.FAILED]. [dateLost]: the phone did not let the file's own date
- * be set before its publish (it was published all the same).
+ * be set before its publish (it was published all the same). [shown]: for [Step.PUBLISHED], the row as its publish read it back, so a resume
+ * writes the ledger row only for the file exactly as it was shown (never for one edited since).
  */
 data class QueuedItem(
     val id: String,
@@ -44,7 +45,18 @@ data class QueuedItem(
     val done: Long = 0,
     val why: RestoreWhy? = null,
     val dateLost: Boolean = false,
+    val shown: Shown? = null,
 )
+
+/** A published row as its publish read it back: its media id, size and DATE_MODIFIED (milliseconds). No name. */
+data class Shown(val mediaId: Long, val sizeBytes: Long, val modifiedMs: Long) {
+    /** [row] is still the file that was shown: the same row, size and modified time (any write to it moves the time). */
+    fun same(row: PublishedRow): Boolean = row.mediaId == mediaId && row.sizeBytes == sizeBytes && row.modifiedMs == modifiedMs
+
+    companion object {
+        fun of(row: PublishedRow) = Shown(row.mediaId, row.sizeBytes, row.modifiedMs)
+    }
+}
 
 /** The whole queue as saved. [orphans]: Uris of hidden pending rows a failure could not delete, deleted at the next run or clear. */
 data class QueueData(
@@ -75,6 +87,9 @@ data class QueueData(
         )
     }
 }
+
+/** The queue file is gone (Clear, Stop using removed it): a save does not make it again. */
+class QueueGone : IOException("the restore queue was removed")
 
 /**
  * The durable restore queue, `no_backup/cloud-restore.json` (design 2 and 4): object ids, each item's step, its pending row's Uri and the
@@ -107,8 +122,16 @@ class RestoreQueueFile(
         }
     }
 
-    /** Saves [data] whole (beside, synced, renamed). Throws [IOException] when it could not: the step it was to record has not happened. */
+    /**
+     * Saves [data] whole (beside, synced, renamed). Throws [IOException] when it could not: the step it was to record has not happened. A queue that
+     * is gone (Clear, Stop using) is not made again: [QueueGone] (only [begin] makes a queue).
+     */
     fun save(data: QueueData): Unit = synchronized(lock) {
+        if (!file.isFile) throw QueueGone()
+        write(data)
+    }
+
+    private fun write(data: QueueData) {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
         val stamped = stamp ?: rawOf(file)?.optString("stamp")?.takeIf { it.isNotEmpty() } ?: throw IOException("no restore queue to change")
@@ -126,7 +149,7 @@ class RestoreQueueFile(
         if (now != null && now.status != RestoreStatus.DONE) return null
         val seen = HashSet<String>()
         val data = QueueData(RestoreStatus.GOING, items.filter { seen.add(it.first) }.map { QueuedItem(it.first, it.second) }, allowMetered, orphans = now?.orphans.orEmpty())
-        save(data)
+        write(data)
         return data
     }
 
@@ -160,7 +183,7 @@ class RestoreQueueFile(
         if (it.status == RestoreStatus.GOING) it.copy(status = status, refused = refused.takeIf { status == RestoreStatus.REFUSED }) else it
     }
 
-    /** Forgets the queue (call [RestoreEngine.clear], which removes its hidden rows first). */
+    /** Forgets the queue (call [RestoreScheduler.forgetQueue], which removes its hidden rows first). */
     fun delete(): Unit = synchronized(lock) {
         File(file.parentFile, file.name + ".tmp").delete()
         if (file.exists() && !file.delete()) throw IOException("could not remove the restore queue")
@@ -193,11 +216,12 @@ class RestoreQueueFile(
                         .also { o -> i.uri?.let { o.put("uri", it) } }
                         .also { o -> i.why?.let { o.put("why", it.name) } }
                         .also { o -> if (i.dateLost) o.put("dl", true) }
+                        .also { o -> i.shown?.let { o.put("shown", JSONArray().put(it.mediaId).put(it.sizeBytes).put(it.modifiedMs)) } }
                 },
             ),
         )
 
-    /** The queue in [o], or null when it is not this destination's, of another version, or not whole. */
+    /** The queue in [o], or null when it is not this destination's, of another version, or not whole (a row it names by anything but a MediaStore Uri, a step that needs a row and names none). */
     private fun parse(o: JSONObject): QueueData? {
         if (o.optInt("v") != VERSION || (stamp != null && o.optString("stamp") != stamp)) return null
         val list = o.getJSONArray("items")
@@ -208,12 +232,17 @@ class RestoreQueueFile(
             val size = i.getLong("s")
             val done = i.getLong("done")
             require(size >= 0 && done in 0..size) { "not a size" }
+            val shown = i.optJSONArray("shown")?.let { Shown(it.getLong(0), it.getLong(1), it.getLong(2)) }
+            val step = Step.valueOf(i.getString("step"))
+            val uri = i.optString("uri").ifEmpty { null }
+            // A row being written or shown is named by its Uri; only MediaStore's own are ever saved.
+            require(uri?.let(::isMediaUri) ?: (step != Step.WRITING && step != Step.PUBLISHED)) { "not a row" }
             QueuedItem(
-                id, size, Step.valueOf(i.getString("step")), i.optString("uri").ifEmpty { null }, done,
-                if (i.has("why")) RestoreWhy.valueOf(i.getString("why")) else null, i.optBoolean("dl"),
+                id, size, step, uri, done,
+                if (i.has("why")) RestoreWhy.valueOf(i.getString("why")) else null, i.optBoolean("dl"), shown,
             )
         }
-        val orphans = o.optJSONArray("orphans")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
+        val orphans = o.optJSONArray("orphans")?.let { a -> (0 until a.length()).map { a.getString(it).also { u -> require(isMediaUri(u)) { "not a row" } } } }.orEmpty()
         return QueueData(
             RestoreStatus.valueOf(o.getString("status")),
             items,
@@ -229,6 +258,11 @@ class RestoreQueueFile(
         const val FILE_NAME = "cloud-restore.json"
 
         private fun isId(text: String) = text.length == 64 && text.all { it in '0'..'9' || it in 'a'..'f' }
+
+        /** A MediaStore row's Uri, as the phone port makes them: a queue that names anything else is not one of ours. */
+        internal fun isMediaUri(text: String) = text.startsWith(MEDIA_URI) && text.length > MEDIA_URI.length && text.none { it.isWhitespace() }
+
+        private const val MEDIA_URI = "content://media/"
 
         private fun rawOf(file: File): JSONObject? = try {
             if (file.isFile) JSONObject(file.readText()).takeIf { it.optInt("v") == VERSION } else null

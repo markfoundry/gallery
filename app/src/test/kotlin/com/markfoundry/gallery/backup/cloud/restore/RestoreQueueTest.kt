@@ -12,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -38,6 +39,10 @@ class RestoreQueueTest {
         )
         q.save(next)
         assertEquals(next, queue().load())
+        // A published item keeps the row as its publish showed it (id, size, modified time; no name).
+        val shown = next.copy(items = listOf(next.items[0].copy(step = Step.PUBLISHED, done = 100, shown = Shown(812, 100, 1_700_000_001_000)), next.items[1]))
+        q.save(shown)
+        assertEquals(shown, queue().load())
         // The state counts what is done and what is written, nothing more.
         val state = next.state()
         assertEquals(2, state.total)
@@ -109,7 +114,7 @@ class RestoreQueueTest {
         q.save(
             data.copy(
                 status = RestoreStatus.DONE,
-                items = listOf(data.items[0].copy(step = Step.RESTORED), data.items[1].copy(step = Step.FAILED, why = RestoreWhy.MISSING), data.items[2].copy(step = Step.FAILED, why = RestoreWhy.DAMAGED, uri = "content://x/1")),
+                items = listOf(data.items[0].copy(step = Step.RESTORED), data.items[1].copy(step = Step.FAILED, why = RestoreWhy.MISSING), data.items[2].copy(step = Step.FAILED, why = RestoreWhy.DAMAGED, uri = "content://media/external_primary/images/media/1")),
             ),
         )
         assertEquals("a finished queue stays finished", RestoreStatus.DONE, q.stop()!!.status)
@@ -117,7 +122,7 @@ class RestoreQueueTest {
         assertEquals(RestoreStatus.GOING, again.status)
         assertEquals(listOf(Step.RESTORED, Step.WAITING, Step.WAITING), again.items.map { it.step })
         assertTrue(again.items.all { it.why == null })
-        assertEquals("a hidden row a failure left is deleted by the next run", listOf("content://x/1"), again.orphans)
+        assertEquals("a hidden row a failure left is deleted by the next run", listOf("content://media/external_primary/images/media/1"), again.orphans)
         // A finished queue makes room for a new one.
         q.save(again.copy(status = RestoreStatus.DONE))
         assertEquals(listOf(id(4)), q.begin(listOf(id(4) to 1L), allowMetered = false)!!.items.map { it.id })
@@ -186,5 +191,53 @@ class RestoreQueueTest {
         b.join(5_000)
         assertEquals(listOf("worker in", "worker out", "card in"), events.toList())
         assertEquals("the card read what the worker saved", RestoreStatus.STOPPED, queue().load()!!.status)
+    }
+
+    @Test
+    fun aQueueThatWasRemovedIsNotMadeAgainByASave() {
+        val q = queue()
+        val data = q.begin(listOf(id(1) to 10L), allowMetered = false)!!
+        q.delete()
+        for (view in listOf(q, RestoreQueueFile(file, null))) {
+            try {
+                view.save(data.copy(status = RestoreStatus.STOPPED))
+                fail("a removed queue must not be made again")
+            } catch (_: QueueGone) {
+            }
+            assertFalse(file.exists())
+        }
+        assertNull(q.stop())
+        assertNull(q.pause(RestoreStatus.PAUSED_SYSTEM))
+        assertFalse(file.exists())
+        assertEquals("a new restore still makes one", listOf(id(2)), q.begin(listOf(id(2) to 5L), allowMetered = false)!!.items.map { it.id })
+        assertTrue(file.isFile)
+    }
+
+    @Test
+    fun aQueueThatNamesARowByAnythingButAMediaStoreUriIsNoQueue() {
+        val q = queue()
+        val data = q.begin(listOf(id(1) to 10L, id(2) to 20L, id(3) to 30L), allowMetered = false)!!
+        val row = "content://media/external_primary/images/media/"
+        val good = data.copy(
+            items = listOf(data.items[0].copy(step = Step.WRITING, uri = row + 5), data.items[1].copy(step = Step.PUBLISHED, uri = row + 6), data.items[2].copy(step = Step.FAILED, why = RestoreWhy.MISSING)),
+            orphans = listOf(row + 7),
+        )
+        q.save(good)
+        assertEquals(good, queue().load())
+        val bad = mapOf(
+            "another provider's row" to good.copy(items = listOf(good.items[0].copy(uri = "content://com.other.app/5"), good.items[1], good.items[2])),
+            "a file path" to good.copy(items = listOf(good.items[0], good.items[1].copy(uri = "file:///sdcard/DCIM/a.jpg"), good.items[2])),
+            "no row named" to good.copy(items = listOf(good.items[0], good.items[1], good.items[2].copy(uri = "content://media/"))),
+            "a row being written with no Uri" to good.copy(items = listOf(good.items[0].copy(uri = null), good.items[1], good.items[2])),
+            "a row shown with no Uri" to good.copy(items = listOf(good.items[0], good.items[1].copy(uri = null), good.items[2])),
+            "an orphan of another provider" to good.copy(orphans = listOf("content://downloads/public/1")),
+        )
+        for ((what, d) in bad) {
+            q.save(d)
+            assertNull(what, queue().load())
+            assertNull(what, RestoreQueueFile(file, null).load())
+            q.delete()
+            q.begin(listOf(id(1) to 10L, id(2) to 20L, id(3) to 30L), allowMetered = false)
+        }
     }
 }

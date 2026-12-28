@@ -2,12 +2,19 @@ package com.markfoundry.gallery.backup.cloud.restore
 
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
+import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.library.LibraryRow
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.ListRows
+import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
+import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -91,7 +98,7 @@ class RestoreWorkerTest {
         }
         // The one enqueue is the taps' restart, with REPLACE (attempt count 0).
         assertEquals(1, Regex("""\.enqueue\w*\(""").findAll(worker).count())
-        assertTrue(body("restart").contains("wm.enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request(q.allowMetered))"))
+        assertTrue(body("restart").contains("wm.enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request(q.allowMetered, System.currentTimeMillis()))"))
         assertFalse("the worker itself queues nothing", body("doWork").contains("enqueue") || body("restore").contains("enqueue") || body("ended").contains("enqueue"))
         // Every end of a run that was stopped (or run again) cancels its own work, so WorkManager does not run it again.
         assertTrue(body("ended").contains("if (isStopped || runAttemptCount > 0) RestoreScheduler.cancelOwn(applicationContext, id)"))
@@ -137,6 +144,116 @@ class RestoreWorkerTest {
     }
 
     @Test
+    fun aTapQueuesWorkOnlyOnANetworkThisRestoreMayUseNowAndNothingWaitsForOne() {
+        for (allowed in listOf(false, true)) {
+            assertNull(RestoreGate.networkRefusal(Link.UNMETERED, allowed))
+            assertEquals(RestoreNetwork.OFFLINE, RestoreGate.networkRefusal(Link.NONE, allowed))
+        }
+        assertEquals(RestoreNetwork.NEEDS_UNMETERED, RestoreGate.networkRefusal(Link.METERED, allowMetered = false))
+        assertNull(RestoreGate.networkRefusal(Link.METERED, allowMetered = true))
+        // Continue and Try again (and a Restore whose network went since the sheet): the queue is paused for the network, no work is queued.
+        val restart = body("restart")
+        val rule = restart.indexOf("if (RestoreGate.networkRefusal(DeviceLink.now(app), q.allowMetered) != null) {")
+        assertTrue("the network is read at the tap, before any work is queued", rule in 0 until restart.indexOf("enqueueUniqueWork"))
+        val refused = restart.substring(rule, restart.indexOf("return false", rule))
+        assertTrue(refused.contains(".pause(RestoreStatus.PAUSED_NETWORK)"))
+        assertFalse(refused.contains("enqueue"))
+        // The sheet's Restore: refused, no queue.
+        val queue = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/restore/PhoneRestoreQueue.kt" }.second)
+        assertTrue(queue.contains("override fun networkNow(allowMetered: Boolean): RestoreNetwork? = RestoreGate.networkRefusal(DeviceLink.now(app), allowMetered)"))
+        val start = queue.substring(queue.indexOf("override fun start("), queue.indexOf("override fun stop()"))
+        assertTrue(start.indexOf("if (networkNow(allowMetered) != null) return false") in 0 until start.indexOf("RestoreScheduler.begin("))
+    }
+
+    @Test
+    fun workThatStartsLongAfterItsTapWithNoScreenShowingTransfersNothing() {
+        val tap = 1_800_000_000_000L
+        assertNull("at once", RestoreGate.lateStart(tap, tap + 2_000, appVisible = false))
+        assertNull(RestoreGate.lateStart(tap, tap + RestoreGate.LATE_START_MS, appVisible = false))
+        assertEquals(RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(tap, tap + RestoreGate.LATE_START_MS + 1, appVisible = false))
+        assertEquals("hours later", RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(tap, tap + 3 * 3_600_000, appVisible = false))
+        assertEquals("a clock that went back", RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(tap, tap - 1, appVisible = false))
+        assertEquals("no tap time", RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(0, tap, appVisible = false))
+        assertNull("the user is there: it goes", RestoreGate.lateStart(tap, tap + 3 * 3_600_000, appVisible = true))
+        // After WorkManager's own gate, before the foreground and the key; it pauses and does nothing else.
+        val work = body("doWork")
+        val late = work.indexOf("RestoreGate.lateStart(inputData.getLong(RestoreScheduler.TAP_MS, 0), System.currentTimeMillis(), Perf.appVisible)")
+        assertTrue(late > work.indexOf("RestoreGate.begin(runAttemptCount)") && late < work.indexOf("goForeground("))
+        val gated = work.substring(late, work.indexOf("val notifier = RestoreNotifier(app)"))
+        assertTrue(gated.contains("return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }"))
+        for (never in listOf("restore(", "RestoreWiring", "RestoreEngine", "setForeground")) assertFalse(never, gated.contains(never))
+        // The tap's time goes with every queued work, and nothing else.
+        assertTrue(worker.contains(".setInputData(workDataOf(TAP_MS to tapMs))"))
+    }
+
+    @Test
+    fun aRunThatDidNotStopIsNotWaitedForTwice() {
+        val inside = BackupRunning()
+        val wait = StopWait(inside, 400)
+        assertTrue("nothing inside", wait.await())
+        inside.enter()
+        fun msOf(block: () -> Unit): Long = System.nanoTime().let { t -> block(); (System.nanoTime() - t) / 1_000_000 }
+        assertTrue("the first ask waits", msOf { assertFalse(wait.await()) } >= 350)
+        assertTrue("the next ask answers at once", msOf { assertFalse(wait.await()) } < 150)
+        inside.exit()
+        assertTrue("it left", wait.await())
+        inside.enter()
+        assertTrue("another run that sticks is waited for again", msOf { assertFalse(wait.await()) } >= 350)
+        // The stuck run leaves and a new one enters with no ask between: the new one gets the whole wait too.
+        inside.exit()
+        inside.enter()
+        wait.entered()
+        assertTrue("a new run is not taken for the stuck one", msOf { assertFalse(wait.await()) } >= 350)
+        inside.exit()
+        val enter = body("enter")
+        assertTrue("every run that enters says so", enter.indexOf("stopWait.entered()") > enter.indexOf("inside.enter()"))
+        // Stop using stops once and refuses when the run did not stop; the run's last state is told only while it is current.
+        assertTrue(body("stopAndWait").contains("return stopWait.await()"))
+        val restore = body("restore")
+        assertTrue(restore.contains("if (RestoreScheduler.publishIfCurrent(generation, s) && !isStopped && updates.due()) setForegroundAsync("))
+        assertTrue(restore.contains("val current = RestoreScheduler.publishIfCurrent(generation, end)"))
+        assertTrue(restore.contains("if (current && RestoreNotices.endWanted(end.status, Perf.appVisible))"))
+        assertFalse("nothing else tells the card", restore.contains("RestoreScheduler.publish("))
+        assertTrue(RestoreScheduler.publishIfCurrent(RestoreScheduler.generation(), RestoreScheduler.state.value))
+        assertFalse(RestoreScheduler.publishIfCurrent(RestoreScheduler.generation() - 1, RestoreState(status = RestoreStatus.DONE)))
+    }
+
+    @Test
+    fun aContinueWhileTheRunBeforeIsStillEndingStartsNothingAndSaysSo() {
+        // restart(): the run before still inside after the wait means no new work, and the queue saved as what it is (a run being stopped: paused).
+        val restart = body("restart")
+        val gaveUp = restart.indexOf("if (!inside.awaitIdle(STOP_WAIT_MS)) {")
+        assertTrue(gaveUp >= 0)
+        val open = restart.indexOf('{', gaveUp)
+        val branch = restart.substring(gaveUp, SourceScan.close(restart, open) + 1)
+        assertTrue(branch.contains("if (gen == generation) RestoreQueueFile(queueFile(app), null).pause(RestoreStatus.PAUSED_SYSTEM)?.let { publish(it.state()) }"))
+        assertTrue("and it ends there", branch.trimEnd().removeSuffix("}").trimEnd().endsWith("return false"))
+        assertTrue("nothing is changed or queued before", gaveUp < restart.indexOf("val q = change()") && gaveUp < restart.indexOf("enqueueUniqueWork"))
+        // The worker: the same wait, then a pause, never an entry that would say a backup is going.
+        val restore = body("restore")
+        val wait = restore.indexOf("if (!RestoreScheduler.inside.awaitIdle(RestoreScheduler.STOP_WAIT_MS)) {")
+        assertTrue(wait >= 0 && wait < restore.indexOf("if (!RestoreScheduler.enter(generation))"))
+        assertTrue(restore.substring(wait, restore.indexOf("if (!RestoreScheduler.enter(generation))")).contains("return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }"))
+        // A new run clears the "Restore done" line of the one before, once its foreground is granted.
+        val work = body("doWork")
+        assertTrue(work.indexOf("notifier.clearEnd()") > work.indexOf("if (!goForeground(notifier))"))
+        assertTrue(worker.contains("NotificationManagerCompat.from(context).cancel(RestoreNotices.DONE_ID)"))
+    }
+
+    @Test
+    fun aTapOnTheRestoresNotificationOpensTheCloudLibrary() {
+        // Immutable, explicit (AppLaunch.intent names the main screen), and with the route the shell opens.
+        assertEquals(1, Regex("""PendingIntent\.getActivity\(context, 5, AppLaunch\.intent\(context, AppLaunch\.ROUTE_CLOUD_LIBRARY\), PendingIntent\.FLAG_IMMUTABLE or PendingIntent\.FLAG_UPDATE_CURRENT\)""").findAll(worker).count())
+        assertFalse("no tap that opens the app as it was", worker.contains("AppLaunch.intent(context)"))
+        assertTrue(AppLaunch.ROUTE_CLOUD_LIBRARY in AppLaunch.ROUTES)
+        val launch = SourceScan.code(SourceScan.files().first { it.first == "AppLaunch.kt" }.second)
+        assertTrue(launch.contains(".setComponent(ComponentName(context, MainActivity::class.java))"))
+        // Its request code is its own among the app's notifications.
+        val codes = SourceScan.files().sumOf { (_, code) -> Regex("""PendingIntent\.getActivity\(context, 5,""").findAll(SourceScan.code(code)).count() }
+        assertEquals(1, codes)
+    }
+
+    @Test
     fun theStopIsCountedBeforeItsCancelAndGoesThroughTheReceiver() {
         val before = RestoreScheduler.stopsCount()
         var seenInCancel = false
@@ -162,7 +279,7 @@ class RestoreWorkerTest {
             assertFalse(c.requiresStorageNotLow())
         }
         for ((path, code) in restoreSources) assertFalse(path, code.contains("setRequiresCharging"))
-        assertTrue(worker.contains("OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).addTag(TAG).build()"))
+        assertTrue(worker.contains("OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).setInputData(workDataOf(TAP_MS to tapMs)).addTag(TAG).build()"))
     }
 
     @Test
@@ -195,9 +312,11 @@ class RestoreWorkerTest {
 
     private val ok = RestoreFacts(seesEverything = true, readsOriginals = true, freeBytes = 64L shl 30, backupActive = false, restoreQueued = false)
 
+    private fun chosen(vararg e: CloudEntry) = runBlocking { RestoreFacts.chosen(e.map { it.id }, null) { id -> e.firstOrNull { it.id == id } } }
+
     @Test
     fun theSheetCountsAndRefusesMostUrgentFirst() {
-        val entries = listOf(entry(1, 1000), entry(2, 2000, "video/mp4"), entry(3, 3000))
+        val entries = chosen(entry(1, 1000), entry(2, 2000, "video/mp4"), entry(3, 3000))
         val c = RestoreFacts.check(entries, ok)
         assertEquals(2, c.photos)
         assertEquals(1, c.videos)
@@ -211,6 +330,31 @@ class RestoreWorkerTest {
         assertTrue(RestoreFacts.check(entries, ok.copy(freeBytes = edge)).allowed)
         assertEquals(listOf(RestoreRefusal.NO_ROOM), RestoreFacts.check(entries, ok.copy(freeBytes = edge - 1)).refusals)
         assertFalse("nothing chosen is nothing to restore", RestoreFacts.check(emptyList(), ok).allowed)
+    }
+
+    @Test
+    fun selectAllOfALibraryMostlyOnThePhoneCountsFromTheRowsAndNeedsRoomOnlyForTheRest() {
+        // 18,000 items of 5.4 MB (96 GB), 17,000 of them marked on this phone by the cheap checks; 21 GB free.
+        val rows = ListRows(List(18_000) { n -> LibraryRow("%064x".format(n + 1), 1_700_000_000_000 - n, 5_400_000, if (n % 10 == 0) "video/mp4" else "image/jpeg", onPhone = n >= 1_000) })
+        val older = entry(99_999, 7_000)
+        var asked = 0
+        val ids = (0 until 18_000).map { rows.id(it) } + older.id
+        val picked = runBlocking { RestoreFacts.chosen(ids, rows) { id -> asked++; older.takeIf { it.id == id } } }
+        assertEquals("only the id the rows do not hold (an older copy) is looked up", 1, asked)
+        val c = RestoreFacts.check(picked, ok.copy(freeBytes = 21L shl 30))
+        assertEquals(18_001, c.count)
+        assertEquals(1_800, c.videos)
+        assertEquals(17_000, c.alreadyHere)
+        assertEquals("the files not on the phone, and the older copy", 1_000 * 5_400_000L + 7_000, c.bytes)
+        assertTrue("room for those: Restore is on", c.allowed)
+        // Everything chosen is on the phone: the sheet's "all here" case.
+        val here = runBlocking { RestoreFacts.chosen((1_000 until 18_000).map { rows.id(it) }, rows) { null } }
+        val all = RestoreFacts.check(here, ok.copy(freeBytes = 0))
+        assertEquals(all.count, all.alreadyHere)
+        assertEquals(0L, all.bytes)
+        // The screens hand the rows they show to the queue.
+        val queue = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/restore/PhoneRestoreQueue.kt" }.second)
+        assertTrue(queue.contains("val chosen = RestoreFacts.chosen(ids, rows(), details)"))
     }
 
     // ------------------------------------------------------------------------------------------------------------- forgetting

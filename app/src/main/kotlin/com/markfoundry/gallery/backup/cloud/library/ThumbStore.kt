@@ -78,6 +78,8 @@ class ThumbStore(
     private suspend fun fetch(id: String, raw: ByteArray): ThumbResult {
         // A tile that scrolled away while it waited for a lane asks for nothing.
         coroutineContext.ensureActive()
+        // The repository check once a session, inside the lane: a bucket that does not answer it holds at most a lane's worth of tiles.
+        reader.checkRefusal()?.let { (why, refused) -> return ThumbResult.Unavailable(why, refused) }
         val sealed = try {
             reader.reads.get("t/$id", limit = MAX_SEALED.toInt())
         } catch (e: IOException) {
@@ -120,18 +122,24 @@ class ThumbStore(
         }
     }
 
-    /** Removes the least recently used copies until the folder is within the cap. */
+    /**
+     * Removes the least recently used copies until the folder is at [TRIM_TO_PERCENT] of the cap, so the copies that come next do not trim again one
+     * by one. Each file's size and time are read once.
+     */
     @Synchronized
     private fun trim() {
         val files = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") } ?: return
-        var total = files.sumOf { it.length() }
-        for (f in files.sortedBy { it.lastModified() }) {
-            if (total <= capBytes) break
-            val n = f.length()
-            if (f.delete()) total -= n
+        val seen = files.map { Kept(it, it.length(), it.lastModified()) }
+        var total = seen.sumOf { it.bytes }
+        val goal = capBytes * TRIM_TO_PERCENT / 100
+        for (k in seen.sortedBy { it.usedMs }) {
+            if (total <= goal) break
+            if (k.file.delete()) total -= k.bytes
         }
         kept.set(total)
     }
+
+    private class Kept(val file: File, val bytes: Long, val usedMs: Long)
 
     private fun forgetFile(file: File) {
         val n = file.length()
@@ -163,6 +171,9 @@ class ThumbStore(
         /** The folder under the app's cache that holds the kept thumbnails. */
         const val DIR = "cloud-thumbs"
         const val CAP_BYTES = 64L * 1024 * 1024
+
+        /** A trim leaves this much of the cap. */
+        const val TRIM_TO_PERCENT = 90
 
         /** A sealed thumbnail larger than this is not one of ours (about 320 px JPEGs are tens of kilobytes): damage, and the rest is not read. */
         const val MAX_SEALED = 256L * 1024
