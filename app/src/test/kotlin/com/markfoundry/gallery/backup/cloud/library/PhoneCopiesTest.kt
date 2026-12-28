@@ -9,6 +9,7 @@ import com.markfoundry.gallery.backup.cloud.restore.PhoneSide
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSource
 import java.io.IOException
+import java.io.InterruptedIOException
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -98,6 +99,23 @@ class PhoneCopiesTest {
         phone.libraryFails = false
         assertTrue(session.match()!!.isHereCheaply(idOf(sourceOf(row.mediaId))))
         assertNull(SessionPhone({ phone }, { throw LedgerFull() }, idOf) { "x" }.match())
+    }
+
+    @Test
+    fun aSessionClosedDuringItsFirstLookIsNoMatchAndNoCopyNeverAThrow() {
+        val rows = (1..4).map { phone.add("IMG_$it.jpg", bytes(20 + it)) }
+        val id = idOf(sourceOf(rows[3].mediaId))
+        // Home pressed during the first look: the reader closes, and every id made after the second throws as a closed reader does.
+        fun closing(): (BackupSource) -> String {
+            var made = 0
+            return { s -> if (++made > 2) throw InterruptedIOException("the reader is closed") else idOf(s) }
+        }
+        val marksFirst = SessionPhone({ phone }, { HashMap(records) }, closing()) { "content://media/external/images/media/${it.mediaId}" }
+        assertNull(marksFirst.match())
+        assertNull(marksFirst.copies.uriOf(id))
+        val copiesFirst = SessionPhone({ phone }, { HashMap(records) }, closing()) { "content://media/external/images/media/${it.mediaId}" }
+        assertNull(copiesFirst.copies.uriOf(id))
+        assertNull(copiesFirst.match())
     }
 
     @Test

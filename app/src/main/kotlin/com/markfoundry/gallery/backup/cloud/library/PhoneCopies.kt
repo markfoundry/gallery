@@ -110,13 +110,18 @@ class SessionPhone(
     val copies: PhoneCopies by lazy { PhoneCopies(once, { ledger }, idOnce, address) }
 
     /**
-     * A [com.markfoundry.gallery.backup.cloud.restore.LocalMatch] for the marks and Info over the same look, its library read now; null when the phone
-     * or its ledger could not be read (asked again at the next call). Blocking.
+     * A [com.markfoundry.gallery.backup.cloud.restore.LocalMatch] for the marks and Info over the same look, its library read now and every file's id
+     * made (so the marks and Info it answers later never make one: the session may be closed by then); null when the phone, its ledger or an id cannot
+     * be had now (the session closed during the first look: Home pressed), asked again at the next call. Never throws for those. Blocking.
      */
     fun match(): com.markfoundry.gallery.backup.cloud.restore.LocalMatch? = try {
         val m = com.markfoundry.gallery.backup.cloud.restore.LocalMatch(once, ledger, idOnce)
         m.isHereCheaply("")
         if (once.read) m else null
+    } catch (e: IOException) {
+        null
+    } catch (e: SecurityException) {
+        null
     } catch (e: LedgerFull) {
         null
     }
