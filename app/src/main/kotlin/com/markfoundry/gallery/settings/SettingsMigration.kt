@@ -3,7 +3,8 @@ package com.markfoundry.gallery.settings
 import org.json.JSONObject
 
 /**
- * Reads files written before schema 3, which changed the Classic defaults and the accent list (design 2.2 and 3).
+ * Reads files written before schema 3, which changed the Classic defaults and the accent list (design 2.2 and 3), and
+ * before schema 5, which turned wallpaper colours off by default.
  *
  * Layout: a file whose grid values equal one of the four v2 looks exactly (keys it does not store count as the v2
  * defaults) gets the schema-3 version of that look. So an untouched install moves to the new Classic, and someone who
@@ -15,6 +16,8 @@ import org.json.JSONObject
  * 0 (Blue, the old default) with wallpaper colours still on was never chosen and becomes Persimmon; Blue with
  * wallpaper colours off stays Blue. The accents v2 had beyond the first five keep their colour family: Forest becomes
  * Verdigris, Coral becomes Persimmon, Graphite keeps its name at its new index.
+ *
+ * Wallpaper colours: schema 5 made them off by default, so the app opens in Persimmon ([toV5]).
  */
 internal object SettingsMigration {
     /** The grid values a v2 look wrote. A frozen copy of the v2 table: never edit. */
@@ -59,6 +62,17 @@ internal object SettingsMigration {
         }
         return layout.copy(accent = accent(o))
     }
+
+    /**
+     * Schema 5 (owner decision, 28 Dec): the app opens in its own accent, Persimmon, so wallpaper colours are off by
+     * default. A file written before it holds `dynamicColor` with every other key, and `true` there is mostly the old
+     * default, not a choice, so it reads as off. The store does not write when it loads, so this runs on every start
+     * until the first change saves the file, which then carries schema 5. A file at schema 5 is never touched, which
+     * lets a later deliberate "on" stay. A file without the key reads the new default. [read] has gone through [toV3] when it was
+     * older than 3 (that step reads a missing key as the v2 default, on, to tell a never-picked Blue from a chosen one).
+     * Anyone who wants the wallpaper's colours turns them back on in Settings > Theme and colour.
+     */
+    fun toV5(read: AppSettings): AppSettings = if (read.dynamicColor) read.copy(dynamicColor = false) else read
 
     /**
      * [AppSettings.videoAutoplayMode], from its own key, else from the two switches it replaced (12-25, the owner:

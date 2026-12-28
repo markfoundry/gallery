@@ -7,6 +7,7 @@ import com.markfoundry.gallery.domain.SearchHistory
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.Executor
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -61,6 +62,28 @@ class DurableStoresTest {
         assertEquals(store.flow.value, LookPresets.normalize(saved))
         assertFalse(File(dir, "settings.json.tmp").exists())
         assertFalse(File(dir, "settings.json.bak").exists())
+    }
+
+    @Test
+    fun anOldFileWithWallpaperColoursOnReadsOffAtOnceAndIsSavedAtTheCurrentVersionOnTheFirstChange() {
+        // The owner's phone: a schema 4 file holding "dynamicColor":true (the old default).
+        val old = JSONObject(AppSettings(dynamicColor = true).toJson()).put("schemaVersion", 4).toString()
+        val file = settingsFile(old)
+        val store = SettingsStore(file, now)
+        assertFalse(store.flow.value.dynamicColor)
+        // The store never writes at load: the file is still the old one, so the next start moves it again.
+        assertEquals(old, file.readText())
+        assertFalse(SettingsStore(file, now).flow.value.dynamicColor)
+        // An unrelated change saves the whole file at the current version, wallpaper colours off.
+        store.update { it.copy(haptics = false) }
+        val saved = JSONObject(file.readText())
+        assertEquals(AppSettings.SCHEMA_VERSION, saved.getInt("schemaVersion"))
+        assertFalse(saved.getBoolean("dynamicColor"))
+        assertFalse(SettingsStore(file, now).flow.value.dynamicColor)
+        // A deliberate "on" now is kept: a new store (the next start) still reads it.
+        store.update { it.copy(dynamicColor = true) }
+        assertTrue(SettingsStore(file, now).flow.value.dynamicColor)
+        assertEquals(AppSettings.SCHEMA_VERSION, JSONObject(file.readText()).getInt("schemaVersion"))
     }
 
     @Test

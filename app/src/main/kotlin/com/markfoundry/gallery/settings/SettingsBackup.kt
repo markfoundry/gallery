@@ -124,8 +124,9 @@ object SettingsBackup {
             notes += "Skipped ${plural(skipped.size, "setting")} this version does not have: $names."
         }
 
-        // fromJson does the clamping (and moves files from before schema 3 to this version's looks and accents);
-        // only keys that are present and valid replace what is on the phone.
+        // fromJson does the clamping (and moves files from before schema 3 to this version's looks and accents, and
+        // from before schema 5 to wallpaper colours off); only keys that are present and valid replace what is on the
+        // phone, so an old file that has no dynamicColor key leaves the phone's choice alone.
         val parsed = AppSettings.fromJson(o.toString())
         // The same values only clamped, to tell "out of range" apart from what the migration changed on purpose.
         val clamped = if (version < AppSettings.SCHEMA_VERSION) {

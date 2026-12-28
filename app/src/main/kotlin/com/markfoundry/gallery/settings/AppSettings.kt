@@ -79,7 +79,8 @@ data class AppSettings(
     // Appearance
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val amoled: Boolean = false,
-    val dynamicColor: Boolean = true,
+    /** Android 12 and later: the wallpaper's colours instead of [accent]. Off by default, so the app opens in its own Persimmon (schema 5). */
+    val dynamicColor: Boolean = false,
     val accent: Int = DEFAULT_ACCENT,
     val look: Look = Look.CLASSIC,
     val textScalePercent: Int = 100,
@@ -262,7 +263,7 @@ data class AppSettings(
         .toString()
 
     companion object {
-        const val SCHEMA_VERSION = 4
+        const val SCHEMA_VERSION = 5
         const val MIN_COLUMNS = 2
         /** Portrait columns go up to here; landscape and wide windows to [MAX_COLUMNS_LANDSCAPE]. */
         const val MAX_COLUMNS = 8
@@ -292,7 +293,9 @@ data class AppSettings(
             val version = o.optInt("schemaVersion", SCHEMA_VERSION)
             // v4 added uiStyle, Look.DOT and HeaderStyle.DOT: defaults only. A v3 file has no uiStyle and reads STANDARD,
             // the value every v3 look pins, so its look stays what it was.
-            return if (version < 3) SettingsMigration.toV3(read, o) else read
+            val v3 = if (version < 3) SettingsMigration.toV3(read, o) else read
+            // v5 turned wallpaper colours off by default; a file written before it is moved once ([SettingsMigration.toV5]).
+            return if (version < 5) SettingsMigration.toV5(v3) else v3
         }
 
         private fun read(o: JSONObject, d: AppSettings) = AppSettings(

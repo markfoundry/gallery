@@ -8,7 +8,7 @@ class AppSettingsTest {
     @Test
     fun roundTrip() {
         val s = AppSettings(
-            themeMode = ThemeMode.DARK, amoled = true, dynamicColor = false, accent = 3,
+            themeMode = ThemeMode.DARK, amoled = true, dynamicColor = true, accent = 3,
             columnsPortrait = 5, columnsLandscape = 11, spacingDp = 0, grouping = Granularity.DAY,
             manageMediaPrompted = true, gridEdgeDp = 12, headerStyle = HeaderStyle.OVERLINE, badgeStyle = BadgeStyle.PLAIN,
             density = UiDensity.COMPACT, navBarStyle = NavBarStyle.DOCKED, navLabels = NavLabels.NEVER, motion = MotionPref.REDUCED,
@@ -24,7 +24,7 @@ class AppSettingsTest {
     @Test
     fun theSetupFlagsAreAdditiveAndDefaultToNotYetDone() {
         // 26 Dec (setupdl): a file from before the keys reads "not asked, not offered, not seen", without a schema bump.
-        assertEquals(4, AppSettings.SCHEMA_VERSION)
+        assertEquals(5, AppSettings.SCHEMA_VERSION)
         val d = AppSettings()
         assertEquals(false, d.smartFeaturesAsked)
         assertEquals(false, d.tourOfferDismissed)
@@ -46,7 +46,7 @@ class AppSettingsTest {
     @Test
     fun theAppIconIsAdditiveAndDefaultsToTheDarkIconThatShips() {
         // 26 Dec: a file from before the key reads Dark (nothing is ever switched for it); an unknown value reads Dark too.
-        assertEquals(4, AppSettings.SCHEMA_VERSION)
+        assertEquals(5, AppSettings.SCHEMA_VERSION)
         assertEquals(AppIconChoice.DARK, AppSettings().appIcon)
         val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply { remove("appIcon") }.toString()
         assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
@@ -59,7 +59,7 @@ class AppSettingsTest {
     @Test
     fun smartSearchKeysAreAdditiveWithoutASchemaBump() {
         // Owner request 12-25: off by default, waits for the charger, keeps up once on. A file from before reads those.
-        assertEquals(4, AppSettings.SCHEMA_VERSION)
+        assertEquals(5, AppSettings.SCHEMA_VERSION)
         val d = AppSettings()
         assertEquals(false, d.smartSearchEnabled)
         assertEquals(true, d.smartSearchCharging)
@@ -75,7 +75,7 @@ class AppSettingsTest {
     @Test
     fun theSaveChoiceIsAdditiveWithoutASchemaBump() {
         // Owner request 12-25: a schema-4 file from before the key reads "Ask every time"; nothing else moves.
-        assertEquals(4, AppSettings.SCHEMA_VERSION)
+        assertEquals(5, AppSettings.SCHEMA_VERSION)
         val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply { remove("saveEditMode") }.toString()
         assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
         assertEquals(SaveEditMode.ASK, AppSettings().saveEditMode)
@@ -88,7 +88,7 @@ class AppSettingsTest {
     fun theScrollDirectionIsAdditiveWithoutASchemaBump() {
         // A schema-3 file from before the field reads the default; nothing else moves. (Schema 4 is the Dot style's
         // uiStyle, DotSettingsTest; the direction itself never needed a bump.)
-        assertEquals(4, AppSettings.SCHEMA_VERSION)
+        assertEquals(5, AppSettings.SCHEMA_VERSION)
         val before = JSONObject(AppSettings(themeMode = ThemeMode.DARK).toJson()).apply { remove("gridDirection") }.toString()
         assertEquals(AppSettings(themeMode = ThemeMode.DARK), AppSettings.fromJson(before))
         assertEquals(GridDirection.TOP_DOWN, AppSettings.fromJson("""{"gridDirection":"SIDEWAYS"}""").gridDirection)
@@ -121,7 +121,7 @@ class AppSettingsTest {
         assertEquals(VideoAutoplay.OFF, load(v2("videoAutoplay" to false)).videoAutoplayMode)
         assertEquals(VideoAutoplay.MUTED, load(v2("videoMute" to false)).videoAutoplayMode)
         // No schema bump, like gridDirection: a file without the strip key reads it on.
-        assertEquals(4, AppSettings.SCHEMA_VERSION)
+        assertEquals(5, AppSettings.SCHEMA_VERSION)
         assertEquals(true, AppSettings.fromJson(JSONObject(AppSettings(previewStrip = false).toJson()).apply { remove("previewStrip") }.toString()).previewStrip)
     }
 
@@ -237,6 +237,77 @@ class AppSettingsTest {
         assertEquals(5, accent("accent" to 6, "dynamicColor" to false))
         assertEquals(6, accent("accent" to 7, "dynamicColor" to false))
         assertEquals(AppSettings.ACCENT_COUNT - 1, accent("accent" to 42))
+    }
+
+    // Schema 5 (owner decision 12-28, later #1607): wallpaper colours are off by default, so the app opens in Persimmon.
+
+    /** A file as the previous version (schema 4) wrote it: every key, `dynamicColor` as given. */
+    private fun v4(wallpaper: Boolean, vararg changes: Pair<String, Any>): String {
+        val o = JSONObject(AppSettings(dynamicColor = wallpaper).toJson()).put("schemaVersion", 4)
+        for ((k, v) in changes) o.put(k, v)
+        return o.toString()
+    }
+
+    @Test
+    fun wallpaperColoursAreOffByDefaultAndAMissingKeyReadsOff() {
+        assertEquals(5, AppSettings.SCHEMA_VERSION)
+        assertEquals(false, AppSettings().dynamicColor)
+        assertEquals(AppSettings.DEFAULT_ACCENT, AppSettings().accent)
+        assertEquals(false, JSONObject(AppSettings().toJson()).getBoolean("dynamicColor"))
+        for (text in listOf("{}", """{"schemaVersion":5}""", """{"schemaVersion":4}""", """{"schemaVersion":4,"amoled":true}""", """{"amoled":true}""")) {
+            assertEquals(text, false, AppSettings.fromJson(text).dynamicColor)
+        }
+        assertEquals(false, AppSettings.fromJson(null).dynamicColor)
+        assertEquals(false, AppSettings.fromJson("not json").dynamicColor)
+        // A key that is not a boolean reads the default too.
+        assertEquals(false, AppSettings.fromJson("""{"schemaVersion":5,"dynamicColor":"yes"}""").dynamicColor)
+    }
+
+    @Test
+    fun aV4FileWithWallpaperColoursOnMovesToOffAndNothingElseMoves() {
+        val mine = AppSettings(themeMode = ThemeMode.DARK, amoled = true, columnsPortrait = 5)
+        for (version in 3..4) {
+            val file = JSONObject(mine.copy(dynamicColor = true).toJson()).put("schemaVersion", version).toString()
+            assertEquals("v$version", LookPresets.normalize(mine), LookPresets.normalize(AppSettings.fromJson(file)))
+        }
+        // A picked accent is kept; the switch is the only thing that moves.
+        val picked = AppSettings.fromJson(v4(true, "accent" to 3))
+        assertEquals(listOf(false, 3), listOf(picked.dynamicColor, picked.accent))
+        assertEquals(AppSettings(accent = 3), picked)
+        // Off stays off, with any accent.
+        assertEquals(AppSettings(accent = 0), AppSettings.fromJson(v4(false, "accent" to 0)))
+        // An untouched v4 file with it on reads as the new default, whole.
+        assertEquals(AppSettings(), AppSettings.fromJson(v4(true)))
+    }
+
+    @Test
+    fun aV1OrV2FileWithWallpaperColoursOnReadsOffToo() {
+        assertEquals(false, load(v2Defaults).dynamicColor)
+        assertEquals(false, load(v2("accent" to 4)).dynamicColor)
+        // A v2 file without the key still counts as "on" for the accent step (Blue was never picked), so it ends on Persimmon, wallpaper off.
+        val without = JSONObject(v2Defaults).apply { remove("dynamicColor") }.toString()
+        assertEquals(AppSettings(), load(without))
+        assertEquals(AppSettings(accent = 0), load(v2("dynamicColor" to false)))
+    }
+
+    @Test
+    fun aV5FileKeepsAWallpaperColoursChoiceAndANewerFileIsNotTouched() {
+        val on = AppSettings(dynamicColor = true)
+        assertEquals(5, JSONObject(on.toJson()).getInt("schemaVersion"))
+        assertEquals(on, AppSettings.fromJson(on.toJson()))
+        assertEquals(true, AppSettings.fromJson("""{"schemaVersion":5,"dynamicColor":true}""").dynamicColor)
+        assertEquals(true, AppSettings.fromJson("""{"schemaVersion":9,"dynamicColor":true}""").dynamicColor)
+        // A file with no version is read as the current one: nothing moves.
+        assertEquals(true, AppSettings.fromJson("""{"dynamicColor":true}""").dynamicColor)
+    }
+
+    @Test
+    fun aDeliberateOnAfterTheMoveSticksAcrossRestarts() {
+        val moved = AppSettings.fromJson(v4(true))
+        val turnedOn = moved.copy(dynamicColor = true)
+        val reloaded = AppSettings.fromJson(turnedOn.toJson())
+        assertEquals(true, reloaded.dynamicColor)
+        assertEquals(reloaded, AppSettings.fromJson(reloaded.toJson()))
     }
 
     @Test

@@ -158,10 +158,11 @@ class SettingsRegistryTest {
 
     @Test
     fun accentsWaitWhileWallpaperColoursAreOn() {
-        assertTrue(SettingsRegistry.accent.availability(defaults, phone) is Availability.Disabled)
-        assertEquals(Availability.Enabled, SettingsRegistry.accent.availability(defaults.copy(dynamicColor = false), phone))
+        // Off by default: the accents are open, and turning wallpaper colours on greys them.
+        assertEquals(Availability.Enabled, SettingsRegistry.accent.availability(defaults, phone))
+        assertTrue(SettingsRegistry.accent.availability(defaults.copy(dynamicColor = true), phone) is Availability.Disabled)
         // Android 11 has only accents.
-        assertEquals(Availability.Enabled, SettingsRegistry.accent.availability(defaults, Env(30)))
+        assertEquals(Availability.Enabled, SettingsRegistry.accent.availability(defaults.copy(dynamicColor = true), Env(30)))
     }
 
     @Test
@@ -181,8 +182,8 @@ class SettingsRegistryTest {
 
     @Test
     fun neutralBackgroundsOnlyMatterWithWallpaperColours() {
-        assertEquals(Availability.Enabled, SettingsRegistry.neutralSurfaces.availability(defaults, phone))
-        assertTrue(SettingsRegistry.neutralSurfaces.availability(defaults.copy(dynamicColor = false), phone) is Availability.Disabled)
+        assertEquals(Availability.Enabled, SettingsRegistry.neutralSurfaces.availability(defaults.copy(dynamicColor = true), phone))
+        assertTrue(SettingsRegistry.neutralSurfaces.availability(defaults, phone) is Availability.Disabled)
         assertEquals(Availability.Hidden, SettingsRegistry.neutralSurfaces.availability(defaults, Env(30)))
     }
 
@@ -242,6 +243,17 @@ class SettingsRegistryTest {
         assertEquals(2, SettingsRegistry.changedCount(Page.THEME, s))
         assertEquals(1, SettingsRegistry.changedCount(Page.VIEWER, s))
         assertEquals(0, SettingsRegistry.changedCount(Page.GRID, s))
+    }
+
+    @Test
+    fun wallpaperColoursAreOneTapAwayAndCountAsAChangeOnlyWhileOn() {
+        assertEquals(Availability.Enabled, SettingsRegistry.dynamicColor.availability(defaults, phone))
+        assertEquals(0, SettingsRegistry.changedCount(Page.THEME, defaults))
+        val on = SettingsIndex.change(SettingsRegistry.dynamicColor, true)(defaults)
+        assertEquals(true, on.dynamicColor)
+        assertEquals(1, SettingsRegistry.changedCount(Page.THEME, on))
+        // "Reset to default" puts the app's own accent back.
+        assertEquals(defaults, SettingsIndex.resetChange(SettingsRegistry.dynamicColor)(on))
     }
 
     @Test
