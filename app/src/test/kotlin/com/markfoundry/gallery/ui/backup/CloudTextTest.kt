@@ -41,7 +41,7 @@ class CloudTextTest {
         val body = CloudText.consentBody("s3.us-west-004.backblazeb2.com", "my-photos")
         assertTrue(body, "s3.us-west-004.backblazeb2.com" in body && "my-photos" in body)
         assertTrue(body, "encrypted on this phone before it leaves it" in body)
-        assertTrue(body, "Nothing is sent until you allow this" in body)
+        assertTrue(body, "Nothing is sent or read until you allow this" in body)
         assertTrue("the key ID goes with every request, and the sheet says so: $body", "your key ID in each request's signature" in body)
         assertTrue("the size and the time of each copy go with it: $body", "how big each copy is and when it arrives" in body)
         assertFalse("not 'nothing else': the signature and the sizes are sent: $body", "Nothing else is sent" in body)
@@ -68,6 +68,20 @@ class CloudTextTest {
         assertTrue(CloudText.CHARGING_SUMMARY, "unmetered network" in CloudText.CHARGING_SUMMARY && "mobile data" !in CloudText.CHARGING_SUMMARY)
     }
 
+    /**
+     * The one switch also lets the Cloud library and a restore read the copies back, and that tells the provider which files are viewed or restored and
+     * roughly which part of a video was watched: the sheet says both, and the row's words name reading too.
+     */
+    @Test
+    fun theConsentAndItsRowSayTheSameSwitchReadsTheCopiesBackAndWhatThatShowsTheProvider() {
+        val body = CloudText.consentBody("h.example.com", "bkt")
+        assertTrue(body, CloudText.WHAT_READING_SHOWS in body)
+        for (fact in listOf("read the copies back", "which files are viewed or restored", "roughly which part was watched")) assertTrue("$fact: $body", fact in body)
+        assertFalse("a row that says only sending: ${CloudText.CONSENT_ROW_TITLE}", CloudText.CONSENT_ROW_TITLE.startsWith("Send"))
+        assertEquals("Off. Nothing is sent or read.", CloudText.consentRowSummary(false))
+        assertTrue(CloudText.consentRowSummary(true), "reading them back" in CloudText.consentRowSummary(true) && "sent or read" in CloudText.consentRowSummary(true))
+    }
+
     @Test
     fun theCodePageTellsTheTruthAboutLosingItAndListsWhatANewPhoneNeeds() {
         assertTrue("no one else" in CloudText.CODE_INTRO && "cannot get it back" in CloudText.CODE_INTRO)
@@ -80,7 +94,9 @@ class CloudTextTest {
     @Test
     fun forgettingNamesWhatStaysAndWhatIsLost() {
         val text = CloudText.forgetDialog("my-photos on s3.example.com")
-        assertTrue(text, "Nothing is deleted in the bucket or on this phone" in text)
+        // A restore that has not finished loses its hidden, unfinished files: nothing ELSE is deleted on the phone, and nothing in the bucket.
+        assertTrue(text, "the hidden files it had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the bucket" in text)
+        assertFalse(text, "Nothing is deleted in the bucket or on this phone" in text)
         assertTrue(text, "Without your written copy of the code the backup cannot be opened again" in text)
         // Everything that is removed from the phone is named: the master key, the notes of what was copied, and the waiting index entries.
         for (word in listOf("master key", "notes of what was copied", "waiting to be added")) assertTrue("$word: $text", word in text)
