@@ -403,9 +403,9 @@ class PrivacyClaimsTest {
 
     @Test
     fun everyPlaceThatSaysWhatNotificationsAndBackgroundWorkAreForSaysTheSameThings() {
-        // The things that start a foreground service with a notification (a scan, a conversion, a backup, a Free up space check, a copy
-        // from a drive, a download): each place names every one, so no page promises less than the app does.
-        val things = listOf("scan", "conversion", "compress", "backup", "Free up space check", "copy from a drive", "download")
+        // The things that start a foreground service with a notification (a scan, a conversion, a backup, a restore from a cloud backup, a Free up
+        // space check, a copy from a drive, a download): each place names every one, so no page promises less than the app does.
+        val things = listOf("scan", "conversion", "compress", "backup", "restore from a cloud backup", "Free up space check", "copy from a drive", "download")
         for ((page, row) in notificationRows) for (t in things) assertTrue("$page: the notifications row leaves out $t: $row", row.contains(t, ignoreCase = true))
         for ((page, row) in backgroundRows) {
             for (t in things) assertTrue("$page: the background row leaves out $t: $row", row.contains(t, ignoreCase = true))

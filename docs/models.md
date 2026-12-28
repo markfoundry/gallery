@@ -230,10 +230,10 @@ now declares (and `ReleaseHygieneTest` pins):
   batch of 200, a "Pause" action (`WorkManager.createCancelPendingIntent`), tap opens the app. Counts only:
   it never names a person or shows a face. It goes when the scan ends.
 - All four permissions are on the Privacy page (`settings/PrivacyReport`): "Notifications: To show the progress of a scan,
-  a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model download" and "Work in the
-  background: To keep a scan, a conversion or a compress, a backup, a Free up space check, a copy from a drive or a model
+  a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model download" and "Work in the
+  background: To keep a scan, a conversion or a compress, a backup, a restore from a cloud backup, a Free up space check, a copy from a drive or a model
   download going after you leave the app, with a notification while it runs in the foreground" (the foreground service, its
-  type and the wake lock share that row; the same service, notification and wake lock serve all nine foreground uses,
+  type and the wake lock share that row; the same service, notification and wake lock serve all ten foreground uses,
   docs/play/PERMISSIONS.md section 5). The scan itself uses no network; a download does,
   through `net/ModelGateway` only.
 
