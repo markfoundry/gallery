@@ -567,7 +567,7 @@ class SealedStoreTest {
     }
 
     @Test
-    fun whatAKilledProcessLeftSetAsideIsNeverAStampAndGoesAtTheStartSweep() {
+    fun whatAKilledProcessLeftSetAsideGoesAtTheStartSweep() {
         put(shared(b), 2, chunks = 1)
         val left = File(root, ".gone-123/" + a).apply { mkdirs() }
         File(left, id(1)).writeBytes(ByteArray(10))
