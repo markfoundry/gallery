@@ -190,8 +190,16 @@ fun CloudLibraryScreen(
                                     },
                                 )
                             }
+                            // Off, with its reason, while a restore is on its card: the restore reads the saved list.
+                            val clearOff = CloudLibraryText.clearSavedOff(restoreState.status)
                             DropdownMenuItem(
-                                text = { Text(CloudLibraryText.CLEAR_SAVED) },
+                                text = {
+                                    Column {
+                                        Text(CloudLibraryText.CLEAR_SAVED)
+                                        if (clearOff != null) Text(clearOff, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                enabled = clearOff == null,
                                 onClick = {
                                     menu = false
                                     clearing = true
@@ -323,9 +331,12 @@ fun CloudLibraryScreen(
             confirmButton = {
                 TextButton(onClick = {
                     clearing = false
-                    scope.launch {
-                        library.clearSaved()
-                        controller.tryAgain()
+                    // A restore may have begun while the question was open: then nothing is cleared.
+                    if (CloudLibraryText.clearSavedOff(restore.state.value.status) == null) {
+                        scope.launch {
+                            library.clearSaved()
+                            controller.tryAgain()
+                        }
                     }
                 }) { Text(dotCase(CloudLibraryText.CLEAR_CONFIRM)) }
             },

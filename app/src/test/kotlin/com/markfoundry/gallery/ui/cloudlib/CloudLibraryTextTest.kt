@@ -4,6 +4,7 @@ import com.markfoundry.gallery.backup.BackupEnd
 import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.BackupResult
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import java.io.File
 import java.time.ZoneId
 import java.util.Locale
@@ -18,6 +19,16 @@ class CloudLibraryTextTest {
 
     // 27 Dec 2026, 14:02 UTC.
     private val saved = 1_798_380_120_000L
+
+    /** The saved list is what a restore reads: "Clear saved copies" is off, with its reason, while any restore is on its card (until it is cleared). */
+    @Test
+    fun clearSavedCopiesIsOffWithItsReasonWhileThereIsARestore() {
+        assertEquals(null, CloudLibraryText.clearSavedOff(RestoreStatus.IDLE))
+        for (status in RestoreStatus.entries - RestoreStatus.IDLE) assertEquals(status.name, CloudLibraryText.CLEAR_SAVED_WHILE_RESTORE, CloudLibraryText.clearSavedOff(status))
+        val screen = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
+        assertTrue("the menu item asks it", screen.contains("val clearOff = CloudLibraryText.clearSavedOff(restoreState.status)") && screen.contains("enabled = clearOff == null,"))
+        assertTrue("and so does the dialog's Clear", screen.contains("if (CloudLibraryText.clearSavedOff(restore.state.value.status) == null) {"))
+    }
 
     @Test
     fun theFirstReadSaysHowFarItIs() {
