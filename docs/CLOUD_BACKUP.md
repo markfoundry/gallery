@@ -888,7 +888,7 @@ Continue that lands while the run before is still ending are checked in code onl
 
 ### 13.8 The fix round: screens, privacy and words
 
-What the same reviews found in the screens, and what changed. Every change has a JVM test that fails without it (mutation-checked: 125
+What the same reviews found in the screens, and what changed. Every change has a JVM test that fails without it (mutation-checked: 124
 mutants, all killed but one equivalent one, whose redundant line was removed). Seen on emulator-5556 (Android 15) with the integration harness unless marked "code".
 
 - **The viewer's cover** (`CloudVeil`, docs/PRIVATE-BLUR.md): the item opened by a tap is pinned when the viewer opens (none after the process
@@ -922,22 +922,26 @@ mutants, all killed but one equivalent one, whose redundant line was removed). S
   was stopped and that Back up now starts it again. The order stays: the restore stops first, so a refusal there stops nothing.
 - **The viewer's words**: a page refused for the recovery code or for a newer format says which (code). The newer format offers nothing (Open
   Back up cannot help with "Update the app", and the app has no update path of its own); the recovery code keeps Open Back up.
-- **A covered page** (code, PRIVATE-BLUR.md): Restore is off as Info is (a restore of a covered entry wrote it sharp into Photos with no lock),
-  and the Info sheet is not drawn over a covered page even for the frame before its effect closes it. The lock's prompt and its "unlock the
+- **A covered page** (PRIVATE-BLUR.md): Restore is off as Info is (a restore of a covered entry wrote it sharp into Photos with no lock; seen:
+  on a private photo reached by swiping both buttons are off and a tap on Restore opens nothing, on the normal photo before it both are on),
+  and the Info sheet is not drawn over a covered page even for the frame before its effect closes it (code). The lock's prompt and its "unlock the
   Vault first" message say "Show this photo" or "Show this video" for a page (`RevealWords.one`), also in the Photos viewer and Open with.
 - **The grid's Restore of private entries** (by design, PRIVATE-BLUR.md): a selection, Select all included, takes them, as Copy to folder from
   a phone grid does; each goes back to its folder and is blurred on this phone only when that folder is marked here (Pictures/Restored, or a
   phone where the folder is not marked, shows it sharp).
-- **The restore card's Clear** (code): a card whose restore did not finish (every card with Clear but a clean or failed end) asks first, "Clear
+- **The restore card's Clear**: a card whose restore did not finish (every card with Clear but a clean or failed end) asks first, "Clear
   this restore?", as Clear deletes the files not finished yet; the card reads `RestoreQueue.clearNow`'s answer and says "The restore did not
-  stop. Try again." when the run did not stop, on the card it was said on (its answer comes after the card's own change). Clear saved copies'
-  reason says "On its card, stop the restore if it is going, then clear it." (Stop alone leaves it on its card) and is drawn at full secondary
-  contrast, not the disabled item's alpha.
+  stop. Try again." when the run did not stop, on the card it was said on (its answer comes after the card's own change; code). Clear saved
+  copies' reason says "On its card, stop the restore if it is going, then clear it." (Stop alone leaves it on its card) and is drawn at full
+  secondary contrast, not the disabled item's alpha. Seen: the question on a stopped card in Classic (light, 1.0) and Dot (dark, 2.0), Cancel
+  keeping the card and Clear clearing it; a clean end and an end with a damaged file cleared with no question; the reason line in Classic
+  light and dark at 1.0 and Dot dark at 2.0.
 - **The network** (code, `DeviceConditions.connectionOf`): a network Android has not validated (a captive portal's sign-in page) counts as
   none, for the bucket's reads, the restore's taps and its run, and the model download lines (which then say "a connection" or "Wi-Fi", not
-  that the work has simply not started). A network that works but that Android could not validate is offline to the app too.
+  that the work has simply not started). A network that works but that Android could not validate is offline to the app too. Seen: on the
+  emulator's validated Wi-Fi the list, the thumbnails and two restores went as before; a captive portal: code.
 - **The consent words**: the provider also sees which thumbnails are fetched for the tiles you scroll past (the sheet and the page's privacy
-  line). docs/play/PERMISSIONS.md says the network is asked before every read, every restore tap and while a restore runs.
+  line; seen on the page in Dot, dark, 2.0). docs/play/PERMISSIONS.md says the network is asked before every read, every restore tap and while a restore runs.
 - **The launch route**: with no bucket set up it opens nothing, not even the Back up page (code). With one, seen at a cold start and on the
   running app with the notification's flags (`AppLaunch.FLAGS`).
 - **The harness** (debug): a normal photo and a private video beside the private photo, and a `blur` probe (`--ez on false` to unmark; `clean`
@@ -950,5 +954,6 @@ mutants, all killed but one equivalent one, whose redundant line was removed). S
   (`AppLaunch.opens`, `AppRoot`). It opens the library the user allowed, in front and visible, and reads what opening it by hand reads (the list
   and the thumbnails of the tiles on screen, mobile data only after the visit's own question); it starts no restore, and private entries stay
   blurred and covered. Left open: it shows nothing that the app's icon and two taps would not.
-- **Not seen**: the lock on a reveal (no Vault), the mobile-data words (no cellular data on this emulator), TalkBack itself, a tile asked while
-  the screen went off (thumbnails came from the saved copies at once).
+- **Not seen**: the lock on a reveal and its words for a page (no Vault), the mobile-data words (no cellular data on this emulator), TalkBack
+  itself and so the tile's Info sheet and its secure window, a tile asked while the screen went off (thumbnails came from the saved copies at
+  once), the card's "did not stop" line, the newer-format notice, a captive portal.
