@@ -39,5 +39,11 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:theme="@style/Theme.Gallery" />
+        <!-- Cloud restore: the real engine and phone port over objects sealed on the phone (no network), docs/CLOUD_BACKUP.md section 13.4. Needs DUMP, so only adb's shell can start it. -->
+        <activity
+            android:name=".RestoreHarnessActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@style/Theme.Gallery" />
     </application>
 </manifest>

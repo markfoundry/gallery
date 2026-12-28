@@ -1,6 +1,7 @@
 package com.markfoundry.gallery
 
 import com.markfoundry.gallery.backup.BackupNotices
+import com.markfoundry.gallery.backup.cloud.restore.RestoreNotices
 import com.markfoundry.gallery.convert.ConvertNotifications
 import com.markfoundry.gallery.convert.SingleNotifications
 import com.markfoundry.gallery.freeup.FreeUpNotices
@@ -34,6 +35,8 @@ class NotificationIdsTest {
         "TextNotices" to TextNotices.NOTIFICATION_ID,
         "FreeUpProgress" to FreeUpNotices.NOTIFICATION_ID,
         "FreeUpDone" to FreeUpNotices.DONE_ID,
+        "RestoreProgress" to RestoreNotices.NOTIFICATION_ID,
+        "RestoreDone" to RestoreNotices.DONE_ID,
     )
 
     /** One id as it is written in the source: the file, the name it has (or "a number" when it is a literal), the value. */
@@ -67,7 +70,7 @@ class NotificationIdsTest {
         val channels = listOf(
             ScanNotifications.CHANNEL_ID, SmartNotices.CHANNEL_ID, BackupNotices.CHANNEL_ID, DriveCopyNotices.CHANNEL_ID,
             ModelDownloadWorker.CHANNEL_ID, ConvertNotifications.CHANNEL_ID, SingleNotifications.CHANNEL_ID, TextNotices.CHANNEL_ID,
-            FreeUpNotices.CHANNEL_ID,
+            FreeUpNotices.CHANNEL_ID, RestoreNotices.CHANNEL_ID,
         )
         assertEquals(channels.toSet().size, channels.size)
     }

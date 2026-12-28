@@ -104,4 +104,67 @@ class RestoreQueueTest {
         q.delete()
         assertNull(q.load())
     }
+
+    @Test
+    fun theKeylessViewChangesAnyQueueKeepsItsStampAndNeverBeginsOne() {
+        val q = queue()
+        val data = q.begin(listOf(id(1) to 10L, id(2) to 20L), allowMetered = true)!!
+        q.save(data.copy(items = listOf(data.items[0].copy(step = Step.WRITING, uri = "content://media/external_primary/images/media/5", done = 4), data.items[1]), orphans = listOf("content://media/external_primary/video/media/6")))
+        val keyless = RestoreQueueFile(file, null)
+        assertEquals(RestoreStatus.GOING, keyless.load()!!.status)
+        assertEquals(listOf("content://media/external_primary/images/media/5", "content://media/external_primary/video/media/6"), keyless.uris())
+        // A pause changes only a queue that is going, and keeps the stamp: the stamped queue reads it back.
+        assertEquals(RestoreStatus.PAUSED_SYSTEM, keyless.pause(RestoreStatus.PAUSED_SYSTEM)!!.status)
+        assertEquals(RestoreStatus.PAUSED_SYSTEM, queue().load()!!.status)
+        assertEquals("a paused queue is not paused again with another reason", RestoreStatus.PAUSED_SYSTEM, keyless.pause(RestoreStatus.CANNOT_TELL)!!.status)
+        assertEquals(RestoreStatus.GOING, keyless.continueNow()!!.status)
+        val refused = keyless.pause(RestoreStatus.REFUSED, CloudWhy.NOT_ALLOWED)!!
+        assertEquals(CloudWhy.NOT_ALLOWED, refused.refused)
+        assertEquals(CloudWhy.NOT_ALLOWED, queue().load()!!.state().refused)
+        keyless.continueNow()
+        assertEquals("a reason goes only with a refusal", null, keyless.pause(RestoreStatus.PAUSED_NETWORK, CloudWhy.NOT_ALLOWED)!!.refused)
+        assertEquals(RestoreStatus.STOPPED, keyless.stop()!!.status)
+        assertNull("another destination's queue is still not this one's", queue(stamp = "b".repeat(32)).load())
+        assertEquals(stamp, org.json.JSONObject(file.readText()).getString("stamp"))
+        try {
+            keyless.begin(listOf(id(3) to 1L), allowMetered = false)
+            org.junit.Assert.fail("a queue is begun only for a destination")
+        } catch (e: IllegalStateException) {
+            // refused
+        }
+        keyless.delete()
+        assertNull(queue().load())
+        assertEquals(emptyList<String>(), keyless.uris())
+        assertNull("nothing to change once it is gone", keyless.pause(RestoreStatus.PAUSED_SYSTEM))
+    }
+
+    @Test
+    fun twoQueueObjectsOfOneFileNeverInterleaveALookAndASave() {
+        val events = java.util.Collections.synchronizedList(ArrayList<String>())
+        val release = java.util.concurrent.CountDownLatch(1)
+        val inA = java.util.concurrent.CountDownLatch(1)
+        queue().begin(listOf(id(1) to 10L), allowMetered = false)
+        // The worker's queue holds the file (its save is slow); the card's Stop, on another object of the same file, waits for it.
+        val worker = queue(writer = { f, bytes ->
+            events += "worker in"
+            inA.countDown()
+            release.await()
+            RestoreQueueFile.writeSynced(f, bytes)
+            events += "worker out"
+        })
+        val card = RestoreQueueFile(file, null) { f, bytes ->
+            events += "card in"
+            RestoreQueueFile.writeSynced(f, bytes)
+        }
+        val a = Thread { worker.pause(RestoreStatus.PAUSED_NETWORK) }.also { it.start() }
+        inA.await()
+        val b = Thread { card.stop() }.also { it.start() }
+        Thread.sleep(300)
+        assertEquals("the card's change waits for the worker's save", listOf("worker in"), events.toList())
+        release.countDown()
+        a.join(5_000)
+        b.join(5_000)
+        assertEquals(listOf("worker in", "worker out", "card in"), events.toList())
+        assertEquals("the card read what the worker saved", RestoreStatus.STOPPED, queue().load()!!.status)
+    }
 }

@@ -158,7 +158,7 @@
             </intent-filter>
         </activity>
 
-        <!-- WorkManager's foreground service, used by People "Scan now", Smart search, "Back up now", Copy to phone from a drive, (heicconv) the JPG to HEIC run, model downloads and the check of Free up space. Android 14+ needs the type declared. -->
+        <!-- WorkManager's foreground service, used by People "Scan now", Smart search, "Back up now", Copy to phone from a drive, (heicconv) the JPG to HEIC run, model downloads, the check of Free up space and a restore from the cloud backup (which pauses instead of running without it). Android 14+ needs the type declared. -->
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
@@ -167,6 +167,11 @@
         <!-- The backup notification's Stop button: an explicit intent from the app itself, so it is not exported. It calls the same counted stop as the page's. -->
         <receiver
             android:name=".backup.BackupStopReceiver"
+            android:exported="false" />
+
+        <!-- The restore notification's Stop button: the same rule (an explicit intent from the app itself, not exported, the card's own counted stop). -->
+        <receiver
+            android:name=".backup.cloud.restore.RestoreStopReceiver"
             android:exported="false" />
 
         <provider
