@@ -1,17 +1,27 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import android.content.Context
+import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.MediaStoreReader
+import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
+import com.markfoundry.gallery.backup.cloud.restore.ChunkBucket
 import java.io.File
+import java.io.InterruptedIOException
+import java.lang.ref.WeakReference
+import java.util.WeakHashMap
 
 /**
  * Where the cloud library keeps its caches on this phone, and the free space they are measured against (design 3.2 and 3.3): the sealed thumbnails
- * in `cache/cloud-thumbs`, what is open now in `cache/cloud-open`. The screens make their [ThumbStore] and [CloudOriginals] here, so both measure
- * the volume the files go to.
+ * in `cache/cloud-thumbs`, the sealed copies of originals opened in `cache/cloud-media` (docs/CLOUD_BACKUP.md 13.9), a big photo open now in
+ * `cache/cloud-open`. The screens make their [ThumbStore] and [CloudOriginals] here, so both measure the volume the files go to.
  */
 object CloudCaches {
     fun thumbsRoot(context: Context): File = File(context.applicationContext.cacheDir, ThumbStore.DIR)
 
     fun openRoot(context: Context): File = File(context.applicationContext.cacheDir, ChunkCache.DIR)
+
+    fun mediaRoot(context: Context): File = File(context.applicationContext.cacheDir, SealedStore.DIR)
 
     /** The cache folder's free space now: the cache folder always exists (a folder under it may not yet, and would say 0). */
     fun freeBytes(context: Context): () -> Long {
@@ -19,22 +29,93 @@ object CloudCaches {
         return { dir.usableSpace }
     }
 
-    fun thumbs(context: Context, reader: CloudReader): ThumbStore = ThumbStore(reader, thumbsRoot(context), freeBytes = freeBytes(context))
+    /** The owner's cap on the saved copies (one of [CachePolicy.CAP_CHOICES]), kept in `files/cloud.json`. */
+    fun capBytes(context: Context): Long = CachePolicy.capOrDefault(CloudStores.config(context.applicationContext).flow.value.savedCapBytes)
 
-    fun originals(context: Context, reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals = CloudOriginals(reader, openRoot(context), sizeOf, freeBytes(context))
+    /** The cap read again at every write and sweep, so a new choice holds from the next one. */
+    private fun cap(context: Context): () -> Long {
+        val app = context.applicationContext
+        return { capBytes(app) }
+    }
 
-    /** App start: what a killed process left open goes, on a thread of its own ([ChunkCache.sweepOnce] never deletes what is opened since). */
+    /** A new cap (the Settings row): one of [CachePolicy.CAP_CHOICES]; what is over it goes now. Blocking: off the main thread. */
+    fun setCapBytes(context: Context, bytes: Long) {
+        require(bytes in CachePolicy.CAP_CHOICES) { "not a cap the owner can choose" }
+        CloudStores.config(context.applicationContext).update { it.copy(savedCapBytes = bytes) }
+        SealedStore.sweepAll(mediaRoot(context), cap(context), freeBytes(context))
+    }
+
+    /** What the saved copies hold now ("N items, X MB saved on this phone"). Blocking: off the main thread. */
+    fun savedCopies(context: Context): SealedStore.Saved = SealedStore.savedAll(mediaRoot(context), cap(context), freeBytes(context))
+
+    /** "Clear saved copies": every kept original goes (what is open now reads from the bucket); they are kept again from the next open. Blocking. */
+    fun clearSavedCopies(context: Context) {
+        SealedStore.clearAll(mediaRoot(context))
+    }
+
+    /** The saved copies of [reader]'s destination, one per process. */
+    fun media(context: Context, reader: CloudReader): SealedStore = SealedStore.of(mediaRoot(context), reader.stamp, cap(context), freeBytes(context))
+
+    fun thumbs(context: Context, reader: CloudReader, takenOf: (String) -> Long? = { null }): ThumbStore =
+        ThumbStore(reader, thumbsRoot(context), freeBytes = freeBytes(context), takenOf = takenOf, phone = phone(context, reader))
+
+    /** A library visit's originals: kept copies first, the phone's own file before both. The visit sweeps the copies (what expired, another key's). */
+    fun originals(context: Context, reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals {
+        val store = media(context, reader)
+        val root = mediaRoot(context)
+        val stamp = reader.stamp
+        background("cloud-media-visit") {
+            SealedStore.dropOthers(root, stamp)
+            store.sweep()
+        }
+        return CloudOriginals(reader, openRoot(context), sizeOf, freeBytes(context), store = store, phone = phone(context, reader))
+    }
+
+    /**
+     * One look at the phone's library per session, shared by its thumbnails and originals, made at the first question; it holds the session only
+     * weakly (it goes with it).
+     */
+    private val phones = WeakHashMap<CloudReader, LocalCopies>()
+
+    private fun phone(context: Context, reader: CloudReader): LocalCopies = synchronized(phones) {
+        phones.getOrPut(reader) {
+            val app = context.applicationContext
+            val targetId = reader.targetId
+            val session = WeakReference(reader)
+            val copies = lazy {
+                PhoneCopies(
+                    AndroidRestorePhone(app),
+                    { BackupStores.ledger(app).records(targetId) },
+                    { source -> ChunkBucket(session.get() ?: throw InterruptedIOException("the session is over")).idOf(source) },
+                ) { MediaStoreReader.uriOf(it).toString() }
+            }
+            LocalCopies { id -> copies.value.uriOf(id) }
+        }
+    }
+
+    /** App start: what a killed process left open goes, and every saved copy past its time, on a thread of its own ([ChunkCache.sweepOnce] never deletes what is opened since). */
     fun sweepAtStart(context: Context) {
-        val root = openRoot(context)
-        Thread({ ChunkCache.sweepOnce(root) }, "cloud-open-sweep").apply {
+        val open = openRoot(context)
+        val media = mediaRoot(context)
+        val cap = cap(context)
+        val free = freeBytes(context)
+        background("cloud-cache-sweep") {
+            ChunkCache.sweepOnce(open)
+            SealedStore.sweepAll(media, cap, free)
+        }
+    }
+
+    private fun background(name: String, work: () -> Unit) {
+        Thread(work, name).apply {
             isDaemon = true
             priority = Thread.MIN_PRIORITY
         }.start()
     }
 
-    /** Stop using, a new destination: every kept thumbnail and everything open goes. Blocking. */
+    /** Stop using, a new destination: every kept thumbnail, every saved copy and everything open goes. Blocking. */
     fun forget(context: Context) {
         ThumbStore.forget(thumbsRoot(context))
+        SealedStore.forgetAll(mediaRoot(context))
         ChunkCache.sweep(openRoot(context))
     }
 }

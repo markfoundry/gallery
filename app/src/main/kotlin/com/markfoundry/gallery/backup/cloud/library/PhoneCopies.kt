@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup.cloud.library
 
+import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRow
 import com.markfoundry.gallery.backup.cloud.restore.PhoneSide
 import com.markfoundry.gallery.domain.BackupRecord
@@ -50,6 +51,9 @@ class PhoneCopies(
         } catch (e: IOException) {
             null
         } catch (e: SecurityException) {
+            null
+        } catch (e: LedgerFull) {
+            // The ledger could not be read (its database failed): nothing is known to be on the phone.
             null
         }
         return library

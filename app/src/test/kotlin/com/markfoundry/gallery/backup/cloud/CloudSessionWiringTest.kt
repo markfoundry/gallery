@@ -50,7 +50,7 @@ class CloudSessionWiringTest {
         assertTrue("and refuses before it takes a grant, ends work or changes the choice", refusal < pick.indexOf("SafGrants.take(") && refusal < pick.indexOf("stopAndWait") && refusal < pick.indexOf("withDestination"))
         assertTrue(pick.substring(refusal).take(200).contains("CloudText.STOP_USING_FIRST"))
         assertFalse("the key and the code are only ever removed by Stop using, after its confirmation", pick.contains("CloudStores.forget") || pick.contains("CloudConfig()"))
-        assertTrue("Change does not turn \"Only while charging\" back on", session.contains("config(app).update { done.copy(chargingOnly = it.chargingOnly) }"))
+        assertTrue("Change does not turn \"Only while charging\" back on, nor the saved copies' cap back to its default", session.contains("config(app).update { done.copy(chargingOnly = it.chargingOnly, savedCapBytes = it.savedCapBytes) }"))
     }
 
     @Test

@@ -40,6 +40,8 @@ data class CloudConfig(
     val consentBucket: String = "",
     /** Only while the phone is charging (on by default; Wi-Fi is always required). */
     val chargingOnly: Boolean = true,
+    /** At most how much the cloud library's saved copies take on this phone (1, 2, 5 or 10 GB); 0, or anything else: the default, 2 GB (`CachePolicy.capOrDefault`). */
+    val savedCapBytes: Long = 0,
 ) {
     val configured: Boolean get() = host.isNotEmpty() && bucket.isNotEmpty() && region.isNotEmpty()
 
@@ -63,6 +65,7 @@ data class CloudConfig(
         .put("consentHost", consentHost)
         .put("consentBucket", consentBucket)
         .put("chargingOnly", chargingOnly)
+        .put("savedCapBytes", savedCapBytes)
         .toString()
 
     companion object {
@@ -79,6 +82,7 @@ data class CloudConfig(
                 consentHost = o.optString("consentHost"),
                 consentBucket = o.optString("consentBucket"),
                 chargingOnly = o.optBoolean("chargingOnly", true),
+                savedCapBytes = o.optLong("savedCapBytes", 0),
             )
         }
     }

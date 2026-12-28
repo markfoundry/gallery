@@ -59,13 +59,14 @@ object CloudStores {
     /**
      * What goes with the secrets once a setup is kept: the bucket's settings, the backup's destination, the old destination's retry and drive permission. It runs **inside the
      * setup's commit** (on its thread, off the main thread), so it is done whatever the page does meanwhile: a page cancelled by a change of language or font size cannot leave
-     * new secrets under the old destination. "Only while charging" is the user's rule for this phone: setting up another bucket (Change) does not turn it back on.
+     * new secrets under the old destination. "Only while charging" and the saved copies' cap are the user's rules for this phone: setting up another bucket
+     * (Change) does not reset them.
      */
     fun keepNewDestination(context: Context, done: CloudConfig) {
         val app = context.applicationContext
         val backup = BackupStores.config(app)
         val old = backup.flow.value.treeUri
-        config(app).update { done.copy(chargingOnly = it.chargingOnly) }
+        config(app).update { done.copy(chargingOnly = it.chargingOnly, savedCapBytes = it.savedCapBytes) }
         backup.update { it.withCloud(BackupTargetIds.cloud(done.host, done.bucket, done.prefix), done.displayName) }
         // A retry the old destination's run asked for in its last moments: cancelled now that the choice is made (and refused if it comes later: it is bound to its destination).
         BackupScheduler.cancelRetries(app)
