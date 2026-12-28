@@ -8,6 +8,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CloudUnavailable
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.CloudChunks
 import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.id
@@ -16,6 +17,8 @@ import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
 import com.markfoundry.gallery.backup.cloud.library.LibraryKit
 import com.markfoundry.gallery.backup.cloud.library.LibraryRestoreList
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.ListUnreachable
+import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.SegmentCache
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
@@ -579,6 +582,26 @@ class RestoreEngineTest {
         assertEquals(2, end.restored)
         assertEquals(1, phone.copiesOf(plains.getValue(b.id)).size)
         assertTrue(shownOnly(a, b))
+    }
+
+    @Test
+    fun aListThatRefusesOrThatTheNetworkWithholdsEndsTheRunWithItsOwnReason() {
+        val a = put(1, plain(500, 1))
+        for ((thrown, status) in listOf(
+            CloudUnavailable(CloudWhy.NOT_ALLOWED) to RestoreStatus.REFUSED,
+            ListUnreachable(OpenWhy.OFFLINE) to RestoreStatus.PAUSED_NETWORK,
+            ListUnreachable(OpenWhy.UNREACHABLE) to RestoreStatus.PAUSED_NETWORK,
+            java.io.IOException("a part cannot be read") to RestoreStatus.PAUSED_SYSTEM,
+        )) {
+            queue().delete()
+            begin(a)
+            val end = RestoreEngine(queue(), bucket, phone, ledgerSide(), { throw thrown }, bucket::idOf, { stopWith }, running, { clock++ }).run()
+            assertEquals("$thrown", status, end.status)
+            assertEquals(if (thrown is CloudUnavailable) CloudWhy.NOT_ALLOWED else null, end.refused)
+            assertEquals(status, queue().load()!!.status)
+            assertTrue(end.failed.isEmpty())
+        }
+        assertTrue(phone.events.isEmpty())
     }
 
     // ------------------------------------------------------------------------------------------------------------- kills and resumes

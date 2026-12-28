@@ -4,6 +4,7 @@ import com.markfoundry.gallery.backup.BackupLedger
 import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudFailure
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.BucketReads
@@ -11,6 +12,7 @@ import com.markfoundry.gallery.backup.cloud.library.ChunkedObject
 import com.markfoundry.gallery.backup.cloud.library.CloudChunks
 import com.markfoundry.gallery.backup.cloud.library.CloudOriginals
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
+import com.markfoundry.gallery.backup.cloud.library.ListUnreachable
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.RangeFetch
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
@@ -137,8 +139,13 @@ class RestoreEngine(
                 // The session was closed under a look-up (a key, the list): a stop. Every step so far is saved.
                 end(stopped())
             } catch (e: IOException) {
-                // A look-up of the list or the phone failed outside a step: nothing is decided, Continue goes on from here.
-                end(RestoreStatus.PAUSED_SYSTEM)
+                // A look-up of the list or the phone failed outside a step: nothing is decided, Continue goes on from here. A refusal stops with
+                // its words; a list the network did not let be read pauses for the network; anything else is a pause.
+                when (e) {
+                    is CloudFailure -> end(RestoreStatus.REFUSED, refused = e.why)
+                    is ListUnreachable -> end(RestoreStatus.PAUSED_NETWORK)
+                    else -> end(RestoreStatus.PAUSED_SYSTEM)
+                }
             }
         } catch (e: QueueNotSaved) {
             // What the file says stays as it was; the run ends here, as no room (the phone could not take a small file).

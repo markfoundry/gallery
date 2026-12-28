@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CloudUnavailable
+import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.net.FakeS3Server.Fault
 import com.markfoundry.gallery.net.FakeS3Server.Stored
 import java.io.File
@@ -86,6 +88,50 @@ class LibraryRestoreListTest {
         missingIsNotDecided(LibraryRestoreList(index(), allowMetered = false), LibraryKit.id(1))
         assertEquals("nothing asked on mobile data without the restore's switch", 0, rig.server.requests.size)
         assertEquals("IMG_1.jpg", LibraryRestoreList(index(), allowMetered = true).entry(LibraryKit.id(1))!!.name)
+    }
+
+    @Test
+    fun aRefusalStopsWithItsReasonAndAListTheNetworkWithholdsPausesForTheNetwork() {
+        fill()
+        rig.consent = false
+        rig.reader().use { refused ->
+            try {
+                LibraryRestoreList(LibraryIndex(refused, SegmentCache(root, refused.stamp) { 1L shl 40 }), allowMetered = false).entry(LibraryKit.id(1))
+                fail("a refusal must end the look-up")
+            } catch (e: CloudUnavailable) {
+                assertEquals(CloudWhy.NOT_ALLOWED, e.why)
+            }
+        }
+        rig.consent = true
+        // No saved list: offline, on mobile data without the restore's switch, a bucket that does not answer.
+        for ((now, why) in listOf(Link.NONE to OpenWhy.OFFLINE, Link.METERED to OpenWhy.NEEDS_METERED)) {
+            link = now
+            try {
+                LibraryRestoreList(index(), allowMetered = false).entry(LibraryKit.id(1))
+                fail("$now: nothing can be decided")
+            } catch (e: ListUnreachable) {
+                assertEquals(why, e.why)
+            }
+        }
+        link = Link.UNMETERED
+        var broken = true
+        rig.server.inject(10, Fault.Status(503)) { broken && it.method == "GET" && it.key.isEmpty() && it.param("list-type") == "2" }
+        try {
+            LibraryRestoreList(index(), allowMetered = false).entry(LibraryKit.id(1))
+            fail("an unreachable bucket decides nothing")
+        } catch (e: ListUnreachable) {
+            assertEquals(OpenWhy.UNREACHABLE, e.why)
+        }
+        // With the saved list there, an id it does not name is the same pause, not "missing".
+        broken = false
+        runBlocking { index().visit(allowMetered = false) }
+        link = Link.NONE
+        try {
+            LibraryRestoreList(index(), allowMetered = false).entry(LibraryKit.id(99))
+            fail("not whole: nothing decided")
+        } catch (e: ListUnreachable) {
+            assertEquals(OpenWhy.OFFLINE, e.why)
+        }
     }
 
     @Test

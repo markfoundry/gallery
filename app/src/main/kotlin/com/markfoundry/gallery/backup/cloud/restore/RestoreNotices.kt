@@ -51,7 +51,8 @@ object RestoreNotices {
                 if (s.alreadyHere > 0) append(" ${nf.format(s.alreadyHere)} ${if (s.alreadyHere == 1) "was" else "were"} already on this phone.")
                 if (s.failedCount > 0) append(" ${nf.format(s.failedCount)} could not be restored.")
             }
-            RestoreStatus.PAUSED_NETWORK -> "Paused: the Wi-Fi went away. ${nf.format(s.left)} left. $open"
+            // Mobile data was allowed for this restore: it was the connection, not the Wi-Fi.
+            RestoreStatus.PAUSED_NETWORK -> "Paused: the ${if (s.allowMetered) "connection" else "Wi-Fi"} went away. ${nf.format(s.left)} left. $open"
             RestoreStatus.PAUSED_SYSTEM -> "Paused by Android. ${nf.format(s.left)} left. $open"
             RestoreStatus.PAUSED_BACKUP -> "Paused: a backup is going. ${nf.format(s.left)} left. $open"
             RestoreStatus.CANNOT_TELL -> "Paused: this phone cannot tell now what is on it. ${nf.format(s.left)} left. $open"
