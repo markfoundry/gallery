@@ -233,6 +233,21 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
     }
 }
 
+/** What a tile offers TalkBack besides opening it (nothing needs a long press). */
+enum class TileAction { RESTORE, INFO }
+
+object TileActions {
+    /**
+     * Restore while Restore is on (the list of this visit is complete, [selectEnabled], as the bar's) and the bucket has the item ([lost] false). Info
+     * opens the sheet the viewer shows, except for a [isPrivate] item while "Blur also in the viewer" is on ([blurInViewer]): there the viewer covers
+     * even the photo opened and a tap shows it, so the name and folder are not offered here without it (opening the tile goes to that cover).
+     */
+    fun of(lost: Boolean, isPrivate: Boolean, selectEnabled: Boolean, blurInViewer: Boolean): List<TileAction> = buildList {
+        if (selectEnabled && !lost) add(TileAction.RESTORE)
+        if (!(isPrivate && blurInViewer)) add(TileAction.INFO)
+    }
+}
+
 /**
  * The tiles last drawn in this visit, what they were made of, and the chip on. The library screen is made again after a trip to the viewer: its
  * first frame shows these (when the list is the same one) instead of no tiles at all, which read as "Nothing here" until the new ones were made,

@@ -62,7 +62,7 @@ class CloudThumbsTest {
         assertNotEquals(base, base.copy(wake = 1))
         assertEquals(base.cacheKey, base.copy(wake = 1).cacheKey)
         val grid = source("ui/cloudlib/CloudLibraryScreen.kt")
-        assertTrue("the grid's tiles carry the returns", grid.contains("val wake = rememberReturns()") && grid.contains("remember(tiles, loader, paper, ink, wake)") && grid.contains("wake = wake,"))
+        assertTrue("the grid's tiles carry the returns", grid.contains("val wake = rememberReturns()") && grid.contains("remember(tiles, loader, paper, ink, wake,") && grid.contains("wake = wake,"))
         val viewer = source("ui/cloudlib/CloudViewer.kt")
         assertEquals("every poster of the viewer carries its returns", 3, Regex("""CloudThumb\(id, POSTER_PX, [^\n]*wake = returns\)""").findAll(viewer).count())
         assertEquals(3, Regex("""remember\(id, facts, paper, ink[^)]*, returns\)""").findAll(viewer).count())

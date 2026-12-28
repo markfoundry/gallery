@@ -68,6 +68,7 @@ import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.FilterChip
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -131,6 +132,8 @@ fun CloudLibraryScreen(
     var clearing by remember { mutableStateOf(false) }
     // The ids a restore was asked for (the sheet of design 1 C reads them): from the bar, or from a tile's TalkBack action.
     var asking by remember { mutableStateOf<List<String>?>(null) }
+    // The item whose Info a tile's TalkBack action opened.
+    var info by remember { mutableStateOf<String?>(null) }
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val cardShown = restoreState.status != RestoreStatus.IDLE
     val card: @Composable () -> Unit = {
@@ -148,8 +151,12 @@ fun CloudLibraryScreen(
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
-    val source = remember(tiles, loader, paper, ink, wake) {
-        tileSource(tiles, loader, paper, ink, wake, onRestore = { asking = listOf(it) }, onInfo = { id -> nav.openViewer(tiles.ids, tiles.indexOfObject(id).coerceAtLeast(0)) })
+    val source = remember(tiles, loader, paper, ink, wake, page.selectEnabled, settings.blurInViewer) {
+        tileSource(
+            tiles, loader, paper, ink, wake, page.selectEnabled, settings.blurInViewer,
+            onRestore = { asking = listOf(it) },
+            onInfo = { info = it },
+        )
     }
     val gridSettings = remember(settings) { settings.copy(sortKey = SortKey.TAKEN) }
     val bar = LocalBarHost.current
@@ -317,6 +324,21 @@ fun CloudLibraryScreen(
         }
     }
 
+    info?.let { id ->
+        ModalBottomSheet(onDismissRequest = { info = null }) {
+            CloudInfoSheet(
+                library, id,
+                onRestore = if (page.selectEnabled) {
+                    { copy ->
+                        info = null
+                        asking = listOf(copy)
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+    }
     asking?.let { ids ->
         RestoreSheet(
             restore, ids,
@@ -353,7 +375,7 @@ fun CloudLibraryScreen(
 
 /**
  * The tiles' pictures and words: each tile is a [CloudThumb] for the cloud loader (no name or folder in it), and TalkBack says the date and what the
- * tile's marks say, with Restore and Info as actions (nothing needs a long press).
+ * tile's marks say, with the actions of [TileActions] (Restore, and Info in a sheet here).
  */
 private fun tileSource(
     tiles: CloudTiles,
@@ -361,6 +383,8 @@ private fun tileSource(
     paper: Int,
     ink: Int,
     wake: Int,
+    selectEnabled: Boolean,
+    blurInViewer: Boolean,
     onRestore: (String) -> Unit,
     onInfo: (String) -> Unit,
 ): TileSource {
@@ -392,9 +416,11 @@ private fun tileSource(
             if (row < 0) {
                 emptyList()
             } else {
-                buildList {
-                    if (!rows.lost(row)) add(CustomAccessibilityAction(CloudLibraryText.ACTION_RESTORE) { onRestore(rows.id(row)); true })
-                    add(CustomAccessibilityAction(CloudLibraryText.ACTION_INFO) { onInfo(rows.id(row)); true })
+                TileActions.of(rows.lost(row), rows.isPrivate(row), selectEnabled, blurInViewer).map { action ->
+                    when (action) {
+                        TileAction.RESTORE -> CustomAccessibilityAction(CloudLibraryText.ACTION_RESTORE) { onRestore(rows.id(row)); true }
+                        TileAction.INFO -> CustomAccessibilityAction(CloudLibraryText.ACTION_INFO) { onInfo(rows.id(row)); true }
+                    }
                 }
             }
         },

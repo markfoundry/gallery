@@ -155,6 +155,22 @@ class CloudLibraryControllerTest {
         assertEquals(listOf(testId(5)), await { third.tiles.first { it.rows === other } }.ids)
     }
 
+    /** Review of 28 Dec: a tile's Restore ignored that Restore is off until the list is complete, and its Info opened the viewer. */
+    @Test
+    fun aTilesTalkBackActionsFollowRestoreAndOpenInfoInPlace() {
+        assertEquals(listOf(TileAction.RESTORE, TileAction.INFO), TileActions.of(lost = false, isPrivate = false, selectEnabled = true, blurInViewer = false))
+        assertEquals("Restore is off until the list is complete", listOf(TileAction.INFO), TileActions.of(lost = false, isPrivate = false, selectEnabled = false, blurInViewer = false))
+        assertEquals(listOf(TileAction.INFO), TileActions.of(lost = true, isPrivate = false, selectEnabled = true, blurInViewer = false))
+        assertEquals("a private item's Info, as the photo opened", listOf(TileAction.RESTORE, TileAction.INFO), TileActions.of(lost = false, isPrivate = true, selectEnabled = true, blurInViewer = false))
+        assertEquals("covered in the viewer: no name or folder here", listOf(TileAction.RESTORE), TileActions.of(lost = false, isPrivate = true, selectEnabled = true, blurInViewer = true))
+        assertEquals(listOf(TileAction.INFO), TileActions.of(lost = false, isPrivate = false, selectEnabled = false, blurInViewer = true))
+        val text = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
+        assertTrue(text.contains("TileActions.of(rows.lost(row), rows.isPrivate(row), selectEnabled, blurInViewer)"))
+        assertTrue(text.contains("tiles, loader, paper, ink, wake, page.selectEnabled, settings.blurInViewer,"))
+        assertTrue("Info opens the sheet in place", text.contains("onInfo = { info = it },") && text.contains("CloudInfoSheet(") && !text.contains("nav.openViewer(tiles.ids, tiles.indexOfObject"))
+        assertTrue("the sheet's own Restore follows the bar's", text.contains("onRestore = if (page.selectEnabled) {"))
+    }
+
     @Test
     fun tilesNotMadeYetSayNothingAndAChipWithNoTileSaysNothingHere() {
         assertFalse(CloudTiles.EMPTY.nothingHere)

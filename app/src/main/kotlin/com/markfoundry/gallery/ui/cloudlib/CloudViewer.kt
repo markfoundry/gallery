@@ -772,9 +772,12 @@ private fun VideoTexture(player: CloudPlayer, modifier: Modifier) {
     }
 }
 
-/** Info (design 1 B): name, folder, date, size, pixels, when it was backed up, whether it is on this phone, and the older copies, each restorable. */
+/**
+ * Info (design 1 B): name, folder, date, size, pixels, when it was backed up, whether it is on this phone, and the older copies, each restorable
+ * ([onRestore] null: Restore is off now, so the copies are listed without it). The viewer's, and the library tile's Info action.
+ */
 @Composable
-private fun CloudInfoSheet(library: CloudLibrary, id: String, onRestore: (String) -> Unit) {
+internal fun CloudInfoSheet(library: CloudLibrary, id: String, onRestore: ((String) -> Unit)?) {
     val entry by produceState<CloudEntry?>(null, id) { value = library.details(id) }
     val place by produceState<PhonePlace>(PhonePlace.NotChecked, id) { value = library.phonePlace(id) }
     val older by produceState(emptyList<CloudEntry>(), id) { value = library.olderCopies(id) }
@@ -805,7 +808,7 @@ private fun CloudInfoSheet(library: CloudLibrary, id: String, onRestore: (String
                 if (dot && i > 0) DotDivider()
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(CloudInfo.olderRow(copy), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onRestore(copy.id) }) { Text(dotCase(CloudViewerText.RESTORE)) }
+                    if (onRestore != null) TextButton(onClick = { onRestore(copy.id) }) { Text(dotCase(CloudViewerText.RESTORE)) }
                 }
             }
         }
