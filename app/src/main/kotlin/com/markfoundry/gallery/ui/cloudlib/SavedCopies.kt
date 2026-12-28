@@ -24,13 +24,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import com.markfoundry.gallery.backup.BackupTargetIds
-import com.markfoundry.gallery.backup.cloud.CloudKeys
-import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.library.CachePolicy
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.backup.cloud.library.SealedStore
-import java.io.File
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
@@ -77,34 +73,10 @@ object SavedCopiesText {
 data class SavedCopiesNow(val saved: SealedStore.Saved, val capBytes: Long)
 
 object SavedCopies {
-    /** The counts of the destination set up now (its key and place: another key's copies, left by a Stop using cut short, are not counted) and the cap. Blocking. */
+    /** The counts of the destination set up now (another key's copies are not counted and go) and the cap. Blocking. */
     fun now(context: Context): SavedCopiesNow {
         val app = context.applicationContext
-        return SavedCopiesNow(counted(CloudCaches.mediaRoot(app), currentStamp(app), { CloudCaches.capBytes(app) }, CloudCaches.freeBytes(app)), CloudCaches.capBytes(app))
-    }
-
-    /** What the copies of [stamp] hold under [root]; nothing when there is no destination ([stamp] null). Blocking. */
-    fun counted(root: File, stamp: String?, capBytes: () -> Long, freeBytes: () -> Long): SealedStore.Saved =
-        if (stamp == null) SealedStore.Saved(0, 0) else SealedStore.of(root, stamp, capBytes, freeBytes).saved()
-
-    /**
-     * The stamp of the destination set up now, as its sessions name its copies ([CloudKeys.stamp] of its place); null when no key is saved or it cannot
-     * be opened. The keys are wiped at once. Blocking.
-     */
-    private fun currentStamp(app: Context): String? {
-        val config = CloudStores.config(app).flow.value
-        val secrets = CloudStores.secrets(app).load() ?: return null
-        return try {
-            val keys = CloudKeys(secrets.master)
-            try {
-                keys.stamp(BackupTargetIds.cloud(config.host, config.bucket, config.prefix))
-            } finally {
-                keys.wipe()
-            }
-        } finally {
-            secrets.master.fill(0)
-            secrets.code.wipe()
-        }
+        return SavedCopiesNow(CloudCaches.savedCopies(app), CloudCaches.capBytes(app))
     }
 
     /**

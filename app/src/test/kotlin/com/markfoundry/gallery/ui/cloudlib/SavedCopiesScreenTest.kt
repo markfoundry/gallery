@@ -5,6 +5,7 @@ import com.markfoundry.gallery.backup.cloud.library.CachePolicy
 import com.markfoundry.gallery.backup.cloud.library.SealedStore
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -46,13 +47,12 @@ class SavedCopiesScreenTest {
             assertTrue(now.putHead("%064x".format(1), head, length, takenMs = 0))
             assertTrue(other.putHead("%064x".format(2), head, length, takenMs = 0))
             assertTrue(other.putHead("%064x".format(3), head, length, takenMs = 0))
-            val counted = SavedCopies.counted(root, "a".repeat(32), { CachePolicy.DEFAULT_CAP }, { 50_000_000_000L })
+            val counted = SealedStore.savedOf(root, "a".repeat(32), { CachePolicy.DEFAULT_CAP }, { 50_000_000_000L })
             assertEquals(SealedStore.Saved(1, head.size.toLong()), counted)
-            assertEquals("no destination: nothing", SealedStore.Saved(0, 0), SavedCopies.counted(root, null, { CachePolicy.DEFAULT_CAP }, { 50_000_000_000L }))
+            assertFalse("the other key's copies went when they were not counted", java.io.File(root, "b".repeat(32)).exists())
             val sheet = source("ui/cloudlib/SavedCopies.kt")
-            assertTrue("the stamp of the place set up now", sheet.contains("keys.stamp(BackupTargetIds.cloud(config.host, config.bucket, config.prefix))"))
-            assertTrue("the keys are wiped", sheet.contains("keys.wipe()") && sheet.contains("secrets.master.fill(0)") && sheet.contains("secrets.code.wipe()"))
-            assertTrue(sheet.contains("counted(CloudCaches.mediaRoot(app), currentStamp(app),"))
+            assertTrue("the counts are the engine's, of the destination set up now", sheet.contains("SavedCopiesNow(CloudCaches.savedCopies(app), CloudCaches.capBytes(app))"))
+            assertFalse("the screens make no stamp of their own", sheet.contains("CloudKeys") || sheet.contains("secrets.master"))
         } finally {
             root.deleteRecursively()
         }

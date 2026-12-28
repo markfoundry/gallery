@@ -1,7 +1,6 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import android.content.Context
-import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudSession
@@ -27,20 +26,14 @@ import com.markfoundry.gallery.backup.cloud.library.ThumbResult
 import com.markfoundry.gallery.backup.cloud.library.ThumbSource
 import com.markfoundry.gallery.backup.cloud.library.ThumbStore
 import com.markfoundry.gallery.backup.cloud.library.VideoHandle
-import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
-import com.markfoundry.gallery.backup.cloud.restore.ChunkBucket
 import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
-import com.markfoundry.gallery.backup.cloud.restore.PhoneSide
 import com.markfoundry.gallery.backup.cloud.restore.RestoreList
 import com.markfoundry.gallery.backup.cloud.restore.RestoreQueueFile
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.PrivateFoldersStore
-import com.markfoundry.gallery.domain.BackupRecord
-import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.vault.Rng
 import java.io.File
-import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
@@ -487,28 +480,7 @@ class BucketLibrary(
             }
             return rows.withOnPhone(here)
         }
-
-        /**
-         * A [LocalMatch] for the marks and Info over [phone], with its library read once now (a failure is kept, so a phone that cannot be asked is
-         * asked once, not once per row); null when the library cannot be read.
-         */
-        fun cheapMatch(phone: PhoneSide, records: Map<String, BackupRecord>, idOf: (BackupSource) -> String): LocalMatch? {
-            val once = LibraryOnce(phone)
-            val match = LocalMatch(once, records, idOf)
-            // The library and the id of every file are made on the first look.
-            match.isHereCheaply("")
-            return if (once.read) match else null
-        }
     }
-}
-
-/** [phone] whose library is read once: the answer (or the failure) is kept for the life of one match. */
-private class LibraryOnce(private val phone: PhoneSide) : PhoneSide by phone {
-    private val library: Result<List<BackupSource>> by lazy { runCatching { phone.library() } }
-
-    val read: Boolean get() = library.isSuccess
-
-    override fun library(): List<BackupSource> = library.getOrElse { throw it as? IOException ?: IOException("the library could not be read", it) }
 }
 
 /**
@@ -538,13 +510,7 @@ class PhoneLibraryParts(context: Context) : LibraryParts {
 
     override fun originals(reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals = CloudCaches.originals(app, reader, sizeOf)
 
-    override suspend fun match(reader: CloudReader): LocalMatch? = withContext(Dispatchers.IO) {
-        try {
-            BucketLibrary.cheapMatch(AndroidRestorePhone(app), BackupStores.ledger(app).records(reader.targetId), ChunkBucket(reader)::idOf)
-        } catch (e: IOException) {
-            null
-        }
-    }
+    override suspend fun match(reader: CloudReader): LocalMatch? = withContext(Dispatchers.IO) { CloudCaches.localMatch(app, reader) }
 
     override fun forgetSaved() {
         File(app.noBackupFilesDir, SegmentCache.ROOT).deleteRecursively()
