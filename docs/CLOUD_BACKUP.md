@@ -1142,13 +1142,24 @@ and in the Cloud library's menu, not in Settings.
 - The visit (`BucketLibrary`) hands the thumbnails the list's dates taken (`parts.thumbs(reader, ::takenOf)`: a row's `takenMs`, none when
   it is 0), so the last week's thumbnails are evicted last; and both wrappers the screens hold (`thumbs`, `originals`) forward `onPhone(id)`
   to the session, off the main thread. When a session opens, its first `onPhone` (which reads the whole library and the ledger once, under a
-  lock) is asked at once on an IO thread with a well-formed id that is no object's, so the first tile or page that asks does not wait for it.
-- A grid tile asks `onPhone` only when the list marks its row on this phone (`CloudThumb.phone`, part of the tile's cache key) and the screen
-  is on: the other tiles ask nothing more than before. Its picture is then the phone's own thumbnail (`loadThumbnail`, on IO), blurred for a
-  private row as one from the bucket is; if the phone has none, the tile falls back to the bucket.
-- A photo page asks `onPhone` before `photo(id)` and decodes the content address (`ImageDecoder`, on IO); a video page asks it before
-  binding the player, which plays the address with `ContentDataSource` and, if that file fails, goes back to the bucket at the same position.
-  A covered (private) page opens nothing either way: `CloudVeil` is unchanged, and the address is asked only for the page that is shown.
+  lock) is asked at once on an IO thread with a well-formed id that is no object's (`Session.looked`); every later `onPhone` of the wrappers
+  waits for that job (`join`, which holds no thread and can be cancelled) before it asks.
+- **Marks not known yet.** Until the session's look at the phone is back, the rows a visit draws (the saved list at once, a first visit's
+  parts, the list after Clear) are `MarksPending`: `CloudThumbs.phoneOf` says null for each row, and its tile asks the phone first, waiting up
+  to `MARKS_WAIT_MS` (3 s) for that look, and only then the bucket. So no thumbnail of a file on this phone is fetched while the marks are
+  coming (it was, before this round: every tile went to the bucket until the marks landed). A row known to be on the phone asks it; one known
+  not to be asks nothing of it. Only `true` is part of the tile's key (`~p`), so a row that turns out not to be on the phone keeps its tile,
+  and one that turns out to be is drawn again from the phone. The viewer's posters follow the same three states (`ViewerFacts.onPhone`; an
+  item named only by its entry is not known).
+- A tile on the phone is the phone's own thumbnail (`loadThumbnail`, on IO), blurred for a private row as one from the bucket is. A phone file
+  that fails in any way (`CloudThumbs.guarded`: any exception but a cancel, or running out of memory) gives no picture, and the tile goes on to
+  the bucket, or to its calm tile when the bucket cannot be read.
+- A photo page asks `onPhone` before `photo(id)` and decodes the content address (`decodedOffMain`, on an IO thread); a video page asks it
+  before binding the player, which plays the address with `ContentDataSource`. Only a **read** error of the phone's file (Media3's I/O codes,
+  2000 to 2999: the file went or changed) plays the bucket's copy from the same place; a parsing or decoding error is the file's own, so the
+  page says "This phone cannot play this video's format." and asks the bucket nothing (`CloudVideoErrors.after`). The same holds for a copy
+  from the bucket that decrypted and passed its checks: "cannot play", never "damaged". A covered (private) page opens nothing either way:
+  `CloudVeil` is unchanged, and the address is asked only for the page that is shown.
 - No `OnPhone` variant was added to `ThumbResult` or `OpenResult` (13.9, point 5).
 
 **What is not saved, said calmly**
@@ -1158,7 +1169,9 @@ and in the Cloud library's menu, not in Settings.
   saved on this phone (the list as of ...)." and, when the bucket did not answer, "Could not reach the bucket. Showing what is saved on this
   phone ...".
 - A page not saved while offline: "This photo is not saved on this phone, and the phone is offline. Connect to the internet to open it." (and
-  "This video ... to play it."), with Try again.
+  "This video ... to play it."), with Try again. A file that **is** on this phone but whose copy there could not be shown says so instead: "The
+  copy of this photo on this phone cannot be shown, and the phone is offline. Connect to the internet to open the backup's copy." (and "The copy
+  of this video on this phone cannot be played ..."), never "not saved on this phone".
 - A part of a video that is not saved: the player's load error policy fails a load at once when its cause is `OFFLINE` or `NEEDS_METERED`
   (no retries, so no spinner), and the page says "Needs a connection to play this part." with Try again, or "Needs your OK for mobile data
   to play this part." with Open on mobile data. Both go on from where it stopped (`prepare()` again, or the same position after the tap). A
@@ -1167,12 +1180,12 @@ and in the Cloud library's menu, not in Settings.
 **The control** (`SavedCopies.kt`, `BackupEntry`, `CloudLibraryScreen`)
 
 - One sheet from both places: "N items, X saved on this phone" (or "Nothing saved on this phone"), the sentence "Kept encrypted for 24 hours
-  after you last opened them (7 days for photos and videos taken in the last week), and removed the first time the app runs after that.", "Keep
-  at most" with one choice per `CachePolicy.CAP_CHOICES` and Clear saved copies. Its labels are built from the bytes (a whole number of
-  decimal GB reads "2 GB", anything else the app's usual size), never from literals: on this branch the engine's choices are still GiB, so they
-  read 1.1, 2.1, 5.4 and 10.7 GB, and they read 1, 2, 5 and 10 GB once the engine's decimal units land.
-- The count is the destination set up now: the stamp is made from the destination and the master key (`CloudKeys.stamp`, keys wiped after),
-  and only that stamp's `SealedStore` is counted, because `CloudCaches.savedCopies` counts every stamp on the phone.
+  after you last opened them (7 days for photos and videos taken in the last week), and removed by the next time you open the app after that.", "Keep
+  at most" with one choice per `CachePolicy.CAP_CHOICES` and Clear saved copies. Its labels are built from the bytes with the engine's
+  `CachePolicy.GB` (a whole number of gigabytes reads "2 GB", anything else the app's usual size), never from literals: 1, 2, 5 and 10 GB.
+- The count is the engine's own, of the destination set up now (`CloudCaches.savedCopies`, which sweeps what is past its time first); the
+  screens make no stamp of their own. Until it is read, the line says "Reading saved copies" (the sheet's live region and the Back up page's
+  row are never empty).
 - Every read and write (the count, `capBytes`, `setCapBytes`, the clear) runs on IO; the count is read again after a change or a clear and
   when the page comes back. The Back up page's row ("Saved copies", with the count) sits under Cloud library.
 - **Clear saved copies** has one meaning everywhere: the list, the thumbnails and the copies of what was opened (`clearSavedCopies`), from
@@ -1181,9 +1194,14 @@ and in the Cloud library's menu, not in Settings.
 - Classic and Dot, font 2.0 (the choices wrap two by two, each row 48 dp), TalkBack (the choices are radio buttons under "Keep at most"; the
   count is a polite live region), UK spelling, no dashes.
 
-**Privacy words.** Nothing runs in the background, so no page promises removal at 24 hours: `PrivacyReport` (`cloud-media`), `PRIVACY.md`,
-the policy (docs/play and the site), the README and the Privacy page's sentence for temporary copies say a copy goes the first time the app runs
-24 hours (7 days for the last week's) after it was last opened, the cap is "the size you choose (2 GB unless you change it)", and the list,
+**When a copy goes.** Nothing runs in the background. The saved copies are swept at app start, at a visit of the library, after a write, at
+the end of an open, and **when the app comes to the front** (`ForegroundSweep`, from the app root's resume effect: the engine's
+`CloudCaches.sweepNow`, asked off the main thread, once a minute at most), so a process that lives for days removes a copy past its time the
+next time the app is opened, not at its next library visit.
+
+**Privacy words.** No page promises removal at 24 hours: `PrivacyReport` (`cloud-media`), `PRIVACY.md`,
+the policy (docs/play and the site), the README and the Privacy page's sentence for temporary copies say a copy goes by the next time you open
+the app once 24 hours (7 days for the last week's) have passed since it was last opened, the cap is "the size you choose (2 GB unless you change it)", and the list,
 the thumbnails and the copies are "Gone with Clear saved copies and Stop using". Stop using's question names the Cloud library's saved list,
 thumbnails and copies before "Nothing else is deleted". `docs/play/DATA-SAFETY.md`'s player line adds the phone's saved copy and a
 `content://media/` address for a video on this phone.
@@ -1198,6 +1216,20 @@ stamps saved, every call off the main thread, both entry points), `CloudTextTest
 banners, words) and m22 (5: the remaining privacy words; two survived at first, `PRIVACY.md`'s rows and its browsing paragraph, and were killed by new
 assertions in `PrivacyClaimsTest`). All 49 killed.
 
+**Review round (29 Dec).** New behaviour tests: `BucketLibraryTest` (a tile of a file on this phone, drawn from the saved list while the look
+at the phone is held back, gets the phone's address and the bucket gets no `t/` request, while one that is not on it asks the bucket once;
+the marks then say true and false; a tile waits for a slow look only its time limit), `CloudThumbsTest` (the time limit with a phone that
+never answers, a row known not to be on it never asks it, the keys of the three states, the viewer's facts, a phone file failing in any way),
+`CloudPlayerTest` (`CloudVideoErrors.after` for every I/O, parsing, decoding and audio code, from the phone and from the bucket; the phone's
+photo decoded on an IO thread, a failure of any kind no picture), `CloudViewerModelTest` (the phone copy's words, "cannot play"),
+`SavedCopiesScreenTest` ("Reading saved copies", the engine's gigabyte) and `ForegroundSweepTest` (once a minute at most, off the caller's
+thread, the app root's wiring). Still read from the source, as a JVM test cannot run ExoPlayer or Compose: `retry()` preparing again rather
+than loading again, the player and pages calling these rules, the grid and posters passing `phoneOf`. Mutation-checked: m23 (24: the
+pending marks, the wait, the guard, the keys, the player's fallback, the format notice, the phone copy's words, the decode thread, the saved
+line, the gigabyte) and m24 (12: the foreground sweep and every page's new words), all killed. One mutant, the wrappers not waiting for the
+look, first hung its test (the tile blocked on the slow phone for good); the test now ends the slow look by itself after 5 s and the mutant
+fails it.
+
 **Seen on emulator-5556** (debug build, the harness of 13.6 with its `down` probe; requests counted by clearing logcat before each step and
 counting the harness bucket's `send: request N` lines, which it writes for every request, refused or not).
 
@@ -1211,7 +1243,7 @@ counting the harness bucket's `send: request N` lines, which it writes for every
   photo and the saved video (playing) made **0 requests**. A photo not saved: its thumbnail under "This photo is not saved on this phone, and
   the phone is offline. Connect to the internet to open it." with Try again, 0 requests. The private video not saved: the same words for a video
   in the page's hierarchy (its screenshots are black: the page holds the secure window); its tile stayed blurred.
-- The sheet from the library's menu: "2 items, 147 KB saved on this phone", the sentence, 1.1 / 2.1 / 5.4 / 10.7 GB with 2.1 checked; 5.4
+- The sheet from the library's menu: "2 items, 147 KB saved on this phone", the sentence, 1.1 / 2.1 / 5.4 / 10.7 GB with 2.1 checked (the engine's binary units then; they read 1, 2, 5 and 10 GB since); 5.4
   picked was still checked when the sheet opened again, then 2.1 again. The Back up page's row read "Saved copies / 2 items, 147 KB saved on
   this phone". Its Clear asked "Clear the saved copies?" with the words above; after it, `cache/cloud-media`, `cache/cloud-thumbs` and
   `no_backup/cloud-library` were gone and the row read "Nothing saved on this phone". The library menu's Clear, after a photo was opened
@@ -1221,4 +1253,5 @@ counting the harness bucket's `send: request N` lines, which it writes for every
   `cloud-thumbs`, `cloud-library` or `cloud-secrets.bin`.
 - Not seen (code and JVM tests only): the part notices of a video (the harness's videos are one chunk), "Needs your OK for mobile data" (no
   metered network on the emulator), a tile made from the phone's own thumbnail at its moment of drawing (the on-phone tile had been fetched
-  before), TalkBack speaking, dark theme, the labels in decimal GB.
+  before), TalkBack speaking, dark theme, the labels in decimal GB. The review round of 29 Dec (the pending marks, the player's fallback, the
+  phone copy's words, the foreground sweep) was not run on the emulator.
