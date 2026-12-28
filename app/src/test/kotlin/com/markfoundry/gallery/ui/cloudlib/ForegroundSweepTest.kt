@@ -50,5 +50,10 @@ class ForegroundSweepTest {
         val root = SourceScan.code(SourceScan.files().first { it.first == "ui/AppRoot.kt" }.second)
         val resumed = root.substring(root.indexOf("LifecycleResumeEffect(Unit) {")).substringBefore("onPauseOrDispose")
         assertTrue(resumed, resumed.contains("ForegroundSweep.onForeground(context)"))
+        // The other ways into the app (a photo opened from another app, the picker another app asks for) are the app coming to the front too.
+        for (activity in listOf("ui/open/OpenWithActivity.kt", "ui/open/PickActivity.kt")) {
+            val code = SourceScan.code(SourceScan.files().first { it.first == activity }.second)
+            assertTrue(activity, code.contains("override fun onResume() {\n        super.onResume()\n        ForegroundSweep.onForeground(this)\n    }"))
+        }
     }
 }
