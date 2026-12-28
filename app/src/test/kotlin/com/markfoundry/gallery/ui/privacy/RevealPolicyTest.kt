@@ -49,4 +49,21 @@ class RevealPolicyTest {
         assertFalse("not blurred at all", RevealPolicy.unblurNeedsGate(folders, "DCIM/Camera/"))
         assertFalse(RevealPolicy.unblurNeedsGate(PrivateFolders(), "Pictures/Diary/"))
     }
+
+    /** Review of 28 Dec: the prompt and the message said "show blurred folders" for a single page, which shows that page only. */
+    @Test
+    fun aSinglePageAsksInTheWordsOfThatPage() {
+        assertEquals(RevealWords("Show this photo", "Unlock the Vault first to show this photo"), RevealWords.one(isVideo = false))
+        assertEquals(RevealWords("Show this video", "Unlock the Vault first to show this video"), RevealWords.one(isVideo = true))
+        assertEquals(RevealWords("Show blurred folders", "Unlock the Vault first to show blurred folders"), RevealWords.FOLDERS)
+        val gate = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/privacy/RevealGate.kt" }.second)
+        assertTrue("the prompt and the message use the words asked", gate.contains("message(words.unlockFirst)") && gate.contains("showVaultBiometricPrompt(activity, start.cipher, words.title, PROMPT_NEGATIVE)"))
+        assertTrue("the request without words is the folders'", gate.contains("fun request(onGranted: () -> Unit) = ask(RevealWords.FOLDERS, onGranted)"))
+        val files = com.markfoundry.gallery.SourceScan.files().toMap()
+        for ((rel, call) in listOf(
+            "ui/cloudlib/CloudViewer.kt" to "revealGate.request(RevealWords.one(facts.isVideo)) { veil.reveal(id) }",
+            "ui/viewer/ViewerScreen.kt" to "revealGate.request(RevealWords.one(item.isVideo)) { veil.reveal(item.id) }",
+            "ui/open/OpenWithScreen.kt" to "revealGate.request(RevealWords.one(item.isVideo)) { veil.veil.reveal(item.id) }",
+        )) assertTrue(rel, com.markfoundry.gallery.SourceScan.code(files.getValue(rel)).contains(call))
+    }
 }

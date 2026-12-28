@@ -332,6 +332,16 @@ interface RestoreQueue {
     fun clear()
 
     /**
+     * [clear], answering how it went: **false when the restore did not stop** (nothing was forgotten: say "The restore did not stop. Try again.");
+     * true otherwise (forgotten, or a restore tapped meanwhile owns the queue and the card shows it). Off the main thread by itself. The default
+     * (a fake, the demo) forgets and says true.
+     */
+    suspend fun clearNow(): Boolean {
+        clear()
+        return true
+    }
+
+    /**
      * Null when a restore may start on the phone's network now: an unmetered one, or any network when [allowMetered] (the restore's mobile-data
      * switch; for Continue and Try again, [RestoreState.allowMetered]); else why not. Nothing waits in the background for a network (owner decision
      * 3): [start] refuses then, and Continue and Try again leave the queue paused for the network instead of queueing work. Read when asked, no

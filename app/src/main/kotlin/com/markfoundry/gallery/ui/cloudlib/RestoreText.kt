@@ -84,6 +84,10 @@ object RestoreText {
     // The card.
     const val CONTINUE = "Continue"
     const val CLEAR = "Clear"
+    const val CLEAR_ASK_TITLE = "Clear this restore?"
+    const val CLEAR_ASK_BODY = "Files restored so far stay on this phone. Files not finished yet are deleted, and the rest is not restored. Nothing in the bucket changes."
+    /** Clear's answer when the run did not stop: nothing was cleared (the words of setup and Stop using too). */
+    const val DID_NOT_STOP = "The restore did not stop. Try again."
     const val SHOW_THEM = "Show them"
     const val TRY_AGAIN = "Try again"
     const val OPEN_BACKUP = "Open Back up"

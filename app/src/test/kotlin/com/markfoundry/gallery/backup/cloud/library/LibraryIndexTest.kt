@@ -213,22 +213,81 @@ class LibraryIndexTest {
     @Test
     fun moreSegmentsThanAListOfOursCanHaveAreNotReadAndTheListIsNotWhole() {
         // Names of segments with no bytes: none is fetched (no sealed segment is that small).
-        for (n in 1..LibraryIndex.MAX_SEGMENTS + 1) rig.server.objects["x/" + LibraryKit.name(n)] = Stored(ByteArray(0), emptyMap())
+        for (n in 1..LibraryIndex.MAX_SEGMENTS + 1_500) rig.server.objects["x/" + LibraryKit.name(n)] = Stored(ByteArray(0), emptyMap())
         val v = done(visit(index()))
-        assertEquals("every page up to the cap", LibraryIndex.MAX_SEGMENTS / 1000 + 1, lists().size)
+        assertEquals("every page up to the cap, and no page after it", LibraryIndex.MAX_SEGMENTS / 1000 + 1, lists().size)
         assertEquals("nothing fetched", 0, gets().size)
         assertEquals("no more names than the cap", LibraryIndex.MAX_SEGMENTS, v.stats.segments)
         assertEquals("the ones listed, and one more for the rest", LibraryIndex.MAX_SEGMENTS + 1, v.health.unreadable)
     }
 
     @Test
-    fun aListingOfMorePagesThanAListOfOursCanHaveIsNotReadToItsEnd() {
+    fun aListingOfMoreObjectsThanAListOfOursCanHaveIsNotReadToItsEnd() {
         fill(2)
-        for (n in 1..LibraryIndex.MAX_LIST_PAGES * 1000 + 1) rig.server.objects["x/stray%06d".format(n)] = Stored(ByteArray(1), emptyMap())
+        for (n in 1..LibraryIndex.MAX_LISTED + 1) rig.server.objects["x/stray%06d".format(n)] = Stored(ByteArray(1), emptyMap())
         val v = done(visit(index()))
-        assertEquals(LibraryIndex.MAX_LIST_PAGES, lists().size)
+        assertEquals(LibraryIndex.MAX_LISTED / 1000, lists().size)
         assertFalse("not whole", v.health.complete)
         assertEquals(6, v.rows.size)
+    }
+
+    @Test
+    fun aServerThatSendsMoreThanAskedIsReadOnlyAsFarAsAsked() {
+        fill(2)
+        for (n in 1..4_000) rig.server.objects["x/stray%06d".format(n)] = Stored(ByteArray(1), emptyMap())
+        // max-keys ignored: one page of everything.
+        rig.server.listPageSize = 5_000
+        val v = done(visit(index()))
+        assertEquals(1, lists().size)
+        assertFalse("what was past the 1,000 asked for was not read: not whole", v.health.complete)
+        assertEquals("strays are only counted, and only the ones read", 998, v.stats.strays)
+        assertEquals(6, v.rows.size)
+    }
+
+    @Test
+    fun aProviderOfSmallPagesStillListsALongBucketWhole() {
+        // Ten years of a run a day, served ten names a page: 370 pages, and nothing is cut.
+        for (n in 1..3_700) rig.server.objects["x/" + LibraryKit.name(n)] = Stored(ByteArray(0), emptyMap())
+        rig.server.listPageSize = 10
+        val v = done(visit(index()))
+        assertEquals(370, lists().size)
+        assertEquals(3_700, v.stats.segments)
+        assertEquals("each name listed (none of them opens), and nothing for a cut", 3_700, v.health.unreadable)
+    }
+
+    @Test
+    fun aTokenTooLongToBeOneEndsTheListing() {
+        fill(2)
+        for (n in 1..1_500) rig.server.objects["x/stray%06d".format(n)] = Stored(ByteArray(1), emptyMap())
+        rig.server.listTokenPadding = 2 * LibraryIndex.MAX_TOKEN
+        val v = done(visit(index()))
+        assertEquals("not sent back", 1, lists().size)
+        assertFalse(v.health.complete)
+        assertEquals(6, v.rows.size)
+    }
+
+    @Test
+    fun aListingOfEmptyPagesThatNeverEndsIsCut() {
+        rig.server.listEmptyForever = true
+        val v = done(visit(index()))
+        assertEquals(LibraryIndex.MAX_LIST_PAGES, lists().size)
+        assertFalse(v.health.complete)
+        assertEquals(0, v.rows.size)
+    }
+
+    @Test
+    fun aFullPhoneKeepsOnlyItsShareOfSegmentsInMemory() {
+        fill(4)
+        val sizes = (1..4).map { rig.server.objects.getValue("x/" + LibraryKit.name(it)).bytes.size.toLong() }
+        // Room for two, never three.
+        val cap = 2 * sizes.max() + sizes.min() / 2
+        assertTrue(cap < 3 * sizes.min())
+        free = 0
+        val v = done(visit(LibraryIndex(reader, cache(), inMemoryMax = cap)))
+        assertEquals("nothing saved on a full phone", emptySet<String>(), listedOnDisk())
+        assertEquals("two segments read from memory", 6, v.rows.size)
+        assertEquals("the rest cannot be read, so the list is not whole", 2, v.health.unreadable)
+        assertEquals("every segment was fetched", 4, gets().size)
     }
 
     @Test

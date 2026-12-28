@@ -13,9 +13,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,6 +32,7 @@ import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.colors
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.DotContainerShape
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
 import com.markfoundry.gallery.ui.components.dot.dotCase
@@ -40,6 +43,7 @@ import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /** What a button of the card does. */
 enum class RestoreAction(val label: String) {
@@ -53,7 +57,8 @@ enum class RestoreAction(val label: String) {
 
 /**
  * What the restore card says for a [RestoreState] (design 1 D): the headline, the lines under it, the progress while it goes (0 to 1) and the buttons.
- * [spoken] is what TalkBack is told (it changes every 10% while going, so the live region does not speak on every file).
+ * [spoken] is what TalkBack is told (it changes every 10% while going, so the live region does not speak on every file). [clearAsks]: Clear asks
+ * first, as it deletes the files not finished yet (a restore that did not finish).
  */
 data class RestoreCardPage(
     val headline: String,
@@ -62,8 +67,15 @@ data class RestoreCardPage(
     val actions: List<RestoreAction>,
     val tone: BannerTone,
     val spoken: String,
+    val clearAsks: Boolean = false,
 ) {
     companion object {
+        /**
+         * What the card says under its buttons about the last tap that changed nothing, given what was [said] on which card: only on that card
+         * (a status of the card since is a card of its own, and the line is gone with it).
+         */
+        fun heldOn(said: Pair<RestoreStatus, String>?, status: RestoreStatus): String? = said?.takeIf { it.first == status }?.second
+
         /** The card for [state], or null when no restore is queued (no card). [canOpenBackup]: false on the Back up page itself (no Open Back up there). */
         fun of(state: RestoreState, locale: Locale = Locale.getDefault(), canOpenBackup: Boolean = true): RestoreCardPage? {
             if (state.status == RestoreStatus.IDLE) return null
@@ -105,7 +117,8 @@ data class RestoreCardPage(
                 RestoreStatus.DONE -> if (state.failedCount > 0) BannerTone.WARNING else BannerTone.INFO
                 else -> BannerTone.INFO
             }
-            return RestoreCardPage(headline, details, if (going) RestoreText.percent(state) / 100f else null, actions, tone, RestoreText.spoken(state, headline))
+            val clearAsks = RestoreAction.CLEAR in actions && state.status != RestoreStatus.DONE
+            return RestoreCardPage(headline, details, if (going) RestoreText.percent(state) / 100f else null, actions, tone, RestoreText.spoken(state, headline), clearAsks)
         }
     }
 }
@@ -125,9 +138,17 @@ fun RestoreCard(
 ) {
     val state by restore.state.collectAsStateWithLifecycle()
     val locale = LocalConfiguration.current.locales[0]
-    // Why the last Continue changed nothing (a network the restore may not use); gone with the next change of the card.
-    var held by remember(state.status) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    // Why the last tap changed nothing (a network the restore may not use, a restore that did not stop), with the card it was said on: gone with
+    // the next change of the card. The card it was said on is kept, as Clear's answer comes after its own change of the card.
+    var said by remember { mutableStateOf<Pair<RestoreStatus, String>?>(null) }
+    LaunchedEffect(state.status) { if (said?.first != state.status) said = null }
+    var asking by remember { mutableStateOf(false) }
     val page = RestoreCardPage.of(state, locale, canOpenBackup = onOpenBackup != null) ?: return
+    val clear = {
+        scope.launch { if (!restore.clearNow()) said = restore.state.value.status to RestoreText.DID_NOT_STOP }
+        Unit
+    }
     val dot = LocalUiStyle.current.isDot
     val scheme = MaterialTheme.colorScheme
     val outlined = dot && page.tone != BannerTone.WARNING
@@ -152,7 +173,7 @@ fun RestoreCard(
             for (line in page.details) {
                 Text(line, style = if (dot) MaterialTheme.typography.bodySmall.mono() else MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = Spacing.s))
             }
-            held?.let { why ->
+            RestoreCardPage.heldOn(said, state.status)?.let { why ->
                 Text(
                     why,
                     style = if (dot) MaterialTheme.typography.bodySmall.mono() else MaterialTheme.typography.bodySmall,
@@ -168,13 +189,16 @@ fun RestoreCard(
                                 when (action) {
                                     RestoreAction.STOP -> restore.stop()
                                     RestoreAction.CONTINUE -> {
-                                        held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)
+                                        val held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)
+                                        said = held?.let { state.status to it }
                                         if (held == null) restore.continueNow()
                                     }
-                                    RestoreAction.CLEAR -> restore.clear()
+                                    // A restore that did not finish asks first: Clear deletes its files not finished yet.
+                                    RestoreAction.CLEAR -> if (page.clearAsks) asking = true else clear()
                                     RestoreAction.SHOW_THEM -> onShowFailed()
                                     RestoreAction.TRY_AGAIN -> {
-                                        held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)
+                                        val held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)
+                                        said = held?.let { state.status to it }
                                         if (held == null) restore.retryFailed()
                                     }
                                     RestoreAction.OPEN_BACKUP -> onOpenBackup?.invoke()
@@ -187,5 +211,19 @@ fun RestoreCard(
                 }
             }
         }
+    }
+    if (asking) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text(RestoreText.CLEAR_ASK_TITLE) },
+            text = { Text(RestoreText.CLEAR_ASK_BODY) },
+            confirmButton = {
+                TextButton(onClick = {
+                    asking = false
+                    clear()
+                }) { Text(dotCase(RestoreText.CLEAR)) }
+            },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text(dotCase(RestoreText.CANCEL)) } },
+        )
     }
 }

@@ -2,7 +2,6 @@ package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
-import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.FakeS3Server
@@ -29,6 +28,8 @@ class CloudSetupFlowTest {
     private var keystoreBroken = false
     private var ledgerFull = false
     private var restoreStuck = false
+    private var stopStuck = false
+    private var backupStopped = false
 
     /** The phone's key, which can be made to fail the way the Keystore does (a `ProviderException`, which is not a `GeneralSecurityException`). */
     private val phoneKey = object : com.markfoundry.gallery.vault.DeviceKey {
@@ -70,6 +71,8 @@ class CloudSetupFlowTest {
             },
             stopRun = {
                 events += "stop"
+                if (stopStuck) throw RestoreDidNotStop()
+                backupStopped = true
                 whileStopping()
             },
             currentBucket = { currentBucketId },
@@ -274,22 +277,41 @@ class CloudSetupFlowTest {
         assertTrue(flow.finishExisting(again, pending.code.text) is CloudSetupFlow.Finished.Done)
     }
 
+    /** Review of 28 Dec: the page's stopRun refuses first (the restore stops before the backup), so the words claim no backup was stopped. */
     @Test
-    fun aRestoreThatDidNotStopSaysSoAndLosesNothing() {
+    fun aRestoreThatDidNotStopAtTheRunsStopSaysSoStopsNothingAndLosesNothing() {
+        secrets.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/")
+        val before = secretsFile.readBytes()
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        stopStuck = true
+        val r = flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Problem
+        assertEquals(CloudSetupFlow.RESTORE_DID_NOT_STOP, r)
+        assertTrue(r.body.startsWith("The restore did not stop. Try again."))
+        assertFalse("nothing about space", r.body.contains("space"))
+        assertFalse("and no backup was stopped", r.body.contains("backup that was running was stopped") || backupStopped)
+        assertArrayEquals("the old secrets are as they were", before, secretsFile.readBytes())
+        assertEquals("the old journal and state are as they were", 0, forgotten)
+        assertTrue("no ledger row cleared", ledgerCleared.isEmpty())
+        stopStuck = false
+        val again = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        assertTrue("Try again works", flow.finishExisting(again, pending.code.text) is CloudSetupFlow.Finished.Done)
+    }
+
+    /** The ledger's own stop refusing after the run's stop: the backup was stopped by then, and the words say so. */
+    @Test
+    fun aRestoreThatDidNotStopAtTheLedgerSaysTheBackupWasStopped() {
         secrets.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
         restoreStuck = true
         val r = flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Problem
-        assertEquals("its own words, not the ones about room", CloudSetupFlow.RESTORE_DID_NOT_STOP.title, r.title)
-        assertTrue(r.body.startsWith("The restore did not stop. Try again."))
-        assertFalse("nothing about space", r.body.contains("space"))
-        assertArrayEquals("the old secrets are as they were", before, secretsFile.readBytes())
-        assertEquals("the old journal and state are as they were", 0, forgotten)
+        assertEquals(CloudSetupFlow.RESTORE_DID_NOT_STOP_BACKUP_STOPPED, r)
+        assertTrue(r.body.startsWith("The restore did not stop. Try again.") && r.body.contains("Back up now starts it again"))
+        assertFalse(r.body.contains("space"))
+        assertArrayEquals(before, secretsFile.readBytes())
         restoreStuck = false
-        val again = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
-        assertTrue("Try again works", flow.finishExisting(again, pending.code.text) is CloudSetupFlow.Finished.Done)
     }
 
     @Test

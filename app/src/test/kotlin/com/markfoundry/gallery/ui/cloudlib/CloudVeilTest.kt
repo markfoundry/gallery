@@ -108,7 +108,7 @@ class CloudVeilTest {
         val covered = text.substring(page, text.indexOf("return@HorizontalPager", page))
         assertTrue("a covered page draws only the covered page", covered.contains("CoveredPage(") && !covered.contains("CloudPhotoPage(") && !covered.contains("CloudVideoPage("))
         assertTrue("and goes no further", text.indexOf("CloudPhotoPage(library", page) > page && text.indexOf("CloudVideoPage(library", page) > page)
-        assertTrue("a swiped page asks the lock", text.contains("if (veil.needsGate(id)) revealGate.request { veil.reveal(id) } else veil.reveal(id)"))
+        assertTrue("a swiped page asks the lock", text.contains("if (veil.needsGate(id)) revealGate.request(RevealWords.one(facts.isVideo)) { veil.reveal(id) } else veil.reveal(id)"))
     }
 
     /** The one player plays the settled page only when the veil does not cover it, and follows it: a tap binds it, leaving the app lets it go. */
@@ -127,6 +127,15 @@ class CloudVeilTest {
         val text = source("ui/cloudlib/CloudViewer.kt")
         assertTrue(Regex("""ToolbarAction\(CloudViewerText\.INFO, Icons\.Outlined\.Info, \{ info = id \}, enabled = !currentCovered\)""").containsMatchIn(text))
         assertTrue(text.contains("LaunchedEffect(currentCovered) { if (currentCovered) info = null }"))
+        // Review of 28 Dec: the sheet drew for a frame over a page just covered, before the effect cleared it.
+        assertTrue(text.contains("info?.takeUnless { currentCovered }?.let { id ->") && !text.contains("\n    info?.let { id ->"))
+    }
+
+    /** Review of 28 Dec: Restore on a covered page wrote the entry sharp where its folder is not marked, with no lock (as Copy to folder would). */
+    @Test
+    fun restoreIsOffOnACoveredPage() {
+        val text = source("ui/cloudlib/CloudViewer.kt")
+        assertTrue(text.contains("ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost && !currentCovered)"))
     }
 
     /** The route gives the viewer the setting and whether it came back after the process ended (no list in this process). */

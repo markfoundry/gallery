@@ -77,6 +77,8 @@ class PhoneRestoreQueue(
     override fun retryFailed() = RestoreScheduler.retryFailed(app)
 
     override fun clear() = RestoreScheduler.clear(app, phone)
+
+    override suspend fun clearNow(): Boolean = withContext(Dispatchers.IO) { RestoreScheduler.clearNow(app, phone) }
 }
 
 /** One file chosen for a restore, as the sheet counts it: its size, its kind, and whether the cheap checks know it is on this phone. */

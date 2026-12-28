@@ -28,9 +28,13 @@ class JsonFileState<T> private constructor(
     val readOnly: Boolean,
     initial: T,
     val movedAside: Boolean = false,
+    /** A whole value written after a damaged file was put aside makes the store healthy again (the file now holds all the store does). */
+    private val healsOnWrite: Boolean = false,
 ) {
-    /** The file was read whole and is written as usual: neither put aside as damaged, nor unreadable, nor from a newer version. */
-    val healthy: Boolean get() = !readOnly && !movedAside
+    @Volatile private var putAside = movedAside
+
+    /** The file was read whole and is written as usual: neither put aside as damaged (and not written whole since), nor unreadable, nor from a newer version. */
+    val healthy: Boolean get() = !readOnly && !putAside
 
     constructor(
         file: File,
@@ -53,7 +57,7 @@ class JsonFileState<T> private constructor(
         // Each write saves the value as it is when the write runs, not when it was queued: two threads updating at
         // once may queue their writes in the other order, and the file must still end with the last value (review
         // 1225b, P2 3). Full or read-only storage: the in-memory value stays; the next change tries again.
-        writer.execute { DurableJson.write(file, encode(state.value)) }
+        writer.execute { if (DurableJson.write(file, encode(state.value)) && healsOnWrite) putAside = false }
     }
 
     internal companion object {
@@ -71,9 +75,10 @@ class JsonFileState<T> private constructor(
             versionKey: String,
             version: Int,
             writer: Executor = SHARED_WRITER,
+            healsOnWrite: Boolean = false,
         ): JsonFileState<T> {
             val loaded = DurableJson.loadObject(file, versionKey, version)
-            return JsonFileState(file, encode, writer, loaded.readOnly, decode(loaded.obj), loaded.movedAside != null)
+            return JsonFileState(file, encode, writer, loaded.readOnly, decode(loaded.obj), loaded.movedAside != null, healsOnWrite)
         }
     }
 }
