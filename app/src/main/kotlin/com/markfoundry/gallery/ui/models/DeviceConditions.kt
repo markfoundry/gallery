@@ -25,8 +25,21 @@ object DeviceConditions {
     fun connection(context: Context): Connection {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return Connection.NONE
         val caps = manager.getNetworkCapabilities(manager.activeNetwork) ?: return Connection.NONE
-        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return Connection.NONE
-        return if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) Connection.WIFI else Connection.MOBILE
+        return connectionOf(
+            internet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            validated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            unmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+        )
+    }
+
+    /**
+     * The network from its capabilities. One Android has not validated (a captive portal's sign-in page, with no internet behind it) is none: the
+     * bucket's reads and a restore tapped on it would wait on it and show "going" with no progress, and a download would not get far either.
+     */
+    internal fun connectionOf(internet: Boolean, validated: Boolean, unmetered: Boolean): Connection = when {
+        !internet || !validated -> Connection.NONE
+        unmetered -> Connection.WIFI
+        else -> Connection.MOBILE
     }
 
     /** The system's "battery low" state (WorkManager's `requiresBatteryNotLow` waits while it is true; API 28 and up has the flag). */
