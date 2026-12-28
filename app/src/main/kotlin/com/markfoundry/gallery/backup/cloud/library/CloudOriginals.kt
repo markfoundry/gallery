@@ -57,7 +57,6 @@ class CloudOriginals(
 
     override suspend fun photo(id: String, allowMetered: Boolean, progress: (done: Long, total: Long) -> Unit): OpenResult = withContext(Dispatchers.IO) {
         val listed = sizeOf(id) ?: return@withContext OpenResult.Failed(OpenWhy.MISSING)
-        if (reader.closed) return@withContext OpenResult.Failed(OpenWhy.CLOSED)
         val lease = store?.open(id)
         var dir: File? = null
         try {

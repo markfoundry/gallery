@@ -1,21 +1,13 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
-import com.markfoundry.gallery.backup.cloud.S3Client
 import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.id
 import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.seal
-import com.markfoundry.gallery.net.BucketGateway
-import com.markfoundry.gallery.net.BucketPolicy
-import com.markfoundry.gallery.net.BucketRequest
-import com.markfoundry.gallery.net.BucketTransport
 import com.markfoundry.gallery.net.FakeS3Server.Stored
-import com.markfoundry.gallery.net.HttpResponse
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -48,7 +40,6 @@ class SavedCopiesTest {
     private val sizes = HashMap<String, Long>()
     private val c = CloudChunks.CHUNK
     private val handles = ArrayList<VideoHandle>()
-    private val calls = AtomicInteger()
     private val readers = ArrayList<CloudReader>()
 
     @After
@@ -59,20 +50,10 @@ class SavedCopiesTest {
         rig.close()
     }
 
+    private val bucket by lazy { NoBucket(rig) }
+
     /** A session whose every request fails the test: what it opens comes from the phone alone. Offline unless [link] says otherwise. */
-    private fun noBucket(link: () -> Link = { Link.NONE }): CloudReader {
-        val transport = object : BucketTransport {
-            override fun send(request: BucketRequest): HttpResponse {
-                calls.incrementAndGet()
-                throw AssertionError("the bucket was asked")
-            }
-        }
-        val policy = BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port)
-        return CloudReader(
-            makeClient = { stop, tries -> S3Client(BucketGateway(policy, transport, { _, _ -> true }, { rig.server.credentials }, rig.server.region), "", stop, sleep = {}, maxTries = tries) },
-            keys = CloudKeys(rig.master), code = rig.code.copy(), stamp = reader.stamp, targetId = rig.targetId, link = link,
-        ).also { readers += it }
-    }
+    private fun noBucket(link: () -> Link = { Link.NONE }): CloudReader = bucket.reader(reader.stamp, link).also { readers += it }
 
     private fun originals(r: CloudReader = reader, s: SealedStore? = store, inMemoryMax: Long = CloudOriginals.IN_MEMORY_MAX) = CloudOriginals(r, openRoot, { sizes[it] }, { free }, inMemoryMax, store = s)
 
@@ -146,14 +127,14 @@ class SavedCopiesTest {
         // Mobile data without the tap, too: nothing is downloaded, so there is nothing to ask for.
         val metered = noBucket { Link.METERED }
         assertArrayEquals(p, bytesOf(photo(originals(metered, storeFor(metered)), id)))
-        assertEquals(0, calls.get())
+        assertEquals(0, bucket.calls.get())
         assertEquals("the session that kept it asked nothing more either", asked, rig.server.requests.size)
         // A big one, through its own file.
         val q = plain(5 * c + 1, seed = 2)
         val big = put(2, q)
         (photo(originals(inMemoryMax = c.toLong()), big) as OpenResult.InCache).use { assertArrayEquals(q, it.file.readBytes()) }
         (photo(originals(offline, storeFor(offline), inMemoryMax = c.toLong()), big) as OpenResult.InCache).use { assertArrayEquals(q, it.file.readBytes()) }
-        assertEquals(0, calls.get())
+        assertEquals(0, bucket.calls.get())
     }
 
     @Test
@@ -187,7 +168,7 @@ class SavedCopiesTest {
         assertEquals(p.size.toLong(), third.source.open())
         assertEquals(10, third.source.read(c + 1L, buf, 0, 10))
         assertEquals(OpenWhy.NEEDS_METERED, failure { third.source.read(missing * c, ByteArray(10), 0, 10) }?.why)
-        assertEquals(0, calls.get())
+        assertEquals(0, bucket.calls.get())
         // Online, what is kept still asks nothing: neither the part read nor the window ahead of it.
         rig.server.requests.clear()
         val online = video(originals(), id)
@@ -304,7 +285,10 @@ class SavedCopiesTest {
         bytes[chunkAt(6).toInt() + 2] = (bytes[chunkAt(6).toInt() + 2].toInt() xor 1).toByte()
         rig.server.objects["o/$id"] = Stored(bytes, emptyMap())
         store.dropChunk(id, 6)
+        rig.server.requests.clear()
         assertEquals(OpenResult.Failed(OpenWhy.DAMAGED), photo(originals(), id))
+        val length = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, p.size.toLong())
+        assertEquals("the runs not kept, then the head once to tell damage from a new upload", listOf(range(0, 2, length), range(6, 6, length), "0-${CloudChunks.HEAD - 1}"), ranges())
         assertFalse("a chunk that did not open is never kept", store.has(id, 6))
         assertTrue("what was kept under that same head stays", (3L..5L).all { store.has(id, it) })
     }
@@ -334,6 +318,27 @@ class SavedCopiesTest {
         waitUntil("gone after its day") {
             store.sweep()
             !store.hasHead(ida, CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, a.size.toLong()))
+        }
+    }
+
+    @Test
+    fun aPhotoCountsAsOpenedUntilItIsClosedAndANewSessionOfflineAsksNothingForWhatIsNotKept() {
+        val p = plain(9 * c)
+        val id = put(1, p)
+        // The open takes two days on this clock: it counts as opened when it ended, so a sweep then keeps it.
+        var first = true
+        assertArrayEquals(p, bytesOf(runBlocking { originals().photo(id, false) { done, _ -> if (done > 0 && first) { first = false; clock += 2 * CachePolicy.DAY_MS } } }))
+        store.sweep()
+        assertTrue(store.hasHead(id, CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, p.size.toLong())))
+        // A new session, offline or on mobile data without the tap, for a video it does not keep: the reason, and not one request (not even the
+        // repository check, which is asked only before a request).
+        val other = put(2, plain(3 * c, seed = 5))
+        for ((l, why) in listOf(Link.NONE to OpenWhy.OFFLINE, Link.METERED to OpenWhy.NEEDS_METERED)) {
+            val fresh = rig.reader(link = { l }).also { readers += it }
+            val asked = rig.server.requests.size
+            assertEquals(why, failure { video(originals(fresh), other).source.open() }?.why)
+            assertEquals(why, (photo(originals(fresh), other) as OpenResult.Failed).why)
+            assertEquals("$l: nothing asked", asked, rig.server.requests.size)
         }
     }
 
@@ -379,6 +384,6 @@ class SavedCopiesTest {
             val n = v.read(i * c + 1, buf, 0, 64)
             assertArrayEquals("chunk $i offline", big.plain(i).copyOfRange(1, 1 + n), buf.copyOf(n))
         }
-        assertEquals(0, calls.get())
+        assertEquals(0, bucket.calls.get())
     }
 }
