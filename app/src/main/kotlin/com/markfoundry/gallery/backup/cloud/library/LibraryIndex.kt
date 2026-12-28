@@ -35,9 +35,11 @@ import kotlinx.coroutines.withContext
 class LibraryIndex(
     private val reader: CloudReader,
     private val cache: SegmentCache,
-    /** Whether a folder is a private folder now (a tile of it is blurred). Asked once per folder when the rows are built. */
+    /** Whether a folder is a private folder now (a tile of it is blurred). Asked when a row is drawn ([PackedRows.isPrivate]), so a mark made during a visit counts at once. */
     private val privateFolder: (String) -> Boolean = { false },
     private val now: () -> Long = System::currentTimeMillis,
+    /** The marked folders as they are now (a new set at every change), when the caller has them: each folder is then looked up once per change ([FolderMarks]). */
+    private val privateMarks: (() -> Set<String>)? = null,
 ) {
     /** The list as saved on this phone, with the time it was last checked against the bucket. */
     class Saved(val rows: PackedRows, val health: LibraryHealth, val savedAtMs: Long)
@@ -202,7 +204,7 @@ class LibraryIndex(
                         if (partial != null && d < total && d >= nextPartial.get() && building.compareAndSet(false, true)) {
                             try {
                                 val have = names.filter { (n, _) -> memory.containsKey(n) || cache.has(n, sizes.getValue(n)) }.map { it.first }
-                                val built = IndexMerge.build(have, { plainOf(it, memory, sizes[it]) }, 0, reader.lostIds, privateFolder) { job.ensureActive() }
+                                val built = IndexMerge.build(have, { plainOf(it, memory, sizes[it]) }, 0, reader.lostIds, privateFolder, privateMarks) { job.ensureActive() }
                                 current = Snapshot(built.rows, memory)
                                 partial(built.rows)
                                 nextPartial.set(maxOf(d + 1, d * 3 / 2))
@@ -223,7 +225,7 @@ class LibraryIndex(
             null -> Unit
         }
 
-        val built = IndexMerge.build(names.map { it.first }, { plainOf(it, memory, sizes[it]) }, strays, reader.lostIds, privateFolder) { job.ensureActive() }
+        val built = IndexMerge.build(names.map { it.first }, { plainOf(it, memory, sizes[it]) }, strays, reader.lostIds, privateFolder, privateMarks) { job.ensureActive() }
         val savedAt = now()
         // Only now, with every new segment saved: the listing is remembered (a visit cut short leaves the last whole one, so an offline visit
         // never counts a segment it never fetched as damage), then the copies of names a whole listing no longer has go.
@@ -270,7 +272,7 @@ class LibraryIndex(
         val m = cache.manifest() ?: return null
         if (m.savedAtMs == 0L) return null
         val sizes = m.names.toMap()
-        val built = IndexMerge.build(m.names.map { it.first }, { plainOf(it, emptyMap(), sizes[it]) }, m.strays, reader.lostIds, privateFolder, check)
+        val built = IndexMerge.build(m.names.map { it.first }, { plainOf(it, emptyMap(), sizes[it]) }, m.strays, reader.lostIds, privateFolder, privateMarks, check)
         current = Snapshot(built.rows, emptyMap())
         return Saved(built.rows, health(built, false, m.cut), m.savedAtMs)
     }

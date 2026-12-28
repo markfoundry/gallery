@@ -39,7 +39,7 @@ class CloudStoresForgetTest {
         // The setup of a new destination clears the rows through here too (CloudSetupPage), before its point of no return: a restore that did
         // not stop makes it keep nothing.
         val ledger = body("fun forgetLedger(context: Context, targetId: String)")
-        val stop = ledger.indexOf("if (!RestoreScheduler.stopAndWait(context.applicationContext)) throw IOException(")
+        val stop = ledger.indexOf("if (!RestoreScheduler.stopAndWait(context.applicationContext)) throw RestoreDidNotStop()")
         assertTrue(stop >= 0 && stop < ledger.indexOf(".clear(targetId)"))
     }
 
