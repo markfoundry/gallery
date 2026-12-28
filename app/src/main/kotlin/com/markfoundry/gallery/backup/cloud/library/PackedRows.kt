@@ -4,9 +4,10 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 
 /**
  * The list of the bucket as compact columns (design section 3.1, step 6): **no object per row**. An id is its 32 bytes in one array; the dates, sizes, pixel sizes
- * and the older-copy counts are primitive arrays; the mime types are a handful of shared strings; the flags are one byte a row. A row holds no name and no folder
- * (they are read through [LibraryIndex.entry] when asked, from the saved segments): a row only remembers which segment its entry was read from. About 80 bytes a
- * row, so 100,000 rows are about 8 MB ([memoryBytes]).
+ * and the older-copy counts are primitive arrays; the mime types are a handful of shared strings; the flags are one byte a row. A row holds no name (it is read
+ * through [LibraryIndex.entry] when asked, from the saved segments): a row remembers which segment its entry was read from, and its folder as a number into the
+ * rows' distinct folders, so that a folder marked private while the list is open is private at the very next draw ([isPrivate]). About 84 bytes a row, so
+ * 100,000 rows are about 8.5 MB ([memoryBytes]).
  *
  * Sorted by date taken, newest first, rows without a date (0) last, and by id inside a date, so the order does not depend on the order segments were read in.
  * One row is one file: the entries that share a folder and a name are folded under the newest ([olderCount]).
@@ -34,6 +35,9 @@ class PackedRows internal constructor(
     private val olderIds: ByteArray,
     private val olderSegs: IntArray,
     private val olderHashSegs: IntArray,
+    /** Each row's folder: a number into [marks]' folders. */
+    private val folderOf: IntArray,
+    private val marks: FolderMarks,
 ) : LibraryRows {
     /** Where an entry can be read from: its id, the segment its newest write is in, and the one its plaintext hash came from (-1: none). */
     internal class Where(val id: String, val seg: Int, val hashSeg: Int)
@@ -45,7 +49,8 @@ class PackedRows internal constructor(
     override fun isVideo(i: Int): Boolean = has(i, VIDEO)
     override fun width(i: Int): Int = widths[i]
     override fun height(i: Int): Int = heights[i]
-    override fun isPrivate(i: Int): Boolean = has(i, PRIVATE)
+    /** The backup said so when it ran (v1's `p`), or the row's folder is marked private now. */
+    override fun isPrivate(i: Int): Boolean = has(i, PRIVATE) || marks.isMarked(folderOf[i])
     override fun hasThumb(i: Int): Boolean = has(i, THUMB)
     override fun onPhone(i: Int): Boolean = has(i, PHONE)
     override fun lost(i: Int): Boolean = has(i, LOST)
@@ -75,7 +80,7 @@ class PackedRows internal constructor(
             val row = indexOf(id)
             if (row >= 0) next[row] = (next[row].toInt() or PHONE).toByte()
         }
-        return PackedRows(size, entryCount, entryBytes, ids, taken, bytes, widths, heights, mimeOf, mimes, next, olders, segs, hashSegs, byId, segNames, olderOwner, olderIds, olderSegs, olderHashSegs)
+        return PackedRows(size, entryCount, entryBytes, ids, taken, bytes, widths, heights, mimeOf, mimes, next, olders, segs, hashSegs, byId, segNames, olderOwner, olderIds, olderSegs, olderHashSegs, folderOf, marks)
     }
 
     /** Where the entry of [id] can be read (a row, or an older copy), or null when this list does not hold it. */
@@ -107,8 +112,8 @@ class PackedRows internal constructor(
     /** What the columns weigh (arrays and the few shared strings), so a test can hold it to its budget. */
     val memoryBytes: Long
         get() = ids.size + olderIds.size + flags.size + 8L * (taken.size + bytes.size) +
-            4L * (widths.size + heights.size + mimeOf.size + olders.size + segs.size + hashSegs.size + byId.size + olderOwner.size + olderSegs.size + olderHashSegs.size) +
-            (mimes.sumOf { 40L + 2 * it.length } + segNames.sumOf { 40L + 2 * it.length })
+            4L * (widths.size + heights.size + mimeOf.size + olders.size + segs.size + hashSegs.size + byId.size + olderOwner.size + olderSegs.size + olderHashSegs.size + folderOf.size) +
+            (mimes.sumOf { 40L + 2 * it.length } + segNames.sumOf { 40L + 2 * it.length }) + marks.memoryBytes
 
     internal companion object {
         const val ID = CloudFormat.ID_BYTES
@@ -157,4 +162,29 @@ class PackedRows internal constructor(
             return 0
         }
     }
+}
+
+/**
+ * Whether a folder of the rows is marked private now (the screens' marks), for [PackedRows.isPrivate]. With [marks] (the set of marked folder keys as it
+ * is now, a new set at every change) each folder is looked up once per set and kept until the set changes; without it [marked] is asked at every call
+ * (one look-up in the store's set), since an answer could not be told stale. Either way a mark made at any time applies to the next call.
+ */
+internal class FolderMarks(
+    /** The rows' distinct folders, as the entries name them (no file name): what a row's folder number points into. */
+    private val folders: Array<String>,
+    private val marked: (String) -> Boolean,
+    private val marks: (() -> Set<String>)? = null,
+) {
+    private class Seen(val marks: Set<String>, val answers: BooleanArray)
+
+    @Volatile private var seen: Seen? = null
+
+    fun isMarked(folder: Int): Boolean {
+        val source = marks ?: return marked(folders[folder])
+        val now = source()
+        val s = seen?.takeIf { it.marks === now } ?: Seen(now, BooleanArray(folders.size) { folders[it] in now }).also { seen = it }
+        return s.answers[folder]
+    }
+
+    val memoryBytes: Long get() = folders.sumOf { 40L + 2 * it.length } + folders.size
 }

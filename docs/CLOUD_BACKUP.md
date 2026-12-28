@@ -833,7 +833,7 @@ the flag (the 30 s wait the stop order avoids).
 ### 13.7 The fix round: engine and restore
 
 What three reviews found in the engine and the restore, and what changed. Every change has a JVM test that fails without it (mutation-checked:
-79 mutants, all killed). Nothing here was seen on a phone or an emulator: the restore notification's tap, the late-start pause and the
+88 mutants, all killed). Nothing here was seen on a phone or an emulator: the restore notification's tap, the late-start pause and the
 Continue that lands while the run before is still ending are checked in code only.
 
 - **Names only from a list read whole** (`LibraryIndex.entryOrThrow`): a part that cannot be opened, or a list that was not read, throws; the
@@ -852,6 +852,11 @@ Continue that lands while the run before is still ending are checked in code onl
 - **Closing**: a scope's end closes the reader at once and wipes its keys on a thread of its own; a far seek's abandoned client stops at its
   next look, even inside a `Retry-After` wait.
 - **Thumbnails**: a trim goes down to 90% of the cap, each file read once.
+- **Private folders marked during a visit**: a row keeps its folder as a number into the list's distinct folders (about 4 bytes a row), and
+  `isPrivate` asks the marks as they are now; the backup's own mark (v1's `p`) stays a reason. The store of the marks is one per process
+  (`PrivateFoldersStore.of`), so the cloud library sees a mark the moment it is made. Given the set of marks (`LibraryIndex(privateMarks = ...)`)
+  each folder is looked up once per change; without it, once per look (one set look-up). 100,000 rows in 5,000 folders stay under 16 MB.
+- **Setup and a restore that did not stop**: "The restore did not stop. Try again." (`RestoreDidNotStop`), not the words about free space.
 - **Restore, the ledger row**: saved with the row as published (`shown`: media id, size, modified time); a resume records it only when the row
   is still exactly that, and a kill between the publish and its save gives no row (the next backup uploads that file once more, never an
   edit left out). The cross-run hash set is gone: a restored file deleted since does not make a later entry of the same bytes "on this phone".

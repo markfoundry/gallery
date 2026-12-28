@@ -28,6 +28,7 @@ class CloudSetupFlowTest {
     private val device = FakeDeviceKey()
     private var keystoreBroken = false
     private var ledgerFull = false
+    private var restoreStuck = false
 
     /** The phone's key, which can be made to fail the way the Keystore does (a `ProviderException`, which is not a `GeneralSecurityException`). */
     private val phoneKey = object : com.markfoundry.gallery.vault.DeviceKey {
@@ -63,6 +64,7 @@ class CloudSetupFlowTest {
             },
             forgetLedger = {
                 if (ledgerFull) throw com.markfoundry.gallery.backup.LedgerFull()
+                if (restoreStuck) throw RestoreDidNotStop()
                 ledgerCleared += it
                 events += "ledger"
             },
@@ -270,6 +272,24 @@ class CloudSetupFlowTest {
         ledgerFull = false
         val again = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
         assertTrue(flow.finishExisting(again, pending.code.text) is CloudSetupFlow.Finished.Done)
+    }
+
+    @Test
+    fun aRestoreThatDidNotStopSaysSoAndLosesNothing() {
+        secrets.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/")
+        val before = secretsFile.readBytes()
+        val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
+        val pending = flow.newCode(look)
+        restoreStuck = true
+        val r = flow.finishNew(pending, pending.code.lastFour) as CloudSetupFlow.Finished.Problem
+        assertEquals("its own words, not the ones about room", CloudSetupFlow.RESTORE_DID_NOT_STOP.title, r.title)
+        assertTrue(r.body.startsWith("The restore did not stop. Try again."))
+        assertFalse("nothing about space", r.body.contains("space"))
+        assertArrayEquals("the old secrets are as they were", before, secretsFile.readBytes())
+        assertEquals("the old journal and state are as they were", 0, forgotten)
+        restoreStuck = false
+        val again = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
+        assertTrue("Try again works", flow.finishExisting(again, pending.code.text) is CloudSetupFlow.Finished.Done)
     }
 
     @Test

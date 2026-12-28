@@ -365,6 +365,8 @@ class CloudSetupFlow(
                 if (clearLocal) forgetLocal()
                 keepChoices(a.config.withConsent(true))
             } ?: return Finished.Cancelled
+        } catch (e: RestoreDidNotStop) {
+            return RESTORE_DID_NOT_STOP
         } catch (e: IOException) {
             return COULD_NOT_KEEP
         } catch (e: LedgerFull) {
@@ -383,6 +385,12 @@ class CloudSetupFlow(
         val COULD_NOT_KEEP = Finished.Problem(
             "Could not keep the key on this phone",
             "Free up some space and set up again. The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again.",
+        )
+
+        /** A restore from a bucket was still ending its step after the wait: nothing was kept or cleared, and the backup was stopped as for any keep. */
+        val RESTORE_DID_NOT_STOP = Finished.Problem(
+            "The restore did not stop",
+            "The restore did not stop. Try again. Nothing was set up yet. The backup that was running was stopped: Back up now starts it again.",
         )
 
         /** The words of the refusal (and of CloudText.STOP_USING_FIRST, its drive twin): what Stop using asks about, and why it comes first. */

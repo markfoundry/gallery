@@ -9,7 +9,16 @@ import java.util.concurrent.Executor
 object PrivateFoldersStore {
     const val FILE_NAME = "private_folders.json"
 
-    fun of(context: Context): JsonFileState<PrivateFolders> = at(File(context.applicationContext.filesDir, FILE_NAME))
+    private val shared = java.util.concurrent.ConcurrentHashMap<String, JsonFileState<PrivateFolders>>()
+
+    /**
+     * The one store of this process: every screen and reader (the blur, the cloud library, Free up space) sees a mark the moment it is made,
+     * instead of the file as it was when it asked.
+     */
+    fun of(context: Context): JsonFileState<PrivateFolders> {
+        val file = File(context.applicationContext.filesDir, FILE_NAME)
+        return shared.computeIfAbsent(file.absolutePath) { at(file) }
+    }
 
     /** A file from a newer version (a higher "version") is read but never written over; a damaged one is kept as .bak. */
     internal fun at(file: File, writer: Executor = JsonFileState.SHARED_WRITER): JsonFileState<PrivateFolders> =
