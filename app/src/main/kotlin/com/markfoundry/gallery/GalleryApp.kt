@@ -8,11 +8,13 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
+import com.markfoundry.gallery.backup.cloud.restore.RestoreWiring
 import com.markfoundry.gallery.domain.DatePatterns
 import com.markfoundry.gallery.icon.AppIconSwitcher
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.MemoryPolicy
 import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.ui.cloudlib.workerRestoreList
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.thumbs.MediaThumbFetcher
 import com.markfoundry.gallery.ui.thumbs.MediaThumbKeyer
@@ -31,6 +33,8 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
         AppIconSwitcher.watchActivityStarts(this)
         // The cloud library: decrypted chunks a killed process left open are deleted, on a thread of their own.
         CloudCaches.sweepAtStart(this)
+        // A restore names its files from the bucket's own list (the library's index), also in a process no screen of the library ever opened.
+        RestoreWiring.list = ::workerRestoreList
     }
 
     /**

@@ -1,0 +1,526 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import android.content.Context
+import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.CloudSession
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.ChunkSource
+import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
+import com.markfoundry.gallery.backup.cloud.library.CloudCaches
+import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
+import com.markfoundry.gallery.backup.cloud.library.CloudOriginals
+import com.markfoundry.gallery.backup.cloud.library.CloudReader
+import com.markfoundry.gallery.backup.cloud.library.DeviceLink
+import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
+import com.markfoundry.gallery.backup.cloud.library.LibraryRestoreList
+import com.markfoundry.gallery.backup.cloud.library.LibraryRows
+import com.markfoundry.gallery.backup.cloud.library.LibraryState
+import com.markfoundry.gallery.backup.cloud.library.OpenResult
+import com.markfoundry.gallery.backup.cloud.library.OpenWhy
+import com.markfoundry.gallery.backup.cloud.library.OriginalOpener
+import com.markfoundry.gallery.backup.cloud.library.PackedRows
+import com.markfoundry.gallery.backup.cloud.library.PhonePlace
+import com.markfoundry.gallery.backup.cloud.library.SegmentCache
+import com.markfoundry.gallery.backup.cloud.library.ThumbResult
+import com.markfoundry.gallery.backup.cloud.library.ThumbSource
+import com.markfoundry.gallery.backup.cloud.library.ThumbStore
+import com.markfoundry.gallery.backup.cloud.library.VideoHandle
+import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
+import com.markfoundry.gallery.backup.cloud.restore.ChunkBucket
+import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
+import com.markfoundry.gallery.backup.cloud.restore.PhoneSide
+import com.markfoundry.gallery.backup.cloud.restore.RestoreList
+import com.markfoundry.gallery.backup.cloud.restore.RestoreQueueFile
+import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
+import com.markfoundry.gallery.data.PrivateFoldersStore
+import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.vault.Rng
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** A read-only session of the destination for one visit, or why there is none (no key, connections off, a destination that is not valid). */
+sealed interface LibraryOpen {
+    class Ready(val reader: CloudReader) : LibraryOpen
+    class Cannot(val why: CloudWhy) : LibraryOpen
+}
+
+/**
+ * What a visit is made of: a read-only session of the bucket and the engine's pieces over it. The phone's are [PhoneLibraryParts]; the tests
+ * and the debug harness give their own (a fake bucket, a bucket held in memory).
+ */
+interface LibraryParts {
+    /** A read-only session of the destination, closed when [scope] ends; or why there is none. Reads the saved files: off the main thread. */
+    fun open(scope: CoroutineScope): LibraryOpen
+    fun index(reader: CloudReader): LibraryIndex
+    fun thumbs(reader: CloudReader): ThumbStore
+    fun originals(reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals
+
+    /** "Already on this phone" for the marks and Info ([cheapMatch]), with the ledger as it is now; null when the phone cannot be asked. Blocking. */
+    fun match(reader: CloudReader): LocalMatch?
+
+    /** "Clear saved copies" while there is no session (the bucket cannot be used now): the saved list and the saved thumbnails go all the same. */
+    fun forgetSaved()
+}
+
+/**
+ * The Cloud library of the bucket that is the destination now (design 3.1 to 3.4): **one visit** of the library screen and its viewer, the real
+ * [CloudLibrary] behind both. A visit holds one read-only session ([CloudSession.reader]) at a time, closed (every request in flight ends, the keys
+ * are wiped) when no screen of the visit is on ([screenStopped]) and opened again at the next need; [end] closes it for good when the library is
+ * left. Over the session: the bucket's list ([LibraryIndex], its sealed copies in `no_backup/cloud-library`), the thumbnails ([ThumbStore]) and the
+ * originals ([CloudOriginals]).
+ *
+ * - **State** (the index builder's mapping): the list saved on this phone at once, then the bucket's parts as they come ([LibraryState.Reading]);
+ *   a visit that ended is Ready; no network, Offline with what is saved; mobile data not allowed, NeedsMeteredOk; a bucket that did not answer,
+ *   Refused(NO_CONNECTION) with what is saved; a refusal, Refused(why) with nothing.
+ * - **Mobile data** (owner decision 1): nothing is fetched on it until "Use mobile data this time"; the tap then holds for the list and the
+ *   thumbnails until the library is left (a trip to the viewer does not ask again). An original asks for its own tap every time; this never
+ *   gives it one.
+ * - **On this phone**: the rows are marked with the cheap tiers only (A, the ledger; B, the id a backup would give a library file now), read once
+ *   a visit off the main thread; a phone that cannot be asked marks nothing.
+ *
+ * Network state is read only through [DeviceLink] (ui/models/DeviceConditions). Nothing here writes to the bucket; logs say counts and states only.
+ */
+class BucketLibrary(
+    private val parts: LibraryParts,
+    private val now: () -> Long = System::currentTimeMillis,
+) : CloudLibrary {
+    private val _state = MutableStateFlow<LibraryState>(LibraryState.Idle)
+    override val state: StateFlow<LibraryState> = _state.asStateFlow()
+
+    /** The visit's own: every session's job is a child of it. */
+    private val visitJob = SupervisorJob()
+    private val lock = Any()
+    private var session: Session? = null
+    private var screens = 0
+    private var ended = false
+
+    /** Why there is no session, when the last try to open one could not. */
+    @Volatile private var cannot: CloudWhy? = null
+
+    /** "Use mobile data this time" was tapped in this visit: it holds for the list and the thumbnails until the library is left. */
+    @Volatile var meteredAllowed = false
+        private set
+
+    /** Bumped by every read and by Clear: what an older read finds later (its lanes report on threads of their own) is not shown. */
+    private var generation = 0L
+    private var reading: Job? = null
+
+    /** When the list was last checked against the bucket in this visit. */
+    @Volatile private var freshAtMs = 0L
+
+    /** Sizes of entries the rows on screen do not name (a viewer that came back after the process was ended, before the list did). */
+    private val sizes = ConcurrentHashMap<String, Long>()
+
+    private class Session(val reader: CloudReader, val job: Job, val index: LibraryIndex, val thumbs: ThumbStore, val originals: CloudOriginals) {
+        /** The index holds a list to read names from (a read of this session, or the saved list). */
+        @Volatile var primed = false
+        val priming = Mutex()
+
+        /** The newest read's "already on this phone" (one per read: the ledger may have changed since). */
+        val match = AtomicReference<LocalMatch?>(null)
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- the visit and its screens
+
+    /** A screen of the visit (the library, the viewer) came on. */
+    fun screenStarted() {
+        synchronized(lock) { screens++ }
+    }
+
+    /** A screen of the visit went off. With none on, the session closes: every request in flight ends and the keys are wiped. */
+    fun screenStopped() {
+        val closing = synchronized(lock) {
+            screens = (screens - 1).coerceAtLeast(0)
+            if (screens == 0) session.also { session = null } else null
+        }
+        closing?.job?.cancel()
+    }
+
+    /** The library was left: the session closes and nothing of this visit runs on. */
+    fun end() {
+        val closing = synchronized(lock) {
+            ended = true
+            session.also { session = null }
+        }
+        closing?.job?.cancel()
+        visitJob.cancel()
+    }
+
+    /** The visit's session, opened when there is none. Null when the bucket cannot be read now ([cannot] says why) or the visit is over. Blocking. */
+    private fun session(): Session? = synchronized(lock) {
+        if (ended) return null
+        session?.takeUnless { it.reader.closed }?.let { return it }
+        val job = Job(visitJob)
+        when (val opened = parts.open(CoroutineScope(job + Dispatchers.IO))) {
+            is LibraryOpen.Cannot -> {
+                job.cancel()
+                cannot = opened.why
+                Log.i(TAG, "session: cannot, why=${opened.why}")
+                null
+            }
+            is LibraryOpen.Ready -> {
+                cannot = null
+                val r = opened.reader
+                Session(r, job, parts.index(r), parts.thumbs(r), parts.originals(r, ::sizeOf)).also { session = it }
+            }
+        }
+    }
+
+    /** Why nothing can be had now: the visit is over, or the bucket refuses (the reason beside it). */
+    private fun whyNot(): Pair<OpenWhy, CloudWhy?> = synchronized(lock) { if (ended) OpenWhy.CLOSED to null else OpenWhy.REFUSED to (cannot ?: CloudWhy.NO_SECRETS) }
+
+    // ------------------------------------------------------------------------------------------------------------- the list
+
+    override fun read(scope: CoroutineScope, allowMetered: Boolean) {
+        if (allowMetered) meteredAllowed = true
+        val gen: Long
+        val before: Job?
+        synchronized(lock) {
+            val s = _state.value
+            // A list checked against the bucket a moment ago in this visit is not listed again because a screen came back on (the viewer closed, a turn).
+            if (!allowMetered && s is LibraryState.Ready && s.fresh && now() - freshAtMs < RECHECK_MS) return
+            gen = ++generation
+            before = reading
+        }
+        val job = scope.launch(Dispatchers.IO) {
+            // One read at a time: the one before ends first (its last request comes back, its lanes stop).
+            before?.cancelAndJoin()
+            visit(gen)
+        }
+        synchronized(lock) { if (generation == gen) reading = job }
+    }
+
+    private suspend fun visit(gen: Long) = coroutineScope {
+        val s = session()
+        if (s == null) {
+            synchronized(lock) { cannot.takeUnless { ended } }?.let { emit(gen, LibraryState.Refused(it)) }
+            return@coroutineScope
+        }
+        val allow = meteredAllowed
+        // The marks are read beside the list: the whole library once, and an HMAC per file (well under a second for 60,000).
+        val match = async(Dispatchers.IO) { parts.match(s.reader).also { s.match.set(it) } }
+        // Offline or on mobile data the visit's own answer is at once and brings the saved list (merged once): no "Checking" for that moment.
+        val asks = s.reader.gate(allow) == null
+        val before = _state.value
+        var shown: LibraryRows? = CloudViewerModel.rowsOf(before)
+        var savedAt = savedAtOf(before)
+        // The first read of a visit shows the list saved on this phone at once while the bucket is asked what is new.
+        if (shown == null && asks) {
+            s.index.saved()?.let { saved ->
+                s.primed = true
+                shown = marked(saved.rows, ready(match))
+                savedAt = saved.savedAtMs
+            }
+        }
+        val first = shown == null
+        val going = AtomicReference(LibraryState.Reading(0, 0, shown, savedAt))
+        if (asks) emit(gen, going.get())
+        val v = s.index.visit(
+            allow,
+            progress = { done, total -> emit(gen, going.updateAndGet { it.copy(done = done, total = total) }) },
+            // A first read shows the tiles of the parts that came (a list that was saved shows whole, and changes only at the end).
+            partial = if (first) {
+                { rows ->
+                    s.primed = true
+                    val m = marked(rows, ready(match))
+                    emit(gen, going.updateAndGet { it.copy(rows = m) })
+                }
+            } else {
+                null
+            },
+        )
+        val saved = when (v) {
+            is LibraryIndex.Visit.Offline -> v.saved
+            is LibraryIndex.Visit.NeedsMetered -> v.saved
+            is LibraryIndex.Visit.Unreachable -> v.saved
+            else -> null
+        }
+        // A saved list a visit merged is the index's list to read names from.
+        if (saved != null || v is LibraryIndex.Visit.Done) s.primed = true
+        val savedRows = saved?.rows?.let { marked(it, match.await()) }
+        val end: LibraryState? = when (v) {
+            is LibraryIndex.Visit.Done -> {
+                freshAtMs = now()
+                LibraryState.Ready(marked(v.rows, match.await()), v.health, v.savedAtMs, fresh = true)
+            }
+            is LibraryIndex.Visit.Offline -> LibraryState.Offline(savedRows, saved?.savedAtMs ?: 0)
+            is LibraryIndex.Visit.NeedsMetered -> LibraryState.NeedsMeteredOk(v.estimateBytes, savedRows, saved?.savedAtMs ?: 0)
+            // The bucket did not answer: Try again, with what is saved meanwhile.
+            is LibraryIndex.Visit.Unreachable -> LibraryState.Refused(CloudWhy.NO_CONNECTION, savedRows, saved?.savedAtMs ?: 0)
+            // Not this phone's backup, a newer format, the key, the consent: nothing of it is shown.
+            is LibraryIndex.Visit.Refused -> LibraryState.Refused(v.why)
+            // The screen went off or the visit ended: what is shown stays (the next read starts again from it).
+            LibraryIndex.Visit.Closed -> null
+        }
+        if (end != null) emit(gen, end)
+        match.cancel()
+        Log.i(TAG, "visit: ${v.javaClass.simpleName}, rows ${end?.let(CloudViewerModel::rowsOf)?.size ?: 0}")
+    }
+
+    private fun emit(gen: Long, state: LibraryState) {
+        synchronized(lock) {
+            if (gen == generation) _state.value = state
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- names, on demand
+
+    override suspend fun details(id: String): CloudEntry? = withContext(Dispatchers.IO) {
+        val s = session() ?: return@withContext null
+        entryOf(s, id)
+    }
+
+    override suspend fun olderCopies(id: String): List<CloudEntry> = withContext(Dispatchers.IO) {
+        val s = session() ?: return@withContext emptyList()
+        prime(s)
+        s.index.olderCopies(id)
+    }
+
+    override suspend fun phonePlace(id: String): PhonePlace = withContext(Dispatchers.IO) {
+        val s = session() ?: return@withContext PhonePlace.NotChecked
+        val entry = entryOf(s, id) ?: return@withContext PhonePlace.NotChecked
+        val m = s.match.get() ?: parts.match(s.reader)?.also { s.match.compareAndSet(null, it) } ?: return@withContext PhonePlace.NotChecked
+        // Info is asked for one file: the content tier too (one or two local reads per same-size file, at most 8).
+        synchronized(m) { m.place(entry, byContent = true) }
+    }
+
+    /** The entry of [id] from the session's index; a session that read no list yet (a screen that came back after the process ended) reads the saved one first. */
+    private suspend fun entryOf(s: Session, id: String): CloudEntry? {
+        prime(s)
+        return s.index.entry(id)
+    }
+
+    private suspend fun prime(s: Session) {
+        if (s.primed) return
+        s.priming.withLock {
+            if (s.primed) return
+            s.index.saved()
+            s.primed = true
+        }
+    }
+
+    override suspend fun clearSaved() {
+        val before = synchronized(lock) {
+            generation++
+            reading.also { reading = null }
+        }
+        before?.cancelAndJoin()
+        withContext(Dispatchers.IO) {
+            val s = session()
+            if (s != null) {
+                s.index.clear()
+                s.thumbs.clear()
+                s.primed = false
+            } else {
+                parts.forgetSaved()
+            }
+        }
+        sizes.clear()
+        synchronized(lock) {
+            freshAtMs = 0
+            _state.value = LibraryState.Idle
+        }
+    }
+
+    /** The list's size of [id]: the rows on screen, else what [knowSize] found in the index. Null: the list does not name it. */
+    private fun sizeOf(id: String): Long? {
+        val rows = CloudViewerModel.rowsOf(_state.value)
+        val row = rows?.indexOf(id) ?: -1
+        return if (row >= 0) rows!!.sizeBytes(row) else sizes[id]
+    }
+
+    private suspend fun knowSize(s: Session, id: String) {
+        val rows = CloudViewerModel.rowsOf(_state.value)
+        if ((rows?.indexOf(id) ?: -1) >= 0 || sizes.containsKey(id)) return
+        entryOf(s, id)?.let { sizes[id] = it.size }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- thumbnails and originals
+
+    /** The tap of this visit holds for every thumbnail of it (the library's and the viewer's posters). */
+    override val thumbs: ThumbSource = object : ThumbSource {
+        override suspend fun jpeg(id: String, allowMetered: Boolean): ThumbResult {
+            val s = withContext(Dispatchers.IO) { session() } ?: return whyNot().let { ThumbResult.Unavailable(it.first, it.second) }
+            return s.thumbs.jpeg(id, allowMetered || meteredAllowed)
+        }
+    }
+
+    /** Originals ask for their own tap on mobile data (once per file, with its size): the visit's tap is not passed on. */
+    override val originals: OriginalOpener = object : OriginalOpener {
+        override suspend fun photo(id: String, allowMetered: Boolean, progress: (done: Long, total: Long) -> Unit): OpenResult = withContext(Dispatchers.IO) {
+            val s = session() ?: return@withContext whyNot().let { OpenResult.Failed(it.first, it.second) }
+            knowSize(s, id)
+            s.originals.photo(id, allowMetered, progress)
+        }
+
+        override fun video(id: String, allowMetered: Boolean): VideoHandle = LazyVideo(id, allowMetered)
+    }
+
+    /**
+     * A video whose session is had on the player's loading thread (the viewer binds it on the main thread, and a session reads saved files). A
+     * session that closed while the video stayed open (the app went to the background and came back) is replaced at the next read: the video goes
+     * on from the chunks it kept, and fetches the rest through the new one.
+     */
+    private inner class LazyVideo(private val id: String, private val allowMetered: Boolean) : VideoHandle {
+        override val uri: String = "${CloudOriginals.SCHEME}://" + CloudKeys.hex(Rng.bytes(8))
+        @Volatile private var ended = false
+        private var real: VideoHandle? = null
+        private var from: Session? = null
+
+        @Synchronized
+        private fun current(): VideoHandle {
+            if (ended) throw ChunkSourceException(OpenWhy.CLOSED)
+            val r = real
+            if (r != null && from?.reader?.closed == false) return r
+            r?.close()
+            val s = session() ?: whyNot().let { throw ChunkSourceException(it.first, it.second) }
+            runBlocking { knowSize(s, id) }
+            return s.originals.video(id, allowMetered).also {
+                real = it
+                from = s
+            }
+        }
+
+        private inline fun <T> reading(block: (ChunkSource) -> T): T {
+            val r = current()
+            return try {
+                block(r.source)
+            } catch (e: ChunkSourceException) {
+                // Closed under it, by the visit's session and not by the viewer: once more through a new session.
+                if (e.why != OpenWhy.CLOSED || ended || from?.reader?.closed != true) throw e
+                block(current().source)
+            }
+        }
+
+        override val source: ChunkSource = object : ChunkSource {
+            override fun open(): Long = reading { it.open() }
+
+            override fun read(position: Long, buffer: ByteArray, offset: Int, length: Int): Int = reading { it.read(position, buffer, offset, length) }
+        }
+
+        override fun close() {
+            ended = true
+            synchronized(this) { real.also { real = null } }?.close()
+        }
+    }
+
+    companion object {
+        /** A list checked this long ago in the same visit is not listed again when a screen comes back on. */
+        const val RECHECK_MS = 60_000L
+        private const val TAG = "CloudLibrary"
+
+        private fun savedAtOf(state: LibraryState): Long = when (state) {
+            LibraryState.Idle -> 0
+            is LibraryState.Reading -> state.savedAtMs
+            is LibraryState.Ready -> state.savedAtMs
+            is LibraryState.Offline -> state.savedAtMs
+            is LibraryState.NeedsMeteredOk -> state.savedAtMs
+            is LibraryState.Refused -> state.savedAtMs
+        }
+
+        @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+        private fun ready(match: kotlinx.coroutines.Deferred<LocalMatch?>): LocalMatch? = if (match.isCompleted && !match.isCancelled) match.getCompleted() else null
+
+        /** [rows] with exactly the files the cheap tiers find on this phone marked; as they are when [match] is null (not read yet, or cannot be). */
+        internal fun marked(rows: PackedRows, match: LocalMatch?): PackedRows {
+            if (match == null) return rows
+            val here = ArrayList<String>()
+            synchronized(match) {
+                for (i in 0 until rows.size) {
+                    val id = rows.id(i)
+                    if (match.isHereCheaply(id)) here += id
+                }
+            }
+            return rows.withOnPhone(here)
+        }
+
+        /**
+         * A [LocalMatch] for the marks and Info over [phone], with its library read once now (a failure is kept, so a phone that cannot be asked is
+         * asked once, not once per row); null when the library cannot be read.
+         */
+        fun cheapMatch(phone: PhoneSide, records: Map<String, BackupRecord>, idOf: (BackupSource) -> String): LocalMatch? {
+            val once = LibraryOnce(phone)
+            val match = LocalMatch(once, records, idOf)
+            // The library and the id of every file are made on the first look.
+            match.isHereCheaply("")
+            return if (once.read) match else null
+        }
+    }
+}
+
+/** [phone] whose library is read once: the answer (or the failure) is kept for the life of one match. */
+private class LibraryOnce(private val phone: PhoneSide) : PhoneSide by phone {
+    private val library: Result<List<BackupSource>> by lazy { runCatching { phone.library() } }
+
+    val read: Boolean get() = library.isSuccess
+
+    override fun library(): List<BackupSource> = library.getOrElse { throw it as? IOException ?: IOException("the library could not be read", it) }
+}
+
+/**
+ * The restore run's list (`RestoreWiring.list`, set at app start): the library's index over the run's own session and the saved list of its
+ * destination, read on mobile data only when this restore allowed it. Reads the queue file: the run's thread.
+ */
+fun workerRestoreList(context: Context, reader: CloudReader): RestoreList {
+    val allowMetered = RestoreQueueFile(RestoreScheduler.queueFile(context), reader.stamp).load()?.allowMetered == true
+    return LibraryRestoreList(LibraryIndex(reader, PhoneLibraryParts.segments(context, reader.stamp)), allowMetered)
+}
+
+/** The phone's own parts of a visit: the saved choices and secrets, this phone's caches, its library and the backup ledger. */
+class PhoneLibraryParts(context: Context) : LibraryParts {
+    private val app = context.applicationContext
+
+    override fun open(scope: CoroutineScope): LibraryOpen = when (val made = CloudSession.reader(app, scope) { DeviceLink.now(app) }) {
+        is CloudSession.ReaderMade.Ready -> LibraryOpen.Ready(made.reader)
+        is CloudSession.ReaderMade.Cannot -> LibraryOpen.Cannot(made.why)
+    }
+
+    override fun index(reader: CloudReader): LibraryIndex {
+        val folders = PrivateFoldersStore.of(app)
+        return LibraryIndex(reader, segments(app, reader.stamp), privateFolder = { folders.flow.value.isMarked(it) })
+    }
+
+    override fun thumbs(reader: CloudReader): ThumbStore = CloudCaches.thumbs(app, reader)
+
+    override fun originals(reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals = CloudCaches.originals(app, reader, sizeOf)
+
+    override fun match(reader: CloudReader): LocalMatch? = try {
+        BucketLibrary.cheapMatch(AndroidRestorePhone(app), BackupStores.ledger(app).records(reader.targetId), ChunkBucket(reader)::idOf)
+    } catch (e: IOException) {
+        null
+    }
+
+    override fun forgetSaved() {
+        File(app.noBackupFilesDir, SegmentCache.ROOT).deleteRecursively()
+        ThumbStore.forget(CloudCaches.thumbsRoot(app))
+    }
+
+    companion object {
+        /** The library's saved list of [stamp]'s destination (`no_backup/cloud-library`), measured against that folder's own free space. */
+        fun segments(context: Context, stamp: String): SegmentCache {
+            val dir = context.applicationContext.noBackupFilesDir
+            return SegmentCache(File(dir, SegmentCache.ROOT), stamp) { dir.usableSpace }
+        }
+    }
+}

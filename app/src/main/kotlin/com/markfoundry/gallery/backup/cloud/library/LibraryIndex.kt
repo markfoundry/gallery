@@ -63,8 +63,20 @@ class LibraryIndex(
         data object Closed : Visit
     }
 
-    /** The rows last handed out and the segments that could not be kept on the disk (read from memory): what [entry] reads from. */
-    private class Snapshot(val rows: PackedRows, val memory: Map<String, ByteArray>)
+    /**
+     * The rows last handed out and the segments that could not be kept on the disk (read from memory): what [entry] reads from. [parsed] holds the
+     * entries of the last few segments opened for a name, so the restore sheet's check of a selection (one look-up per id, the ids in the list's
+     * order) opens each segment once, not once per id. In memory only, and gone with the snapshot.
+     */
+    private class Snapshot(val rows: PackedRows, val memory: Map<String, ByteArray>) {
+        val parsed = object : LinkedHashMap<Int, Map<String, List<CloudEntry>>>(PARSED_SEGMENTS, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Map<String, List<CloudEntry>>>?): Boolean = size > PARSED_SEGMENTS
+        }
+    }
+
+    /** Segments opened and parsed for a name since this index was made (tests). */
+    @Volatile internal var segmentsParsed = 0
+        private set
 
     /** Why the lanes stopped. */
     private sealed interface Halt {
@@ -278,15 +290,21 @@ class LibraryIndex(
 
     private fun readEntry(snap: Snapshot, at: PackedRows.Where): CloudEntry? {
         val entries = try {
-            listOf(at.seg, at.hashSeg).filter { it >= 0 }.distinct().sorted().flatMap { si ->
-                val plain = plainOf(snap.rows.segNames[si], snap.memory)?.let(CloudEntry.Companion::parseSegment)
-                plain?.entries?.filter { it.id == at.id } ?: emptyList()
-            }
+            listOf(at.seg, at.hashSeg).filter { it >= 0 }.distinct().sorted().flatMap { si -> entriesOf(snap, si)[at.id].orEmpty() }
         } catch (_: InterruptedIOException) {
             return null
         }
         // The same merge as the whole list, over the two segments that hold the winner and the hash: the same entry comes out.
         return CloudEntry.merge(entries).firstOrNull()
+    }
+
+    /** The entries of segment [si] of [snap] by id, in the segment's order: from the last few parsed, else opened now. Empty when it does not open. */
+    private fun entriesOf(snap: Snapshot, si: Int): Map<String, List<CloudEntry>> {
+        synchronized(snap.parsed) { snap.parsed[si] }?.let { return it }
+        segmentsParsed++
+        val byId = plainOf(snap.rows.segNames[si], snap.memory)?.let(CloudEntry.Companion::parseSegment)?.entries?.groupBy { it.id } ?: emptyMap()
+        synchronized(snap.parsed) { snap.parsed[si] = byId }
+        return byId
     }
 
     /** "Clear saved copies": the saved list goes (the bucket is not touched); the next visit reads it again. */
@@ -298,6 +316,9 @@ class LibraryIndex(
     companion object {
         /** Segments fetched at the same time. */
         const val LANES = 4
+
+        /** Parsed segments kept for name look-ups (see [Snapshot.parsed]). */
+        internal const val PARSED_SEGMENTS = 4
         private const val X = "x/"
         private const val LIST_PAGE = 1000
         private const val PARTIAL_FROM = 4
