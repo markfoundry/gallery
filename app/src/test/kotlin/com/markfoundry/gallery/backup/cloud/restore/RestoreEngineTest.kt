@@ -211,6 +211,19 @@ class RestoreEngineTest {
     // ------------------------------------------------------------------------------------------------------------- every reason
 
     @Test
+    fun aFileShownWithAnotherSizeIsNeverDeletedAndGetsNoLedgerRow() {
+        val a = put(1, plain(500, 1))
+        phone.shownSizeOff = 1
+        begin(a)
+        val end = run()
+        assertEquals(mapOf(RestoreWhy.NOT_WRITTEN to 1), end.failed)
+        assertFalse("a shown file is never asked to be deleted", "delete" in phone.events)
+        assertEquals("it stays on the phone", 1, phone.copiesOf(plains.getValue(a.id)).size)
+        assertTrue("nothing says it is backed up", rowsFor(a).isEmpty())
+        assertTrue("and nothing is left to delete later", queue().load()!!.orphans.isEmpty())
+    }
+
+    @Test
     fun aDamagedOrMissingObjectFailsAloneAndLeavesNothingBehind() {
         val ok = put(1, plain(2 * c + 10, 1))
         val tampered = put(2, plain(2 * c + 10, 2)).also { tamper(it, 1) }

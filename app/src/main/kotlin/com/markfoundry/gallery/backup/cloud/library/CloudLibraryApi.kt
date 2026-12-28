@@ -362,7 +362,10 @@ enum class RestoreWhy {
     /** Not in the bucket any more. */
     MISSING,
 
-    /** The phone did not let the file be written (or published). */
+    /**
+     * The phone did not let the file be written (or published), or showed it with another size than its own: such a file stays where it is,
+     * never deleted, and gets no ledger row (the next backup takes it as a new file).
+     */
     NOT_WRITTEN,
 }
 

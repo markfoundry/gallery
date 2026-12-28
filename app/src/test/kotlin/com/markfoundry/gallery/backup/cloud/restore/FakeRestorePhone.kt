@@ -139,6 +139,9 @@ open class FakeRestorePhone : PhoneSide {
     var createFails = false
     var publishFails = false
 
+    /** The size a publish reads back differs from the file's by this much (a phone that shows the file otherwise). */
+    var shownSizeOff = 0L
+
     /** A cut that does nothing (a phone port whose truncate is lost). */
     var cutIgnored = false
 
@@ -194,7 +197,7 @@ open class FakeRestorePhone : PhoneSide {
         while (name.lowercase(Locale.ROOT) in taken) name = p.name.substringBeforeLast('.') + " (${n++})" + (if ('.' in p.name) "." + p.name.substringAfterLast('.') else "")
         val row = add(name, p.bytes, folder = p.folder, modifiedMs = nowMs, takenMs = p.takenMs, mime = p.mime)
         published[uri] = row.mediaId
-        return publishedRow(row.mediaId)
+        return publishedRow(row.mediaId).let { it.copy(sizeBytes = it.sizeBytes + shownSizeOff) }
     }
 
     override fun delete(uri: String) {
