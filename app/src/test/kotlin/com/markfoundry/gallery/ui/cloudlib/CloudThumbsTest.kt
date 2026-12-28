@@ -112,6 +112,23 @@ class CloudThumbsTest {
 
     // ---- what is asked of the bucket
 
+    /**
+     * The viewer's loader follows the visit's rule; only the page whose own file the user allowed on mobile data asks for its poster over it too, so a
+     * neighbouring poster is not loaded on mobile data by that page's tap. The picture is the same, so the key is too.
+     */
+    @Test
+    fun aPicturesOwnMobileDataTapAsksWithItAndOnlyForIt() = runBlocking {
+        val source = CountingSource(ThumbResult.None)
+        CloudThumbs.fetch(base.copy(meteredOk = true), LaneGate(4), { true }, source, allowMetered = false)
+        assertEquals(1, source.lastMetered.get())
+        CloudThumbs.fetch(base, LaneGate(4), { true }, source, allowMetered = false)
+        assertEquals("a neighbour: the loader's rule", 0, source.lastMetered.get())
+        assertEquals(base.cacheKey, base.copy(meteredOk = true).cacheKey)
+        val viewer = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudViewer.kt" }.second)
+        assertTrue("the viewer's loader takes no page's tap", viewer.contains("rememberCloudImageLoader(library.thumbs, allowMetered = false, epoch = 0, awake = awake)"))
+        assertEquals("each poster carries its own page's tap", 2, Regex("""paper, ink, meteredOk = allow\)""").findAll(viewer).count())
+    }
+
     @Test
     fun aRowWithNoThumbnailAsksNothing() = runBlocking {
         val source = CountingSource()

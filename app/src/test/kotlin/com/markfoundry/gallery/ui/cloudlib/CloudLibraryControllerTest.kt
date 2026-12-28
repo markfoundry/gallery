@@ -80,6 +80,22 @@ class CloudLibraryControllerTest {
         assertEquals(listOf(false, true, true), library.reads.map { it.second })
     }
 
+    /**
+     * The library screen is made again after a trip to the viewer: a tap given before in the visit keeps the thumbnails' rule (two lanes on mobile
+     * data), and the read does not ask with it again (the visit holds it, so the list is not read again for it).
+     */
+    @Test
+    fun aTapGivenEarlierInTheVisitKeepsTheThumbnailsRuleWithoutReadingTheListAgain() {
+        val library = FakeLibrary(ready)
+        val c = CloudLibraryController(library, FakeQueue(), screen, readContext = Dispatchers.Unconfined, allowedBefore = true)
+        c.start()
+        assertTrue(c.allowMetered.value)
+        assertEquals(listOf(false), library.reads.map { it.second })
+        val routes = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudRoutes.kt" }.second)
+        assertTrue("the route gives the screen the visit's tap", routes.contains("meteredAllowed = visit.library.meteredAllowed,"))
+        assertFalse(controller(FakeLibrary(ready)).allowMetered.value)
+    }
+
     @Test
     fun openBackUpIsTheShellsAndTryAgainReads() {
         val library = FakeLibrary()

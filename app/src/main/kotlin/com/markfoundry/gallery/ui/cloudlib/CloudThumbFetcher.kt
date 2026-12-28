@@ -41,6 +41,8 @@ import kotlinx.coroutines.withContext
  * cache. [hasThumb] false: the bucket holds no thumbnail, so the placeholder is drawn and nothing is asked of the bucket. [marks] (see
  * [CloudThumbs.MARK_PHONE]) and [older] are drawn on the tile after the blur, as MediaGrid has no marks of its own. [paper] and [ink] are the
  * placeholder's colours (the theme's, as ARGB): all of these are part of the key, so a change of theme or of what is known draws the tile again.
+ * [meteredOk]: this one picture may come over mobile data (the viewer's page whose own file the user allowed); not part of the key, as the
+ * picture is the same.
  */
 data class CloudThumb(
     val id: String,
@@ -52,6 +54,7 @@ data class CloudThumb(
     val ink: Int,
     val marks: Int = 0,
     val older: Int = 0,
+    val meteredOk: Boolean = false,
 ) {
     val cacheKey: String
         get() = "cloud:$id@$sizePx" + (if (isPrivate) "~blur" else "") + (if (hasThumb) "" else "~none") + (if (marks != 0) "~m$marks" else "") +
@@ -271,11 +274,11 @@ object CloudThumbs {
     /**
      * What the bucket says for [thumb], or null when nothing is asked: a row with no thumbnail is the placeholder at once (no lane, no request), and
      * while the screen is off ([awake] false, checked once the lane is had) nothing is fetched. A waiting or running request that is cancelled (the tile
-     * scrolled away) gives up its lane.
+     * scrolled away) gives up its lane. Mobile data: the loader's rule ([allowMetered], the visit's tap) or this picture's own ([CloudThumb.meteredOk]).
      */
     suspend fun fetch(thumb: CloudThumb, gate: LaneGate, awake: () -> Boolean, source: ThumbSource, allowMetered: Boolean): ThumbResult? {
         if (!thumb.hasThumb) return ThumbResult.None
-        return gate.run { if (awake()) source.jpeg(thumb.id, allowMetered) else null }
+        return gate.run { if (awake()) source.jpeg(thumb.id, allowMetered || thumb.meteredOk) else null }
     }
 }
 

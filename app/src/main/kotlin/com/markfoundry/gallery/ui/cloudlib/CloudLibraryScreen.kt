@@ -101,10 +101,12 @@ fun CloudLibraryScreen(
     // The chip to open on (the Back up page's "Show them" opens Not restored), used once: [onStartFilterUsed] says it was.
     startFilter: LibraryFilter? = null,
     onStartFilterUsed: () -> Unit = {},
+    // "Use mobile data this time" was tapped earlier in this visit (the library screen is made again after the viewer).
+    meteredAllowed: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val hostNow = rememberUpdatedState(host)
-    val controller = remember(library, restore) { CloudLibraryController(library, restore, scope, host = { hostNow.value }) }
+    val controller = remember(library, restore) { CloudLibraryController(library, restore, scope, host = { hostNow.value }, allowedBefore = meteredAllowed) }
     LaunchedEffect(controller, startFilter) {
         if (startFilter != null) {
             controller.choose(startFilter)

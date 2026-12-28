@@ -218,7 +218,8 @@ fun CloudViewerScreen(
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val awake = { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
-    val loader = rememberCloudImageLoader(library.thumbs, allowMetered = currentId != null && currentId in allowed.value, epoch = 0, awake = awake)
+    // The posters follow the visit's rule for mobile data; only the page whose own file was allowed asks for its poster over it too (CloudThumb.meteredOk).
+    val loader = rememberCloudImageLoader(library.thumbs, allowMetered = false, epoch = 0, awake = awake)
     // Whether the screen is on, as state: what plays follows it.
     val started = remember { mutableStateOf(awake()) }
 
@@ -438,8 +439,8 @@ private fun CloudPhotoPage(
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
     // A private entry is blurred here too until the photo itself has opened ("Opening one shows it"): the sharp thumbnail never goes into the cache.
-    val poster = remember(id, facts, paper, ink) {
-        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, false, facts.hasThumb, paper, ink)).build()
+    val poster = remember(id, facts, paper, ink, allow) {
+        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, false, facts.hasThumb, paper, ink, meteredOk = allow)).build()
     }
     val state = zoom
     LaunchedEffect(state, image) {
@@ -619,8 +620,8 @@ private fun CloudVideoPage(
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
-    val poster = remember(id, facts, paper, ink) {
-        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, true, facts.hasThumb, paper, ink)).build()
+    val poster = remember(id, facts, paper, ink, allow) {
+        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, true, facts.hasThumb, paper, ink, meteredOk = allow)).build()
     }
     val aspect = when {
         loaded && player.aspect > 0f -> player.aspect

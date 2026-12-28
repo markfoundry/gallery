@@ -105,6 +105,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
                 host = host,
                 startFilter = start,
                 onStartFilterUsed = { entry.savedStateHandle.remove<String>(CLOUD_START_FILTER) },
+                meteredAllowed = visit.library.meteredAllowed,
             )
         }
     }

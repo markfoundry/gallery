@@ -242,12 +242,17 @@ class CloudLibraryController(
     private val scope: CoroutineScope,
     private val host: () -> String? = { null },
     private val readContext: CoroutineContext = Dispatchers.Main.immediate,
+    // "Use mobile data this time" was tapped earlier in this visit (on the library before a trip to the viewer): the thumbnails keep its rule.
+    allowedBefore: Boolean = false,
 ) {
     private var reads: CoroutineScope? = null
-    private val allow = MutableStateFlow(false)
+
+    /** This screen's own tap: a read asks with it (the visit's tap holds in the library itself, so the list is not read again for it). */
+    private var tapped = false
+    private val allow = MutableStateFlow(allowedBefore)
     private val chosen = MutableStateFlow(LibraryFilter.ALL)
 
-    /** Mobile data was allowed for this visit (the tap lasts until the screen is left). */
+    /** Mobile data was allowed for this visit (the tap lasts until the library is left): the thumbnails' rule, and their two lanes. */
     val allowMetered: StateFlow<Boolean> get() = allow
     val filter: StateFlow<LibraryFilter> get() = chosen
 
@@ -293,12 +298,13 @@ class CloudLibraryController(
 
     private fun read() {
         val scope = reads ?: return
-        library.read(scope, allow.value)
+        library.read(scope, tapped)
     }
 
     fun tryAgain() = read()
 
     fun useMobileData() {
+        tapped = true
         allow.value = true
         read()
     }
