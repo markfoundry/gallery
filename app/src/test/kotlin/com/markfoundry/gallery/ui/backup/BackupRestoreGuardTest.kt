@@ -30,7 +30,7 @@ class BackupRestoreGuardTest {
         val setup = source("CloudSetupPage.kt")
         assertTrue(
             "setup's stopRun: the restore's stop, then the backup's",
-            Regex("""stopRun = \{\s*if \(!RestoreScheduler\.stopAndWait\(context\)\) throw IOException\([^)]*\)\s*\n\s*BackupScheduler\.stopAndWait\(context\)\s*\}""").containsMatchIn(setup),
+            Regex("""stopRun = \{\s*if \(!RestoreScheduler\.stopAndWait\(context\)\) throw RestoreDidNotStop\(\)\s*\n\s*BackupScheduler\.stopAndWait\(context\)\s*\}""").containsMatchIn(setup),
         )
     }
 
