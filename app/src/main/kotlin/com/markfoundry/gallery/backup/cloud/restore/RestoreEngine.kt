@@ -133,6 +133,12 @@ class RestoreEngine(
                 go()
             } catch (h: Halt) {
                 end(h.status, h.refused, h.needBytes)
+            } catch (e: InterruptedIOException) {
+                // The session was closed under a look-up (a key, the list): a stop. Every step so far is saved.
+                end(stopped())
+            } catch (e: IOException) {
+                // A look-up of the list or the phone failed outside a step: nothing is decided, Continue goes on from here.
+                end(RestoreStatus.PAUSED_SYSTEM)
             }
         } catch (e: QueueNotSaved) {
             // What the file says stays as it was; the run ends here, as no room (the phone could not take a small file).

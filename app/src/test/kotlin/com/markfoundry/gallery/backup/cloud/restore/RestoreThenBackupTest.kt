@@ -43,6 +43,8 @@ class RestoreThenBackupTest {
         return BackupEngine(rig.target(), ledger, read, BackupArrangement.BY_DATE, utc) { clock++ }.run(phone.sources())
     }
 
+    private fun objectListings() = rig.server.requests("GET").count { it.has("list-type") && it.param("prefix")?.startsWith("o") == true }
+
     private fun writes() = rig.server.requests.count { it.method == "PUT" || it.method == "POST" || it.method == "DELETE" }
 
     @Test
@@ -102,6 +104,14 @@ class RestoreThenBackupTest {
         assertEquals("no PUT, no POST (a multipart start), no DELETE", before, writes())
         assertEquals(rows, ledger.records(rig.targetId).size)
         assertEquals(objects, rig.objectKeys().size)
+        // A week on, the target checks its index against the bucket's objects: the rows the restore wrote still hold.
+        val listings = objectListings()
+        rig.nowMs += 8L * 24 * 3_600_000
+        val weekly = backup(phone, ledger)
+        assertTrue("the weekly check ran", objectListings() > listings)
+        assertEquals(0, weekly.copied)
+        assertEquals(0, weekly.lost)
+        assertEquals(before, writes())
 
         // Edited after the restore: uploaded once, beside the copy it came from.
         phone.edit(a.mediaId, Random(5).nextBytes(2 * CloudChunks.CHUNK + 301), modifiedMs = 1_860_000_000_000)

@@ -404,6 +404,31 @@ class RestoreEngineTest {
         assertTrue("and it lets go at the end", running.tryEnter())
     }
 
+    @Test
+    fun aSessionClosedOrAListThatFailsDuringALookUpEndsTheRunSavedNeverGoing() {
+        val a = put(1, plain(500, 1))
+        phone.add("other.jpg", plain(300, 2))
+        val own = rig.reader()
+        val q = RestoreQueueFile(File(folder(), RestoreQueueFile.FILE_NAME), own.stamp)
+        q.begin(listOf(a.id to a.size), allowMetered = false)
+        val b = ChunkBucket(own)
+        // The user's Stop closes the worker's session while the restore works out the ids of the library's files.
+        var pressed = false
+        val closing = RestoreEngine(q, b, phone, ledgerSide(), { entries[it] }, {
+            pressed = true
+            own.close()
+            b.idOf(it)
+        }, stop = { if (pressed) RestoreStop.USER else null }, running = running)
+        assertEquals(RestoreStatus.STOPPED, closing.run().status)
+        assertEquals(RestoreStatus.STOPPED, q.load()!!.status)
+        assertTrue("and it let go", running.tryEnter().also { if (it) running.exit() })
+        q.continueNow()
+        val failing = RestoreEngine(q, bucket, phone, ledgerSide(), { throw java.io.IOException("the list could not be read") }, bucket::idOf, running = running)
+        assertEquals(RestoreStatus.PAUSED_SYSTEM, failing.run().status)
+        assertEquals(RestoreStatus.PAUSED_SYSTEM, q.load()!!.status)
+        assertTrue(phone.events.isEmpty())
+    }
+
     // ------------------------------------------------------------------------------------------------------------- kills and resumes
 
     @Test
