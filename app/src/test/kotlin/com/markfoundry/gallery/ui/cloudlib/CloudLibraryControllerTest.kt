@@ -133,6 +133,39 @@ class CloudLibraryControllerTest {
         assertSame(list, c.tiles.value.rows)
     }
 
+    /** Review of 28 Dec: the screen made again after the viewer started on no tiles, which read as "Nothing here / Show all" for a moment. */
+    @Test
+    fun theScreenMadeAgainInTheVisitStartsOnTheTilesAndTheChipItWasLeftOn() {
+        val library = FakeLibrary(ready)
+        val last = LastTiles()
+        fun again() = CloudLibraryController(library, FakeQueue(), screen, readContext = Dispatchers.Unconfined, last = last)
+        val first = again()
+        first.choose(LibraryFilter.VIDEOS)
+        val made = await { first.tiles.first { it.items.size == 1 } }
+        val second = again()
+        assertSame("its first tiles, before anything is made", made, second.tiles.value)
+        assertEquals(LibraryFilter.VIDEOS, second.filter.value)
+        Thread.sleep(100)
+        assertSame("and they are not made again", made, second.tiles.value)
+        // Another list (read again meanwhile): nothing of the old one is shown.
+        val other = rowsOf(row(5, mime = "video/mp4"))
+        library.flow.value = LibraryState.Ready(other, LibraryHealth(), 2L, fresh = true)
+        val third = again()
+        assertTrue(third.tiles.value === CloudTiles.EMPTY || third.tiles.value.rows === other)
+        assertEquals(listOf(testId(5)), await { third.tiles.first { it.rows === other } }.ids)
+    }
+
+    @Test
+    fun tilesNotMadeYetSayNothingAndAChipWithNoTileSaysNothingHere() {
+        assertFalse(CloudTiles.EMPTY.nothingHere)
+        assertFalse(CloudTiles.of(list, LibraryFilter.ALL).nothingHere)
+        assertTrue(CloudTiles.of(list, LibraryFilter.NOT_RESTORED).nothingHere)
+        val screenText = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
+        assertTrue(screenText.contains("PageKind.GRID -> if (tiles.nothingHere) {") && screenText.contains("} else if (tiles.items.isNotEmpty()) {"))
+        val routes = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudRoutes.kt" }.second)
+        assertTrue("the visit keeps them", routes.contains("lastTiles = visit.lastTiles,"))
+    }
+
     /** A restore's progress comes with every file and a read's count with every part: neither makes the tiles again (a new grid source would start every tile's picture again). */
     @Test
     fun aRestoreProgressTickOrAReadsCountDoesNotMakeTheTilesAgain() {

@@ -103,10 +103,12 @@ fun CloudLibraryScreen(
     onStartFilterUsed: () -> Unit = {},
     // "Use mobile data this time" was tapped earlier in this visit (the library screen is made again after the viewer).
     meteredAllowed: Boolean = false,
+    // The tiles and the chip this visit showed last, for the first frame after the viewer.
+    lastTiles: LastTiles? = null,
 ) {
     val scope = rememberCoroutineScope()
     val hostNow = rememberUpdatedState(host)
-    val controller = remember(library, restore) { CloudLibraryController(library, restore, scope, host = { hostNow.value }, allowedBefore = meteredAllowed) }
+    val controller = remember(library, restore) { CloudLibraryController(library, restore, scope, host = { hostNow.value }, allowedBefore = meteredAllowed, last = lastTiles ?: LastTiles()) }
     LaunchedEffect(controller, startFilter) {
         if (startFilter != null) {
             controller.choose(startFilter)
@@ -261,12 +263,13 @@ fun CloudLibraryScreen(
                         )
                     }
                 }
-                PageKind.GRID -> if (tiles.items.isEmpty()) {
+                // The tiles not made yet (a moment, off the main thread) draw nothing; "Nothing here" is for a chip with no tile.
+                PageKind.GRID -> if (tiles.nothingHere) {
                     EmptyState(
                         Icons.Outlined.CloudDownload, CloudLibraryText.FILTER_EMPTY_TITLE, body = CloudLibraryText.FILTER_EMPTY_BODY,
                         actionLabel = PageAction.SHOW_ALL.label, onAction = { controller.choose(LibraryFilter.ALL) },
                     )
-                } else {
+                } else if (tiles.items.isNotEmpty()) {
                     val banner = page.banner
                     MediaGrid(
                         items = tiles.items,

@@ -39,6 +39,9 @@ class CloudVisitModel(app: Application) : AndroidViewModel(app) {
     /** The ids the viewer pages over, in the order the list showed them; null after the process ended. Main thread. */
     var viewerIds: List<String>? = null
 
+    /** The tiles and the chip the library showed last, so it comes back from the viewer as it was left. */
+    val lastTiles = LastTiles()
+
     override fun onCleared() {
         library.end()
     }
@@ -106,6 +109,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
                 startFilter = start,
                 onStartFilterUsed = { entry.savedStateHandle.remove<String>(CLOUD_START_FILTER) },
                 meteredAllowed = visit.library.meteredAllowed,
+                lastTiles = visit.lastTiles,
             )
         }
     }
