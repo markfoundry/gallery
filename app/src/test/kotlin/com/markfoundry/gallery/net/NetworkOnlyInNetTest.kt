@@ -119,25 +119,33 @@ class NetworkOnlyInNetTest {
     @Test
     fun everyPlayerIsBuiltWithALocalOnlySource() {
         val players = appSources().filter { (_, f) -> code(f.readText()).any { (_, l) -> "ExoPlayer.Builder(" in l } }
-        assertTrue("expected the viewer, the audio player and the vault player", players.map { it.first }.toSet().size >= 3)
+        assertTrue("expected the viewer, the audio player, the vault player and the cloud player", players.map { it.first }.toSet().size >= 4)
+        assertTrue("the cloud player is among the players checked: ${players.map { it.first }}", "ui/cloudlib/CloudVideo.kt" in players.map { it.first })
         for ((rel, file) in players) {
             val text = code(file.readText()).joinToString("\n") { it.second }
             var from = text.indexOf("ExoPlayer.Builder(")
             while (from >= 0) {
                 val statement = text.substring(from).substringBefore(".build()")
                 val ok = ".setMediaSourceFactory(LocalOnlyPlayback.mediaSourceFactory(" in statement ||
-                    ".setMediaSourceFactory(ProgressiveMediaSource.Factory(VaultDataSource.Factory" in statement
+                    ".setMediaSourceFactory(ProgressiveMediaSource.Factory(VaultDataSource.Factory" in statement ||
+                    ".setMediaSourceFactory(ProgressiveMediaSource.Factory(CloudVideoSource.Factory" in statement
                 assertTrue("$rel builds an ExoPlayer with its default source (http, udp, rtmp):\n$statement", ok)
                 from = text.indexOf("ExoPlayer.Builder(", from + 1)
             }
         }
         val others = appSources().filterNot { it.first == "ui/components/LocalOnlyPlayback.kt" }
-            .filter { (_, f) -> code(f.readText()).any { (_, l) -> "DefaultMediaSourceFactory(" in l || "ProgressiveMediaSource.Factory(" in l && "VaultDataSource" !in l } }.map { it.first }
+            .filter { (_, f) -> code(f.readText()).any { (_, l) -> "DefaultMediaSourceFactory(" in l || "ProgressiveMediaSource.Factory(" in l && "VaultDataSource" !in l && "CloudVideoSource" !in l } }.map { it.first }
         assertTrue("only LocalOnlyPlayback builds a media source factory: $others", others.isEmpty())
         val factory = code(File(main, "ui/components/LocalOnlyPlayback.kt").readText()).joinToString("\n") { it.second }
         assertTrue("DefaultMediaSourceFactory(DataSource.Factory" in factory)
         assertFalse("DefaultMediaSourceFactory(context" in factory)
         assertTrue("LocalUris.isLocal(" in factory)
+        // The cloud player reads only through the engine's ChunkSource: no default, file or http source anywhere in its file.
+        val cloud = code(File(main, "ui/cloudlib/CloudVideo.kt").readText()).joinToString("\n") { it.second }
+        assertTrue("CloudVideoSource is a BaseDataSource", "CloudVideoSource(" in cloud && "BaseDataSource(" in cloud)
+        for (banned in listOf("DefaultDataSource", "DefaultHttpDataSource", "FileDataSource", "HttpDataSource", "DefaultMediaSourceFactory", "java.net", "okhttp")) {
+            assertFalse("the cloud player uses $banned", banned in cloud)
+        }
     }
 
     /** The declarations marked [TestOnlyNetworkHook]: the file, and the names a use of it would show (the function, or the class and its parameters for a constructor). */

@@ -1,0 +1,248 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
+import com.markfoundry.gallery.backup.cloud.library.LibraryHealth
+import com.markfoundry.gallery.backup.cloud.library.LibraryState
+import com.markfoundry.gallery.backup.cloud.library.OpenWhy
+import com.markfoundry.gallery.backup.cloud.library.PhonePlace
+import java.io.IOException
+import java.time.ZoneId
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CloudViewerModelTest {
+    private val uk = Locale.UK
+    private val utc = ZoneId.of("UTC")
+
+    // 27 Dec 2026, 14:02 UTC.
+    private val taken = 1_798_380_120_000L
+
+    private fun notice(why: OpenWhy, refused: CloudWhy? = null, need: Long = 0, video: Boolean = false, size: Long = 4_200_000) =
+        CloudViewerModel.noticeFor(why, refused, need, video, size, uk)
+
+    @Test
+    fun leavingTheViewerSaysNothing() {
+        assertNull(notice(OpenWhy.CLOSED))
+    }
+
+    @Test
+    fun aDamagedCopySaysSoAndOffersNothing() {
+        val n = notice(OpenWhy.DAMAGED)!!
+        assertEquals("This copy does not pass its check. It may be damaged, or not from this backup. Nothing was shown.", n.text)
+        assertNull(n.action)
+        assertTrue(n.error)
+    }
+
+    @Test
+    fun aMissingFileSaysItIsNotInTheBucketAndOffersNothing() {
+        val n = notice(OpenWhy.MISSING)!!
+        assertEquals("This file is not in the bucket any more.", n.text)
+        assertNull(n.action)
+    }
+
+    @Test
+    fun noRoomSaysHowMuchIsNeededAndWhetherItIsAPhotoOrAVideo() {
+        assertEquals("Not enough free space to open this here (needs about 12.0 MB).", notice(OpenWhy.NO_ROOM, need = 12_000_000)!!.text)
+        assertEquals("Not enough free space to play this here (needs about 12.0 MB).", notice(OpenWhy.NO_ROOM, need = 12_000_000, video = true)!!.text)
+        assertEquals("Not enough free space to open this here.", notice(OpenWhy.NO_ROOM)!!.text)
+        assertNull(notice(OpenWhy.NO_ROOM)!!.action)
+    }
+
+    @Test
+    fun mobileDataSaysHowBigThisFileIsAndAsksForThisOneOnly() {
+        val photo = notice(OpenWhy.NEEDS_METERED)!!
+        assertEquals("This photo is 4.2 MB.", photo.text)
+        assertEquals(NoticeAction.OPEN_ON_MOBILE_DATA, photo.action)
+        assertFalse("a question is not an error", photo.error)
+        val video = notice(OpenWhy.NEEDS_METERED, video = true, size = 1_200_000_000)!!
+        assertEquals("This video is 1.2 GB; only the parts you watch are loaded.", video.text)
+        assertEquals(NoticeAction.OPEN_ON_MOBILE_DATA, video.action)
+    }
+
+    @Test
+    fun offlineAndUnreachableOfferTryAgain() {
+        assertEquals(NoticeAction.TRY_AGAIN, notice(OpenWhy.OFFLINE)!!.action)
+        assertFalse(notice(OpenWhy.OFFLINE)!!.error)
+        assertEquals("Could not reach the bucket.", notice(OpenWhy.UNREACHABLE)!!.text)
+        assertEquals(NoticeAction.TRY_AGAIN, notice(OpenWhy.UNREACHABLE)!!.action)
+    }
+
+    @Test
+    fun aBucketThatAnswersWrongOffersNothing() {
+        val n = notice(OpenWhy.BAD_ANSWERS)!!
+        assertEquals("This bucket's answers cannot be used to open files.", n.text)
+        assertNull(n.action)
+    }
+
+    @Test
+    fun aRefusedBucketUsesTheBackupWordsAndOffersTheWayToFixIt() {
+        val wrong = notice(OpenWhy.REFUSED, CloudWhy.WRONG_KEY)!!
+        assertEquals(CloudLibraryText.refusedTitle(CloudWhy.WRONG_KEY), wrong.text)
+        assertEquals(NoticeAction.OPEN_BACKUP, wrong.action)
+        val noConnection = notice(OpenWhy.REFUSED, CloudWhy.NO_CONNECTION)!!
+        assertEquals(NoticeAction.TRY_AGAIN, noConnection.action)
+        val unnamed = notice(OpenWhy.REFUSED)!!
+        assertEquals("The bucket cannot be used now.", unnamed.text)
+        assertEquals(NoticeAction.OPEN_BACKUP, unnamed.action)
+    }
+
+    @Test
+    fun everyReasonThePlayerCanGiveHasWords() {
+        for (why in OpenWhy.entries) {
+            val n = notice(why)
+            if (why == OpenWhy.CLOSED) assertNull(n) else assertTrue("$why has words", n != null && n.text.isNotBlank())
+        }
+    }
+
+    @Test
+    fun anItemTheLastCheckFoundMissingIsSaidToBeMissingWithoutAsking() {
+        assertEquals("This file is not in the bucket any more.", CloudViewerModel.lostNotice().text)
+    }
+
+    @Test
+    fun theFailureOfTheSourceIsFoundUnderTheWrappingsOfThePlayer() {
+        val inner = ChunkSourceException(OpenWhy.DAMAGED)
+        assertSame(inner, CloudViewerModel.chunkFailure(inner))
+        assertSame(inner, CloudViewerModel.chunkFailure(RuntimeException("playback", IOException("source", inner))))
+        assertNull(CloudViewerModel.chunkFailure(RuntimeException("playback", IOException("other"))))
+        assertNull(CloudViewerModel.chunkFailure(null))
+    }
+
+    @Test
+    fun aLoopOfCausesDoesNotHangTheSearch() {
+        val a = RuntimeException("a")
+        val b = RuntimeException("b")
+        a.initCause(b)
+        b.initCause(a)
+        assertNull(CloudViewerModel.chunkFailure(a))
+    }
+
+    @Test
+    fun theViewerReadsFactsFromWhicheverListTheLibraryHasNow() {
+        val rows = rowsOf(row(0), row(1))
+        assertNull(CloudViewerModel.rowsOf(LibraryState.Idle))
+        assertSame(rows, CloudViewerModel.rowsOf(LibraryState.Reading(1, 2, rows, 0)))
+        assertSame(rows, CloudViewerModel.rowsOf(LibraryState.Ready(rows, LibraryHealth(), 0, true)))
+        assertSame(rows, CloudViewerModel.rowsOf(LibraryState.Offline(rows, 0)))
+        assertSame(rows, CloudViewerModel.rowsOf(LibraryState.NeedsMeteredOk(1, rows, 0)))
+        assertSame(rows, CloudViewerModel.rowsOf(LibraryState.Refused(CloudWhy.NO_CONNECTION, rows, 0)))
+        assertNull(CloudViewerModel.rowsOf(LibraryState.Reading(0, 0, null, 0)))
+    }
+
+    @Test
+    fun factsComeFromTheRowOfTheId() {
+        val rows = rowsOf(row(0, mime = "image/jpeg", size = 5), row(1, mime = "video/mp4", size = 9, lost = true, private = true, hasThumb = false))
+        val photo = ViewerFacts.of(rows, testId(0))!!
+        assertFalse(photo.isVideo)
+        assertEquals(5L, photo.sizeBytes)
+        assertEquals(800, photo.width)
+        assertFalse(photo.lost)
+        val video = ViewerFacts.of(rows, testId(1))!!
+        assertTrue(video.isVideo && video.lost && video.isPrivate && !video.hasThumb)
+        assertNull(ViewerFacts.of(rows, testId(7)))
+        assertNull(ViewerFacts.of(null as com.markfoundry.gallery.backup.cloud.library.LibraryRows?, testId(0)))
+    }
+
+    @Test
+    fun factsFromAnEntryNameTheKindByItsMimeAndNeverCallItLost() {
+        val facts = ViewerFacts.of(entry(mime = "video/mp4"))!!
+        assertTrue(facts.isVideo)
+        assertFalse(facts.lost)
+        assertFalse(ViewerFacts.of(entry(mime = "image/png"))!!.isVideo)
+        assertNull(ViewerFacts.of(null as CloudEntry?))
+    }
+
+    @Test
+    fun theOpeningPercentIsKnownOnlyWithASizeAndStaysBetweenZeroAndAHundred() {
+        assertEquals(-1, PhotoPage.Opening(10, 0).percent)
+        assertEquals(0, PhotoPage.Opening(0, 100).percent)
+        assertEquals(40, PhotoPage.Opening(40, 100).percent)
+        assertEquals(33, PhotoPage.Opening(1, 3).percent)
+        assertEquals(100, PhotoPage.Opening(500, 100).percent)
+        assertEquals(0, PhotoPage.Opening(-5, 100).percent)
+    }
+
+    @Test
+    fun thePillSaysHowBigAndHowFar() {
+        assertEquals("Opening 4.2 MB, 40%", CloudViewerText.opening(4_200_000, 40, uk))
+        assertEquals("Opening 4.2 MB", CloudViewerText.opening(4_200_000, -1, uk))
+        assertEquals("Opening", CloudViewerText.opening(0, 40, uk))
+        assertEquals("Opening, 40 percent", CloudViewerText.openingSpoken(40))
+        assertEquals("Opening", CloudViewerText.openingSpoken(-1))
+    }
+
+    @Test
+    fun theTitleAndTheSpokenLabelNameTheDay() {
+        assertEquals("27 Dec 2026, 14:02", CloudViewerText.title(taken, utc, uk))
+        assertEquals("", CloudViewerText.title(0, utc, uk))
+        assertEquals("Photo, 27 December 2026", CloudViewerText.pageLabel(false, taken, utc, uk))
+        assertEquals("Video, 27 December 2026", CloudViewerText.pageLabel(true, taken, utc, uk))
+        assertEquals("Video", CloudViewerText.pageLabel(true, 0, utc, uk))
+    }
+
+    private fun entry(
+        mime: String = "image/jpeg",
+        folder: String = "DCIM/Camera/",
+        taken: Long = this.taken,
+        at: Long = taken + 86_400_000L,
+        width: Int = 4000,
+        height: Int = 3000,
+    ) = CloudEntry(
+        id = testId(0), name = "IMG_0001.jpg", folder = folder, mime = mime, size = 4_200_000, modifiedMs = taken, takenMs = taken, width = width, height = height,
+        privateFolder = false, sha256 = null, thumbnail = true, atMs = at,
+    )
+
+    @Test
+    fun infoListsTheNameTheFolderTheDayTheSizeAndWhereItIsOnThisPhone() {
+        val rows = CloudInfo.rows(entry(), PhonePlace.Here("DCIM/Camera/"), utc, uk)
+        assertEquals(
+            listOf(
+                CloudInfo.Row("Name", "IMG_0001.jpg"),
+                CloudInfo.Row("Came from", "DCIM/Camera/"),
+                CloudInfo.Row("Taken", "27 Dec 2026, 14:02"),
+                CloudInfo.Row("Size", "4.2 MB, 4000 x 3000"),
+                CloudInfo.Row("Backed up", "28 December 2026"),
+                CloudInfo.Row("On this phone", "Yes, in DCIM/Camera"),
+            ),
+            rows,
+        )
+    }
+
+    @Test
+    fun infoLeavesOutWhatIsNotKnown() {
+        val rows = CloudInfo.rows(entry(folder = "", taken = 0, at = 0, width = 0, height = 0), PhonePlace.NotChecked, utc, uk)
+        assertEquals(listOf("Name", "Size", "On this phone"), rows.map { it.label })
+        assertEquals("4.2 MB", rows.first { it.label == "Size" }.value)
+        assertEquals("Not checked", rows.last().value)
+    }
+
+    @Test
+    fun infoShowsPixelsOnlyWhenBothSidesAreKnown() {
+        assertEquals("4.2 MB", CloudInfo.rows(entry(width = 4000, height = 0), PhonePlace.NotChecked, utc, uk).first { it.label == "Size" }.value)
+        assertEquals("4.2 MB", CloudInfo.rows(entry(width = 0, height = 3000), PhonePlace.NotChecked, utc, uk).first { it.label == "Size" }.value)
+    }
+
+    @Test
+    fun infoSaysWhereTheCopyOnThePhoneIs() {
+        assertEquals("Yes, in DCIM/Camera", CloudInfo.onPhone(PhonePlace.Here("DCIM/Camera/")))
+        assertEquals("Only in Trash on this phone", CloudInfo.onPhone(PhonePlace.InTrash))
+        assertEquals("Not found", CloudInfo.onPhone(PhonePlace.NotFound))
+        assertEquals("Not checked", CloudInfo.onPhone(PhonePlace.NotChecked))
+    }
+
+    @Test
+    fun anOlderCopyIsNamedByItsDayAndSize() {
+        assertEquals("Older copies in the bucket (2)", CloudInfo.olderTitle(2))
+        assertEquals("28 December 2026, 4.2 MB", CloudInfo.olderRow(entry(), utc, uk))
+        assertEquals("27 December 2026, 4.2 MB", CloudInfo.olderRow(entry(at = 0), utc, uk))
+        assertNotNull(CloudInfo.olderRow(entry(at = 0, taken = 0), utc, uk))
+    }
+}

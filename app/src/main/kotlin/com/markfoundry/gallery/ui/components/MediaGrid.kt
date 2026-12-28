@@ -57,6 +57,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import coil3.ImageLoader
 import coil3.request.ImageRequest
 import com.markfoundry.gallery.ui.components.dot.rememberHeaderReveal
 import com.markfoundry.gallery.data.MediaItem
@@ -94,12 +95,17 @@ class TileActions(
 
 /**
  * Tiles of items that are not in the system library (the Vault, design 5.31): [image] points each tile's request at
- * its picture (instead of the system thumbnail), [describe] is what TalkBack says for it.
+ * its picture (instead of the system thumbnail), [describe] is what TalkBack says for it. [loader] is the loader that
+ * draws them when the source keeps its pictures out of the app's shared thumbnail cache (the Cloud library: its own
+ * memory cache, no disk cache); null is the app's own. [actions] are the source's own TalkBack actions for a tile (the Cloud
+ * library's Restore and Info), added to the grid's.
  */
 @Immutable
 class TileSource(
     val image: ImageRequest.Builder.(item: MediaItem, sizePx: Int) -> ImageRequest.Builder,
     val describe: (MediaItem) -> String,
+    val loader: ImageLoader? = null,
+    val actions: (MediaItem) -> List<CustomAccessibilityAction> = { emptyList() },
 )
 
 /** Edge auto-scroll while drag-selecting (design 7.5): a 64 dp band, up to 1,600 dp/s. */
@@ -507,7 +513,8 @@ fun MediaGrid(
                         val isLead = geometry.isLead(index)
                         val tilePx = geometry.height(index)
                         val thumbPx = GridMath.thumbBucket(max(if (isLead) innerPx else cellPx, tilePx))
-                        val duration = if (item.isVideo) {
+                        // A source that does not know a video's length (the Cloud library's list has none) shows the badge without "0:00".
+                        val duration = if (item.isVideo && (tileSource == null || item.durationMs > 0)) {
                             remember(item.durationMs, badges, tilePx >= roomyPx) { badges.durationLayout(item.durationMs, tilePx >= roomyPx) }
                         } else {
                             null

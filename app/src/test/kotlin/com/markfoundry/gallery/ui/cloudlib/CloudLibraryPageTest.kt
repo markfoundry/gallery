@@ -1,0 +1,189 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.LibraryHealth
+import com.markfoundry.gallery.backup.cloud.library.LibraryRows
+import com.markfoundry.gallery.backup.cloud.library.LibraryState
+import com.markfoundry.gallery.ui.components.BannerTone
+import java.time.ZoneId
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Every state of design 1 A mapped to the page the screen draws: the kind, the one banner, the buttons, and whether Select is on. */
+class CloudLibraryPageTest {
+    private val uk = Locale.UK
+    private val utc = ZoneId.of("UTC")
+    private val saved = 1_798_380_120_000L
+    private val list = rowsOf(row(0), row(1), row(2))
+
+    private fun page(state: LibraryState, host: String? = null) = CloudLibraryPage.of(state, host, utc, uk)
+
+    @Test
+    fun nothingAskedYetShowsTheLoader() {
+        val p = page(LibraryState.Idle)
+        assertEquals(PageKind.WORKING, p.kind)
+        assertEquals(CloudLibraryText.WORKING_TITLE, p.message?.title)
+        assertFalse(p.selectEnabled)
+        assertFalse(p.showChips)
+    }
+
+    @Test
+    fun aFirstReadWithNoRowsShowsTheLoaderWithItsCounts() {
+        val p = page(LibraryState.Reading(340, 1020, null))
+        assertEquals(PageKind.WORKING, p.kind)
+        assertEquals("Reading the list of the bucket: 340 of 1,020 parts", p.message?.title)
+        assertEquals(340f / 1020f, p.progress!!, 0.0001f)
+        assertNull(page(LibraryState.Reading(0, 0, null)).progress)
+        assertFalse(p.selectEnabled)
+    }
+
+    @Test
+    fun tilesAppearAsPartsArriveAndSelectWaitsForTheWholeList() {
+        val p = page(LibraryState.Reading(340, 1020, list))
+        assertEquals(PageKind.GRID, p.kind)
+        assertSame(list, p.rows)
+        assertEquals("Reading the list of the bucket: 340 of 1,020 parts", p.banner?.text)
+        assertTrue(p.banner!!.live)
+        assertFalse(p.selectEnabled)
+    }
+
+    @Test
+    fun aSavedListShowsAtOnceWhileTheBucketIsLookedAtAgain() {
+        val p = page(LibraryState.Reading(3, 12, list, saved))
+        assertEquals(PageKind.GRID, p.kind)
+        assertEquals("Checking for new items: 3 of 12 parts", p.banner?.text)
+        assertFalse(p.selectEnabled)
+        assertTrue(p.showChips)
+    }
+
+    @Test
+    fun aCompleteFreshListHasNoBannerAndASelectAndAFooter() {
+        val p = page(LibraryState.Ready(list, LibraryHealth(), saved, fresh = true))
+        assertEquals(PageKind.GRID, p.kind)
+        assertNull(p.banner)
+        assertTrue(p.selectEnabled)
+        assertTrue(p.showChips)
+        assertEquals("3 items, 3.0 KB in the bucket. List as of 14:02", p.footer)
+    }
+
+    @Test
+    fun anEmptyBucketShowsTheEmptyState() {
+        val p = page(LibraryState.Ready(LibraryRows.EMPTY, LibraryHealth(), saved, fresh = true))
+        assertEquals(PageKind.MESSAGE, p.kind)
+        assertEquals("Nothing in the bucket yet", p.message?.title)
+        assertEquals("Photos show here after a backup.", p.message?.body)
+        assertNull(p.message?.action)
+        assertFalse(p.selectEnabled)
+        assertFalse(p.showChips)
+    }
+
+    @Test
+    fun offlineWithASavedListShowsItWithTheDay() {
+        val p = page(LibraryState.Offline(list, saved))
+        assertEquals(PageKind.GRID, p.kind)
+        assertEquals("Offline. Showing the list saved on this phone on 27 Dec, 14:02.", p.banner?.text)
+        assertEquals(BannerTone.NEUTRAL, p.banner?.tone)
+        assertFalse(p.selectEnabled)
+    }
+
+    @Test
+    fun offlineWithNoSavedListSaysToConnect() {
+        for (rows in listOf(null, LibraryRows.EMPTY)) {
+            val p = page(LibraryState.Offline(rows, 0))
+            assertEquals(PageKind.MESSAGE, p.kind)
+            assertEquals("Connect to the internet to see what is in the bucket.", p.message?.body)
+            assertNull(p.message?.action)
+        }
+    }
+
+    @Test
+    fun mobileDataAsksBeforeAnythingIsLoaded() {
+        val bare = page(LibraryState.NeedsMeteredOk(4_000_000, null))
+        assertEquals(PageKind.MESSAGE, bare.kind)
+        assertEquals("On mobile data", bare.message?.title)
+        assertEquals("Use mobile data this time", bare.message?.action?.label)
+        assertEquals(CloudLibraryText.meteredBody(4_000_000), bare.message?.body)
+        val saved = page(LibraryState.NeedsMeteredOk(4_000_000, list, saved))
+        assertEquals(PageKind.GRID, saved.kind)
+        assertEquals(PageAction.USE_MOBILE_DATA, saved.banner?.action)
+        assertEquals(BannerTone.INFO, saved.banner?.tone)
+        assertFalse(saved.selectEnabled)
+    }
+
+    @Test
+    fun connectionsOffOffersBackUp() {
+        val p = page(LibraryState.Refused(CloudWhy.NOT_ALLOWED), host = "s3.example.invalid")
+        assertEquals(PageKind.MESSAGE, p.kind)
+        assertEquals("Connections to s3.example.invalid are off", p.message?.title)
+        assertEquals("Turn them on in Back up.", p.message?.body)
+        assertEquals(PageAction.OPEN_BACKUP, p.message?.action)
+        assertTrue(p.message!!.error)
+    }
+
+    @Test
+    fun aRefusedBucketUsesTheV1WordsAndOnlyAnUnreachableOneOffersTryAgain() {
+        for (why in CloudWhy.entries.filter { it != CloudWhy.NOT_ALLOWED }) {
+            val p = page(LibraryState.Refused(why))
+            assertEquals(why.name, PageKind.MESSAGE, p.kind)
+            assertEquals(why.name, CloudLibraryText.refusedTitle(why), p.message?.title)
+            assertEquals(why.name, CloudLibraryText.refusedBody(why), p.message?.body)
+            assertEquals(why.name, if (why == CloudWhy.NO_CONNECTION) PageAction.TRY_AGAIN else PageAction.OPEN_BACKUP, p.message?.action)
+            assertFalse(p.selectEnabled)
+        }
+    }
+
+    @Test
+    fun anUnreachableBucketKeepsTheSavedListUnderAWarning() {
+        val p = page(LibraryState.Refused(CloudWhy.NO_CONNECTION, list, saved))
+        assertEquals(PageKind.GRID, p.kind)
+        assertEquals(BannerTone.WARNING, p.banner?.tone)
+        assertEquals(PageAction.TRY_AGAIN, p.banner?.action)
+        assertTrue(p.banner!!.text.startsWith("Could not reach the bucket."))
+        assertFalse(p.selectEnabled)
+    }
+
+    @Test
+    fun aPartOfTheListThatCannotBeReadIsTheMostUrgentBanner() {
+        val health = LibraryHealth(unreadable = 3, lost = 5, keyObjectMissing = true)
+        val p = page(LibraryState.Ready(list, health, saved, fresh = false))
+        assertEquals(BannerTone.WARNING, p.banner?.tone)
+        assertTrue(p.banner!!.text.startsWith("Part of the list cannot be read (3 parts)."))
+        assertTrue(p.banner!!.text.contains("5 items are missing in the bucket"))
+        assertNull(p.banner?.action)
+        assertTrue("Select stays on: the files are not necessarily gone", p.selectEnabled)
+    }
+
+    @Test
+    fun gapsAndBadLinesAreAnIncompleteListToo() {
+        for (health in listOf(LibraryHealth(gaps = 2), LibraryHealth(badLines = 4))) {
+            val p = page(LibraryState.Ready(list, health, saved, fresh = true))
+            assertEquals(CloudLibraryText.INCOMPLETE_LIST, p.banner?.text)
+        }
+    }
+
+    @Test
+    fun theBannersComeInOrderOfUrgency() {
+        // A check that could not be made beats lost items, which beat the key file note.
+        val notFresh = page(LibraryState.Ready(list, LibraryHealth(lost = 5, keyObjectMissing = true), saved, fresh = false))
+        assertEquals(PageAction.TRY_AGAIN, notFresh.banner?.action)
+        assertTrue(notFresh.banner!!.text.startsWith("Could not check the bucket for new items."))
+        val lost = page(LibraryState.Ready(list, LibraryHealth(lost = 5, keyObjectMissing = true), saved, fresh = true))
+        assertEquals("5 items are missing in the bucket. They are marked and cannot be restored.", lost.banner?.text)
+        assertEquals(BannerTone.WARNING, lost.banner?.tone)
+        val key = page(LibraryState.Ready(list, LibraryHealth(keyObjectMissing = true), saved, fresh = true))
+        assertEquals(CloudLibraryText.KEY_OBJECT_MISSING, key.banner?.text)
+        assertNotNull(key.footer)
+    }
+
+    @Test
+    fun theButtonsOfEveryPageHaveTheirWords() {
+        assertEquals(listOf("Try again", "Use mobile data this time", "Open Back up", "Show all"), PageAction.entries.map { it.label })
+        assertEquals(listOf("All", "Not on this phone", "Videos", "Not restored"), LibraryFilter.entries.map { it.label })
+    }
+}

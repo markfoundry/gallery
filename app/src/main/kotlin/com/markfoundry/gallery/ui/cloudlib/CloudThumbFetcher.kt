@@ -1,0 +1,304 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import coil3.ImageLoader
+import coil3.asImage
+import coil3.decode.DataSource
+import coil3.fetch.FetchResult
+import coil3.fetch.Fetcher
+import coil3.fetch.ImageFetchResult
+import coil3.key.Keyer
+import coil3.memory.MemoryCache
+import coil3.request.Options
+import com.markfoundry.gallery.backup.cloud.library.ThumbResult
+import com.markfoundry.gallery.backup.cloud.library.ThumbSource
+import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.ui.thumbs.ThumbBlur
+import com.markfoundry.gallery.ui.thumbs.blurred
+import java.nio.ByteBuffer
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+
+/**
+ * A request for the picture of one item of the cloud library, about [sizePx] on its long side. [id] is the object's id (opaque, never logged).
+ * [isPrivate]: the entry is in a private folder, so only the blurred tile is made, under its own key, and the sharp picture never reaches a
+ * cache. [hasThumb] false: the bucket holds no thumbnail, so the placeholder is drawn and nothing is asked of the bucket. [marks] (see
+ * [CloudThumbs.MARK_PHONE]) and [older] are drawn on the tile after the blur, as MediaGrid has no marks of its own. [paper] and [ink] are the
+ * placeholder's colours (the theme's, as ARGB): all of these are part of the key, so a change of theme or of what is known draws the tile again.
+ */
+data class CloudThumb(
+    val id: String,
+    val sizePx: Int,
+    val isPrivate: Boolean,
+    val video: Boolean,
+    val hasThumb: Boolean,
+    val paper: Int,
+    val ink: Int,
+    val marks: Int = 0,
+    val older: Int = 0,
+) {
+    val cacheKey: String
+        get() = "cloud:$id@$sizePx" + (if (isPrivate) "~blur" else "") + (if (hasThumb) "" else "~none") + (if (marks != 0) "~m$marks" else "") +
+            (if (older > 0) "~o$older" else "") + "#${paper xor (ink * 31)}"
+}
+
+class CloudThumbKeyer : Keyer<CloudThumb> {
+    override fun key(data: CloudThumb, options: Options): String = data.cacheKey
+}
+
+/** At most [lanes] requests to the bucket at once for one loader; a request that waits for a lane, or holds one, gives it up when it is cancelled. */
+class LaneGate(val lanes: Int) {
+    private val permits = Semaphore(lanes)
+
+    suspend fun <T> run(block: suspend () -> T): T = permits.withPermit { block() }
+}
+
+/**
+ * Makes a tile of the cloud library: the thumbnail opened in memory by [ThumbSource] (a sealed copy on disk is its business, a plain one never is),
+ * decoded scaled, blurred when the entry is private, or the placeholder when the bucket has none, it does not open, or it cannot be had now; then
+ * the marks. Nothing is written to disk: the picture lives in the loader's bounded memory cache and is gone with it. A request for a private entry
+ * returns the blurred picture or nothing, never the sharp one, whatever the blur does (an exception leaves before anything is returned).
+ */
+class CloudThumbFetcher(
+    private val data: CloudThumb,
+    private val source: ThumbSource,
+    private val allowMetered: Boolean,
+    private val gate: LaneGate,
+    private val awake: () -> Boolean,
+) : Fetcher {
+    override suspend fun fetch(): FetchResult? {
+        // The lane is held for the request to the bucket only; a tile that scrolls away is cancelled here, in line or in flight.
+        val result = CloudThumbs.fetch(data, gate, awake, source, allowMetered) ?: return null
+        val bitmap = withContext(Dispatchers.Default) { made(result) } ?: return null
+        return ImageFetchResult(image = bitmap.asImage(), isSampled = false, dataSource = DataSource.NETWORK)
+    }
+
+    private fun made(result: ThumbResult): Bitmap? = try {
+        var damaged = result is ThumbResult.Damaged
+        val picture = when (result) {
+            is ThumbResult.Jpeg -> CloudThumbs.finished(data.isPrivate, decode(result.bytes)) { blurred(it) } ?: Art.placeholder(data).also { damaged = true }
+            ThumbResult.None, is ThumbResult.Unavailable, ThumbResult.Damaged -> Art.placeholder(data)
+        }
+        Art.marked(picture, data, damaged)
+    } catch (e: Exception) {
+        Log.w(TAG, "made: could not make a tile, ${e.javaClass.simpleName}")
+        null
+    } catch (e: OutOfMemoryError) {
+        Log.w(TAG, "made: out of memory making a tile")
+        null
+    }
+
+    private fun decode(bytes: ByteArray): Bitmap? = try {
+        val px = ThumbBlur.decodePx(data.sizePx, data.isPrivate)
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, info, _ ->
+            // A tile with marks is drawn on, so its picture is made in software memory; the others may sit in the GPU's.
+            if (data.marks != 0 || data.older > 0) decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val scale = CloudThumbs.scale(max(info.size.width, info.size.height), px)
+            if (scale < 1f) decoder.setTargetSize(max(1, (info.size.width * scale).roundToInt()), max(1, (info.size.height * scale).roundToInt()))
+        }
+    } catch (e: java.io.IOException) {
+        null
+    }
+
+    class Factory(
+        private val source: ThumbSource,
+        private val allowMetered: Boolean,
+        private val gate: LaneGate,
+        private val awake: () -> Boolean,
+    ) : Fetcher.Factory<CloudThumb> {
+        override fun create(data: CloudThumb, options: Options, imageLoader: ImageLoader): Fetcher = CloudThumbFetcher(data, source, allowMetered, gate, awake)
+    }
+
+    private companion object {
+        const val TAG = "CloudThumb"
+    }
+}
+
+/** What is drawn on a tile with the platform's canvas: the placeholder's glyph and the marks. Shapes are in hundredths of the tile. */
+private object Art {
+    private const val SCRIM = 0x8C000000.toInt()
+    private const val LOST_SCRIM = 0x73000000
+    private const val MIN_MARKED_PX = 128
+
+    fun placeholder(data: CloudThumb): Bitmap {
+        val side = CloudThumbs.placeholderPx(data.sizePx)
+        val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(data.paper)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = data.ink }
+        val unit = side / 100f
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 4 * unit
+        canvas.drawRoundRect(RectF(30 * unit, 32 * unit, 70 * unit, 66 * unit), 5 * unit, 5 * unit, paint)
+        paint.style = Paint.Style.FILL
+        if (data.video) {
+            canvas.drawPath(polygon(unit, 46f to 42f, 46f to 56f, 58f to 49f), paint)
+        } else {
+            canvas.drawCircle(44 * unit, 44 * unit, 4 * unit, paint)
+            canvas.drawPath(polygon(unit, 33f to 62f, 47f to 50f, 55f to 57f, 60f to 53f, 67f to 62f), paint)
+        }
+        return bitmap
+    }
+
+    private fun polygon(unit: Float, vararg points: Pair<Float, Float>): Path = Path().apply {
+        points.forEachIndexed { i, (x, y) -> if (i == 0) moveTo(x * unit, y * unit) else lineTo(x * unit, y * unit) }
+        close()
+    }
+
+    /** [picture] with the marks of [data] drawn on a copy of it (a small blurred picture is enlarged first, so the marks stay sharp); [picture] itself when there are none. */
+    fun marked(picture: Bitmap, data: CloudThumb, damaged: Boolean): Bitmap {
+        val lost = data.marks and CloudThumbs.MARK_LOST != 0
+        val phone = data.marks and CloudThumbs.MARK_PHONE != 0
+        if (!lost && !phone && !damaged && data.older <= 0) return picture
+        val enlarged = if (max(picture.width, picture.height) < MIN_MARKED_PX) {
+            val k = MIN_MARKED_PX.toFloat() / max(picture.width, picture.height)
+            Bitmap.createScaledBitmap(picture, max(1, (picture.width * k).roundToInt()), max(1, (picture.height * k).roundToInt()), true)
+        } else {
+            picture
+        }
+        val target = enlarged.copy(Bitmap.Config.ARGB_8888, true) ?: return picture
+        if (enlarged !== picture) enlarged.recycle()
+        val canvas = Canvas(target)
+        // A tile shows the middle square of its picture (it is cropped to fill), so the marks sit in that square, not at the picture's own corners.
+        val side = min(target.width, target.height)
+        val unit = side / 100f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        if (lost) drawLost(canvas, paint, target.width, target.height, unit)
+        canvas.translate((target.width - side) / 2f, (target.height - side) / 2f)
+        var slot = 0
+        if (phone) drawPhone(canvas, paint, side - (13 + 26 * slot++) * unit, 13 * unit, unit)
+        if (damaged) drawBang(canvas, paint, side - (13 + 26 * slot) * unit, 13 * unit, unit)
+        if (data.older > 0) drawOlder(canvas, paint, "+${data.older}", side, side, unit)
+        return target
+    }
+
+    private fun drawLost(canvas: Canvas, paint: Paint, w: Int, h: Int, unit: Float) {
+        paint.style = Paint.Style.FILL
+        paint.color = LOST_SCRIM
+        canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 4 * unit
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = Color.WHITE
+        val cx = w / 2f
+        val cy = h / 2f
+        canvas.drawCircle(cx, cy, 14 * unit, paint)
+        canvas.drawLine(cx - 10 * unit, cy + 10 * unit, cx + 10 * unit, cy - 10 * unit, paint)
+        paint.strokeCap = Paint.Cap.BUTT
+    }
+
+    /** The small phone: a dark disc with a white handset outline. */
+    private fun drawPhone(canvas: Canvas, paint: Paint, cx: Float, cy: Float, unit: Float) {
+        paint.style = Paint.Style.FILL
+        paint.color = SCRIM
+        canvas.drawCircle(cx, cy, 11 * unit, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2.2f * unit
+        paint.color = Color.WHITE
+        canvas.drawRoundRect(RectF(cx - 4.2f * unit, cy - 6.6f * unit, cx + 4.2f * unit, cy + 6.6f * unit), 1.6f * unit, 1.6f * unit, paint)
+        paint.style = Paint.Style.FILL
+        canvas.drawCircle(cx, cy + 4.0f * unit, 1.1f * unit, paint)
+    }
+
+    /** The "!" of a thumbnail that does not open: a light disc with the bar and the dot knocked out of it. */
+    private fun drawBang(canvas: Canvas, paint: Paint, cx: Float, cy: Float, unit: Float) {
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        canvas.drawCircle(cx, cy, 11 * unit, paint)
+        paint.color = 0xFF202020.toInt()
+        canvas.drawRoundRect(RectF(cx - 2f * unit, cy - 6.2f * unit, cx + 2f * unit, cy + 1.8f * unit), unit, unit, paint)
+        canvas.drawCircle(cx, cy + 5.6f * unit, 2.2f * unit, paint)
+    }
+
+    /** "+2" in a dark pill at the bottom end: the bucket holds older copies of this file. */
+    private fun drawOlder(canvas: Canvas, paint: Paint, text: String, w: Int, h: Int, unit: Float) {
+        paint.style = Paint.Style.FILL
+        paint.typeface = Typeface.DEFAULT_BOLD
+        paint.textSize = 13 * unit
+        val textW = paint.measureText(text)
+        val pillH = 20 * unit
+        val pillW = textW + 12 * unit
+        val right = w - 7 * unit
+        val bottom = h - 7 * unit
+        paint.color = SCRIM
+        canvas.drawRoundRect(RectF(right - pillW, bottom - pillH, right, bottom), pillH / 2, pillH / 2, paint)
+        paint.color = Color.WHITE
+        canvas.drawText(text, right - pillW + 6 * unit, bottom - pillH / 2 + 4.6f * unit, paint)
+    }
+}
+
+/** The pure rules of a cloud tile, tested without Android. */
+object CloudThumbs {
+    const val MARK_PHONE = 1
+    const val MARK_LOST = 2
+
+    private const val PLACEHOLDER_PX = 128
+
+    /** Requests to the bucket at once: 4 on an unmetered network, 2 on mobile data once the user allowed it. */
+    fun lanes(allowMetered: Boolean): Int = if (allowMetered) 2 else 4
+
+    /** The marks of a row: on this phone, and lost in the bucket (a lost item is not shown as on the phone: its mark says what is wrong). */
+    fun marksOf(onPhone: Boolean, lost: Boolean): Int = (if (lost) MARK_LOST else 0) or (if (onPhone && !lost) MARK_PHONE else 0)
+
+    /** The placeholder is a few pixels of paper with a glyph on it, scaled up by the tile: never bigger than the picture would be. */
+    fun placeholderPx(sizePx: Int): Int = min(PLACEHOLDER_PX, max(sizePx, 1))
+
+    /**
+     * What a request gets of the picture [made]: a sharp request, [made]; a private one only what [blur] makes of it, nothing when that fails. The sharp
+     * picture of a private request is never returned, whatever the blur does.
+     */
+    fun <T : Any> finished(isPrivate: Boolean, made: T?, blur: (T) -> T?): T? = if (isPrivate) made?.let(blur) else made
+
+    /** The factor that brings [longSide] down to [target]; never above 1 (a small picture is not enlarged). */
+    fun scale(longSide: Int, target: Int): Float = if (longSide <= target || longSide <= 0) 1f else target.toFloat() / longSide
+
+    /**
+     * What the bucket says for [thumb], or null when nothing is asked: a row with no thumbnail is the placeholder at once (no lane, no request), and
+     * while the screen is off ([awake] false, checked once the lane is had) nothing is fetched. A waiting or running request that is cancelled (the tile
+     * scrolled away) gives up its lane.
+     */
+    suspend fun fetch(thumb: CloudThumb, gate: LaneGate, awake: () -> Boolean, source: ThumbSource, allowMetered: Boolean): ThumbResult? {
+        if (!thumb.hasThumb) return ThumbResult.None
+        return gate.run { if (awake()) source.jpeg(thumb.id, allowMetered) else null }
+    }
+}
+
+/**
+ * The loader the cloud tiles draw with: its own bounded memory cache (24 MB), no disk cache, shut down with the screen. It is made again when mobile
+ * data is allowed (fewer lanes) and when [epoch] changes (the network came back: a placeholder drawn for "not now" must not stand in the cache).
+ * [awake] says whether the screen is on: nothing is fetched while it is not.
+ */
+@Composable
+fun rememberCloudImageLoader(thumbs: ThumbSource, allowMetered: Boolean, epoch: Int, awake: () -> Boolean): ImageLoader {
+    val context = LocalContext.current
+    val loader = remember(context, thumbs, allowMetered, epoch) {
+        ImageLoader.Builder(context)
+            .components {
+                add(CloudThumbKeyer())
+                add(CloudThumbFetcher.Factory(thumbs, allowMetered, LaneGate(CloudThumbs.lanes(allowMetered)), awake))
+            }
+            .memoryCache { MemoryCache.Builder().maxSizeBytes(MEMORY_BYTES).build() }
+            .diskCache(null)
+            .build()
+    }
+    DisposableEffect(loader) { onDispose { loader.shutdown() } }
+    return loader
+}
+
+private const val MEMORY_BYTES = 24L * 1024 * 1024

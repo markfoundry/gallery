@@ -1,0 +1,284 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import android.content.Context
+import android.net.Uri
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem as PlayerItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceException
+import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import com.markfoundry.gallery.backup.cloud.library.ChunkSource
+import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
+import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
+import com.markfoundry.gallery.backup.cloud.library.OpenWhy
+import com.markfoundry.gallery.backup.cloud.library.VideoHandle
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.min
+
+/** A read at a position past the end of the file (a seek the file cannot satisfy). */
+class PositionOutOfRangeException : IOException("the position is past the end of the file")
+
+/**
+ * What the cloud video source does with the numbers a player asks for, over a [ChunkSource] and with no Media3 type, so it is tested on the JVM. The
+ * player opens and closes its source on every seek (each open is a new window of the same file); none of that ends the video. [open] asks the source
+ * for the file's authenticated length once, answers what is left from the position (or the part asked for), and [read] gives bytes at the running
+ * position until that is used up. The file ending before the length it carries is damage, never a short file; a failure of the source passes as it is
+ * (an interrupted wait stays an [java.io.InterruptedIOException]).
+ */
+class ChunkReading(private val source: ChunkSource) {
+    private var position = 0L
+    private var remaining = 0L
+    private var opened = false
+
+    /** The authenticated length of the file once [open] has answered, else -1. */
+    var length = -1L
+        private set
+
+    /** Opens at [from] for [requested] bytes ([UNSET]: to the end of the file); returns how many bytes this open will deliver. */
+    fun open(from: Long, requested: Long): Long {
+        require(from >= 0) { "negative position" }
+        val total = source.open()
+        length = total
+        if (from > total) throw PositionOutOfRangeException()
+        val left = total - from
+        position = from
+        remaining = if (requested == UNSET) left else min(requested, left)
+        opened = true
+        return remaining
+    }
+
+    /** Up to [count] bytes into [buffer] at [offset]; 0 for a request of none, [END] when this open has delivered what it was to. */
+    fun read(buffer: ByteArray, offset: Int, count: Int): Int {
+        if (count == 0) return 0
+        if (!opened) throw IOException("the video is not open")
+        if (remaining <= 0L) return END
+        val n = source.read(position, buffer, offset, min(count.toLong(), remaining).toInt())
+        // The source answers the end of the file as -1; the length said there was more, so a short file is a damaged one.
+        if (n < 0) throw ChunkSourceException(OpenWhy.DAMAGED)
+        position += n
+        remaining -= n
+        return n
+    }
+
+    fun close() {
+        opened = false
+    }
+
+    companion object {
+        /** Media3's `C.RESULT_END_OF_INPUT` and `C.LENGTH_UNSET`, kept here so this class needs no Media3 type. */
+        const val END = -1
+        const val UNSET = -1L
+    }
+}
+
+/** The sources of the videos that are open: a handle's address to its [ChunkSource]. The player asks for its source by the address it was given. */
+class CloudVideoSources {
+    private val sources = ConcurrentHashMap<String, ChunkSource>()
+
+    fun add(handle: VideoHandle) {
+        sources[handle.uri] = handle.source
+    }
+
+    fun remove(handle: VideoHandle) {
+        sources.remove(handle.uri)
+    }
+
+    fun find(uri: String): ChunkSource? = sources[uri]
+
+    companion object {
+        const val SCHEME = "cloudvid"
+    }
+}
+
+/**
+ * Plays an original from the bucket in ExoPlayer: `cloudvid://<session>` is the media address, and the bytes come only from the handle's
+ * [ChunkSource], which decrypts and checks the chunks a read touches. No other source is used, and the address is refused unless it names a video
+ * that is open: the default source (http, udp) is not in this one. Use with `ProgressiveMediaSource.Factory(CloudVideoSource.Factory(sources))`.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+class CloudVideoSource(private val sources: CloudVideoSources) : BaseDataSource(true) {
+    private var reading: ChunkReading? = null
+    private var uri: Uri? = null
+
+    override fun open(dataSpec: DataSpec): Long {
+        transferInitializing(dataSpec)
+        if (dataSpec.uri.scheme != CloudVideoSources.SCHEME) throw IOException("not a cloud video address")
+        val source = sources.find(dataSpec.uri.toString()) ?: throw IOException("that video is not open")
+        val r = ChunkReading(source)
+        val deliver = try {
+            r.open(dataSpec.position, dataSpec.length)
+        } catch (e: PositionOutOfRangeException) {
+            throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+        }
+        reading = r
+        uri = dataSpec.uri
+        transferStarted(dataSpec)
+        return deliver
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val r = reading ?: throw IOException("the video is not open")
+        val n = r.read(buffer, offset, length)
+        if (n > 0) bytesTransferred(n)
+        return n
+    }
+
+    override fun getUri(): Uri? = uri
+
+    override fun close() {
+        reading?.close()
+        reading = null
+        if (uri != null) {
+            uri = null
+            transferEnded()
+        }
+    }
+
+    class Factory(private val sources: CloudVideoSources) : DataSource.Factory {
+        override fun createDataSource(): DataSource = CloudVideoSource(sources)
+    }
+}
+
+/**
+ * The viewer's one player, reading through [CloudVideoSource]: the original is decrypted as ExoPlayer reads it, a chunk at a time, into the engine's
+ * own cache, with a client of its own per video that is closed with the handle. Only the settled page's video is loaded. A failure of the source
+ * (a chunk that does not pass its check, an offline phone, mobile data not allowed) ends playback with its reason in [failure]; what played stays played.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+@Stable
+class CloudPlayer(context: Context, private val library: CloudLibrary) {
+    private val sources = CloudVideoSources()
+    private val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setMediaSourceFactory(ProgressiveMediaSource.Factory(CloudVideoSource.Factory(sources)))
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+        .setHandleAudioBecomingNoisy(true)
+        .build()
+    private var handle: VideoHandle? = null
+
+    /** The object id loaded now, or null. */
+    var loaded by mutableStateOf<String?>(null)
+        private set
+    var renderedId by mutableStateOf<String?>(null)
+        private set
+    var playing by mutableStateOf(false)
+        private set
+    var buffering by mutableStateOf(false)
+        private set
+
+    /** Why playback ended, when it did: the reason the source gave, or null for another failure (the words for a damaged copy then). */
+    var failure by mutableStateOf<ChunkSourceException?>(null)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+    var positionMs by mutableLongStateOf(0L)
+        private set
+    var durationMs by mutableLongStateOf(0L)
+        private set
+    var aspect by mutableFloatStateOf(0f)
+        private set
+
+    init {
+        player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                playing = isPlaying
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                buffering = playbackState == Player.STATE_BUFFERING
+                player.duration.takeIf { it != C.TIME_UNSET }?.let { durationMs = it }
+                if (playbackState == Player.STATE_ENDED) positionMs = durationMs
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                failure = CloudViewerModel.chunkFailure(error)
+                failed = true
+                buffering = false
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) aspect = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+            }
+
+            override fun onRenderedFirstFrame() {
+                renderedId = loaded
+            }
+        })
+    }
+
+    /** Loads [id] (null: nothing) and starts it; [allowMetered] is this video's own tap. Loading the same id again starts it over (after "Open on mobile data"). */
+    fun bind(id: String?, allowMetered: Boolean, knownDurationMs: Long = 0) {
+        // The player lets go of the old source before the handle behind it is closed, so a read cut short cannot arrive as this video's error.
+        player.stop()
+        player.clearMediaItems()
+        closeHandle()
+        renderedId = null
+        failed = false
+        failure = null
+        buffering = false
+        aspect = 0f
+        positionMs = 0
+        durationMs = knownDurationMs
+        loaded = id
+        if (id == null) return
+        val h = library.originals.video(id, allowMetered)
+        handle = h
+        sources.add(h)
+        player.setMediaItem(PlayerItem.fromUri(h.uri))
+        player.playWhenReady = true
+        player.prepare()
+    }
+
+    fun attach(view: android.view.TextureView) = player.setVideoTextureView(view)
+
+    fun detach(view: android.view.TextureView) = player.clearVideoTextureView(view)
+
+    fun toggle() {
+        when {
+            player.playbackState == Player.STATE_ENDED -> {
+                player.seekTo(0)
+                player.play()
+            }
+            player.isPlaying -> player.pause()
+            else -> player.play()
+        }
+    }
+
+    fun seekTo(ms: Long) {
+        positionMs = ms.coerceIn(0, durationMs.coerceAtLeast(0))
+        player.seekTo(positionMs)
+    }
+
+    fun sync() {
+        positionMs = player.currentPosition.coerceAtLeast(0)
+        player.duration.takeIf { it != C.TIME_UNSET }?.let { durationMs = it }
+    }
+
+    fun pause() = player.pause()
+
+    private fun closeHandle() {
+        val h = handle ?: return
+        handle = null
+        sources.remove(h)
+        h.close()
+    }
+
+    fun release() {
+        closeHandle()
+        player.release()
+    }
+}

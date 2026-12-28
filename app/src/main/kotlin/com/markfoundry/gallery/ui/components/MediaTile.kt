@@ -145,7 +145,7 @@ internal class TileA11y(
     fun onLongClick(id: Long) = selection.toggle(id)
 
     fun customActions(item: MediaItem, itemIndex: Int): List<CustomAccessibilityAction> =
-        tileAccessibilityActions(item, itemIndex, items, selection, actions)
+        tileAccessibilityActions(item, itemIndex, items, selection, actions) + (source?.actions?.invoke(item) ?: emptyList())
 }
 
 /**
@@ -319,8 +319,9 @@ private fun Modifier.sharedTile(id: Long, corner: State<Dp>): Modifier {
 private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, modifier: Modifier, blurred: Boolean) {
     val context = LocalPlatformContext.current
     val source = shared.source
-    // A new blur state starts from no placeholder: the previous picture may be the sharp (or the blurred) one.
-    val last = remember(blurred) { arrayOfNulls<MemoryCache.Key>(1) }
+    // A new blur state starts from no placeholder: the previous picture may be the sharp (or the blurred) one. So does a new source: the
+    // Cloud library hands the grid a new one whenever its list changes, and an entry that turned private must not show its sharp tile meanwhile.
+    val last = remember(blurred, source) { arrayOfNulls<MemoryCache.Key>(1) }
     val request = remember(item.id, item.isVideo, sizePx, source, blurred) {
         ImageRequest.Builder(context)
             .let { b ->
@@ -347,6 +348,7 @@ private fun Thumb(item: MediaItem, row: Int, sizePx: Int, shared: TileShared, mo
     AsyncImage(
         model = request,
         contentDescription = null,
+        imageLoader = source?.loader ?: SingletonImageLoader.get(context),
         contentScale = if (shared.fit) ContentScale.Fit else ContentScale.Crop,
         modifier = modifier,
         onSuccess = { last[0] = it.result.memoryCacheKey },
