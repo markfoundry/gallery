@@ -833,7 +833,7 @@ the flag (the 30 s wait the stop order avoids).
 ### 13.7 The fix round: engine and restore
 
 What three reviews found in the engine and the restore, and what changed. Every change has a JVM test that fails without it (mutation-checked:
-88 mutants, all killed). Nothing here was seen on a phone or an emulator: the restore notification's tap, the late-start pause and the
+104 mutants, all killed). Nothing here was seen on a phone or an emulator: the restore notification's tap, the late-start pause and the
 Continue that lands while the run before is still ending are checked in code only.
 
 - **Names only from a list read whole** (`LibraryIndex.entryOrThrow`): a part that cannot be opened, or a list that was not read, throws; the
@@ -857,6 +857,15 @@ Continue that lands while the run before is still ending are checked in code onl
   (`PrivateFoldersStore.of`), so the cloud library sees a mark the moment it is made. Given the set of marks (`LibraryIndex(privateMarks = ...)`)
   each folder is looked up once per change; without it, once per look (one set look-up). 100,000 rows in 5,000 folders stay under 16 MB.
 - **Setup and a restore that did not stop**: "The restore did not stop. Try again." (`RestoreDidNotStop`), not the words about free space.
+- **The listing, bounded by what is kept** (after a second review): strays are counted, not kept; segment names stop at 10,000 and the listing
+  with them; a page's entries past the 1,000 asked for are not read; a continuation token over 1 KiB ends the listing; the cap is 20,000 objects
+  (and 1,000 pages for a listing of empty pages), so a provider of small pages still lists a long bucket whole. Each of these makes the list not
+  whole. Segments a full phone cannot save stay in memory up to 64 MiB a visit; the rest count as unreadable.
+- **The restore, after the second review**: a start held back past a minute while the network is fine pauses as Android's (not "the Wi-Fi went
+  away"); the stop wait marks only the run that was inside when it began; Clear (`RestoreQueue.clearNow`) refuses when the run did not stop and
+  keeps a queue a tap made meanwhile; a run whose end was not told lets the card read the queue again. The tap check does not ask for a validated
+  network yet: that is one line in `ui/models/DeviceConditions.kt`.
+- **The marks' store** is healthy again once the marks are written whole after a damaged file was put aside (a newer version's file never is).
 - **Restore, the ledger row**: saved with the row as published (`shown`: media id, size, modified time); a resume records it only when the row
   is still exactly that, and a kill between the publish and its save gives no row (the next backup uploads that file once more, never an
   edit left out). The cross-run hash set is gone: a restored file deleted since does not make a later entry of the same bytes "on this phone".
