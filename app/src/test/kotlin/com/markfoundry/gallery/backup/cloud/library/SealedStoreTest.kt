@@ -577,6 +577,22 @@ class SealedStoreTest {
     }
 
     @Test
+    fun theCountsAreWhatIsKeptNowAndWhatIsPastItsTimeGoesAtTheCountNeverWhileOpen() {
+        val s = shared(stamp)
+        put(s, 1, chunks = 1)
+        put(s, 2, chunks = 1)
+        val lease = s.open(id(2))
+        clock += DAY_MS
+        assertEquals("both past their day, the one open now still kept", SealedStore.Saved(1, CloudChunks.HEAD + step.toLong()), SealedStore.savedOf(root, stamp, { cap }, { free }, { clock }))
+        assertFalse(File(File(root, stamp), id(1)).exists())
+        // Its close is an open: a day from now.
+        lease.close()
+        assertEquals(1, SealedStore.savedOf(root, stamp, { cap }, { free }, { clock }).items)
+        clock += DAY_MS
+        assertEquals(SealedStore.Saved(0, 0), SealedStore.savedOf(root, stamp, { cap }, { free }, { clock }))
+    }
+
+    @Test
     fun theCountsAreTheDestinationInUseOnlyAndAnotherKeysCopiesGoWhenCounted() {
         val old = shared(a)
         put(old, 1, chunks = 1)

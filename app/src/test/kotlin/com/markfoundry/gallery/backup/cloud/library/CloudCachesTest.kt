@@ -38,7 +38,7 @@ class CloudCachesTest {
     private fun id(n: Int) = "%064x".format(n)
 
     /** One saved copy of [n] (a head and its one chunk) under [root], opened now. */
-    private fun saved(root: File, n: Int) {
+    private fun saved(root: File, n: Int, stamp: String = this.stamp) {
         val length = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 10)
         val s = SealedStore(root, stamp, { CachePolicy.DEFAULT_CAP }, { Long.MAX_VALUE / 4 })
         assertTrue(s.putHead(id(n), ByteArray(CloudChunks.HEAD), length, 0))
@@ -46,7 +46,7 @@ class CloudCachesTest {
     }
 
     /** [n] as an earlier process left it: last opened at [openedMs] (its line of the index says so). */
-    private fun lastOpened(root: File, n: Int, openedMs: Long) {
+    private fun lastOpened(root: File, n: Int, openedMs: Long, stamp: String = this.stamp) {
         val index = File(root, "$stamp/${SealedStore.INDEX}")
         index.writeText(index.readText().lines().joinToString("\n") { line -> line.split(' ').let { p -> if (p.size == 5 && p[0] == id(n)) "${p[0]} ${p[1]} $openedMs ${p[3]} ${p[4]}" else line } })
     }
@@ -113,6 +113,49 @@ class CloudCachesTest {
         assertTrue(sweep.contains("background(\"cloud-cache-sweep\") {"))
         assertTrue(sweep.contains("Thread(work, name)"))
     }
+
+    @Test
+    fun theSweepWhenTheAppComesBackRunsOnItsOwnThreadOneAtATime() {
+        val c = contextOver(tmp.newFolder("cache"))
+        val media = CloudCaches.mediaRoot(c)
+        saved(media, 2)
+        saved(media, 1)
+        lastOpened(media, 1, System.currentTimeMillis() - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
+        val old = File(media, "$stamp/${id(1)}")
+        // The store's lock held (a first load, a write): the sweep waits on its thread, and the calls made meanwhile start no other.
+        val store = SealedStore.of(media, stamp, { CachePolicy.DEFAULT_CAP }, { Long.MAX_VALUE / 4 })
+        val held = java.util.concurrent.CountDownLatch(1)
+        val go = java.util.concurrent.CountDownLatch(1)
+        val holder = Thread {
+            synchronized(store) {
+                held.countDown()
+                go.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }.apply { start() }
+        try {
+            assertTrue(held.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            repeat(3) { CloudCaches.sweepNow(c) }
+            Thread.sleep(200)
+            assertEquals("one sweep at a time", 1, sweeps())
+            assertTrue("it waits, off the caller's thread", old.exists())
+        } finally {
+            go.countDown()
+            holder.join(5_000)
+        }
+        val until = System.currentTimeMillis() + 5_000
+        while ((old.exists() || sweeps() > 0) && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertFalse("past its day", old.exists())
+        // The next call after it ended sweeps again.
+        saved(media, 3, "c".repeat(64))
+        lastOpened(media, 3, System.currentTimeMillis() - CachePolicy.DAY_MS - CachePolicy.HOUR_MS, "c".repeat(64))
+        val next = File(media, "${"c".repeat(64)}/${id(3)}")
+        CloudCaches.sweepNow(c)
+        val again = System.currentTimeMillis() + 5_000
+        while (next.exists() && System.currentTimeMillis() < again) Thread.sleep(20)
+        assertFalse(next.exists())
+    }
+
+    private fun sweeps() = Thread.getAllStackTraces().keys.count { it.name == "cloud-cache-sweep" && it.isAlive }
 
     @Test
     fun aPhotoOpenedThroughTheScreensOriginalsIsSavedAndTheNextVisitOpensItOfflineWithNoRequestUntilItIsCleared() {
@@ -185,13 +228,19 @@ class CloudCachesTest {
             lastOpened(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
             // Copies under another key or place (a setup that kept another key here): not counted, and they go when counted.
             val other = File(CloudCaches.mediaRoot(c), "f".repeat(64) + "/" + id(3)).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
-            assertEquals("counted, not swept", 2, CloudCaches.savedCopies(c, stamp).items)
+            assertEquals("the copy past its day is not counted", 1, CloudCaches.savedCopies(c, stamp).items)
+            assertFalse("and it went", File(CloudCaches.mediaRoot(c), "$stamp/${id(1)}").exists())
             assertFalse(other.parentFile!!.exists())
             assertEquals("nothing without a destination", SealedStore.Saved(0, 0), CloudCaches.savedCopies(c, null))
+            // A copy past its day under a stamp no count has looked at: a new cap sweeps it at once.
+            val later = "d".repeat(64)
+            saved(CloudCaches.mediaRoot(c), 4, later)
+            lastOpened(CloudCaches.mediaRoot(c), 4, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS, later)
             CloudCaches.setCapBytes(c, 5 * CachePolicy.GB)
+            assertFalse("a new cap sweeps at once: the copy past its day went", File(CloudCaches.mediaRoot(c), "$later/${id(4)}").exists())
             assertEquals(5 * CachePolicy.GB, config.flow.value.savedCapBytes)
             assertEquals(5 * CachePolicy.GB, CloudCaches.capBytes(c))
-            assertEquals("a new cap sweeps at once: the copy past its day went", 1, CloudCaches.savedCopies(c, stamp).items)
+            assertEquals(1, CloudCaches.savedCopies(c, stamp).items)
             for (bad in listOf(0L, -1L, 3 * CachePolicy.GB, 11 * CachePolicy.GB)) {
                 try {
                     CloudCaches.setCapBytes(c, bad)

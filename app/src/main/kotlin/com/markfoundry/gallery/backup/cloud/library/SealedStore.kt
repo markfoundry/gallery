@@ -313,8 +313,18 @@ class SealedStore(
     @Synchronized
     fun saved(): Saved {
         load()
-        return Saved(objects.values.count { it.head }, objects.values.sumOf { it.bytes() })
+        return savedLocked()
     }
+
+    /** What is kept now, for the counts the screens show: what is past its time goes first (never an open object), as at a [sweep]. */
+    @Synchronized
+    fun sweptSaved(): Saved {
+        load()
+        sweepLocked()
+        return savedLocked()
+    }
+
+    private fun savedLocked() = Saved(objects.values.count { it.head }, objects.values.sumOf { it.bytes() })
 
     // ------------------------------------------------------------------------------------------------------------- the files
 
@@ -503,12 +513,13 @@ class SealedStore(
         }
 
         /**
-         * What [stamp]'s destination keeps, for the screens ("N items, X MB saved on this phone"): the copies of any other key or place are not counted,
-         * and go now ([dropOthers]). Blocking.
+         * What [stamp]'s destination keeps now, for the screens ("N items, X MB saved on this phone"): a copy past its time is not counted and goes
+         * ([sweptSaved]: a long-lived process would show it until a library visit), nor are the copies of any other key or place, which go now
+         * ([dropOthers]). Blocking.
          */
         fun savedOf(root: File, stamp: String, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis): Saved {
             dropOthers(root, stamp)
-            return of(root, stamp, capBytes, freeBytes, now).saved()
+            return of(root, stamp, capBytes, freeBytes, now).sweptSaved()
         }
 
         /** The folder a visit sets aside between the start sweep's delete and this list is never taken for a stamp. */

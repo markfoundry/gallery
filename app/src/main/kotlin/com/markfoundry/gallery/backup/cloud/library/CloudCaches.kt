@@ -14,6 +14,7 @@ import java.io.File
 import java.io.InterruptedIOException
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Where the cloud library keeps its caches on this phone, and the free space they are measured against (design 3.2 and 3.3): the sealed thumbnails
@@ -130,17 +131,31 @@ object CloudCaches {
      */
     fun localMatch(context: Context, reader: CloudReader): LocalMatch? = session(context, reader).match()
 
-    /** App start: what a killed process left open goes, and every saved copy past its time, on a thread of its own ([ChunkCache.sweepOnce] never deletes what is opened since). */
-    fun sweepAtStart(context: Context) {
+    /** App start: [sweepNow]. */
+    fun sweepAtStart(context: Context) = sweepNow(context)
+
+    /**
+     * What a killed process left open goes ([ChunkCache.sweepOnce]: once a process, never what is opened since), and every saved copy past its time,
+     * on a thread of its own: at app start, and when the app comes back to the front (a process that lives for days would otherwise keep a copy past
+     * its day until the next library visit). One at a time: a call while one runs does nothing more. Returns at once.
+     */
+    fun sweepNow(context: Context) {
         val open = openRoot(context)
         val media = mediaRoot(context)
         val cap = cap(context)
         val free = freeBytes(context)
+        if (!sweeping.compareAndSet(false, true)) return
         background("cloud-cache-sweep") {
-            ChunkCache.sweepOnce(open)
-            SealedStore.sweepAll(media, cap, free)
+            try {
+                ChunkCache.sweepOnce(open)
+                SealedStore.sweepAll(media, cap, free)
+            } finally {
+                sweeping.set(false)
+            }
         }
     }
+
+    private val sweeping = AtomicBoolean(false)
 
     private fun background(name: String, work: () -> Unit) {
         Thread(work, name).apply {
