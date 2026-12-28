@@ -206,11 +206,14 @@ object CloudChunks {
         }
     }
 
-    /** Chunk [i] of [obj] as [store] keeps it, opened into [plain]: its length, or -1 when it is not kept or does not open (it is forgotten then). */
+    /**
+     * Chunk [i] of [obj] as [store] keeps it, opened into [plain]: its length, or -1 when it is not kept or does not open (it is forgotten then, unless
+     * the store keeps the object under another head by now: then it is that head's, and good).
+     */
     private fun kept(key: ByteArray, aad: ByteArray, obj: ChunkedObject, i: Long, store: SealedStore, plain: ByteArray): Int {
         val sealed = store.chunk(obj.idHex, i) ?: return -1
         val n = open(key, aad, obj, i, sealed, 0, sealed.size, plain)
-        if (n < 0) store.dropChunk(obj.idHex, i)
+        if (n < 0) store.dropChunk(obj.idHex, i, obj.header)
         return n
     }
 

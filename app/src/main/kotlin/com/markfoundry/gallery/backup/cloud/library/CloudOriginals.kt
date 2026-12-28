@@ -170,7 +170,7 @@ class CloudOriginals(
             if (ended) throw ChunkSourceException(OpenWhy.CLOSED)
             obj?.let { return it.size }
             val listed = sizeOf(id) ?: throw ChunkSourceException(OpenWhy.MISSING)
-            synchronized(leaseLock) { if (lease == null && !ended) lease = store?.open(id) }
+            lease()
             // A head the phone keeps plays with no request. Else the network rule and the repository check, outside the lock: the check's requests are
             // not this video's client, and a close must never wait for them.
             if (store?.hasHead(id, CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, listed)) != true) {
@@ -178,6 +178,25 @@ class CloudOriginals(
                 reader.checkRefusal()?.let { (why, refused) -> throw ChunkSourceException(why, refused) }
             }
             return head(listed)
+        }
+
+        /**
+         * The store's lease of this video, taken once. The store's lock (held through its first load or a sweep) is waited for outside [leaseLock], so
+         * [end], which takes [leaseLock] on the caller's thread (the main one), never waits for the store. A lease that comes after the end is let go.
+         */
+        private fun lease() {
+            val s = store ?: return
+            if (synchronized(leaseLock) { lease != null || ended }) return
+            val l = s.open(id)
+            val extra = synchronized(leaseLock) {
+                if (lease == null && !ended) {
+                    lease = l
+                    null
+                } else {
+                    l
+                }
+            }
+            extra?.let(::letGo)
         }
 
         @Synchronized
@@ -238,8 +257,17 @@ class CloudOriginals(
         }
 
         private fun remember(index: Long, plain: ByteArray, n: Int) {
-            if (ended) return
-            synchronized(memory) { memory[index] = plain.copyOf(n) }
+            beforeRemember?.invoke()
+            // Asked under the lock [end] clears under: a window that finishes during the end never leaves a decrypted chunk behind it.
+            synchronized(memory) { if (!ended) memory[index] = plain.copyOf(n) }
+        }
+
+        /** Tests: runs as a decrypted chunk comes in, before it is put in memory. */
+        @Volatile internal var beforeRemember: (() -> Unit)? = null
+
+        private fun forgetMemory() = synchronized(memory) {
+            memory.values.forEach { it.fill(0) }
+            memory.clear()
         }
 
         private fun inMemory(index: Long) = synchronized(memory) { index in memory }
@@ -295,7 +323,7 @@ class CloudOriginals(
                 synchronized(this) {
                     if (obj === o) obj = fresh
                 }
-                synchronized(memory) { memory.clear() }
+                forgetMemory()
                 CloudChunks.window(reader, fresh, first, CloudChunks.VIDEO_WINDOW, fetch, store, ::remember)
             }
         }
@@ -334,12 +362,13 @@ class CloudOriginals(
             // uses this client too (an abandoned one's was cancelled when it was abandoned); one made after this asks `ended` before it sends.
             reads?.cancel()
             fetcher.shutdownNow()
-            synchronized(memory) {
-                memory.values.forEach { it.fill(0) }
-                memory.clear()
-            }
-            // The store's sweep may delete files: off the caller's thread.
-            val l = synchronized(leaseLock) { lease.also { lease = null } } ?: return
+            forgetMemory()
+            // [leaseLock] is never held while the store is waited for ([lease]): this does not block.
+            synchronized(leaseLock) { lease.also { lease = null } }?.let(::letGo)
+        }
+
+        /** The store's sweep at a lease's close may delete files and waits for the store's lock: off the caller's thread. */
+        private fun letGo(l: AutoCloseable) {
             Thread({ l.close() }, "cloud-video-end").apply { isDaemon = true }.start()
         }
 

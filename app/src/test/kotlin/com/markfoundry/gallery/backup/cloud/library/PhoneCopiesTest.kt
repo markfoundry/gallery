@@ -5,12 +5,14 @@ import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.restore.FakeRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
+import com.markfoundry.gallery.backup.cloud.restore.PhoneSide
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSource
 import java.io.IOException
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -68,6 +70,34 @@ class PhoneCopiesTest {
         assertEquals("back as it was", "content://media/external/images/media/${row.mediaId}", c.uriOf(id))
         phone.items.remove(row.mediaId)
         assertNull("gone", c.uriOf(id))
+    }
+
+    @Test
+    fun aSessionLooksAtTheLibraryOnceAndMakesEachIdOnceForItsCopiesAndItsMarks() {
+        val rows = (1..5).map { phone.add("IMG_$it.jpg", bytes(10 + it)) }
+        var reads = 0
+        var ids = 0
+        val counting = object : PhoneSide by phone {
+            override fun library(): List<BackupSource> = phone.library().also { reads++ }
+        }
+        val session = SessionPhone({ counting }, { HashMap(records) }, { ids++; idOf(it) }) { "content://media/external/images/media/${it.mediaId}" }
+        val id = idOf(sourceOf(rows[2].mediaId))
+        assertEquals("content://media/external/images/media/${rows[2].mediaId}", session.copies.uriOf(id))
+        val match = session.match()!!
+        assertTrue(match.isHereCheaply(id))
+        assertEquals("one read of the library a session", 1, reads)
+        assertEquals("one id a file", 5, ids)
+    }
+
+    @Test
+    fun aSessionsMarksAskThePhoneAgainAfterAFailureAndAFailingLedgerIsNoMatch() {
+        val row = phone.add("IMG_6.jpg", bytes(16))
+        phone.libraryFails = true
+        val session = SessionPhone({ phone }, { HashMap(records) }, idOf) { "x" }
+        assertNull(session.match())
+        phone.libraryFails = false
+        assertTrue(session.match()!!.isHereCheaply(idOf(sourceOf(row.mediaId))))
+        assertNull(SessionPhone({ phone }, { throw LedgerFull() }, idOf) { "x" }.match())
     }
 
     @Test

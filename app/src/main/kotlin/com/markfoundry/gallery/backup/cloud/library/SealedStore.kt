@@ -44,6 +44,9 @@ class SealedStore(
     /** Forgotten ([forgetAll], [dropOthers]): it keeps nothing and writes nothing from here on, so a lease closed later cannot put a forgotten index back. */
     @Volatile private var dead = false
 
+    /** The index on disk is behind what is kept (an object came or went, one was opened): only then is it written again. */
+    private var dirty = false
+
     /** What is kept of one object: [head] (the 2,088 bytes are there), [chunks] (which chunks are there), and the index's fields. */
     private class Obj(val id: String, val objectLength: Long, var takenMs: Long, var lastAccessMs: Long) {
         val chunkCount: Long = CloudFormat.chunkCount(CloudFormat.plainLength(CloudFormat.KIND_ORIGINAL, objectLength), CloudChunks.CHUNK)
@@ -75,7 +78,7 @@ class SealedStore(
         load()
         val o = objects[id]?.takeIf { it.head && it.objectLength == objectLength } ?: return null
         val bytes = readAt(o, 0, CloudChunks.HEAD) ?: return null.also { forgetLocked(id) }
-        o.lastAccessMs = now()
+        touch(o)
         return bytes
     }
 
@@ -135,6 +138,7 @@ class SealedStore(
         if (!write(o, 0, head, 0, head.size)) return false
         o.head = true
         objects[id] = o
+        dirty = true
         if (!saveMap(o)) return false.also { forgetLocked(id) }
         saveIndex()
         return true
@@ -164,6 +168,19 @@ class SealedStore(
         dropLocked(o, index)
     }
 
+    /**
+     * [dropChunk], from a reader that opened chunk [index] under the head whose first [CloudFormat.HEADER] bytes are [header]: only while that head is
+     * still the one kept. A reader holding an older head (the object was read again under a new one meanwhile) fails on the new head's chunks, which
+     * are good: they stay.
+     */
+    @Synchronized
+    fun dropChunk(id: String, index: Long, header: ByteArray) {
+        val o = objects[id] ?: return
+        val kept = readAt(o, 0, CloudFormat.HEADER)
+        if (kept != null && !kept.contentEquals(header)) return
+        dropLocked(o, index)
+    }
+
     private fun dropLocked(o: Obj, index: Long) {
         if (index !in 0 until o.chunkCount || !o.chunks[index.toInt()]) return
         o.chunks.clear(index.toInt())
@@ -179,6 +196,7 @@ class SealedStore(
 
     private fun forgetLocked(id: String): Boolean {
         val had = objects.remove(id) != null
+        if (had) dirty = true
         dataFile(id).delete()
         mapFile(id).delete()
         return had
@@ -219,7 +237,7 @@ class SealedStore(
     fun open(id: String): AutoCloseable {
         load()
         opens[id] = (opens[id] ?: 0) + 1
-        objects[id]?.lastAccessMs = now()
+        objects[id]?.let(::touch)
         var closed = false
         return AutoCloseable {
             synchronized(this) {
@@ -227,7 +245,7 @@ class SealedStore(
                 closed = true
                 val n = (opens[id] ?: 1) - 1
                 if (n <= 0) opens.remove(id) else opens[id] = n
-                objects[id]?.lastAccessMs = now()
+                objects[id]?.let(::touch)
                 sweepLocked()
             }
         }
@@ -241,27 +259,55 @@ class SealedStore(
     }
 
     private fun sweepLocked() {
+        clampLocked()
         val kept = objects.values.map { it.kept() }
         val cap = CachePolicy.capFor(capBytes(), kept.sumOf { it.bytes }, freeBytes())
         val gone = CachePolicy.toEvict(kept, opens.keys, cap, now())
         gone.forEach(::forgetLocked)
-        saveIndex()
+        // Written only when something changed: a lease closed on an object the store does not keep rewrites nothing.
+        if (dirty) saveIndex()
         if (gone.isNotEmpty()) Log.d(TAG, "sweep: ${gone.size} went, ${objects.size} kept")
     }
 
-    /** Every original this store keeps goes; it keeps again from the next open. What is open now reads from the bucket from here on. */
-    @Synchronized
-    fun clear() {
-        dir.deleteRecursively()
-        objects.clear()
-        loaded = true
+    /** [o] was opened now. */
+    private fun touch(o: Obj) {
+        o.lastAccessMs = now()
+        dirty = true
     }
 
-    /** As [clear], and nothing is kept or written again: its destination is forgotten. */
+    /**
+     * A last open after now (a clock that ran ahead, then was set back) becomes now, and is written back: otherwise a copy opened under the wrong time
+     * would be kept for as long as the clock was ahead.
+     */
+    private fun clampLocked() {
+        val t = now()
+        for (o in objects.values) if (o.lastAccessMs > t) {
+            o.lastAccessMs = t
+            dirty = true
+        }
+    }
+
+    /** Every original this store keeps goes; it keeps again from the next open. What is open now reads from the bucket from here on. Blocking. */
+    fun clear() {
+        val trash = trashIn(root)
+        emptyInto(trash, forever = false)
+        trash.deleteRecursively()
+    }
+
+    /**
+     * Under this store's lock only: its folder is moved into [trash] (the caller deletes it after letting go of its locks) and it keeps nothing; with
+     * [forever] it also writes nothing more (its destination is forgotten).
+     */
     @Synchronized
-    private fun kill() {
-        dead = true
-        clear()
+    private fun emptyInto(trash: File, forever: Boolean) {
+        if (forever) dead = true
+        if (dir.exists()) {
+            trash.mkdirs()
+            if (!dir.renameTo(File(trash, stamp))) dir.deleteRecursively()
+        }
+        objects.clear()
+        loaded = true
+        dirty = false
     }
 
     @Synchronized
@@ -317,7 +363,7 @@ class SealedStore(
             append(INDEX_VERSION).append('\n')
             for (o in objects.values) append(o.id).append(' ').append(o.takenMs).append(' ').append(o.lastAccessMs).append(' ').append(o.bytes()).append(' ').append(o.objectLength).append('\n')
         }
-        replace(indexFile(), text.toByteArray(Charsets.US_ASCII))
+        if (replace(indexFile(), text.toByteArray(Charsets.US_ASCII))) dirty = false
     }
 
     /**
@@ -332,8 +378,10 @@ class SealedStore(
         } catch (_: IOException) {
             null
         }
+        var listed = 0
         if (lines != null && lines.firstOrNull() == INDEX_VERSION) {
             for (line in lines.drop(1)) {
+                if (line.isNotEmpty()) listed++
                 val p = line.split(' ')
                 if (p.size != 5 || !isId(p[0])) continue
                 val taken = p[1].toLongOrNull() ?: continue
@@ -346,6 +394,10 @@ class SealedStore(
                 objects[o.id] = o
             }
         }
+        // An object the index names that is not kept (its map or file went): the index is written again at the next sweep.
+        if (listed != objects.size) dirty = true
+        // A clock set back since the index was written: what was opened "in the future" counts as opened now.
+        clampLocked()
         dir.listFiles()?.forEach { f ->
             val id = f.name.removeSuffix(MAP)
             if (f.name != INDEX && id !in objects) f.delete()
@@ -374,6 +426,7 @@ class SealedStore(
         private const val MAX_MAP = 1L shl 22
         private const val MAX_INDEX = 1L shl 24
         private const val TAG = "SealedStore"
+        private const val GONE = ".gone-"
 
         /** The length of chunk [index] as it is sealed in an object of [objectLength] bytes: a chunk and its tag, the last one shorter. */
         fun sealedLength(objectLength: Long, index: Long): Int {
@@ -394,52 +447,93 @@ class SealedStore(
 
         private fun under(root: File): List<SealedStore> = stores.values.filter { it.root.absolutePath == root.absolutePath }
 
-        /** Every store of [root] in this process but [keep]'s keeps nothing more, and the next of its stamp is a new one. Under the registry's lock. */
-        private fun killUnder(root: File, keep: String?) {
+        /** Every store of [root] in this process but [keep]'s is emptied into [trash] for good, and the next of its stamp is a new one. Under the registry's lock. */
+        private fun killUnder(root: File, keep: String?, trash: File) {
             for (s in under(root)) if (s.stamp != keep) {
-                s.kill()
+                s.emptyInto(trash, forever = true)
                 stores.remove(key(s.root, s.stamp))
             }
         }
 
+        /** A folder under [root] for what goes: named so that no stamp is ever taken for it (a stamp is hex). */
+        private fun trashIn(root: File) = File(root, GONE + System.nanoTime())
+
+        private fun isTrash(f: File) = f.name.startsWith(GONE)
+
+        /** Under the registry's lock: what is under [root] and not kept ([keep] says which may stay) is moved into [trash], a rename, never a delete. */
+        private fun setAside(root: File, trash: File, keep: (File) -> Boolean) {
+            for (f in root.listFiles().orEmpty()) {
+                if (isTrash(f) || keep(f)) continue
+                trash.mkdirs()
+                if (!f.renameTo(File(trash, f.name))) f.deleteRecursively()
+            }
+        }
+
+        /** After the locks: [trash] is deleted, and with it what a process killed in the middle of one left; with [andRoot], [root] too when it is empty. */
+        private fun empty(root: File, trash: File, andRoot: Boolean) {
+            emptying?.invoke()
+            trash.deleteRecursively()
+            root.listFiles()?.filter(::isTrash)?.forEach { it.deleteRecursively() }
+            if (andRoot) root.delete()
+        }
+
+        /** Tests: runs where the folders set aside are deleted, after every lock is let go. */
+        @Volatile internal var emptying: (() -> Unit)? = null
+
         /**
          * A library visit of [stamp]'s destination: the copies of every other stamp under [root] go (another key or place: a Stop using cut short by a
-         * kill left them), and their stores in this process keep nothing more.
+         * kill left them), and their stores in this process keep nothing more. The registry's lock is held for renames only, never for a delete.
          */
         fun dropOthers(root: File, stamp: String) {
+            val trash = trashIn(root)
             synchronized(stores) {
-                killUnder(root, keep = stamp)
-                root.listFiles()?.filter { it.name != stamp }?.forEach { it.deleteRecursively() }
+                killUnder(root, keep = stamp, trash = trash)
+                setAside(root, trash) { it.name == stamp }
             }
+            empty(root, trash, andRoot = false)
         }
 
         /** App start (no key is at hand, so no stamp is known): each stamp's folder is swept on its own, none removes another's. Blocking. */
         fun sweepAll(root: File, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis) {
+            root.listFiles()?.filter(::isTrash)?.forEach { it.deleteRecursively() }
             stampsOf(root, capBytes, freeBytes, now).forEach { it.sweep() }
         }
 
-        /** What every stamp under [root] keeps, for the screens ("N items, X MB saved on this phone"). Blocking. */
+        /** What every stamp under [root] keeps. Blocking. */
         fun savedAll(root: File, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis): Saved =
             stampsOf(root, capBytes, freeBytes, now).map { it.saved() }.fold(Saved(0, 0)) { a, b -> Saved(a.items + b.items, a.bytes + b.bytes) }
 
+        /**
+         * What [stamp]'s destination keeps, for the screens ("N items, X MB saved on this phone"): the copies of any other key or place are not counted,
+         * and go now ([dropOthers]). Blocking.
+         */
+        fun savedOf(root: File, stamp: String, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis): Saved {
+            dropOthers(root, stamp)
+            return of(root, stamp, capBytes, freeBytes, now).saved()
+        }
+
         private fun stampsOf(root: File, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long): List<SealedStore> = synchronized(stores) {
-            root.listFiles()?.filter { it.isDirectory }?.map { of(root, it.name, capBytes, freeBytes, now) }.orEmpty()
+            root.listFiles()?.filter { it.isDirectory && !isTrash(it) }?.map { of(root, it.name, capBytes, freeBytes, now) }.orEmpty()
         }
 
         /** "Clear saved copies": every stamp's copies go; the stores stay and keep again from the next open. Blocking. */
         fun clearAll(root: File) {
+            val trash = trashIn(root)
             synchronized(stores) {
-                under(root).forEach { it.clear() }
-                root.deleteRecursively()
+                under(root).forEach { it.emptyInto(trash, forever = false) }
+                setAside(root, trash) { false }
             }
+            empty(root, trash, andRoot = true)
         }
 
         /** Stop using, a new destination: every stamp's copies go, and the stores of this process keep nothing more (one still open writes nothing). Blocking. */
         fun forgetAll(root: File) {
+            val trash = trashIn(root)
             synchronized(stores) {
-                killUnder(root, keep = null)
-                root.deleteRecursively()
+                killUnder(root, keep = null, trash = trash)
+                setAside(root, trash) { false }
             }
+            empty(root, trash, andRoot = true)
         }
     }
 }

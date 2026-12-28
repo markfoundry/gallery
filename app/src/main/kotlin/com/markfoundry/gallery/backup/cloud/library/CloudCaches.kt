@@ -2,10 +2,14 @@ package com.markfoundry.gallery.backup.cloud.library
 
 import android.content.Context
 import com.markfoundry.gallery.backup.BackupStores
+import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.MediaStoreReader
+import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.ChunkBucket
+import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
 import java.io.File
 import java.io.InterruptedIOException
 import java.lang.ref.WeakReference
@@ -45,8 +49,37 @@ object CloudCaches {
         SealedStore.sweepAll(mediaRoot(context), cap(context), freeBytes(context))
     }
 
-    /** What the saved copies hold now ("N items, X MB saved on this phone"). Blocking: off the main thread. */
-    fun savedCopies(context: Context): SealedStore.Saved = SealedStore.savedAll(mediaRoot(context), cap(context), freeBytes(context))
+    /**
+     * What the saved copies of the destination in use hold now ("N items, X MB saved on this phone"): copies kept under another key or place are not
+     * counted, and go now. Nothing when no destination could be opened. Reads the sealed key once: blocking, off the main thread.
+     */
+    fun savedCopies(context: Context): SealedStore.Saved = savedCopies(context, currentStamp(context))
+
+    /** [savedCopies] for the destination whose stamp is [stamp] (null: none). */
+    internal fun savedCopies(context: Context, stamp: String?): SealedStore.Saved =
+        stamp?.let { SealedStore.savedOf(mediaRoot(context), it, cap(context), freeBytes(context)) } ?: SealedStore.Saved(0, 0)
+
+    /** The stamp a session of the destination saved now would have (its key and place), or null when there is none that could open. Blocking. */
+    private fun currentStamp(context: Context): String? {
+        val app = context.applicationContext
+        val config = CloudStores.config(app).flow.value
+        val secrets = CloudStores.secrets(app).load() ?: return null
+        return try {
+            if (CloudSession.cannotStart(config, secrets) != null) {
+                null
+            } else {
+                val keys = CloudKeys(secrets.master)
+                try {
+                    keys.stamp(BackupTargetIds.cloud(config.host, config.bucket, config.prefix))
+                } finally {
+                    keys.wipe()
+                }
+            }
+        } finally {
+            secrets.master.fill(0)
+            secrets.code.wipe()
+        }
+    }
 
     /** "Clear saved copies": every kept original goes (what is open now reads from the bucket); they are kept again from the next open. Blocking. */
     fun clearSavedCopies(context: Context) {
@@ -71,27 +104,32 @@ object CloudCaches {
         return CloudOriginals(reader, openRoot(context), sizeOf, freeBytes(context), store = store, phone = phone(context, reader))
     }
 
-    /**
-     * One look at the phone's library per session, shared by its thumbnails and originals, made at the first question; it holds the session only
-     * weakly (it goes with it).
-     */
-    private val phones = WeakHashMap<CloudReader, LocalCopies>()
+    /** One look at the phone a session ([SessionPhone]): made at the first question, it holds the session only weakly (it goes with it). */
+    private val phones = WeakHashMap<CloudReader, SessionPhone>()
 
-    private fun phone(context: Context, reader: CloudReader): LocalCopies = synchronized(phones) {
+    private fun session(context: Context, reader: CloudReader): SessionPhone = synchronized(phones) {
         phones.getOrPut(reader) {
             val app = context.applicationContext
             val targetId = reader.targetId
-            val session = WeakReference(reader)
-            val copies = lazy {
-                PhoneCopies(
-                    AndroidRestorePhone(app),
-                    { BackupStores.ledger(app).records(targetId) },
-                    { source -> ChunkBucket(session.get() ?: throw InterruptedIOException("the session is over")).idOf(source) },
-                ) { MediaStoreReader.uriOf(it).toString() }
-            }
-            LocalCopies { id -> copies.value.uriOf(id) }
+            val ref = WeakReference(reader)
+            SessionPhone(
+                { AndroidRestorePhone(app) },
+                { BackupStores.ledger(app).records(targetId) },
+                { source -> ChunkBucket(ref.get() ?: throw InterruptedIOException("the session is over")).idOf(source) },
+            ) { MediaStoreReader.uriOf(it).toString() }
         }
     }
+
+    private fun phone(context: Context, reader: CloudReader): LocalCopies {
+        val s = session(context, reader)
+        return LocalCopies { id -> s.copies.uriOf(id) }
+    }
+
+    /**
+     * The library's marks and Info ("already on this phone") over the same look at the phone as the session's thumbnails and originals, so the library
+     * and every file's id are read once a session; null when the phone or the ledger cannot be read now. Blocking: off the main thread.
+     */
+    fun localMatch(context: Context, reader: CloudReader): LocalMatch? = session(context, reader).match()
 
     /** App start: what a killed process left open goes, and every saved copy past its time, on a thread of its own ([ChunkCache.sweepOnce] never deletes what is opened since). */
     fun sweepAtStart(context: Context) {

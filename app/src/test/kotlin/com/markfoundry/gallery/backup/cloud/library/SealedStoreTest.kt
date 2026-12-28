@@ -451,4 +451,117 @@ class SealedStoreTest {
         assertTrue(one === SealedStore.of(root, stamp, { 0 }, { 0 }))
         assertFalse(one === SealedStore.of(root, "c".repeat(64), { cap }, { free }))
     }
+
+    @Test
+    fun aClockSetBackNeverKeepsACopyForWeeksInThisProcessOrTheNext() {
+        // Opened while the clock ran 30 days ahead, then the clock was set right.
+        val right = clock
+        clock = right + 30 * DAY_MS
+        val s = store()
+        put(s, 1, chunks = 1)
+        put(store(b), 2, chunks = 1)
+        clock = right
+        // This process: the last open counts as now, and goes a day later, not 31 days later.
+        s.sweep()
+        clock = right + DAY_MS - 1
+        s.sweep()
+        assertTrue(s.hasHead(id(1), lengthOf(c.toLong())))
+        clock = right + DAY_MS
+        s.sweep()
+        assertFalse(s.hasHead(id(1), lengthOf(c.toLong())))
+        // The next process, which reads the time from the index: the same.
+        clock = right
+        val next = store(b)
+        assertEquals(1, next.saved().items)
+        clock = right + DAY_MS
+        next.sweep()
+        assertEquals(SealedStore.Saved(0, 0), next.saved())
+    }
+
+    @Test
+    fun aSweepThatChangesNothingWritesNothingAndAnOpenIsWrittenDown() {
+        val s = store()
+        put(s, 1, chunks = 1)
+        val index = File(File(root, stamp), SealedStore.INDEX)
+        assertTrue(index.delete())
+        // A lease of an object the store does not keep (a video whose head it could not keep), then a sweep: nothing changed.
+        s.open(id(9)).close()
+        s.sweep()
+        assertFalse("nothing changed: the index is not written again", index.exists())
+        clock += HOUR_MS
+        s.open(id(1)).close()
+        assertTrue("an open of a kept object is", index.isFile)
+        assertTrue(index.readText().contains("${id(1)} ") && index.readText().contains(" $clock "))
+    }
+
+    @Test
+    fun aReaderOfAnOlderHeadDropsNothingOfTheHeadKeptNow() {
+        val s = store()
+        val length = put(s, 1, chunks = 2)
+        val old = head(1).copyOf(CloudFormat.HEADER)
+        // The object was read again under a new head, and its first chunk kept again.
+        assertTrue(s.putHead(id(1), head(11), length, 0))
+        assertTrue(s.putChunk(id(1), 0, sealed(11, 0, length), 0, step))
+        s.dropChunk(id(1), 0, old)
+        assertTrue("the new head's chunk stays", s.has(id(1), 0))
+        s.dropChunk(id(1), 0, head(11).copyOf(CloudFormat.HEADER))
+        assertFalse("one under the head kept now goes", s.has(id(1), 0))
+    }
+
+    /** [op] runs while a test waits where its folders are deleted: the registry must be free then (a session asks it for its store under its own lock). */
+    private fun registryIsFreeWhileDeleting(op: () -> Unit) {
+        val deleting = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        SealedStore.emptying = {
+            deleting.countDown()
+            go.await(10, TimeUnit.SECONDS)
+        }
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val running = pool.submit(op)
+            assertTrue(deleting.await(5, TimeUnit.SECONDS))
+            val got = pool.submit<SealedStore> { shared("d".repeat(64)) }
+            assertTrue("the registry is not held while folders are deleted", runCatching { got.get(2, TimeUnit.SECONDS) }.isSuccess)
+            go.countDown()
+            running.get(5, TimeUnit.SECONDS)
+        } finally {
+            go.countDown()
+            SealedStore.emptying = null
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun foldersAreSetAsideUnderTheRegistrysLockAndDeletedAfterIt() {
+        put(shared(a), 1, chunks = 1)
+        put(shared(b), 2, chunks = 1)
+        registryIsFreeWhileDeleting { SealedStore.dropOthers(root, b) }
+        assertEquals("nothing set aside is left", setOf(b), root.list()!!.toSet())
+        put(shared(a), 3, chunks = 1)
+        registryIsFreeWhileDeleting { SealedStore.clearAll(root) }
+        assertFalse(root.exists())
+        put(shared(b), 4, chunks = 1)
+        registryIsFreeWhileDeleting { SealedStore.forgetAll(root) }
+        assertFalse(root.exists())
+    }
+
+    @Test
+    fun whatAKilledProcessLeftSetAsideIsNeverAStampAndGoesAtTheStartSweep() {
+        put(shared(b), 2, chunks = 1)
+        val left = File(root, ".gone-123/" + a).apply { mkdirs() }
+        File(left, id(1)).writeBytes(ByteArray(10))
+        assertEquals(1, SealedStore.savedAll(root, { cap }, { free }, { clock }).items)
+        SealedStore.sweepAll(root, { cap }, { free }, { clock })
+        assertEquals(setOf(b), root.list()!!.toSet())
+    }
+
+    @Test
+    fun theCountsAreTheDestinationInUseOnlyAndAnotherKeysCopiesGoWhenCounted() {
+        val old = shared(a)
+        put(old, 1, chunks = 1)
+        put(shared(b), 2, chunks = 2)
+        assertEquals(SealedStore.Saved(1, CloudChunks.HEAD + 2L * step), SealedStore.savedOf(root, b, { cap }, { free }, { clock }))
+        assertFalse("the other key's copies went", File(root, a).exists())
+        assertFalse(old.putHead(id(3), head(3), lengthOf(c.toLong()), 0))
+    }
 }

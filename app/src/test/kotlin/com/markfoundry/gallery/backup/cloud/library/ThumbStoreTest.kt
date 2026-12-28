@@ -319,7 +319,7 @@ class ThumbStoreTest {
 
     @Test
     fun theCapIsAQuarterOfAGigabyte() {
-        assertEquals(256L * 1024 * 1024, ThumbStore.CAP_BYTES)
+        assertEquals("256 MB as Android counts it", 256_000_000L, ThumbStore.CAP_BYTES)
     }
 
     @Test

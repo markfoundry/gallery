@@ -37,12 +37,18 @@ class CloudCachesTest {
 
     private fun id(n: Int) = "%064x".format(n)
 
-    /** One saved copy of [n] (a head and its one chunk) under [root], last opened at [openedMs], as an earlier process left it. */
-    private fun saved(root: File, n: Int, openedMs: Long) {
+    /** One saved copy of [n] (a head and its one chunk) under [root], opened now. */
+    private fun saved(root: File, n: Int) {
         val length = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 10)
-        val s = SealedStore(root, stamp, { CachePolicy.DEFAULT_CAP }, { Long.MAX_VALUE / 4 }, { openedMs })
+        val s = SealedStore(root, stamp, { CachePolicy.DEFAULT_CAP }, { Long.MAX_VALUE / 4 })
         assertTrue(s.putHead(id(n), ByteArray(CloudChunks.HEAD), length, 0))
         assertTrue(s.putChunk(id(n), 0, ByteArray(SealedStore.sealedLength(length, 0)), 0, SealedStore.sealedLength(length, 0)))
+    }
+
+    /** [n] as an earlier process left it: last opened at [openedMs] (its line of the index says so). */
+    private fun lastOpened(root: File, n: Int, openedMs: Long) {
+        val index = File(root, "$stamp/${SealedStore.INDEX}")
+        index.writeText(index.readText().lines().joinToString("\n") { line -> line.split(' ').let { p -> if (p.size == 5 && p[0] == id(n)) "${p[0]} ${p[1]} $openedMs ${p[3]} ${p[4]}" else line } })
     }
 
     @Test
@@ -88,9 +94,9 @@ class CloudCachesTest {
         val c = contextOver(cache)
         val left = File(CloudCaches.openRoot(c), "c".repeat(32) + "/0").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
         val now = System.currentTimeMillis()
-        // The fresh one first: a write makes room by what has expired at its own time.
-        saved(CloudCaches.mediaRoot(c), 2, now)
-        saved(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
+        saved(CloudCaches.mediaRoot(c), 2)
+        saved(CloudCaches.mediaRoot(c), 1)
+        lastOpened(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
         val old = File(CloudCaches.mediaRoot(c), "$stamp/${id(1)}")
         assertTrue(old.isFile)
         CloudCaches.sweepAtStart(c)
@@ -120,15 +126,19 @@ class CloudCachesTest {
             assertArrayEquals(p, (first as OpenResult.InMemory).bytes)
             online.close()
             assertTrue("kept sealed under the media folder", File(CloudCaches.mediaRoot(c), "${online.stamp}/${id(1)}").isFile)
-            assertEquals(1, CloudCaches.savedCopies(c).items)
+            assertEquals(1, CloudCaches.savedCopies(c, online.stamp).items)
             val bucket = NoBucket(rig)
             val offline = bucket.reader(online.stamp)
             val again = runBlocking { CloudCaches.originals(c, offline) { p.size.toLong() }.photo(id(1), false) { _, _ -> } }
             assertArrayEquals(p, (again as OpenResult.InMemory).bytes)
             assertEquals("offline, from the saved copy: not one request", 0, bucket.calls.get())
-            // Clear saved copies: nothing is kept, and offline it no longer opens (still with no request).
+            // The library's Clear: its thumbnails' clear alone leaves the saved copies (the screens call both), the saved copies' clear empties them.
+            File(CloudCaches.thumbsRoot(c), "${online.stamp}/${id(1)}").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
+            ThumbStore.forget(CloudCaches.thumbsRoot(c))
+            assertEquals("the thumbnails' clear is not the saved copies'", 1, CloudCaches.savedCopies(c, online.stamp).items)
             CloudCaches.clearSavedCopies(c)
-            assertEquals(SealedStore.Saved(0, 0), CloudCaches.savedCopies(c))
+            assertFalse(CloudCaches.thumbsRoot(c).exists())
+            assertEquals(SealedStore.Saved(0, 0), CloudCaches.savedCopies(c, online.stamp))
             val gone = runBlocking { CloudCaches.originals(c, offline) { p.size.toLong() }.photo(id(1), false) { _, _ -> } }
             assertTrue("$gone", gone is OpenResult.Failed)
             assertEquals(0, bucket.calls.get())
@@ -143,8 +153,9 @@ class CloudCachesTest {
         val c = contextOver(tmp.newFolder("cache"))
         val rig = CloudRig(tmp.newFolder()).also { it.writeRepo() }
         val now = System.currentTimeMillis()
-        saved(CloudCaches.mediaRoot(c), 2, now)
-        saved(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
+        saved(CloudCaches.mediaRoot(c), 2)
+        saved(CloudCaches.mediaRoot(c), 1)
+        lastOpened(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
         val other = File(CloudCaches.mediaRoot(c), "f".repeat(64) + "/" + id(3)).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
         val reader = NoBucket(rig).reader(stamp)
         try {
@@ -169,21 +180,26 @@ class CloudCachesTest {
         try {
             assertEquals(CachePolicy.capOrDefault(before), CloudCaches.capBytes(c))
             val now = System.currentTimeMillis()
-            saved(CloudCaches.mediaRoot(c), 2, now)
-            saved(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
-            assertEquals("counted, not swept", 2, CloudCaches.savedCopies(c).items)
-            CloudCaches.setCapBytes(c, 5 * CachePolicy.GIB)
-            assertEquals(5 * CachePolicy.GIB, config.flow.value.savedCapBytes)
-            assertEquals(5 * CachePolicy.GIB, CloudCaches.capBytes(c))
-            assertEquals("a new cap sweeps at once: the copy past its day went", 1, CloudCaches.savedCopies(c).items)
-            for (bad in listOf(0L, -1L, 3 * CachePolicy.GIB, 11 * CachePolicy.GIB)) {
+            saved(CloudCaches.mediaRoot(c), 2)
+            saved(CloudCaches.mediaRoot(c), 1)
+            lastOpened(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
+            // Copies under another key or place (a setup that kept another key here): not counted, and they go when counted.
+            val other = File(CloudCaches.mediaRoot(c), "f".repeat(64) + "/" + id(3)).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
+            assertEquals("counted, not swept", 2, CloudCaches.savedCopies(c, stamp).items)
+            assertFalse(other.parentFile!!.exists())
+            assertEquals("nothing without a destination", SealedStore.Saved(0, 0), CloudCaches.savedCopies(c, null))
+            CloudCaches.setCapBytes(c, 5 * CachePolicy.GB)
+            assertEquals(5 * CachePolicy.GB, config.flow.value.savedCapBytes)
+            assertEquals(5 * CachePolicy.GB, CloudCaches.capBytes(c))
+            assertEquals("a new cap sweeps at once: the copy past its day went", 1, CloudCaches.savedCopies(c, stamp).items)
+            for (bad in listOf(0L, -1L, 3 * CachePolicy.GB, 11 * CachePolicy.GB)) {
                 try {
                     CloudCaches.setCapBytes(c, bad)
                     fail("$bad")
                 } catch (_: IllegalArgumentException) {
                 }
             }
-            assertEquals(5 * CachePolicy.GIB, CloudCaches.capBytes(c))
+            assertEquals(5 * CachePolicy.GB, CloudCaches.capBytes(c))
             // Every store reads the cap again at each write and sweep (a value taken once would keep the old one).
             val code = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/library/CloudCaches.kt" }.second)
             assertTrue(code.contains("return { capBytes(app) }"))

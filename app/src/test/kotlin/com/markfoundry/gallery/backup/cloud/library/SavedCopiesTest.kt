@@ -8,6 +8,10 @@ import com.markfoundry.gallery.net.FakeS3Server.Stored
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import kotlin.random.Random
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -397,5 +401,106 @@ class SavedCopiesTest {
             assertArrayEquals("chunk $i offline", big.plain(i).copyOfRange(1, 1 + n), buf.copyOf(n))
         }
         assertEquals(0, bucket.calls.get())
+    }
+
+    @Test
+    fun aReaderOfTheOldHeadOfAnObjectUploadedAgainLeavesTheNewHeadsKeptChunksAlone() {
+        val p = plain(3 * c + 7)
+        val id = put(1, p)
+        val fetch = RangeFetch { from, to -> reader.reads.getRanged("o/$id", from, to) }
+        val old = CloudChunks.head(reader, id, p.size.toLong(), fetch, store)
+        CloudChunks.window(reader, old, 0, 4, fetch, store) { _, _, _ -> }
+        // Uploaded again under a new salt: another reader reads the new head and keeps the new first chunk.
+        rig.server.objects["o/$id"] = Stored(seal(rig.master, id, p), emptyMap())
+        val fresh = CloudChunks.headAgain(reader, old, fetch, store)
+        CloudChunks.window(reader, fresh, 0, 1, fetch, store) { _, _, _ -> }
+        assertTrue(store.has(id, 0))
+        // The first reader, still on the old head, reads that chunk: it does not open under the old head, and it is not dropped (it is the new head's).
+        assertFalse(CloudChunks.fromStore(reader, old, 0, store) { _, _, _ -> })
+        assertTrue("the new head's chunk stays", store.has(id, 0))
+        val asked = gets().size
+        assertTrue(CloudChunks.fromStore(reader, fresh, 0, store) { _, _, _ -> })
+        assertEquals("and opens with no request", asked, gets().size)
+    }
+
+    @Test
+    fun oneObjectsBytesUnderAnotherIdsNameAreAMissNeverTheOtherPhoto() {
+        val pa = plain(2 * c + 3, seed = 1)
+        val pb = plain(2 * c + 3, seed = 2)
+        val a = put(1, pa)
+        val b = put(2, pb)
+        assertArrayEquals(pa, bytesOf(photo(originals(), a)))
+        assertArrayEquals(pb, bytesOf(photo(originals(), b)))
+        val dir = File(storeRoot, reader.stamp)
+        // A's first chunk written over B's, at the same offset (B's head stays): the chunk does not open under B's head and id.
+        val at = chunkAt(0)
+        val len = SealedStore.sealedLength(CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, pa.size.toLong()), 0)
+        val chunkOfA = ByteArray(len).also { buf -> RandomAccessFile(File(dir, a), "r").use { it.seek(at); it.readFully(buf) } }
+        RandomAccessFile(File(dir, b), "rw").use { it.seek(at); it.write(chunkOfA) }
+        val offline = noBucket()
+        val missed = photo(originals(offline, storeFor(offline)), b)
+        assertTrue("a miss, not A's photo: $missed", missed is OpenResult.Failed)
+        assertArrayEquals("online: B's own bytes again", pb, bytesOf(photo(originals(reader, storeFor(reader)), b)))
+        // A's whole file and map under B's names, as the next process finds them: B's head is A's, which does not open as B.
+        File(dir, a).copyTo(File(dir, b), overwrite = true)
+        File(dir, "$a.map").copyTo(File(dir, "$b.map"), overwrite = true)
+        val gone = photo(originals(offline, storeFor(offline)), b)
+        assertTrue("a miss, not A's photo: $gone", gone is OpenResult.Failed)
+        assertEquals("offline: not one request", 0, bucket.calls.get())
+        assertArrayEquals(pb, bytesOf(photo(originals(reader, storeFor(reader)), b)))
+    }
+
+    @Test
+    fun aWindowThatFinishesWhileItsVideoIsClosedLeavesNoDecryptedChunkInMemory() {
+        val id = put(1, plain(3 * c))
+        val h = video(originals(s = null), id)
+        val src = h.source as CloudOriginals.VideoSource
+        val inWindow = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        src.beforeRemember = {
+            inWindow.countDown()
+            // The end interrupts the fetching thread: the chunk still comes in after it.
+            while (true) {
+                try {
+                    go.await()
+                    break
+                } catch (_: InterruptedException) {
+                }
+            }
+        }
+        val reading = thread { runCatching { src.read(0, ByteArray(10), 0, 10) } }
+        assertTrue(inWindow.await(5, TimeUnit.SECONDS))
+        h.close()
+        go.countDown()
+        reading.join(5_000)
+        waitUntil("the window is over") { src.fetchIdle() }
+        assertEquals("nothing decrypted is left in memory", 0L, src.memoryBytes())
+    }
+
+    @Test
+    fun closingAVideoNeverWaitsForTheStoreItsOpenIsWaitingFor() {
+        val p = plain(3 * c)
+        val id = put(1, p)
+        assertArrayEquals(p, bytesOf(photo(originals(), id)))
+        val h = video(originals(), id)
+        val opening = AtomicReference<Thread>()
+        var closing: Thread? = null
+        synchronized(store) {
+            // The store is busy (its first load or a sweep holds it), and the video's open waits for it.
+            thread { opening.set(Thread.currentThread()); runCatching { h.source.open() } }
+            waitUntil("the open waits for the store") { opening.get()?.state == Thread.State.BLOCKED }
+            closing = thread { h.close() }
+            closing!!.join(1_000)
+            assertFalse("the close (the main thread) does not wait for the store", closing!!.isAlive)
+        }
+        opening.get().join(5_000)
+        assertFalse(opening.get().isAlive)
+        // The lease the open took after the close is let go too: the object goes in its time.
+        val length = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, p.size.toLong())
+        waitUntil("no lease is left") {
+            clock += 2 * CachePolicy.DAY_MS
+            store.sweep()
+            !store.hasHead(id, length)
+        }
     }
 }

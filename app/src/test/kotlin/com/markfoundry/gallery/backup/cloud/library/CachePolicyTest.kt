@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.library.CachePolicy.DAY_MS
-import com.markfoundry.gallery.backup.cloud.library.CachePolicy.GIB
+import com.markfoundry.gallery.backup.cloud.library.CachePolicy.GB
 import com.markfoundry.gallery.backup.cloud.library.CachePolicy.HOUR_MS
 import com.markfoundry.gallery.backup.cloud.library.CachePolicy.Kept
 import org.junit.Assert.assertEquals
@@ -12,7 +12,7 @@ import org.junit.Test
 /** What the phone keeps of what was opened, and what goes first (docs/CLOUD_BACKUP.md section 13.9), on a fake clock. */
 class CachePolicyTest {
     private val now = 1_800_000_000_000L
-    private val mb = 1L shl 20
+    private val mb = CachePolicy.MB
 
     private fun kept(id: String, takenMs: Long = now - 400 * DAY_MS, lastAccessMs: Long = now, bytes: Long = mb) = Kept(id, takenMs, lastAccessMs, bytes)
 
@@ -57,21 +57,36 @@ class CachePolicyTest {
     }
 
     @Test
+    fun aLastOpenAfterNowCountsAsNowSoAClockSetBackNeverKeepsACopyForWeeks() {
+        // Opened while the clock ran 30 days ahead, then the clock was set right: a day (or a week) from now, not from the wrong time.
+        assertEquals(now + DAY_MS, CachePolicy.expiresAtMs(kept("a", lastAccessMs = now + 30 * DAY_MS), now))
+        assertEquals(now + 7 * DAY_MS, CachePolicy.expiresAtMs(kept("b", takenMs = now - DAY_MS, lastAccessMs = now + 30 * DAY_MS), now))
+    }
+
+    @Test
+    fun theSizesAreDecimalAsAndroidCountsThem() {
+        assertEquals(1_000_000_000L, CachePolicy.GB)
+        assertEquals(2_000_000_000L, CachePolicy.DEFAULT_CAP)
+        assertEquals(1_000_000_000L, CachePolicy.RESERVE_BYTES)
+        assertEquals(256_000_000L, ThumbStore.CAP_BYTES)
+    }
+
+    @Test
     fun theCapIsTheOwnersChoiceAndNeverTheLastGigabyteOfFreeSpace() {
-        assertEquals(listOf(1 * GIB, 2 * GIB, 5 * GIB, 10 * GIB), CachePolicy.CAP_CHOICES)
-        assertEquals(2 * GIB, CachePolicy.DEFAULT_CAP)
-        assertEquals(5 * GIB, CachePolicy.capOrDefault(5 * GIB))
-        for (other in listOf(null, 0L, -1L, 3 * GIB, 2 * GIB + 1, Long.MAX_VALUE)) assertEquals("$other", 2 * GIB, CachePolicy.capOrDefault(other))
+        assertEquals(listOf(1 * GB, 2 * GB, 5 * GB, 10 * GB), CachePolicy.CAP_CHOICES)
+        assertEquals(2 * GB, CachePolicy.DEFAULT_CAP)
+        assertEquals(5 * GB, CachePolicy.capOrDefault(5 * GB))
+        for (other in listOf(null, 0L, -1L, 3 * GB, 2 * GB + 1, Long.MAX_VALUE)) assertEquals("$other", 2 * GB, CachePolicy.capOrDefault(other))
         // Plenty of room: the owner's cap.
-        assertEquals(2 * GIB, CachePolicy.capFor(2 * GIB, savedBytes = 0, freeBytes = 50 * GIB))
+        assertEquals(2 * GB, CachePolicy.capFor(2 * GB, savedBytes = 0, freeBytes = 50 * GB))
         // What the store holds counts as its own room: 1.5 GB kept and 1 GB free leaves it 1.5 GB, not 0.
-        assertEquals(1536 * mb, CachePolicy.capFor(2 * GIB, savedBytes = 1536 * mb, freeBytes = GIB))
-        assertEquals(1536 * mb + 100 * mb, CachePolicy.capFor(2 * GIB, savedBytes = 1536 * mb, freeBytes = GIB + 100 * mb))
+        assertEquals(1500 * mb, CachePolicy.capFor(2 * GB, savedBytes = 1500 * mb, freeBytes = GB))
+        assertEquals(1500 * mb + 100 * mb, CachePolicy.capFor(2 * GB, savedBytes = 1500 * mb, freeBytes = GB + 100 * mb))
         // Under a gigabyte free with nothing kept: nothing may be kept, never less than nothing.
-        assertEquals(0L, CachePolicy.capFor(2 * GIB, savedBytes = 0, freeBytes = GIB - 1))
-        assertEquals(0L, CachePolicy.capFor(2 * GIB, savedBytes = 0, freeBytes = 0))
+        assertEquals(0L, CachePolicy.capFor(2 * GB, savedBytes = 0, freeBytes = GB - 1))
+        assertEquals(0L, CachePolicy.capFor(2 * GB, savedBytes = 0, freeBytes = 0))
         // Kept, and the phone filled up since: the store gives back what it holds over the line.
-        assertEquals(GIB - 200 * mb, CachePolicy.capFor(2 * GIB, savedBytes = GIB, freeBytes = GIB - 200 * mb))
+        assertEquals(GB - 200 * mb, CachePolicy.capFor(2 * GB, savedBytes = GB, freeBytes = GB - 200 * mb))
     }
 
     @Test
@@ -129,12 +144,12 @@ class CachePolicyTest {
     fun theFreeSpaceIsAskedAtEveryWriteThroughTheCapItGives() {
         // A 4 GiB video being played on a phone with 3 GB free and nothing else kept: it may hold 2 GB (the cap), not more.
         var held = 0L
-        while (held < 8 * GIB && CachePolicy.admit(mb, listOf(kept("video", bytes = held)), setOf("video"), CachePolicy.capFor(2 * GIB, held, 3 * GIB - held), now).admitted) held += mb
-        assertEquals(2 * GIB, held)
+        while (held < 8 * GB && CachePolicy.admit(mb, listOf(kept("video", bytes = held)), setOf("video"), CachePolicy.capFor(2 * GB, held, 3 * GB - held), now).admitted) held += mb
+        assertEquals(2 * GB, held)
         // With 1.5 GB free: it stops when the phone is down to its last gigabyte.
         held = 0L
-        while (held < 8 * GIB && CachePolicy.admit(mb, listOf(kept("video", bytes = held)), setOf("video"), CachePolicy.capFor(2 * GIB, held, 1536 * mb - held), now).admitted) held += mb
-        assertEquals(512 * mb, held)
+        while (held < 8 * GB && CachePolicy.admit(mb, listOf(kept("video", bytes = held)), setOf("video"), CachePolicy.capFor(2 * GB, held, 1500 * mb - held), now).admitted) held += mb
+        assertEquals(500 * mb, held)
     }
 
     @Test

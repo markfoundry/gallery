@@ -230,7 +230,7 @@ class ThumbStore(
         /** The folder under the app's cache that holds the kept thumbnails. */
         const val DIR = "cloud-thumbs"
         /** About 8,000 thumbnails of about 30 KB. */
-        const val CAP_BYTES = 256L * 1024 * 1024
+        const val CAP_BYTES = 256 * CachePolicy.MB
 
         /** A trim leaves this much of the cap. */
         const val TRIM_TO_PERCENT = 90

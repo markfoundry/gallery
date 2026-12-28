@@ -28,14 +28,16 @@ object CachePolicy {
     /** What is of the last week is kept this long after it was last opened. */
     const val KEEP_RECENT_MS = 7 * DAY_MS
 
-    const val GIB = 1L shl 30
+    /** Decimal units, as Android's storage settings count them: "2 GB" here is what the phone calls 2 GB. */
+    const val MB = 1_000_000L
+    const val GB = 1_000_000_000L
 
     /** Free space the store never takes. */
-    const val RESERVE_BYTES = GIB
+    const val RESERVE_BYTES = GB
 
     /** The caps the owner may choose, and the one he starts with. */
-    val CAP_CHOICES: List<Long> = listOf(1 * GIB, 2 * GIB, 5 * GIB, 10 * GIB)
-    const val DEFAULT_CAP = 2 * GIB
+    val CAP_CHOICES: List<Long> = listOf(1 * GB, 2 * GB, 5 * GB, 10 * GB)
+    const val DEFAULT_CAP = 2 * GB
 
     /** What the store keeps of one object: its date taken (0: not known), when it was last opened, and the bytes it holds on the phone. */
     data class Kept(val id: String, val takenMs: Long, val lastAccessMs: Long, val bytes: Long)
@@ -46,8 +48,11 @@ object CachePolicy {
     /** Taken in the 7 days before [nowMs] (a date in the future counts: it is never older). A date of 0 is not known: never recent. */
     fun isRecent(takenMs: Long, nowMs: Long): Boolean = takenMs > 0 && nowMs - takenMs < RECENT_MS
 
-    /** When [k] may go: last opened plus 24 hours, or plus 7 days while it is of the last week. */
-    fun expiresAtMs(k: Kept, nowMs: Long): Long = k.lastAccessMs + if (isRecent(k.takenMs, nowMs)) KEEP_RECENT_MS else KEEP_MS
+    /**
+     * When [k] may go: last opened plus 24 hours, or plus 7 days while it is of the last week. A last open after [nowMs] (a clock that ran ahead and was
+     * set back) counts as now, so a corrected clock never keeps a copy for weeks; the store also writes the corrected time back ([SealedStore]).
+     */
+    fun expiresAtMs(k: Kept, nowMs: Long): Long = minOf(k.lastAccessMs, nowMs) + if (isRecent(k.takenMs, nowMs)) KEEP_RECENT_MS else KEEP_MS
 
     fun isExpired(k: Kept, nowMs: Long): Boolean = nowMs >= expiresAtMs(k, nowMs)
 

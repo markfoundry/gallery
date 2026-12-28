@@ -87,3 +87,47 @@ class PhoneCopies(
         const val OBJECT_PREFIX = "o/"
     }
 }
+
+/**
+ * One look at the phone for a whole session, shared by what asks "is it on this phone": the thumbnails and originals ([copies], the file itself) and
+ * the library's marks and Info ([match], [com.markfoundry.gallery.backup.cloud.restore.LocalMatch]). The library is read once (a read that failed is
+ * tried again at the next question), the ledger once, and the id of each library file is made once, whoever asks first.
+ */
+class SessionPhone(
+    /** The phone's port, made at the first question. */
+    phone: () -> PhoneSide,
+    /** This destination's ledger rows (`BackupLedger.records(targetId)`). */
+    records: () -> Map<String, BackupRecord>,
+    idOf: (BackupSource) -> String,
+    address: (BackupSource) -> String,
+) {
+    private val once by lazy { OnceLibrary(phone()) }
+    private val ledger: Map<String, BackupRecord> by lazy(records)
+    private val ids = java.util.concurrent.ConcurrentHashMap<Triple<String, Long, Long>, String>()
+    private val idOnce: (BackupSource) -> String = { s -> ids.getOrPut(Triple(s.key, s.sizeBytes, s.modifiedMs)) { idOf(s) } }
+
+    /** The phone's own file of an object, for the thumbnails and the originals. */
+    val copies: PhoneCopies by lazy { PhoneCopies(once, { ledger }, idOnce, address) }
+
+    /**
+     * A [com.markfoundry.gallery.backup.cloud.restore.LocalMatch] for the marks and Info over the same look, its library read now; null when the phone
+     * or its ledger could not be read (asked again at the next call). Blocking.
+     */
+    fun match(): com.markfoundry.gallery.backup.cloud.restore.LocalMatch? = try {
+        val m = com.markfoundry.gallery.backup.cloud.restore.LocalMatch(once, ledger, idOnce)
+        m.isHereCheaply("")
+        if (once.read) m else null
+    } catch (e: LedgerFull) {
+        null
+    }
+
+    /** [phone] whose library is kept once it was read (a failure is not: the next question asks again). */
+    private class OnceLibrary(private val phone: PhoneSide) : PhoneSide by phone {
+        @Volatile private var sources: List<BackupSource>? = null
+
+        val read: Boolean get() = sources != null
+
+        @Synchronized
+        override fun library(): List<BackupSource> = sources ?: phone.library().also { sources = it }
+    }
+}
