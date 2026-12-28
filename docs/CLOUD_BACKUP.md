@@ -871,3 +871,39 @@ Continue that lands while the run before is still ending are checked in code onl
   tap opens the Cloud library (`AppLaunch.ROUTE_CLOUD_LIBRARY`, request code 5).
 - **Not changed**: Free up space cannot show its backup words during a restore (a restore exists only for a cloud destination, which Free up
   space refuses first). A list that is not whole still pauses a run as `PAUSED_SYSTEM`; no status fits it better without a new one.
+
+### 13.8 The fix round: screens, privacy and words
+
+What the same reviews found in the screens, and what changed. Every change has a JVM test that fails without it (mutation-checked: 87
+mutants, all killed but one equivalent one, whose redundant line was removed). Seen on emulator-5556 (Android 15) with the integration harness unless marked "code".
+
+- **The viewer's cover** (`CloudVeil`, docs/PRIVATE-BLUR.md): the item opened by a tap is pinned when the viewer opens (none after the process
+  ended); a private page reached by swiping shows the blurred thumbnail with "Blurred. Tap to show", opens no original, plays no video and offers
+  no Info until shown. Seen: swiping from a normal photo onto a private photo and a private video (both covered, no decoder started until the tap;
+  this emulator has no Vault, so the tap showed at once and the lock was not seen). An entry whose list is not read yet asks the folders marked
+  now. Seen after a kill: the restored viewer covered a photo of a folder marked since.
+- **Screen off**: a video holds (the player lets go of its source and keeps its place; seen: the decoder released, nothing read while off), no
+  new session opens while no screen of the visit is on, the player's buffer is 4 to 10 s; a photo whose open was cut short opens again on return
+  (seen).
+- **The grid**: tiles are made again only when the list, the chip or the failed items change (code); the screen made again after the viewer
+  starts on the tiles and the chip it was left on (seen: no "Nothing here" frame, the Videos chip kept); tiles not made yet draw nothing; a
+  "not now" tile is never kept in the loader's memory and is asked again after the screen comes back (code); a list read again keeps the chosen
+  tiles it still has (code).
+- **TalkBack on a tile** (code): Restore only while the bar's Restore is on; Info opens the Info sheet over the grid, holding the secure window
+  for a private entry, and is not offered for a private entry while "Blur also in the viewer" is on.
+- **Restore** (`RestoreQueue.networkNow`): the sheet queues nothing offline or on mobile data without its switch, nor when the destination does
+  not open as the run opens it, and says why above its button (seen offline; at font 2.0 the words were first at the end of the scrolled facts,
+  off screen, and were moved). Continue and Try again say why instead of changing nothing (seen offline). Every card that is not going has Clear
+  (pauses, Cannot tell, No room), and a refusal has Continue (seen: a pause for the network). Clear saved copies is off with its reason while a
+  restore is on its card (seen). The visit's queue counts from the rows shown.
+- **Stop using** (code): a restore that did not stop ends it with "The restore did not stop. Try again." before the backup's stop, and so does
+  `forgetNow`'s `RESTORE_RUNNING`; a new setup's `stopRun` keeps nothing then.
+- **The viewer's words**: a page refused for the recovery code or for a newer format says which (code).
+- **The launch route**: with no bucket set up it opens nothing, not even the Back up page (code; with one, seen at a cold start).
+- **The harness** (debug): a normal photo and a private video beside the private photo, and a `blur` probe (`--ez on false` to unmark; `clean`
+  unmarks too).
+- **Found, not changed here**: a folder marked while a visit is open counts only from the next read (the rows' private flag is made at the
+  merge and the rows carry no folder; seen: a swipe opened such a photo sharp); a route sent to the running app (`onNewIntent`, from `am start`)
+  opened nothing for `freeup` either; `CloudSetupFlow` words a restore that did not stop as "no room" (`COULD_NOT_KEEP`).
+- **Not seen**: the lock on a reveal (no Vault), the mobile-data words (no cellular data on this emulator), TalkBack itself, a tile asked while
+  the screen went off (thumbnails came from the saved copies at once), Dot with the card's held words.
