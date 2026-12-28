@@ -119,6 +119,7 @@ import com.markfoundry.gallery.ui.components.dot.dottedBorder
 import com.markfoundry.gallery.ui.components.formatDuration
 import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.RevealWords
 import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
@@ -300,7 +301,7 @@ fun CloudViewerScreen(
             // An entry of a private folder holds the secure window (no screenshot, a blank Recents card) while its page is on screen, as the Photos viewer does.
             if (facts.isPrivate) VaultSecureWindow()
             if (veil.covers(id, facts.isPrivate)) {
-                CoveredPage(id, facts, loader, returns, onReveal = { if (veil.needsGate(id)) revealGate.request { veil.reveal(id) } else veil.reveal(id) })
+                CoveredPage(id, facts, loader, returns, onReveal = { if (veil.needsGate(id)) revealGate.request(RevealWords.one(facts.isVideo)) { veil.reveal(id) } else veil.reveal(id) })
                 return@HorizontalPager
             }
             val isCurrent = page == pager.currentPage
@@ -345,14 +346,17 @@ fun CloudViewerScreen(
         val id = currentId ?: return@BarToolbar
         ViewerToolbar(
             actions = listOf(
-                ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost),
+                // A covered page restores nothing: the copy would land sharp where its folder is not marked (Pictures/Restored, another phone),
+                // without the lock, as Copy to folder would (docs/PRIVATE-BLUR.md).
+                ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost && !currentCovered),
                 ToolbarAction(CloudViewerText.INFO, Icons.Outlined.Info, { info = id }, enabled = !currentCovered),
             ),
             onBlack = true,
         )
     }
 
-    info?.let { id ->
+    // Not for a frame over a page that was just covered (the effect above clears it a frame later).
+    info?.takeUnless { currentCovered }?.let { id ->
         ModalBottomSheet(onDismissRequest = { info = null }) {
             CloudInfoSheet(library, id, onRestore = {
                 info = null

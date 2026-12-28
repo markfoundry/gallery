@@ -68,6 +68,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFormCheck
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudSetupFlow
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.RestoreDidNotStop
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
@@ -83,7 +84,6 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.vault.SensitiveClip
 import com.markfoundry.gallery.vault.android.VaultSecureWindow
-import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -114,9 +114,10 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
             forgetLocal = { CloudStores.forgetLocal(context) },
             forgetLedger = { id -> CloudStores.forgetLedger(context, id) },
             // A restore from the bucket stops first: it holds the flag the backup's stop waits for (30 s for nothing otherwise). One that did not
-            // stop ends the setup before anything is kept (the flow's IOException), so no key is saved under a run that is still writing.
+            // stop ends the setup before anything is kept or stopped, with its own words (RestoreDidNotStop), so no key is saved under a run that is
+            // still writing.
             stopRun = {
-                if (!RestoreScheduler.stopAndWait(context)) throw IOException("stopRun: the restore did not stop")
+                if (!RestoreScheduler.stopAndWait(context)) throw RestoreDidNotStop()
                 BackupScheduler.stopAndWait(context)
             },
             currentBucket = { CloudStores.currentBucket(context) },

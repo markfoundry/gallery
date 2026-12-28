@@ -82,10 +82,12 @@ object CloudText {
 
     /**
      * Reading the copies back (the Cloud library, a restore) goes under the same permission, and tells the provider what the backups did not: which
-     * files are viewed or restored and when, and for a video which parts are read, so roughly which part was watched.
+     * files are viewed or restored and when, which thumbnails are fetched for the tiles scrolled past, and for a video which parts are read, so
+     * roughly which part was watched.
      */
     const val WHAT_READING_SHOWS = "The same permission lets ${AppInfo.NAME} read the copies back, in the Cloud library and for a restore. " +
-        "Your provider then also sees which files are viewed or restored, and when, and for a video which parts are read, so roughly which part was watched."
+        "Your provider then also sees which files are viewed or restored, and when, which thumbnails are fetched for the tiles you scroll past, " +
+        "and for a video which parts are read, so roughly which part was watched."
 
     fun consentBody(host: String, bucket: String): String =
         "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. $WHAT_GOES_WITH_THEM " +

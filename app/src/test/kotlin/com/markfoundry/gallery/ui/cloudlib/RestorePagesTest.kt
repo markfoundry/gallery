@@ -148,19 +148,43 @@ class RestoreCardPageTest {
         }
     }
 
+    /** Review of 28 Dec: Clear sat beside Continue with no question, and it deletes the files not finished yet; a run that did not stop said nothing. */
+    @Test
+    fun clearAsksFirstWhenTheRestoreDidNotFinishAndSaysWhenItDidNotStop() {
+        for (status in RestoreStatus.entries - RestoreStatus.IDLE) {
+            val p = RestoreCardPage.of(RestoreState(status, total = 10, restored = 4, failed = mapOf(RestoreWhy.DAMAGED to 1), refused = CloudWhy.NOT_ALLOWED), uk)!!
+            val unfinished = status != RestoreStatus.DONE && status != RestoreStatus.GOING
+            assertEquals("$status", unfinished, p.clearAsks)
+        }
+        assertFalse("a clean end: nothing is left to delete", page(RestoreState(RestoreStatus.DONE, total = 3, restored = 3)).clearAsks)
+        assertEquals("The restore did not stop. Try again.", RestoreText.DID_NOT_STOP)
+        assertEquals("the words of setup and Stop using", com.markfoundry.gallery.ui.backup.CloudText.RESTORE_DID_NOT_STOP, RestoreText.DID_NOT_STOP)
+        assertTrue(RestoreText.CLEAR_ASK_BODY.contains("Files not finished yet are deleted") && RestoreText.CLEAR_ASK_BODY.contains("Files restored so far stay"))
+        val said = RestoreStatus.STOPPED to RestoreText.DID_NOT_STOP
+        assertEquals(RestoreText.DID_NOT_STOP, RestoreCardPage.heldOn(said, RestoreStatus.STOPPED))
+        assertEquals("gone with the next change of the card", null, RestoreCardPage.heldOn(said, RestoreStatus.GOING))
+        assertEquals(null, RestoreCardPage.heldOn(null, RestoreStatus.STOPPED))
+        val card = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/RestoreCard.kt" }.second)
+        assertTrue("asks first", card.contains("RestoreAction.CLEAR -> if (page.clearAsks) asking = true else clear()"))
+        assertTrue("the question's Clear clears", card.substringAfter("if (asking) {").let { it.contains("asking = false\n                    clear()") && it.contains("RestoreText.CLEAR_ASK_BODY") })
+        assertTrue("the answer is read", card.contains("scope.launch { if (!restore.clearNow()) said = restore.state.value.status to RestoreText.DID_NOT_STOP }"))
+        assertFalse("no Clear that does not answer", card.contains("restore.clear()"))
+        assertTrue("shown on the card it was said on", card.contains("RestoreCardPage.heldOn(said, state.status)?.let { why ->") && card.contains("LaunchedEffect(state.status) { if (said?.first != state.status) said = null }"))
+    }
+
     /** The card's Continue and Try again ask the network first and say why when the restore may not use it; the sheet's Restore asks it and the destination. */
     @Test
     fun theTapsThatQueueWorkAskTheNetworkFirstAndSayWhy() {
         val card = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/RestoreCard.kt" }.second)
         for (call in listOf("restore.continueNow()", "restore.retryFailed()")) {
-            assertTrue(call, card.contains("held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)\n                                        if (held == null) $call"))
+            assertTrue(call, card.contains("val held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)\n                                        said = held?.let { state.status to it }\n                                        if (held == null) $call"))
         }
         val sheet = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/RestoreSheet.kt" }.second)
         val tap = sheet.substring(sheet.indexOf("val why = RestoreText.network(restore.networkNow(mobileData), atStart = true) ?: beginCheck?.cannotBegin()"))
         assertTrue("asked before anything is queued", tap.indexOf("restore.start(ids, mobileData)") > 0 && tap.substringBefore("restore.start(").contains("if (why == null) {"))
         assertTrue("the words stay in the sheet", sheet.contains("notStarted = why") && sheet.contains("notStarted?.let { why ->"))
         // Emulator, Dot: the card's words are set as its other lines are.
-        val held = card.substringAfter("held?.let { why ->").substringBefore("\n            }")
+        val held = card.substringAfter("RestoreCardPage.heldOn(said, state.status)?.let { why ->").substringBefore("\n            }")
         assertTrue(held.contains("style = if (dot) MaterialTheme.typography.bodySmall.mono() else MaterialTheme.typography.bodySmall"))
         // Emulator, font 2.0: the words at the end of the scrolled facts were off screen, so the tap seemed to do nothing.
         val beside = sheet.indexOf("\n            notStarted?.let { why ->")

@@ -833,7 +833,7 @@ the flag (the 30 s wait the stop order avoids).
 ### 13.7 The fix round: engine and restore
 
 What three reviews found in the engine and the restore, and what changed. Every change has a JVM test that fails without it (mutation-checked:
-88 mutants, all killed). Nothing here was seen on a phone or an emulator: the restore notification's tap, the late-start pause and the
+104 mutants, all killed). Nothing here was seen on a phone or an emulator: the restore notification's tap, the late-start pause and the
 Continue that lands while the run before is still ending are checked in code only.
 
 - **Names only from a list read whole** (`LibraryIndex.entryOrThrow`): a part that cannot be opened, or a list that was not read, throws; the
@@ -857,6 +857,15 @@ Continue that lands while the run before is still ending are checked in code onl
   (`PrivateFoldersStore.of`), so the cloud library sees a mark the moment it is made. Given the set of marks (`LibraryIndex(privateMarks = ...)`)
   each folder is looked up once per change; without it, once per look (one set look-up). 100,000 rows in 5,000 folders stay under 16 MB.
 - **Setup and a restore that did not stop**: "The restore did not stop. Try again." (`RestoreDidNotStop`), not the words about free space.
+- **The listing, bounded by what is kept** (after a second review): strays are counted, not kept; segment names stop at 10,000 and the listing
+  with them; a page's entries past the 1,000 asked for are not read; a continuation token over 1 KiB ends the listing; the cap is 20,000 objects
+  (and 1,000 pages for a listing of empty pages), so a provider of small pages still lists a long bucket whole. Each of these makes the list not
+  whole. Segments a full phone cannot save stay in memory up to 64 MiB a visit; the rest count as unreadable.
+- **The restore, after the second review**: a start held back past a minute while the network is fine pauses as Android's (not "the Wi-Fi went
+  away"); the stop wait marks only the run that was inside when it began; Clear (`RestoreQueue.clearNow`) refuses when the run did not stop and
+  keeps a queue a tap made meanwhile; a run whose end was not told lets the card read the queue again. The tap check does not ask for a validated
+  network yet: that is one line in `ui/models/DeviceConditions.kt`.
+- **The marks' store** is healthy again once the marks are written whole after a damaged file was put aside (a newer version's file never is).
 - **Restore, the ledger row**: saved with the row as published (`shown`: media id, size, modified time); a resume records it only when the row
   is still exactly that, and a kill between the publish and its save gives no row (the next backup uploads that file once more, never an
   edit left out). The cross-run hash set is gone: a restored file deleted since does not make a later entry of the same bytes "on this phone".
@@ -879,7 +888,7 @@ Continue that lands while the run before is still ending are checked in code onl
 
 ### 13.8 The fix round: screens, privacy and words
 
-What the same reviews found in the screens, and what changed. Every change has a JVM test that fails without it (mutation-checked: 94
+What the same reviews found in the screens, and what changed. Every change has a JVM test that fails without it (mutation-checked: 124
 mutants, all killed but one equivalent one, whose redundant line was removed). Seen on emulator-5556 (Android 15) with the integration harness unless marked "code".
 
 - **The viewer's cover** (`CloudVeil`, docs/PRIVATE-BLUR.md): the item opened by a tap is pinned when the viewer opens (none after the process
@@ -894,8 +903,10 @@ mutants, all killed but one equivalent one, whose redundant line was removed). S
   starts on the tiles and the chip it was left on (seen: no "Nothing here" frame, the Videos chip kept); tiles not made yet draw nothing; a
   "not now" tile is never kept in the loader's memory and is asked again after the screen comes back (code); a list read again keeps the chosen
   tiles it still has (code).
-- **TalkBack on a tile** (code): Restore only while the bar's Restore is on; Info opens the Info sheet over the grid, holding the secure window
-  for a private entry, and is not offered for a private entry while "Blur also in the viewer" is on.
+- **TalkBack on a tile** (code): Restore only while the bar's Restore is on; Info opens the Info sheet over the grid and is not offered for a
+  private entry while "Blur also in the viewer" is on. The sheet holds the secure window while it shows when the entry was private when Info
+  opened or is private now (also when the list is read again without it), and its own window is `SecureFlagPolicy.SecureOn` (a sheet is a
+  window of its own and does not take a flag set after it opened; the shared sheet passes its properties on in Classic and Dot).
 - **Restore** (`RestoreQueue.networkNow`): the sheet queues nothing offline or on mobile data without its switch, nor when the destination does
   not open as the run opens it, and says why above its button (at font 2.0 the words were first at the end of the scrolled facts, off screen;
   after the move seen offline in Classic and Dot at font 2.0). Continue and Try again say why instead of changing nothing (seen offline, Classic
@@ -903,14 +914,46 @@ mutants, all killed but one equivalent one, whose redundant line was removed). S
   and a refusal has Continue (seen: a pause for the network). Clear saved copies is off with its reason while a restore is on its card (seen,
   Classic 1.0 and Dot 2.0). The visit's queue counts from the rows shown.
 - **Stop using** (code): a restore that did not stop ends it with "The restore did not stop. Try again." before the backup's stop, and so does
-  `forgetNow`'s `RESTORE_RUNNING`; a new setup's `stopRun` keeps nothing then.
-- **The viewer's words**: a page refused for the recovery code or for a newer format says which (code).
+  `forgetNow`'s `RESTORE_RUNNING`.
+- **A new setup over a running restore** (code): `stopRun` stops the restore first and throws `RestoreDidNotStop` when it did not stop, before
+  the backup's stop and before `forgetLedger`; `CloudSetupFlow` answers `RESTORE_DID_NOT_STOP` ("The restore did not stop. Try again. Nothing
+  was set up yet, and nothing else was stopped."), never `COULD_NOT_KEEP`'s "Free up some space". When the run's stop got past the restore
+  (so the backup was stopped too) and `forgetLedger` then refuses, the answer is `RESTORE_DID_NOT_STOP_BACKUP_STOPPED`, which says the backup
+  was stopped and that Back up now starts it again. The order stays: the restore stops first, so a refusal there stops nothing.
+- **The viewer's words**: a page refused for the recovery code or for a newer format says which (code). The newer format offers nothing (Open
+  Back up cannot help with "Update the app", and the app has no update path of its own); the recovery code keeps Open Back up.
+- **A covered page** (PRIVATE-BLUR.md): Restore is off as Info is (a restore of a covered entry wrote it sharp into Photos with no lock; seen:
+  on a private photo reached by swiping both buttons are off and a tap on Restore opens nothing, on the normal photo before it both are on),
+  and the Info sheet is not drawn over a covered page even for the frame before its effect closes it (code). The lock's prompt and its "unlock the
+  Vault first" message say "Show this photo" or "Show this video" for a page (`RevealWords.one`), also in the Photos viewer and Open with.
+- **The grid's Restore of private entries** (by design, PRIVATE-BLUR.md): a selection, Select all included, takes them, as Copy to folder from
+  a phone grid does; each goes back to its folder and is blurred on this phone only when that folder is marked here (Pictures/Restored, or a
+  phone where the folder is not marked, shows it sharp).
+- **The restore card's Clear**: a card whose restore did not finish (every card with Clear but a clean or failed end) asks first, "Clear
+  this restore?", as Clear deletes the files not finished yet; the card reads `RestoreQueue.clearNow`'s answer and says "The restore did not
+  stop. Try again." when the run did not stop, on the card it was said on (its answer comes after the card's own change; code). Clear saved
+  copies' reason says "On its card, stop the restore if it is going, then clear it." (Stop alone leaves it on its card) and is drawn at full
+  secondary contrast, not the disabled item's alpha. Seen: the question on a stopped card in Classic (light, 1.0) and Dot (dark, 2.0), Cancel
+  keeping the card and Clear clearing it; a clean end and an end with a damaged file cleared with no question; the reason line in Classic
+  light and dark at 1.0 and Dot dark at 2.0.
+- **The network** (code, `DeviceConditions.connectionOf`): a network Android has not validated (a captive portal's sign-in page) counts as
+  none, for the bucket's reads, the restore's taps and its run, and the model download lines (which then say "a connection" or "Wi-Fi", not
+  that the work has simply not started). A network that works but that Android could not validate is offline to the app too. Seen: on the
+  emulator's validated Wi-Fi the list, the thumbnails and two restores went as before; a captive portal: code.
+- **The consent words**: the provider also sees which thumbnails are fetched for the tiles you scroll past (the sheet and the page's privacy
+  line; seen on the page in Dot, dark, 2.0). docs/play/PERMISSIONS.md says the network is asked before every read, every restore tap and while a restore runs.
 - **The launch route**: with no bucket set up it opens nothing, not even the Back up page (code). With one, seen at a cold start and on the
   running app with the notification's flags (`AppLaunch.FLAGS`).
 - **The harness** (debug): a normal photo and a private video beside the private photo, and a `blur` probe (`--ez on false` to unmark; `clean`
   unmarks too).
-- **Found, not changed here**: a folder marked while a visit is open counts only from the next read (the rows' private flag is made at the
-  merge and the rows carry no folder; seen: a swipe opened such a photo sharp; by the code the grid's tiles read the same flag); `CloudSetupFlow`
-  words a restore that did not stop as "no room" (`COULD_NOT_KEEP`).
-- **Not seen**: the lock on a reveal (no Vault), the mobile-data words (no cellular data on this emulator), TalkBack itself, a tile asked while
-  the screen went off (thumbnails came from the saved copies at once).
+- **A mark made during a visit** (13.7's live marks): the rows ask the marks each time, but what is on screen changes only at the next page or
+  tile drawn, not at once: the viewer keeps an entry's facts per list and id (`rememberFacts`), the settled page reads whether it is private
+  once per settle, a grid tile keeps its request for its source (`MediaTile`), and the rows' answer is not Compose state, so a mark redraws
+  nothing. A page or tile on screen when its folder is marked follows it when drawn again (a swipe, a scroll, coming back).
+- **Design note, the launch route** (no code): with a bucket set up, any app can ask the exported main screen for the Cloud library
+  (`AppLaunch.opens`, `AppRoot`). It opens the library the user allowed, in front and visible, and reads what opening it by hand reads (the list
+  and the thumbnails of the tiles on screen, mobile data only after the visit's own question); it starts no restore, and private entries stay
+  blurred and covered. Left open: it shows nothing that the app's icon and two taps would not.
+- **Not seen**: the lock on a reveal and its words for a page (no Vault), the mobile-data words (no cellular data on this emulator), TalkBack
+  itself and so the tile's Info sheet and its secure window, a tile asked while the screen went off (thumbnails came from the saved copies at
+  once), the card's "did not stop" line, the newer-format notice, a captive portal.

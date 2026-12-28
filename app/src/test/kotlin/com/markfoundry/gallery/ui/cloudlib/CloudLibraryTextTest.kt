@@ -28,6 +28,9 @@ class CloudLibraryTextTest {
         val screen = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
         assertTrue("the menu item asks it", screen.contains("val clearOff = CloudLibraryText.clearSavedOff(restoreState.status)") && screen.contains("enabled = clearOff == null,"))
         assertTrue("and so does the dialog's Clear", screen.contains("if (CloudLibraryText.clearSavedOff(restore.state.value.status) == null) {"))
+        // Review of 28 Dec: a going restore's card offers Stop only, and Stop alone leaves it on its card; the reason was drawn at the disabled alpha.
+        assertTrue(CloudLibraryText.CLEAR_SAVED_WHILE_RESTORE.endsWith("On its card, stop the restore if it is going, then clear it."))
+        assertTrue("the reason at full secondary contrast", screen.contains("if (clearOff != null) Text(clearOff, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)"))
     }
 
     @Test

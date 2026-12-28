@@ -65,6 +65,7 @@ import com.markfoundry.gallery.ui.privacy.CoveredPage
 import com.markfoundry.gallery.ui.privacy.PageAction
 import com.markfoundry.gallery.ui.privacy.SecureViewerPages
 import com.markfoundry.gallery.ui.privacy.ViewerVeil
+import com.markfoundry.gallery.ui.privacy.RevealWords
 import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -213,7 +214,7 @@ internal fun ExternalViewer(items: List<Opened>, onClose: () -> Unit, startIndex
             val share = { HandOff.share(context, listOf(o.uri), o.mime) }
             when {
                 veil != null && !o.gone && veil.veil.covers(item) -> {
-                    val reveal = { if (veil.veil.needsGate(item)) revealGate.request { veil.veil.reveal(item.id) } else veil.veil.reveal(item.id) }
+                    val reveal = { if (veil.veil.needsGate(item)) revealGate.request(RevealWords.one(item.isVideo)) { veil.veil.reveal(item.id) } else veil.veil.reveal(item.id) }
                     val draw = veil.picture
                     if (draw != null) BlurredViewerPage(item, onReveal = reveal, picture = { draw(o, it) }) else BlurredViewerPage(item, onReveal = reveal)
                 }

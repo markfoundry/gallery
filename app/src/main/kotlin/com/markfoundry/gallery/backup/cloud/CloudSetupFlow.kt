@@ -353,6 +353,8 @@ class CloudSetupFlow(
             master.fill(0)
             return it
         }
+        // Whether the run's stop got past the restore, which stops first: past it, the backup was stopped too.
+        var runStopped = false
         try {
             if (!a.live) return Finished.Cancelled
             // Done only while the attempt is alive: a page that is gone keeps nothing. This is the point of no return (Back is refused from here), and **the backup that is
@@ -360,13 +362,15 @@ class CloudSetupFlow(
             // backup was already stopped. It ends first (it blocks), so nothing writes the old destination's records on after they were cleared; the rest is local work.
             a.commitIfLive {
                 stopRun()
+                runStopped = true
                 if (clearLedger) forgetLedger(targetIdOf(a))
                 secrets.save(a.keyId, a.secret, code, master, targetIdOf(a))
                 if (clearLocal) forgetLocal()
                 keepChoices(a.config.withConsent(true))
             } ?: return Finished.Cancelled
         } catch (e: RestoreDidNotStop) {
-            return RESTORE_DID_NOT_STOP
+            // Refused by the run's stop: nothing was stopped. Refused by the ledger's own stop after it: the backup was.
+            return if (runStopped) RESTORE_DID_NOT_STOP_BACKUP_STOPPED else RESTORE_DID_NOT_STOP
         } catch (e: IOException) {
             return COULD_NOT_KEEP
         } catch (e: LedgerFull) {
@@ -387,8 +391,17 @@ class CloudSetupFlow(
             "Free up some space and set up again. The recovery code you wrote down opens this backup. The backup that was running was stopped: Back up now starts it again.",
         )
 
-        /** A restore from a bucket was still ending its step after the wait: nothing was kept or cleared, and the backup was stopped as for any keep. */
+        /**
+         * A restore from a bucket was still ending its step after the wait, at the run's stop, which asks the restore first: nothing was kept, cleared or
+         * stopped (the backup's stop never ran).
+         */
         val RESTORE_DID_NOT_STOP = Finished.Problem(
+            "The restore did not stop",
+            "The restore did not stop. Try again. Nothing was set up yet, and nothing else was stopped.",
+        )
+
+        /** The same, refused at the ledger's own stop after the run's stop had ended the backup: nothing was kept or cleared, and the backup is stopped. */
+        val RESTORE_DID_NOT_STOP_BACKUP_STOPPED = Finished.Problem(
             "The restore did not stop",
             "The restore did not stop. Try again. Nothing was set up yet. The backup that was running was stopped: Back up now starts it again.",
         )

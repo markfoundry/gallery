@@ -14,7 +14,8 @@ secure place; the screens say so in the same words ("Hides pictures from a glanc
   "Blurred. Tap to show", and one tap shows that page for this viewing. The photo you OPENED by tapping it in a grid is
   the one exception: opening it was the deliberate act, so it is shown sharp. Every page you reach by SWIPING is covered
   and asks the same lock as "Show blurred folders" (`RevealGate`: the Vault's fingerprint or face prompt, the Vault's own
-  screen for a PIN-only Vault, nothing when no Vault is set up or it is open), because a friend who swipes on from an
+  screen for a PIN-only Vault, nothing when no Vault is set up or it is open; for a page the prompt and its "unlock the Vault
+  first" message say "Show this photo" or "Show this video", `RevealWords.one`), because a friend who swipes on from an
   unblurred photo must not see the blurred folder's photos or get them with a bare tap.
 - Settings > Privacy > "Blur also in the viewer until tapped" (default off): turns the exception off. The photo you
   opened is covered too, and a tap shows it (a plain tap, no lock: you just opened it yourself). It is an Advanced
@@ -127,16 +128,26 @@ Not covered, by design or by limit:
   is (a chat app, a browser) is not in a blurred folder as far as the app can tell, and is shown. A drive's folder
   opened from Settings > Drives uses the same standalone viewer and the same rule (the photo tapped is the opened one).
 - The Cloud library (Back up photos > Cloud library, docs/CLOUD_BACKUP.md 13): an entry is private when the backup recorded its folder as
-  blurred, or its folder was marked here when the list was read (a viewer that came back after the process ended, before any list was read,
-  asks the folders now). A folder marked while a visit is open counts from the visit's next read: until then its entries are not private there
-  (seen on an emulator, 28 Dec; the list's rows carry no folder, so the screens cannot ask; noted for the engine).
-  Its tiles are always the blurred ones. A tile's TalkBack Info opens the Info sheet over the grid (the secure window held for a private
-  entry), and is not offered for a private entry while "Blur also in the viewer" is on: opening the tile goes to its cover instead. Its viewer follows the page-cover rule above with the bucket's ids (`CloudVeil`, one rule with
-  `ViewerVeil`'s three parts: the item opened by a tap, the setting, a tap that lasts until the app is left): a page reached by swiping shows the
-  blurred thumbnail with "Blurred. Tap to show", asks the Vault's lock, and until then opens no original, plays no video and offers no Info (Info
-  closes when its page is covered again). The opened item is pinned when the viewer opens; after the process ended there is none. A private
-  entry's page holds the secure window while it is on screen, covered or not. "Show blurred folders" lifts neither the tiles' blur nor a page's
-  cover there (its entries need not be folders of this phone).
+  blurred, or its folder is marked on this phone now: the list's rows keep each entry's folder and ask the marks each time they are asked (a
+  viewer that came back after the process ended, before any list was read, asks the folders too). What is on screen follows a mark made during
+  a visit from the next page or tile drawn, not at once: the viewer keeps an entry's facts per list and id (`rememberFacts`), the settled page
+  reads whether it is private once per settle, a grid tile keeps its request for its source (`MediaTile`), and the rows' answer is not
+  Compose state, so nothing redraws on a mark. A page or tile on screen when its folder is marked changes when it is drawn again (a swipe, a
+  scroll, coming back).
+  Its tiles are always the blurred ones. A tile's TalkBack Info opens the Info sheet over the grid, and is not offered for a private entry
+  while "Blur also in the viewer" is on: opening the tile goes to its cover instead. The sheet holds the secure window while it shows when the
+  entry was private when Info opened or is private now (also when the list is read again without it), and the sheet's own window is secure
+  too (a sheet is a window of its own, so it does not take a flag set after it opened). Its viewer follows the page-cover rule above with the
+  bucket's ids (`CloudVeil`, one rule with `ViewerVeil`'s three parts: the item opened by a tap, the setting, a tap that lasts until the app
+  is left): a page reached by swiping shows the blurred thumbnail with "Blurred. Tap to show", asks the Vault's lock, and until then opens no
+  original, plays no video and offers no Info or Restore (Info is not drawn over a covered page, and closes when its page is covered again; a
+  restore of a covered page would write it sharp into Photos with no lock). The opened item is pinned when the viewer opens; after the process
+  ended there is none. A private entry's page holds the secure window while it is on screen, covered or not. "Show blurred folders" lifts
+  neither the tiles' blur nor a page's cover there (its entries need not be folders of this phone).
+  The grid's Restore (a selection, Select all included, or a tile's TalkBack Restore) takes private entries too, as "Copy to folder" from a
+  phone grid does (above): choosing the tiles is the deliberate act, and a tile shows only its blurred thumbnail. Each goes back to the folder
+  it came from: blurred on this phone only when that folder is marked here; one that lands in Pictures/Restored (a folder Android does not let
+  an app write), or on a phone where its folder is not marked, is sharp in Photos. Marking the folder a restore writes is not done.
 - A covered page shows no name, folder, place, people or tags (the Details sheet is closed and cannot be opened), and
   offers no Edit, Cut out, Print, Set as, Share, Open with, Motion Photo copies, Copy/Move to folder or Rotate (`CoveredPage`,
   one table: a move takes the photo out of the blurred folder, a copy or the rotated copy of a PNG puts a sharp one in

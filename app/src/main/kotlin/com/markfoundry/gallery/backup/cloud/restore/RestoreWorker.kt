@@ -81,7 +81,8 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }
         }
         // Work that waited in the background for its network (a start long after the tap, no screen of the app showing) transfers nothing either.
-        RestoreGate.lateStart(inputData.getLong(RestoreScheduler.TAP_MS, 0), System.currentTimeMillis(), Perf.appVisible)?.let { status ->
+        val allowMetered = inputData.getBoolean(RestoreScheduler.METERED, false)
+        RestoreGate.lateStart(inputData.getLong(RestoreScheduler.TAP_MS, 0), System.currentTimeMillis(), Perf.appVisible) { RestoreGate.networkRefusal(DeviceLink.now(app), allowMetered) == null }?.let { status ->
             Log.i(TAG, "doWork: started long after the tap with no screen showing, paused")
             return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }
         }
@@ -162,6 +163,8 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         // A run that a newer tap, Clear or Stop using took the queue from says nothing more: the card shows what that one made.
         val current = RestoreScheduler.publishIfCurrent(generation, end)
         Log.i(TAG, "restore: ended ${end.status}, restored ${end.restored}, here ${end.alreadyHere}, in trash ${end.inTrash}, failed ${end.failedCount}, left ${end.left}, current=$current")
+        // Its end was not told (a newer tap, or a Continue refused while this run was ending): the card reads the queue as this run left it.
+        if (!current) RestoreScheduler.refresh(app)
         if (current && RestoreNotices.endWanted(end.status, Perf.appVisible)) notifier.end(RestoreNotices.end(end))
         return ended {}
     }
@@ -251,11 +254,15 @@ internal object RestoreGate {
 
     /**
      * Before the foreground and the key: work that starts long after its tap ([tapMs], wall clock; 0 for none) while no screen of the app shows
-     * waited in the background for its network (owner decision 3: nothing does), so it pauses for the network and waits for Continue. A clock that
-     * went back counts as late.
+     * waited in the background (owner decision 3: nothing does), so it transfers nothing and waits for Continue: paused for the network when the
+     * network this restore may use is not there now, else paused by Android (it held the work back). A clock that went back counts as late.
+     * [networkFine] is asked only for a late start.
      */
-    fun lateStart(tapMs: Long, nowMs: Long, appVisible: Boolean): RestoreStatus? =
-        if (!appVisible && (tapMs <= 0 || nowMs - tapMs !in 0..LATE_START_MS)) RestoreStatus.PAUSED_NETWORK else null
+    fun lateStart(tapMs: Long, nowMs: Long, appVisible: Boolean, networkFine: () -> Boolean): RestoreStatus? = when {
+        appVisible || (tapMs > 0 && nowMs - tapMs in 0..LATE_START_MS) -> null
+        networkFine() -> RestoreStatus.PAUSED_SYSTEM
+        else -> RestoreStatus.PAUSED_NETWORK
+    }
 
     /** An unmetered network, or any network when mobile data was allowed for this restore; never the charger, never the battery (owner decision 2). */
     fun constraints(allowMetered: Boolean): Constraints = Constraints.Builder()
@@ -337,11 +344,12 @@ object RestoreScheduler {
 
     fun queueFile(context: Context): File = File(context.applicationContext.noBackupFilesDir, RestoreQueueFile.FILE_NAME)
 
-    /** The input data's one value: when the tap that queued the work was (wall clock), so a start long after it is told ([RestoreGate.lateStart]). */
+    /** The input data: when the tap that queued the work was (wall clock), so a start long after it is told ([RestoreGate.lateStart]), and the restore's mobile-data switch. */
     internal const val TAP_MS = "tap"
+    internal const val METERED = "metered"
 
     internal fun request(allowMetered: Boolean, tapMs: Long): OneTimeWorkRequest =
-        OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).setInputData(workDataOf(TAP_MS to tapMs)).addTag(TAG).build()
+        OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).setInputData(workDataOf(TAP_MS to tapMs, METERED to allowMetered)).addTag(TAG).build()
 
     internal fun generation(): Long = synchronized(lock) { generation }
 
@@ -350,7 +358,7 @@ object RestoreScheduler {
         if (gen != generation) return false
         inside.enter()
         // A new run: one that did not stop before it is gone, and this one gets the whole wait.
-        stopWait.entered()
+        stopWait.entered(gen)
         true
     }
 
@@ -481,23 +489,44 @@ object RestoreScheduler {
      * or knows the run saves nothing more (it is stopped, and a removed queue is not made again). A run that did not leave is not waited for again
      * by the next ask. Blocking.
      */
-    fun stopAndWait(context: Context): Boolean {
-        val app = context.applicationContext
-        synchronized(lock) { generation++ }
+    fun stopAndWait(context: Context): Boolean = stopRun(context.applicationContext).second
+
+    /** [stopAndWait], with the generation its stop made: a tap after it makes a newer one. */
+    private fun stopRun(app: Context): Pair<Long, Boolean> {
+        val gen = synchronized(lock) { ++generation }
         stopCounted { WorkManager.getInstance(app).cancelUniqueWork(UNIQUE).result.get() }
-        return stopWait.await().also { if (!it) Log.w(TAG, "stopAndWait: the run is still inside after the wait") }
+        return gen to stopWait.await().also { if (!it) Log.w(TAG, "stopRun: the run is still inside after the wait") }
     }
 
-    /** Clear: the restore is stopped and waited for, then the queue is forgotten. Off the main thread. */
+    /** Clear, from the card: [clearNow] on a thread of its own, its answer not waited for. */
     fun clear(context: Context, phone: () -> PhoneSide) {
         val app = context.applicationContext
-        scope.launch {
-            stopAndWait(app)
+        scope.launch { clearNow(app, phone) }
+    }
+
+    /**
+     * Clear: the restore is stopped and waited for, then the queue is forgotten. **False when the run did not stop** (nothing is forgotten; the card
+     * says "The restore did not stop. Try again."). A Restore, Continue or Try again tapped during the wait owns the queue: it is not forgotten under
+     * it (true: nothing to say, the card shows that restore). Blocking: off the main thread.
+     */
+    fun clearNow(context: Context, phone: () -> PhoneSide): Boolean {
+        val app = context.applicationContext
+        try {
+            val (gen, stopped) = stopRun(app)
+            if (!stopped) return false
             try {
-                synchronized(lock) { forgetQueue(queueFile(app), phone()) }
+                synchronized(lock) {
+                    if (gen != generation) {
+                        Log.i(TAG, "clearNow: a newer tap owns the queue, kept")
+                        return true
+                    }
+                    forgetQueue(queueFile(app), phone())
+                }
             } catch (e: IOException) {
-                Log.w(TAG, "clear: the queue could not be removed, ${e.javaClass.simpleName}")
+                Log.w(TAG, "clearNow: the queue could not be removed, ${e.javaClass.simpleName}")
             }
+            return true
+        } finally {
             refresh(app)
         }
     }
@@ -572,17 +601,21 @@ object RestoreScheduler {
  * wait would end the same way, and one Stop using asked up to three times): later asks answer at once until it has left.
  */
 internal class StopWait(private val inside: BackupRunning, private val waitMs: Long) {
-    @Volatile private var stuck = false
+    /** The generation of the run that entered last ([entered]), and of the one that did not leave in a wait (-1: none). */
+    @Volatile private var latest = 0L
+    @Volatile private var stuck = -1L
 
     fun await(): Boolean {
-        val left = inside.awaitIdle(if (stuck) 0 else waitMs)
-        stuck = !left
+        val run = latest
+        val left = inside.awaitIdle(if (stuck == run) 0 else waitMs)
+        // The mark belongs to the run that was inside when the wait began: one that entered during the wait gets a whole wait of its own.
+        stuck = if (!left && latest == run) run else -1L
         return left
     }
 
-    /** A run entered: the stuck one (if any) left before it, so the next ask waits in full again. */
-    fun entered() {
-        stuck = false
+    /** The run of [generation] entered: a stuck one (if any) left before it. */
+    fun entered(generation: Long) {
+        latest = generation
     }
 }
 
@@ -627,12 +660,12 @@ internal class RestoreNotifier(private val context: Context) {
         }
     }
 
-    /** The line a restore that ended away from the screen leaves; nothing when notifications are off. */
-    /** The line an earlier restore left when it ended away from the screen. */
+    /** Removes the line an earlier restore left when it ended away from the screen. */
     fun clearEnd() {
         NotificationManagerCompat.from(context).cancel(RestoreNotices.DONE_ID)
     }
 
+    /** The line a restore that ended away from the screen leaves; nothing when notifications are off. */
     fun end(n: RestoreNotice) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
