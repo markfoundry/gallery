@@ -15,6 +15,7 @@ import java.io.InterruptedIOException
 import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Where the cloud library keeps its caches on this phone, and the free space they are measured against (design 3.2 and 3.3): the sealed thumbnails
@@ -145,6 +146,7 @@ object CloudCaches {
         val cap = cap(context)
         val free = freeBytes(context)
         if (!sweeping.compareAndSet(false, true)) return
+        sweepsStarted.incrementAndGet()
         background("cloud-cache-sweep") {
             try {
                 ChunkCache.sweepOnce(open)
@@ -156,6 +158,16 @@ object CloudCaches {
     }
 
     private val sweeping = AtomicBoolean(false)
+
+    /** Tests: how many sweeps [sweepNow] started in this process. */
+    internal val sweepsStarted = AtomicInteger()
+
+    /** Tests: waits up to [timeoutMs] for the sweep going on, if any, to end; whether none is going on now. */
+    internal fun awaitSweep(timeoutMs: Long): Boolean {
+        val until = System.nanoTime() + timeoutMs * 1_000_000
+        while (sweeping.get() && System.nanoTime() < until) Thread.sleep(5)
+        return !sweeping.get()
+    }
 
     private fun background(name: String, work: () -> Unit) {
         Thread(work, name).apply {

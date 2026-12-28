@@ -116,6 +116,8 @@ class CloudCachesTest {
 
     @Test
     fun theSweepWhenTheAppComesBackRunsOnItsOwnThreadOneAtATime() {
+        // A sweep an earlier test started (or an app start) ends first: this test owns the one at a time.
+        assertTrue(CloudCaches.awaitSweep(10_000))
         val c = contextOver(tmp.newFolder("cache"))
         val media = CloudCaches.mediaRoot(c)
         saved(media, 2)
@@ -132,30 +134,28 @@ class CloudCachesTest {
                 go.await(10, java.util.concurrent.TimeUnit.SECONDS)
             }
         }.apply { start() }
+        val started = CloudCaches.sweepsStarted.get()
         try {
             assertTrue(held.await(5, java.util.concurrent.TimeUnit.SECONDS))
             repeat(3) { CloudCaches.sweepNow(c) }
-            Thread.sleep(200)
-            assertEquals("one sweep at a time", 1, sweeps())
-            assertTrue("it waits, off the caller's thread", old.exists())
+            assertEquals("one sweep at a time", 1, CloudCaches.sweepsStarted.get() - started)
+            assertFalse("it waits, off the caller's thread", CloudCaches.awaitSweep(200))
+            assertTrue(old.exists())
         } finally {
             go.countDown()
             holder.join(5_000)
         }
-        val until = System.currentTimeMillis() + 5_000
-        while ((old.exists() || sweeps() > 0) && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue(CloudCaches.awaitSweep(5_000))
         assertFalse("past its day", old.exists())
         // The next call after it ended sweeps again.
         saved(media, 3, "c".repeat(64))
         lastOpened(media, 3, System.currentTimeMillis() - CachePolicy.DAY_MS - CachePolicy.HOUR_MS, "c".repeat(64))
         val next = File(media, "${"c".repeat(64)}/${id(3)}")
         CloudCaches.sweepNow(c)
-        val again = System.currentTimeMillis() + 5_000
-        while (next.exists() && System.currentTimeMillis() < again) Thread.sleep(20)
+        assertEquals(2, CloudCaches.sweepsStarted.get() - started)
+        assertTrue(CloudCaches.awaitSweep(5_000))
         assertFalse(next.exists())
     }
-
-    private fun sweeps() = Thread.getAllStackTraces().keys.count { it.name == "cloud-cache-sweep" && it.isAlive }
 
     @Test
     fun aPhotoOpenedThroughTheScreensOriginalsIsSavedAndTheNextVisitOpensItOfflineWithNoRequestUntilItIsCleared() {
