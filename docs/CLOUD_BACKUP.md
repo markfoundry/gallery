@@ -781,7 +781,8 @@ What wave 4 added on top of 13.1 to 13.5, and what it checked.
   `BackupScheduler.stopAndWait`): a restore holds the flag the backup's stop waits for, 30 s for nothing otherwise. The Stop using dialog names
   the library's saved list and thumbnails and an unfinished restore.
 - **Launch route** `cloud-library` (`AppLaunch.ROUTES`), opened over the Back up page. **Not done here:** the restore's notification
-  (`RestoreNotifier`, in `restore/RestoreWorker.kt`) still opens the app as it was; it needs `AppLaunch.intent(context, AppLaunch.ROUTE_CLOUD_LIBRARY)`.
+  (`RestoreNotifier`, in `restore/RestoreWorker.kt`) still opens the app as it was; it needs `AppLaunch.intent(context, AppLaunch.ROUTE_CLOUD_LIBRARY)`
+  (done in 13.7).
 - **Privacy rows**: every place that says what notifications and background work are for (the Privacy page, `PRIVACY.md`, the README, the
   policy, both site pages, `docs/play/PERMISSIONS.md`) names a restore from a cloud backup, and `PrivacyClaimsTest` holds them to it.
 - **Shared files changed**: `GalleryApp.kt`, `AppLaunch.kt`, `ui/AppRoot.kt`, `ui/backup/BackupEntry.kt`, `ui/backup/BackupPageText.kt`,
@@ -829,3 +830,43 @@ pages, ranged reads and their latency, the `INTERACTIVE_TRIES` rule under real 5
 switches between Wi-Fi and mobile data; thumbnails and Select all with thousands of items over real latency; Stop using while a real restore holds
 the flag (the 30 s wait the stop order avoids).
 
+### 13.7 The fix round: engine and restore
+
+What three reviews found in the engine and the restore, and what changed. Every change has a JVM test that fails without it (mutation-checked:
+76 mutants, all killed). Nothing here was seen on a phone or an emulator: the restore notification's tap, the late-start pause and the
+Continue that lands while the run before is still ending are checked in code only.
+
+- **Names only from a list read whole** (`LibraryIndex.entryOrThrow`): a part that cannot be opened, or a list that was not read, throws; the
+  screens' `entry()` still answers null. The restore's list (`LibraryRestoreList`) stops a run with the bucket's reason (`CloudUnavailable`), and
+  a list the network withholds pauses it for the network (`ListUnreachable`: offline, mobile data not allowed, no answer), also for an id the
+  saved list does not name. The paused notice says "the connection" when mobile data was allowed.
+- **The listing**: cut at a token it gave before, at 20 pages or at 10,000 segments (the list is then not whole and the saved copies stay); a size
+  no sealed segment can have is not fetched; a body over the limit is remembered (manifest `big`) and not fetched again at that size; a saved
+  copy is read only at its listed size; the manifest and the sweep come after the fetches, so an interrupted visit is not read as damage later.
+- **The segment cache**: a `stamp` file beside `list.json` (a damaged `list.json` under the same stamp keeps the copies); every write beside a
+  file has a name of its own (`<name>.<process>-<n>.tmp`), and a sweep removes only another process's.
+- **The network rule before every request**: before every photo window and video window (a photo opened on Wi-Fi does not go on over mobile
+  data); before the restore's repository check; and the repository check (`CloudReader.checkRefusal`) before the first thumbnail or original
+  of a session, so another backup or a newer format says so instead of "damaged". A video asks it outside its lock: a close never waits.
+- **Closing**: a scope's end closes the reader at once and wipes its keys on a thread of its own; a far seek's abandoned client stops at its
+  next look, even inside a `Retry-After` wait.
+- **Thumbnails**: a trim goes down to 90% of the cap, each file read once.
+- **Restore, the ledger row**: saved with the row as published (`shown`: media id, size, modified time); a resume records it only when the row
+  is still exactly that, and a kill between the publish and its save gives no row (the next backup uploads that file once more, never an
+  edit left out). The cross-run hash set is gone: a restored file deleted since does not make a later entry of the same bytes "on this phone".
+- **Restore, the sheet**: the counts come from the library's rows (on this phone or not, sizes), so a selection of thousands needs no look-up
+  per id; the screens pass the rows (`PhoneRestoreQueue(context, details, rows)`).
+- **Restore, the tap**: Restore, Continue and Try again refuse on a network the restore may not use (`RestoreQueue.networkNow`), and the work
+  carries the tap's time: work that starts more than a minute after it with no screen showing pauses for the network and transfers nothing.
+- **Restore, the queue file**: only `content://media/` Uris, and a Uri for every row being written or shown, or it is no queue; a save never
+  makes a removed queue again (`QueueGone`, a quiet end with nothing said); a hidden row whose Uri could not be saved goes at once.
+- **Stop using**: `RestoreScheduler.stopAndWait` answers whether the run left, and a run that did not leave is not waited for twice.
+  `CloudStores.forgetNow` stops once and answers `DONE`, `NO_ROOM` or `RESTORE_RUNNING` (nothing forgotten but on `DONE`; `forget` keeps its
+  Boolean); `forgetLedger` throws when the run did not stop, so a setup keeps nothing; `forgetLocal` goes on (it runs after the setup's point
+  of no return, and a stopped run writes no ledger row and saves no removed queue). A run tells the card its state only while no newer tap,
+  Clear or Stop using owns the queue.
+- **The worker**: no foreground update for stopped work; a new run clears the "Restore done" line; a Continue that lands while the run before
+  is still ending starts nothing and leaves the queue as what is true (a stop stays a stop, a run being stopped is paused); the notification's
+  tap opens the Cloud library (`AppLaunch.ROUTE_CLOUD_LIBRARY`, request code 5).
+- **Not changed**: Free up space cannot show its backup words during a restore (a restore exists only for a cloud destination, which Free up
+  space refuses first). A list that is not whole still pauses a run as `PAUSED_SYSTEM`; no status fits it better without a new one.
