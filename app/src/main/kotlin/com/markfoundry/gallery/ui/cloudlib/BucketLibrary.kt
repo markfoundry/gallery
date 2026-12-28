@@ -317,7 +317,9 @@ class BucketLibrary(
     override suspend fun phonePlace(id: String): PhonePlace = withContext(Dispatchers.IO) {
         val s = session() ?: return@withContext PhonePlace.NotChecked
         val entry = entryOf(s, id) ?: return@withContext PhonePlace.NotChecked
-        val m = s.match.get() ?: parts.match(s.reader)?.also { s.match.compareAndSet(null, it) } ?: return@withContext PhonePlace.NotChecked
+        // The look at the phone as it is now (a file restored since the list was read is found; looks within a few seconds are shared, so this is
+        // cheap), else the visit's own when the phone cannot be asked now.
+        val m = parts.match(s.reader)?.also { s.match.set(it) } ?: s.match.get() ?: return@withContext PhonePlace.NotChecked
         // Info is asked for one file: the content tier too (one or two local reads per same-size file, at most 8).
         synchronized(m) { m.place(entry, byContent = true) }
     }

@@ -301,6 +301,22 @@ class BucketLibraryTest {
         assertEquals(PhonePlace.Here("DCIM/Camera/"), runBlocking { library.phonePlace(LibraryKit.id(2)) })
     }
 
+    /** Info asks the phone as it is now: a file restored after the list was read is "on this phone" in Info at once, not at the next read. */
+    @Test
+    fun infoFindsAFileRestoredAfterTheListWasRead() {
+        fill()
+        val phone = FakeRestorePhone()
+        val library = BucketLibrary(Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2))))
+        library.screenStarted()
+        library.read(scope(), allowMetered = false)
+        val s = ready(settled(library))
+        assertFalse(s.rows.onPhone(s.rows.indexOf(LibraryKit.id(2))))
+        assertEquals(PhonePlace.NotFound, runBlocking { library.phonePlace(LibraryKit.id(2)) })
+        // Restored meanwhile.
+        phone.add("IMG_2.jpg", ByteArray(1002))
+        assertEquals(PhonePlace.Here("DCIM/Camera/"), runBlocking { library.phonePlace(LibraryKit.id(2)) })
+    }
+
     @Test
     fun aSecondVisitShowsTheSavedListAtOnceThenChecksTheBucket() {
         fill()

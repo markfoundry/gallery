@@ -1184,6 +1184,8 @@ and in the Cloud library's menu, not in Settings.
   not to be asks nothing of it. Only `true` is part of the tile's key (`~p`), so a row that turns out not to be on the phone keeps its tile,
   and one that turns out to be is drawn again from the phone. The viewer's posters follow the same three states (`ViewerFacts.onPhone`; an
   item named only by its entry is not known).
+- Info asks the phone as it is now (`parts.match` at each Info: looks within 20 s are shared, so it is cheap), so a file restored after the
+  list was read is "on this phone" in Info at once; the grid's mark still changes only at the next read of the list.
 - A tile on the phone is the phone's own thumbnail (`loadThumbnail`, on IO), blurred for a private row as one from the bucket is. A phone file
   that fails in any way (`CloudThumbs.guarded`: any exception but a cancel, or running out of memory) gives no picture, and the tile goes on to
   the bucket, or to its calm tile when the bucket cannot be read.
@@ -1261,8 +1263,8 @@ photo decoded on an IO thread, a failure of any kind no picture), `CloudViewerMo
 thread, the app root's wiring). Still read from the source, as a JVM test cannot run ExoPlayer or Compose: `retry()` preparing again rather
 than loading again, the player and pages calling these rules, the grid and posters passing `phoneOf`. Mutation-checked: m23 (24: the
 pending marks, the wait, the guard, the keys, the player's fallback, the format notice, the phone copy's words, the decode thread, the saved
-line, the gigabyte), m24 (12: the foreground sweep and every page's new words) and m25 (3: a first visit's parts, the sweep from Open with
-and from the picker), all killed. One mutant, the wrappers not waiting for the
+line, the gigabyte), m24 (12: the foreground sweep and every page's new words) and m25 (4: a first visit's parts, the sweep from Open with
+and from the picker, Info's fresh look), all killed. One mutant, the wrappers not waiting for the
 look, first hung its test (the tile blocked on the slow phone for good); the test now ends the slow look by itself after 5 s and the mutant
 fails it.
 
