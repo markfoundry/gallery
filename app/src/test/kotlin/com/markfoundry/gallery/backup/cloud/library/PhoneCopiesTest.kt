@@ -266,6 +266,20 @@ class PhoneCopiesTest {
         assertTrue(t.isDaemon)
         assertEquals(Thread.MIN_PRIORITY, t.priority)
         assertEquals("cloud-phone-look", t.name)
+        // A session's own read again goes there.
+        var clock = 0L
+        val readers = java.util.concurrent.CopyOnWriteArrayList<Thread>()
+        val watching = object : PhoneSide by phone {
+            override fun library(): List<BackupSource> = phone.library().also { readers += Thread.currentThread() }
+        }
+        val session = SessionPhone({ watching }, { emptyMap() }, idOf, { "x" }, { clock })
+        session.copies.uriOf("%064x".format(1))
+        clock += SessionPhone.FRESH_MS
+        session.copies.uriOf("%064x".format(1))
+        val until = System.currentTimeMillis() + 5_000
+        while (readers.size < 2 && System.currentTimeMillis() < until) Thread.sleep(10)
+        assertEquals(2, readers.size)
+        assertEquals("cloud-phone-look", readers[1].name)
     }
 
     @Test
