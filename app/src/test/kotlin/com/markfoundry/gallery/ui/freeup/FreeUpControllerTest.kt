@@ -652,6 +652,27 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun aResultPutAsideForAConfirmThatACheckHidIsNotBroughtBackByALaterCancel() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.STOPPED, moved = 200, movedBytes = 1, notMoved = 9_590, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null }
+        c.perform(FreeUpAction.GO_ON)
+        waitFor("the confirm") { c.ui.value.confirming }
+        // A check starts and hides the confirm (and the result was put aside for it): when the check ends Ready is back, with no result.
+        engine.check.value = checking()
+        assertFalse(c.ui.value.confirming)
+        engine.check.value = FreeUpCheckState(lastEnd = CheckEnd.DONE)
+        waitFor("Ready again") { c.step == FreeUpStep.READY }
+        assertNull(c.ui.value.result)
+        // A cancel with no confirm up does not bring a result from the past back.
+        c.cancelMove()
+        assertNull(c.ui.value.result)
+        assertEquals(FreeUpStep.READY, c.step)
+    }
+
+    @Test
     fun theResultPutAsideForAConfirmIsNeverBroughtBackByALaterCancelOrAfterItWasLetGoOrReplaced() {
         openReady()
         movesTo(MoveResult(MoveEnd.STOPPED, moved = 200, movedBytes = 1, notMoved = 9_590, batch = "m1"))
