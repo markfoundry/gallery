@@ -101,6 +101,80 @@ class LibraryRestoreListTest {
     }
 
     @Test
+    fun aSavedPartThatWentAfterTheListWasReadNeverSaysMissingAndIsReadAgainOnceItIsBack() {
+        fill()
+        val index = index()
+        val list = LibraryRestoreList(index, allowMetered = false)
+        assertEquals("IMG_1.jpg", list.entry(LibraryKit.id(1))!!.name)
+        val part = File(root, "x/" + LibraryKit.name(2))
+        val bytes = part.readBytes()
+        // "Clear saved copies" on the library screen while the restore runs: the screen's own index over the same folder.
+        index().clear()
+        assertTrue(!part.exists())
+        missingIsNotDecided(list, LibraryKit.id(4))
+        missingIsNotDecided(list, LibraryKit.id(7))
+        assertNull("a screen gets nothing for it now", runBlocking { index.entry(LibraryKit.id(5)) })
+        // Nothing was remembered for the part that could not be read: once its copy is back, it is read.
+        part.parentFile!!.mkdirs()
+        part.writeBytes(bytes)
+        assertEquals("IMG_5.jpg", runBlocking { index.entry(LibraryKit.id(5)) }!!.name)
+        assertEquals("IMG_4.jpg", list.entry(LibraryKit.id(4))!!.name)
+    }
+
+    @Test
+    fun withThePartOfTheNewestWriteOrOfTheHashGoneNoOlderOrHashlessEntryIsHandedOut() {
+        // File 1: an older write with its hash in part 1, then a newer full write without one in part 2.
+        LibraryKit.put(rig, LibraryKit.name(1), 1, listOf(LibraryKit.entry(1, at = 1)))
+        LibraryKit.put(rig, LibraryKit.name(2), 2, listOf(LibraryKit.entry(1, name = "IMG_1 edited.jpg", at = 2, sha = null)))
+        val whole = LibraryRestoreList(index(), allowMetered = false).entry(LibraryKit.id(1))!!
+        assertEquals("the newest write, with the hash of the older one", "IMG_1 edited.jpg" to LibraryKit.sha("h1"), whole.name to whole.sha256)
+        for (gone in listOf(2, 1)) {
+            // A new index, so nothing is parsed yet; then the part goes.
+            val fresh = index()
+            runBlocking { fresh.visit(allowMetered = false) }
+            val part = File(root, "x/" + LibraryKit.name(gone))
+            val bytes = part.readBytes()
+            part.delete()
+            try {
+                runBlocking { fresh.entryOrThrow(LibraryKit.id(1)) }
+                fail("part $gone gone: nothing may be handed out for the file")
+            } catch (e: InterruptedIOException) {
+                throw AssertionError("a pause, not a stop", e)
+            } catch (_: IOException) {
+            }
+            part.writeBytes(bytes)
+            assertEquals(whole, runBlocking { fresh.entryOrThrow(LibraryKit.id(1)) })
+        }
+        // A part whose saved copy changed and no longer names the file (it opens, for its own name): nothing is handed out either.
+        val changed = index()
+        runBlocking { changed.visit(allowMetered = false) }
+        File(root, "x/" + LibraryKit.name(2)).writeBytes(LibraryKit.sealed(rig, LibraryKit.name(2), LibraryKit.plain(2, listOf(LibraryKit.entry(9)))))
+        try {
+            runBlocking { changed.entryOrThrow(LibraryKit.id(1)) }
+            fail("a part that no longer names the file: nothing may be handed out")
+        } catch (_: IOException) {
+        }
+        try {
+            runBlocking { index().entryOrThrow(LibraryKit.id(1)) }
+            fail("no list read yet: nothing is decided")
+        } catch (_: IOException) {
+        }
+    }
+
+    @Test
+    fun aSessionClosedAfterTheListWasReadIsTheRunsStopNeverMissing() {
+        fill()
+        val list = LibraryRestoreList(index(), allowMetered = false)
+        assertEquals("IMG_1.jpg", list.entry(LibraryKit.id(1))!!.name)
+        reader.close()
+        try {
+            list.entry(LibraryKit.id(4))
+            fail("a look-up after the session closed must end as the stop")
+        } catch (_: InterruptedIOException) {
+        }
+    }
+
+    @Test
     fun aSelectionsLookUpsOpenEachSegmentOnce() {
         fill(4)
         val index = index()

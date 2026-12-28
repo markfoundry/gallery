@@ -12,7 +12,8 @@ import kotlinx.coroutines.runBlocking
  *
  * [entry] answers null **only when a list read whole now does not name the id** (the item then fails as missing). When the list cannot be read
  * whole (a part that does not open, a gap, the bucket did not answer and only the saved list is there) an id it does not name throws: nothing is
- * decided, and the run pauses. A refusal throws; a closed session throws [InterruptedIOException] (the run's stop). Blocking: the run's thread.
+ * decided, and the run pauses. An id the list names whose saved part cannot be read now ("Clear saved copies" while the run goes) throws too
+ * ([LibraryIndex.entryOrThrow]). A refusal throws; a closed session throws [InterruptedIOException] (the run's stop). Blocking: the run's thread.
  */
 class LibraryRestoreList(
     private val index: LibraryIndex,
@@ -25,7 +26,7 @@ class LibraryRestoreList(
     @Synchronized
     override fun entry(id: String): CloudEntry? {
         val complete = whole ?: read().also { whole = it }
-        return runBlocking { index.entry(id) } ?: if (complete) null else throw IOException("the list of the bucket cannot be read whole now")
+        return runBlocking { index.entryOrThrow(id) } ?: if (complete) null else throw IOException("the list of the bucket cannot be read whole now")
     }
 
     private fun read(): Boolean = when (val v = runBlocking { index.visit(allowMetered) }) {

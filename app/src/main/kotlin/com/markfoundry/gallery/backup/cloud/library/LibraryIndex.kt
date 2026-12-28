@@ -275,34 +275,65 @@ class LibraryIndex(
 
     // ------------------------------------------------------------------------------------------------------------ names, on demand
 
-    /** The entry of [id] with its name and folder, as the merge of the bucket's index has it (its newest write, and the plaintext hash of the latest write that has one); null when the list does not name it. */
-    suspend fun entry(id: String): CloudEntry? = withContext(Dispatchers.IO) {
-        val snap = current ?: return@withContext null
+    /**
+     * The entry of [id] with its name and folder, as the merge of the bucket's index has it (its newest write, and the plaintext hash of the latest
+     * write that has one), for a screen: null when the list does not name it, and null too when a part that holds it cannot be read now (asked again
+     * later, it is read again).
+     */
+    suspend fun entry(id: String): CloudEntry? = try {
+        entryOrThrow(id)
+    } catch (_: IOException) {
+        null
+    }
+
+    /**
+     * The entry of [id] for the restore, which deletes a hidden row on "missing": null **only** when the list read last does not name it. When the
+     * rows name it but a part that holds its newest write or its hash cannot be read now (its saved copy went with "Clear saved copies", or no longer
+     * opens) this throws [IOException], so nothing is decided; a closed reader throws [InterruptedIOException] (the run's stop); no list read yet
+     * throws too.
+     */
+    suspend fun entryOrThrow(id: String): CloudEntry? = withContext(Dispatchers.IO) {
+        val snap = current ?: throw IOException("no list of the bucket was read")
         snap.rows.where(id)?.let { readEntry(snap, it) }
     }
 
-    /** The older copies of the file [id] is the newest of, newest first (an edit, a turn, a date or location change gives a file a new id and the old object stays). */
+    /** The older copies of the file [id] is the newest of, newest first (an edit, a turn, a date or location change gives a file a new id and the old object stays). A copy that cannot be read now is left out. */
     suspend fun olderCopies(id: String): List<CloudEntry> = withContext(Dispatchers.IO) {
         val snap = current ?: return@withContext emptyList()
         val row = snap.rows.indexOf(id)
-        if (row < 0) emptyList() else snap.rows.olderWhere(row).mapNotNull { readEntry(snap, it) }
-    }
-
-    private fun readEntry(snap: Snapshot, at: PackedRows.Where): CloudEntry? {
-        val entries = try {
-            listOf(at.seg, at.hashSeg).filter { it >= 0 }.distinct().sorted().flatMap { si -> entriesOf(snap, si)[at.id].orEmpty() }
-        } catch (_: InterruptedIOException) {
-            return null
+        if (row < 0) {
+            emptyList()
+        } else {
+            snap.rows.olderWhere(row).mapNotNull {
+                try {
+                    readEntry(snap, it)
+                } catch (_: IOException) {
+                    null
+                }
+            }
         }
-        // The same merge as the whole list, over the two segments that hold the winner and the hash: the same entry comes out.
-        return CloudEntry.merge(entries).firstOrNull()
     }
 
-    /** The entries of segment [si] of [snap] by id, in the segment's order: from the last few parsed, else opened now. Empty when it does not open. */
+    /**
+     * The same merge as the whole list, over the segments that hold the winner and the hash, so the same entry comes out. Every one of them must
+     * open now and name the id: with one missing, the merge of the rest could hand back an older write, or one without its hash.
+     */
+    private fun readEntry(snap: Snapshot, at: PackedRows.Where): CloudEntry {
+        val entries = listOf(at.seg, at.hashSeg).filter { it >= 0 }.distinct().sorted().flatMap { si ->
+            entriesOf(snap, si)[at.id] ?: throw IOException("a part of the list no longer names a file it named")
+        }
+        return CloudEntry.merge(entries).firstOrNull() ?: throw IOException("a part of the list no longer names a file it named")
+    }
+
+    /**
+     * The entries of segment [si] of [snap] by id, in the segment's order: from the last few parsed, else opened now. Every segment a row points at
+     * opened at the merge, so one that does not open now (its saved copy is gone, or changed) throws, and nothing is kept for it: the next ask reads it again.
+     */
     private fun entriesOf(snap: Snapshot, si: Int): Map<String, List<CloudEntry>> {
         synchronized(snap.parsed) { snap.parsed[si] }?.let { return it }
         segmentsParsed++
-        val byId = plainOf(snap.rows.segNames[si], snap.memory)?.let(CloudEntry.Companion::parseSegment)?.entries?.groupBy { it.id } ?: emptyMap()
+        val plain = plainOf(snap.rows.segNames[si], snap.memory) ?: throw IOException("a saved part of the list cannot be read now")
+        val byId = CloudEntry.parseSegment(plain)?.entries?.groupBy { it.id } ?: throw IOException("a saved part of the list cannot be read now")
         synchronized(snap.parsed) { snap.parsed[si] = byId }
         return byId
     }

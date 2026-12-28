@@ -12,7 +12,11 @@ import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.CloudChunks
 import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.id
 import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.seal
+import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
+import com.markfoundry.gallery.backup.cloud.library.LibraryKit
+import com.markfoundry.gallery.backup.cloud.library.LibraryRestoreList
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.SegmentCache
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
@@ -546,6 +550,36 @@ class RestoreEngineTest {
         assertEquals(RestoreStatus.PAUSED_SYSTEM, failing.run().status)
         assertEquals(RestoreStatus.PAUSED_SYSTEM, q.load()!!.status)
         assertTrue(phone.events.isEmpty())
+    }
+
+    @Test
+    fun theSavedListClearedWhileARestoreRunsPausesItAndKeepsTheHiddenRowNeverMissing() {
+        val a = put(1, plain(500, 1))
+        val b = put(2, plain(2 * c, 2))
+        LibraryKit.put(rig, LibraryKit.name(1), 1, listOf(a))
+        LibraryKit.put(rig, LibraryKit.name(2), 2, listOf(b))
+        val root = File(tmp.newFolder(), SegmentCache.ROOT)
+        fun list() = LibraryRestoreList(LibraryIndex(reader, SegmentCache(root, reader.stamp) { 1L shl 40 }), allowMetered = false)
+        // b is part way: its hidden row is made, nothing synced yet.
+        val uri = phone.create(b)
+        queue().save(QueueData(RestoreStatus.GOING, listOf(QueuedItem(a.id, a.size), QueuedItem(b.id, b.size, Step.WRITING, uri, 0))))
+        // "Clear saved copies" on the library screen while a is shown: the list this run read is gone from the disk.
+        phone.onEvent = { if (it == "publish") LibraryIndex(reader, SegmentCache(root, reader.stamp) { 1L shl 40 }).clear() }
+        val run = list()
+        val paused = RestoreEngine(queue(), bucket, phone, ledgerSide(), run::entry, bucket::idOf, { stopWith }, running, { clock++ }, window = 1, syncEvery = c.toLong()).run()
+        assertTrue("paused, not done: ${paused.status}", paused.status != RestoreStatus.DONE && paused.status != RestoreStatus.GOING)
+        assertTrue("b is not failed", paused.failed.isEmpty())
+        assertEquals(1, paused.restored)
+        assertEquals("b's hidden row is kept", setOf(uri), phone.pending.keys)
+        // Continue: the next run reads the list again and b is restored into the same row.
+        phone.onEvent = {}
+        queue().continueNow()
+        val again = list()
+        val end = RestoreEngine(queue(), bucket, phone, ledgerSide(), again::entry, bucket::idOf, { stopWith }, running, { clock++ }, window = 1, syncEvery = c.toLong()).run()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals(2, end.restored)
+        assertEquals(1, phone.copiesOf(plains.getValue(b.id)).size)
+        assertTrue(shownOnly(a, b))
     }
 
     // ------------------------------------------------------------------------------------------------------------- kills and resumes
