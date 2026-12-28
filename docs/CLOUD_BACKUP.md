@@ -957,3 +957,143 @@ mutants, all killed but one equivalent one, whose redundant line was removed). S
 - **Not seen**: the lock on a reveal and its words for a page (no Vault), the mobile-data words (no cellular data on this emulator), TalkBack
   itself and so the tile's Info sheet and its secure window, a tile asked while the screen went off (thumbnails came from the saved copies at
   once), the card's "did not stop" line, the newer-format notice, a captive portal.
+
+### 13.9 Saved copies: what was opened opens again, offline too
+
+What the owner asked for (28 Dec): the cloud library as close as it can be to a phone's own photos app with its cloud. Anything opened or played
+stays on the phone for a while; the last week's photos stay longer, so scrolling them again (after a trip) reads nothing from the bucket; a
+photo or video that was downloaded once opens again **offline**, with no request at all; and a file that is on this phone already is shown from
+the phone.
+
+**What is kept, where, and in what form**
+
+| Data | Where | Form | Removed |
+|---|---|---|---|
+| Originals opened (a photo whole, the parts of a video played) | `cache/cloud-media/<stamp>/<id>` (sparse), `<id>.map`, `index` | **sealed**: the bucket's own bytes at their own offsets (the 2,088-byte head, then chunks of 1 MiB + 16); the map says which chunks; the index holds ids, dates and byte counts only | the rules below; `CloudCaches.clearSavedCopies` (the screens' Clear saved copies); Stop using; Android may take any of it back (a missing file is only a miss) |
+| Thumbnails | `cache/cloud-thumbs/<stamp>/<id>` and `recent` | sealed, as before (13.1); `recent` holds the ids and dates taken of the last week's copies | 256 MB, least recently used first, the last week's last; the library's own clear (13.1); Stop using |
+| A photo over 32 MB being shown | `cache/cloud-open/<random>/original` | plain, as before | when it is closed; app start; Stop using |
+| A video's decrypted chunks | memory only (the last 8 chunks) | plain | when the video is closed |
+
+Nothing kept is ever decrypted on the disk: every open decrypts in memory and **checks every chunk's tag again**, so a changed, cut, moved or
+torn chunk on the phone is a miss (fetched again), never a wrong byte. A chunk is kept only after its tag passed; the data is written first,
+then the map and the index beside and renamed, so a kill costs a request, never a wrong byte. Bytes are counted from the map, never from a file's
+length (the file is sparse: one chunk at 4 GiB reads as a 4 GiB file). The decrypted video chunks that 13.1 kept in `cache/cloud-open` are gone:
+a video plays from memory and from the sealed copies, and needs no free space to play.
+
+**How long, and how much** (`library/CachePolicy.kt`, pure, on a fake clock)
+
+- An original is kept until it was last opened plus **24 hours**; one **taken in the last 7 days** until it was last opened plus **7 days**.
+  "Of the last week" is judged at each look, not when it was opened: one that ages out falls back to its 24 hours. A date of 0 (not known) is
+  never of the last week; a date in the future is, and is still bounded by the last open.
+- The store holds at most **the owner's cap** (1, 2, 5 or 10 GB; 2 GB to start) and never so much that the phone keeps less than **1 GB free**.
+  What the store holds counts as room it may keep (`min(cap, saved + free - 1 GB)`): a bare `free - 1 GB` would shrink as the store fills and
+  make it evict itself.
+- Over the cap: the expired go first, then the earliest to expire, then the least recently opened. **An object open now never goes.**
+- A write is asked against the cap and the free space **at every write**, not only at a sweep, and one that does not fit even with everything
+  else gone is **not kept** (it is served from memory and fetched again another time): so one open 4 GiB video never holds more than the cap or
+  takes the last gigabyte.
+- Thumbnails have no time limit: least recently used first, and those **taken in the last 7 days last**. A thumbnail object has no date, so the
+  date comes from the list's rows (`ThumbStore(takenOf = ...)`) and is kept beside the copy (`recent`), so a later process that trims before its
+  list is read keeps them too.
+- Sweeps: at app start (`CloudCaches.sweepAtStart`), after a write, when a library is opened and when an open ends. Nothing periodic, nothing in
+  the background, nothing that wakes the phone.
+
+**Reading through the store** (`CloudChunks.head` / `window` with a `SealedStore`, `CloudOriginals(store = ...)`)
+
+- What the phone keeps opens with **no request at all**: the network rule (`gate`) and the repository check (`repo.json`, `k`) are asked
+  before each request and only then, so a kept photo, and the kept part of a video, open offline and on mobile data without the tap. A part not
+  kept says why at once ("Offline", "needs your OK for mobile data"): never a wait.
+- Only the **runs of chunks not kept** are fetched, one ranged GET each, under the same rules as every window (a `206`, exactly that
+  `Content-Range`, exactly that many bytes), and kept once their tag passed. A kept head is checked as a fetched one is (this key, this id, this
+  size); one that does not open drops everything kept of that object.
+- **An object uploaded again.** Version 1 uploads an id again, with a new salt, when it could not tell the object was there (a bucket that did
+  not answer, a lost ledger). A head kept from before and a chunk fetched now then do not belong together: a fetched chunk that does not open
+  under a kept head reads the head again. The same header: the chunk is damaged ("does not pass its check"). Another one: what was kept of it
+  goes and the file is read again under the new head, never called damaged.
+- The restore does not read through the store (its `ChunkBucket` passes none): a restore of thousands of files would push out what the owner
+  opened, and it reads every byte from the bucket as before.
+
+**On this phone first** (`library/PhoneCopies.kt`, the port `LocalCopies`)
+
+- The file of an object is found by the two cheap tiers of 3.4, which name the very file: a ledger row of this destination names `o/<id>` and
+  its file is in the library with the row's size and modified time (a restored file, whose own id is another), or the id a backup would give a
+  library file now is `<id>`. Then its row is read again: gone, edited (another size or time) or in Trash, and it is not the object. A test
+  holds these tiers equal to `LocalMatch.isHereCheaply` on random libraries and ledgers. The library and the ledger are read once a session.
+- `ThumbSource.onPhone(id)` and `OriginalOpener.onPhone(id)` answer the file's content address (no request); see "Not done here" for the
+  variants the screens use.
+- A private folder's file is its own copy like any other: the screens keep a private tile and page covered whatever the source, and the engine
+  hands over only an address, never a picture.
+
+**Wiring** (`library/CloudCaches.kt`, `CloudStores`)
+
+- `CloudCaches.originals(context, reader, sizeOf)`, as the screens call it, hands the session's `CloudOriginals` the store of its stamp
+  (`SealedStore.of`: one per stamp per process, so every screen and video shares what is open and what is kept) and the phone's copies;
+  `thumbs(context, reader, takenOf)` the same phone's copies and the rows' dates (none until the screens pass them). One `PhoneCopies` a
+  session, made at the first question, holding the session only weakly.
+- **Sweeps.** A library visit (each `originals`) drops the copies of other stamps (another key or place: a Stop using cut short) and sweeps, on a
+  thread of its own. App start sweeps each stamp's folder on its own: no key is at hand there, so none is known to be in use, and none removes
+  another's (the store's first use no longer drops other stamps; a visit does).
+- **Stop using** and a new destination (`CloudCaches.forget`, from `CloudStores.clearLocal`) wipe `cache/cloud-media` and make every store of it
+  keep and write nothing more: a video still playing whose lease closes after it would otherwise sweep and write the forgotten destination's
+  index back. **Clear saved copies** (`clearSavedCopies`) empties every store, which keeps again from the next open.
+- **The cap** is the owner's choice for this phone: `savedCapBytes` in `files/cloud.json` (0, or a value not offered: 2 GB), read again at every
+  write and sweep. `setCapBytes` takes only 1, 2, 5 or 10 GB and sweeps at once; Change keeps it (`keepNewDestination`); Stop using resets
+  `cloud.json`, so the cap goes back to 2 GB with it, as "Only while charging" goes back on. `savedCopies` gives the counts ("N items, X MB").
+- A ledger that cannot be read (`LedgerFull`) means nothing is on this phone, never a failure of the screen.
+
+**Privacy.** The kept files are ciphertext (useless without the key the app holds), in the cache folder (never backed up), stamped per key and
+place (another destination's copies go at the next visit), gone with Stop using. Logs carry counts and enum names only (`LogHygieneTest`). The
+provider learns less than before: what was opened once is not read again while it is kept. The words are in `PrivacyReport` (`cloud-media`;
+`cloud-thumbs` at 256 MB with its note; `cloud-open` now a big photo only; `cloud.json` names the cap), `PRIVACY.md`, the policy (docs/play and
+the site) and the README. They say "at most 2 GB" and "gone with Stop using" only, until the Settings row exists.
+
+**What the JVM tests check.** `CachePolicyTest` (9: retention, the week judged when asked, unknown and future dates, the cap and the free space,
+the eviction order, open objects, the write that cannot fit), `SealedStoreTest` (17: exact offsets, 4 GiB offsets, bytes from the map, a new
+head, torn writes, a cut or vanished file, a damaged map or index, files no index names, sweeps, the cap at every write, the last gigabyte,
+readers and a writer at once; and across stamps: the start sweep of each on its own, a visit's claim, one clear and the clear of all, Stop using
+with an object still open), `SavedCopiesTest` (10, with a bucket that fails the test on any call: a photo and a big photo offline and on mobile
+data, a video's kept part offline and online with no request, the missing runs only, a changed, moved or cut kept chunk and a changed kept head,
+an object uploaded again for a photo and a video in play, real damage never kept, an object in use never let go, a new session offline asking
+nothing, a file on this phone, a 4 GiB video within the cap), `ThumbStoreTest` (the 256 MB cap, the last week's last even for a process with no
+list, a date learned on a hit, offline with no request, a file on this phone), `PhoneCopiesTest` (7: each tier, a file gone, edited or in Trash,
+a phone or a ledger that cannot be asked, the parity with `LocalMatch`), `CloudCachesTest` (7: a photo opened through the screens' originals is
+kept and the next visit opens it offline with no request, until it is cleared; a visit drops other stamps and what expired; the start sweep of
+the saved copies; Stop using with a video still open; the cap in `cloud.json`, read at every use, a new one sweeping at once), `CloudConfigTest`
+(the cap's round trip, a missing or nonsense value), `CloudSessionWiringTest` (Change keeps the cap), `PrivacyReportTest` and
+`PrivacyStoredTextTest` (the words). Mutation-checked (code edited, a test seen red, the file restored from a copy): the policy 20 (one survivor at first, killed by a
+new test), the store 23 (three at first, each killed by a new assertion or test), reading through the store 33 (four at first: three killed by
+new tests, one redundant line removed; two mutants that did not compile redone; one equivalent left: the read-ahead over kept chunks only
+decrypts them, with no request), the thumbnails 9, the phone's copies 11, the wiring 30 (the store across stamps, `CloudCaches`, the ledger
+failure, `cloud.json`, Change keeping the cap): all killed but that one.
+
+**Found in the design, and handled.** (1) The open-object exemption with whole-object eviction let one open video pass the cap and the last
+gigabyte: hence the write that is not kept. (2) A cap of `free - 1 GB` evicts the store's own contents as it fills: hence `saved + free - 1 GB`.
+(3) Version 1's second upload of an id with a new salt would have made a kept head and a fetched chunk "damaged": hence the head asked again.
+(4) Thumbnails have no date taken: the rows give it, and it is kept beside the copy. (5) New subtypes of the sealed `ThumbResult` and
+`OpenResult` are not additive: the screens' `when`s are exhaustive and stop compiling, hence `onPhone(id)` beside them. (6) Stop using while a
+video plays: the lease's last sweep would have written the forgotten index back; a forgotten store writes nothing. (7) App start has no key, so
+it cannot tell which stamp is in use: a store that dropped the other stamps at its first use would have let the start sweep delete the copies
+in use; a visit drops them instead.
+
+**Not done here (needs the screens).** `BucketLibrary`'s session (`Session(r, ..., parts.thumbs(r), parts.originals(r, ::sizeOf))`) and any
+wrapper must ask `onPhone(id)` first and show the phone's own file (a private row covered as any other), or add the sealed `OnPhone` variants
+with the three `when` branches in `ui/cloudlib`; `PhoneLibraryParts.thumbs` passes the rows' dates (`takenOf`); the placeholders for what is
+not kept while offline (a tile: `ThumbResult.Unavailable(OFFLINE)`; a part of a video: `ChunkSourceException` with `OFFLINE` or
+`NEEDS_METERED`); the "Saved copies" row in Settings (`CachePolicy.CAP_CHOICES`, `CloudCaches.capBytes` and `setCapBytes`, `savedCopies`,
+`clearSavedCopies`, all off the main thread); and, with the row, its words: "the size you choose (2 GB unless you change it)" and "Clear saved
+copies" in `cloud-media`, `PRIVACY.md` and the policy, the Privacy page's sentence for temporary copies (`ui/settings/PrivacyPage.kt`), and
+`docs/play/DATA-SAFETY.md`'s player line (a video's parts come from the bucket or from the phone's saved copy of them).
+
+**Seen on an emulator** (emulator-5556, Android 15, the integration harness of 13.6 with a new `down` probe: every request of its bucket
+fails as an unreachable bucket's does, and is counted). A photo opened once (`repo.json`, `k`, two ranged reads) was kept as
+`cache/cloud-media/<stamp>/<id>`, `<id>.map` and `index` (20,558 bytes, one item). With the bucket down and the app killed and started again,
+the saved list and thumbnails showed under "Could not reach the bucket" (one refused request, the list's refresh) and **the photo opened with no
+request at all**; a photo never opened asked once (the repository check, refused) and its page said "Could not reach the bucket. / Try again"
+(read from the screen's hierarchy: the emulator's screenshots of the viewer went black from there, its frames taking up to 19 s, so the rendering
+was not judged). The 8-second video played to its end with the bucket up (two ranged reads), and with the bucket down and the app started
+again **it played to its end again with no request** (two items, 122,184 bytes). The harness's `clean`, which forgets the destination through
+`CloudStores.forget`, left no `cache/cloud-media` and no `cache/cloud-thumbs`. Not seen: the cap and the counts on a screen (no row yet), a
+sweep at start or after a day (the clock), Android taking the cache back, the phone's own copy shown (no screen asks `onPhone` yet).
+
+**Only a phone can confirm.** A sparse file on One UI's file system (the bytes counted are the map's either way); Android taking back cache
+files under storage pressure while a video plays (a miss, fetched again); how much the last week's thumbnails save over real latency.
