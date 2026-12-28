@@ -100,8 +100,9 @@ interface LibraryParts {
  * - **Mobile data** (owner decision 1): nothing is fetched on it until "Use mobile data this time"; the tap then holds for the list and the
  *   thumbnails until the library is left (a trip to the viewer does not ask again). An original asks for its own tap every time; this never
  *   gives it one.
- * - **On this phone**: the rows are marked with the cheap tiers only (A, the ledger; B, the id a backup would give a library file now), read once
- *   a visit off the main thread; a phone that cannot be asked marks nothing.
+ * - **On this phone**: the rows are marked with the cheap tiers only (A, the ledger; B, the id a backup would give a library file now), over the
+ *   session's look at the phone (`CloudCaches.localMatch`, read again once it is a little old) off the main thread; until it is back the rows are
+ *   [MarksPending] and a tile asks the phone before the bucket; a phone that cannot be asked marks nothing.
  *
  * Network state is read only through [DeviceLink] (ui/models/DeviceConditions). Nothing here writes to the bucket; logs say counts and states only.
  */
