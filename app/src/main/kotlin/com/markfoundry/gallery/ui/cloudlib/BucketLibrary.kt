@@ -36,6 +36,7 @@ import com.markfoundry.gallery.vault.Rng
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -59,10 +60,13 @@ sealed interface LibraryOpen {
 }
 
 /**
- * Rows drawn before the session's look at the phone came back (a first visit, or after Clear): which are on this phone is not known yet, so
- * [CloudThumbs.phoneOf] says null for each and its tile asks the phone before the bucket.
+ * Rows drawn before the session's look at the phone came back (a first visit, or after Clear), or while it cannot be had: which are on this phone
+ * is not known, so [CloudThumbs.phoneOf] says null for each and its tile asks the phone before the bucket; no row says it is on this phone (no
+ * badge, no "on this phone" for TalkBack), and the "Not on this phone" chip lists none.
  */
-class MarksPending(rows: LibraryRows) : LibraryRows by rows
+class MarksPending(private val rows: LibraryRows) : LibraryRows by rows {
+    override fun onPhone(i: Int): Boolean = false
+}
 
 /**
  * What a visit is made of: a read-only session of the bucket and the engine's pieces over it. The phone's are [PhoneLibraryParts]; the tests
@@ -102,7 +106,7 @@ interface LibraryParts {
  *   gives it one.
  * - **On this phone**: the rows are marked with the cheap tiers only (A, the ledger; B, the id a backup would give a library file now), over the
  *   session's look at the phone (`CloudCaches.localMatch`, read again once it is a little old) off the main thread; until it is back the rows are
- *   [MarksPending] and a tile asks the phone before the bucket; a phone that cannot be asked marks nothing.
+ *   [MarksPending] and a tile asks the phone before the bucket; a phone that cannot be asked leaves them so (nothing is marked either way).
  *
  * Network state is read only through [DeviceLink] (ui/models/DeviceConditions). Nothing here writes to the bucket; logs say counts and states only.
  */
@@ -196,7 +200,16 @@ class BucketLibrary(
                 val thumbs = parts.thumbs(r, ::takenOf)
                 // The first "on this phone" question of a session reads the whole library and the ledger: asked here, off the main thread, and
                 // not by the first tile or page that needs it (an id no file has: only the read is wanted). The others wait for it without a thread.
-                val looked = CoroutineScope(job + Dispatchers.IO).launch { thumbs.onPhone(WARM_ID) }
+                val looked = CoroutineScope(job + Dispatchers.IO).launch {
+                    // Nothing it throws may end the session (a child's failure cancels its job) or reach the thread: the class name only.
+                    try {
+                        thumbs.onPhone(WARM_ID)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "session: the first look at the phone failed, ${e.javaClass.simpleName}")
+                    }
+                }
                 Session(r, job, index, thumbs, parts.originals(r, ::sizeOf), looked).also { session = it }
             }
         }
@@ -483,9 +496,12 @@ class BucketLibrary(
         internal fun markedOrPending(rows: PackedRows, match: kotlinx.coroutines.Deferred<LocalMatch?>): LibraryRows =
             if (match.isCompleted && !match.isCancelled) marked(rows, match.getCompleted()) else MarksPending(rows)
 
-        /** [rows] with exactly the files the cheap tiers find on this phone marked; as they are when [match] is null (not read yet, or cannot be). */
-        internal fun marked(rows: PackedRows, match: LocalMatch?): PackedRows {
-            if (match == null) return rows
+        /**
+         * [rows] with exactly the files the cheap tiers find on this phone marked; [MarksPending] when [match] is null (the look failed, or cannot be
+         * had now), so the tiles still ask the phone first and no row is called "not on this phone" for a look that did not happen.
+         */
+        internal fun marked(rows: PackedRows, match: LocalMatch?): LibraryRows {
+            if (match == null) return MarksPending(rows)
             val here = ArrayList<String>()
             synchronized(match) {
                 for (i in 0 until rows.size) {
