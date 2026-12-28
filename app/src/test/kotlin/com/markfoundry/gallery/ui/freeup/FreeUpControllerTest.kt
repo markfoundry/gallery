@@ -839,8 +839,12 @@ class FreeUpControllerTest {
             engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, freed = 200, freedBytes = 1)
             MoveResult(MoveEnd.BUSY)
         }
+        // The first read after the move is the move's own, the second is the page's: by the second the result is judged by the first.
+        val seen = ArrayList<MoveResult?>()
+        engine.onSummary = { seen += c.ui.value.result }
         c.confirmMove()
         waitFor("the move returned") { c.ui.value.move == null && !c.ui.value.busy }
+        assertEquals(listOf(null, null), seen.takeLast(2))
         assertNull(c.ui.value.result)
         assertEquals(FreeUpStep.READY, c.step)
         assertTrue("the answer is still said", c.ui.value.notice!!.contains("Another move or check"))
