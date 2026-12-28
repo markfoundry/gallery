@@ -2,6 +2,7 @@ package com.markfoundry.gallery.domain
 
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The dates and times the screens show, each as an ICU skeleton ("MMMEd") the phone turns into its own order and
@@ -70,14 +71,47 @@ object DatePatterns {
         fun pattern(skeleton: String, locale: Locale): String?
     }
 
+    private data class Key(val skeleton: DateSkeleton, val locale: Locale)
+
+    /**
+     * What has been worked out for the current [resolver]: asking the phone for a pattern (ICU) and reading it into a formatter
+     * cost far more than a grid tile's label, which asks for the same few skeletons thousands of times (core-13 review).
+     */
+    private class Cache {
+        val patterns = ConcurrentHashMap<Key, String>()
+        val formatters = ConcurrentHashMap<Key, DateTimeFormatter>()
+    }
+
     @Volatile
-    var resolver: Resolver? = null
+    private var cache = Cache()
+
+    @Volatile
+    private var installed: Resolver? = null
+
+    /**
+     * The phone's patterns. Setting it forgets every pattern and formatter made with the old one (a new resolver means another
+     * phone, or another test's table).
+     */
+    var resolver: Resolver?
+        get() = installed
+        set(value) {
+            installed = value
+            cache = Cache()
+        }
 
     /** The clock's skeleton: the phone's 12 or 24 hour setting, never the locale's own habit. */
     fun clock(is24Hour: Boolean): DateSkeleton = if (is24Hour) DateSkeleton.CLOCK_24 else DateSkeleton.CLOCK_12
 
-    fun formatter(skeleton: DateSkeleton, locale: Locale): DateTimeFormatter =
-        DateTimeFormatter.ofPattern(pattern(skeleton, locale), locale)
+    /**
+     * The formatter for [skeleton] in [locale]: one per pair, shared (a [DateTimeFormatter] is immutable and safe to share), so
+     * a label built for every tile does not ask the phone or parse a pattern again.
+     */
+    fun formatter(skeleton: DateSkeleton, locale: Locale): DateTimeFormatter {
+        // The cache is read first: a resolver set while this runs takes a new one, and what is made here goes to the old one.
+        val current = cache
+        val key = Key(skeleton, locale)
+        return current.formatters[key] ?: DateTimeFormatter.ofPattern(pattern(current, key), locale).let { current.formatters.putIfAbsent(key, it) ?: it }
+    }
 
     fun clock(is24Hour: Boolean, locale: Locale): DateTimeFormatter = formatter(clock(is24Hour), locale)
 
@@ -90,12 +124,16 @@ object DatePatterns {
     }
 
     /** The phone's pattern for [skeleton], or [DateSkeleton.reference] when it has none or `java.time` cannot read it. */
-    internal fun pattern(skeleton: DateSkeleton, locale: Locale): String {
-        val best = runCatching { resolver?.pattern(skeleton.skeleton, locale) }.getOrNull()
+    internal fun pattern(skeleton: DateSkeleton, locale: Locale): String = pattern(cache, Key(skeleton, locale))
+
+    private fun pattern(current: Cache, key: Key): String = current.patterns[key] ?: resolve(key).let { current.patterns.putIfAbsent(key, it) ?: it }
+
+    private fun resolve(key: Key): String {
+        val best = runCatching { installed?.pattern(key.skeleton.skeleton, key.locale) }.getOrNull()
             // A no-break space before AM or PM (newer ICU) stays a plain space: the Dot font and TalkBack read it the same.
             ?.replace('\u202f', ' ')?.replace('\u00a0', ' ')
-            ?.takeIf { it.isNotBlank() && runCatching { DateTimeFormatter.ofPattern(it, locale) }.isSuccess }
-        return best ?: skeleton.reference
+            ?.takeIf { it.isNotBlank() && runCatching { DateTimeFormatter.ofPattern(it, key.locale) }.isSuccess }
+        return best ?: key.skeleton.reference
     }
 
     private val QUOTED = Regex("'[^']*'")

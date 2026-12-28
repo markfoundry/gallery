@@ -5,8 +5,10 @@ import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.HeaderStyle
 import com.markfoundry.gallery.testItem
 import com.markfoundry.gallery.ui.components.ScrollLabels
+import com.markfoundry.gallery.ui.cleanup.CleanupText
 import com.markfoundry.gallery.ui.components.tileDescription
 import com.markfoundry.gallery.ui.dates.DateEditText
+import com.markfoundry.gallery.ui.vault.VaultCopy
 import com.markfoundry.gallery.ui.viewer.ViewerText
 import java.time.LocalDate
 import java.time.ZoneId
@@ -14,6 +16,8 @@ import java.time.ZonedDateTime
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -180,5 +184,81 @@ class DatePatternsTest {
         val before = DatePatterns.resolver
         PhonePatterns.phone { assertEquals(PhonePatterns.resolver, DatePatterns.resolver) }
         assertEquals(before, DatePatterns.resolver)
+    }
+
+    private fun counting(): Pair<DatePatterns.Resolver, () -> Int> {
+        var asked = 0
+        return DatePatterns.Resolver { skeleton, locale -> asked++; PhonePatterns.resolver.pattern(skeleton, locale) } to { asked }
+    }
+
+    @Test
+    fun aFormatterIsMadeOncePerSkeletonAndLocaleAndSharedByEveryLabel() {
+        val (resolver, asked) = counting()
+        DatePatterns.with(resolver) {
+            val first = DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, PhonePatterns.EN_GB)
+            assertSame(first, DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, PhonePatterns.EN_GB))
+            assertEquals(1, asked())
+            // Another language or another skeleton is its own formatter.
+            assertNotSame(first, DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, PhonePatterns.EN_US))
+            assertNotSame(first, DatePatterns.formatter(DateSkeleton.DAY_MONTH, PhonePatterns.EN_GB))
+            assertEquals(3, asked())
+        }
+    }
+
+    @Test
+    fun theLabelsBuiltForEveryTileDoNotAskThePhoneOrParseAPatternEachTime() {
+        val (resolver, asked) = counting()
+        DatePatterns.with(resolver) {
+            val item = testItem(1, takenMs = shot)
+            repeat(500) {
+                assertEquals("Photo, 24 Dec 2026", tileDescription(item, zone, PhonePatterns.EN_GB))
+                assertEquals("24 Dec 2026, Camera", CleanupText.largeWhere(item, zone, PhonePatterns.EN_GB))
+                assertEquals("24 December 2026", VaultCopy.date(shot, zone, PhonePatterns.EN_GB))
+            }
+            // Two skeletons in all (day month year, short and long), each asked for once however many tiles there are.
+            assertEquals(2, asked())
+        }
+    }
+
+    @Test
+    fun aNewResolverForgetsWhatTheOldOneMade() {
+        val old = DatePatterns.with(PhonePatterns.resolver) { DatePatterns.formatter(DateSkeleton.DAY_MONTH, PhonePatterns.EN_US) }
+        DatePatterns.with(PhonePatterns.resolver) {
+            assertEquals("Dec 24", ZonedDateTime.of(2026, 12, 24, 1, 0, 0, 0, zone).format(DatePatterns.formatter(DateSkeleton.DAY_MONTH, PhonePatterns.EN_US)))
+        }
+        assertNotSame(old, DatePatterns.with(PhonePatterns.resolver) { DatePatterns.formatter(DateSkeleton.DAY_MONTH, PhonePatterns.EN_US) })
+        // A phone that answers differently is heard at once (the pattern is not kept from the one before).
+        val plain = DatePatterns.with(null) { DatePatterns.formatter(DateSkeleton.DAY_MONTH, PhonePatterns.EN_US) }
+        assertEquals("24 Dec", ZonedDateTime.of(2026, 12, 24, 1, 0, 0, 0, zone).format(plain))
+        assertEquals("Dec 24", PhonePatterns.phone { ZonedDateTime.of(2026, 12, 24, 1, 0, 0, 0, zone).format(DatePatterns.formatter(DateSkeleton.DAY_MONTH, PhonePatterns.EN_US)) })
+    }
+
+    @Test
+    fun theDayFirstAnswerIsTheSameThroughTheCacheAndAsksThePhoneOncePerLanguage() {
+        val (resolver, asked) = counting()
+        DatePatterns.with(resolver) {
+            repeat(3) {
+                assertTrue(DatePatterns.dayFirst(PhonePatterns.EN_GB))
+                assertFalse(DatePatterns.dayFirst(PhonePatterns.EN_US))
+            }
+            assertEquals(2, asked())
+            // The formatter of the same skeleton reuses that answer.
+            DatePatterns.formatter(DateSkeleton.DAY_MONTH, PhonePatterns.EN_GB)
+            assertEquals(2, asked())
+        }
+    }
+
+    @Test
+    fun manyThreadsAskingTogetherGetTheSameFormatter() {
+        val (resolver, _) = counting()
+        DatePatterns.with(resolver) {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+            try {
+                val got = (1..64).map { pool.submit<Any> { DatePatterns.formatter(DateSkeleton.MONTH_YEAR, PhonePatterns.DE) } }.map { it.get() }
+                assertEquals(1, got.toSet().size)
+            } finally {
+                pool.shutdown()
+            }
+        }
     }
 }

@@ -39,12 +39,18 @@ class MainActivity : ComponentActivity() {
     /** The screen a notification asked for, until the app has opened it ([AppLaunch.routeIn]); never asked again after a recreation. */
     private var launchRoute by mutableStateOf<String?>(null)
 
+    /** The library item "Open in" asked the viewer for ([AppLaunch.viewerIn]), until the app has opened it or dropped it. */
+    private var launchViewer by mutableStateOf<Long?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // The saved library index is read while the activity and its first frame are built (docs/PERFORMANCE.md).
         AppLibraryIndex.preload(applicationContext)
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) launchRoute = AppLaunch.routeIn(intent)
+        if (savedInstanceState == null) {
+            launchRoute = AppLaunch.routeIn(intent)
+            launchViewer = AppLaunch.viewerIn(intent)
+        }
         val store = SettingsStore(applicationContext)
         setContent {
             val settings by store.flow.collectAsStateWithLifecycle()
@@ -55,7 +61,16 @@ class MainActivity : ComponentActivity() {
             // here (uiMode is in configChanges, so a theme change reaches this without a restart); onStop applies it.
             val launcher = AppIconPolicy.target(settings.appIcon, isSystemInDarkTheme())
             SideEffect { wantedLauncher = launcher }
-            GalleryTheme(settings) { AppRoot(settings, onSettings = store::update, launchRoute = launchRoute, onLaunchRouteOpened = { launchRoute = null }) }
+            GalleryTheme(settings) {
+                AppRoot(
+                    settings,
+                    onSettings = store::update,
+                    launchRoute = launchRoute,
+                    onLaunchRouteOpened = { launchRoute = null },
+                    viewerRequest = launchViewer,
+                    onViewerRequestHandled = { launchViewer = null },
+                )
+            }
         }
     }
 
@@ -64,6 +79,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         AppLaunch.routeIn(intent)?.let { launchRoute = it }
+        AppLaunch.viewerIn(intent)?.let { launchViewer = it }
     }
 
     // The hand-off is forgotten on RESUME only, never on start: onStart also runs when the user returns to this task while the share

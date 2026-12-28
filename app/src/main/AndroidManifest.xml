@@ -104,11 +104,17 @@
 
         <!-- formats: "Open with" for photos, videos and audio and share-in of photos and videos, from content: and
              file: Uris. Reads only what the sender granted; never takes a persistable grant.
-             No task affinity: started from the sender's task it stays in it, started in a new task it gets one of its own
-             (never on top of the app's own task), so Back always shows the sender again (core-8). -->
+             Never in the app's own task (core-8): no task affinity, and every start is a document of its own (documentLaunchMode
+             "always"), so a second photo opened while the first one is still up (Home between them, or an `am start`: a start in a
+             new task is otherwise put on top of the task whose root is this same activity) is a task of its own and Back shows
+             the sender again, not the first photo. autoRemoveFromRecents: a task whose screen has finished leaves no dead card in
+             the recent-apps list (seen on an emulator: an empty task of this activity stayed there, and opened this screen
+             again with nothing to show). -->
         <activity
             android:name=".ui.open.OpenWithActivity"
+            android:autoRemoveFromRecents="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:documentLaunchMode="always"
             android:exported="true"
             android:taskAffinity="">
             <intent-filter>

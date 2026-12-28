@@ -113,6 +113,7 @@ import com.markfoundry.gallery.ui.components.TabReselects
 import com.markfoundry.gallery.ui.components.rememberBarHostState
 import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
+import com.markfoundry.gallery.ui.library.TimelineKey
 import com.markfoundry.gallery.ui.map.MapEntry // worldmap
 import com.markfoundry.gallery.ui.editor.EditorScreen
 import com.markfoundry.gallery.ui.editor.showSavedCopy
@@ -149,7 +150,9 @@ import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
 import com.markfoundry.gallery.ui.viewer.ViewerRestore
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.markfoundry.gallery.ui.audio.AudioEntry // formats
 import com.markfoundry.gallery.ui.tags.TagsEntry // tags
 import com.markfoundry.gallery.ui.tags.rememberTagReconcile // tags
@@ -265,6 +268,9 @@ fun AppRoot(
     // A screen a notification asked for (AppLaunch.ROUTES): opened once the screens are up, then reported as opened.
     launchRoute: String? = null,
     onLaunchRouteOpened: () -> Unit = {},
+    // The library item "Open in" of the standalone viewer asked for (AppLaunch.viewerIn): opened in the library's own viewer once the library is there.
+    viewerRequest: Long? = null,
+    onViewerRequestHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val vm: LibraryViewModel = viewModel()
@@ -372,12 +378,41 @@ fun AppRoot(
     }
 
     // The viewer's list can empty out (last photo trashed): leave it. After the process was killed the route comes back
-    // without its list: reopen it on the item it showed, or leave quietly when that item is gone (core-29).
-    LaunchedEffect(session, route, items) {
+    // without its list: reopen it on the item it showed, in the order of the Photos grid, or leave quietly when MediaStore
+    // says that item is gone (core-29). Only the confirmed library says so: the saved copy and a first build's first rows
+    // may not hold the item yet, and the effect waits for them.
+    val confirmed by vm.confirmedItems.collectAsStateWithLifecycle()
+    LaunchedEffect(session, route, items, confirmed) {
         val saved = if (route == Route.VIEWER) runCatching { backStack?.savedStateHandle?.get<Long>(ViewerRestore.KEY) }.getOrNull() else null
-        when (val step = ViewerRestore.step(route == Route.VIEWER, session, vm.viewerOpened, saved, items)) {
-            is ViewerRestore.Step.Reopen -> vm.openViewer(step.session.items, step.session.index)
+        when (val step = ViewerRestore.step(route == Route.VIEWER, session, vm.viewerOpened, saved, items, confirmed)) {
+            is ViewerRestore.Step.Open -> {
+                val library = items ?: return@LaunchedEffect
+                val key = TimelineKey(settings)
+                val restored = withContext(Dispatchers.Default) { ViewerRestore.session(step.id, library, key, settings.gridDirection, restored = true) }
+                if (restored == null) nav.popBackStack() else vm.openViewer(restored.items, restored.index, restored = true)
+            }
             ViewerRestore.Step.Leave -> nav.popBackStack()
+            ViewerRestore.Step.Stay -> Unit
+        }
+    }
+    // "Open in" from the standalone viewer of another app's photo: the library's own viewer on that item, in the grid's order. The
+    // request is checked again (full access, a folder that is not private, the item is in the library) because any app can send it.
+    LaunchedEffect(viewerRequest, items, confirmed, access) {
+        val id = viewerRequest ?: return@LaunchedEffect
+        when (ViewerRestore.request(id, access, items, confirmed, PrivateBlur.current)) {
+            is ViewerRestore.Step.Open -> {
+                val library = items ?: return@LaunchedEffect
+                val key = TimelineKey(settings)
+                val shown = withContext(Dispatchers.Default) { ViewerRestore.session(id, library, key, settings.gridDirection) }
+                // A viewer that is already open keeps its page: close it so this one starts on the item.
+                if (nav.currentBackStackEntry?.destination?.route == Route.VIEWER) {
+                    vm.closeViewer()
+                    nav.popBackStack()
+                }
+                if (shown != null) open(shown.items, shown.index)
+                onViewerRequestHandled()
+            }
+            ViewerRestore.Step.Leave -> onViewerRequestHandled()
             ViewerRestore.Step.Stay -> Unit
         }
     }

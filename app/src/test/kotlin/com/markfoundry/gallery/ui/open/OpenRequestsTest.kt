@@ -34,6 +34,23 @@ class OpenRequestsTest {
     }
 
     @Test
+    fun libraryUrisAreKnownByTheirMediaStoreId() {
+        assertEquals(42L, OpenRequests.mediaStoreId("content://media/external/images/media/42"))
+        assertEquals(7L, OpenRequests.mediaStoreId("content://media/external_primary/video/media/7"))
+        assertEquals(9L, OpenRequests.mediaStoreId("content://media/external/file/9"))
+        assertEquals(12L, OpenRequests.mediaStoreId("content://com.android.providers.media.documents/document/image%3A12"))
+        assertEquals(13L, OpenRequests.mediaStoreId("content://com.android.providers.media.documents/document/video:13"))
+        // The photo picker and other apps' files are never library items, nor is audio, nor the app's own file provider (the Vault's files).
+        assertNull(OpenRequests.mediaStoreId("content://media/picker/0/com.android.providers.media.photopicker/media/1000000035"))
+        assertNull(OpenRequests.mediaStoreId("content://media/external/audio/media/4"))
+        assertNull(OpenRequests.mediaStoreId("content://com.android.providers.media.documents/document/audio%3A4"))
+        assertNull(OpenRequests.mediaStoreId("content://com.whatsapp.provider.media/item/1"))
+        assertNull(OpenRequests.mediaStoreId("content://com.markfoundry.gallery.fileprovider/vault/42"))
+        assertNull(OpenRequests.mediaStoreId("content://media/external/images/media/abc"))
+        assertNull(OpenRequests.mediaStoreId("file:///sdcard/DCIM/a.jpg"))
+    }
+
+    @Test
     fun theMimeTypeIsTheFirstExactOne() {
         assertEquals("image/heic", OpenRequests.mime("image/heic", "image/jpeg", "a.png", "image/png"))
         assertEquals("image/jpeg", OpenRequests.mime("image/*", "image/jpeg", "a.png", null))

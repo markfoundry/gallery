@@ -17,6 +17,9 @@ object AppLaunch {
     /** The screen of Free up space (its check's notifications open it). Equal to the route table's `freeup`. */
     const val ROUTE_FREEUP = "freeup"
 
+    /** The extra that asks for the viewer on a library item (the id of its MediaStore row), from "Open in" of the standalone viewer. */
+    const val EXTRA_VIEWER_ID = "com.markfoundry.gallery.viewer_id"
+
     /** The only screens a notification may ask for: a route in an intent from outside is never opened unless it is one of these. */
     val ROUTES = setOf(ROUTE_FREEUP)
 
@@ -33,6 +36,19 @@ object AppLaunch {
             .setComponent(ComponentName(context, MainActivity::class.java))
             .setFlags(FLAGS)
             .apply { if (route != null) putExtra(EXTRA_ROUTE, route) }
+
+    /**
+     * The intent of "Open in": the app, with the viewer to open on the library item [id]. The user pressed a button for it, so
+     * bringing the app's own task to the front is wanted here (it is the opposite of the open-with screen, which never does).
+     * The shell checks the id against the library again: any app can send this extra to the exported main screen.
+     */
+    fun viewerIntent(context: Context, id: Long): Intent = intent(context).putExtra(EXTRA_VIEWER_ID, id)
+
+    /** The library item [intent] asks the viewer for, or null. A bundle that cannot be read counts as none. */
+    fun viewerIn(intent: Intent?): Long? = viewerOf(runCatching { intent?.takeIf { it.hasExtra(EXTRA_VIEWER_ID) }?.getLongExtra(EXTRA_VIEWER_ID, 0L) }.getOrNull())
+
+    /** Only a real MediaStore id (positive) counts: the standalone viewer's own negative ids are never the library's. */
+    fun viewerOf(extra: Long?): Long? = extra?.takeIf { it > 0L }
 
     /** The screen [intent] asks for, or null: only a known route counts. */
     fun routeIn(intent: Intent?): String? = routeOf(intent?.getStringExtra(EXTRA_ROUTE))

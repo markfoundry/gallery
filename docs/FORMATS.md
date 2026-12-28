@@ -117,13 +117,32 @@ audio" page, its button asks again, and allowing lists the files.
 
 - Whatever another app opens with the app, a library photo or video too, opens in a standalone viewer that swipes only
   through what was handed over, with Share and Open with another app; one audio file opens the audio player. The screen has
-  no task affinity (manifest): started from the sender's task it stays in it, started in a new task (`am start`, a
-  notification) it gets a task of its own, never on top of the app's own task. Back closes it and shows the sender again.
-  It never hands the photo to the main screen (until 28 Dec 2026 a library photo did, and that pulled the app's own task to
-  the front: audit core-8).
+  no task affinity and `documentLaunchMode="always"` (manifest): every start, from the sender's task or a new one (`am start`, a
+  notification), is a task of its own, never on top of the app's own task and never on top of an earlier photo's task. Back
+  closes it and shows the sender again; `autoRemoveFromRecents` keeps a finished one out of the recent-apps list. While a
+  viewer is open it is its own card in recent apps, beside the sender's.
+  It never hands the photo to the main screen by itself (until 28 Dec 2026 a library photo did, and that pulled the app's own
+  task to the front: audit core-8).
+  Seen on an emulator (Android 15, 28 Dec 2026): with the affinity alone, a second `am start` after Home was put on top of the first
+  photo's task (two activities in one task) and Back showed the first photo; the finished tasks of earlier runs stayed in recent
+  apps with no activity in them. With the two attributes the second photo had a task of its own, Back went to the launcher, no
+  card was left, and from the Files app (chooser, Just once) Back returned to Files.
+- **Open in <app>.** A photo or video that is also in the library gets this button at the bottom of the standalone viewer, which
+  hands it to the app's own viewer (Delete, Edit, Favourite, Info, swiping through the library, in the order of the Photos grid).
+  Only for a MediaStore Uri (`content://media/...` or the media documents provider's `image:42`) whose id the library's own
+  query returns (not in the Trash, not an untyped file in a hidden folder), with full photo access, and never for a photo of a
+  folder marked private; any other Uri (another app's file, the photo picker, the Vault's own files, audio) has no button.
+  The user presses it, so the app's own task coming to the front is wanted; the screen then finishes, so Back from the library's
+  viewer does not land on it. The extra on the main screen's intent (`AppLaunch.EXTRA_VIEWER_ID`) is checked again there
+  (full access, the item is in the library, its folder is not private) because any app can send it.
 - The MIME type is the intent's when it is exact, else the provider's, else the file name's, else the file header's.
 - The app reads only what the sender granted; it never asks for a persistable grant. A Uri that cannot be read
-  shows "This file is no longer available" with Close.
+  shows "This file is no longer available" with Close, without Share and Open with another app.
+- The screen is exported and runs with the app's own rights, so it drops what is the app's own before anything is shown or handed
+  on (`OwnFiles`): a `file:` Uri inside the app's private folders (data, cache, files, no_backup, databases, the device-protected
+  copy, `Android/data/<package>`, `Android/obb/<package>`, compared with `..` resolved, links followed and case ignored), a
+  `content:` Uri of the app's own file provider, and a MediaStore row whose file lies in those folders. Whatever grant came with
+  it: Share and Open with would pass such a Uri on with a read grant of their own. Nothing is left to show: "Nothing to open".
 - GET_CONTENT and PICK list the library items the request accepts (its type and EXTRA_MIME_TYPES; one or several
   with EXTRA_ALLOW_MULTIPLE) and answer with their Uris and a one-time read grant only.
 - "Open with another app" from inside the app leaves the app's own entries out of the chooser.

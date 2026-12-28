@@ -31,8 +31,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The list the viewer is paging through and where it starts. */
-data class ViewerSession(val items: List<MediaItem>, val index: Int)
+/**
+ * The list the viewer is paging through and where it starts. [restored]: the viewer came back after the system killed the
+ * app's process (core-29), so no page of it counts as one the user just opened (docs/PRIVATE-BLUR.md).
+ */
+data class ViewerSession(val items: List<MediaItem>, val index: Int, val restored: Boolean = false)
 
 /**
  * [LibraryViewModel.confirmedItems] with the external volumes MediaStore had mounted when the sync that made it read
@@ -389,10 +392,10 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     var viewerOpened = false
         private set
 
-    fun openViewer(items: List<MediaItem>, index: Int) {
+    fun openViewer(items: List<MediaItem>, index: Int, restored: Boolean = false) {
         if (items.isEmpty()) return
         viewerOpened = true
-        _viewer.value = ViewerSession(items, index.coerceIn(0, items.lastIndex))
+        _viewer.value = ViewerSession(items, index.coerceIn(0, items.lastIndex), restored)
     }
 
     fun closeViewer() {

@@ -228,7 +228,7 @@ fun ViewerScreen(
         return
     }
 
-    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, items, liveById, settings, colors, actions, onClose, onEdit, onShowInFolder, onOpenVault, onShown)
+    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, s.restored, items, liveById, settings, colors, actions, onClose, onEdit, onShowInFolder, onOpenVault, onShown)
 }
 
 /** What the user did that only shows its result after the library reloads (or a system dialog is confirmed). */
@@ -248,6 +248,7 @@ private fun ViewerContent(
     vm: LibraryViewModel,
     sessionItems: List<MediaItem>,
     startId: Long?,
+    restored: Boolean,
     items: List<MediaItem>,
     liveById: Map<Long, MediaItem>,
     settings: AppSettings,
@@ -405,8 +406,11 @@ private fun ViewerContent(
     // covered page plays and probes nothing, and showing one reached by swiping asks the Vault's lock like Show does.
     // The photo the user opened is pinned once: the session's index moves when a photo is trashed (the next one takes its
     // place) and Undo opens a new session, and neither makes a page reached by swiping an "opened" one.
-    val openedId = rememberSaveable { startId ?: Long.MIN_VALUE }
-    val veil = rememberViewerVeil(settings.blurInViewer, openedId.takeIf { it != Long.MIN_VALUE })
+    // After a restore (core-29) there is no such photo (ViewerRestore.opened), and the pin is not read again when the session is
+    // replaced (Undo opens a new one): the first one decides for as long as this viewer is open.
+    val savedOpenedId = rememberSaveable { startId ?: Long.MIN_VALUE }
+    val openedId = remember { ViewerRestore.opened(restored, savedOpenedId.takeIf { it != Long.MIN_VALUE }) }
+    val veil = rememberViewerVeil(settings.blurInViewer, openedId)
     val revealGate = rememberRevealGate(onOpenVault, ::say)
     // A photo of a blurred folder shown sharp must not be in the Recents card either, and a half-visible one during a
     // swipe must not be in a screenshot: the window is held while any page on screen is a sharp photo of a marked folder.

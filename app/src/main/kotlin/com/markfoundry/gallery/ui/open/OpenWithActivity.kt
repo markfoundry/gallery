@@ -20,15 +20,19 @@ import com.markfoundry.gallery.ui.theme.GalleryTheme
  * what the sender granted, never asks for or keeps a persistable grant, and a Uri that has died shows an error page.
  *
  * Always a standalone viewer ([OpenWithScreen]), which swipes only through what was handed over, also for a photo that is in the
- * library: it is another app's photo for as long as that app is behind it. The activity has no task affinity (see the manifest), so
- * a start in a new task (a notification, a launcher shortcut, `am start`) gets a task of its own instead of landing on top of the
- * app's own, and a start from the sender's task stays in it: either way Back finishes this screen and shows the sender again.
+ * library: it is another app's photo for as long as that app is behind it. The activity has no task affinity and every start is a
+ * document of its own (see the manifest), so a start never lands on top of the app's own task or of an earlier photo's task, and Back
+ * finishes this screen and shows the sender again; a finished one leaves no card in the recent-apps list. A photo that is also in the
+ * library has the user's own "Open in" button on the screen, which is the one way on to the app itself ([OpenInApp]).
  */
 class OpenWithActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val incoming = OpenRequests.items(intent.action, intent.dataString, intent.type, streams(intent), clip(intent.clipData))
+        // What is this app's own (its private folders, its own file provider) never reaches the screen, whoever sent it and with
+        // whatever grant: Share and Open with would hand it on (OwnFiles).
+        val own = OwnFiles.of(applicationContext)
+        val incoming = OpenRequests.items(intent.action, intent.dataString, intent.type, streams(intent), clip(intent.clipData)).filterNot { own.rejects(it.uri) }
         val store = SettingsStore(applicationContext)
         setContent {
             val settings by store.flow.collectAsStateWithLifecycle()
