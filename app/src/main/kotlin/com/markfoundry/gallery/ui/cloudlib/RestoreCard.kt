@@ -14,9 +14,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -88,9 +92,11 @@ data class RestoreCardPage(
                 RestoreStatus.IDLE -> emptyList()
                 RestoreStatus.GOING -> listOf(RestoreAction.STOP)
                 // Every pause goes on from a tap; "try again" in the words of a phone that did not answer is Continue too (Try again requeues failed items only).
-                RestoreStatus.PAUSED_NETWORK, RestoreStatus.PAUSED_SYSTEM, RestoreStatus.PAUSED_BACKUP, RestoreStatus.CANNOT_TELL, RestoreStatus.NO_ROOM -> listOf(RestoreAction.CONTINUE)
-                RestoreStatus.STOPPED -> listOf(RestoreAction.CONTINUE, RestoreAction.CLEAR)
-                RestoreStatus.REFUSED -> listOf(RestoreAction.OPEN_BACKUP, RestoreAction.CLEAR)
+                // Clear is always there too: a new restore waits until this one is cleared, so no card may be a dead end.
+                RestoreStatus.PAUSED_NETWORK, RestoreStatus.PAUSED_SYSTEM, RestoreStatus.PAUSED_BACKUP, RestoreStatus.CANNOT_TELL, RestoreStatus.NO_ROOM, RestoreStatus.STOPPED ->
+                    listOf(RestoreAction.CONTINUE, RestoreAction.CLEAR)
+                // Once the bucket is put right (in Back up), Continue goes on from where it stopped.
+                RestoreStatus.REFUSED -> listOf(RestoreAction.CONTINUE, RestoreAction.OPEN_BACKUP, RestoreAction.CLEAR)
                 RestoreStatus.BAD_ANSWERS -> listOf(RestoreAction.CLEAR)
                 RestoreStatus.DONE -> if (state.failedCount > 0) listOf(RestoreAction.SHOW_THEM, RestoreAction.TRY_AGAIN, RestoreAction.CLEAR) else listOf(RestoreAction.CLEAR)
             }.filter { canOpenBackup || it != RestoreAction.OPEN_BACKUP }
@@ -120,6 +126,10 @@ fun RestoreCard(
 ) {
     val state by restore.state.collectAsStateWithLifecycle()
     val locale = LocalConfiguration.current.locales[0]
+    val context = LocalContext.current
+    val tapCheck = remember(restore) { RestoreTapCheck.of(context, restore) }
+    // Why the last Continue changed nothing (a network the restore may not use); gone with the next change of the card.
+    var held by remember(state.status) { mutableStateOf<String?>(null) }
     val page = RestoreCardPage.of(state, locale, canOpenBackup = onOpenBackup != null) ?: return
     val dot = LocalUiStyle.current.isDot
     val scheme = MaterialTheme.colorScheme
@@ -145,6 +155,9 @@ fun RestoreCard(
             for (line in page.details) {
                 Text(line, style = if (dot) MaterialTheme.typography.bodySmall.mono() else MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = Spacing.s))
             }
+            held?.let { why ->
+                Text(why, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = Spacing.s).semantics { liveRegion = LiveRegionMode.Polite })
+            }
             page.progress?.let { p -> LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(end = Spacing.s, top = Spacing.xs)) }
             if (page.actions.isNotEmpty()) {
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -153,10 +166,16 @@ fun RestoreCard(
                             onClick = {
                                 when (action) {
                                     RestoreAction.STOP -> restore.stop()
-                                    RestoreAction.CONTINUE -> restore.continueNow()
+                                    RestoreAction.CONTINUE -> {
+                                        held = tapCheck?.network(state.allowMetered, atStart = false)
+                                        if (held == null) restore.continueNow()
+                                    }
                                     RestoreAction.CLEAR -> restore.clear()
                                     RestoreAction.SHOW_THEM -> onShowFailed()
-                                    RestoreAction.TRY_AGAIN -> restore.retryFailed()
+                                    RestoreAction.TRY_AGAIN -> {
+                                        held = tapCheck?.network(state.allowMetered, atStart = false)
+                                        if (held == null) restore.retryFailed()
+                                    }
                                     RestoreAction.OPEN_BACKUP -> onOpenBackup?.invoke()
                                 }
                             },

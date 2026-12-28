@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
 import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
@@ -126,5 +127,30 @@ class RestoreTextTest {
         assertEquals(25, RestoreText.percent(RestoreState(RestoreStatus.GOING, total = 100, restored = 20, alreadyHere = 5)))
         assertEquals(0, RestoreText.percent(RestoreState(RestoreStatus.GOING)))
         assertTrue(RestoreText.percent(RestoreState(RestoreStatus.GOING, total = 4, restored = 1, failed = mapOf(RestoreWhy.DAMAGED to 1))) == 50)
+    }
+
+    /** Restore and Continue queue work only on a network the restore may use: an unmetered one, or any one when mobile data was allowed for it. */
+    @Test
+    fun theNetworkRuleAtATapAndItsWords() {
+        for (start in listOf(true, false)) {
+            assertEquals(null, RestoreText.network(Link.UNMETERED, allowMetered = false, atStart = start))
+            assertEquals(null, RestoreText.network(Link.UNMETERED, allowMetered = true, atStart = start))
+            assertEquals(null, RestoreText.network(Link.METERED, allowMetered = true, atStart = start))
+        }
+        assertEquals(RestoreText.ON_MOBILE_DATA, RestoreText.network(Link.METERED, allowMetered = false, atStart = true))
+        assertEquals(RestoreText.CONTINUE_ON_MOBILE_DATA, RestoreText.network(Link.METERED, allowMetered = false, atStart = false))
+        for (allow in listOf(true, false)) {
+            assertEquals(RestoreText.OFFLINE_NOW, RestoreText.network(Link.NONE, allow, atStart = true))
+            assertEquals(RestoreText.CONTINUE_OFFLINE, RestoreText.network(Link.NONE, allow, atStart = false))
+        }
+        assertTrue(RestoreText.ON_MOBILE_DATA, "Use mobile data for this restore" in RestoreText.ON_MOBILE_DATA && "Nothing was queued" in RestoreText.ON_MOBILE_DATA)
+    }
+
+    /** A destination that does not open as the run would open it is said in the sheet, in the backup's words; nothing is queued. */
+    @Test
+    fun aRestoreThatCannotBeginSaysWhy() {
+        assertEquals(CloudLibraryText.refusedTitle(CloudWhy.NO_SECRETS) + ". Nothing was queued.", RestoreText.cannotBegin(CloudWhy.NO_SECRETS))
+        assertEquals(RestoreText.SETTINGS_UNREADABLE, RestoreText.cannotBegin(null))
+        for (why in CloudWhy.entries) assertTrue(why.name, RestoreText.cannotBegin(why).endsWith("Nothing was queued."))
     }
 }
