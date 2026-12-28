@@ -472,12 +472,12 @@ class FreeUpTextTest {
     fun theWarningForChangedPhotosSaysWhatIsTrueAndWhatToDo() {
         assertEquals(
             "1 photo changed after its copy was checked, so it has no checked copy. It is on this phone, or in Trash if its Restore was declined. " +
-                "Free up space puts it back when the app next starts if it is in Trash. To do it now, Restore it in Trash.",
+                "Free up space asks to put it back when the app next starts, if it is in Trash. To do it now, Restore it in Trash.",
             FreeUpText.changedAfterCheck(1, US),
         )
         assertEquals(
             "18 photos changed after their copies were checked, so they have no checked copy. They are on this phone, or in Trash if their Restore was declined. " +
-                "Free up space puts the ones in Trash back when the app next starts. To do it now, Restore them in Trash.",
+                "Free up space asks to put the ones in Trash back when the app next starts. To do it now, Restore them in Trash.",
             FreeUpText.changedAfterCheck(18, US),
         )
         assertEquals("1,200 photos changed", FreeUpText.changedAfterCheck(1_200, US).substringBefore(" after"))

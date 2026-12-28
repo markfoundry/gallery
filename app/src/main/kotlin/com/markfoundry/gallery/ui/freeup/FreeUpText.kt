@@ -466,16 +466,17 @@ object FreeUpText {
      * The warning for photos that changed after their copy was checked ([MoveResult.changed] counts two kinds the page cannot tell apart):
      * one the last look before the request caught is still on this phone, and one that was moved before its change was seen and whose
      * Restore was declined is in Trash with no checked copy. Put them back does not cover the second (it takes out only what the move left as
-     * checked); the shell's start-up step puts it back when the app next starts ([FreeUpTrashText.changedAtStart]), and Restore in Trash
-     * does it now.
+     * checked); the shell's start-up step asks to put it back when the app next starts ([FreeUpTrashText.changedAtStart]: it says why,
+     * then Android's own dialog unless media management is allowed, which the owner can decline, and the next start asks again), and
+     * Restore in Trash does it now (the Trash screen does not mark which photos they are, so the owner looks for them).
      */
     fun changedAfterCheck(count: Int, locale: Locale = Locale.getDefault()): String =
         if (count == 1) {
             "1 photo changed after its copy was checked, so it has no checked copy. It is on this phone, or in Trash if its Restore was declined. " +
-                "Free up space puts it back when the app next starts if it is in Trash. To do it now, Restore it in Trash."
+                "Free up space asks to put it back when the app next starts, if it is in Trash. To do it now, Restore it in Trash."
         } else {
             "${n(count, locale)} photos changed after their copies were checked, so they have no checked copy. They are on this phone, or in Trash if their Restore was declined. " +
-                "Free up space puts the ones in Trash back when the app next starts. To do it now, Restore them in Trash."
+                "Free up space asks to put the ones in Trash back when the app next starts. To do it now, Restore them in Trash."
         }
 
     /** The counts of what was left alone, each one only when it is not zero. */

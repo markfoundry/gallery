@@ -593,6 +593,23 @@ class FreeUpPagesTest {
     }
 
     @Test
+    fun theButtonThatOpensTheConfirmLooksOffWhileTheDriveIsRefusedBecauseTheConfirmCannotComeUp() {
+        for ((end, action) in listOf(MoveEnd.STOPPED to FreeUpAction.GO_ON, MoveEnd.DECLINED to FreeUpAction.MOVE, MoveEnd.COULD_NOT_ASK to FreeUpAction.TRY_AGAIN)) {
+            val r = MoveResult(end, moved = 4_000, movedBytes = 1, notMoved = 5_790, batch = "m1")
+            val ui = loaded(summary = aSummary(verified = 5_790, verifiedBytes = 1, inTrash = 4_000, inTrashBytes = 1)).copy(result = r)
+            assertTrue("$end", page(ui).notes().single().actions.single { it.action == action }.enabled)
+            val refused = page(ui.copy(refusal = FreeUpRefusal.BACKUP_RUNNING)).notes().single().actions.single { it.action == action }
+            assertFalse("$end: a backup is running, the confirm would not come up", refused.enabled)
+            // Put them back and Done are not the confirm: they stay as they were.
+            assertTrue(page(ui.copy(refusal = FreeUpRefusal.BACKUP_RUNNING)).buttons()!!.secondary.all { it.enabled })
+        }
+        // The permission button is not about the drive.
+        val lost = MoveResult(MoveEnd.LOCATION_ACCESS_LOST, moved = 1, movedBytes = 1, batch = "m1")
+        val ui = loaded(summary = aSummary(verified = 5, verifiedBytes = 1, inTrash = 1, inTrashBytes = 1)).copy(result = lost, refusal = FreeUpRefusal.BACKUP_RUNNING)
+        assertTrue(page(ui).notes().first { it.actions.isNotEmpty() }.actions.single().enabled)
+    }
+
+    @Test
     fun noAnswerSeenSaysToOpenFreeUpSpaceAgainAndOffersNothingToTap() {
         val p = page(loaded(summary = aSummary(moving = 200)).copy(result = MoveResult(MoveEnd.NO_ANSWER, notMoved = 0, waiting = 200)))
         val note = p.notes().single()

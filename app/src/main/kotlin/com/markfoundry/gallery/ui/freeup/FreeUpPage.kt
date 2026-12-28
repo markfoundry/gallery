@@ -432,7 +432,7 @@ object FreeUpPages {
                 MoveEnd.DECLINED, MoveEnd.STOPPED -> NoteTone.NEUTRAL
                 else -> NoteTone.WARNING
             }
-            add(FreeUpBlock.Note(ended, tone, endActions(r, s.verified, ui.busy, locale)))
+            add(FreeUpBlock.Note(ended, tone, endActions(r, s.verified, ui.busy, ui.refusal != null, locale)))
         }
         // A move that threw has no counts to list: nothing of what it says is a figure of its own.
         // What waits for Android is what the journal holds now: after an Allow that landed, "has not answered" and "N are waiting" are false.
@@ -461,8 +461,12 @@ object FreeUpPages {
         add(FreeUpBlock.Buttons(primary, secondary, primaryLast = primary?.action == FreeUpAction.DONE))
     }
 
-    /** The button on an ending line that can be tried again: "Move to Trash" after a no, "Go on" after Stop, "Try again" when Android could not be asked. */
-    private fun endActions(r: MoveResult, verified: Int, busy: Boolean, locale: Locale): List<PageAction> {
+    /**
+     * The button on an ending line that can be tried again: "Move to Trash" after a no, "Go on" after Stop, "Try again" when Android could
+     * not be asked. [refused]: the engine refuses the drive now (a backup running, the drive gone), so the confirm it opens cannot come up
+     * (the page is not Ready) and a tap would do nothing: the button looks off until the refusal is gone.
+     */
+    private fun endActions(r: MoveResult, verified: Int, busy: Boolean, refused: Boolean, locale: Locale): List<PageAction> {
         if (r.end == MoveEnd.LOCATION_ACCESS_LOST) return listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale, enabled = !busy))
         if (!canMoveAgain(r) || verified <= 0) return emptyList()
         val a = when (r.end) {
@@ -471,6 +475,6 @@ object FreeUpPages {
             else -> FreeUpAction.TRY_AGAIN
         }
         // A second tap while something runs does nothing: the button looks it.
-        return listOf(PageAction(a, if (a == FreeUpAction.MOVE) FreeUpText.actionLabel(a, verified, locale) else FreeUpText.actionLabel(a, 0, locale), enabled = !busy))
+        return listOf(PageAction(a, if (a == FreeUpAction.MOVE) FreeUpText.actionLabel(a, verified, locale) else FreeUpText.actionLabel(a, 0, locale), enabled = !busy && !refused))
     }
 }

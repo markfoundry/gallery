@@ -292,7 +292,7 @@ UI = [
     ("O5 a failed read after a button ends the button", [(C, "Log.w(TAG, \"load: failed ${e.javaClass.simpleName}\")\n            readFailed()", "throw e")], []),
     ("O6 a cancelled first read of the choices blocks the next", [(C, "        } finally {\n            seeding = false\n        }", "        } finally {\n        }")], []),
     ("O7 a cancelled read is a failed one", [(C, "        } catch (e: CancellationException) {\n            throw e\n        } catch (e: Exception) {\n            Log.w(TAG, \"$what: failed", "        } catch (e: Exception) {\n            Log.w(TAG, \"$what: failed")], []),
-    ("N1 a button under an ending looks enabled while busy", [(P, "FreeUpText.actionLabel(a, 0, locale), enabled = !busy))", "FreeUpText.actionLabel(a, 0, locale), enabled = true))")], []),
+    ("N1 a button under an ending looks enabled while busy", [(P, "FreeUpText.actionLabel(a, 0, locale), enabled = !busy && !refused))", "FreeUpText.actionLabel(a, 0, locale), enabled = !refused))")], []),
     ("N2 an ending's count includes an earlier request's", [(X, 'if (stay > 0) "${n(r.moved, locale)} moved to Trash. ${items(stay', 'if (stay > 0) "${n(r.moved + r.landedEarlier, locale)} moved to Trash. ${items(stay')], []),
     ('N3 Trash empties on one date', [(X, '" Android deletes those photos by itself from ', '" Android empties it by itself on ')], []),
     ("N4 Freed up names a button it has not", [(X, '"A photo still in Trash comes back with Restore in Trash. " +', '"A photo still in Trash comes back with Put them back or Restore in Trash. " +')], []),
@@ -451,7 +451,7 @@ UI = [
     ("Z15 the late headline forgets the changed ones", [(P, "FreeUpText.putBackFindsThem(r.changed).takeIf { putBackOffered }", "FreeUpText.putBackFindsThem().takeIf { putBackOffered }")], []),
     ("Z16 Put them back covers every photo of the move", [(X, "photos that are in Trash as they were moved.", "photos that are in Trash.")], []),
     ("Z17 the changed warning drops where the photos may be", [(X, "They are on this phone, or in Trash if their Restore was declined. ", "")], []),
-    ("Z18 the changed warning drops the next start", [(X, "Free up space puts the ones in Trash back when the app next starts. ", "")], []),
+    ("Z18 the changed warning drops the next start", [(X, "Free up space asks to put the ones in Trash back when the app next starts. ", "")], []),
     ("Z19 Ready promises every photo is sent", [(X, '"Move sends up to ${photosAndVideos(count, locale)} on this phone to Trash. They stay there"', '"Move sends ${photosAndVideos(count, locale)} on this phone to Trash. They stay there"')], []),
     ("Z20 the thrown note promises Restore", [(X, 'Open Trash to look."', 'Open Trash to look: Restore there puts photos back."')], []),
     ("Z21 the screen is not kept on while moving", [(U + "FreeUpScreen.kt", "view.keepScreenOn = moving", "view.keepScreenOn = false")], []),
@@ -459,6 +459,7 @@ UI = [
     ("Z23 no answer says the page looks again by itself", [(X, 'const val NO_ANSWER = "Android has not answered yet. Open Free up space again in a few minutes."', 'const val NO_ANSWER = "Android has not answered yet. This page looks again by itself for a few minutes."')], []),
     ("Z24 the standing note says Android starts emptying Trash", [(X, 'Android deletes those photos by itself from ', 'Android starts emptying Trash by itself from ')], []),
     ("Z25 the card says them of a size", [(X, "Delete those photos in Trash to free the space", "Delete them in Trash to free the space")], []),
+    ("Z27 the button that opens the confirm is live while the drive is refused", [(P, "enabled = !busy && !refused))", "enabled = !busy))")], []),
     ("Z26 Done during the confirm brings the result back", [(C, "resultInTrash = -1, confirming = false, held = null) }", "resultInTrash = -1, confirming = false) }")], []),
 ]
 
