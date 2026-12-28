@@ -14,12 +14,17 @@ import java.util.concurrent.atomic.AtomicInteger
  * restore goes on after the process was killed), and answered as S3 answers the reads the app makes: `ListObjectsV2`, `GET` (whole or one
  * range, `206` with its `Content-Range`) and `HEAD`. It opens no connection: the gateway hands it each signed request and it answers from the
  * files. Every write is refused (`403`): the cloud library and a restore never write to a bucket, and this one would show it.
- * [slowFile]: a number of milliseconds to wait before each read of an original, to stop or kill a restore part way.
+ * [slowFile]: a number of milliseconds to wait before each read of an original, to stop or kill a restore part way. [downFile]: while it is
+ * there every request fails as an unreachable bucket does (counted), so what still opens came from the phone (docs/CLOUD_BACKUP.md 13.9).
  */
-class MemBucket(private val root: File, private val bucket: String, private val slowFile: File) : BucketTransport {
+class MemBucket(private val root: File, private val bucket: String, private val slowFile: File, private val downFile: File) : BucketTransport {
     override fun send(request: BucketRequest): HttpResponse {
         val (key, query) = split(request.url)
         val n = served.incrementAndGet()
+        if (downFile.isFile) {
+            Log.i(TAG, "send: request $n, refused, the bucket is down")
+            throw java.io.IOException("the harness bucket is down")
+        }
         val kind = when {
             key.isEmpty() && query["list-type"] == "2" -> "list ${query["prefix"].orEmpty()}"
             key.startsWith("o/") -> "original" + if (request.headers.keys.any { it.equals("Range", true) }) " range" else ""
