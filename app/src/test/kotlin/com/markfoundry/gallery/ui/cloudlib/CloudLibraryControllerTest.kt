@@ -1,0 +1,136 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.LibraryHealth
+import com.markfoundry.gallery.backup.cloud.library.LibraryState
+import com.markfoundry.gallery.backup.cloud.library.RestoreState
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CloudLibraryControllerTest {
+    private val screen = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val list = rowsOf(row(0), row(1, mime = "video/mp4"), row(2, onPhone = true))
+    private val ready = LibraryState.Ready(list, LibraryHealth(), 1L, fresh = true)
+
+    @After
+    fun end() {
+        screen.cancel()
+    }
+
+    private fun controller(library: FakeLibrary, queue: FakeQueue = FakeQueue(), host: String? = null) =
+        CloudLibraryController(library, queue, screen, host = { host }, readContext = Dispatchers.Unconfined)
+
+    private fun <T> await(block: suspend () -> T): T = runBlocking { withTimeout(5_000) { block() } }
+
+    @Test
+    fun theScreenComingOnReadsOnceWithoutMobileData() {
+        val library = FakeLibrary()
+        controller(library).start()
+        assertEquals(listOf(false), library.reads.map { it.second })
+    }
+
+    @Test
+    fun theScreenGoingOffCancelsTheReadAndAnotherRequestDoesNothing() {
+        val library = FakeLibrary()
+        val c = controller(library)
+        c.start()
+        val readScope = library.reads.single().first
+        assertTrue(readScope.isActive)
+        c.stop()
+        assertFalse("leaving the screen cancels what it reads", readScope.isActive)
+        c.tryAgain()
+        c.useMobileData()
+        assertEquals("nothing is read while the screen is off", 1, library.reads.size)
+    }
+
+    @Test
+    fun comingBackReadsInANewScope() {
+        val library = FakeLibrary()
+        val c = controller(library)
+        c.start()
+        c.stop()
+        c.start()
+        assertEquals(2, library.reads.size)
+        assertFalse(library.reads[0].first === library.reads[1].first)
+        assertTrue(library.reads[1].first.isActive)
+    }
+
+    @Test
+    fun theMobileDataTapReadsAgainWithItAndKeepsItForTheVisit() {
+        val library = FakeLibrary(LibraryState.NeedsMeteredOk(4_000_000, null))
+        val c = controller(library)
+        c.start()
+        assertFalse(c.allowMetered.value)
+        c.act(PageAction.USE_MOBILE_DATA) { error("not Back up") }
+        assertTrue(c.allowMetered.value)
+        c.tryAgain()
+        assertEquals(listOf(false, true, true), library.reads.map { it.second })
+    }
+
+    @Test
+    fun openBackUpIsTheShellsAndTryAgainReads() {
+        val library = FakeLibrary()
+        val c = controller(library)
+        c.start()
+        var opened = 0
+        c.act(PageAction.OPEN_BACKUP) { opened++ }
+        assertEquals(1, opened)
+        assertEquals(1, library.reads.size)
+        c.act(PageAction.TRY_AGAIN) { opened++ }
+        assertEquals(1, opened)
+        assertEquals(2, library.reads.size)
+    }
+
+    @Test
+    fun thePageFollowsTheLibrary() {
+        val library = FakeLibrary()
+        val c = controller(library, host = "s3.example.invalid")
+        assertEquals(PageKind.WORKING, c.page.value.kind)
+        library.flow.value = ready
+        assertEquals(PageKind.GRID, await { c.page.first { it.kind == PageKind.GRID } }.kind)
+        library.flow.value = LibraryState.Refused(CloudWhy.NOT_ALLOWED)
+        assertTrue(await { c.page.first { it.kind == PageKind.MESSAGE } }.message!!.title.contains("s3.example.invalid"))
+    }
+
+    @Test
+    fun theTilesFollowTheChipChosen() {
+        val library = FakeLibrary(ready)
+        val c = controller(library)
+        assertEquals(3, await { c.tiles.first { it.items.size == 3 } }.items.size)
+        c.choose(LibraryFilter.NOT_ON_PHONE)
+        assertEquals(listOf(testId(0), testId(1)), await { c.tiles.first { it.items.size == 2 } }.ids)
+        c.choose(LibraryFilter.VIDEOS)
+        assertEquals(listOf(testId(1)), await { c.tiles.first { it.items.size == 1 } }.ids)
+        assertSame(list, c.tiles.value.rows)
+    }
+
+    @Test
+    fun theNotRestoredChipShowsOnlyWhileSomethingFailedAndFiltersByThoseIds() {
+        val library = FakeLibrary(ready)
+        val queue = FakeQueue()
+        val c = controller(library, queue)
+        assertEquals(listOf(LibraryFilter.ALL, LibraryFilter.NOT_ON_PHONE, LibraryFilter.VIDEOS), c.chips.value)
+        queue.flow.value = RestoreState(RestoreStatus.DONE, failedIds = listOf(testId(2)))
+        assertEquals(LibraryFilter.entries.toList(), await { c.chips.first { LibraryFilter.NOT_RESTORED in it } })
+        c.choose(LibraryFilter.NOT_RESTORED)
+        assertEquals(listOf(testId(2)), await { c.tiles.first { it.items.size == 1 } }.ids)
+        // The chip stays while it is the one on, so the screen never shows a filter that has no chip.
+        queue.flow.value = RestoreState()
+        assertTrue(LibraryFilter.NOT_RESTORED in await { c.chips.first { true } })
+        c.choose(LibraryFilter.ALL)
+        assertFalse(LibraryFilter.NOT_RESTORED in await { c.chips.first { LibraryFilter.NOT_RESTORED !in it } })
+    }
+}

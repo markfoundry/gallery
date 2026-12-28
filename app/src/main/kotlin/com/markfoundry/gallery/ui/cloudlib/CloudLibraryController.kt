@@ -1,0 +1,293 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
+import com.markfoundry.gallery.backup.cloud.library.LibraryRows
+import com.markfoundry.gallery.backup.cloud.library.LibraryState
+import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
+import com.markfoundry.gallery.data.DateSource
+import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.ui.components.BannerTone
+import java.time.ZoneId
+import java.util.Locale
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.stateIn
+
+/** The chips under the top bar (design 1 A). */
+enum class LibraryFilter(val label: String) {
+    ALL(CloudLibraryText.CHIP_ALL),
+    NOT_ON_PHONE(CloudLibraryText.CHIP_NOT_ON_PHONE),
+    VIDEOS(CloudLibraryText.CHIP_VIDEOS),
+    NOT_RESTORED(CloudLibraryText.CHIP_NOT_RESTORED),
+}
+
+/** The one button a banner or a message offers. */
+enum class PageAction(val label: String) {
+    TRY_AGAIN(CloudLibraryText.TRY_AGAIN),
+    USE_MOBILE_DATA(CloudLibraryText.USE_MOBILE_DATA),
+    OPEN_BACKUP(CloudLibraryText.OPEN_BACKUP),
+    SHOW_ALL(CloudLibraryText.SHOW_ALL),
+}
+
+/** WORKING: the loader with its words; GRID: the tiles (with a [LibraryPage.banner] over them when there is one); MESSAGE: a state with a title and no tiles. */
+enum class PageKind { WORKING, GRID, MESSAGE }
+
+data class PageBanner(val text: String, val tone: BannerTone, val live: Boolean = false, val action: PageAction? = null)
+
+data class PageMessage(val title: String, val body: String?, val action: PageAction?, val error: Boolean = false)
+
+/** What the screen shows for one [LibraryState]: which page, its words, and whether Select and the chips are on. Pure: [CloudLibraryPage.of]. */
+data class LibraryPage(
+    val kind: PageKind,
+    /** The list to draw, or [LibraryRows.EMPTY]. */
+    val rows: LibraryRows,
+    val banner: PageBanner? = null,
+    val message: PageMessage? = null,
+    /** WORKING only: how far the read is (0..1), or null when it has no count yet. */
+    val progress: Float? = null,
+    val footer: String? = null,
+    /** Select, select-all and Restore wait until the list of this visit is complete. */
+    val selectEnabled: Boolean = false,
+    val showChips: Boolean = false,
+)
+
+object CloudLibraryPage {
+    /**
+     * [host] is the bucket's endpoint when the shell knows it ("Connections to <host> are off"). The most urgent banner shows, one at a time:
+     * a part of the list that cannot be read, then a check that could not be made, then items the bucket lost, then the key file note.
+     */
+    fun of(state: LibraryState, host: String? = null, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): LibraryPage = when (state) {
+        LibraryState.Idle -> working(CloudLibraryText.WORKING_TITLE, null)
+        is LibraryState.Reading -> reading(state, locale)
+        is LibraryState.Ready -> ready(state, zone, locale)
+        is LibraryState.Offline -> offline(state, zone, locale)
+        is LibraryState.NeedsMeteredOk -> metered(state, locale)
+        is LibraryState.Refused -> refused(state, host, zone, locale)
+    }
+
+    private fun working(title: String, progress: Float?) =
+        LibraryPage(PageKind.WORKING, LibraryRows.EMPTY, message = PageMessage(title, null, null), progress = progress)
+
+    private fun reading(s: LibraryState.Reading, locale: Locale): LibraryPage {
+        val rows = s.rows
+        if (rows == null || rows.size == 0) {
+            val progress = if (s.total > 0) (s.done.toFloat() / s.total).coerceIn(0f, 1f) else null
+            return working(CloudLibraryText.reading(s.done, s.total, locale), progress)
+        }
+        // The saved list shows at once; a first read shows what has arrived. Either way the list is not complete yet: Select and Restore wait.
+        val text = if (s.savedAtMs > 0) CloudLibraryText.checking(s.done, s.total, locale) else CloudLibraryText.reading(s.done, s.total, locale)
+        return LibraryPage(PageKind.GRID, rows, banner = PageBanner(text, BannerTone.INFO, live = true), showChips = true)
+    }
+
+    private fun ready(s: LibraryState.Ready, zone: ZoneId, locale: Locale): LibraryPage {
+        if (s.rows.size == 0) {
+            return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.EMPTY_TITLE, CloudLibraryText.EMPTY_BODY, null))
+        }
+        val h = s.health
+        val banner = when {
+            !h.complete -> PageBanner(
+                if (h.lost > 0) CloudLibraryText.partialAndLost(h.unreadable, h.lost, locale) else if (h.unreadable > 0) CloudLibraryText.unreadableParts(h.unreadable, locale) else CloudLibraryText.INCOMPLETE_LIST,
+                BannerTone.WARNING,
+            )
+            !s.fresh -> PageBanner(CloudLibraryText.notFresh(s.savedAtMs, zone, locale), BannerTone.NEUTRAL, action = PageAction.TRY_AGAIN)
+            h.lost > 0 -> PageBanner(CloudLibraryText.lost(h.lost, locale), BannerTone.WARNING)
+            h.keyObjectMissing -> PageBanner(CloudLibraryText.KEY_OBJECT_MISSING, BannerTone.INFO)
+            else -> null
+        }
+        return LibraryPage(
+            PageKind.GRID, s.rows, banner = banner,
+            footer = CloudLibraryText.footer(s.rows.entryCount, s.rows.entryBytes, s.savedAtMs, zone, locale),
+            selectEnabled = true, showChips = true,
+        )
+    }
+
+    private fun offline(s: LibraryState.Offline, zone: ZoneId, locale: Locale): LibraryPage {
+        val rows = s.rows
+        if (rows == null || rows.size == 0) {
+            return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.OFFLINE_TITLE, CloudLibraryText.OFFLINE_NO_LIST, null))
+        }
+        return LibraryPage(PageKind.GRID, rows, banner = PageBanner(CloudLibraryText.offline(s.savedAtMs, zone, locale), BannerTone.NEUTRAL), showChips = true)
+    }
+
+    private fun metered(s: LibraryState.NeedsMeteredOk, locale: Locale): LibraryPage {
+        val rows = s.rows
+        if (rows == null || rows.size == 0) {
+            return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.METERED_TITLE, CloudLibraryText.meteredBody(s.estimateBytes, locale), PageAction.USE_MOBILE_DATA))
+        }
+        return LibraryPage(PageKind.GRID, rows, banner = PageBanner(CloudLibraryText.metered(s.estimateBytes, locale), BannerTone.INFO, action = PageAction.USE_MOBILE_DATA), showChips = true)
+    }
+
+    private fun refused(s: LibraryState.Refused, host: String?, zone: ZoneId, locale: Locale): LibraryPage {
+        if (s.why == CloudWhy.NOT_ALLOWED) {
+            return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.connectionsOffTitle(host), CloudLibraryText.CONNECTIONS_OFF_BODY, PageAction.OPEN_BACKUP, error = true))
+        }
+        val rows = s.rows
+        if (rows != null && rows.size > 0) {
+            return LibraryPage(
+                PageKind.GRID, rows,
+                banner = PageBanner(CloudLibraryText.refusedBanner(s.why, s.savedAtMs, zone, locale), BannerTone.WARNING, action = PageAction.TRY_AGAIN),
+                showChips = true,
+            )
+        }
+        // The v1 words; only an unreachable bucket is worth trying again at once, the rest are put right in Back up first.
+        val action = if (s.why == CloudWhy.NO_CONNECTION) PageAction.TRY_AGAIN else PageAction.OPEN_BACKUP
+        return LibraryPage(PageKind.MESSAGE, LibraryRows.EMPTY, message = PageMessage(CloudLibraryText.refusedTitle(s.why), CloudLibraryText.refusedBody(s.why), action, error = true))
+    }
+}
+
+/**
+ * The tiles the grid draws for [rows] under a filter: one [MediaItem] per row (no name: the grid has none to show), and the way back from a
+ * tile's id to the row and to the object's id. A tile id is negative, so it never shares a key or a shared element with a library photo, and is
+ * stable for the object id.
+ */
+class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val rowOfTile: Map<Long, Int>) {
+    fun rowOf(tileId: Long): Int = rowOfTile[tileId] ?: -1
+
+    /** The object ids of the tiles in order (what the viewer pages over). */
+    val ids: List<String> by lazy(LazyThreadSafetyMode.NONE) { items.map { rows.id(rowOfTile.getValue(it.id)) } }
+
+    /** The place of [objectId] among the tiles, or -1. */
+    fun indexOfObject(objectId: String): Int {
+        val tile = tileId(objectId)
+        return items.indexOfFirst { it.id == tile }
+    }
+
+    /** The object id of a tile. */
+    fun idOf(tileId: Long): String? = rowOf(tileId).takeIf { it >= 0 }?.let(rows::id)
+
+    /** The object ids of [selected] that can be restored: an item the bucket lost is not selectable, so it is left out here. */
+    fun restorable(selected: Collection<Long>): List<String> = selected.mapNotNull { t ->
+        val row = rowOf(t)
+        if (row < 0 || rows.lost(row)) null else rows.id(row)
+    }
+
+    fun restorableBytes(selected: Collection<Long>): Long = selected.sumOf { t ->
+        val row = rowOf(t)
+        if (row < 0 || rows.lost(row)) 0L else rows.sizeBytes(row)
+    }
+
+    companion object {
+        val EMPTY = CloudTiles(LibraryRows.EMPTY, emptyList(), emptyMap())
+
+        /** A negative id made from the first 63 bits of the object id's hex (the Vault's rule); an id that is not hex still gets a stable one. */
+        fun tileId(objectId: String): Long {
+            val bits = objectId.take(16).toULongOrNull(16)?.toLong() ?: objectId.hashCode().toLong()
+            return bits or Long.MIN_VALUE
+        }
+
+        fun of(rows: LibraryRows, filter: LibraryFilter, notRestored: Set<String> = emptySet()): CloudTiles {
+            val keep = ArrayList<Int>(rows.size)
+            for (i in 0 until rows.size) {
+                val shown = when (filter) {
+                    LibraryFilter.ALL -> true
+                    LibraryFilter.NOT_ON_PHONE -> !rows.onPhone(i)
+                    LibraryFilter.VIDEOS -> rows.isVideo(i)
+                    LibraryFilter.NOT_RESTORED -> rows.id(i) in notRestored
+                }
+                if (shown) keep += i
+            }
+            val map = HashMap<Long, Int>(keep.size * 2)
+            val items = ArrayList<MediaItem>(keep.size)
+            for (i in keep) {
+                val tile = tileId(rows.id(i))
+                map[tile] = i
+                val taken = rows.takenMs(i)
+                items += MediaItem(
+                    id = tile, isVideo = rows.isVideo(i), mime = rows.mime(i), name = "", takenMs = taken,
+                    dateSource = if (taken > 0) DateSource.TAKEN else DateSource.UNKNOWN, sizeBytes = rows.sizeBytes(i),
+                    width = rows.width(i), height = rows.height(i), durationMs = 0, bucket = "", relativePath = "", favorite = false,
+                )
+            }
+            return CloudTiles(rows, items, map)
+        }
+    }
+}
+
+/**
+ * The screen's state holder: the page for the library's state, the tiles for the chip chosen, and the taps (Use mobile data this time, Try again).
+ * [scope] is the screen's own, for what it shows; what it reads lives in a scope of its own between [start] and [stop] (the screen on and off), so
+ * leaving the screen, or the app, cancels the read and closes the connection that is open: nothing is read in the background. Writes nothing and
+ * logs no name or id.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CloudLibraryController(
+    private val library: CloudLibrary,
+    private val restore: RestoreQueue,
+    private val scope: CoroutineScope,
+    private val host: () -> String? = { null },
+    private val readContext: CoroutineContext = Dispatchers.Main.immediate,
+) {
+    private var reads: CoroutineScope? = null
+    private val allow = MutableStateFlow(false)
+    private val chosen = MutableStateFlow(LibraryFilter.ALL)
+
+    /** Mobile data was allowed for this visit (the tap lasts until the screen is left). */
+    val allowMetered: StateFlow<Boolean> get() = allow
+    val filter: StateFlow<LibraryFilter> get() = chosen
+
+    val page: StateFlow<LibraryPage> = library.state
+        .map { CloudLibraryPage.of(it, host()) }
+        .stateIn(scope, SharingStarted.Eagerly, CloudLibraryPage.of(library.state.value, host()))
+
+    /** The tiles of the page under the chip chosen, made off the main thread and only for the newest list (a read that goes on sends many). */
+    val tiles: StateFlow<CloudTiles> = combine(page, chosen, restore.state) { p, f, r -> Triple(p.rows, f, r.failedIds) }
+        .mapLatest { (rows, f, failed) -> CloudTiles.of(rows, f, failed.toSet()) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(scope, SharingStarted.Eagerly, CloudTiles.EMPTY)
+
+    /** The chips offered: "Not restored" only while some item failed to restore (or while it is the chip on). */
+    val chips: StateFlow<List<LibraryFilter>> = combine(restore.state, chosen) { r, f ->
+        LibraryFilter.entries.filter { it != LibraryFilter.NOT_RESTORED || r.failedIds.isNotEmpty() || f == LibraryFilter.NOT_RESTORED }
+    }.stateIn(scope, SharingStarted.Eagerly, listOf(LibraryFilter.ALL, LibraryFilter.NOT_ON_PHONE, LibraryFilter.VIDEOS))
+
+    /** The screen came on: read the list (the saved one shows at once). */
+    fun start() {
+        stop()
+        reads = CoroutineScope(SupervisorJob() + readContext)
+        read()
+    }
+
+    /** The screen went off (or the app): the read is cancelled and the connection closed. */
+    fun stop() {
+        reads?.cancel()
+        reads = null
+    }
+
+    private fun read() {
+        val scope = reads ?: return
+        library.read(scope, allow.value)
+    }
+
+    fun tryAgain() = read()
+
+    fun useMobileData() {
+        allow.value = true
+        read()
+    }
+
+    fun choose(filter: LibraryFilter) {
+        chosen.value = filter
+    }
+
+    /** What a banner's or a message's button does; Open Back up is the shell's. */
+    fun act(action: PageAction, openBackup: () -> Unit) {
+        when (action) {
+            PageAction.TRY_AGAIN -> tryAgain()
+            PageAction.USE_MOBILE_DATA -> useMobileData()
+            PageAction.OPEN_BACKUP -> openBackup()
+            PageAction.SHOW_ALL -> choose(LibraryFilter.ALL)
+        }
+    }
+}

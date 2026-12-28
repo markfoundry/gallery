@@ -1,0 +1,346 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.SignalCellularAlt
+import androidx.compose.material.icons.outlined.WifiOff
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.activity.compose.BackHandler
+import coil3.request.CachePolicy
+import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
+import com.markfoundry.gallery.backup.cloud.library.LibraryRows
+import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
+import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.settings.SortKey
+import com.markfoundry.gallery.ui.albums.BarOrSelection
+import com.markfoundry.gallery.ui.albums.PushedTopBar
+import com.markfoundry.gallery.ui.components.Banner
+import com.markfoundry.gallery.ui.components.BannerAction
+import com.markfoundry.gallery.ui.components.BarToolbar
+import com.markfoundry.gallery.ui.components.EmptyState
+import com.markfoundry.gallery.ui.components.EmptyTone
+import com.markfoundry.gallery.ui.components.LocalBarHost
+import com.markfoundry.gallery.ui.components.MediaGrid
+import com.markfoundry.gallery.ui.components.SelectionToolbar
+import com.markfoundry.gallery.ui.components.TileSource
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.components.dot.AlertDialog
+import com.markfoundry.gallery.ui.components.dot.DropdownMenu
+import com.markfoundry.gallery.ui.components.dot.FilterChip
+import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.rememberSelectionState
+import com.markfoundry.gallery.ui.theme.Spacing
+
+/** From this text scale up, the top bar keeps its title and Select moves into the menu. */
+private const val LARGE_TEXT = 1.5f
+
+/** What the library screen can open besides itself. The shell fills them in; a harness fills them with what it shows. */
+class CloudLibraryNav(
+    val openBackup: () -> Unit = {},
+    /** The viewer over the list on screen (the chip chosen): the object ids in order, and the one tapped. */
+    val openViewer: (ids: List<String>, index: Int) -> Unit = { _, _ -> },
+)
+
+/**
+ * The Cloud library (design 1 A, route `cloud-library`): the bucket's list as the date-grouped grid the Vault uses, its thumbnails opened as tiles
+ * scroll into view, a banner for the one thing that matters most (reading, offline, mobile data, a part of the list that cannot be read), and the
+ * chips and selection that lead to Restore. It reads while it is on screen (start and stop of the lifecycle) and writes nothing.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CloudLibraryScreen(
+    library: CloudLibrary,
+    restore: RestoreQueue,
+    nav: CloudLibraryNav,
+    onBack: () -> Unit,
+    settings: AppSettings,
+    host: String? = null,
+) {
+    val scope = rememberCoroutineScope()
+    val hostNow = rememberUpdatedState(host)
+    val controller = remember(library, restore) { CloudLibraryController(library, restore, scope, host = { hostNow.value }) }
+    LifecycleStartEffect(controller) {
+        controller.start()
+        onStopOrDispose { controller.stop() }
+    }
+    val page by controller.page.collectAsStateWithLifecycle()
+    val tiles by controller.tiles.collectAsStateWithLifecycle()
+    val filter by controller.filter.collectAsStateWithLifecycle()
+    val chips by controller.chips.collectAsStateWithLifecycle()
+    val allowMetered by controller.allowMetered.collectAsStateWithLifecycle()
+
+    val selection = rememberSelectionState()
+    var selectMode by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
+    // The ids a restore was asked for (the sheet of design 1 C reads them): from the bar, or from a tile's TalkBack action.
+    var asking by remember { mutableStateOf<List<String>?>(null) }
+    val selecting by remember(selection) { derivedStateOf { selection.active } }
+    LaunchedEffect(selecting) { if (!selecting) selectMode = false }
+    LaunchedEffect(page.selectEnabled) { if (!page.selectEnabled) selection.clear() }
+    BackHandler(enabled = selectMode && !selecting) { selectMode = false }
+
+    val loader = rememberCloudImageLoader(library.thumbs, allowMetered)
+    val scheme = MaterialTheme.colorScheme
+    val paper = scheme.surfaceContainerHigh.toArgb()
+    val ink = scheme.onSurfaceVariant.toArgb()
+    val source = remember(tiles, loader, paper, ink) {
+        tileSource(tiles, loader, paper, ink, onRestore = { asking = listOf(it) }, onInfo = { id -> nav.openViewer(tiles.ids, tiles.indexOfObject(id).coerceAtLeast(0)) })
+    }
+    val gridSettings = remember(settings) { settings.copy(sortKey = SortKey.TAKEN) }
+    val bar = LocalBarHost.current
+    val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+    val largeText = LocalDensity.current.fontScale >= LARGE_TEXT
+
+    val restoreKey = remember { Any() }
+    BarToolbar(restoreKey, visible = selecting) {
+        val chosen = selection.ids
+        val count = tiles.restorable(chosen).size
+        SelectionToolbar(
+            primary = ToolbarAction(
+                CloudLibraryText.restoreButton(count, tiles.restorableBytes(chosen)), Icons.Outlined.Download,
+                { asking = tiles.restorable(selection.ids) },
+                enabled = page.selectEnabled && count > 0,
+            ),
+            actions = emptyList(),
+        )
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        BarOrSelection(selection, tiles.items) {
+            PushedTopBar(
+                title = CloudLibraryText.TITLE,
+                onBack = onBack,
+                scroll = scroll,
+                actions = {
+                    val canSelect = page.selectEnabled && tiles.items.isNotEmpty()
+                    // At large text the title would be cut by a second word in the bar, so Select moves into the menu.
+                    if (page.kind == PageKind.GRID && !largeText) {
+                        TextButton(onClick = { selectMode = true }, enabled = canSelect) { Text(dotCase(CloudLibraryText.SELECT)) }
+                    }
+                    Box {
+                        ToolbarIconButton(ToolbarAction("More options", Icons.Outlined.MoreVert, { menu = true }))
+                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (page.kind == PageKind.GRID && largeText) {
+                                DropdownMenuItem(
+                                    text = { Text(CloudLibraryText.SELECT) },
+                                    enabled = canSelect,
+                                    onClick = {
+                                        menu = false
+                                        selectMode = true
+                                    },
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(CloudLibraryText.CLEAR_SAVED) },
+                                onClick = {
+                                    menu = false
+                                    clearing = true
+                                },
+                            )
+                        }
+                    }
+                },
+            )
+        }
+        if (page.showChips) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.screenMargin, vertical = Spacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(Spacing.s),
+            ) {
+                for (chip in chips) {
+                    FilterChip(selected = chip == filter, onClick = { controller.choose(chip) }, label = { Text(dotCase(chip.label)) })
+                }
+            }
+        }
+        if (selectMode && !selecting) {
+            Text(
+                CloudLibraryText.SELECT_HINT,
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
+            )
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (page.kind) {
+                PageKind.WORKING -> EmptyState(
+                    Icons.Outlined.CloudDownload,
+                    page.message?.title.orEmpty(),
+                    tone = EmptyTone.WORKING,
+                ) {
+                    val progress = page.progress
+                    if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.padding(top = Spacing.m).fillMaxWidth())
+                }
+                PageKind.MESSAGE -> {
+                    val m = page.message
+                    if (m != null) {
+                        EmptyState(
+                            icon = when {
+                                m.title == CloudLibraryText.OFFLINE_TITLE -> Icons.Outlined.WifiOff
+                                m.title == CloudLibraryText.METERED_TITLE -> Icons.Outlined.SignalCellularAlt
+                                m.error -> Icons.Outlined.CloudOff
+                                else -> Icons.Outlined.CloudDownload
+                            },
+                            title = m.title,
+                            body = m.body,
+                            actionLabel = m.action?.label,
+                            onAction = m.action?.let { a -> { controller.act(a, nav.openBackup) } },
+                            tone = if (m.error) EmptyTone.ERROR else EmptyTone.NEUTRAL,
+                        )
+                    }
+                }
+                PageKind.GRID -> if (tiles.items.isEmpty()) {
+                    EmptyState(
+                        Icons.Outlined.CloudDownload, CloudLibraryText.FILTER_EMPTY_TITLE, body = CloudLibraryText.FILTER_EMPTY_BODY,
+                        actionLabel = PageAction.SHOW_ALL.label, onAction = { controller.choose(LibraryFilter.ALL) },
+                    )
+                } else {
+                    val banner = page.banner
+                    MediaGrid(
+                        items = tiles.items,
+                        settings = gridSettings,
+                        onOpen = { i ->
+                            val tile = tiles.items[i]
+                            if (selectMode) selection.toggle(tile.id) else nav.openViewer(tiles.ids, i)
+                        },
+                        selection = selection,
+                        contentPadding = PaddingValues(),
+                        showFavoriteBadge = false,
+                        topContent = if (banner != null) {
+                            {
+                                Column(Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                                    Banner(
+                                        banner.text,
+                                        tone = banner.tone,
+                                        live = banner.live,
+                                        actions = listOfNotNull(banner.action?.let { a -> BannerAction(a.label) { controller.act(a, nav.openBackup) } }),
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                        // Until the list of this visit is complete nothing starts a selection by itself, and Restore is off.
+                        onLongPress = if (page.selectEnabled) null else { _ -> },
+                        tileSource = source,
+                        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+                    )
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().padding(bottom = bar.clearance)) {
+            val footer = page.footer
+            if (footer != null) {
+                Text(
+                    footer,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    overflow = TextOverflow.Clip,
+                    modifier = Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s),
+                )
+            }
+        }
+    }
+
+    if (clearing) {
+        AlertDialog(
+            onDismissRequest = { clearing = false },
+            title = { Text(CloudLibraryText.CLEAR_TITLE) },
+            text = { Text(CloudLibraryText.CLEAR_BODY) },
+            confirmButton = {
+                TextButton(onClick = {
+                    clearing = false
+                    scope.launch {
+                        library.clearSaved()
+                        controller.tryAgain()
+                    }
+                }) { Text(dotCase(CloudLibraryText.CLEAR_CONFIRM)) }
+            },
+            dismissButton = { TextButton(onClick = { clearing = false }) { Text(dotCase(CloudLibraryText.CANCEL)) } },
+        )
+    }
+}
+
+/**
+ * The tiles' pictures and words: each tile is a [CloudThumb] for the cloud loader (no name or folder in it), and TalkBack says the date and what the
+ * tile's marks say, with Restore and Info as actions (nothing needs a long press).
+ */
+private fun tileSource(
+    tiles: CloudTiles,
+    loader: coil3.ImageLoader,
+    paper: Int,
+    ink: Int,
+    onRestore: (String) -> Unit,
+    onInfo: (String) -> Unit,
+): TileSource {
+    val rows: LibraryRows = tiles.rows
+    return TileSource(
+        image = { item, px ->
+            val row = tiles.rowOf(item.id)
+            if (row < 0) {
+                data(null)
+            } else {
+                val thumb = CloudThumb(rows.id(row), px, rows.isPrivate(row), rows.isVideo(row), rows.hasThumb(row), paper, ink)
+                data(thumb).memoryCacheKey(thumb.cacheKey).diskCachePolicy(CachePolicy.DISABLED)
+            }
+        },
+        describe = { item ->
+            val row = tiles.rowOf(item.id)
+            if (row < 0) {
+                ""
+            } else {
+                CloudLibraryText.tileLabel(rows.isVideo(row), rows.takenMs(row), rows.onPhone(row), rows.isPrivate(row), rows.lost(row), rows.olderCount(row))
+            }
+        },
+        loader = loader,
+        actions = { item ->
+            val row = tiles.rowOf(item.id)
+            if (row < 0) {
+                emptyList()
+            } else {
+                buildList {
+                    if (!rows.lost(row)) add(CustomAccessibilityAction(CloudLibraryText.ACTION_RESTORE) { onRestore(rows.id(row)); true })
+                    add(CustomAccessibilityAction(CloudLibraryText.ACTION_INFO) { onInfo(rows.id(row)); true })
+                }
+            }
+        },
+    )
+}
