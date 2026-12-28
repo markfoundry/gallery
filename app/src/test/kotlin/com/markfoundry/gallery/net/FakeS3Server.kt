@@ -95,6 +95,15 @@ class FakeS3Server(
     /** A listing that never ends: every page answers as the first one, with the same continuation token. */
     @Volatile var listGoesRound = false
 
+    /** A server that ignores `max-keys`: every page holds this many entries (more or fewer than asked). */
+    @Volatile var listPageSize: Int? = null
+
+    /** Characters added to every continuation token (a token of kilobytes, sent back in the next request's address). */
+    @Volatile var listTokenPadding = 0
+
+    /** A listing of empty pages that never ends, each with a new token. */
+    @Volatile var listEmptyForever = false
+
     /** The size a listing gives for a key, in place of the stored one (a bucket whose listing and objects disagree). */
     @Volatile var listedSize: (String) -> Long? = { null }
 
@@ -343,13 +352,19 @@ class FakeS3Server(
     private fun list(r: Seen): Reply {
         val prefix = decode(r.param("prefix") ?: "")
         val max = r.param("max-keys")?.toInt() ?: 1000
-        val after = if (listGoesRound) "" else r.param("continuation-token")?.let { decode(it) } ?: ""
+        val sent = r.param("continuation-token")?.let { decode(it) }
+        if (listEmptyForever) {
+            val next = "page-" + ((sent?.removePrefix("page-")?.toIntOrNull() ?: 0) + 1)
+            val empty = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><Name>$bucket</Name><KeyCount>0</KeyCount><IsTruncated>true</IsTruncated><NextContinuationToken>$next</NextContinuationToken></ListBucketResult>"
+            return Reply(200, listOf("Content-Type" to "application/xml"), empty.toByteArray())
+        }
+        val after = if (listGoesRound) "" else sent?.substringBefore('~') ?: ""
         val keys = objects.keys.filter { it.startsWith(prefix) && it > after }.sorted()
-        val page = keys.take(max)
+        val page = keys.take(listPageSize ?: max)
         val truncated = keys.size > page.size
         val xml = buildString {
             append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><Name>$bucket</Name><Prefix>${escape(prefix)}</Prefix><KeyCount>${page.size}</KeyCount><MaxKeys>$max</MaxKeys><IsTruncated>$truncated</IsTruncated>")
-            if (truncated) append("<NextContinuationToken>${escape(page.last())}</NextContinuationToken>")
+            if (truncated) append("<NextContinuationToken>${escape(page.last() + (if (listTokenPadding > 0) "~" + "t".repeat(listTokenPadding) else ""))}</NextContinuationToken>")
             for (k in page) append("<Contents><Key>${escape(k)}</Key><Size>${listedSize(k) ?: objects.getValue(k).bytes.size}</Size></Contents>")
             append("</ListBucketResult>")
         }

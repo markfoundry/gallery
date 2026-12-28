@@ -168,22 +168,27 @@ class RestoreWorkerTest {
     @Test
     fun workThatStartsLongAfterItsTapWithNoScreenShowingTransfersNothing() {
         val tap = 1_800_000_000_000L
-        assertNull("at once", RestoreGate.lateStart(tap, tap + 2_000, appVisible = false))
-        assertNull(RestoreGate.lateStart(tap, tap + RestoreGate.LATE_START_MS, appVisible = false))
-        assertEquals(RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(tap, tap + RestoreGate.LATE_START_MS + 1, appVisible = false))
-        assertEquals("hours later", RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(tap, tap + 3 * 3_600_000, appVisible = false))
-        assertEquals("a clock that went back", RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(tap, tap - 1, appVisible = false))
-        assertEquals("no tap time", RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(0, tap, appVisible = false))
-        assertNull("the user is there: it goes", RestoreGate.lateStart(tap, tap + 3 * 3_600_000, appVisible = true))
+        val notAsked = { throw AssertionError("the network is asked only for a late start") }
+        assertNull("at once", RestoreGate.lateStart(tap, tap + 2_000, appVisible = false, notAsked))
+        assertNull(RestoreGate.lateStart(tap, tap + RestoreGate.LATE_START_MS, appVisible = false, notAsked))
+        assertNull("the user is there: it goes", RestoreGate.lateStart(tap, tap + 3 * 3_600_000, appVisible = true, notAsked))
+        for ((fine, status) in listOf(false to RestoreStatus.PAUSED_NETWORK, true to RestoreStatus.PAUSED_SYSTEM)) {
+            // The network this restore may use is not there: the network's pause; it is there: Android held the work back, and says so.
+            assertEquals(status, RestoreGate.lateStart(tap, tap + RestoreGate.LATE_START_MS + 1, appVisible = false) { fine })
+            assertEquals("hours later", status, RestoreGate.lateStart(tap, tap + 3 * 3_600_000, appVisible = false) { fine })
+            assertEquals("a clock that went back", status, RestoreGate.lateStart(tap, tap - 1, appVisible = false) { fine })
+            assertEquals("no tap time", status, RestoreGate.lateStart(0, tap, appVisible = false) { fine })
+        }
         // After WorkManager's own gate, before the foreground and the key; it pauses and does nothing else.
         val work = body("doWork")
-        val late = work.indexOf("RestoreGate.lateStart(inputData.getLong(RestoreScheduler.TAP_MS, 0), System.currentTimeMillis(), Perf.appVisible)")
+        assertTrue(work.contains("val allowMetered = inputData.getBoolean(RestoreScheduler.METERED, false)"))
+        val late = work.indexOf("RestoreGate.lateStart(inputData.getLong(RestoreScheduler.TAP_MS, 0), System.currentTimeMillis(), Perf.appVisible) { RestoreGate.networkRefusal(DeviceLink.now(app), allowMetered) == null }")
         assertTrue(late > work.indexOf("RestoreGate.begin(runAttemptCount)") && late < work.indexOf("goForeground("))
         val gated = work.substring(late, work.indexOf("val notifier = RestoreNotifier(app)"))
         assertTrue(gated.contains("return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }"))
         for (never in listOf("restore(", "RestoreWiring", "RestoreEngine", "setForeground")) assertFalse(never, gated.contains(never))
         // The tap's time goes with every queued work, and nothing else.
-        assertTrue(worker.contains(".setInputData(workDataOf(TAP_MS to tapMs))"))
+        assertTrue(worker.contains(".setInputData(workDataOf(TAP_MS to tapMs, METERED to allowMetered))"))
     }
 
     @Test
@@ -202,20 +207,53 @@ class RestoreWorkerTest {
         // The stuck run leaves and a new one enters with no ask between: the new one gets the whole wait too.
         inside.exit()
         inside.enter()
-        wait.entered()
+        wait.entered(2)
         assertTrue("a new run is not taken for the stuck one", msOf { assertFalse(wait.await()) } >= 350)
         inside.exit()
+        // A new run enters DURING a wait (the old one left, a Continue started another): the mark is not the new run's.
+        val racing = StopWait(inside, 400)
+        racing.entered(5)
+        inside.enter()
+        // The new run is in before the old one is out (no moment with nothing inside, so the wait cannot end early).
+        val swap = Thread {
+            Thread.sleep(100)
+            inside.enter()
+            racing.entered(6)
+            inside.exit()
+        }.apply { start() }
+        assertFalse("a run is inside at the end of the wait", racing.await())
+        swap.join()
+        assertTrue("the run that entered meanwhile gets a whole wait", msOf { assertFalse(racing.await()) } >= 350)
+        assertTrue("and once it is the stuck one, the next ask answers at once", msOf { assertFalse(racing.await()) } < 150)
+        inside.exit()
         val enter = body("enter")
-        assertTrue("every run that enters says so", enter.indexOf("stopWait.entered()") > enter.indexOf("inside.enter()"))
+        assertTrue("every run that enters says so", enter.indexOf("stopWait.entered(gen)") > enter.indexOf("inside.enter()"))
         // Stop using stops once and refuses when the run did not stop; the run's last state is told only while it is current.
-        assertTrue(body("stopAndWait").contains("return stopWait.await()"))
+        assertTrue(body("stopAndWait").contains("stopRun(context.applicationContext).second"))
+        assertTrue(body("stopRun").contains("stopWait.await()"))
         val restore = body("restore")
         assertTrue(restore.contains("if (RestoreScheduler.publishIfCurrent(generation, s) && !isStopped && updates.due()) setForegroundAsync("))
         assertTrue(restore.contains("val current = RestoreScheduler.publishIfCurrent(generation, end)"))
+        // An end that was not told (a newer tap, a Continue refused while it ended): the card reads the queue again, so it does not stay "going".
+        assertTrue(restore.indexOf("if (!current) RestoreScheduler.refresh(app)") > restore.indexOf("val current = RestoreScheduler.publishIfCurrent(generation, end)"))
         assertTrue(restore.contains("if (current && RestoreNotices.endWanted(end.status, Perf.appVisible))"))
         assertFalse("nothing else tells the card", restore.contains("RestoreScheduler.publish("))
         assertTrue(RestoreScheduler.publishIfCurrent(RestoreScheduler.generation(), RestoreScheduler.state.value))
         assertFalse(RestoreScheduler.publishIfCurrent(RestoreScheduler.generation() - 1, RestoreState(status = RestoreStatus.DONE)))
+    }
+
+    @Test
+    fun clearRefusesWhenTheRunDidNotStopAndKeepsAQueueATapMadeMeanwhile() {
+        val clear = body("clearNow")
+        val forget = clear.indexOf("forgetQueue(queueFile(app), phone())")
+        assertTrue(clear.indexOf("if (!stopped) return false") in 0 until forget)
+        val again = clear.indexOf("if (gen != generation) {")
+        assertTrue("the generation is asked again under the lock, after the wait", again in clear.indexOf("synchronized(lock) {") until forget)
+        assertTrue(clear.substring(again, forget).contains("return true"))
+        assertTrue("the card reads the queue whatever happened", clear.contains("} finally {") && clear.substringAfter("} finally {").contains("refresh(app)"))
+        assertTrue(body("clear").contains("scope.launch { clearNow(app, phone) }"))
+        val phoneQueue = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/restore/PhoneRestoreQueue.kt" }.second)
+        assertTrue("the card's Clear has the answer", phoneQueue.contains("override suspend fun clearNow(): Boolean = withContext(Dispatchers.IO) { RestoreScheduler.clearNow(app, phone) }"))
     }
 
     @Test
@@ -260,7 +298,7 @@ class RestoreWorkerTest {
         RestoreScheduler.stopCounted { seenInCancel = RestoreScheduler.stoppedSince(before) }
         assertTrue("a run whose work is cancelled sees the count already", seenInCancel)
         assertTrue(body("stop").contains("stopCounted { WorkManager.getInstance(app).cancelUniqueWork(UNIQUE) }"))
-        assertTrue(body("stopAndWait").contains("stopCounted {"))
+        assertTrue(body("stopRun").contains("stopCounted {"))
         // The notification's Stop is the receiver's intent, never WorkManager's own cancel (which is not counted).
         assertTrue(worker.contains("private val stop: PendingIntent = RestoreStopReceiver.pending(context)"))
         for ((path, code) in restoreSources) assertFalse(path, code.contains("createCancelPendingIntent"))
@@ -279,7 +317,7 @@ class RestoreWorkerTest {
             assertFalse(c.requiresStorageNotLow())
         }
         for ((path, code) in restoreSources) assertFalse(path, code.contains("setRequiresCharging"))
-        assertTrue(worker.contains("OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).setInputData(workDataOf(TAP_MS to tapMs)).addTag(TAG).build()"))
+        assertTrue(worker.contains("OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).setInputData(workDataOf(TAP_MS to tapMs, METERED to allowMetered)).addTag(TAG).build()"))
     }
 
     @Test

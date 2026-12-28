@@ -20,7 +20,10 @@ object PrivateFoldersStore {
         return shared.computeIfAbsent(file.absolutePath) { at(file) }
     }
 
-    /** A file from a newer version (a higher "version") is read but never written over; a damaged one is kept as .bak. */
+    /**
+     * A file from a newer version (a higher "version") is read but never written over; a damaged one is kept as .bak, and the store is healthy again
+     * once the user's marks are written whole (the one store of the process would otherwise say "not all the marks are known" until the app ends).
+     */
     internal fun at(file: File, writer: Executor = JsonFileState.SHARED_WRITER): JsonFileState<PrivateFolders> =
-        JsonFileState.ofObject(file, PrivateFolders::fromJsonObject, PrivateFolders::toJson, "version", PrivateFolders.VERSION, writer)
+        JsonFileState.ofObject(file, PrivateFolders::fromJsonObject, PrivateFolders::toJson, "version", PrivateFolders.VERSION, writer, healsOnWrite = true)
 }
