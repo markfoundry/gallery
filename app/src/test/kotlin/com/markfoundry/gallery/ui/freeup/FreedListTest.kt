@@ -162,6 +162,6 @@ class FreedListTest {
         assertFalse(said, Regex("""\b(restores?|restored|brings? it back|put back from)\b""", RegexOption.IGNORE_CASE).containsMatchIn(said.replace("Restore in Trash", "").replace("is not restored", "")))
         assertTrue(page.whatIsLost.contains("a new item"))
         assertTrue(page.whatIsLost.contains("not in its old folder or albums"))
-        assertTrue(page.whatIsLost.contains("no tags") && page.whatIsLost.contains("not a favorite") && page.whatIsLost.contains("not restored"))
+        assertTrue(page.whatIsLost.contains("no tags") && page.whatIsLost.contains("not a favourite") && page.whatIsLost.contains("not restored"))
     }
 }

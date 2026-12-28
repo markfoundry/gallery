@@ -116,7 +116,7 @@ class FreeUpPagesTest {
             assertFalse(said, p.blocks.filterIsInstance<FreeUpBlock.Text>().single { it.text == said }.quiet)
         }
         assertTrue(p.blocks.contains(FreeUpBlock.Choices))
-        assertEquals(listOf("1,340 from the last 30 days", "212 favorites"), p.blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows)
+        assertEquals(listOf("1,340 from the last 30 days", "212 favourites"), p.blocks.filterIsInstance<FreeUpBlock.Stays>().single().rows)
         assertEquals(FreeUpAction.CHECK, p.buttons()!!.primary!!.action)
         assertEquals("Check 9,812 copies", p.buttons()!!.primary!!.label)
         assertTrue(p.texts().contains(FreeUpText.CHECK_NOTE))
@@ -146,7 +146,7 @@ class FreeUpPagesTest {
     fun nothingEligibleSaysWhyAndKeepsTheChoicesButHasNoCheckButton() {
         val p = page(loaded(offer = anOffer(count = 0, bytes = 0, kept = mapOf(KeptReason.RECENT to 3, KeptReason.FAVOURITE to 1))))
         assertEquals(FreeUpStep.CHOOSE, p.step)
-        assertTrue(p.texts().contains("Everything backed up is from the last 30 days or a favorite."))
+        assertTrue(p.texts().contains("Everything backed up is from the last 30 days or a favourite."))
         assertTrue(p.blocks.contains(FreeUpBlock.Choices))
         assertNull(p.buttons())
         assertTrue(p.blocks.none { it is FreeUpBlock.Headline })
@@ -758,7 +758,7 @@ class FreeUpPagesTest {
     // ---- The words, over every page ----
 
     @Test
-    fun noPageSaysAnythingAboutPeopleOrFavouriteOrUsesADash() {
+    fun noPageSaysAnythingAboutPeopleOrTheUsSpellingOfFavouriteOrUsesADash() {
         val uis = buildList {
             add(loaded())
             add(loaded(check = checking()))
@@ -768,7 +768,7 @@ class FreeUpPagesTest {
             FreeUpRefusal.entries.forEach { add(loaded(refusal = it)) }
             MoveEnd.entries.forEach { add(loaded().copy(result = MoveResult(it, notMoved = 3))) }
         }
-        val bad = Regex("""(?i)\b(face|faces|person|people|recogni\w*)\b|avourite|—|–""")
+        val bad = Regex("""(?i)\b(face|faces|person|people|recogni\w*)\b|avorite|—|–""")
         for (ui in uis) for (t in page(ui).everyText()) assertFalse(t, bad.containsMatchIn(t))
     }
 

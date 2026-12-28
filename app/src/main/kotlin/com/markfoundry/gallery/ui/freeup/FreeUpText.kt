@@ -104,8 +104,8 @@ object FreeUpText {
     const val FOLDERS_SHEET_TITLE = "Folders to check"
     const val FOLDERS_SHEET_BODY = "Only photos and videos in the ticked folders are checked. The rest stay on this phone."
 
-    const val KEEP_FAVORITES = "Keep favorites"
-    const val KEEP_FAVORITES_BODY = "Favorites stay on this phone. Turn this off to check them too."
+    const val KEEP_FAVORITES = "Keep favourites"
+    const val KEEP_FAVORITES_BODY = "Favourites stay on this phone. Turn this off to check them too."
     const val KEEP_PRIVATE = "Keep private folders"
     const val KEEP_PRIVATE_BODY = "Photos in private folders stay on this phone. Turn this off to check them too."
     const val ALWAYS_KEPT = "Photos in your own albums, with tags, used as a memory cover or with a date you set always stay on this phone."
@@ -118,7 +118,7 @@ object FreeUpText {
             KeptReason.RECENT -> "$c from the last ${lastDays(ageDays)}"
             KeptReason.CHANGED_TODAY -> "$c changed in the last day"
             KeptReason.NOT_BACKED_UP_AS_NOW -> if (count == 1) "1 not backed up as it is now" else "$c not backed up as they are now"
-            KeptReason.FAVOURITE -> plural(count, "1 favorite", "# favorites", locale)
+            KeptReason.FAVOURITE -> plural(count, "1 favourite", "# favourites", locale)
             KeptReason.PRIVATE_FOLDER -> "$c in private folders"
             KeptReason.ID_DATA -> "$c in your albums, tagged or with a date you set"
             KeptReason.IN_USE -> "$c in use by another change"
@@ -146,12 +146,12 @@ object FreeUpText {
 
     fun nothingMoreToFree(drive: String): String = "Nothing more to free on ${drive(drive)}."
 
-    /** "Everything backed up is from the last 30 days, a favorite, or in your albums." Only the reasons that apply. */
+    /** "Everything backed up is from the last 30 days, a favourite, or in your albums." Only the reasons that apply. */
     fun nothingEligible(kept: Map<KeptReason, Int>, ageDays: Int): String {
         val parts = ArrayList<String>()
         if ((kept[KeptReason.RECENT] ?: 0) > 0) parts += "from the last ${lastDays(ageDays)}"
         if ((kept[KeptReason.CHANGED_TODAY] ?: 0) > 0) parts += "changed in the last day"
-        if ((kept[KeptReason.FAVOURITE] ?: 0) > 0) parts += "a favorite"
+        if ((kept[KeptReason.FAVOURITE] ?: 0) > 0) parts += "a favourite"
         if ((kept[KeptReason.PRIVATE_FOLDER] ?: 0) > 0) parts += "in a private folder"
         if ((kept[KeptReason.ID_DATA] ?: 0) > 0) parts += "in your albums, tagged or with a date you set"
         if ((kept[KeptReason.NOT_CHOSEN] ?: 0) > 0) parts += "not in what you chose"
@@ -328,9 +328,9 @@ object FreeUpText {
     fun moveBody(drive: String, checkedWith: FreeUpOptions? = null): String {
         val d = drive(drive)
         val includes = when {
-            checkedWith == null -> "Favorites and photos in private folders are moved too if you chose to check them."
-            checkedWith.includeFavourites && checkedWith.includePrivate -> "This includes favorites and photos in private folders."
-            checkedWith.includeFavourites -> "This includes favorites."
+            checkedWith == null -> "Favourites and photos in private folders are moved too if you chose to check them."
+            checkedWith.includeFavourites && checkedWith.includePrivate -> "This includes favourites and photos in private folders."
+            checkedWith.includeFavourites -> "This includes favourites."
             checkedWith.includePrivate -> "This includes photos in private folders."
             else -> null
         }
@@ -685,7 +685,7 @@ object FreeUpText {
     const val FREED_WHAT_IS_LOST =
         "A copy comes back as a new item in Pictures, in a folder named after the folder it was copied from. " +
             "The picture, and the date and place saved inside the file, are the same. It is not in its old folder or albums, has no tags " +
-            "and is not a favorite, and a date you set in ${AppInfo.NAME} is not restored."
+            "and is not a favourite, and a date you set in ${AppInfo.NAME} is not restored."
 
     /** The copy's place on the drive: folder and name, for the row of a freed photo. */
     fun freedCopyAt(destPath: String): String = "Copy: $destPath"

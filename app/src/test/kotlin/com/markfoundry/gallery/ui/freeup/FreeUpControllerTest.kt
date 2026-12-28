@@ -1709,7 +1709,7 @@ class FreeUpControllerTest {
         assertEquals("the offer is asked with them", 90, engine.offeredFor.first().ageDays)
         c.askMove()
         val confirm = FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text
-        assertTrue("the confirm names favorites as the check did: $confirm", "This includes favorites." in confirm)
+        assertTrue("the confirm names favourites as the check did: $confirm", "This includes favourites." in confirm)
     }
 
     @Test
@@ -1742,7 +1742,7 @@ class FreeUpControllerTest {
         assertEquals(FreeUpOptions(ageDays = 365), c.ui.value.checkedWith)
         c.askMove()
         val text = FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text
-        assertFalse("the late saved choices said favorites were included: $text", text.contains("This includes favorites."))
+        assertFalse("the late saved choices said favourites were included: $text", text.contains("This includes favourites."))
     }
 
     @Test
@@ -1984,11 +1984,11 @@ class FreeUpControllerTest {
         openReady()
         c.check()
         waitFor("the check") { engine.startedWith != null }
-        // Another window of the app checked again with favorites: the engine keeps those, and a move uses them.
+        // Another window of the app checked again with favourites: the engine keeps those, and a move uses them.
         engine.savedOptionsAnswer = FreeUpOptions(includeFavourites = true)
         waitFor("Ready") { c.step == FreeUpStep.READY }
         c.askMove()
-        assertTrue(FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text.contains("This includes favorites."))
+        assertTrue(FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text.contains("This includes favourites."))
     }
 
     @Test
@@ -2121,7 +2121,7 @@ class FreeUpControllerTest {
         assertEquals("the second batch went to the new screen's requests", 1, second.trashed.size)
     }
 
-    // ---- What the confirm says about favorites and private folders ----
+    // ---- What the confirm says about favourites and private folders ----
 
     private fun confirmAfterCheckWith(configure: (FreeUpController) -> Unit): String {
         val e = FakeFreeUpEngine()
@@ -2151,7 +2151,7 @@ class FreeUpControllerTest {
             waitFor("Ready") { c.step == FreeUpStep.READY }
             cannot(e)
             c.askMove()
-            assertTrue(FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text.contains("This includes favorites."))
+            assertTrue(FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text.contains("This includes favourites."))
         }
     }
 
@@ -2163,14 +2163,14 @@ class FreeUpControllerTest {
         waitFor("Ready") { c.step == FreeUpStep.READY }
         engine.savedOptionsAnswer = null
         c.askMove()
-        assertTrue(FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text.contains("This includes favorites."))
+        assertTrue(FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text.contains("This includes favourites."))
     }
 
     @Test
     fun theConfirmSaysWhenFavoritesOrPrivateFoldersWereIncludedInTheCheck() {
-        assertTrue(confirmAfterCheckWith { it.setIncludeFavourites(true) }.contains("This includes favorites."))
+        assertTrue(confirmAfterCheckWith { it.setIncludeFavourites(true) }.contains("This includes favourites."))
         assertTrue(confirmAfterCheckWith { it.setIncludePrivate(true) }.contains("This includes photos in private folders."))
-        assertTrue(confirmAfterCheckWith { it.setIncludeFavourites(true); it.setIncludePrivate(true) }.contains("This includes favorites and photos in private folders."))
+        assertTrue(confirmAfterCheckWith { it.setIncludeFavourites(true); it.setIncludePrivate(true) }.contains("This includes favourites and photos in private folders."))
         assertFalse(confirmAfterCheckWith { }.contains("includes"))
     }
 
@@ -2187,7 +2187,7 @@ class FreeUpControllerTest {
         waitFor("Ready") { c.step == FreeUpStep.READY }
         c.setIncludeFavourites(false)
         c.askMove()
-        assertTrue(FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text.contains("This includes favorites."))
+        assertTrue(FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text.contains("This includes favourites."))
     }
 
     @Test
@@ -2195,7 +2195,7 @@ class FreeUpControllerTest {
         openReady()
         c.askMove()
         val text = FreeUpPages.of(c.ui.value, US, UTC).confirm!!.text
-        assertTrue(text, text.contains("Favorites and photos in private folders are moved too if you chose to check them."))
+        assertTrue(text, text.contains("Favourites and photos in private folders are moved too if you chose to check them."))
     }
 
     // ---- Round 6: a move that threw, a put back with photos still being settled, a journal that cannot be read ----

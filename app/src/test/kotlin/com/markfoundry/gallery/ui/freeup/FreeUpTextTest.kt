@@ -129,10 +129,10 @@ class FreeUpTextTest {
     }
 
     @Test
-    fun theAppSaysFavoritesAndNeverTheOtherSpelling() {
-        for (t in everyText()) assertFalse("the app says Favorites: $t", t.contains("avourite"))
-        assertEquals("212 favorites", FreeUpText.kept(KeptReason.FAVOURITE, 212, drive, 30, US))
-        assertEquals("1 favorite", FreeUpText.kept(KeptReason.FAVOURITE, 1, drive, 30, US))
+    fun theAppSaysFavouritesAndNeverTheUsSpelling() {
+        for (t in everyText()) assertFalse("the app says Favourites: $t", t.contains("avorite"))
+        assertEquals("212 favourites", FreeUpText.kept(KeptReason.FAVOURITE, 212, drive, 30, US))
+        assertEquals("1 favourite", FreeUpText.kept(KeptReason.FAVOURITE, 1, drive, 30, US))
     }
 
     @Test
@@ -190,11 +190,11 @@ class FreeUpTextTest {
     @Test
     fun nothingEligibleNamesOnlyTheReasonsThatApply() {
         assertEquals(
-            "Everything backed up is from the last 30 days, a favorite, or in your albums, tagged or with a date you set.",
+            "Everything backed up is from the last 30 days, a favourite, or in your albums, tagged or with a date you set.",
             FreeUpText.nothingEligible(mapOf(KeptReason.RECENT to 3, KeptReason.FAVOURITE to 1, KeptReason.ID_DATA to 2), 30),
         )
         assertEquals("Everything backed up is from the last 30 days.", FreeUpText.nothingEligible(mapOf(KeptReason.RECENT to 3), 30))
-        assertEquals("Everything backed up is from the last 90 days or a favorite.", FreeUpText.nothingEligible(mapOf(KeptReason.RECENT to 3, KeptReason.FAVOURITE to 1), 90))
+        assertEquals("Everything backed up is from the last 90 days or a favourite.", FreeUpText.nothingEligible(mapOf(KeptReason.RECENT to 3, KeptReason.FAVOURITE to 1), 90))
         assertEquals("Nothing backed up can leave this phone right now.", FreeUpText.nothingEligible(emptyMap(), 30))
     }
 
@@ -307,7 +307,7 @@ class FreeUpTextTest {
             listOf(
                 "They go to Trash for 30 days. Until Trash is emptied you can put them back.",
                 "After that Backup SSD holds the only copy. Keep it safe.",
-                "Each one was checked against its copy on Backup SSD. Favorites and photos in private folders are moved too if you chose to check them.",
+                "Each one was checked against its copy on Backup SSD. Favourites and photos in private folders are moved too if you chose to check them.",
             ),
             body.split("\n\n"),
         )
@@ -585,10 +585,10 @@ class FreeUpTextTest {
     fun theConfirmSaysWhatTheCheckIncludedAndNothingMoreThanItKnows() {
         val none = FreeUpOptions()
         assertFalse(FreeUpText.moveBody(drive, none).contains("includes"))
-        assertTrue(FreeUpText.moveBody(drive, none.copy(includeFavourites = true)).contains("This includes favorites."))
+        assertTrue(FreeUpText.moveBody(drive, none.copy(includeFavourites = true)).contains("This includes favourites."))
         assertTrue(FreeUpText.moveBody(drive, none.copy(includePrivate = true)).contains("This includes photos in private folders."))
-        assertTrue(FreeUpText.moveBody(drive, none.copy(includeFavourites = true, includePrivate = true)).contains("This includes favorites and photos in private folders."))
-        assertTrue(FreeUpText.moveBody(drive, null).contains("Favorites and photos in private folders are moved too if you chose to check them."))
+        assertTrue(FreeUpText.moveBody(drive, none.copy(includeFavourites = true, includePrivate = true)).contains("This includes favourites and photos in private folders."))
+        assertTrue(FreeUpText.moveBody(drive, null).contains("Favourites and photos in private folders are moved too if you chose to check them."))
     }
 
     @Test

@@ -42,10 +42,10 @@ class CopySpellingTest {
     private val KEYWORDS = setOf("license text", "licence text")
 
     /**
-     * Paths of work this pass was not allowed to touch (Free up space copy: nine strings still say "favorites"): next to move to UK.
+     * Paths of work that still owe a move to UK spelling (none now): a path goes here only while it is being fixed.
      * [theExemptPathsStillOweAFix] fails when one of them is clean, so the exemption goes with the last fix.
      */
-    private val owed = listOf("ui/freeup/")
+    private val owed = emptyList<String>()
 
     private fun isCopy(s: String) = s.contains(' ') || s.firstOrNull()?.isUpperCase() == true
 

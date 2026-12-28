@@ -101,7 +101,7 @@ class FreeUpUiGuardTest {
         val sheet = choices.substring(choices.indexOf("fun FreeUpFoldersSheet"), choices.indexOf("fun NoMatchSheet"))
         assertEquals("the one Checkbox is a folder of the choices", 1, Regex("""\bCheckbox\(""").findAll(sheet).count())
         val keep = choices.substring(choices.indexOf("private fun KeepRow"), choices.indexOf("fun FreeUpFoldersSheet"))
-        assertEquals("the one switch keeps favorites or private folders (it is on by default)", 1, Regex("""\bSettingSwitch\(""").findAll(keep).count())
+        assertEquals("the one switch keeps favourites or private folders (it is on by default)", 1, Regex("""\bSettingSwitch\(""").findAll(keep).count())
         val confirmWords = ui().flatMap { (rel, text) -> Regex("""(?i)i understand|i agree|don't ask again|do not ask again""").findAll(text).map { "$rel: ${it.value}" }.toList() }
         assertEquals(emptyList<String>(), confirmWords)
         // Back and a tap outside are the cancel button, never the confirm.
