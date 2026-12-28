@@ -720,7 +720,12 @@ class FreeUpPagesTest {
             assertEquals(listOf(FreeUpAction.DONE), p.buttons()!!.secondary.map { it.action })
             assertFalse("a move that threw has no batch to put back", FreeUpAction.PUT_BACK in p.actions())
             assertTrue(p.blocks.filterIsInstance<FreeUpBlock.Text>().none { it.text.any(Char::isDigit) })
+            assertFalse("the page sends to Trash by its button and says nothing of deleting there", FreeUpText.emptyTrashNow() in p.texts())
         }
+        // A note of an earlier put back that lost some does not carry a second way to Trash: the button is there.
+        val withNote = page(loaded(summary = aSummary(inTrash = 120, inTrashBytes = 120_000)).copy(result = MoveResult(MoveEnd.NO_ANSWER), moveFailed = true, putBack = PutBackNote("words $goneWords", "", 0, 3)))
+        assertEquals(1, withNote.actions().count { it == FreeUpAction.OPEN_TRASH })
+        assertTrue(withNote.notes().single { it.text.contains("could not be put back") }.actions.isEmpty())
         // "Waiting for Android" only while the journal shows photos waiting now, whatever the result says it saw at the throw.
         // ... and only once a read AFTER the move has succeeded (resultInTrash is set by it): the summary a page holds when both reads
         // after a throw failed is the one from before the move, and photos waiting in it are not this move's to say are waiting now.
