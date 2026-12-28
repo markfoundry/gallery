@@ -1030,15 +1030,14 @@ a video plays from memory and from the sealed copies, and needs no free space to
 
 - `CloudCaches.originals(context, reader, sizeOf)`, as the screens call it, hands the session's `CloudOriginals` the store of its stamp
   (`SealedStore.of`: one per stamp per process, so every screen and video shares what is open and what is kept) and the phone's copies;
-  `thumbs(context, reader, takenOf)` the same phone's copies and the rows' dates (none until the screens pass them). One `SessionPhone` a
-  session, made at the first question and holding the session only weakly, for the copies and, through `CloudCaches.localMatch`, for the
-  library's marks and Info: one look at the library and the ledger, every file's id made and the copies and marks made of it on the reading
-  thread. Only the very first look is waited for. Once it is 20 seconds old (`SessionPhone.FRESH_MS`, on a clock that only goes forward) a
-  question still answers from it at once and starts one read again on a low-priority daemon thread, which replaces it when done, so a restore
-  that finished while the library stays open is seen; a read again that fails keeps the look in use and is tried once due again. The marks and
-  Info read a due look again themselves, unless a read is going on, which they never wait for. Each file's id is made once a session (it is of
-  the file's key, size and modified time, so it stays true). Nothing of it throws for a phone, a ledger or a session that cannot answer now (a
-  closed session's `InterruptedIOException`): it is not on the phone.
+  `thumbs(context, reader, takenOf)` the same phone's copies and the rows' dates (none until the screens pass them). One `SessionPhone` a session,
+  made at the first question and holding the session only weakly, for the copies and, through `CloudCaches.localMatch`, for the library's marks and
+  Info: one look at the library and the ledger, every file's id made on the reading thread. Only the very first look is waited for. Once it is 20
+  seconds old (`SessionPhone.FRESH_MS`, on a clock that only goes forward) a question still answers from it at once and starts one read again on a
+  low-priority daemon thread, which replaces it when done, so a restore that finished while the library stays open is seen; a read again that fails
+  keeps the look in use and is tried once due again. The marks and Info read a due look again themselves, unless a read is going on, which they
+  never wait for. Each file's id is made once a session (it is of the file's key, size and modified time, so it stays true). Nothing of it throws
+  for a phone, a ledger or a session that cannot answer now (a closed session's `InterruptedIOException`): it is not on the phone.
 - **Sweeps.** A library visit (each `originals`) drops the copies of other stamps (another key or place: a Stop using cut short) and sweeps, on a
   thread of its own. App start sweeps each stamp's folder on its own: no key is at hand there, so none is known to be in use, and none removes
   another's (the store's first use no longer drops other stamps; a visit does).
@@ -1167,8 +1166,9 @@ without it).
   read again, on a low-priority daemon thread, replaces it (a failed one keeps it); only the very first look waits. The marks and Info read a due
   look again themselves, never behind one they did not start. Tests: a due look answering at once with one read again, also past another 20 seconds,
   and the restored file seen once that read is done; the marks' own read, shared by the copies; a failed read again keeping the look and tried once
-  due; a read again stuck in the phone holding no question and no mark; two first questions reading once; the read again's thread. 16 mutants of
-  it, all red.
+  due; a read again stuck in the phone holding no question and no mark; a ledger or phone that throws on the read again; two first questions reading
+  once; the read again's thread. 19 mutants of it, 18 red; the one left made the copies' maps on the reading thread too, which only moves a few
+  milliseconds of work (the ids are made there already), so that line went.
 
 **Only a phone can confirm.** A sparse file on One UI's file system (the bytes counted are the map's either way); Android taking back cache
 files under storage pressure while a video plays (a miss, fetched again); how much the last week's thumbnails save over real latency.
