@@ -882,6 +882,18 @@ class FreeUpPagesTest {
     }
 
     @Test
+    fun aMoveThatSettledLateWithAPutBackNoteHasOneWayToTrashToo() {
+        // The late Allow landed (nothing waits, the headline says where to look): Open Trash is the primary button, and the note of a put back
+        // that lost some does not carry a second one.
+        val r = MoveResult(MoveEnd.NO_ANSWER, waiting = 200, batch = "m1")
+        val p = page(loaded(summary = aSummary(inTrash = 150, inTrashBytes = 1_500, moving = 0)).copy(result = r, resultInTrash = 0, putBack = PutBackNote("words $goneWords", "m1", left = 150, gone = 3, inTrashAt = 150)))
+        assertEquals(FreeUpText.MAY_BE_IN_TRASH, p.headline().big)
+        assertEquals(FreeUpAction.OPEN_TRASH, p.buttons()!!.primary!!.action)
+        assertEquals(1, p.actions().count { it == FreeUpAction.OPEN_TRASH })
+        assertTrue(p.notes().single { it.text.contains("could not be put back") }.actions.isEmpty())
+    }
+
+    @Test
     fun aButtonUnderAnEndingLineLooksDisabledWhileSomethingRuns() {
         val declined = MoveResult(MoveEnd.DECLINED, notMoved = 50, batch = "")
         val ready = loaded(summary = aSummary(verified = 50, verifiedBytes = 50_000)).copy(result = declined)
