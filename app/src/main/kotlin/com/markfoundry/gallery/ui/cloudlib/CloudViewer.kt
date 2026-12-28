@@ -244,7 +244,14 @@ fun CloudViewerScreen(
         started.value = false
         player.hold()
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) { started.value = true }
+    // Each return to the screen after it went off: a photo whose open was cut short then (the visit's session closed under it) opens again.
+    var returns by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (!started.value) {
+            started.value = true
+            returns++
+        }
+    }
     BackHandler(onBack = onBack)
     ViewerSystemBars(visible = chrome, lightIcons = colors.lightIcons)
 
@@ -304,7 +311,7 @@ fun CloudViewerScreen(
             if (facts.isVideo) {
                 CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, chrome, colors, { chrome = !chrome }, onAllow, nav.openBackup)
             } else {
-                CloudPhotoPage(library, loader, id, facts, isCurrent, allow, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack)
+                CloudPhotoPage(library, loader, id, facts, isCurrent, allow, returns, awake, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack)
             }
         }
 
@@ -408,6 +415,9 @@ private fun CloudPhotoPage(
     facts: ViewerFacts,
     isCurrent: Boolean,
     allow: Boolean,
+    // How many times the screen came back after it went off ([awake] false meanwhile): a photo that is not open yet is asked for again then.
+    returns: Int,
+    awake: () -> Boolean,
     zoom: ZoomState?,
     doubleTap: Float,
     colors: ViewerColors,
@@ -438,13 +448,13 @@ private fun CloudPhotoPage(
     }
     // Only the settled page is opened; a photo already open stays. A lost item asks nothing of the bucket.
     val factsNow by rememberUpdatedState(facts)
-    LaunchedEffect(id, allow, tries, isCurrent, facts.lost) {
+    LaunchedEffect(id, allow, tries, isCurrent, facts.lost, returns) {
         val facts = factsNow
         if (facts.lost) {
             page = PhotoPage.Notice(CloudViewerModel.lostNotice())
             return@LaunchedEffect
         }
-        if (!isCurrent || image != null) return@LaunchedEffect
+        if (!isCurrent || image != null || !awake()) return@LaunchedEffect
         page = PhotoPage.Opening(0, facts.sizeBytes)
         val result = library.originals.photo(id, allow) { done, total -> page = PhotoPage.Opening(done, total) }
         page = when (result) {
