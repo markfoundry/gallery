@@ -47,7 +47,6 @@ class ThumbStore(
         saved(id, raw)?.let { return@withContext it }
         if (id in none) return@withContext ThumbResult.None
         reader.gate(allowMetered)?.let { return@withContext ThumbResult.Unavailable(it) }
-        reader.checkRefusal()?.let { (why, refused) -> return@withContext ThumbResult.Unavailable(why, refused) }
         val metered = reader.link() == Link.METERED
         lanes.withPermit {
             if (metered) meteredLanes.withPermit { fetch(id, raw) } else fetch(id, raw)
@@ -79,6 +78,8 @@ class ThumbStore(
     private suspend fun fetch(id: String, raw: ByteArray): ThumbResult {
         // A tile that scrolled away while it waited for a lane asks for nothing.
         coroutineContext.ensureActive()
+        // The repository check once a session, inside the lane: a bucket that does not answer it holds at most a lane's worth of tiles.
+        reader.checkRefusal()?.let { (why, refused) -> return ThumbResult.Unavailable(why, refused) }
         val sealed = try {
             reader.reads.get("t/$id", limit = MAX_SEALED.toInt())
         } catch (e: IOException) {

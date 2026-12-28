@@ -275,6 +275,27 @@ class ThumbStoreTest {
     }
 
     @Test
+    fun tilesThatScrolledAwayWhileTheCheckWaitedAskNothing() {
+        val held = java.util.concurrent.CountDownLatch(1)
+        rig.server.onRequest = { if (it.key == "repo.json") held.await(5, java.util.concurrent.TimeUnit.SECONDS) }
+        rig.server.inject(100, Fault.Status(503)) { it.key == "repo.json" }
+        val s = store()
+        runBlocking {
+            val tiles = (1..12).map { n -> async(Dispatchers.IO) { s.jpeg(id(n), false) } }
+            waitUntil("the check was asked") { rig.server.requests.any { it.key == "repo.json" } }
+            Thread.sleep(300)
+            // Scrolled away: every tile is cancelled while the first check hangs.
+            tiles.forEach { it.cancel() }
+            held.countDown()
+            tiles.forEach { runCatching { it.await() } }
+        }
+        rig.server.onRequest = null
+        val checks = rig.server.requests.count { it.key == "repo.json" }
+        assertTrue("at most a lane's worth of checks ($checks requests)", checks <= ThumbStore.LANES * CloudReader.INTERACTIVE_TRIES)
+        assertEquals(0, gets())
+    }
+
+    @Test
     fun nothingNewIsKeptWhenThePhoneIsLowOnSpace() {
         val plain = putThumb(1)
         free = ThumbStore.MIN_FREE_BYTES - 1
