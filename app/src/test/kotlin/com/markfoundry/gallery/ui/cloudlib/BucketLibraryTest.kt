@@ -165,6 +165,21 @@ class BucketLibraryTest {
     }
 
     @Test
+    fun aPhoneThatCouldNotBeAskedForTheListIsAskedAgainWhenInfoOpens() {
+        fill()
+        val phone = FakeRestorePhone().apply {
+            add("IMG_2.jpg", ByteArray(1002))
+            libraryFails = true
+        }
+        val library = BucketLibrary(Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2))))
+        library.read(scope(), allowMetered = false)
+        ready(settled(library))
+        // Access to photos was given back since the list was read.
+        phone.libraryFails = false
+        assertEquals(PhonePlace.Here("DCIM/Camera/"), runBlocking { library.phonePlace(LibraryKit.id(2)) })
+    }
+
+    @Test
     fun aSecondVisitShowsTheSavedListAtOnceThenChecksTheBucket() {
         fill()
         val parts = Parts()
