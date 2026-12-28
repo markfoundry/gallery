@@ -2,7 +2,6 @@ package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
-import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.FakeS3Server
