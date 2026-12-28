@@ -5,6 +5,7 @@ import com.markfoundry.gallery.data.CleanupReport
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.ScanPhase
 import com.markfoundry.gallery.data.ScanProgress
+import com.markfoundry.gallery.data.drive.TreeIds
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BlurScore
 import com.markfoundry.gallery.domain.BlurryItem
@@ -129,11 +130,18 @@ object CleanupOverview {
      * bucket, which Free up space does not work with), where things stand. [backup] null means the backup is not read yet, and then the
      * card says nothing rather than something that may be wrong a moment later.
      */
-    fun freeUpLine(status: String?, backup: BackupConfig?): String? =
-        status ?: if (backup != null && backup.treeUri == null) NEEDS_DRIVE else null
+    fun freeUpLine(status: String?, backup: BackupConfig?): String? = status ?: when {
+        backup == null -> null
+        backup.treeUri == null -> NEEDS_DRIVE
+        TreeIds.isPhoneStorage(backup.treeUri) -> NEEDS_DRIVE_NOT_PHONE
+        else -> null
+    }
 
     /** Free up space only moves photos that have a checked copy on a drive. */
     const val NEEDS_DRIVE = "Needs a drive backup first"
+
+    /** A folder on this phone's own storage is refused (a copy there does not free space), so the card says why it cannot start. */
+    const val NEEDS_DRIVE_NOT_PHONE = "Needs a drive or card, not this phone"
 
     /** Everything finished and nothing found anywhere: the "Nothing to clean up" state. */
     fun nothingAtAll(report: CleanupReport?): Boolean =

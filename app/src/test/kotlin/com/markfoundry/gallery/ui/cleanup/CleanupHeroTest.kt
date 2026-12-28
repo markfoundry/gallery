@@ -141,12 +141,16 @@ class CleanupHeroTest {
     @Test
     fun theFreeUpCardSaysItNeedsADriveBackupOnlyWhenTheBackupIsReadAndHasNoDrive() {
         val none = BackupConfig()
-        val drive = BackupConfig(treeUri = "content://tree/primary%3ABackup")
+        val ext = "content://com.android.externalstorage.documents"
+        val drive = BackupConfig(treeUri = "$ext/tree/1234-ABCD%3ABackup")
+        val onThePhone = BackupConfig(treeUri = "$ext/tree/primary%3ADCIM")
         val bucket = BackupConfig(cloudTarget = "b2:bucket")
         assertEquals("Needs a drive backup first", CleanupOverview.freeUpLine(null, none))
         assertEquals("a bucket is not a drive", "Needs a drive backup first", CleanupOverview.freeUpLine(null, bucket))
         assertNull("the backup is not read yet: nothing rather than a line that may change", CleanupOverview.freeUpLine(null, null))
-        assertNull("a drive is chosen and the card has nothing to say: not our line", CleanupOverview.freeUpLine(null, drive))
+        assertNull("a card is chosen and the card has nothing to say: not our line", CleanupOverview.freeUpLine(null, drive))
+        assertEquals("a folder on this phone is refused, and the card says so", "Needs a drive or card, not this phone", CleanupOverview.freeUpLine(null, onThePhone))
+        assertEquals("its own line still wins", "5.0 GB in Trash. Empty it to free the space", CleanupOverview.freeUpLine("5.0 GB in Trash. Empty it to free the space", onThePhone))
         assertEquals("its own line wins", "5.0 GB in Trash. Empty it to free the space", CleanupOverview.freeUpLine("5.0 GB in Trash. Empty it to free the space", none))
         assertEquals("About 9.0 GB is backed up on SSD and can leave this phone", CleanupOverview.freeUpLine("About 9.0 GB is backed up on SSD and can leave this phone", drive))
     }
