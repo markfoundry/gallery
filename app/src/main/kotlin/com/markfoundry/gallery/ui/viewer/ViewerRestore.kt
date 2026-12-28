@@ -64,6 +64,16 @@ internal object ViewerRestore {
         else -> Step.Leave
     }
 
+    /** How long an "Open in" request waits for the library before it is dropped: it never opens a viewer long after the press. */
+    const val REQUEST_TTL_MS = 10_000L
+
+    /**
+     * True when a pending "Open in" request should be dropped: it has waited [waitedMs] for the library, or the user has gone to
+     * another screen ([now]) than the one the app showed when it arrived ([askedOn], null until a screen is up).
+     */
+    fun stale(askedOn: String?, now: String?, waitedMs: Long): Boolean =
+        waitedMs >= REQUEST_TTL_MS || (askedOn != null && now != null && now != askedOn)
+
     /**
      * "Open in" asks for the item with [id] of this app's own library: only with full access to it, and never for a
      * photo of a folder marked private (the viewer shows the photo it was opened on sharp, docs/PRIVATE-BLUR.md; this is

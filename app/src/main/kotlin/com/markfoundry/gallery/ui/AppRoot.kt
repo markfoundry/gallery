@@ -151,6 +151,7 @@ import com.markfoundry.gallery.ui.theme.WidthClass
 import com.markfoundry.gallery.ui.viewer.ViewerRestore
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.markfoundry.gallery.ui.audio.AudioEntry // formats
@@ -415,6 +416,19 @@ fun AppRoot(
             ViewerRestore.Step.Leave -> onViewerRequestHandled()
             ViewerRestore.Step.Stay -> Unit
         }
+    }
+    // A request that waits for the library is dropped after ViewerRestore.REQUEST_TTL_MS, or once the user has gone to another screen:
+    // it never opens a viewer long after the press.
+    val askedOn = remember(viewerRequest) { arrayOfNulls<String>(1) }
+    LaunchedEffect(viewerRequest, route) {
+        if (viewerRequest == null) return@LaunchedEffect
+        if (askedOn[0] == null) askedOn[0] = route
+        if (ViewerRestore.stale(askedOn[0], route, 0L)) onViewerRequestHandled()
+    }
+    LaunchedEffect(viewerRequest) {
+        if (viewerRequest == null) return@LaunchedEffect
+        delay(ViewerRestore.REQUEST_TTL_MS)
+        onViewerRequestHandled()
     }
     // A new screen starts with the bar showing.
     LaunchedEffect(route) { barHost.showBar() }

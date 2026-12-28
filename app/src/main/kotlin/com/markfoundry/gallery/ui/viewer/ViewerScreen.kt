@@ -159,6 +159,7 @@ import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.dates.DateEditDialog
 import com.markfoundry.gallery.ui.dates.DateEditText
+import com.markfoundry.gallery.ui.onboarding.LibraryLoading
 import com.markfoundry.gallery.ui.components.LocalBarHost
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
@@ -210,7 +211,12 @@ fun ViewerScreen(
     // so the photo has something to fly back from.
     val latch = remember { Holder<ViewerSession?>(null) }
     session?.let { latch.value = it }
-    val s = session ?: latch.value ?: return
+    // A viewer restored after the process was killed waits here for the confirmed library (ViewerRestore): the loading look of the
+    // grid, quiet for a quick read, instead of an empty screen.
+    val s = session ?: latch.value ?: run {
+        LibraryLoading()
+        return
+    }
     val items = remember(s, liveById, trashById) {
         s.items.mapNotNull { if (it.expiresSec > 0) trashById[it.id] else liveById[it.id] }
     }
