@@ -74,7 +74,7 @@ class OpenWithTaskTest {
         val activity = File(dir + "OpenWithActivity.kt").readText()
         // The filter sits on the list the screen gets, so Share and Open with never see a rejected Uri.
         assertTrue(activity.contains(".filterNot { own.rejects(it.uri) }"))
-        assertTrue(activity.indexOf("filterNot { own.rejects") < activity.indexOf("setContent"))
+        assertTrue(activity.indexOf("filterNot { own.rejects") < activity.indexOf("setContent {"))
         // A MediaStore row that points into the app's folders is dropped when the screen reads it, and an unreadable item offers no Share.
         val screen = File(dir + "OpenWithScreen.kt").readText()
         assertTrue(screen.contains("OwnFiles.of(context).rejectsPath(data)"))
