@@ -1400,7 +1400,18 @@ document and the engine). Done, in the order asked:
   round may not edit. freeup-22 in part: the EmptyState component is a `fillMaxSize` scrolling composable and cannot sit inside the
   LazyColumn the pages are drawn in, so only its words changed. The headline "Moved N items to Trash." after a late Allow, and
   after a put back that leaves none while photos settle, stays (section 12).
-- *Emulator.* Not walked this round unless a later line here says so.
+- *Emulator.* Walked on emulator-5556 under the lock (28 Dec, about 6 AM IST; the font scale, night mode and stay-awake were not
+  changed, the screenshots are deleted, the lock is released). The debug build of the final head was installed over the one there. `ready`:
+  "Move sends these 9,790 photos and videos on this phone to Trash. ...", the button "Move 9,790 items to Trash". `result` with `then
+  ask,confirm`: "Moved 9,790 items to Trash.", "41.0 GB will be free when Trash is emptied. Android starts emptying Trash by itself from 27 Jan.", the line "To
+  get the space now, delete them in Trash. Emptying Trash also deletes anything else in it.", then Done as the filled button with Open
+  Trash and Put them back outlined. `result-changed`: the warning "18 photos changed after their copies were checked. ..." in the
+  warning colours straight under the headline, no delete line, Open Trash filled. `result-threw`: "The move stopped." and the note
+  with Restore as the way, Open Trash filled. `result-declined`, then Move and Cancel on the confirm (its three paragraphs read as written):
+  the "Nothing was moved." page came back with its Move button (the held result). `moving`: an outlined Stop and the note ending
+  "Stay on this screen: ...". `freed-two-drives`: "left Trash by 28 Dec", "Open Drives and folders", the lost paragraph under the first
+  section. Not walked: the late Allow, the stalled put-back words, `result-noroom`, the Choose card and the blocked tones (page tests
+  only), and font scale 2.0.
 
 **Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 307 after screens round 11): `FreeUpTextTest` (32, every sentence and
 plural), `FreeUpPagesTest` (80, every step, refusal and failure state), `FreeUpControllerTest` (133, on `FakeFreeUpEngine` which records
@@ -1409,7 +1420,7 @@ every call and can run a hook at each read of the journal), `FreeUpFoldersTest` 
 (3), `BannerActionTest`, and `PrivacyReportTest` and `PrivacyClaimsTest` (19) for the privacy pages. Whole suite at round 4: 466 result files, 4,808 tests, 0 failures, 10 skipped; at
 round 5 (with `main`'s cloud backup and the engine's 9e47a831): 493 result files, 5,275 tests, 0 failures, 10 skipped; at
 round 6 (the engine head 03a51c67): 493 result files, 5,285 tests, 0 failures, 10 skipped; at screens round 6 (the final engine head
-73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine). Screens round 7 ran only filtered classes (`ui.freeup.*`, `PrivacyClaimsTest`, `settings.*`), 266 + 19 + the settings tests, all green (the count written here then, 265, missed one `RequestHolderTest` test); screens round 8 ran only `ui.freeup.*` and the guard classes, 0 failures; screens round 9 ran `ui.freeup.*` (288) with the round 8 guard classes (402 tests in 25 classes), 0 failures; screens round 10 ran `ui.freeup.*` (295) with the same guard classes (409 tests in 25 classes), 0 failures; the full suite is the integrator's.
+73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine). Screens round 7 ran only filtered classes (`ui.freeup.*`, `PrivacyClaimsTest`, `settings.*`), 266 + 19 + the settings tests, all green (the count written here then, 265, missed one `RequestHolderTest` test); screens round 8 ran only `ui.freeup.*` and the guard classes, 0 failures; screens round 9 ran `ui.freeup.*` (288) with the round 8 guard classes (402 tests in 25 classes), 0 failures; screens round 10 ran `ui.freeup.*` (295) with the same guard classes (409 tests in 25 classes), 0 failures; screens round 11 ran `ui.freeup.*` (307) with the same guard classes (430 tests in 25 classes), 0 failures, and then the whole chain once, `./gradlew :app:testDebugUnitTest :app:assembleDebug` in the worktree: 505 result files, 5,474 tests, 0 failures, 10 skipped (the ten `ml` tests), the debug APK built, exit code 0.
 **Mutation pass** (`tools/freeup/mutate_ui.py`, 246 edits after round 5 in the controller, pages, words, folders, freed list, guards,
 the launch route and the wiring, same method as `mutate.py`; 110 of them were the first pass): the first pass (94 edits) left 11 loose (an old stop stopping the next move, the move's starting
 total, `Done` not closing the confirm, the Move button live while busy, Put back after a move that moved nothing, the "always
