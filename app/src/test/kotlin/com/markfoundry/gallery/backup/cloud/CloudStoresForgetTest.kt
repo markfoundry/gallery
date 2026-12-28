@@ -29,6 +29,14 @@ class CloudStoresForgetTest {
     }
 
     @Test
+    fun clearingTheLedgerStopsTheRestoreFirstWhoeverAsks() {
+        // The setup of a new destination clears the rows through here too (CloudSetupPage), before its own forgetLocal.
+        val ledger = body("fun forgetLedger(context: Context, targetId: String)")
+        val stop = ledger.indexOf("RestoreScheduler.stopAndWait(context.applicationContext)")
+        assertTrue(stop >= 0 && stop < ledger.indexOf(".clear(targetId)"))
+    }
+
+    @Test
     fun theLocalFilesGoInTheDesignsOrder() {
         val local = body("fun forgetLocal(context: Context)")
         val order = listOf(

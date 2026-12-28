@@ -116,7 +116,11 @@ object CloudStores {
     }
 
     /** The backup ledger's rows of [targetId]: they belong to the files of another repository, or to a bucket that is forgotten. Blocks: off the main thread. */
-    fun forgetLedger(context: Context, targetId: String) = BackupStores.ledger(context.applicationContext).clear(targetId)
+    fun forgetLedger(context: Context, targetId: String) {
+        // A restore writes this destination's ledger rows (a setup of the same place for another repository has the same id): it is stopped (counted) and waited for first.
+        RestoreScheduler.stopAndWait(context.applicationContext)
+        BackupStores.ledger(context.applicationContext).clear(targetId)
+    }
 
     const val SECRETS_FILE = "cloud-secrets.bin"
     const val JOURNAL_FILE = "cloud-index.journal"

@@ -34,6 +34,9 @@ internal class FakeRestoreStore : RestoreStore {
     var rowFails: RuntimeException? = null
     var publishAnswer: Int? = null
 
+    /** A phone that answers an insert of a taken name with the row already there (an overwrite), instead of a new name. */
+    var insertReturnsTaken = false
+
     /** A write that would take a file past this many bytes fails as a full disk. */
     var fullAt: Long? = null
     val inserts = ArrayList<NewRow>()
@@ -123,6 +126,7 @@ internal class FakeRestoreStore : RestoreStore {
         insertFails?.let { throw it }
         if (row.folder in refused) throw FolderRefused()
         inserts += row
+        if (insertReturnsTaken) rows.entries.firstOrNull { it.value.row.relativePath.equals(row.folder, true) && it.value.row.name.equals(row.name, true) }?.let { return uriOf(it.key) }
         // MediaStore never overwrites: a name taken in the folder of the phone's own storage (a hidden row's too) gets " (1)", " (2)" ...
         val taken = rows.values.filter { it.volume == "external_primary" && it.row.relativePath.equals(row.folder, true) }.map { it.row.name.lowercase(Locale.ROOT) }.toSet()
         var name = row.name

@@ -110,6 +110,19 @@ class AndroidRestorePhoneTest {
         assertArrayEquals(new, store.bytesOf(shown.mediaId))
     }
 
+    @Test
+    fun aPhoneThatAnswersAnInsertWithTheRowAlreadyThereIsNeverWrittenTo() {
+        val old = Random(1).nextBytes(500)
+        val oldId = store.add("IMG_1.jpg", old)
+        val mine = store.add("IMG_1.jpg", old, folder = "Pictures/Restored/DCIM/Camera/", owner = own)
+        store.insertReturnsTaken = true
+        refused("an insert that answers a row already there") { phone.create(entry()) }
+        refused("this app's own shown row is not taken either") { phone.create(entry(folder = "Pictures/Restored/DCIM/Camera/")) }
+        assertArrayEquals("the file that had the name is as it was", old, store.bytesOf(oldId))
+        assertArrayEquals(old, store.bytesOf(mine))
+        assertTrue("nothing was opened to write", store.syncs.isEmpty())
+    }
+
     // ------------------------------------------------------------------------------------------------------------- the guards
 
     @Test
