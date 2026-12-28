@@ -1217,7 +1217,10 @@ and in the Cloud library's menu, not in Settings.
   file (a read, a decoder that could not start or was taken back, an audio track, anything else) plays the bucket's copy from the same
   place, and if that copy fails too its notice names the phone's copy (`VideoFlags.after` returns the whole next state, which the
   fallback's bind keeps). From the bucket, a format error of a copy that decrypted and passed its checks is "cannot play", never
-  "damaged"; any other error is as before (the source's reason, or that the copy did not pass its check). A covered (private) page opens
+  "damaged"; any other error says the source's reason. The bucket's source gives one for every failure of its own, damage included, so an
+  error with none and no format code is a failure inside the player (a decoder or audio track the phone could not give it then, the 1000
+  codes): "This video could not be played just now." with Try again, which prepares the player again; the words for damage are said only
+  when the source says damage. A covered (private) page opens
   nothing either way: `CloudVeil` is unchanged, the address is asked only for the page that is shown, and a cover that comes while it is
   asked cancels that ask before anything is bound (`bindEach`, which collects the latest page only), so a private video never starts.
 - No `OnPhone` variant was added to `ThumbResult` or `OpenResult` (13.9, point 5).
@@ -1305,7 +1308,10 @@ from the phone and from the bucket; the phone's failure kept through the fallbac
 phone file is asked is never bound to it) and `ForegroundSweepTest` (only an activity's start sweeps, every call runs, off the caller's
 thread). The scan of `SavedCopiesScreenTest` for `1_000_000_000` is gone (the label tests cover it). Mutation-checked: m26 (20: a failed
 look read as "not on the phone", the guard, the pending marks, the chip and its words, collecting every page rather than the latest, the
-format codes either way, the fallback's flags, the sweep hook, a throttle put back), all killed.
+format codes either way, the fallback's flags, the sweep hook, a throttle put back), all killed. Then a stop with no reason of the
+source's and no format code became "could not be played just now" with Try again, never damage (`CloudPlayerTest` through `VideoFlags`,
+from the bucket and after a phone file fell back; `CloudViewerModelTest`); m27 (7: the damage words back, no Try again, its order before
+"cannot play", its words, its tone, every such stop read as the format, Try again preparing nothing), all killed.
 
 **Seen on emulator-5556** (debug build, the harness of 13.6 with its `down` probe; requests counted by clearing logcat before each step and
 counting the harness bucket's `send: request N` lines, which it writes for every request, refused or not).
