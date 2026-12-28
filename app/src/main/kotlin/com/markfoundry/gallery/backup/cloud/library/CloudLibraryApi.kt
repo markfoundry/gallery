@@ -233,8 +233,9 @@ sealed interface ThumbResult {
 /** Originals, opened by decrypting only the chunks needed. */
 interface OriginalOpener {
     /**
-     * The whole photo [id], decrypted and checked chunk by chunk; [progress] gets (bytes done, bytes in all). Shown only when every chunk opened: a
-     * photo is never partial. Up to 32 MB in memory; bigger ones (a RAW, a panorama) in the app's cache, removed when the result is closed.
+     * The whole photo [id], decrypted and checked chunk by chunk; [progress] gets (bytes done, bytes in all), called on a background thread. Shown only
+     * when every chunk opened: a photo is never partial. Up to 32 MB in memory; bigger ones (a RAW, a panorama) in the app's cache, removed when the
+     * result is closed.
      */
     suspend fun photo(id: String, allowMetered: Boolean, progress: (done: Long, total: Long) -> Unit): OpenResult
 
@@ -256,12 +257,18 @@ sealed interface OpenResult {
 
 /** One opened video: what the player reads ([source], under its own `cloudvid://` address [uri]) and the end of it ([close]). */
 interface VideoHandle : AutoCloseable {
-    /** `cloudvid://<session>/<id>`: the scheme of the cloud video source, never fetched by anything else. */
+    /**
+     * `cloudvid://<session>`: the scheme of the cloud video source, never fetched by anything else, and unique per handle. It carries **no object id**
+     * (the player may put its source's address in its own error lines); the source is [source], not something looked up by the address.
+     */
     val uri: String
 
     val source: ChunkSource
 
-    /** Ends the video: its own connection is closed and its decrypted chunks are deleted. */
+    /**
+     * Ends the video: its own connection is closed and its decrypted chunks are deleted. Safe on the main thread: it never waits for the network, and
+     * the files are deleted on a thread of their own just after.
+     */
     override fun close()
 }
 
@@ -269,7 +276,8 @@ interface VideoHandle : AutoCloseable {
  * What the video source (a Media3 `BaseDataSource` in ui/cloudlib) reads: decrypted bytes of one original at any position. Blocking: called on
  * the player's loading thread, never the main one. The player opens and closes its source many times (every seek); none of that ends this, only
  * [VideoHandle.close] does. Failures are [ChunkSourceException]; a wait for a fetch ends with [java.io.InterruptedIOException] when the waiting
- * thread is interrupted (the player cancels a load on a seek).
+ * thread is interrupted (the player cancels a load on a seek). **One reading thread at a time**: a read far from the window in flight abandons it, so a
+ * second reader of the same source would cut the first one's fetch short.
  */
 interface ChunkSource {
     /** The file's authenticated length (read from the object's own block, once; later calls answer at once). */
