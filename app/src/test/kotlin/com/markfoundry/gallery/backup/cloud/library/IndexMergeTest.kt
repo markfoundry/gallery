@@ -1,0 +1,209 @@
+package com.markfoundry.gallery.backup.cloud.library
+
+import com.markfoundry.gallery.backup.cloud.CloudEntry
+import java.lang.reflect.Modifier
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The merge and the packed rows on their own (no bucket): the folding, the sort, the replaced segments, the marks and what the columns weigh. */
+class IndexMergeTest {
+    private fun e(n: Int, name: String = "IMG_$n.jpg", folder: String = "DCIM/", taken: Long = 100L + n, mod: Long = 10L, at: Long = 1L, sha: String? = LibraryKit.sha("h$n"), rebuilt: Boolean = false, isPrivate: Boolean = false, id: String = LibraryKit.id(n)) =
+        LibraryKit.entry(n, name = name, folder = folder, taken = taken, mod = mod, at = at, sha = sha, rebuilt = rebuilt, isPrivate = isPrivate, id = id)
+
+    private class Plains(val byName: Map<String, ByteArray>) {
+        fun merge(names: List<String> = byName.keys.sorted(), strays: Int = 0, lost: Set<String> = emptySet(), privateFolder: (String) -> Boolean = { false }) =
+            IndexMerge.build(names, { byName[it] }, strays, lost, privateFolder)
+    }
+
+    private fun bucket(vararg segs: Triple<Int, List<CloudEntry>, List<Int>>): Plains =
+        Plains(segs.withIndex().associate { (i, s) -> LibraryKit.name(i + 1) to LibraryKit.plain(s.first, s.second, s.third) })
+
+    private fun seg(seq: Int, vararg entries: CloudEntry, replaces: List<Int> = emptyList()) = Triple(seq, entries.toList(), replaces)
+
+    private fun ids(rows: LibraryRows) = (0 until rows.size).map { rows.id(it) }
+
+    @Test
+    fun rowsAreNewestFirstWithNoDateLastAndTheIdBreaksATie() {
+        val b = bucket(seg(1, e(1, taken = 50), e(2, taken = 0), e(3, taken = 90), e(4, taken = 50), e(5, taken = 0), e(6, taken = -7)))
+        val rows = b.merge().rows
+        // 90, then 50 (two of them, the smaller id first), then a date before 1970, then the two with no date (the smaller id first).
+        val tied50 = listOf(LibraryKit.id(1), LibraryKit.id(4)).sorted()
+        val tied0 = listOf(LibraryKit.id(2), LibraryKit.id(5)).sorted()
+        assertEquals(listOf(LibraryKit.id(3)) + tied50 + listOf(LibraryKit.id(6)) + tied0, ids(rows))
+        assertEquals(listOf(90L, 50L, 50L, -7L, 0L, 0L), (0 until rows.size).map { rows.takenMs(it) })
+    }
+
+    @Test
+    fun theSameFolderAndNameIsOneRowWithTheNewestCopyShownAndTheOthersOlder() {
+        // Four edits of IMG_A in DCIM/; one of the same name in another folder, and another name in the same folder, are other files.
+        val a1 = e(1, name = "A.jpg", mod = 5, at = 9)
+        val a2 = e(2, name = "A.jpg", mod = 30, at = 1) // the newest `mod`
+        val a3 = e(3, name = "A.jpg", mod = 30, at = 2) // the same `mod`, the later `at`: this one shows
+        val a4 = e(4, name = "A.jpg", mod = 30, at = 2) // the same `mod` and `at`: the smaller id shows
+        val other = e(5, name = "A.jpg", folder = "Pictures/")
+        val same = e(6, name = "B.jpg")
+        val b = bucket(seg(1, a1, a2, a3), seg(2, a4, other, same))
+        val built = b.merge()
+        val rows = built.rows
+        assertEquals(3, rows.size)
+        assertEquals(6, rows.entryCount)
+        val shown = listOf(a3, a4).minByOrNull { it.id }!!
+        val row = rows.indexOf(shown.id)
+        assertEquals(3, rows.olderCount(row))
+        assertEquals(setOf(0, 0), setOf(rows.olderCount(rows.indexOf(other.id)), rows.olderCount(rows.indexOf(same.id))))
+        assertEquals("an older copy is no row", -1, rows.indexOf(a1.id))
+        assertEquals(-1, rows.indexOf(a2.id))
+        val where = built.rows.olderWhere(row)
+        // Newest `mod`, then the later `at`, then the smaller id: a2 (mod 30, at 1) comes after the shown one's twin, and a1 (mod 5) last.
+        assertEquals(listOf(listOf(a3, a4).maxByOrNull { it.id }!!.id, a2.id, a1.id), where.map { it.id })
+        assertEquals(listOf(a1, a2, a3, a4, other, same).sumOf { it.size }, rows.entryBytes)
+    }
+
+    @Test
+    fun aSegmentAnotherOneReplacesIsNotReadAndLeavesNoGap() {
+        val old1 = e(1, name = "OLD1.jpg")
+        val old2 = e(2, name = "OLD2.jpg")
+        val merged = e(3, name = "NEW.jpg")
+        // Segment 3 stands in for 1 and 2 (and says it replaces itself and a number that is not there: neither matters).
+        val b = bucket(seg(1, old1, e(7, id = "x"), replaces = emptyList()), seg(2, old2), seg(3, merged, replaces = listOf(1, 2, 3, 40)))
+        val built = IndexMerge.build(b.byName.keys.sorted(), { b.byName[it] })
+        assertEquals(listOf(merged.id), ids(built.rows))
+        assertEquals("1 and 2 are replaced, not gaps", 0, built.stats.gaps)
+        assertEquals("the damaged line of a segment that is replaced is not counted", 0, built.stats.badLines)
+        assertEquals(3, built.stats.maxSeq)
+        assertEquals(0, built.stats.unreadable)
+        // The same buckets without the replacing segment hold all three, and the missing numbers are gaps again.
+        val without = IndexMerge.build(listOf(LibraryKit.name(1), LibraryKit.name(2)), { b.byName[it] })
+        assertEquals(2, without.rows.size)
+        assertEquals(0, without.stats.gaps)
+        assertEquals(1, IndexMerge.build(listOf(LibraryKit.name(2)), { b.byName[it] }).stats.gaps)
+    }
+
+    @Test
+    fun aSegmentThatReplacesOnlyItselfIsStillRead() {
+        val b = bucket(seg(1, e(1), replaces = listOf(1)))
+        val built = b.merge()
+        assertEquals(1, built.rows.size)
+        assertEquals(0, built.stats.gaps)
+    }
+
+    @Test
+    fun aNumberFarBeyondTheOthersIsAGapCountNotAListOfBillions() {
+        val b = bucket(seg(1, e(1)), seg(Int.MAX_VALUE, e(2)))
+        val built = b.merge()
+        assertEquals(Int.MAX_VALUE - 2, built.stats.gaps)
+        assertEquals(Int.MAX_VALUE, built.stats.maxSeq)
+        assertEquals(2, built.rows.size)
+    }
+
+    @Test
+    fun theFirstListedOfEqualWritesStaysAndAFullEntryAlwaysBeatsARebuiltOne() {
+        val first = e(1, name = "FIRST.jpg", at = 5)
+        val second = e(1, name = "SECOND.jpg", at = 5)
+        val b = bucket(seg(1, first), seg(2, second))
+        val names = listOf(LibraryKit.name(1), LibraryKit.name(2))
+        val inOrder = IndexMerge.build(names, { b.byName[it] })
+        val reversed = IndexMerge.build(names.reversed(), { b.byName[it] })
+        // Which one is read from is the first listed: the segment each row points at is 0 in both.
+        assertEquals(0, inOrder.rows.where(first.id)!!.seg)
+        assertEquals(0, reversed.rows.where(first.id)!!.seg)
+        assertEquals(LibraryKit.name(1), inOrder.rows.segNames[0])
+        assertEquals(LibraryKit.name(2), reversed.rows.segNames[0])
+        // A later write wins, a rebuilt one does not, however late.
+        val later = e(2, name = "LATER.jpg", at = 9)
+        val rebuilt = e(2, name = "REBUILT.jpg", at = 99, rebuilt = true, sha = null)
+        val c = bucket(seg(1, later), seg(2, rebuilt))
+        val built = c.merge()
+        assertEquals(0, built.rows.where(later.id)!!.seg)
+        // Only rebuilt ones: the latest of them.
+        val r1 = e(3, at = 1, rebuilt = true, sha = null)
+        val r2 = e(3, at = 2, rebuilt = true, sha = null)
+        assertEquals(1, bucket(seg(1, r1), seg(2, r2)).merge().rows.where(r1.id)!!.seg)
+    }
+
+    @Test
+    fun theHashComesFromTheLatestWriteThatHasOneAndIsFoundAgainThroughItsSegment() {
+        val withHash = e(1, at = 3, sha = LibraryKit.sha("old"))
+        val latest = e(1, at = 8, sha = null)
+        val newerHash = e(1, at = 5, sha = LibraryKit.sha("newer"))
+        val b = bucket(seg(1, withHash), seg(2, latest), seg(3, newerHash))
+        val where = b.merge().rows.where(withHash.id)!!
+        assertEquals("the newest write is in segment 2", 1, where.seg)
+        assertEquals("the latest hash is in segment 3", 2, where.hashSeg)
+        // An entry with no hash anywhere has none to look for.
+        assertEquals(-1, bucket(seg(1, e(2, sha = null))).merge().rows.where(LibraryKit.id(2))!!.hashSeg)
+    }
+
+    @Test
+    fun aPrivateFolderMarksItsRowsAndIsAskedOncePerFolder() {
+        val b = bucket(seg(1, e(1, folder = "Secret/"), e(2, folder = "Secret/"), e(3, folder = "DCIM/", isPrivate = true), e(4, folder = "DCIM/")))
+        val asked = ArrayList<String>()
+        val rows = b.merge(privateFolder = { asked += it; it == "Secret/" }).rows
+        assertEquals(setOf(1, 2, 3), (1..4).filter { rows.isPrivate(rows.indexOf(LibraryKit.id(it))) }.toSet())
+        assertEquals("once per folder, and not for a row that is private already", listOf("Secret/", "DCIM/"), asked.sorted().reversed())
+    }
+
+    @Test
+    fun lostObjectsAreMarkedOnTheirRowAndCountedForEveryCopy() {
+        val newest = e(1, name = "A.jpg", mod = 9)
+        val older = e(2, name = "A.jpg", mod = 1)
+        val b = bucket(seg(1, newest, older, e(3)))
+        val built = b.merge(lost = setOf(newest.id, older.id, LibraryKit.id(99), "not an id", LibraryKit.id(3).uppercase()))
+        assertEquals("the two that are in the list", 2, built.lost)
+        val rows = built.rows
+        assertTrue(rows.lost(rows.indexOf(newest.id)))
+        assertFalse(rows.lost(rows.indexOf(LibraryKit.id(3))))
+    }
+
+    @Test
+    fun anIdIsFoundExactlyAndNothingElseIs() {
+        val b = bucket(seg(1, *(1..300).map { e(it) }.toTypedArray()))
+        val rows = b.merge().rows
+        for (n in 1..300) assertEquals(LibraryKit.id(n), rows.id(rows.indexOf(LibraryKit.id(n))))
+        assertEquals(-1, rows.indexOf(LibraryKit.id(301)))
+        assertEquals(-1, rows.indexOf(LibraryKit.id(5).uppercase()))
+        assertEquals(-1, rows.indexOf(LibraryKit.id(5).dropLast(1)))
+        assertEquals(-1, rows.indexOf(""))
+        assertEquals(-1, LibraryRows.EMPTY.indexOf(LibraryKit.id(1)))
+    }
+
+    @Test
+    fun onPhoneMarksExactlyTheFilesGivenAndLeavesTheRowsAsTheyWere() {
+        val b = bucket(seg(1, e(1), e(2), e(3)))
+        val rows = b.merge().rows
+        val marked = rows.withOnPhone(listOf(LibraryKit.id(2), LibraryKit.id(99)))
+        assertEquals(listOf(false, true, false), (1..3).map { marked.onPhone(marked.indexOf(LibraryKit.id(it))) })
+        assertEquals("the first rows are not changed", listOf(false, false, false), (1..3).map { rows.onPhone(rows.indexOf(LibraryKit.id(it))) })
+        val again = marked.withOnPhone(listOf(LibraryKit.id(3)))
+        assertEquals(listOf(false, false, true), (1..3).map { again.onPhone(again.indexOf(LibraryKit.id(it))) })
+        assertEquals(ids(rows), ids(again))
+    }
+
+    @Test
+    fun theColumnsHoldNoObjectPerRowAndWeighWhatTheySay() {
+        val n = 20_000
+        val b = Plains(
+            (0 until n / 256 + 1).associate { s ->
+                LibraryKit.name(s + 1) to LibraryKit.plain(s + 1, (s * 256 until minOf(n, (s + 1) * 256)).map { e(it + 1, name = "IMG_${it + 1}.jpg", taken = 1_000L + it) })
+            },
+        )
+        val rows = b.merge().rows
+        assertEquals(n, rows.size)
+        // Every field is a number, a primitive array or the few shared strings: nothing that grows with an object per row.
+        var arrays = 0L
+        for (f in PackedRows::class.java.declaredFields.filter { !Modifier.isStatic(it.modifiers) }) {
+            f.isAccessible = true
+            val v = f.get(rows)
+            when (v) {
+                is Int, is Long -> Unit
+                is ByteArray, is IntArray, is LongArray -> arrays += java.lang.reflect.Array.getLength(v) * (when (v) { is ByteArray -> 1L; is IntArray -> 4L; else -> 8L })
+                is Array<*> -> assertTrue("${f.name} holds strings, and few", v.all { it is String } && v.size < 1000)
+                else -> throw AssertionError("${f.name} is a ${v?.javaClass}: a column must be a primitive array")
+            }
+        }
+        assertTrue("memoryBytes counts every array (${rows.memoryBytes} against $arrays)", rows.memoryBytes >= arrays && rows.memoryBytes - arrays < 100_000)
+        assertTrue("about 77 bytes a row, not ${rows.memoryBytes / n}", rows.memoryBytes / n in 70..90)
+    }
+}
