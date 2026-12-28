@@ -107,6 +107,21 @@ class AlbumTargetsTest {
     }
 
     @Test
+    fun anAlbumMadeFromTheLibraryTabStartsEmptyAndUndoTakesItAway() {
+        // core-20: "+" on the Library tab names an album with no photos in it yet.
+        val none = emptyList<com.markfoundry.gallery.data.MediaItem>()
+        assertEquals("New album", AlbumText.suggestName(none, VirtualAlbums(), zone, Locale.ENGLISH))
+        val (albums, change) = VirtualAlbums().create("a", "Goa trip", none, 5)
+        assertTrue(change.created)
+        assertTrue(change.added.isEmpty())
+        assertEquals(1, albums.albums.size)
+        assertEquals("New album 2", AlbumText.suggestName(none, VirtualAlbums().create("b", "New album", none, 5).first, zone, Locale.ENGLISH))
+        assertEquals(0, albums.undo(change).albums.size)
+        assertEquals("Created Goa trip", AlbumText.created("Goa trip"))
+        assertEquals("New album", AlbumText.NEW_ALBUM)
+    }
+
+    @Test
     fun addCopyNamesTheCount() {
         assertEquals("Added 1 item to Goa", AlbumText.added(1, "Goa"))
         assertEquals("Removed 3 items from Goa", AlbumText.removed(3, "Goa"))

@@ -105,7 +105,7 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
             )
         }
         is AlbumAsk.NewAlbum -> NameDialog(
-            title = "New album",
+            title = AlbumText.NEW_ALBUM,
             label = "Album name",
             initial = remember(ask) { AlbumText.suggestName(ask.items, albums) },
             problem = { VirtualAlbums.nameProblem(it, albums) },

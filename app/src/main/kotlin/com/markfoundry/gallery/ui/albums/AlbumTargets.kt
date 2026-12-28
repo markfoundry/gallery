@@ -59,6 +59,12 @@ object FolderTargets {
 object AlbumText {
     fun items(n: Int): String = SizeFormat.items(n)
 
+    /** The Library's "+" and the name dialog's title. */
+    const val NEW_ALBUM = "New album"
+
+    /** After an album was made with nothing in it yet ("+" on the Library tab): "Created Goa trip". */
+    fun created(album: String): String = "Created $album"
+
     /** "Added 3 items to Goa trip". */
     fun added(n: Int, album: String): String = "Added ${items(n)} to $album"
 
