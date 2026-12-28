@@ -237,7 +237,12 @@ fun CloudViewerScreen(
             val isPrivate = facts?.isPrivate != false
             // While the screen is off the player is held where it is ([CloudPlayer.hold]); when it comes back the page is asked again.
             snapshotFlow { if (!started.value) HELD else video?.takeUnless { veil.covers(it, isPrivate) } }.collect { target ->
-                if (target !== HELD) player.bind(target as String?, target != null && target in allowed.value)
+                if (target !== HELD) {
+                    val playing = target as String?
+                    // The phone's own file first (docs/CLOUD_BACKUP.md 13.9), asked off the main thread before the player is given anything.
+                    val phone = playing?.let { library.originals.onPhone(it) }
+                    player.bind(playing, playing != null && playing in allowed.value, phone = phone)
+                }
             }
         }
     }
@@ -308,7 +313,7 @@ fun CloudViewerScreen(
             val allow = id in allowed.value
             val onAllow = {
                 allowed.value = allowed.value + id
-                if (facts.isVideo) player.bind(id, true)
+                if (facts.isVideo) player.allowMetered(id)
             }
             if (facts.isVideo) {
                 CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, returns, chrome, colors, { chrome = !chrome }, onAllow, nav.openBackup)
@@ -395,7 +400,7 @@ private fun CoveredPage(id: String, facts: ViewerFacts, loader: coil3.ImageLoade
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
     val poster = remember(id, facts, paper, ink, returns) {
-        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, isPrivate = true, facts.isVideo, facts.hasThumb, paper, ink, wake = returns)).build()
+        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, isPrivate = true, facts.isVideo, facts.hasThumb, paper, ink, wake = returns, phone = facts.onPhone)).build()
     }
     // The page's kind for its words ("Blurred video"); no name, folder or address of the file is in it.
     val item = remember(id, facts.isVideo) { CloudTiles.coverItem(id, facts.isVideo) }
@@ -444,7 +449,7 @@ private fun CloudPhotoPage(
     val ink = scheme.onSurfaceVariant.toArgb()
     // A private entry is blurred here too until the photo itself has opened ("Opening one shows it"): the sharp thumbnail never goes into the cache.
     val poster = remember(id, facts, paper, ink, allow, returns) {
-        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, false, facts.hasThumb, paper, ink, meteredOk = allow, wake = returns)).build()
+        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, false, facts.hasThumb, paper, ink, meteredOk = allow, wake = returns, phone = facts.onPhone)).build()
     }
     val state = zoom
     LaunchedEffect(state, image) {
@@ -461,6 +466,12 @@ private fun CloudPhotoPage(
         }
         if (!isCurrent || image != null || !awake()) return@LaunchedEffect
         page = PhotoPage.Opening(0, facts.sizeBytes)
+        // The phone's own file first (docs/CLOUD_BACKUP.md 13.9): nothing is asked of the bucket for it; one that does not decode is the bucket's again.
+        library.originals.onPhone(id)?.let { uri -> decodePhone(context, uri, screenPx) }?.let { bitmap ->
+            image = bitmap
+            page = PhotoPage.Shown
+            return@LaunchedEffect
+        }
         val result = library.originals.photo(id, allow) { done, total -> page = PhotoPage.Opening(done, total) }
         page = when (result) {
             is OpenResult.Failed -> CloudViewerModel.noticeFor(result.why, result.refused, result.needBytes, false, facts.sizeBytes)?.let { PhotoPage.Notice(it) } ?: page
@@ -534,6 +545,22 @@ private fun CloudPhotoPage(
             })
             PhotoPage.Shown -> Unit
         }
+    }
+}
+
+/** The phone's own file of a photo ([uri], a content address) decoded at about the screen's size; null when it cannot be read or is not a picture. */
+private suspend fun decodePhone(context: android.content.Context, uri: String, screenPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
+    try {
+        val source = ImageDecoder.createSource(context.contentResolver, android.net.Uri.parse(uri))
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.setTargetSampleSize(sampleSizeFor(info.size.width, info.size.height, screenPx))
+        }.asImageBitmap()
+    } catch (e: java.io.IOException) {
+        null
+    } catch (e: RuntimeException) {
+        null
+    } catch (e: OutOfMemoryError) {
+        null
     }
 }
 
@@ -626,7 +653,7 @@ private fun CloudVideoPage(
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
     val poster = remember(id, facts, paper, ink, allow, returns) {
-        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, true, facts.hasThumb, paper, ink, meteredOk = allow, wake = returns)).build()
+        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, true, facts.hasThumb, paper, ink, meteredOk = allow, wake = returns, phone = facts.onPhone)).build()
     }
     val aspect = when {
         loaded && player.aspect > 0f -> player.aspect
@@ -644,7 +671,8 @@ private fun CloudVideoPage(
         facts.lost -> CloudViewerModel.lostNotice()
         loaded && player.failed -> {
             val f = player.failure ?: ChunkSourceException(OpenWhy.DAMAGED)
-            CloudViewerModel.noticeFor(f.why, f.refused, f.needBytes, true, facts.sizeBytes)
+            // A video that played and stopped at a part not saved on this phone says so for that part.
+            CloudViewerModel.noticeFor(f.why, f.refused, f.needBytes, true, facts.sizeBytes, part = player.renderedId == id)
         }
         else -> null
     }
@@ -666,7 +694,7 @@ private fun CloudVideoPage(
             Notice(notice, colors, onAction = { action ->
                 when (action) {
                     NoticeAction.OPEN_ON_MOBILE_DATA -> onAllow()
-                    NoticeAction.TRY_AGAIN -> player.bind(id, allow)
+                    NoticeAction.TRY_AGAIN -> player.retry()
                     NoticeAction.OPEN_BACKUP -> onOpenBackup()
                 }
             })

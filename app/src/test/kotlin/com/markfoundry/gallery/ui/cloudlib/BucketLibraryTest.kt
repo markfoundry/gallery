@@ -67,8 +67,14 @@ class BucketLibraryTest {
         @Volatile var refuse: CloudWhy? = null,
         @Volatile var phone: FakeRestorePhone? = null,
         val onPhone: Map<String, String> = emptyMap(),
+        /** The phone's own files by object id, as the engine's LocalCopies answers them; every question is recorded. */
+        val copies: Map<String, String> = emptyMap(),
     ) : LibraryParts {
         val readers = CopyOnWriteArrayList<CloudReader>()
+        val asked = CopyOnWriteArrayList<String>()
+        val dates = CopyOnWriteArrayList<(String) -> Long?>()
+        @Volatile var clearedCopies = 0
+        private val local = com.markfoundry.gallery.backup.cloud.library.LocalCopies { id -> asked += id; copies[id] }
 
         override fun open(scope: CoroutineScope): LibraryOpen {
             refuse?.let { return LibraryOpen.Cannot(it) }
@@ -80,9 +86,12 @@ class BucketLibraryTest {
 
         override fun index(reader: CloudReader) = LibraryIndex(reader, SegmentCache(File(dir, SegmentCache.ROOT), reader.stamp) { FREE }, privateFolder = { it == "Private/" })
 
-        override fun thumbs(reader: CloudReader) = ThumbStore(reader, File(dir, ThumbStore.DIR), freeBytes = { FREE })
+        override fun thumbs(reader: CloudReader, takenOf: (String) -> Long?): ThumbStore {
+            dates += takenOf
+            return ThumbStore(reader, File(dir, ThumbStore.DIR), freeBytes = { FREE }, takenOf = takenOf, phone = local)
+        }
 
-        override fun originals(reader: CloudReader, sizeOf: (String) -> Long?) = CloudOriginals(reader, File(dir, "cloud-open"), sizeOf, { FREE })
+        override fun originals(reader: CloudReader, sizeOf: (String) -> Long?) = CloudOriginals(reader, File(dir, "cloud-open"), sizeOf, { FREE }, phone = local)
 
         /** Tier B: the id a backup would give a library file now, here by name. */
         override suspend fun match(reader: CloudReader): LocalMatch? = phone?.let { p -> BucketLibrary.cheapMatch(p, emptyMap()) { s -> onPhone[s.name] ?: "none" } }
@@ -90,6 +99,10 @@ class BucketLibraryTest {
         override fun forgetSaved() {
             File(dir, SegmentCache.ROOT).deleteRecursively()
             ThumbStore.forget(File(dir, ThumbStore.DIR))
+        }
+
+        override fun clearSavedCopies() {
+            clearedCopies++
         }
     }
 
@@ -409,7 +422,8 @@ class BucketLibraryTest {
     fun clearSavedCopiesForgetsTheListAndTheThumbnailsAndTheNextReadFetchesEverything() {
         fill()
         thumb(1)
-        val library = BucketLibrary(Parts())
+        val parts = Parts()
+        val library = BucketLibrary(parts)
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
@@ -417,11 +431,50 @@ class BucketLibraryTest {
         val gets = LibraryKit.segmentGets(rig).size
         runBlocking { library.clearSaved() }
         assertEquals(LibraryState.Idle, library.state.value)
+        assertEquals("the copies of what was opened go too", 1, parts.clearedCopies)
         assertTrue(File(dir, SegmentCache.ROOT + "/x").listFiles().isNullOrEmpty())
         assertTrue(File(dir, ThumbStore.DIR).walkTopDown().none { it.isFile })
         library.read(scope(), allowMetered = false)
         ready(settled(library))
         assertEquals(gets + 3, LibraryKit.segmentGets(rig).size)
+    }
+
+    /** Review of 28 Dec, saved copies: with no session (the bucket cannot be used now) Clear saved copies clears the copies of what was opened too. */
+    @Test
+    fun clearSavedCopiesWithNoSessionClearsTheCopiesOfWhatWasOpened() {
+        val parts = Parts(refuse = CloudWhy.NO_SECRETS)
+        val library = BucketLibrary(parts)
+        library.screenStarted()
+        runBlocking { library.clearSaved() }
+        assertEquals(1, parts.clearedCopies)
+    }
+
+    /**
+     * Saved copies (docs/CLOUD_BACKUP.md 13.9): the screens ask the phone's own file through the visit, for a tile and for a page; the session's first
+     * question (the whole library and the ledger) is asked when it opens, off the main thread, before any tile; the thumbnails get the list's dates.
+     */
+    @Test
+    fun theVisitAsksThePhonesOwnFileWarmsTheFirstQuestionAndPassesTheDates() {
+        fill()
+        val parts = Parts(copies = mapOf(LibraryKit.id(2) to "content://media/external/images/media/2"))
+        val library = BucketLibrary(parts)
+        library.screenStarted()
+        library.read(scope(), allowMetered = false)
+        val s = ready(settled(library))
+        val end = System.currentTimeMillis() + 5_000
+        while (parts.asked.isEmpty() && System.currentTimeMillis() < end) Thread.sleep(10)
+        assertEquals("warmed when the session opened, with no tile asked", listOf(BucketLibrary.WARM_ID), parts.asked.toList())
+        runBlocking {
+            assertEquals("content://media/external/images/media/2", library.thumbs.onPhone(LibraryKit.id(2)))
+            assertEquals("content://media/external/images/media/2", library.originals.onPhone(LibraryKit.id(2)))
+            assertNull(library.thumbs.onPhone(LibraryKit.id(3)))
+        }
+        val takenOf = parts.dates.single()
+        val row = s.rows.indexOf(LibraryKit.id(3))
+        assertEquals(s.rows.takenMs(row), takenOf(LibraryKit.id(3)))
+        assertNull("an id the list does not name", takenOf(LibraryKit.id(99)))
+        library.screenStopped()
+        runBlocking { assertNull("no screen on: no session is opened to ask", library.thumbs.onPhone(LibraryKit.id(2))) }
     }
 
     @Test

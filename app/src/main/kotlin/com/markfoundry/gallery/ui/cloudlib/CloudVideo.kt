@@ -16,12 +16,15 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
+import androidx.media3.datasource.ContentDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.markfoundry.gallery.backup.cloud.library.ChunkSource
 import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
 import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
@@ -98,6 +101,26 @@ object CloudVideoBuffer {
     const val RESTART_MS = 2_000
 }
 
+/**
+ * What the player does with a failure to load (docs/CLOUD_BACKUP.md 13.9): a part not saved on this phone while it is offline, or on mobile data
+ * not allowed, fails at once (the engine says so in under a second), so the page says why instead of a spinner while ExoPlayer tries again; what
+ * was loaded before it still plays. Any other failure is tried again as ExoPlayer does.
+ */
+object CloudVideoErrors {
+    fun atOnce(error: Throwable?): Boolean = CloudViewerModel.chunkFailure(error)?.why.let { it == OpenWhy.OFFLINE || it == OpenWhy.NEEDS_METERED }
+}
+
+/** The phone's own file of a video (docs/CLOUD_BACKUP.md 13.9): only a content address of the phone's media library is played from the phone. */
+object CloudVideoPhone {
+    fun plays(uri: String?): Boolean = uri != null && uri.startsWith("content://media/")
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+private object CloudLoadErrors : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+        if (CloudVideoErrors.atOnce(loadErrorInfo.exception)) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+}
+
 /** The sources of the videos that are open: a handle's address to its [ChunkSource]. The player asks for its source by the address it was given. */
 class CloudVideoSources {
     private val sources = ConcurrentHashMap<String, ChunkSource>()
@@ -170,10 +193,13 @@ class CloudVideoSource(private val sources: CloudVideoSources) : BaseDataSource(
  * The viewer's one player, reading through [CloudVideoSource]: the original is decrypted as ExoPlayer reads it, a chunk at a time, into the engine's
  * own cache, with a client of its own per video that is closed with the handle. Only the settled page's video is loaded. A failure of the source
  * (a chunk that does not pass its check, an offline phone, mobile data not allowed) ends playback with its reason in [failure]; what played stays played.
+ * A video whose own file is on this phone plays from that file ([ContentDataSource], a content address of the media library only), asking nothing of
+ * the bucket; if that file fails, the bucket's copy plays from the same place.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Stable
 class CloudPlayer(context: Context, private val library: CloudLibrary) {
+    private val app = context.applicationContext
     private val sources = CloudVideoSources()
 
     /** A short read-ahead (ExoPlayer's own is about 50 seconds): what is loaded stays close to what is watched, on mobile data too. */
@@ -181,7 +207,7 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
         .setBufferDurationsMs(CloudVideoBuffer.MIN_MS, CloudVideoBuffer.MAX_MS, CloudVideoBuffer.START_MS, CloudVideoBuffer.RESTART_MS)
         .build()
     private val player: ExoPlayer = ExoPlayer.Builder(context)
-        .setMediaSourceFactory(ProgressiveMediaSource.Factory(CloudVideoSource.Factory(sources)))
+        .setMediaSourceFactory(ProgressiveMediaSource.Factory(CloudVideoSource.Factory(sources)).setLoadErrorHandlingPolicy(CloudLoadErrors))
         .setLoadControl(loadControl)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .setHandleAudioBecomingNoisy(true)
@@ -210,6 +236,13 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
     var aspect by mutableFloatStateOf(0f)
         private set
 
+    /** The video plays from the phone's own file, not the bucket. */
+    var fromPhone by mutableStateOf(false)
+        private set
+
+    /** The loaded video's own tap for mobile data. */
+    private var allowMeteredNow = false
+
     init {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -223,6 +256,12 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                val id = loaded
+                // The phone's own file did not play (it went or changed meanwhile): the bucket's copy, from the same place.
+                if (fromPhone && id != null) {
+                    bind(id, allowMeteredNow, durationMs, phone = null, startMs = player.currentPosition.coerceAtLeast(0))
+                    return
+                }
                 failure = CloudViewerModel.chunkFailure(error)
                 failed = true
                 buffering = false
@@ -242,11 +281,13 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
     private var held = false
 
     /**
-     * Loads [id] (null: nothing) and starts it; [allowMetered] is this video's own tap. Loading the same id again starts it over (after "Open on mobile
-     * data"), except after [hold]: then the video is prepared again where it was, paused as it was left.
+     * Loads [id] (null: nothing) and starts it at [startMs]; [allowMetered] is this video's own tap; [phone]: the content address of the same file on
+     * this phone ([CloudVideoPhone.plays]), played instead of the bucket's copy. Loading the same id again starts it over, except after [hold]: then
+     * the video is prepared again where it was, paused as it was left.
      */
-    fun bind(id: String?, allowMetered: Boolean, knownDurationMs: Long = 0) {
-        if (held && id != null && id == loaded && handle != null) {
+    fun bind(id: String?, allowMetered: Boolean, knownDurationMs: Long = 0, phone: String? = null, startMs: Long = 0) {
+        // A video from the phone's own file has no handle: it too goes on from its place.
+        if (held && id != null && id == loaded && (handle != null || fromPhone)) {
             held = false
             failed = false
             failure = null
@@ -266,13 +307,39 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
         positionMs = 0
         durationMs = knownDurationMs
         loaded = id
+        fromPhone = false
+        allowMeteredNow = allowMetered
         if (id == null) return
-        val h = library.originals.video(id, allowMetered)
-        handle = h
-        sources.add(h)
-        player.setMediaItem(PlayerItem.fromUri(h.uri))
+        if (CloudVideoPhone.plays(phone)) {
+            fromPhone = true
+            val local = ProgressiveMediaSource.Factory { ContentDataSource(app) }.createMediaSource(PlayerItem.fromUri(Uri.parse(phone)))
+            player.setMediaSource(local)
+        } else {
+            val h = library.originals.video(id, allowMetered)
+            handle = h
+            sources.add(h)
+            player.setMediaItem(PlayerItem.fromUri(h.uri))
+        }
+        if (startMs > 0) {
+            positionMs = startMs
+            player.seekTo(startMs)
+        }
         player.playWhenReady = true
         player.prepare()
+    }
+
+    /** Try again after a failure: the same video is prepared again where it stopped (what is saved plays with no request). */
+    fun retry() {
+        if (loaded == null || !failed) return
+        failed = false
+        failure = null
+        player.prepare()
+    }
+
+    /** "Open on mobile data" for [id]: loaded again with this video's tap, from where it stopped when it is the one that stopped. */
+    fun allowMetered(id: String) {
+        val at = if (loaded == id) player.currentPosition.coerceAtLeast(0) else 0
+        bind(id, true, if (loaded == id) durationMs else 0, startMs = at)
     }
 
     fun attach(view: android.view.TextureView) = player.setVideoTextureView(view)

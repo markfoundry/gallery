@@ -87,7 +87,7 @@ class CloudLibraryPageTest {
     fun offlineWithASavedListShowsItWithTheDay() {
         val p = page(LibraryState.Offline(list, saved))
         assertEquals(PageKind.GRID, p.kind)
-        assertEquals("Offline. Showing the list saved on this phone on 27 Dec, 14:02.", p.banner?.text)
+        assertEquals("Offline: showing what is saved on this phone (the list as of 27 Dec, 14:02).", p.banner?.text)
         assertEquals(BannerTone.NEUTRAL, p.banner?.tone)
         assertFalse(p.selectEnabled)
     }

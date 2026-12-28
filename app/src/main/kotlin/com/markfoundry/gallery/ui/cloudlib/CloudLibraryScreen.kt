@@ -135,6 +135,8 @@ fun CloudLibraryScreen(
     var selectMode by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var clearing by remember { mutableStateOf(false) }
+    // "Saved copies": the counts, the cap and Clear (docs/CLOUD_BACKUP.md 13.9).
+    var savedSheet by remember { mutableStateOf(false) }
     // The ids a restore was asked for (the sheet of design 1 C reads them): from the bar, or from a tile's TalkBack action.
     var asking by remember { mutableStateOf<List<String>?>(null) }
     // The item whose Info a tile's TalkBack action opened, and whether it was private then.
@@ -214,6 +216,13 @@ fun CloudLibraryScreen(
                                     },
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text(SavedCopiesText.TITLE) },
+                                onClick = {
+                                    menu = false
+                                    savedSheet = true
+                                },
+                            )
                             // Off, with its reason, while a restore is on its card: the restore reads the saved list.
                             val clearOff = CloudLibraryText.clearSavedOff(restoreState.status)
                             DropdownMenuItem(
@@ -371,6 +380,17 @@ fun CloudLibraryScreen(
             },
         )
     }
+    if (savedSheet) {
+        SavedCopiesSheet(
+            clearOff = CloudLibraryText.clearSavedOff(restoreState.status),
+            // The same Clear as the menu's, with its question.
+            onClear = {
+                savedSheet = false
+                clearing = true
+            },
+            onDismiss = { savedSheet = false },
+        )
+    }
     if (clearing) {
         AlertDialog(
             onDismissRequest = { clearing = false },
@@ -417,7 +437,7 @@ private fun tileSource(
             } else {
                 val thumb = CloudThumb(
                     rows.id(row), px, rows.isPrivate(row), rows.isVideo(row), rows.hasThumb(row), paper, ink,
-                    marks = CloudThumbs.marksOf(rows.onPhone(row), rows.lost(row)), older = rows.olderCount(row), wake = wake,
+                    marks = CloudThumbs.marksOf(rows.onPhone(row), rows.lost(row)), older = rows.olderCount(row), wake = wake, phone = rows.onPhone(row),
                 )
                 data(thumb).memoryCacheKey(thumb.cacheKey).diskCachePolicy(CachePolicy.DISABLED)
             }

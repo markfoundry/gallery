@@ -42,7 +42,7 @@ object CloudLibraryText {
 
     const val CLEAR_SAVED = "Clear saved copies"
     const val CLEAR_TITLE = "Clear the saved copies?"
-    const val CLEAR_BODY = "The list and the thumbnails saved on this phone are removed, and read again from the bucket the next time. Nothing in the bucket and no photo on this phone is changed."
+    const val CLEAR_BODY = "The saved copies on this phone are removed: the list, the thumbnails and the copies of the photos and videos you opened. They are read again from the bucket the next time. Nothing in the bucket and no photo on this phone is changed."
     const val CLEAR_CONFIRM = "Clear"
     const val CLEAR_SAVED_WHILE_RESTORE = "Off while there is a restore: it reads the saved list. On its card, stop the restore if it is going, then clear it."
 
@@ -84,8 +84,12 @@ object CloudLibraryText {
     /** The banner over a saved list. */
     fun metered(estimateBytes: Long, locale: Locale = Locale.getDefault()): String = "$METERED_TITLE. ${meteredBody(estimateBytes, locale)}"
 
+    /**
+     * The one line over the tiles while offline (docs/CLOUD_BACKUP.md 13.9): what is saved on this phone opens (the list, the thumbnails and the copies
+     * of what was opened); a tile not saved is the calm "not saved" one, so nothing more is said per tile.
+     */
     fun offline(savedAtMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        if (savedAtMs <= 0) "Offline. Showing the list saved on this phone." else "Offline. Showing the list saved on this phone on ${dateTime(savedAtMs, zone, locale)}."
+        "Offline: showing what is saved on this phone" + savedOn(savedAtMs, zone, locale)
 
     /** "Connections to <host> are off": [host] is the bucket's endpoint when the shell knows it; without it the words say "this bucket". */
     fun connectionsOffTitle(host: String?): String = "Connections to ${host?.takeIf { it.isNotBlank() } ?: "this bucket"} are off"
@@ -103,7 +107,11 @@ object CloudLibraryText {
 
     /** The refused bucket with a saved list under it (it could not be reached): one banner line, the v1 title. */
     fun refusedBanner(why: CloudWhy, savedAtMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        refusedTitle(why) + "." + if (savedAtMs > 0) " Showing the list saved on this phone on ${dateTime(savedAtMs, zone, locale)}." else " Showing the list saved on this phone."
+        refusedTitle(why) + ". Showing what is saved on this phone" + savedOn(savedAtMs, zone, locale)
+
+    /** The end of a banner over what is saved: when the list was saved, when that is known. */
+    private fun savedOn(savedAtMs: Long, zone: ZoneId, locale: Locale): String =
+        if (savedAtMs > 0) " (the list as of ${dateTime(savedAtMs, zone, locale)})." else "."
 
     /** The check of the bucket could not be made, and the saved list is shown. */
     fun notFresh(savedAtMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =

@@ -43,8 +43,9 @@ class CloudLibraryTextTest {
 
     @Test
     fun offlineNamesTheDayOfTheSavedList() {
-        assertEquals("Offline. Showing the list saved on this phone on 27 Dec, 14:02.", CloudLibraryText.offline(saved, utc, uk))
-        assertEquals("Offline. Showing the list saved on this phone.", CloudLibraryText.offline(0, utc, uk))
+        // Saved copies: offline, what is saved on this phone opens (the list, the thumbnails, the copies of what was opened), said once at the top.
+        assertEquals("Offline: showing what is saved on this phone (the list as of 27 Dec, 14:02).", CloudLibraryText.offline(saved, utc, uk))
+        assertEquals("Offline: showing what is saved on this phone.", CloudLibraryText.offline(0, utc, uk))
         assertEquals("Could not check the bucket for new items. Showing the list saved on this phone on 27 Dec, 14:02.", CloudLibraryText.notFresh(saved, utc, uk))
     }
 
@@ -76,7 +77,7 @@ class CloudLibraryTextTest {
         }
         assertEquals("This bucket holds a different backup", CloudLibraryText.refusedTitle(CloudWhy.WRONG_CODE))
         assertEquals(
-            "Could not reach the bucket. Showing the list saved on this phone on 27 Dec, 14:02.",
+            "Could not reach the bucket. Showing what is saved on this phone (the list as of 27 Dec, 14:02).",
             CloudLibraryText.refusedBanner(CloudWhy.NO_CONNECTION, saved, utc, uk),
         )
     }

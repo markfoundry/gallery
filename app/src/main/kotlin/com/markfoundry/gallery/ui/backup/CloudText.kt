@@ -146,6 +146,6 @@ object CloudText {
 
     fun forgetDialog(name: String): String =
         "${AppInfo.NAME} forgets $name on this phone: its key, the recovery code and the master key, the notes of what was copied, what was waiting to be added to the bucket's index, " +
-            "and the Cloud library's saved list and thumbnails. A restore that has not finished stops there: what it put back stays, and the hidden files it " +
+            "and the Cloud library's saved list, thumbnails and copies of the photos and videos you opened. A restore that has not finished stops there: what it put back stays, and the hidden files it " +
             "had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the bucket. Without your written copy of the code the backup cannot be opened again."
 }

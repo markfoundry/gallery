@@ -116,9 +116,12 @@ class CloudVeilTest {
     fun theSettledPagesVideoIsBoundOnlyWhileTheVeilDoesNotCoverIt() {
         val text = source("ui/cloudlib/CloudViewer.kt")
         assertTrue(Regex("""snapshotFlow \{ if \(!started\.value\) HELD else video\?\.takeUnless \{ veil\.covers\(it, isPrivate\) \} \}""").containsMatchIn(text))
-        // Every other bind is a button on a page that is drawn only when it is not covered (Open on mobile data, Try again).
-        val binds = SourceScan.calls(text, "player.bind").map { it.second.first() }
-        assertEquals(listOf("target as String?", "id", "id"), binds)
+        // The one bind is the settled page's (the target above); the other ways in are buttons on a page drawn only when it is not covered (Open on
+        // mobile data, Try again).
+        assertEquals(listOf("playing"), SourceScan.calls(text, "player.bind").map { it.second.first() })
+        assertTrue(text.contains("val playing = target as String?"))
+        assertEquals(listOf("id"), SourceScan.calls(text, "player.allowMetered").map { it.second.first() })
+        assertEquals(1, SourceScan.calls(text, "player.retry").size)
     }
 
     /** Info names the file and its folder: off on a covered page, and closed when the page is covered again. */
