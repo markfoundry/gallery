@@ -473,7 +473,7 @@ secret is a password field with a show toggle, never in a log (`LogHygieneTest`)
 
 - **The provider, or anyone with a copy of the bucket, cannot read** a photo, a thumbnail, a name, a folder, a date, a
   mime type, a dimension or a private flag: all encrypted. They **can see**: how many objects there are, each one's size,
-  when each was written, **the prefix you typed (it is part of the address of every request, on every path a request takes: the provider sees it, the network on the way does not because the connection is encrypted, and the app does not encrypt it; the consent sheet, the page, the app's own privacy statement (Settings > Privacy, and the model consent sheet), the README, PRIVACY.md and both privacy policies say so)**, and the request pattern. **Sizes are exact: no padding is added in version 1**
+  when each was written, **the prefix you typed (it is part of the address of every request, on every path a request takes: the provider sees it, the network on the way does not because the connection is encrypted, and the app does not encrypt it; the consent sheet, the page, the app's own privacy statement (Settings > Privacy, and the model consent sheet), the README, PRIVACY.md and both privacy policies say so)**, and the request pattern: when a backup runs and what it writes, and, since phase 2 (section 13), **which objects are read and when**: the thumbnails of the tiles you scroll past in the Cloud library, each original you open or restore, and for a video which chunks, so roughly which part was watched (a seek reads the window at the new place). The consent sheet and its row ("Connect to this bucket"), the Back up page's privacy line, PRIVACY.md, the README and both privacy policies say so; reading back goes under the same switch as the backups. **Sizes are exact: no padding is added in version 1**
   (the length of an object is its file size plus a fixed overhead, so a video is told from a photo and a size can be matched
   against a known file). This is an **accepted leak**; a version 2 format can add a padded size (Padme) later.
 - **Backblaze B2 facts this design is built around** (Backblaze documents them; the first run on a real bucket is what
@@ -781,7 +781,8 @@ What wave 4 added on top of 13.1 to 13.5, and what it checked.
   `BackupScheduler.stopAndWait`): a restore holds the flag the backup's stop waits for, 30 s for nothing otherwise. The Stop using dialog names
   the library's saved list and thumbnails and an unfinished restore.
 - **Launch route** `cloud-library` (`AppLaunch.ROUTES`), opened over the Back up page. **Not done here:** the restore's notification
-  (`RestoreNotifier`, in `restore/RestoreWorker.kt`) still opens the app as it was; it needs `AppLaunch.intent(context, AppLaunch.ROUTE_CLOUD_LIBRARY)`.
+  (`RestoreNotifier`, in `restore/RestoreWorker.kt`) still opens the app as it was; it needs `AppLaunch.intent(context, AppLaunch.ROUTE_CLOUD_LIBRARY)`
+  (done in 13.7).
 - **Privacy rows**: every place that says what notifications and background work are for (the Privacy page, `PRIVACY.md`, the README, the
   policy, both site pages, `docs/play/PERMISSIONS.md`) names a restore from a cloud backup, and `PrivacyClaimsTest` holds them to it.
 - **Shared files changed**: `GalleryApp.kt`, `AppLaunch.kt`, `ui/AppRoot.kt`, `ui/backup/BackupEntry.kt`, `ui/backup/BackupPageText.kt`,
@@ -829,3 +830,82 @@ pages, ranged reads and their latency, the `INTERACTIVE_TRIES` rule under real 5
 switches between Wi-Fi and mobile data; thumbnails and Select all with thousands of items over real latency; Stop using while a real restore holds
 the flag (the 30 s wait the stop order avoids).
 
+### 13.7 The fix round: engine and restore
+
+What three reviews found in the engine and the restore, and what changed. Every change has a JVM test that fails without it (mutation-checked:
+79 mutants, all killed). Nothing here was seen on a phone or an emulator: the restore notification's tap, the late-start pause and the
+Continue that lands while the run before is still ending are checked in code only.
+
+- **Names only from a list read whole** (`LibraryIndex.entryOrThrow`): a part that cannot be opened, or a list that was not read, throws; the
+  screens' `entry()` still answers null. The restore's list (`LibraryRestoreList`) stops a run with the bucket's reason (`CloudUnavailable`), and
+  a list the network withholds pauses it for the network (`ListUnreachable`: offline, mobile data not allowed, no answer), also for an id the
+  saved list does not name. The paused notice says "the connection" when mobile data was allowed.
+- **The listing**: cut at a token it gave before, at 20 pages or at 10,000 segments (the list is then not whole and the saved copies stay); a size
+  no sealed segment can have is not fetched; a body over the limit is remembered (manifest `big`) and not fetched again at that size; a saved
+  copy is read only at its listed size; the manifest and the sweep come after the fetches, so an interrupted visit is not read as damage later.
+- **The segment cache**: a `stamp` file beside `list.json` (a damaged `list.json` under the same stamp keeps the copies); every write beside a
+  file has a name of its own (`<name>.<process>-<n>.tmp`), and a sweep removes only another process's.
+- **The network rule before every request**: before every photo window and video window (a photo opened on Wi-Fi does not go on over mobile
+  data); before the restore's repository check; and the repository check (`CloudReader.checkRefusal`) before the first thumbnail or original
+  of a session, so another backup or a newer format says so instead of "damaged". A thumbnail asks it inside its lane (a tile that
+  scrolled away asks nothing); a video asks it outside its lock (a close never waits).
+- **Closing**: a scope's end closes the reader at once and wipes its keys on a thread of its own; a far seek's abandoned client stops at its
+  next look, even inside a `Retry-After` wait.
+- **Thumbnails**: a trim goes down to 90% of the cap, each file read once.
+- **Restore, the ledger row**: saved with the row as published (`shown`: media id, size, modified time); a resume records it only when the row
+  is still exactly that, and a kill between the publish and its save gives no row (the next backup uploads that file once more, never an
+  edit left out). The cross-run hash set is gone: a restored file deleted since does not make a later entry of the same bytes "on this phone".
+- **Restore, the sheet**: the counts come from the library's rows (on this phone or not, sizes), so a selection of thousands needs no look-up
+  per id; the screens pass the rows (`PhoneRestoreQueue(context, details, rows)`).
+- **Restore, the tap**: Restore, Continue and Try again refuse on a network the restore may not use (`RestoreQueue.networkNow`), and the work
+  carries the tap's time: work that starts more than a minute after it with no screen showing pauses for the network and transfers nothing.
+- **Restore, the queue file**: only `content://media/` Uris, and a Uri for every row being written or shown, or it is no queue; a save never
+  makes a removed queue again (`QueueGone`, a quiet end with nothing said); a hidden row whose Uri could not be saved goes at once.
+- **Stop using**: `RestoreScheduler.stopAndWait` answers whether the run left, and a run that did not leave is not waited for twice.
+  `CloudStores.forgetNow` stops once and answers `DONE`, `NO_ROOM` or `RESTORE_RUNNING` (nothing forgotten but on `DONE`; `forget` keeps its
+  Boolean); `forgetLedger` throws when the run did not stop, so a setup keeps nothing; `forgetLocal` goes on (it runs after the setup's point
+  of no return, and a stopped run writes no ledger row and saves no removed queue). A run tells the card its state only while no newer tap,
+  Clear or Stop using owns the queue.
+- **The worker**: no foreground update for stopped work; a new run clears the "Restore done" line; a Continue that lands while the run before
+  is still ending starts nothing and leaves the queue as what is true (a stop stays a stop, a run being stopped is paused); the notification's
+  tap opens the Cloud library (`AppLaunch.ROUTE_CLOUD_LIBRARY`, request code 5).
+- **Not changed**: Free up space cannot show its backup words during a restore (a restore exists only for a cloud destination, which Free up
+  space refuses first). A list that is not whole still pauses a run as `PAUSED_SYSTEM`; no status fits it better without a new one.
+
+### 13.8 The fix round: screens, privacy and words
+
+What the same reviews found in the screens, and what changed. Every change has a JVM test that fails without it (mutation-checked: 94
+mutants, all killed but one equivalent one, whose redundant line was removed). Seen on emulator-5556 (Android 15) with the integration harness unless marked "code".
+
+- **The viewer's cover** (`CloudVeil`, docs/PRIVATE-BLUR.md): the item opened by a tap is pinned when the viewer opens (none after the process
+  ended); a private page reached by swiping shows the blurred thumbnail with "Blurred. Tap to show", opens no original, plays no video and offers
+  no Info until shown. Seen: swiping from a normal photo onto a private photo and a private video (both covered, no decoder started until the tap;
+  this emulator has no Vault, so the tap showed at once and the lock was not seen). An entry whose list is not read yet asks the folders marked
+  now. Seen after a kill: the restored viewer covered a photo of a folder marked since.
+- **Screen off**: a video holds (the player lets go of its source and keeps its place; seen: the decoder released, nothing read while off), no
+  new session opens while no screen of the visit is on, the player's buffer is 4 to 10 s; seen on a normal video: back at its place (0:03),
+  paused, and Play went on from there. A photo whose open was cut short opens again on return (seen).
+- **The grid**: tiles are made again only when the list, the chip or the failed items change (code); the screen made again after the viewer
+  starts on the tiles and the chip it was left on (seen: no "Nothing here" frame, the Videos chip kept); tiles not made yet draw nothing; a
+  "not now" tile is never kept in the loader's memory and is asked again after the screen comes back (code); a list read again keeps the chosen
+  tiles it still has (code).
+- **TalkBack on a tile** (code): Restore only while the bar's Restore is on; Info opens the Info sheet over the grid, holding the secure window
+  for a private entry, and is not offered for a private entry while "Blur also in the viewer" is on.
+- **Restore** (`RestoreQueue.networkNow`): the sheet queues nothing offline or on mobile data without its switch, nor when the destination does
+  not open as the run opens it, and says why above its button (at font 2.0 the words were first at the end of the scrolled facts, off screen;
+  after the move seen offline in Classic and Dot at font 2.0). Continue and Try again say why instead of changing nothing (seen offline, Classic
+  1.0 and 2.0, Dot 2.0, where the words now take the card's mono face). Every card that is not going has Clear (pauses, Cannot tell, No room),
+  and a refusal has Continue (seen: a pause for the network). Clear saved copies is off with its reason while a restore is on its card (seen,
+  Classic 1.0 and Dot 2.0). The visit's queue counts from the rows shown.
+- **Stop using** (code): a restore that did not stop ends it with "The restore did not stop. Try again." before the backup's stop, and so does
+  `forgetNow`'s `RESTORE_RUNNING`; a new setup's `stopRun` keeps nothing then.
+- **The viewer's words**: a page refused for the recovery code or for a newer format says which (code).
+- **The launch route**: with no bucket set up it opens nothing, not even the Back up page (code). With one, seen at a cold start and on the
+  running app with the notification's flags (`AppLaunch.FLAGS`).
+- **The harness** (debug): a normal photo and a private video beside the private photo, and a `blur` probe (`--ez on false` to unmark; `clean`
+  unmarks too).
+- **Found, not changed here**: a folder marked while a visit is open counts only from the next read (the rows' private flag is made at the
+  merge and the rows carry no folder; seen: a swipe opened such a photo sharp; by the code the grid's tiles read the same flag); `CloudSetupFlow`
+  words a restore that did not stop as "no room" (`COULD_NOT_KEEP`).
+- **Not seen**: the lock on a reveal (no Vault), the mobile-data words (no cellular data on this emulator), TalkBack itself, a tile asked while
+  the screen went off (thumbnails came from the saved copies at once).

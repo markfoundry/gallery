@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 
@@ -160,6 +161,9 @@ object CloudLibraryPage {
 class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val rowOfTile: Map<Long, Int>) {
     fun rowOf(tileId: Long): Int = rowOfTile[tileId] ?: -1
 
+    /** No tile under the chip, once made: "Nothing here". [EMPTY] are the tiles not made yet, which say nothing. */
+    val nothingHere: Boolean get() = items.isEmpty() && this !== EMPTY
+
     /** The object ids of the tiles in order (what the viewer pages over). */
     val ids: List<String> by lazy(LazyThreadSafetyMode.NONE) { items.map { rows.id(rowOfTile.getValue(it.id)) } }
 
@@ -186,10 +190,27 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
     companion object {
         val EMPTY = CloudTiles(LibraryRows.EMPTY, emptyList(), emptyMap())
 
+        /**
+         * The stand-in a covered page of the viewer is drawn for (`BlurredViewerPage` reads only whether it is a video): no name, folder, date or
+         * address of the file; never in a grid.
+         */
+        fun coverItem(objectId: String, isVideo: Boolean): MediaItem = MediaItem(
+            id = tileId(objectId), isVideo = isVideo, mime = "", name = "", takenMs = 0, dateSource = DateSource.UNKNOWN, sizeBytes = 0,
+            width = 0, height = 0, durationMs = 0, bucket = "", relativePath = "", favorite = false,
+        )
+
         /** A negative id made from the first 63 bits of the object id's hex (the Vault's rule); an id that is not hex still gets a stable one. */
         fun tileId(objectId: String): Long {
             val bits = objectId.take(16).toULongOrNull(16)?.toLong() ?: objectId.hashCode().toLong()
             return bits or Long.MIN_VALUE
+        }
+
+        /** The chosen tiles [selected] that [rows] still has: a list read again keeps the choice. None when there is no list. */
+        fun stillThere(selected: Set<Long>, rows: LibraryRows): Set<Long> {
+            if (selected.isEmpty()) return selected
+            val live = HashSet<Long>(rows.size * 2)
+            for (i in 0 until rows.size) live += tileId(rows.id(i))
+            return selected.filterTo(HashSet()) { it in live }
         }
 
         fun of(rows: LibraryRows, filter: LibraryFilter, notRestored: Set<String> = emptySet()): CloudTiles {
@@ -220,6 +241,45 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
     }
 }
 
+/** What a tile offers TalkBack besides opening it (nothing needs a long press). */
+enum class TileAction { RESTORE, INFO }
+
+object TileActions {
+    /**
+     * Restore while Restore is on (the list of this visit is complete, [selectEnabled], as the bar's) and the bucket has the item ([lost] false). Info
+     * opens the sheet the viewer shows, except for a [isPrivate] item while "Blur also in the viewer" is on ([blurInViewer]): there the viewer covers
+     * even the photo opened and a tap shows it, so the name and folder are not offered here without it (opening the tile goes to that cover).
+     */
+    fun of(lost: Boolean, isPrivate: Boolean, selectEnabled: Boolean, blurInViewer: Boolean): List<TileAction> = buildList {
+        if (selectEnabled && !lost) add(TileAction.RESTORE)
+        if (!(isPrivate && blurInViewer)) add(TileAction.INFO)
+    }
+}
+
+/**
+ * The tiles last drawn in this visit, what they were made of, and the chip on. The library screen is made again after a trip to the viewer: its
+ * first frame shows these (when the list is the same one) instead of no tiles at all, which read as "Nothing here" until the new ones were made,
+ * and it opens on the chip it was left on. Kept by the visit; written on the main thread.
+ */
+class LastTiles {
+    @Volatile private var made: Pair<TilesOf, CloudTiles>? = null
+    var filter: LibraryFilter = LibraryFilter.ALL
+
+    /** The tiles made for [of] earlier in this visit, or null. */
+    fun of(of: TilesOf): CloudTiles? = made?.takeIf { it.first == of }?.second
+
+    fun keep(of: TilesOf, tiles: CloudTiles) {
+        made = of to tiles
+    }
+}
+
+/** What a set of tiles is made of: the list (the very same one, not an equal one), the chip, and the items that failed to restore. */
+class TilesOf(val rows: LibraryRows, val filter: LibraryFilter, val failed: List<String>) {
+    override fun equals(other: Any?): Boolean = other is TilesOf && other.rows === rows && other.filter == filter && other.failed == failed
+
+    override fun hashCode(): Int = (System.identityHashCode(rows) * 31 + filter.hashCode()) * 31 + failed.hashCode()
+}
+
 /**
  * The screen's state holder: the page for the library's state, the tiles for the chip chosen, and the taps (Use mobile data this time, Try again).
  * [scope] is the screen's own, for what it shows; what it reads lives in a scope of its own between [start] and [stop] (the screen on and off), so
@@ -233,12 +293,18 @@ class CloudLibraryController(
     private val scope: CoroutineScope,
     private val host: () -> String? = { null },
     private val readContext: CoroutineContext = Dispatchers.Main.immediate,
+    // "Use mobile data this time" was tapped earlier in this visit (on the library before a trip to the viewer): the thumbnails keep its rule.
+    allowedBefore: Boolean = false,
+    private val last: LastTiles = LastTiles(),
 ) {
     private var reads: CoroutineScope? = null
-    private val allow = MutableStateFlow(false)
-    private val chosen = MutableStateFlow(LibraryFilter.ALL)
 
-    /** Mobile data was allowed for this visit (the tap lasts until the screen is left). */
+    /** This screen's own tap: a read asks with it (the visit's tap holds in the library itself, so the list is not read again for it). */
+    private var tapped = false
+    private val allow = MutableStateFlow(allowedBefore)
+    private val chosen = MutableStateFlow(last.filter)
+
+    /** Mobile data was allowed for this visit (the tap lasts until the library is left): the thumbnails' rule, and their two lanes. */
     val allowMetered: StateFlow<Boolean> get() = allow
     val filter: StateFlow<LibraryFilter> get() = chosen
 
@@ -246,11 +312,18 @@ class CloudLibraryController(
         .map { CloudLibraryPage.of(it, host()) }
         .stateIn(scope, SharingStarted.Eagerly, CloudLibraryPage.of(library.state.value, host()))
 
-    /** The tiles of the page under the chip chosen, made off the main thread and only for the newest list (a read that goes on sends many). */
-    val tiles: StateFlow<CloudTiles> = combine(page, chosen, restore.state) { p, f, r -> Triple(p.rows, f, r.failedIds) }
-        .mapLatest { (rows, f, failed) -> CloudTiles.of(rows, f, failed.toSet()) }
+    /**
+     * The tiles of the page under the chip chosen, made off the main thread and only for the newest list (a read that goes on sends many). Made again
+     * only when the list, the chip or the failed items change: a restore's progress (every file) or a read's count must not make a new grid source,
+     * which would start every tile's picture again. The first ones are those this visit drew last ([LastTiles]) when made of the same.
+     */
+    val tiles: StateFlow<CloudTiles> = combine(page, chosen, restore.state) { p, f, r -> TilesOf(p.rows, f, r.failedIds) }
+        .distinctUntilChanged()
+        .mapLatest { of -> of to (last.of(of) ?: CloudTiles.of(of.rows, of.filter, of.failed.toSet())) }
         .flowOn(Dispatchers.Default)
-        .stateIn(scope, SharingStarted.Eagerly, CloudTiles.EMPTY)
+        .onEach { (of, made) -> last.keep(of, made) }
+        .map { it.second }
+        .stateIn(scope, SharingStarted.Eagerly, last.of(TilesOf(page.value.rows, chosen.value, restore.state.value.failedIds)) ?: CloudTiles.EMPTY)
 
     /**
      * Changes each time the list goes between "the bucket cannot be asked now" (offline, mobile data not allowed, refused) and a state that asks it: a tile
@@ -279,18 +352,20 @@ class CloudLibraryController(
 
     private fun read() {
         val scope = reads ?: return
-        library.read(scope, allow.value)
+        library.read(scope, tapped)
     }
 
     fun tryAgain() = read()
 
     fun useMobileData() {
+        tapped = true
         allow.value = true
         read()
     }
 
     fun choose(filter: LibraryFilter) {
         chosen.value = filter
+        last.filter = filter
     }
 
     /** What a banner's or a message's button does; Open Back up is the shell's. */

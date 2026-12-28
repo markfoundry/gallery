@@ -19,6 +19,18 @@ class AppLaunchTest {
         assertEquals(Route.CLOUD_LIBRARY, AppLaunch.routeOf("cloud-library"))
     }
 
+    /** Review of 28 Dec: any app can ask for the Cloud library route; with no bucket set up it opened the Back up page under it. */
+    @Test
+    fun theCloudLibraryRouteOpensNothingWithoutABucketSetUp() = kotlinx.coroutines.runBlocking {
+        assertTrue(AppLaunch.opens(AppLaunch.ROUTE_CLOUD_LIBRARY) { true })
+        assertFalse(AppLaunch.opens(AppLaunch.ROUTE_CLOUD_LIBRARY) { false })
+        assertTrue("the others are not asked", AppLaunch.opens(AppLaunch.ROUTE_FREEUP) { error("not asked") })
+        val root = java.io.File("src/main/kotlin/com/markfoundry/gallery/ui/AppRoot.kt").readText()
+        val gate = root.indexOf("if (AppLaunch.opens(launchRoute) { CloudLibraryGate.shownNow(context) }) {")
+        assertTrue("asked before anything is opened", gate >= 0 && gate < root.indexOf("if (launchRoute == Route.CLOUD_LIBRARY) nav.navigate(Route.BACKUP)"))
+        assertTrue(root.indexOf("nav.navigate(launchRoute) { launchSingleTop = true }") > gate)
+    }
+
     @Test
     fun aRouteOfAnyOtherNameIsIgnored() {
         // The extra comes in an intent: only a screen the app itself asks for in a notification is ever opened.

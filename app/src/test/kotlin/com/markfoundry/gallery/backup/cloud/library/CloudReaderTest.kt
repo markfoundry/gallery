@@ -227,6 +227,29 @@ class CloudReaderTest {
     }
 
     @Test
+    fun aScopeThatEndsWhileAKeyIsInUseIsNotHeldUpByTheClose() {
+        // A screen's scope is cancelled on the main thread; a thumbnail is being opened with the key on another one.
+        val r = rig.reader()
+        val inUse = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val user = Thread { r.withKeys { inUse.countDown(); release.await() } }.also { it.isDaemon = true; it.start() }
+        inUse.await()
+        val job = Job()
+        r.closeWith(job)
+        val ender = Thread { job.cancel() }.also { it.isDaemon = true; it.start() }
+        try {
+            ender.join(2_000)
+            assertFalse("the end of the scope returns at once, while the key is in use", ender.isAlive)
+            assertTrue(r.closed)
+            assertTrue("nothing more is asked of the bucket", runCatching { r.reads.listAll("x/") }.exceptionOrNull() is InterruptedIOException)
+        } finally {
+            release.countDown()
+        }
+        user.join(5_000)
+        assertTrue(runCatching { r.withMaster { it.copyOf() } }.exceptionOrNull() is InterruptedIOException)
+    }
+
+    @Test
     fun theNetworkRuleIsAskedWhenARequestIsAbout() {
         var link = Link.UNMETERED
         rig.reader(link = { link }).use { r ->

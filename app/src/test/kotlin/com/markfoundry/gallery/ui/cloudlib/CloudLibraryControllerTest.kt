@@ -80,6 +80,22 @@ class CloudLibraryControllerTest {
         assertEquals(listOf(false, true, true), library.reads.map { it.second })
     }
 
+    /**
+     * The library screen is made again after a trip to the viewer: a tap given before in the visit keeps the thumbnails' rule (two lanes on mobile
+     * data), and the read does not ask with it again (the visit holds it, so the list is not read again for it).
+     */
+    @Test
+    fun aTapGivenEarlierInTheVisitKeepsTheThumbnailsRuleWithoutReadingTheListAgain() {
+        val library = FakeLibrary(ready)
+        val c = CloudLibraryController(library, FakeQueue(), screen, readContext = Dispatchers.Unconfined, allowedBefore = true)
+        c.start()
+        assertTrue(c.allowMetered.value)
+        assertEquals(listOf(false), library.reads.map { it.second })
+        val routes = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudRoutes.kt" }.second)
+        assertTrue("the route gives the screen the visit's tap", routes.contains("meteredAllowed = visit.library.meteredAllowed,"))
+        assertFalse(controller(FakeLibrary(ready)).allowMetered.value)
+    }
+
     @Test
     fun openBackUpIsTheShellsAndTryAgainReads() {
         val library = FakeLibrary()
@@ -115,6 +131,88 @@ class CloudLibraryControllerTest {
         c.choose(LibraryFilter.VIDEOS)
         assertEquals(listOf(testId(1)), await { c.tiles.first { it.items.size == 1 } }.ids)
         assertSame(list, c.tiles.value.rows)
+    }
+
+    /** Review of 28 Dec: the screen made again after the viewer started on no tiles, which read as "Nothing here / Show all" for a moment. */
+    @Test
+    fun theScreenMadeAgainInTheVisitStartsOnTheTilesAndTheChipItWasLeftOn() {
+        val library = FakeLibrary(ready)
+        val last = LastTiles()
+        fun again() = CloudLibraryController(library, FakeQueue(), screen, readContext = Dispatchers.Unconfined, last = last)
+        val first = again()
+        first.choose(LibraryFilter.VIDEOS)
+        val made = await { first.tiles.first { it.items.size == 1 } }
+        val second = again()
+        assertSame("its first tiles, before anything is made", made, second.tiles.value)
+        assertEquals(LibraryFilter.VIDEOS, second.filter.value)
+        Thread.sleep(100)
+        assertSame("and they are not made again", made, second.tiles.value)
+        // Another list (read again meanwhile): nothing of the old one is shown.
+        val other = rowsOf(row(5, mime = "video/mp4"))
+        library.flow.value = LibraryState.Ready(other, LibraryHealth(), 2L, fresh = true)
+        val third = again()
+        assertTrue(third.tiles.value === CloudTiles.EMPTY || third.tiles.value.rows === other)
+        assertEquals(listOf(testId(5)), await { third.tiles.first { it.rows === other } }.ids)
+    }
+
+    /** Review of 28 Dec: a tile's Restore ignored that Restore is off until the list is complete, and its Info opened the viewer. */
+    @Test
+    fun aTilesTalkBackActionsFollowRestoreAndOpenInfoInPlace() {
+        assertEquals(listOf(TileAction.RESTORE, TileAction.INFO), TileActions.of(lost = false, isPrivate = false, selectEnabled = true, blurInViewer = false))
+        assertEquals("Restore is off until the list is complete", listOf(TileAction.INFO), TileActions.of(lost = false, isPrivate = false, selectEnabled = false, blurInViewer = false))
+        assertEquals(listOf(TileAction.INFO), TileActions.of(lost = true, isPrivate = false, selectEnabled = true, blurInViewer = false))
+        assertEquals("a private item's Info, as the photo opened", listOf(TileAction.RESTORE, TileAction.INFO), TileActions.of(lost = false, isPrivate = true, selectEnabled = true, blurInViewer = false))
+        assertEquals("covered in the viewer: no name or folder here", listOf(TileAction.RESTORE), TileActions.of(lost = false, isPrivate = true, selectEnabled = true, blurInViewer = true))
+        assertEquals(listOf(TileAction.INFO), TileActions.of(lost = false, isPrivate = false, selectEnabled = false, blurInViewer = true))
+        val text = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
+        assertTrue(text.contains("TileActions.of(rows.lost(row), rows.isPrivate(row), selectEnabled, blurInViewer)"))
+        assertTrue(text.contains("tiles, loader, paper, ink, wake, page.selectEnabled, settings.blurInViewer,"))
+        assertTrue("Info opens the sheet in place", text.contains("onInfo = { info = it },") && text.contains("CloudInfoSheet(") && !text.contains("nav.openViewer(tiles.ids, tiles.indexOfObject"))
+        assertTrue("the sheet's own Restore follows the bar's", text.contains("onRestore = if (page.selectEnabled) {"))
+        val sheet = text.substringAfter("info?.let { id ->").substringBefore("ModalBottomSheet(")
+        assertTrue("a private item's sheet holds the secure window", sheet.contains("if (row >= 0 && tiles.rows.isPrivate(row)) VaultSecureWindow()"))
+    }
+
+    /** Review of 28 Dec: coming back after more than a minute read the list again, and its Reading page cleared the choice. */
+    @Test
+    fun aListReadAgainKeepsTheChosenTilesItStillHas() {
+        val chosen = CloudTiles.of(list, LibraryFilter.ALL).items.map { it.id }.toSet()
+        assertEquals(chosen, CloudTiles.stillThere(chosen, list))
+        val after = rowsOf(row(0), row(2), row(7))
+        assertEquals(setOf(CloudTiles.tileId(testId(0)), CloudTiles.tileId(testId(2))), CloudTiles.stillThere(chosen, after))
+        assertEquals(emptySet<Long>(), CloudTiles.stillThere(chosen, com.markfoundry.gallery.backup.cloud.library.LibraryRows.EMPTY))
+        val text = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
+        assertFalse("the Reading page does not clear it", text.contains("selection.clear() }"))
+        assertTrue(text.contains("LaunchedEffect(page.rows) {") && text.contains("CloudTiles.stillThere(asked, page.rows)") && text.contains("it in kept || it !in asked"))
+    }
+
+    @Test
+    fun tilesNotMadeYetSayNothingAndAChipWithNoTileSaysNothingHere() {
+        assertFalse(CloudTiles.EMPTY.nothingHere)
+        assertFalse(CloudTiles.of(list, LibraryFilter.ALL).nothingHere)
+        assertTrue(CloudTiles.of(list, LibraryFilter.NOT_RESTORED).nothingHere)
+        val screenText = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
+        assertTrue(screenText.contains("PageKind.GRID -> if (tiles.nothingHere) {") && screenText.contains("} else if (tiles.items.isNotEmpty()) {"))
+        val routes = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudRoutes.kt" }.second)
+        assertTrue("the visit keeps them", routes.contains("lastTiles = visit.lastTiles,"))
+    }
+
+    /** A restore's progress comes with every file and a read's count with every part: neither makes the tiles again (a new grid source would start every tile's picture again). */
+    @Test
+    fun aRestoreProgressTickOrAReadsCountDoesNotMakeTheTilesAgain() {
+        val library = FakeLibrary(ready)
+        val queue = FakeQueue(RestoreState(RestoreStatus.GOING, total = 10, bytesTotal = 100))
+        val c = controller(library, queue)
+        val made = await { c.tiles.first { it.items.size == 3 } }
+        for (n in 1..20) queue.flow.value = queue.flow.value.copy(bytesDone = n * 5L, restored = n / 2)
+        Thread.sleep(200)
+        assertSame("the same tiles while the restore goes", made, c.tiles.value)
+        library.flow.value = LibraryState.Reading(1, 4, list)
+        Thread.sleep(100)
+        assertSame("a read that goes on with the same list", made, c.tiles.value)
+        // What does make them again: an item that failed (the Not restored chip's list).
+        queue.flow.value = queue.flow.value.copy(status = RestoreStatus.DONE, failedIds = listOf(testId(2)))
+        assertFalse(await { c.tiles.first { it !== made } } === made)
     }
 
     @Test

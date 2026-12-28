@@ -122,4 +122,59 @@ class RestoreThenBackupTest {
         assertNotEquals(before, writes())
         assertEquals(0, backup(phone, ledger).copied)
     }
+
+    @Test
+    fun aFileEditedAfterItsPublishAndBeforeItsLedgerRowIsUploadedByTheNextBackup() {
+        val first = FakeRestorePhone()
+        val pa = Random(1).nextBytes(CloudChunks.CHUNK + 300)
+        first.add("IMG_1.jpg", pa, modifiedMs = 1_700_000_000_000)
+        assertEquals(1, backup(first, MemoryLedger()).copied)
+        val entries = rig.indexEntries().associateBy { it.id }
+        // The process dies after the publish: before the step is saved, before the ledger row is written, or after it. The user then edits the
+        // photo in this app (new bytes and time), and the restore goes on.
+        for ((k, killAt) in listOf("the save after the publish", "the ledger row", "the save after the ledger row").withIndex()) {
+            rig.stateFile.delete()
+            rig.journal.delete()
+            val phone = FakeRestorePhone().also { it.nowMs = 1_850_000_000_000L }
+            val ledger = MemoryLedger()
+            val reader = rig.reader()
+            val bucket = ChunkBucket(reader)
+            val file = File(tmp.newFolder(), RestoreQueueFile.FILE_NAME)
+            RestoreQueueFile(file, reader.stamp).begin(entries.keys.map { it to entries.getValue(it).size }, allowMetered = false)
+            var published = false
+            var recorded = false
+            phone.onEvent = { if (it == "publish") published = true }
+            val dyingQueue = RestoreQueueFile(file, reader.stamp, writer = { f, bytes ->
+                if ((killAt == "the save after the publish" && published) || (killAt == "the save after the ledger row" && recorded)) throw com.markfoundry.gallery.backup.SimulatedKill()
+                RestoreQueueFile.writeSynced(f, bytes)
+            })
+            val dyingLedger = object : LedgerSide {
+                override fun records() = ledger.records(rig.targetId)
+
+                override fun record(record: com.markfoundry.gallery.domain.BackupRecord) {
+                    if (killAt == "the ledger row") throw com.markfoundry.gallery.backup.SimulatedKill()
+                    ledger.record(rig.targetId, record)
+                    recorded = true
+                }
+            }
+            try {
+                RestoreEngine(dyingQueue, bucket, phone, dyingLedger, { entries[it] }, bucket::idOf, running = BackupRunning(), now = { clock++ }).run()
+                throw AssertionError("$killAt: the process was to die")
+            } catch (_: com.markfoundry.gallery.backup.SimulatedKill) {
+            }
+            val shown = phone.copiesOf(pa).single()
+            // The same size (a turn of a JPEG can keep it): the bucket's own check of lengths cannot tell, only the ledger row can.
+            phone.edit(shown.mediaId, Random(7 + k).nextBytes(pa.size), modifiedMs = 1_860_000_000_000 + k * 1000L)
+            phone.onEvent = {}
+            val end = RestoreEngine(RestoreQueueFile(file, reader.stamp), bucket, phone, LedgerOf(ledger, rig.targetId), { entries[it] }, bucket::idOf, running = BackupRunning(), now = { clock++ }).run()
+            reader.close()
+            assertEquals(killAt, RestoreStatus.DONE, end.status)
+            assertEquals(killAt, 1, end.restored)
+            assertEquals("$killAt: no second row", 1, phone.sources().size)
+            val objects = rig.objectKeys().size
+            assertEquals("$killAt: the edit is uploaded", 1, backup(phone, ledger).copied)
+            assertEquals(objects + 1, rig.objectKeys().size)
+            assertEquals(killAt, 0, backup(phone, ledger).copied)
+        }
+    }
 }

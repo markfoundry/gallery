@@ -52,6 +52,25 @@ class CloudThumbsTest {
     }
 
     @Test
+    fun aNotNowTileIsNeverKeptAndTheScreensReturnAsksAgainUnderTheSameKey() {
+        // Review of 28 Dec: a tile in flight when the screen went off came back "not now" (the session closed), was drawn as the placeholder and kept.
+        for (why in OpenWhy.entries) assertFalse(why.name, CloudThumbs.keep(ThumbResult.Unavailable(why)))
+        for (answer in listOf(ThumbResult.None, ThumbResult.Damaged, ThumbResult.Jpeg(ByteArray(4)))) assertTrue(answer.toString(), CloudThumbs.keep(answer))
+        val fetcher = source("ui/cloudlib/CloudThumbFetcher.kt")
+        assertTrue("the fetcher marks what is not kept", fetcher.contains("bitmap.asImage(shareable = CloudThumbs.keep(result))"))
+        // The next return asks again; a kept picture is found in memory under the same key.
+        assertNotEquals(base, base.copy(wake = 1))
+        assertEquals(base.cacheKey, base.copy(wake = 1).cacheKey)
+        val grid = source("ui/cloudlib/CloudLibraryScreen.kt")
+        assertTrue("the grid's tiles carry the returns", grid.contains("val wake = rememberReturns()") && grid.contains("remember(tiles, loader, paper, ink, wake,") && grid.contains("wake = wake,"))
+        val viewer = source("ui/cloudlib/CloudViewer.kt")
+        assertEquals("every poster of the viewer carries its returns", 3, Regex("""CloudThumb\(id, POSTER_PX, [^\n]*wake = returns\)""").findAll(viewer).count())
+        assertEquals(3, Regex("""remember\(id, facts, paper, ink[^)]*, returns\)""").findAll(viewer).count())
+    }
+
+    private fun source(rel: String) = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == rel }.second)
+
+    @Test
     fun aPrivateTileNeverSharesAKeyWithASharpOne() {
         // The memory cache is looked up by key: a blurred request must not be answered by the sharp bitmap of the same item, nor the other way round.
         for (variant in listOf(base, base.copy(marks = 1, older = 2), base.copy(hasThumb = false), base.copy(video = true))) {
@@ -111,6 +130,23 @@ class CloudThumbsTest {
     }
 
     // ---- what is asked of the bucket
+
+    /**
+     * The viewer's loader follows the visit's rule; only the page whose own file the user allowed on mobile data asks for its poster over it too, so a
+     * neighbouring poster is not loaded on mobile data by that page's tap. The picture is the same, so the key is too.
+     */
+    @Test
+    fun aPicturesOwnMobileDataTapAsksWithItAndOnlyForIt() = runBlocking {
+        val source = CountingSource(ThumbResult.None)
+        CloudThumbs.fetch(base.copy(meteredOk = true), LaneGate(4), { true }, source, allowMetered = false)
+        assertEquals(1, source.lastMetered.get())
+        CloudThumbs.fetch(base, LaneGate(4), { true }, source, allowMetered = false)
+        assertEquals("a neighbour: the loader's rule", 0, source.lastMetered.get())
+        assertEquals(base.cacheKey, base.copy(meteredOk = true).cacheKey)
+        val viewer = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudViewer.kt" }.second)
+        assertTrue("the viewer's loader takes no page's tap", viewer.contains("rememberCloudImageLoader(library.thumbs, allowMetered = false, epoch = 0, awake = awake)"))
+        assertEquals("each poster carries its own page's tap", 2, Regex("""paper, ink, meteredOk = allow[,)]""").findAll(viewer).count())
+    }
 
     @Test
     fun aRowWithNoThumbnailAsksNothing() = runBlocking {

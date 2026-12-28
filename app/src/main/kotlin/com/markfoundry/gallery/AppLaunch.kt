@@ -80,4 +80,10 @@ object AppLaunch {
     fun routeIn(intent: Intent?): String? = if (fromHistory(intent)) null else routeOf(safely { intent?.getStringExtra(EXTRA_ROUTE) })
 
     fun routeOf(extra: String?): String? = extra?.takeIf { it in ROUTES }
+
+    /**
+     * Whether [route] (from [routeIn]) is opened at all. Any app can ask the exported main screen for the Cloud library: with no bucket set up
+     * ([cloudSetUp], read off the main thread) nothing is opened, not even the Back up page it sits over. The others always are.
+     */
+    suspend fun opens(route: String, cloudSetUp: suspend () -> Boolean): Boolean = route != ROUTE_CLOUD_LIBRARY || cloudSetUp()
 }

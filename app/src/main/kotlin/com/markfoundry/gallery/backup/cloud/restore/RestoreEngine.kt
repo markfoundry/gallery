@@ -4,6 +4,7 @@ import com.markfoundry.gallery.backup.BackupLedger
 import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudFailure
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.BucketReads
@@ -11,6 +12,7 @@ import com.markfoundry.gallery.backup.cloud.library.ChunkedObject
 import com.markfoundry.gallery.backup.cloud.library.CloudChunks
 import com.markfoundry.gallery.backup.cloud.library.CloudOriginals
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
+import com.markfoundry.gallery.backup.cloud.library.ListUnreachable
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.RangeFetch
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
@@ -113,11 +115,11 @@ class RestoreEngine(
     /** The queue file could not be saved (a full phone): nothing more may happen, since a kill would not know it had. */
     private class QueueNotSaved(cause: IOException) : RuntimeException("the restore queue could not be saved", cause)
 
+    /** The queue was removed under the run (Clear, Stop using): nothing more happens, and nothing is said. */
+    private class QueueForgotten : RuntimeException("the restore queue was removed")
+
     private lateinit var data: QueueData
     private var match: LocalMatch? = null
-
-    /** Hashes of the files this queue restored: a later entry of the same bytes is on the phone now, so it is restored once. */
-    private val restoredHashes = HashSet<String>()
 
     /** Runs the queue as far as it goes and answers the state it ended in. A queue that is not going (stopped, paused, done) is left as it is. */
     fun run(): RestoreState {
@@ -137,9 +139,18 @@ class RestoreEngine(
                 // The session was closed under a look-up (a key, the list): a stop. Every step so far is saved.
                 end(stopped())
             } catch (e: IOException) {
-                // A look-up of the list or the phone failed outside a step: nothing is decided, Continue goes on from here.
-                end(RestoreStatus.PAUSED_SYSTEM)
+                // A look-up of the list or the phone failed outside a step: nothing is decided, Continue goes on from here. A refusal stops with
+                // its words; a list the network did not let be read pauses for the network; anything else is a pause.
+                when (e) {
+                    is CloudFailure -> end(RestoreStatus.REFUSED, refused = e.why)
+                    is ListUnreachable -> end(RestoreStatus.PAUSED_NETWORK)
+                    else -> end(RestoreStatus.PAUSED_SYSTEM)
+                }
             }
+        } catch (e: QueueForgotten) {
+            // Clear or Stop using took the queue while this run was busy: it is not made again, and this run's end is nobody's to show.
+            Log.i(TAG, "run: the queue was removed, ended")
+            return RestoreState()
         } catch (e: QueueNotSaved) {
             // What the file says stays as it was; the run ends here, as no room (the phone could not take a small file).
             Log.w(TAG, "run: the queue could not be saved")
@@ -152,6 +163,8 @@ class RestoreEngine(
     private fun go(): RestoreState {
         sweepOrphans()
         sweepUntracked()
+        // The network rule first: the check's own requests do not go over mobile data this restore was not allowed (or while offline).
+        gate()
         when (val c = bucket.check()) {
             is CloudReader.RepoCheck.Ok -> Unit
             is CloudReader.RepoCheck.Refused -> throw Halt(RestoreStatus.REFUSED, refused = c.why)
@@ -159,7 +172,6 @@ class RestoreEngine(
             CloudReader.RepoCheck.Closed -> throw Halt(stopped())
         }
         match = LocalMatch(phone, ledger.records(), idOf)
-        for (it in data.items) if (it.step == Step.RESTORED) entryOf(it.id)?.sha256?.lowercase()?.let(restoredHashes::add)
         for (index in data.items.indices) {
             if (data.items[index].step.ended) continue
             stop()?.let { throw Halt(it.status) }
@@ -169,38 +181,14 @@ class RestoreEngine(
         return end(RestoreStatus.DONE)
     }
 
-    /**
-     * Forgets the queue (one that is not running): the hidden rows of unfinished items are deleted, a file published just before a kill gets
-     * its ledger row, then the queue file goes.
-     */
-    fun clear() {
-        val q = queue.load()
-        if (q != null) {
-            for (it in q.items) {
-                val uri = it.uri ?: continue
-                if (it.step != Step.WRITING && it.step != Step.PUBLISHED) continue
-                when (val s = phone.look(uri)) {
-                    is RowState.Pending -> phone.delete(uri)
-                    is RowState.Published -> try {
-                        recordFile(it.id, s.row)
-                    } catch (h: Halt) {
-                        // No room for the row: the next backup uploads that file again, and nothing is lost.
-                    }
-                    RowState.Gone -> Unit
-                }
-            }
-            for (uri in q.orphans) if (phone.look(uri) is RowState.Pending) phone.delete(uri)
-        }
-        queue.delete()
-    }
-
     // ------------------------------------------------------------------------------------------------------------- one item
 
     private fun item(index: Int) {
         val q = data.items[index]
         if (q.step == Step.PUBLISHED) {
             return when (val s = look(q.uri!!)) {
-                is RowState.Published -> record(index, s.row, entryOf(q.id)?.sha256)
+                // The ledger row only for the file exactly as its publish showed it: one edited since is not the object's bytes any more.
+                is RowState.Published -> if (q.shown?.same(s.row) == true && s.row.sizeBytes == q.size) record(index, s.row) else shownChanged(index)
                 // Published, then removed by someone else before its ledger row was written: it was restored all the same.
                 RowState.Gone -> set(index) { it.copy(step = Step.RESTORED) }
                 // Published is saved only after the publish: a row that is still hidden was never shown, and is checked again from its bytes.
@@ -217,7 +205,6 @@ class RestoreEngine(
     }
 
     private fun fresh(index: Int, entry: CloudEntry) {
-        if (entry.sha256?.let { it.lowercase() in restoredHashes } == true) return set(index) { it.copy(step = Step.HERE) }
         when (val found = matcher().find(entry)) {
             is Found.Here -> return here(index, entry, found)
             Found.InTrash -> return set(index) { it.copy(step = Step.IN_TRASH) }
@@ -238,7 +225,13 @@ class RestoreEngine(
         } catch (e: IOException) {
             return fail(index, null, RestoreWhy.NOT_WRITTEN)
         }
-        set(index) { it.copy(step = Step.WRITING, uri = uri, done = 0) }
+        try {
+            set(index) { it.copy(step = Step.WRITING, uri = uri, done = 0) }
+        } catch (e: QueueNotSaved) {
+            throw forgetRow(uri, e)
+        } catch (e: QueueForgotten) {
+            throw forgetRow(uri, e)
+        }
         fetch(index, entry, obj, uri, 0)
     }
 
@@ -248,8 +241,9 @@ class RestoreEngine(
         val uri = q.uri ?: return restart(index, entry)
         when (val s = look(uri)) {
             RowState.Gone -> return restart(index, entry)
-            // Only this engine publishes, and only after the checks: the kill came before the step was saved.
-            is RowState.Published -> return record(index, s.row, entry.sha256)
+            // Only this engine publishes, and only after the checks: the kill came before the step (and the row as shown) was saved. What
+            // the row holds now may be an edit made since, so it gets no ledger row: the next backup uploads it once more, never a loss.
+            is RowState.Published -> return shownChanged(index)
             is RowState.Pending -> if (s.length < q.done) {
                 // Less is there than was synced: the row is not what was written. It goes, and the file starts again.
                 drop(uri)
@@ -332,10 +326,10 @@ class RestoreEngine(
                 Found.NotHere, Found.NeedsDownload -> Unit
             }
         }
-        publish(index, entry, sha)
+        publish(index, entry)
     }
 
-    private fun publish(index: Int, entry: CloudEntry, sha: String?) {
+    private fun publish(index: Int, entry: CloudEntry) {
         val uri = data.items[index].uri!!
         keepDate(index, entry, uri)
         val row = try {
@@ -345,8 +339,8 @@ class RestoreEngine(
             (look(uri) as? RowState.Published)?.row ?: return fail(index, uri, RestoreWhy.NOT_WRITTEN)
         }
         if (row.sizeBytes != entry.size) return shownUnlike(index)
-        set(index) { it.copy(step = Step.PUBLISHED, done = entry.size) }
-        record(index, row, sha)
+        set(index) { it.copy(step = Step.PUBLISHED, done = entry.size, shown = Shown.of(row)) }
+        record(index, row)
     }
 
     /**
@@ -376,10 +370,18 @@ class RestoreEngine(
         set(index) { it.copy(step = Step.FAILED, why = RestoreWhy.NOT_WRITTEN, uri = null, done = 0) }
     }
 
+    /**
+     * Restored and shown, but the file may not be the object's bytes any more (it changed since its publish, or the publish was not saved before a
+     * kill): it gets **no ledger row**, so the next backup uploads it as a new file. A second copy in the bucket, never an edit left out.
+     */
+    private fun shownChanged(index: Int) {
+        Log.i(TAG, "item: shown before a kill and not as it was then, no ledger row")
+        set(index) { it.copy(step = Step.RESTORED, done = it.size) }
+    }
+
     /** Design 3.6: the new file maps to the object already in the bucket, so a backup finds it backed up and uploads nothing for it. */
-    private fun record(index: Int, row: PublishedRow, sha: String?) {
+    private fun record(index: Int, row: PublishedRow) {
         recordFile(data.items[index].id, row)
-        sha?.let { restoredHashes += it.lowercase() }
         set(index) { it.copy(step = Step.RESTORED, done = it.size) }
     }
 
@@ -392,6 +394,8 @@ class RestoreEngine(
     private fun recordFile(id: String, row: PublishedRow) = write(BackupRecord(row.key, row.sizeBytes, row.modifiedMs, OBJECT_PREFIX + id, now()))
 
     private fun write(r: BackupRecord) {
+        // A stop asked while a look took long (a tier C hash): no row is written after it, since Stop using may have cleared the ledger meanwhile.
+        stop()?.let { throw Halt(it.status) }
         try {
             ledger.record(r)
         } catch (e: LedgerFull) {
@@ -468,6 +472,16 @@ class RestoreEngine(
         set(index) { it.copy(step = Step.FAILED, why = why, uri = null, done = 0) }
     }
 
+    /** A row made just now whose Uri could not be saved: nothing would know of it after this run, so it goes now. Answers [e] to throw. */
+    private fun forgetRow(uri: String, e: RuntimeException): RuntimeException {
+        try {
+            phone.delete(uri)
+        } catch (_: IOException) {
+            // Android removes a forgotten hidden row after about a week.
+        }
+        return e
+    }
+
     private fun drop(uri: String) {
         try {
             phone.delete(uri)
@@ -521,6 +535,8 @@ class RestoreEngine(
     private fun save(next: QueueData) {
         try {
             queue.save(next)
+        } catch (e: QueueGone) {
+            throw QueueForgotten()
         } catch (e: IOException) {
             throw QueueNotSaved(e)
         }

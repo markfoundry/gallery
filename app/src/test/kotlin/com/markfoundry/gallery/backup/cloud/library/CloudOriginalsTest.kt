@@ -3,8 +3,10 @@ package com.markfoundry.gallery.backup.cloud.library
 import com.markfoundry.gallery.backup.BackupEngine
 import com.markfoundry.gallery.backup.MemoryLedger
 import com.markfoundry.gallery.backup.Phone
+import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.id
 import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.seal
@@ -215,6 +217,43 @@ class CloudOriginalsTest {
     }
 
     @Test
+    fun aPhotoOpenedOnWiFiStopsAtTheNextWindowWhenThePhoneMovesToMobileDataOrLosesTheNetwork() {
+        val p = plain(10 * c)
+        val id = put(1, p)
+        for ((to, why) in listOf(Link.METERED to OpenWhy.NEEDS_METERED, Link.NONE to OpenWhy.OFFLINE)) {
+            link = Link.UNMETERED
+            rig.server.requests.clear()
+            val result = photo(originals(), id) { done, _ -> if (done > 0) link = to }
+            assertEquals(OpenResult.Failed(why), result)
+            assertEquals("the head and the first window only", listOf(0L, chunkAt(0)), windowStarts())
+        }
+        // With the file's own tap, mobile data goes on.
+        link = Link.UNMETERED
+        assertArrayEquals(p, (photo(originals(), id, allowMetered = true) { done, _ -> if (done > 0) link = Link.METERED } as OpenResult.InMemory).bytes)
+    }
+
+    @Test
+    fun aVideoOpenedOnWiFiAsksForNoWindowOverMobileDataAfterASwitch() {
+        val p = plain(16 * c)
+        val source = video(originals(), put(1, p)).source
+        source.open()
+        assertEquals(10, source.read(0, ByteArray(10), 0, 10))
+        waitUntil("the window ahead came") { chunkAt(4) in windowStarts() && (source as CloudOriginals.VideoSource).fetchIdle() }
+        link = Link.METERED
+        // What came already plays; the next read asks for nothing ahead, and a window not here is refused with its reason.
+        assertEquals(10, source.read(4L * c, ByteArray(10), 0, 10))
+        assertEquals(OpenWhy.NEEDS_METERED, failure { source.read(12L * c, ByteArray(10), 0, 10) }?.why)
+        link = Link.NONE
+        assertEquals(OpenWhy.OFFLINE, failure { source.read(9L * c, ByteArray(10), 0, 10) }?.why)
+        Thread.sleep(300)
+        assertEquals("nothing was asked after the switch", listOf(0L, chunkAt(0), chunkAt(4)), windowStarts())
+        link = Link.UNMETERED
+        val buf = ByteArray(10)
+        assertEquals(10, source.read(12L * c, buf, 0, 10))
+        assertArrayEquals(p.copyOfRange(12 * c, 12 * c + 10), buf)
+    }
+
+    @Test
     fun aServerThatIgnoresRangeOpensNothing() {
         val id = put(1, plain(2 * c))
         rig.server.ignoresRange = true
@@ -258,6 +297,28 @@ class CloudOriginalsTest {
         assertEquals(100, source.read(5L * c, buf, 0, 100))
         assertArrayEquals(p.copyOfRange(5 * c, 5 * c + 100), buf)
         assertTrue(windowStarts().count { it == chunkAt(4) || it == chunkAt(5) } >= 2)
+    }
+
+    @Test
+    fun aFarSeekIsNotHeldUpByAnAbandonedWindowThatWaitsToBeAskedForAgain() {
+        // A client that really waits between two tries: the bucket asks for 30 seconds before the window ahead is asked for again.
+        val waiting = rig.reader(sleep = { Thread.sleep(it) })
+        try {
+            val p = plain(16 * c)
+            val source = video(CloudOriginals(waiting, openRoot, { sizes[it] }, { free }), put(1, p)).source
+            source.open()
+            rig.server.inject(fault = Fault.Status(503, "SlowDown", headers = mapOf("Retry-After" to "30"))) { it.headers["range"]?.startsWith("bytes=${chunkAt(4)}-") == true }
+            source.read(0, ByteArray(10), 0, 10)
+            waitUntil("the window ahead was refused and waits to be asked for again") { chunkAt(4) in windowStarts() }
+            Thread.sleep(200)
+            val start = System.currentTimeMillis()
+            val buf = ByteArray(100)
+            assertEquals(100, source.read(12L * c + 5, buf, 0, 100))
+            assertTrue("not held up by the abandoned window's wait: ${System.currentTimeMillis() - start} ms", System.currentTimeMillis() - start < 5_000)
+            assertArrayEquals(p.copyOfRange(12 * c + 5, 12 * c + 105), buf)
+        } finally {
+            waiting.close()
+        }
     }
 
     @Test
@@ -351,6 +412,43 @@ class CloudOriginalsTest {
         assertEquals(OpenWhy.NO_ROOM, e?.why)
         assertEquals(1L, e?.needBytes)
         assertEquals("nothing was fetched", 0, rig.server.requests.size)
+    }
+
+    @Test
+    fun anotherBackupOrANewerFormatSaysSoBeforeAnyOriginalIsAsked() {
+        val id = put(1, plain(3 * c))
+        val cases = listOf<Pair<CloudWhy, () -> Unit>>(
+            CloudWhy.WRONG_CODE to { rig.server.objects["k"] = Stored(CloudRepo.wrapMaster(CloudCode.generate(), rig.master), emptyMap()) },
+            CloudWhy.NEWER_FORMAT to { rig.server.objects["repo.json"] = Stored("""{"gcb":2}""".toByteArray(), emptyMap()) },
+        )
+        for ((why, make) in cases) {
+            rig.writeRepo()
+            make()
+            rig.reader(link = { link }).use { other ->
+                val o = CloudOriginals(other, openRoot, { sizes[it] }, { free })
+                assertEquals(OpenResult.Failed(OpenWhy.REFUSED, why), photo(o, id))
+                val e = failure { video(o, id).source.open() }
+                assertEquals(why, e?.refused)
+                assertEquals(OpenWhy.REFUSED, e?.why)
+                assertEquals("$why: no original was asked for", 0, rig.server.requests("GET", "o/").size)
+            }
+        }
+        rig.writeRepo()
+        assertTrue(photo(originals(), id) is OpenResult.InMemory)
+    }
+
+    @Test
+    fun aVideoClosedWhileTheCheckIsAskedDoesNotWaitForIt() {
+        val id = put(1, plain(3 * c))
+        rig.server.inject(fault = Fault.Slow(3_000)) { it.key == "repo.json" }
+        val source = video(originals(), id).source
+        val opening = Thread { failure { source.open() } }.apply { start() }
+        waitUntil("the check was asked") { rig.server.requests.any { it.key == "repo.json" } }
+        val started = System.currentTimeMillis()
+        handles.removeAt(0).close()
+        assertTrue("the close waited ${System.currentTimeMillis() - started} ms", System.currentTimeMillis() - started < 1_000)
+        opening.join(10_000)
+        assertEquals("nothing of the video was asked for", 0, rig.server.requests("GET", "o/").size)
     }
 
     @Test

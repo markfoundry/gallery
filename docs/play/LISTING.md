@@ -57,7 +57,7 @@ Options, with counts:
 
 Recommended: the first. "Private" here means what the privacy policy says (nothing leaves the phone except model downloads you choose and a cloud backup you set up, encrypted first); do not write "secure" or "safe".
 
-## 4. Full description (4,000 characters or less; this text is 2,363 with its line breaks, each `<app name>` counted as its 10 characters)
+## 4. Full description (4,000 characters or less; this text is 2,444 with its line breaks, each `<app name>` counted as its 10 characters)
 
 Plain text. Play's full description allows only some formatting; which tags are accepted is UNVERIFIED (not read), so this uses short lines and hyphens only. No emoji. No capitals except at sentence starts. Replace `<app name>`.
 
@@ -96,7 +96,7 @@ Make it yours
 - Large text, TalkBack support and reduced motion.
 
 About the internet
-<app name> connects to the internet to download model files you choose (Smart search, Live Text and Cutout use them) and, only if you set it up, to back up to a bucket of your own, encrypted on your phone first. It asks first, names the files and where they come from, and sends none of your photos or data in a model download. Everything else works offline.
+<app name> connects to the internet to download model files you choose (Smart search, Live Text and Cutout use them) and, only if you set it up, to back up to a bucket of your own, encrypted on your phone first, and to read that backup back when you browse it or restore from it. It asks first, names the files and where they come from, and sends none of your photos or data in a model download. Nothing else in the app uses the internet.
 
 Needs Android 11 or newer. Photo access is asked for at first start. On Android 14 and newer you can allow only some photos.
 ```

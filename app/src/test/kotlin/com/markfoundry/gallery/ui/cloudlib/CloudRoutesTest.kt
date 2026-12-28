@@ -48,6 +48,11 @@ class CloudRoutesTest {
     }
 
     @Test
+    fun theVisitsRestoreQueueCountsFromTheRowsOfTheVisit() {
+        assertTrue(source("ui/cloudlib/CloudRoutes.kt").contains("PhoneRestoreQueue(app, library::details) { CloudViewerModel.rowsOf(library.state.value) }"))
+    }
+
+    @Test
     fun onlyObjectIdsGoIntoSavedState() {
         val routes = source("ui/cloudlib/CloudRoutes.kt")
         val saved = Regex("""savedStateHandle(?:\?)?(?:\.set\(|\[)\s*(\w+)""").findAll(routes).map { it.groupValues[1] }.toSet()

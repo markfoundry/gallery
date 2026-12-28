@@ -46,6 +46,7 @@ import com.markfoundry.gallery.ui.cloudlib.CloudLibraryWiring
 import com.markfoundry.gallery.ui.cloudlib.LibraryOpen
 import com.markfoundry.gallery.ui.cloudlib.LibraryParts
 import com.markfoundry.gallery.ui.cloudlib.PhoneLibraryParts
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.vault.Rng
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -144,7 +145,8 @@ object IntegHarness {
     /**
      * A new bucket and destination: [photos] photos over months, a large photo (slow to restore), a video, a photo that is already on this phone
      * (a library file made here, filed under the id a backup would give it), one whose original is missing, one whose original is damaged, and one
-     * from a folder the backup recorded as blurred. Then the destination as setup keeps it, allowed, and the mark.
+     * from a folder the backup recorded as blurred, with a private video and a normal photo beside them. Then the destination as setup keeps it,
+     * allowed, and the mark.
      */
     fun seed(c: Context, photos: Int) {
         clean(c)
@@ -194,6 +196,9 @@ object IntegHarness {
             f.write(b xor 1)
         }
         add("IH_private.jpg", FOLDER_PRIVATE, "image/jpeg", jpeg(1200, 900, 55), jpeg(320, 240, 55, 80), base + 6 * DAY, 1200, 900, isPrivate = true)
+        // Beside the private photo in the grid's order, so the viewer swipes from a normal photo onto a private photo and a private video.
+        add("IH_beside.jpg", FOLDER, "image/jpeg", jpeg(1200, 900, 44), jpeg(320, 240, 44, 80), base + 7 * DAY, 1200, 900)
+        mp4(app, 120)?.let { add("IH_private.mp4", FOLDER_PRIVATE, "video/mp4", it, jpeg(320, 240, 33, 80), base + 8 * DAY, 320, 240, isPrivate = true) }
 
         for ((i, part) in entries.chunked(PER_SEGMENT).withIndex()) {
             val seq = i + 1
@@ -208,6 +213,13 @@ object IntegHarness {
         code.wipe()
         mark(app).createNewFile()
         Log.i(TAG, "seed: ${entries.size} entries in ${(entries.size + PER_SEGMENT - 1) / PER_SEGMENT} segments, ${root.walkTopDown().count { it.isFile }} objects")
+    }
+
+    /** Marks [folder] blurred on this phone ([on]) or not, as Album options would: the cloud viewer covers what it backed up from there. */
+    fun blur(c: Context, folder: String, on: Boolean) {
+        PrivateBlur.init(c.applicationContext)
+        PrivateBlur.global.setBlurred(folder, on)
+        Log.i(TAG, "blur: ${if (on) "on" else "off"}")
     }
 
     /** [ms] before each read of an original (0: none). */
@@ -259,6 +271,8 @@ object IntegHarness {
         }
         val deleted = app.contentResolver.delete(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), q)
         dir(app).deleteRecursively()
+        PrivateBlur.init(app)
+        if (PrivateBlur.global.current.isMarked(FOLDER)) PrivateBlur.global.setBlurred(FOLDER, false)
         Log.i(TAG, "clean: $deleted rows of the harness deleted, bucket and mark removed")
     }
 

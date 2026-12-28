@@ -16,10 +16,13 @@ class BackupRestoreGuardTest {
     @Test
     fun stopUsingStopsTheRestoreBeforeTheBackup() {
         val page = source("BackupEntry.kt")
-        assertTrue(
-            "Stop using: the restore's stop, then the backup's",
-            Regex("""if \(wasCloud\) RestoreScheduler\.stopAndWait\(context\)\s*\n\s*BackupScheduler\.stopAndWait\(context\)""").containsMatchIn(page),
-        )
+        val stop = page.substringAfter("val stopped = withContext(Dispatchers.IO) {").substringBefore("BackupOutcomes.consumed(context)")
+        assertTrue("Stop using: the restore's stop, then the backup's", stop.indexOf("if (wasCloud && !RestoreScheduler.stopAndWait(context)) {") in 0 until stop.indexOf("BackupScheduler.stopAndWait(context)"))
+        // Review of 28 Dec: a restore that did not stop showed "no room" and the backup's stop waited its 30 s for nothing.
+        val refused = stop.indexOf("if (!stopped) {")
+        assertTrue("one that did not stop ends it, before anything is forgotten", refused in 0 until stop.indexOf("CloudStores.forgetNow(context, cloudTarget)"))
+        assertTrue(stop.substring(refused).take(160).contains("CloudText.RESTORE_DID_NOT_STOP") && stop.substring(refused).take(200).contains("return@launch"))
+        assertTrue("and so does one still running at the forget", stop.contains("if (end == CloudStores.ForgetEnd.RESTORE_RUNNING) CloudText.RESTORE_DID_NOT_STOP else CloudText.COULD_NOT_FORGET"))
     }
 
     @Test
@@ -27,7 +30,7 @@ class BackupRestoreGuardTest {
         val setup = source("CloudSetupPage.kt")
         assertTrue(
             "setup's stopRun: the restore's stop, then the backup's",
-            Regex("""stopRun = \{\s*RestoreScheduler\.stopAndWait\(context\)\s*\n\s*BackupScheduler\.stopAndWait\(context\)\s*\}""").containsMatchIn(setup),
+            Regex("""stopRun = \{\s*if \(!RestoreScheduler\.stopAndWait\(context\)\) throw IOException\([^)]*\)\s*\n\s*BackupScheduler\.stopAndWait\(context\)\s*\}""").containsMatchIn(setup),
         )
     }
 

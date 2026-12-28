@@ -316,6 +316,23 @@ interface RestoreQueue {
 
     /** Forgets the queue (a stopped or finished one). */
     fun clear()
+
+    /**
+     * Null when a restore may start on the phone's network now: an unmetered one, or any network when [allowMetered] (the restore's mobile-data
+     * switch; for Continue and Try again, [RestoreState.allowMetered]); else why not. Nothing waits in the background for a network (owner decision
+     * 3): [start] refuses then, and Continue and Try again leave the queue paused for the network instead of queueing work. Read when asked, no
+     * callback. The default (a fake, the demo) has no rule.
+     */
+    fun networkNow(allowMetered: Boolean): RestoreNetwork? = null
+}
+
+/** Why a restore cannot start on the network the phone has now ([RestoreQueue.networkNow]). */
+enum class RestoreNetwork {
+    /** No network at all. */
+    OFFLINE,
+
+    /** Mobile data only, and it was not allowed for this restore: an unmetered network (usually Wi-Fi), or the switch. */
+    NEEDS_UNMETERED,
 }
 
 enum class RestoreStatus {

@@ -80,8 +80,16 @@ object CloudText {
     const val WHAT_GOES_WITH_THEM = "With the copies go three things your provider sees: your key ID in each request's signature, how big each copy is and when it arrives, and the folder name you type, which is part of the address of every request. " +
         "The network on the way does not see the folder name (the connection is encrypted), but ${AppInfo.NAME} does not encrypt it, so keep anything private out of it."
 
+    /**
+     * Reading the copies back (the Cloud library, a restore) goes under the same permission, and tells the provider what the backups did not: which
+     * files are viewed or restored and when, and for a video which parts are read, so roughly which part was watched.
+     */
+    const val WHAT_READING_SHOWS = "The same permission lets ${AppInfo.NAME} read the copies back, in the Cloud library and for a restore. " +
+        "Your provider then also sees which files are viewed or restored, and when, and for a video which parts are read, so roughly which part was watched."
+
     fun consentBody(host: String, bucket: String): String =
-        "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. $WHAT_GOES_WITH_THEM Nothing is sent until you allow this."
+        "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. $WHAT_GOES_WITH_THEM " +
+            "$WHAT_READING_SHOWS Nothing is sent or read until you allow this."
 
     const val CONSENT_ALLOW = "Allow and test"
     const val CONSENT_ALLOW_SHORT = "Allow"
@@ -114,13 +122,18 @@ object CloudText {
         if (config.prefix.isNotEmpty()) add("Folder" to config.prefix.trimEnd('/'))
     }
 
-    const val CONSENT_ROW_TITLE = "Send to this bucket"
-    fun consentRowSummary(allowed: Boolean): String = if (allowed) "Allowed. Turn it off to stop anything being sent." else "Off. Nothing is sent."
+    /** The one switch for the bucket: backups write to it, and the Cloud library and a restore read from it. */
+    const val CONSENT_ROW_TITLE = "Connect to this bucket"
+    fun consentRowSummary(allowed: Boolean): String =
+        if (allowed) "Allowed, for backups and for reading them back. Turn it off to stop anything being sent or read." else "Off. Nothing is sent or read."
     /** A drive was chosen while a bucket is the destination: nothing was changed (leaving a bucket removes its key and the only copy of the recovery code, and is asked for in "Stop using"). */
     const val STOP_USING_FIRST = "This backup goes to a bucket. Use Stop using first: it asks before it removes the key and the recovery code from this phone, and only the recovery code you wrote down can open the old backup. Then choose the drive."
 
     /** The phone had no room for the one write that forgetting a bucket needs: nothing was forgotten. */
     const val COULD_NOT_FORGET = "Could not forget the bucket: the phone has no room. Free up some space and try again."
+
+    /** Stop using under a restore from the bucket that did not stop when asked: nothing was stopped further or forgotten. */
+    const val RESTORE_DID_NOT_STOP = "The restore did not stop. Try again."
 
     const val CHARGING_TITLE = "Only while charging"
     const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network (usually Wi-Fi) and for the charger. Turn this off to back up on battery as well."
@@ -131,6 +144,6 @@ object CloudText {
 
     fun forgetDialog(name: String): String =
         "${AppInfo.NAME} forgets $name on this phone: its key, the recovery code and the master key, the notes of what was copied, what was waiting to be added to the bucket's index, " +
-            "and the Cloud library's saved list and thumbnails. A restore that has not finished stops there: what it put back stays. " +
-            "Nothing is deleted in the bucket or on this phone. Without your written copy of the code the backup cannot be opened again."
+            "and the Cloud library's saved list and thumbnails. A restore that has not finished stops there: what it put back stays, and the hidden files it " +
+            "had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the bucket. Without your written copy of the code the backup cannot be opened again."
 }

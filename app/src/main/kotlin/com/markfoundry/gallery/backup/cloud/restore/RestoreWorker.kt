@@ -21,6 +21,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.backup.BackupRunning
@@ -32,6 +33,7 @@ import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.domain.BackupSource
@@ -78,8 +80,15 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             if (RestoreGate.staleNotice(RestoreNotifier.shownIds(app))) releaseStale(RestoreNotifier(app))
             return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }
         }
+        // Work that waited in the background for its network (a start long after the tap, no screen of the app showing) transfers nothing either.
+        RestoreGate.lateStart(inputData.getLong(RestoreScheduler.TAP_MS, 0), System.currentTimeMillis(), Perf.appVisible)?.let { status ->
+            Log.i(TAG, "doWork: started long after the tap with no screen showing, paused")
+            return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }
+        }
         val notifier = RestoreNotifier(app)
         if (!goForeground(notifier)) return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }
+        // A new restore goes: the line an earlier one left ("Restore done") is not this one's.
+        notifier.clearEnd()
         return coroutineScope {
             val session = Job()
             // A stop of the work closes the run's session at once: a read in flight ends, and the run ends at that step, saved.
@@ -123,7 +132,11 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             return ended {}
         }
         // A run Continue replaced is still saving its last step: this one starts after it, so the shared flag below is only ever a backup's.
-        if (!RestoreScheduler.inside.awaitIdle(RestoreScheduler.STOP_WAIT_MS)) Log.w(TAG, "restore: an earlier run is still inside after the wait")
+        if (!RestoreScheduler.inside.awaitIdle(RestoreScheduler.STOP_WAIT_MS)) {
+            // Entered, it would find the earlier run in the way and say a backup is going: it waits for Continue, as any pause.
+            Log.w(TAG, "restore: an earlier run is still inside after the wait, paused")
+            return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }
+        }
         if (!RestoreScheduler.enter(generation)) {
             Log.i(TAG, "restore: a newer start owns the queue, nothing to do")
             return ended {}
@@ -139,16 +152,17 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 idOf = session.idOf,
                 stop = { RestoreGate.stopOf(RestoreScheduler.stoppedSince(stopsAtStart), isStopped, { DeviceLink.now(app) }, allowMetered) },
                 onState = { s ->
-                    RestoreScheduler.publish(s)
-                    if (updates.due()) setForegroundAsync(notifier.info(RestoreNotices.progress(s)))
+                    // A stopped work's foreground is not asked for again (Android may refuse it, or keep a notice nothing ends).
+                    if (RestoreScheduler.publishIfCurrent(generation, s) && !isStopped && updates.due()) setForegroundAsync(notifier.info(RestoreNotices.progress(s)))
                 },
             ).run()
         } finally {
             RestoreScheduler.inside.exit()
         }
-        RestoreScheduler.publish(end)
-        Log.i(TAG, "restore: ended ${end.status}, restored ${end.restored}, here ${end.alreadyHere}, in trash ${end.inTrash}, failed ${end.failedCount}, left ${end.left}")
-        if (RestoreNotices.endWanted(end.status, Perf.appVisible)) notifier.end(RestoreNotices.end(end))
+        // A run that a newer tap, Clear or Stop using took the queue from says nothing more: the card shows what that one made.
+        val current = RestoreScheduler.publishIfCurrent(generation, end)
+        Log.i(TAG, "restore: ended ${end.status}, restored ${end.restored}, here ${end.alreadyHere}, in trash ${end.inTrash}, failed ${end.failedCount}, left ${end.left}, current=$current")
+        if (current && RestoreNotices.endWanted(end.status, Perf.appVisible)) notifier.end(RestoreNotices.end(end))
         return ended {}
     }
 
@@ -224,6 +238,24 @@ internal object RestoreGate {
             Link.UNMETERED -> RestoreStop.SYSTEM
         }
     }
+
+    /** At a tap: null when a restore may go on [link] now (an unmetered network, or any network when mobile data was allowed for it), else why not. */
+    fun networkRefusal(link: Link, allowMetered: Boolean): RestoreNetwork? = when (link) {
+        Link.UNMETERED -> null
+        Link.METERED -> if (allowMetered) null else RestoreNetwork.NEEDS_UNMETERED
+        Link.NONE -> RestoreNetwork.OFFLINE
+    }
+
+    /** A start this long after its tap, with no screen of the app showing, is work that waited in the background: it transfers nothing. */
+    const val LATE_START_MS = 60_000L
+
+    /**
+     * Before the foreground and the key: work that starts long after its tap ([tapMs], wall clock; 0 for none) while no screen of the app shows
+     * waited in the background for its network (owner decision 3: nothing does), so it pauses for the network and waits for Continue. A clock that
+     * went back counts as late.
+     */
+    fun lateStart(tapMs: Long, nowMs: Long, appVisible: Boolean): RestoreStatus? =
+        if (!appVisible && (tapMs <= 0 || nowMs - tapMs !in 0..LATE_START_MS)) RestoreStatus.PAUSED_NETWORK else null
 
     /** An unmetered network, or any network when mobile data was allowed for this restore; never the charger, never the battery (owner decision 2). */
     fun constraints(allowMetered: Boolean): Constraints = Constraints.Builder()
@@ -305,8 +337,11 @@ object RestoreScheduler {
 
     fun queueFile(context: Context): File = File(context.applicationContext.noBackupFilesDir, RestoreQueueFile.FILE_NAME)
 
-    internal fun request(allowMetered: Boolean): OneTimeWorkRequest =
-        OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).addTag(TAG).build()
+    /** The input data's one value: when the tap that queued the work was (wall clock), so a start long after it is told ([RestoreGate.lateStart]). */
+    internal const val TAP_MS = "tap"
+
+    internal fun request(allowMetered: Boolean, tapMs: Long): OneTimeWorkRequest =
+        OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).setInputData(workDataOf(TAP_MS to tapMs)).addTag(TAG).build()
 
     internal fun generation(): Long = synchronized(lock) { generation }
 
@@ -314,11 +349,20 @@ object RestoreScheduler {
     internal fun enter(gen: Long): Boolean = synchronized(lock) {
         if (gen != generation) return false
         inside.enter()
+        // A new run: one that did not stop before it is gone, and this one gets the whole wait.
+        stopWait.entered()
         true
     }
 
     internal fun publish(s: RestoreState) {
         flow.value = s
+    }
+
+    /** A run's state, told only while no newer tap (or Clear, Stop using) owns the queue since the run of [gen] began. False when it was not told. */
+    internal fun publishIfCurrent(gen: Long, s: RestoreState): Boolean = synchronized(lock) {
+        if (gen != generation) return false
+        publish(s)
+        true
     }
 
     // ------------------------------------------------------------------------------------------------------------- taps
@@ -380,13 +424,27 @@ object RestoreScheduler {
         val gen = synchronized(lock) { ++generation }
         val wm = WorkManager.getInstance(app)
         wm.cancelUniqueWork(UNIQUE).result.get()
-        if (!inside.awaitIdle(STOP_WAIT_MS)) Log.w(TAG, "restart: the run before is still inside after the wait")
+        if (!inside.awaitIdle(STOP_WAIT_MS)) {
+            // The run before is still ending its step: a second one would find it in the way ("a backup is going") and then be paused under it.
+            // Nothing starts; the queue says what is true (a stop stays a stop, a run being stopped is paused) and Continue is there again.
+            Log.w(TAG, "restart: the run before is still inside after the wait, nothing started")
+            synchronized(lock) {
+                if (gen == generation) RestoreQueueFile(queueFile(app), null).pause(RestoreStatus.PAUSED_SYSTEM)?.let { publish(it.state()) }
+            }
+            return false
+        }
         synchronized(lock) {
             if (gen != generation) return false
             val q = change() ?: return false
             if (q.status != RestoreStatus.GOING) return false
+            // Nothing waits in the background for a network (owner decision 3): on one this restore may not use now, it is paused for the network.
+            if (RestoreGate.networkRefusal(DeviceLink.now(app), q.allowMetered) != null) {
+                Log.i(TAG, "restart: not on a network this restore may use, paused")
+                publish((RestoreQueueFile(queueFile(app), null).pause(RestoreStatus.PAUSED_NETWORK) ?: q).state())
+                return false
+            }
             publish(q.state())
-            wm.enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request(q.allowMetered)).result.get()
+            wm.enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request(q.allowMetered, System.currentTimeMillis())).result.get()
             return true
         }
     }
@@ -415,15 +473,19 @@ object RestoreScheduler {
 
     internal fun stoppedSince(seen: Long): Boolean = stops.get() != seen
 
+    private val stopWait = StopWait(inside, STOP_WAIT_MS)
+
     /**
-     * Stops the restore and returns once its run has left the engine, for Stop using and a new destination (they must not happen under a run).
-     * Counted, and no older run touches the queue after it. Blocking.
+     * Stops the restore and waits for its run to leave the engine, for Stop using and a new destination (they must not happen under a run).
+     * Counted, and no older run touches the queue after it. **False when the run is still inside after the wait**: the caller refuses (Stop using)
+     * or knows the run saves nothing more (it is stopped, and a removed queue is not made again). A run that did not leave is not waited for again
+     * by the next ask. Blocking.
      */
-    fun stopAndWait(context: Context) {
+    fun stopAndWait(context: Context): Boolean {
         val app = context.applicationContext
         synchronized(lock) { generation++ }
         stopCounted { WorkManager.getInstance(app).cancelUniqueWork(UNIQUE).result.get() }
-        if (!inside.awaitIdle(STOP_WAIT_MS)) Log.w(TAG, "stopAndWait: the run is still inside after ${STOP_WAIT_MS / 1000} s")
+        return stopWait.await().also { if (!it) Log.w(TAG, "stopAndWait: the run is still inside after the wait") }
     }
 
     /** Clear: the restore is stopped and waited for, then the queue is forgotten. Off the main thread. */
@@ -505,9 +567,29 @@ object RestoreScheduler {
         states.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.RUNNING || it == WorkInfo.State.BLOCKED }
 }
 
+/**
+ * The wait of [RestoreScheduler.stopAndWait]: true once no run is inside. A run that did not leave within [waitMs] is not waited for again (a second
+ * wait would end the same way, and one Stop using asked up to three times): later asks answer at once until it has left.
+ */
+internal class StopWait(private val inside: BackupRunning, private val waitMs: Long) {
+    @Volatile private var stuck = false
+
+    fun await(): Boolean {
+        val left = inside.awaitIdle(if (stuck) 0 else waitMs)
+        stuck = !left
+        return left
+    }
+
+    /** A run entered: the stuck one (if any) left before it, so the next ask waits in full again. */
+    fun entered() {
+        stuck = false
+    }
+}
+
 /** The restore's notifications: their own quiet channel, counts only, Stop, and a tap opens the app. */
 internal class RestoreNotifier(private val context: Context) {
-    private val open: PendingIntent = PendingIntent.getActivity(context, 5, AppLaunch.intent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    // A tap opens the cloud library, where the restore's card is (request code 5: no other notification of the app uses it).
+    private val open: PendingIntent = PendingIntent.getActivity(context, 5, AppLaunch.intent(context, AppLaunch.ROUTE_CLOUD_LIBRARY), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     private val stop: PendingIntent = RestoreStopReceiver.pending(context)
 
     init {
@@ -546,6 +628,11 @@ internal class RestoreNotifier(private val context: Context) {
     }
 
     /** The line a restore that ended away from the screen leaves; nothing when notifications are off. */
+    /** The line an earlier restore left when it ended away from the screen. */
+    fun clearEnd() {
+        NotificationManagerCompat.from(context).cancel(RestoreNotices.DONE_ID)
+    }
+
     fun end(n: RestoreNotice) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

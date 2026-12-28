@@ -97,6 +97,15 @@ class PrivacyClaimsTest {
         Regex("""(?i)no third party (receives|gets) (any of )?your data(?! from \S+ except)""") to "the storage provider the user chose receives the encrypted backup",
         Regex("""(?i)runs in the foreground only as part of a job the user started|automatic runs of 1 to 5 show no notification|it never copies on its own""") to "a conversion and a backup also start without a tap (a wait for the charger, the drive's automatic start, the reruns)",
         Regex("""(?i)model download you start\b""") to "with Allow model downloads on, a download starts without a tap",
+        // Review of 28 Dec (the cloud library and restore): each was a sentence that reading the backup back made false.
+        Regex("""(?i)for a cloud backup you set up and allow, on an unmetered network""") to "browsing the bucket, opening a file from it and a restore use mobile data after a tap: say so",
+        Regex("""(?i)only ever handed files on the phone(?![^\n]*cloudvid)""") to "the cloud library's player reads a video from the bucket through its own cloudvid address: say so",
+        Regex("""(?i)everything else works offline""") to "the cloud library and a restore read the backup back over the internet",
+        Regex("""(?i)mobile data only if you allow it for model files(?! or)""") to "a restore from a cloud backup can use mobile data too",
+        Regex("""(?i)restore[^\n]{0,40}while it is queued""") to "the restore's queue file stays after the restore, until its card is cleared",
+        Regex("""(?i)nothing is deleted in the bucket or on this phone""") to "Stop using deletes the hidden files of a restore that has not finished",
+        Regex("""^(?![^\n]*rebuil)[^\n]*fingerprint the backup recorded""") to "an entry the index rebuilt has no fingerprint and is checked by the tags of its parts and its length: say so",
+        Regex("""Send to this bucket""") to "the bucket's switch also lets the cloud library and a restore read from it",
     )
 
     /** Lines that name the first hosts of a download must also say the download servers they hand the file to. */
@@ -261,6 +270,15 @@ class PrivacyClaimsTest {
             // Fine before the cloud backup and Allow model downloads, now an overclaim of who starts the work.
             "Only for a scan or a model download you start",
             "To finish a scan or a model download you start, with a notification",
+            // Made false by reading the backup back (28 Dec).
+            "| Internet | For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first |",
+            "The video and audio players are only ever handed files on the phone (`file` and `content` addresses).",
+            "It asks first, names the files and where they come from. Everything else works offline.",
+            "Lets WorkManager wait for an unmetered network (usually Wi-Fi; mobile data only if you allow it for model files, and a mobile plan also qualifies)",
+            "| `cloud-restore.json` | no_backup | A restore while it is queued: which backed-up files |",
+            "Nothing is deleted in the bucket or on this phone.",
+            "each one is written into a hidden file, checked against the fingerprint the backup recorded, and only then shown",
+            "const val CONSENT_ROW_TITLE = \"Send to this bucket\"",
         )
         for (line in lines) assertTrue(line, staleHits("x", line).isNotEmpty())
         val fine = listOf(
@@ -271,7 +289,11 @@ class PrivacyClaimsTest {
             "A download that is not finished is kept here as .dl and .dl.json files; files being copied from a folder use .part",
             "Your photos stay with you.",
             "- <app name> keeps your photos on your phone, and sends copies only to a bucket of your own if you set up a cloud backup.",
-            "and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first",
+            "and for a cloud backup you set up and allow, encrypted on this phone first: a backup waits for an unmetered network, and reading it back (the cloud library, a restore) uses mobile data only after you allow it",
+            "checked against the fingerprint the backup recorded (an entry the index had to rebuild has none: its file is checked by the tag of each encrypted part and by its length only)",
+            "are only ever handed files on the phone (`file` and `content` addresses). The one other player is the cloud library's: it plays a video through Photos' own `cloudvid` address",
+            "mobile data only if you allow it for model files or for one restore from a cloud backup",
+            "A restore that has not finished stops there: what it put back stays, and the hidden files it had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the bucket.",
             "- No connection except a model download you chose and a cloud backup you set up. No account, no server of ours.",
             "Apart from these downloads and the cloud backup, nothing in the app uses the network: no analytics, no crash reports.",
             "The only outside parties your phone talks to are the model file hosts, when you download a model, and the storage provider you chose.",
