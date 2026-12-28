@@ -122,8 +122,8 @@ class SegmentWidthsTest {
     fun theSegmentTextIsOneLineUnlessItIsInAOneColumnCellAndTheRowCountsTheRoundedPadding() {
         val text = SourceScan.code(File(SourceScan.main, "ui/settings/SettingRows.kt"))
         val row = text.substring(text.indexOf("fun SegmentedChoice("), text.indexOf("internal sealed interface SegmentPlan"))
-        // One line everywhere a label fits; only a one-column cell (the label is wider than the track) lets it wrap, and then the cell grows.
-        assertTrue(Regex("""maxLines = if \(wrap\) WRAP_LINES else 1,\s*softWrap = wrap,""").containsMatchIn(row))
+        // One line everywhere a label fits; only a one-column cell (the label is wider than the track) lets it wrap, with no limit on the lines (a cut with no ellipsis is never left), and then the cell grows.
+        assertTrue(Regex("""maxLines = if \(wrap\) Int.MAX_VALUE else 1,\s*softWrap = wrap,""").containsMatchIn(row))
         assertTrue(row.contains("val wrap = grid != null && grid.columns == 1"))
         assertTrue(row.contains(".heightIn(min = Spacing.touchTarget)"))
         assertTrue(row.contains("SegmentWidths.paddingPx(Spacing.sm.value, density.density)"))

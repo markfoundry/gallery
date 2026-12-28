@@ -699,12 +699,12 @@ fun SegmentedChoice(
                             .padding(horizontal = Spacing.sm),
                         contentAlignment = Alignment.Center,
                     ) {
-                        // A label is one line wherever it fits; a one-column cell lets a label that is wider than the track wrap.
+                        // A label is one line wherever it fits; a one-column cell lets a label that is wider than the track wrap as far as it needs (the cell grows with it).
                         Text(
                             shown[i],
                             style = labelStyle,
                             color = color,
-                            maxLines = if (wrap) WRAP_LINES else 1,
+                            maxLines = if (wrap) Int.MAX_VALUE else 1,
                             softWrap = wrap,
                             textAlign = TextAlign.Center,
                             overflow = TextOverflow.Visible,
@@ -798,9 +798,6 @@ internal object SegmentWidths {
         return SegmentPlan.Grid(columns)
     }
 }
-
-/** The most lines a label may take in a one-column [SegmentedChoice], where it is wider than the track. */
-private const val WRAP_LINES = 3
 
 /** The Dot hop of a segmented thumb (DESIGN-DOT 7.D9). */
 private const val HOP_STEPS = 3
