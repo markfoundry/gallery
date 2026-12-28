@@ -2106,7 +2106,7 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("not busy") { !c.ui.value.busy }
         assertNotNull("the result stays: 200 of the 400 were not the engine's to put back yet", c.ui.value.result)
-        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash.", c.ui.value.putBack?.text)
+        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash as they were moved.", c.ui.value.putBack?.text)
         assertTrue(FreeUpAction.PUT_BACK in FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Buttons>().single().secondary.map { it.action })
         // The second tap puts nothing back and the engine has settled nothing. The result stays, since what settles into Trash later
         // needs its button, and the button does nothing until the journal changes (each tap after that needs a change: it cannot loop).
@@ -2272,7 +2272,7 @@ class FreeUpControllerTest {
         engine.summaryAnswer = aSummary(inTrash = 0, moving = 200)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("not busy") { !c.ui.value.busy }
-        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash.", c.ui.value.putBack?.text)
+        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash as they were moved.", c.ui.value.putBack?.text)
         // Then Allow on the dialog still up: they settle into Trash, and nothing of the page vanishes with the note.
         engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 0)
         c.refresh()
@@ -2391,7 +2391,7 @@ class FreeUpControllerTest {
         engine.summaryAnswer = aSummary(inTrash = 0, moving = 200)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("not busy") { !c.ui.value.busy }
-        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash.", c.ui.value.putBack?.text)
+        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash as they were moved.", c.ui.value.putBack?.text)
         assertTrue(putBackButton()!!.enabled)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the second put back") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }

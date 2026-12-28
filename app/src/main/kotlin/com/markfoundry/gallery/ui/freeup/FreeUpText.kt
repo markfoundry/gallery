@@ -464,19 +464,22 @@ object FreeUpText {
 
     /**
      * The warning for photos that changed after their copy was checked ([MoveResult.changed] counts two kinds the page cannot tell apart):
-     * one the last look before the request caught is still on this phone, and one that was moved before its change was seen and whose
-     * Restore was declined is in Trash with no checked copy. Put them back does not cover the second (it takes out only what the move left as
-     * checked); the shell's start-up step asks to put it back when the app next starts ([FreeUpTrashText.changedAtStart]: it says why,
-     * then Android's own dialog unless media management is allowed, which the owner can decline, and the next start asks again), and
-     * Restore in Trash does it now (the Trash screen does not mark which photos they are, so the owner looks for them).
+     * one the last look before the request caught is still on this phone, and one that was moved before its change was seen and that the
+     * move's Restore request did not bring back is in Trash with no checked copy. That request fails to bring it back when the dialog was
+     * declined, when it could not open, and when nobody answered it in time (the screen went off, or the app was left, during a batch), so
+     * the words say "could not be put back", never "declined". Put them back does not cover the second kind (it takes out only what the
+     * move left as checked); the shell's start-up step asks to put it back the next time the app opens, which is the next time its
+     * activity is created in a process that has not asked yet ([FreeUpTrashText.changedAtStart]: it says why, then Android's own dialog
+     * unless media management is allowed, which the owner can decline; a return from Home asks nothing, and a new process asks again),
+     * and Restore in Trash does it now (the Trash screen does not mark which photos they are, so the owner looks for them).
      */
     fun changedAfterCheck(count: Int, locale: Locale = Locale.getDefault()): String =
         if (count == 1) {
-            "1 photo changed after its copy was checked, so it has no checked copy. It is on this phone, or in Trash if its Restore was declined. " +
-                "Free up space asks to put it back when the app next starts, if it is in Trash. To do it now, Restore it in Trash."
+            "1 photo changed after its copy was checked, so it has no checked copy. It is on this phone, or in Trash if it could not be put back. " +
+                "Free up space asks to put it back the next time ${AppInfo.NAME} opens, if it is in Trash. To do it now, Restore it in Trash."
         } else {
-            "${n(count, locale)} photos changed after their copies were checked, so they have no checked copy. They are on this phone, or in Trash if their Restore was declined. " +
-                "Free up space asks to put the ones in Trash back when the app next starts. To do it now, Restore them in Trash."
+            "${n(count, locale)} photos changed after their copies were checked, so they have no checked copy. They are on this phone, or in Trash if they could not be put back. " +
+                "Free up space asks to put the ones in Trash back the next time ${AppInfo.NAME} opens. To do it now, Restore them in Trash."
         }
 
     /** The counts of what was left alone, each one only when it is not zero. */
@@ -519,7 +522,8 @@ object FreeUpText {
      * count, never as "the rest", and only the ones still in Trash get the way to put them back. [unsettled]: the journal still holds
      * photos as MOVING (the engine settles those of this move first, and the journal can hold others': never "of this move"): they are
      * said without a count; what the next tap can do for them is said only when this tap did put some back and was not [stalled]: they
-     * are put back once they are in Trash, which a tap before that cannot do. A put back with photos being settled always keeps the
+     * are put back once they are in Trash as they were moved, which a tap before that cannot do (one that lands changed is filed as changed
+     * and Put them back leaves it, so the words promise only the ones that land as they were moved). A put back with photos being settled always keeps the
      * result, so these words are always on a page that has it. [stalled]: the same answer twice running with no request sent (nothing
      * came back, the same ones are left, or the same rows already out of Trash with the journal unable to say so), so the way to put
      * them back is gone and the words point to Trash instead, and a tap that put nothing back does not say that it did. [waits]: the
@@ -563,7 +567,7 @@ object FreeUpText {
         }
         val settling = when {
             !unsettled -> ""
-            r.back > 0 && r.stillInTrash <= 0 && !stalled -> " Some photos are still being settled. Put them back again once they are in Trash."
+            r.back > 0 && r.stillInTrash <= 0 && !stalled -> " Some photos are still being settled. Put them back again once they are in Trash as they were moved."
             waits -> " Some photos are still being settled. Open Free up space again in a few minutes."
             else -> " Some photos are still being settled."
         }
@@ -583,7 +587,7 @@ object FreeUpText {
         // The earliest date of the photos Free up space put there: the first of them, not all.
         val by = if (endsSec > 0) " Android deletes those photos by itself from ${day(endsSec, zone, locale)}." else ""
         val how = if (howToDelete) " To get that space now, delete those photos in Trash. Emptying Trash also deletes anything else in it." else ""
-        return "${SizeFormat.bytes(bytes, locale)} in Trash.$how$by"
+        return "${SizeFormat.bytes(bytes, locale)} of photos in Trash.$how$by"
     }
 
     fun freedLine(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String =
@@ -612,7 +616,7 @@ object FreeUpText {
     ): String? = when {
         checking != null -> "Checking copies: ${n(checking.first, locale)} of ${n(checking.second, locale)}"
         checkedBytes > 0 -> "${SizeFormat.bytes(checkedBytes, locale)} checked. Open to finish"
-        inTrashBytes > 0 -> "${SizeFormat.bytes(inTrashBytes, locale)} in Trash. Delete those photos in Trash to free the space"
+        inTrashBytes > 0 -> "${SizeFormat.bytes(inTrashBytes, locale)} of photos in Trash. Delete those photos in Trash to free the space"
         offerBytes > 0 -> "About ${SizeFormat.bytes(offerBytes, locale)} is backed up on ${drive(drive)}. Check the copies to free it."
         else -> null
     }

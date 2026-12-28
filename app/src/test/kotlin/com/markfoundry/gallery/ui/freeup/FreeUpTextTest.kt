@@ -379,7 +379,7 @@ class FreeUpTextTest {
         // Photos still being settled are not said to be "of this move" (the journal can hold others'), and the way to tap again is
         // offered only when this tap put some back.
         assertEquals(
-            "Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash.",
+            "Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash as they were moved.",
             FreeUpText.putBackDone(PutBackResult(200, 200, 0), US, unsettled = true),
         )
         // Photos being settled keep the result, so the words are said whatever this tap did (the engine's counts add up to the total).
@@ -471,13 +471,13 @@ class FreeUpTextTest {
     @Test
     fun theWarningForChangedPhotosSaysWhatIsTrueAndWhatToDo() {
         assertEquals(
-            "1 photo changed after its copy was checked, so it has no checked copy. It is on this phone, or in Trash if its Restore was declined. " +
-                "Free up space asks to put it back when the app next starts, if it is in Trash. To do it now, Restore it in Trash.",
+            "1 photo changed after its copy was checked, so it has no checked copy. It is on this phone, or in Trash if it could not be put back. " +
+                "Free up space asks to put it back the next time ${AppInfo.NAME} opens, if it is in Trash. To do it now, Restore it in Trash.",
             FreeUpText.changedAfterCheck(1, US),
         )
         assertEquals(
-            "18 photos changed after their copies were checked, so they have no checked copy. They are on this phone, or in Trash if their Restore was declined. " +
-                "Free up space asks to put the ones in Trash back when the app next starts. To do it now, Restore them in Trash.",
+            "18 photos changed after their copies were checked, so they have no checked copy. They are on this phone, or in Trash if they could not be put back. " +
+                "Free up space asks to put the ones in Trash back the next time ${AppInfo.NAME} opens. To do it now, Restore them in Trash.",
             FreeUpText.changedAfterCheck(18, US),
         )
         assertEquals("1,200 photos changed", FreeUpText.changedAfterCheck(1_200, US).substringBefore(" after"))
@@ -507,7 +507,7 @@ class FreeUpTextTest {
     fun theCardSaysWhatIsGoingOnInTheOrderThatMatters() {
         assertEquals("Checking copies: 1,204 of 9,812", FreeUpText.cardStatus(1_204 to 9_812, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
         assertEquals("41.0 GB checked. Open to finish", FreeUpText.cardStatus(null, 41_000_000_000L, 5_000_000_000L, 9_000_000_000L, drive, US))
-        assertEquals("5.0 GB in Trash. Delete those photos in Trash to free the space", FreeUpText.cardStatus(null, 0, 5_000_000_000L, 9_000_000_000L, drive, US))
+        assertEquals("5.0 GB of photos in Trash. Delete those photos in Trash to free the space", FreeUpText.cardStatus(null, 0, 5_000_000_000L, 9_000_000_000L, drive, US))
         assertEquals("About 9.0 GB is backed up on Backup SSD. Check the copies to free it.", FreeUpText.cardStatus(null, 0, 0, 9_000_000_000L, drive, US))
         assertNull(FreeUpText.cardStatus(null, 0, 0, 0, drive, US))
     }
