@@ -254,6 +254,12 @@ object TileActions {
         if (selectEnabled && !lost) add(TileAction.RESTORE)
         if (!(isPrivate && blurInViewer)) add(TileAction.INFO)
     }
+
+    /**
+     * Whether the Info sheet of [id] holds the secure window (no screenshot, a blank Recents card): the item was private when its Info was opened
+     * ([wasPrivate]), or it is now in [rows] (a folder marked since). The list read again without it keeps the first answer.
+     */
+    fun infoSecure(wasPrivate: Boolean, rows: LibraryRows, id: String): Boolean = wasPrivate || rows.indexOf(id).let { it >= 0 && rows.isPrivate(it) }
 }
 
 /**

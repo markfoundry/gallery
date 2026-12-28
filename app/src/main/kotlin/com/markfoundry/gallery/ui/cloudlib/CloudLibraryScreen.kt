@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -41,6 +42,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -135,8 +137,8 @@ fun CloudLibraryScreen(
     var clearing by remember { mutableStateOf(false) }
     // The ids a restore was asked for (the sheet of design 1 C reads them): from the bar, or from a tile's TalkBack action.
     var asking by remember { mutableStateOf<List<String>?>(null) }
-    // The item whose Info a tile's TalkBack action opened.
-    var info by remember { mutableStateOf<String?>(null) }
+    // The item whose Info a tile's TalkBack action opened, and whether it was private then.
+    var info by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val cardShown = restoreState.status != RestoreStatus.IDLE
     val card: @Composable () -> Unit = {
@@ -165,7 +167,7 @@ fun CloudLibraryScreen(
         tileSource(
             tiles, loader, paper, ink, wake, page.selectEnabled, settings.blurInViewer,
             onRestore = { asking = listOf(it) },
-            onInfo = { info = it },
+            onInfo = { id, wasPrivate -> info = id to wasPrivate },
         )
     }
     val gridSettings = remember(settings) { settings.copy(sortKey = SortKey.TAKEN) }
@@ -334,11 +336,15 @@ fun CloudLibraryScreen(
         }
     }
 
-    info?.let { id ->
-        // The name and folder of a private item: no screenshot and a blank Recents card while they show, as under the viewer's page.
-        val row = tiles.rows.indexOf(id)
-        if (row >= 0 && tiles.rows.isPrivate(row)) VaultSecureWindow()
-        ModalBottomSheet(onDismissRequest = { info = null }) {
+    info?.let { (id, wasPrivate) ->
+        // The name and folder of a private item: no screenshot and a blank Recents card while they show, as under the viewer's page; the sheet is
+        // a window of its own, so it is made secure too (its own policy, not what the app's window had when it opened).
+        val secure = TileActions.infoSecure(wasPrivate, tiles.rows, id)
+        if (secure) VaultSecureWindow()
+        ModalBottomSheet(
+            onDismissRequest = { info = null },
+            properties = ModalBottomSheetProperties(securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),
+        ) {
             CloudInfoSheet(
                 library, id,
                 onRestore = if (page.selectEnabled) {
@@ -399,7 +405,7 @@ private fun tileSource(
     selectEnabled: Boolean,
     blurInViewer: Boolean,
     onRestore: (String) -> Unit,
-    onInfo: (String) -> Unit,
+    onInfo: (id: String, wasPrivate: Boolean) -> Unit,
 ): TileSource {
     val rows: LibraryRows = tiles.rows
     return TileSource(
@@ -432,7 +438,7 @@ private fun tileSource(
                 TileActions.of(rows.lost(row), rows.isPrivate(row), selectEnabled, blurInViewer).map { action ->
                     when (action) {
                         TileAction.RESTORE -> CustomAccessibilityAction(CloudLibraryText.ACTION_RESTORE) { onRestore(rows.id(row)); true }
-                        TileAction.INFO -> CustomAccessibilityAction(CloudLibraryText.ACTION_INFO) { onInfo(rows.id(row)); true }
+                        TileAction.INFO -> CustomAccessibilityAction(CloudLibraryText.ACTION_INFO) { onInfo(rows.id(row), rows.isPrivate(row)); true }
                     }
                 }
             }

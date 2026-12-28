@@ -11,6 +11,8 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.ModalBottomSheetDefaults
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarData
@@ -108,6 +110,8 @@ fun ModalBottomSheet(
     contentColor: Color = contentColorFor(containerColor),
     scrimColor: Color = BottomSheetDefaults.ScrimColor,
     dragHandle: (@Composable () -> Unit)? = DefaultDragHandle,
+    // The sheet's own window: a sheet that shows what the secure window hides sets its secure policy here (it is a window of its own).
+    properties: ModalBottomSheetProperties = ModalBottomSheetDefaults.properties,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (!LocalUiStyle.current.isDot) {
@@ -121,6 +125,7 @@ fun ModalBottomSheet(
             contentColor = contentColor,
             scrimColor = scrimColor,
             dragHandle = dragHandle,
+            properties = properties,
             content = content,
         )
         return
@@ -137,6 +142,7 @@ fun ModalBottomSheet(
         contentColor = scheme.onSurface,
         scrimColor = dotScrim(),
         dragHandle = if (outlined) ({ DotSheetHandle() }) else null,
+        properties = properties,
     ) {
         if (!outlined) Box(Modifier.fillMaxWidth().sheetEdge(scheme.outlineVariant))
         content()

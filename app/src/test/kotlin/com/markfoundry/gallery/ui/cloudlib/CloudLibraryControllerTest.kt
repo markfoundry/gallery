@@ -167,10 +167,28 @@ class CloudLibraryControllerTest {
         val text = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
         assertTrue(text.contains("TileActions.of(rows.lost(row), rows.isPrivate(row), selectEnabled, blurInViewer)"))
         assertTrue(text.contains("tiles, loader, paper, ink, wake, page.selectEnabled, settings.blurInViewer,"))
-        assertTrue("Info opens the sheet in place", text.contains("onInfo = { info = it },") && text.contains("CloudInfoSheet(") && !text.contains("nav.openViewer(tiles.ids, tiles.indexOfObject"))
+        assertTrue("Info opens the sheet in place", text.contains("onInfo = { id, wasPrivate -> info = id to wasPrivate },") && text.contains("CloudInfoSheet(") && !text.contains("nav.openViewer(tiles.ids, tiles.indexOfObject"))
         assertTrue("the sheet's own Restore follows the bar's", text.contains("onRestore = if (page.selectEnabled) {"))
-        val sheet = text.substringAfter("info?.let { id ->").substringBefore("ModalBottomSheet(")
-        assertTrue("a private item's sheet holds the secure window", sheet.contains("if (row >= 0 && tiles.rows.isPrivate(row)) VaultSecureWindow()"))
+    }
+
+    /** Review of 28 Dec: the Info sheet of a private item dropped the secure window when the list was read again without it, and the sheet is a window of its own. */
+    @Test
+    fun aPrivateItemsInfoSheetStaysSecureAndItsOwnWindowIsSecure() {
+        val rows = rowsOf(row(1), row(2, private = true))
+        assertTrue("private now", TileActions.infoSecure(wasPrivate = false, rows, testId(2)))
+        assertFalse(TileActions.infoSecure(wasPrivate = false, rows, testId(1)))
+        assertTrue("private when opened, the list read again without it", TileActions.infoSecure(wasPrivate = true, rowsOf(row(1)), testId(2)))
+        assertTrue("private when opened, the row no longer marked", TileActions.infoSecure(wasPrivate = true, rows, testId(1)))
+        assertFalse("not private, not in the list", TileActions.infoSecure(wasPrivate = false, rowsOf(row(1)), testId(2)))
+        val text = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/CloudLibraryScreen.kt" }.second)
+        assertTrue("whether it was private is taken when Info opens", text.contains("CustomAccessibilityAction(CloudLibraryText.ACTION_INFO) { onInfo(rows.id(row), rows.isPrivate(row)); true }"))
+        val sheet = text.substringAfter("info?.let { (id, wasPrivate) ->").substringBefore("CloudInfoSheet(")
+        assertTrue("the secure window follows the rule", sheet.contains("val secure = TileActions.infoSecure(wasPrivate, tiles.rows, id)") && sheet.contains("if (secure) VaultSecureWindow()"))
+        assertTrue("the sheet's own window is secure", sheet.contains("properties = ModalBottomSheetProperties(securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit),"))
+        val dot = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/components/dot/DotSurfaces.kt" }.second)
+        val sheets = dot.substringAfter("fun ModalBottomSheet(").substringBefore("internal fun dotScrim(").split("M3ModalBottomSheet(").drop(1)
+        assertEquals(2, sheets.size)
+        assertTrue("both sheet styles pass the policy on", sheets.all { it.substringBefore("content = content").substringBefore(") {").contains("properties = properties,") })
     }
 
     /** Review of 28 Dec: coming back after more than a minute read the list again, and its Reading page cleared the choice. */
