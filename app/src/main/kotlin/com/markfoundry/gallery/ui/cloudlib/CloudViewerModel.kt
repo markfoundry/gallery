@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.cloudlib
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
@@ -93,7 +94,13 @@ object CloudViewerModel {
         OpenWhy.UNREACHABLE -> ViewerNotice(CloudViewerText.UNREACHABLE, NoticeAction.TRY_AGAIN)
         OpenWhy.BAD_ANSWERS -> ViewerNotice(CloudViewerText.BAD_ANSWERS)
         OpenWhy.REFUSED -> ViewerNotice(
-            if (refused != null) CloudLibraryText.refusedTitle(refused) else CloudViewerText.REFUSED,
+            // The two a file of the bucket can now say by itself have words of their own here: neither is damage.
+            when (refused) {
+                null -> CloudViewerText.REFUSED
+                CloudWhy.WRONG_CODE -> CloudViewerText.WRONG_CODE
+                CloudWhy.NEWER_FORMAT -> CloudViewerText.NEWER_FORMAT
+                else -> CloudLibraryText.refusedTitle(refused)
+            },
             if (refused == CloudWhy.NO_CONNECTION) NoticeAction.TRY_AGAIN else NoticeAction.OPEN_BACKUP,
         )
     }
@@ -122,6 +129,8 @@ object CloudViewerText {
     const val UNREACHABLE = "Could not reach the bucket."
     const val BAD_ANSWERS = "This bucket's answers cannot be used to open files."
     const val REFUSED = "The bucket cannot be used now."
+    const val WRONG_CODE = "This file does not open with the recovery code on this phone: the bucket holds another backup. Nothing was shown."
+    const val NEWER_FORMAT = "This backup was made by a newer version of ${AppInfo.NAME}. Update the app to open it. Nothing was shown."
     const val LOADING_PART = "Loading this part"
     const val RESTORE = "Restore"
     const val INFO = "Info"

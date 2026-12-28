@@ -95,6 +95,24 @@ class CloudViewerModelTest {
         assertEquals(NoticeAction.OPEN_BACKUP, unnamed.action)
     }
 
+    /** Engine round of 28 Dec: a tile or a page can now be refused for the recovery code or a newer format; each says so, never "damaged". */
+    @Test
+    fun aWrongCodeAndANewerFormatHaveTheirOwnWords() {
+        val code = notice(OpenWhy.REFUSED, CloudWhy.WRONG_CODE)!!
+        assertEquals(CloudViewerText.WRONG_CODE, code.text)
+        assertTrue(code.text.contains("recovery code"))
+        val newer = notice(OpenWhy.REFUSED, CloudWhy.NEWER_FORMAT)!!
+        assertEquals(CloudViewerText.NEWER_FORMAT, newer.text)
+        assertTrue(newer.text.contains("newer version of ${com.markfoundry.gallery.AppInfo.NAME}"))
+        for (n in listOf(code, newer)) {
+            assertEquals(NoticeAction.OPEN_BACKUP, n.action)
+            assertFalse(n.text.contains("damaged") || n.text.contains("check"))
+        }
+        // The video says the same through its source's failure.
+        val video = CloudViewerModel.noticeFor(OpenWhy.REFUSED, CloudWhy.NEWER_FORMAT, 0, true, 0)!!
+        assertEquals(CloudViewerText.NEWER_FORMAT, video.text)
+    }
+
     @Test
     fun everyReasonThePlayerCanGiveHasWords() {
         for (why in OpenWhy.entries) {
