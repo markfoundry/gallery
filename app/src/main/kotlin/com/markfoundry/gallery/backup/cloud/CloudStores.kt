@@ -134,10 +134,10 @@ object CloudStores {
     /**
      * The backup ledger's rows of [targetId]: they belong to the files of another repository, or to a bucket that is forgotten. A restore writes this
      * destination's ledger rows (a setup of the same place for another repository has the same id): it is stopped (counted) and waited for first,
-     * and one that did not stop throws [IOException] with nothing cleared (the setup then keeps nothing). Blocks: off the main thread.
+     * and one that did not stop throws [RestoreDidNotStop] with nothing cleared (the setup then keeps nothing, and says why). Blocks: off the main thread.
      */
     fun forgetLedger(context: Context, targetId: String) {
-        if (!RestoreScheduler.stopAndWait(context.applicationContext)) throw IOException("the restore did not stop")
+        if (!RestoreScheduler.stopAndWait(context.applicationContext)) throw RestoreDidNotStop()
         BackupStores.ledger(context.applicationContext).clear(targetId)
     }
 
@@ -149,6 +149,9 @@ object CloudStores {
     const val LIBRARY_DIR = "cloud-library"
     const val KEY_ALIAS = "photos_cloud_device"
 }
+
+/** A restore that was asked to stop is still inside its run after the wait: nothing that a run could write over was cleared ([CloudStores.forgetLedger]). */
+class RestoreDidNotStop : IOException("the restore did not stop")
 
 /** A thumbnail of about 320 px from the library's own cache (`ContentResolver.loadThumbnail`: a frame for a video), as JPEG. Null when the system cannot make one. */
 class AndroidThumbnails(context: Context) : ThumbnailMaker {
