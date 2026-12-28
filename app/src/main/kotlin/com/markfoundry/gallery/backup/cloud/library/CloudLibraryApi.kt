@@ -362,7 +362,10 @@ enum class RestoreWhy {
     /** Not in the bucket any more. */
     MISSING,
 
-    /** The phone did not let the file be written (or published). */
+    /**
+     * The phone did not let the file be written (or published), or showed it with another size than its own: such a file stays where it is,
+     * never deleted, and gets no ledger row (the next backup takes it as a new file).
+     */
     NOT_WRITTEN,
 }
 
@@ -386,6 +389,11 @@ data class RestoreState(
     val refused: CloudWhy? = null,
     /** Mobile data was allowed for this restore (Continue is on on any network then). */
     val allowMetered: Boolean = false,
+    /**
+     * Of [restored]: the phone did not let the file's own date be set, so one with no date inside it (a PNG, a photo without a time zone) shows
+     * the day of the restore. Restored all the same (the card can say it). Last, so no positional caller of the fields before it moves.
+     */
+    val datesNotKept: Int = 0,
 ) {
     val failedCount: Int get() = failed.values.sum()
 

@@ -80,9 +80,9 @@ enum class RestoreStop(val status: RestoreStatus) {
  * The restore (design 3.5), one item at a time over the ports: **match** ([LocalMatch]); **room** (the file plus [RESERVE_BYTES]); a hidden
  * **pending row**, its Uri saved before a byte is written; **fetch** in windows of whole chunks, each chunk opened with its own counter and
  * flag, written at its offset and hashed, synced every [syncEvery] bytes with the count saved; **verify** (the authenticated length, the last
- * chunk, and the file's SHA-256 against the one recorded at backup); **publish** only then (a failure deletes the hidden row, so no unverified
- * file is ever shown); **record** the ledger row that points the new file at the object already in the bucket, so the next backup uploads
- * nothing for it (design 3.6). Each step is saved in [queue] before the next begins, so a kill resumes where it was: a resumed file is cut to
+ * chunk, and the file's SHA-256 against the one recorded at backup); the file's own **date** on the hidden file; **publish** only then (a
+ * failure deletes the hidden row, so no unverified file is ever shown; a shown file is never deleted); **record** the ledger row that points
+ * the new file at the object already in the bucket, so the next backup uploads nothing for it (design 3.6). Each step is saved in [queue] before the next begins, so a kill resumes where it was: a resumed file is cut to
  * what was synced and its prefix hashed again **from the phone**. Never while a backup runs ([running], owner decision 8). Read-only on the
  * bucket. Blocking: off the main thread. Logs counts and enum names only.
  */
@@ -337,15 +337,43 @@ class RestoreEngine(
 
     private fun publish(index: Int, entry: CloudEntry, sha: String?) {
         val uri = data.items[index].uri!!
+        keepDate(index, entry, uri)
         val row = try {
             phone.publish(uri)
         } catch (e: IOException) {
             // It may have been published all the same: the row says.
             (look(uri) as? RowState.Published)?.row ?: return fail(index, uri, RestoreWhy.NOT_WRITTEN)
         }
-        if (row.sizeBytes != entry.size) return fail(index, uri, RestoreWhy.NOT_WRITTEN)
+        if (row.sizeBytes != entry.size) return shownUnlike(index)
         set(index) { it.copy(step = Step.PUBLISHED, done = entry.size) }
         record(index, row, sha)
+    }
+
+    /**
+     * The file's own date, set on the hidden file just before its publish ([PhoneSide.keepDate]): the date it was taken, or else when it was last
+     * changed. A phone that refuses (or fails) fails nothing: the file is published with today's time, and the item says so
+     * ([RestoreState.datesNotKept]). Saved before the publish, so a kill after it keeps the count right.
+     */
+    private fun keepDate(index: Int, entry: CloudEntry, uri: String) {
+        val time = dateOf(entry)
+        if (time <= 0) return
+        val kept = try {
+            phone.keepDate(uri, time)
+        } catch (e: IOException) {
+            // The port answers false rather than throw; a phone's failure is the same answer.
+            false
+        }
+        val lost = !kept
+        if (data.items[index].dateLost != lost) set(index) { it.copy(dateLost = lost) }
+    }
+
+    /**
+     * Published, and the phone shows it with another size than the object's (the bytes passed every check before): it is **never deleted** (the
+     * phone shows it) and gets no ledger row, so nothing is said to be backed up that may not be. Counted as not written.
+     */
+    private fun shownUnlike(index: Int) {
+        Log.w(TAG, "publish: the file is shown with another size, kept as it is")
+        set(index) { it.copy(step = Step.FAILED, why = RestoreWhy.NOT_WRITTEN, uri = null, done = 0) }
     }
 
     /** Design 3.6: the new file maps to the object already in the bucket, so a backup finds it backed up and uploads nothing for it. */
@@ -512,6 +540,9 @@ class RestoreEngine(
 
         /** A file being written is synced, and its count saved, at least this often. */
         const val SYNC_EVERY = 64L shl 20
+
+        /** The time a restored file is given before its publish: the date it was taken, else when it was last changed; 0 for none. */
+        fun dateOf(entry: CloudEntry): Long = if (entry.takenMs > 0) entry.takenMs else entry.modifiedMs.coerceAtLeast(0)
 
         private const val OBJECT_PREFIX = "o/"
         private const val BUFFER = 256 * 1024

@@ -81,6 +81,14 @@ interface PhoneSide {
     fun open(uri: String): PendingFile?
 
     /**
+     * The file of the hidden row [uri] (this app's own, still hidden) gets the time [timeMs], through the file layer, just before its publish: the
+     * publish scan then reads the photo's own date (an EXIF date with no time zone is placed by the file's time) and DATE_MODIFIED is it, where
+     * a date given to the hidden row is lost at the publish. False when the phone refused it or the time did not take, or the row is not such a
+     * row; the restore then publishes the file all the same. Never throws.
+     */
+    fun keepDate(uri: String, timeMs: Long): Boolean
+
+    /**
      * `IS_PENDING = 0`, which must change exactly one row, then the row read back (step 6). Throws [IOException] when it did not change one
      * (the caller asks [look] to tell).
      */

@@ -34,6 +34,12 @@ internal class FakeRestoreStore : RestoreStore {
     var rowFails: RuntimeException? = null
     var publishAnswer: Int? = null
 
+    /** The file layer does not let a file's time be set ([setFileTime] answers false). */
+    var fileTimeRefused = false
+
+    /** Every file time set, by row id: the publish scan takes it as DATE_MODIFIED. */
+    val fileTimes = LinkedHashMap<Long, Long>()
+
     /** A phone that answers an insert of a taken name with the row already there (an overwrite), instead of a new name. */
     var insertReturnsTaken = false
 
@@ -178,13 +184,23 @@ internal class FakeRestoreStore : RestoreStore {
 
     private fun hiddenOfThisApp(r: Row) = r.row.pending && r.row.owner == ownPackage
 
+    override fun setFileTime(uri: String, timeMs: Long): Boolean {
+        val r = rowOf(uri) ?: return false
+        // The real look-up of the path names a hidden row of this app; [unguarded] plays one whose selection was lost.
+        if (!unguarded && !hiddenOfThisApp(r)) return false
+        onCall("time")
+        if (fileTimeRefused) return false
+        fileTimes[r.row.id] = timeMs
+        return true
+    }
+
     override fun publish(uri: String): Int {
         val r = rowOf(uri) ?: return 0
         if (!unguarded && !hiddenOfThisApp(r)) return 0
         onCall("publish")
         published += r.bytes.copyOf()
-        // The scan of the shown file: its size, and its modified time is when it was last written (now).
-        r.row = r.row.copy(pending = false, sizeBytes = r.bytes.size.toLong(), modifiedSec = clockSec, generation = r.row.generation + 1)
+        // The scan of the shown file: its size, and its modified time is the file's (one set, or when it was last written: now).
+        r.row = r.row.copy(pending = false, sizeBytes = r.bytes.size.toLong(), modifiedSec = fileTimes[r.row.id]?.let { it / 1000 } ?: clockSec, generation = r.row.generation + 1)
         // A MediaStore that says it changed another number of rows than one, whatever it did: that is not a publish.
         return publishAnswer ?: 1
     }

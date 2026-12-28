@@ -32,8 +32,19 @@ enum class Step {
     val ended: Boolean get() = this >= RESTORED
 }
 
-/** One item of the queue: an object id and its size, never a name. [why] for [Step.FAILED]. */
-data class QueuedItem(val id: String, val size: Long, val step: Step = Step.WAITING, val uri: String? = null, val done: Long = 0, val why: RestoreWhy? = null)
+/**
+ * One item of the queue: an object id and its size, never a name. [why] for [Step.FAILED]. [dateLost]: the phone did not let the file's own date
+ * be set before its publish (it was published all the same).
+ */
+data class QueuedItem(
+    val id: String,
+    val size: Long,
+    val step: Step = Step.WAITING,
+    val uri: String? = null,
+    val done: Long = 0,
+    val why: RestoreWhy? = null,
+    val dateLost: Boolean = false,
+)
 
 /** The whole queue as saved. [orphans]: Uris of hidden pending rows a failure could not delete, deleted at the next run or clear. */
 data class QueueData(
@@ -51,6 +62,7 @@ data class QueueData(
             status = status,
             total = items.size,
             restored = items.count { it.step == Step.RESTORED },
+            datesNotKept = items.count { it.step == Step.RESTORED && it.dateLost },
             alreadyHere = items.count { it.step == Step.HERE },
             inTrash = items.count { it.step == Step.IN_TRASH },
             failed = failed.groupingBy { it.why ?: RestoreWhy.NOT_WRITTEN }.eachCount(),
@@ -180,6 +192,7 @@ class RestoreQueueFile(
                     JSONObject().put("id", i.id).put("s", i.size).put("step", i.step.name).put("done", i.done)
                         .also { o -> i.uri?.let { o.put("uri", it) } }
                         .also { o -> i.why?.let { o.put("why", it.name) } }
+                        .also { o -> if (i.dateLost) o.put("dl", true) }
                 },
             ),
         )
@@ -195,7 +208,10 @@ class RestoreQueueFile(
             val size = i.getLong("s")
             val done = i.getLong("done")
             require(size >= 0 && done in 0..size) { "not a size" }
-            QueuedItem(id, size, Step.valueOf(i.getString("step")), i.optString("uri").ifEmpty { null }, done, if (i.has("why")) RestoreWhy.valueOf(i.getString("why")) else null)
+            QueuedItem(
+                id, size, Step.valueOf(i.getString("step")), i.optString("uri").ifEmpty { null }, done,
+                if (i.has("why")) RestoreWhy.valueOf(i.getString("why")) else null, i.optBoolean("dl"),
+            )
         }
         val orphans = o.optJSONArray("orphans")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()
         return QueueData(

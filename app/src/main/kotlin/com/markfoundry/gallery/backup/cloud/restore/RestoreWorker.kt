@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.restore
 
 import android.Manifest
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
@@ -74,6 +75,7 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         // The gate, first: WorkManager's own rerun of this work never transfers a byte.
         RestoreGate.begin(runAttemptCount)?.let { status ->
             Log.i(TAG, "doWork: run again by WorkManager, paused, attempt=$runAttemptCount")
+            if (RestoreGate.staleNotice(RestoreNotifier.shownIds(app))) releaseStale(RestoreNotifier(app))
             return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }
         }
         val notifier = RestoreNotifier(app)
@@ -167,6 +169,22 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     /** Asked for by WorkManager when it runs this work in the foreground itself (Android 11). */
     override suspend fun getForegroundInfo(): ForegroundInfo = RestoreNotifier(applicationContext).info(RestoreNotices.progress(null))
 
+    /**
+     * The progress notice a killed run left: after a kill Android starts WorkManager's foreground service again with it, and nothing would end it.
+     * This run takes the foreground for a moment under the same id, with a paused notice, so WorkManager lets its service go when this work ends
+     * and the notice goes with it. A start Android refuses leaves it as it was. Transfers nothing.
+     */
+    private suspend fun releaseStale(notifier: RestoreNotifier) {
+        try {
+            setForeground(notifier.info(RestoreNotices.paused()))
+            Log.i(TAG, "releaseStale: the notice a killed run left goes with this work")
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "releaseStale: not allowed now, ${e.javaClass.simpleName}")
+        } catch (e: SecurityException) {
+            Log.w(TAG, "releaseStale: refused, ${e.javaClass.simpleName}")
+        }
+    }
+
     /** False when Android refuses: the restore then pauses, it never runs as plain background work. */
     private suspend fun goForeground(notifier: RestoreNotifier): Boolean = try {
         setForeground(notifier.info(RestoreNotices.progress(null)))
@@ -189,6 +207,9 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 internal object RestoreGate {
     /** Before anything else: work WorkManager runs again by itself (after a kill, Android's stop, a lost network) transfers nothing, and waits for Continue. */
     fun begin(runAttemptCount: Int): RestoreStatus? = if (runAttemptCount > 0) RestoreStatus.PAUSED_SYSTEM else null
+
+    /** A rerun finds the progress notice of the run before still shown (the notice a killed run left, [shown] the app's notice ids now). */
+    fun staleNotice(shown: Collection<Int>): Boolean = RestoreNotices.NOTIFICATION_ID in shown
 
     /**
      * Why the run must end now, or null. The user's Stop (counted before its cancel) wins; then a stopped work on a network this restore may not
@@ -513,6 +534,15 @@ internal class RestoreNotifier(private val context: Context) {
             .addAction(0, RestoreNotices.STOP, stop)
             .build()
         return ForegroundInfo(RestoreNotices.NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+    }
+
+    companion object {
+        /** The ids of this app's notifications shown now; none when Android does not say. */
+        fun shownIds(context: Context): List<Int> = try {
+            context.getSystemService(NotificationManager::class.java)?.activeNotifications?.map { it.id }.orEmpty()
+        } catch (e: RuntimeException) {
+            emptyList()
+        }
     }
 
     /** The line a restore that ended away from the screen leaves; nothing when notifications are off. */

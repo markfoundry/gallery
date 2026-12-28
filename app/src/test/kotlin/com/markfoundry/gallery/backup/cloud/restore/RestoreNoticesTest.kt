@@ -54,6 +54,11 @@ class RestoreNoticesTest {
         assertEquals("Restore done", done.title)
         assertEquals("Restored 7. 2 were already on this phone. 1 could not be restored.", done.text)
         assertEquals("Restored 1. 1 was already on this phone.", RestoreNotices.end(RestoreState(RestoreStatus.DONE, total = 2, restored = 1, alreadyHere = 1), l).text)
+        assertEquals(
+            "a file the phone would not date is restored all the same, and said",
+            "Restored 3. The original date of 2 could not be kept.",
+            RestoreNotices.end(RestoreState(RestoreStatus.DONE, total = 3, restored = 3, datesNotKept = 2), l).text,
+        )
         val paused = RestoreNotices.end(RestoreState(RestoreStatus.PAUSED_SYSTEM, total = 120, restored = 34), l)
         assertEquals("Restore paused", paused.title)
         assertEquals("Paused by Android. 86 left. Open ${AppInfo.NAME} to continue.", paused.text)

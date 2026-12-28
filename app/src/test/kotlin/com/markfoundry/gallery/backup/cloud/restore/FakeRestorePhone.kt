@@ -118,6 +118,9 @@ open class FakeRestorePhone : PhoneSide {
     class Pending(val folder: String, val name: String, val mime: String, val takenMs: Long) {
         var bytes = ByteArray(0)
         var synced = 0
+
+        /** The file's time, when one was set ([keepDate]): the publish scan takes it as DATE_MODIFIED (whole seconds). */
+        var timeMs: Long? = null
     }
 
     val pending = LinkedHashMap<String, Pending>()
@@ -139,6 +142,16 @@ open class FakeRestorePhone : PhoneSide {
     var createFails = false
     var publishFails = false
 
+    /** A phone that does not let the file's time be set ([keepDate] answers false), or whose call throws (it never should). */
+    var dateRefused = false
+    var dateThrows = false
+
+    /** Every file time asked for: (Uri, time). */
+    val dates = ArrayList<Pair<String, Long>>()
+
+    /** The size a publish reads back differs from the file's by this much (a phone that shows the file otherwise). */
+    var shownSizeOff = 0L
+
     /** A cut that does nothing (a phone port whose truncate is lost). */
     var cutIgnored = false
 
@@ -148,7 +161,7 @@ open class FakeRestorePhone : PhoneSide {
     /** Writes fail (not a full disk) after this many bytes of a file. */
     var writeFailsAt: Long? = null
 
-    /** DATE_MODIFIED a publish gives (MediaStore's own time, never the original's). */
+    /** DATE_MODIFIED a publish gives when no file time was set (MediaStore's own time). */
     var nowMs = 1_800_000_000_000L
     private var uris = 1
 
@@ -181,6 +194,16 @@ open class FakeRestorePhone : PhoneSide {
 
     override fun open(uri: String): PendingFile? = pending[uri]?.let { OpenFile(it) }
 
+    override fun keepDate(uri: String, timeMs: Long): Boolean {
+        event("date")
+        dates += uri to timeMs
+        if (dateThrows) throw IOException("the file layer failed")
+        val p = pending[uri] ?: return false
+        if (dateRefused) return false
+        p.timeMs = timeMs
+        return true
+    }
+
     override fun publish(uri: String): PublishedRow {
         event("publish")
         val p = pending[uri] ?: throw IOException("no hidden row")
@@ -192,9 +215,9 @@ open class FakeRestorePhone : PhoneSide {
         var name = p.name
         var n = 1
         while (name.lowercase(Locale.ROOT) in taken) name = p.name.substringBeforeLast('.') + " (${n++})" + (if ('.' in p.name) "." + p.name.substringAfterLast('.') else "")
-        val row = add(name, p.bytes, folder = p.folder, modifiedMs = nowMs, takenMs = p.takenMs, mime = p.mime)
+        val row = add(name, p.bytes, folder = p.folder, modifiedMs = p.timeMs?.let { it / 1000 * 1000 } ?: nowMs, takenMs = p.takenMs, mime = p.mime)
         published[uri] = row.mediaId
-        return publishedRow(row.mediaId)
+        return publishedRow(row.mediaId).let { it.copy(sizeBytes = it.sizeBytes + shownSizeOff) }
     }
 
     override fun delete(uri: String) {

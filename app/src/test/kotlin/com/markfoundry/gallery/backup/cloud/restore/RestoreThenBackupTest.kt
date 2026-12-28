@@ -84,13 +84,14 @@ class RestoreThenBackupTest {
         assertEquals(2, end.restored)
         assertEquals("IMG_3 is on the phone already, by its bytes", 1, end.alreadyHere)
         assertEquals("a restore writes nothing to the bucket", before, writes())
-        // The restored files have new times, and IMG_1 a new name: the ids a backup gives them are not their objects'.
+        // The restored files carry the date they were taken as their time (not the first phone's modified time), and IMG_1 a new name: the ids a
+        // backup gives them are not their objects', so only the ledger rows the restore wrote keep the next backup from uploading them.
         val a = phone.copiesOf(pa).single()
         val b = phone.copiesOf(pb).single()
         assertEquals("IMG_1 (1).jpg", a.name)
         for (row in listOf(a, b)) {
             val s = phone.sources().single { it.mediaId == row.mediaId }
-            assertEquals(phone.nowMs, s.modifiedMs)
+            assertEquals(entries.values.single { it.size == row.sizeBytes }.takenMs, s.modifiedMs)
             assertTrue(rig.idOf(s) !in entries)
         }
         val rows = ledger.records(rig.targetId).size

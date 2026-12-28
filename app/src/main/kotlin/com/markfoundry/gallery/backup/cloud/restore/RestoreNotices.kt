@@ -33,6 +33,9 @@ object RestoreNotices {
         return RestoreNotice(TITLE, "${nf.format(done)} of ${nf.format(s.total)}$bytes", done, s.total)
     }
 
+    /** What a rerun shows for the moment it takes the foreground to let go of the notice a killed run left (it goes when the work ends). */
+    fun paused(): RestoreNotice = RestoreNotice("Restore paused", "Paused by Android. Open ${AppInfo.NAME} to continue.", 0, 0)
+
     /** An end is told by a notification only when no screen of the app shows (the card says it there), and never for the user's own Stop. */
     fun endWanted(status: RestoreStatus, appVisible: Boolean): Boolean =
         !appVisible && status != RestoreStatus.STOPPED && status != RestoreStatus.GOING && status != RestoreStatus.IDLE
@@ -44,6 +47,7 @@ object RestoreNotices {
         val text = when (s.status) {
             RestoreStatus.DONE -> buildString {
                 append("Restored ${nf.format(s.restored)}.")
+                if (s.datesNotKept > 0) append(" The original date of ${nf.format(s.datesNotKept)} could not be kept.")
                 if (s.alreadyHere > 0) append(" ${nf.format(s.alreadyHere)} ${if (s.alreadyHere == 1) "was" else "were"} already on this phone.")
                 if (s.failedCount > 0) append(" ${nf.format(s.failedCount)} could not be restored.")
             }
