@@ -73,12 +73,17 @@ class BucketBackupEngineTest {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         assertEquals(CloudKeys.hex(digest.digest(phone.content(1))), entries.getValue(rig.idOf(a)).sha256)
         assertEquals(1, rig.segments().size)
-        // Nothing in the bucket (a key or a byte) holds a name, a folder or a plain mime type.
+        // Nothing in the bucket (a key or a byte) holds a name, a folder or a plain mime type: each looked for in full (9 bytes or more, which random
+        // ciphertext spells about once in 10^17 runs; four bytes such as "IMG_" turned up in 75 KB of it about once in 18,000).
         val everything = rig.server.objects.entries.joinToString("\n") { it.key + String(it.value.bytes, Charsets.ISO_8859_1) }
         val keys = rig.server.objects.keys.joinToString("\n")
-        for (word in listOf("IMG_", "VID_", "DCIM", "Camera", "image/jpeg")) assertFalse("$word is in the bucket", word in everything)
-        // Three random bytes spell "jpg" or "mp4" somewhere in 10 KB of ciphertext now and then: for those the names of the objects are what is looked at.
-        for (word in listOf("jpg", "mp4")) assertFalse("$word is in a name in the bucket", word in keys)
+        val words = listOf(a, b, c).flatMap { listOf(it.name, it.relativePath) } + "image/jpeg"
+        for (word in words) {
+            assertTrue("$word", word.length >= 9)
+            assertFalse("$word is in the bucket", word in everything)
+        }
+        // The short words are looked for in the names of the objects only.
+        for (word in listOf("IMG_", "VID_", "DCIM", "Camera", "jpg", "mp4")) assertFalse("$word is in a name in the bucket", word in keys)
         // The ledger knows each by its object path only.
         assertEquals("o/" + rig.idOf(a), ledger.records(rig.target().id).getValue(a.key).destPath)
         assertTrue(rig.server.requests.all { it.signatureOk })
