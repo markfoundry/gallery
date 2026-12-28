@@ -117,6 +117,24 @@ class CloudLibraryControllerTest {
         assertSame(list, c.tiles.value.rows)
     }
 
+    /** A restore's progress comes with every file and a read's count with every part: neither makes the tiles again (a new grid source would start every tile's picture again). */
+    @Test
+    fun aRestoreProgressTickOrAReadsCountDoesNotMakeTheTilesAgain() {
+        val library = FakeLibrary(ready)
+        val queue = FakeQueue(RestoreState(RestoreStatus.GOING, total = 10, bytesTotal = 100))
+        val c = controller(library, queue)
+        val made = await { c.tiles.first { it.items.size == 3 } }
+        for (n in 1..20) queue.flow.value = queue.flow.value.copy(bytesDone = n * 5L, restored = n / 2)
+        Thread.sleep(200)
+        assertSame("the same tiles while the restore goes", made, c.tiles.value)
+        library.flow.value = LibraryState.Reading(1, 4, list)
+        Thread.sleep(100)
+        assertSame("a read that goes on with the same list", made, c.tiles.value)
+        // What does make them again: an item that failed (the Not restored chip's list).
+        queue.flow.value = queue.flow.value.copy(status = RestoreStatus.DONE, failedIds = listOf(testId(2)))
+        assertFalse(await { c.tiles.first { it !== made } } === made)
+    }
+
     @Test
     fun theLoaderIsMadeAgainWhenTheBucketCanBeAskedAgain() {
         val library = FakeLibrary(ready)

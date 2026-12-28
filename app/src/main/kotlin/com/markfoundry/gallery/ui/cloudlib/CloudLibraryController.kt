@@ -255,8 +255,13 @@ class CloudLibraryController(
         .map { CloudLibraryPage.of(it, host()) }
         .stateIn(scope, SharingStarted.Eagerly, CloudLibraryPage.of(library.state.value, host()))
 
-    /** The tiles of the page under the chip chosen, made off the main thread and only for the newest list (a read that goes on sends many). */
+    /**
+     * The tiles of the page under the chip chosen, made off the main thread and only for the newest list (a read that goes on sends many). Made again
+     * only when the list, the chip or the failed items change: a restore's progress (every file) or a read's count must not make a new grid source,
+     * which would start every tile's picture again.
+     */
     val tiles: StateFlow<CloudTiles> = combine(page, chosen, restore.state) { p, f, r -> Triple(p.rows, f, r.failedIds) }
+        .distinctUntilChanged()
         .mapLatest { (rows, f, failed) -> CloudTiles.of(rows, f, failed.toSet()) }
         .flowOn(Dispatchers.Default)
         .stateIn(scope, SharingStarted.Eagerly, CloudTiles.EMPTY)
