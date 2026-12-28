@@ -73,7 +73,9 @@ interface LibraryParts {
     /** A read-only session of the destination, closed when [scope] ends; or why there is none. Reads the saved files: off the main thread. */
     fun open(scope: CoroutineScope): LibraryOpen
     fun index(reader: CloudReader): LibraryIndex
-    fun thumbs(reader: CloudReader): ThumbStore
+
+    /** [takenOf]: the date taken of an id from the list on screen (null: not known), so the last week's thumbnails are kept last. */
+    fun thumbs(reader: CloudReader, takenOf: (String) -> Long?): ThumbStore
     fun originals(reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals
 
     /** "Already on this phone" for the marks and Info ([cheapMatch]), with the ledger as it is now; null when the phone cannot be asked. Blocking. */
@@ -81,6 +83,9 @@ interface LibraryParts {
 
     /** "Clear saved copies" while there is no session (the bucket cannot be used now): the saved list and the saved thumbnails go all the same. */
     fun forgetSaved()
+
+    /** "Clear saved copies", the copies of what was opened (docs/CLOUD_BACKUP.md 13.9), with or without a session. Blocking. */
+    fun clearSavedCopies()
 }
 
 /**
@@ -186,7 +191,12 @@ class BucketLibrary(
             is LibraryOpen.Ready -> {
                 cannot = null
                 val r = opened.reader
-                Session(r, job, parts.index(r), parts.thumbs(r), parts.originals(r, ::sizeOf)).also { session = it }
+                Session(r, job, parts.index(r), parts.thumbs(r, ::takenOf), parts.originals(r, ::sizeOf)).also { s ->
+                    session = s
+                    // The first "on this phone" question of a session reads the whole library and the ledger: asked here, off the main thread, and
+                    // not by the first tile or page that needs it (an id no file has: only the read is wanted).
+                    CoroutineScope(job + Dispatchers.IO).launch { s.thumbs.onPhone(WARM_ID) }
+                }
             }
         }
     }
@@ -341,12 +351,21 @@ class BucketLibrary(
             } else {
                 parts.forgetSaved()
             }
+            // The copies of what was opened are saved copies too, with or without a session.
+            parts.clearSavedCopies()
         }
         sizes.clear()
         synchronized(lock) {
             freshAtMs = 0
             _state.value = LibraryState.Idle
         }
+    }
+
+    /** The date taken of [id] from the rows on screen; null when they do not name it or do not know it. */
+    private fun takenOf(id: String): Long? {
+        val rows = CloudViewerModel.rowsOf(_state.value) ?: return null
+        val row = rows.indexOf(id)
+        return if (row >= 0) rows.takenMs(row).takeIf { it > 0 } else null
     }
 
     /** The list's size of [id]: the rows on screen, else what [knowSize] found in the index. Null: the list does not name it. */
@@ -370,6 +389,9 @@ class BucketLibrary(
             val s = withContext(Dispatchers.IO) { session() } ?: return whyNot().let { ThumbResult.Unavailable(it.first, it.second) }
             return s.thumbs.jpeg(id, allowMetered || meteredAllowed)
         }
+
+        // The phone's own file first (docs/CLOUD_BACKUP.md 13.9): asks nothing of the bucket.
+        override suspend fun onPhone(id: String): String? = withContext(Dispatchers.IO) { session() }?.thumbs?.onPhone(id)
     }
 
     /** Originals ask for their own tap on mobile data (once per file, with its size): the visit's tap is not passed on. */
@@ -381,6 +403,8 @@ class BucketLibrary(
         }
 
         override fun video(id: String, allowMetered: Boolean): VideoHandle = LazyVideo(id, allowMetered)
+
+        override suspend fun onPhone(id: String): String? = withContext(Dispatchers.IO) { session() }?.originals?.onPhone(id)
     }
 
     /**
@@ -435,6 +459,9 @@ class BucketLibrary(
         /** A list checked this long ago in the same visit is not listed again when a screen comes back on. */
         const val RECHECK_MS = 60_000L
         private const val TAG = "CloudLibrary"
+
+        /** A well-formed id that names no object: asking for it reads the phone's library and the ledger once, and finds nothing. */
+        internal val WARM_ID = "0".repeat(64)
 
         private fun savedAtOf(state: LibraryState): Long = when (state) {
             LibraryState.Idle -> 0
@@ -507,7 +534,7 @@ class PhoneLibraryParts(context: Context) : LibraryParts {
         return LibraryIndex(reader, segments(app, reader.stamp), privateFolder = { folders.flow.value.isMarked(it) })
     }
 
-    override fun thumbs(reader: CloudReader): ThumbStore = CloudCaches.thumbs(app, reader)
+    override fun thumbs(reader: CloudReader, takenOf: (String) -> Long?): ThumbStore = CloudCaches.thumbs(app, reader, takenOf)
 
     override fun originals(reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals = CloudCaches.originals(app, reader, sizeOf)
 
@@ -523,6 +550,8 @@ class PhoneLibraryParts(context: Context) : LibraryParts {
         File(app.noBackupFilesDir, SegmentCache.ROOT).deleteRecursively()
         ThumbStore.forget(CloudCaches.thumbsRoot(app))
     }
+
+    override fun clearSavedCopies() = CloudCaches.clearSavedCopies(app)
 
     companion object {
         /** The library's saved list of [stamp]'s destination (`no_backup/cloud-library`), measured against that folder's own free space. */
