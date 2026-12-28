@@ -1,8 +1,10 @@
 package com.markfoundry.gallery.ui.cloudlib
 
+import android.app.Activity
+import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,39 +12,42 @@ import kotlinx.coroutines.launch
 
 /**
  * The saved copies past their time go when the app comes to the front (docs/CLOUD_BACKUP.md 13.10), not only when its process starts: a process that
- * lives for days would otherwise keep a copy past its day until the next visit of the library. Nothing runs in the background for it. At most one
- * sweep a [EVERY_MS] (a dialog or a turn of the phone brings the app back too), asked off the main thread; the engine's sweep runs on a thread of
- * its own and one at a time ([CloudCaches.sweepNow]).
+ * lives for days would otherwise keep a copy past its day until the next visit of the library. Every activity of the app starting counts (the main
+ * screen, Open with, the picker another app asks for), so "removed by the next time you open the app" holds by any way in. Nothing runs in the
+ * background for it, and nothing is throttled here: the engine's sweep ([CloudCaches.sweepNow]) runs on a thread of its own, one at a time, and
+ * drops a call while one runs. It is asked off the main thread.
  */
 object ForegroundSweep {
-    /** A return to the app this soon after the last sweep sweeps nothing more. */
-    const val EVERY_MS = 60_000L
-
-    private val last = AtomicLong(Long.MIN_VALUE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** Whether the app coming to the front at [nowMs] (a monotonic clock) sweeps: the first time, then once [EVERY_MS] has passed since the last. */
-    fun due(nowMs: Long): Boolean {
-        while (true) {
-            val before = last.get()
-            if (before != Long.MIN_VALUE && nowMs - before < EVERY_MS) return false
-            if (last.compareAndSet(before, nowMs)) return true
-        }
-    }
+    /** From the app's start: every activity starting from now on sweeps. */
+    fun watch(app: Application) = app.registerActivityLifecycleCallbacks(OnActivityStart { onForeground(app) })
 
-    /** The app came to the front: the engine's sweep once [due], off the main thread. */
+    /** The app came to the front: the engine's sweep, asked off the main thread. */
     fun onForeground(context: Context) {
         val app = context.applicationContext
-        run(android.os.SystemClock.elapsedRealtime()) { CloudCaches.sweepNow(app) }
+        run { CloudCaches.sweepNow(app) }
     }
 
-    /** [work] on an I/O thread when the app coming to the front at [nowMs] is [due]; returns whether it was asked. */
-    fun run(nowMs: Long, work: () -> Unit): Boolean {
-        if (!due(nowMs)) return false
+    /** [work] on an I/O thread. */
+    fun run(work: () -> Unit) {
         scope.launch { work() }
-        return true
     }
+}
 
-    /** Tests: the next [due] is the first again. */
-    internal fun reset() = last.set(Long.MIN_VALUE)
+/** Calls [started] whenever an activity of the app starts; nothing else in the activities' lifecycle matters to the sweep. */
+internal class OnActivityStart(private val started: () -> Unit) : Application.ActivityLifecycleCallbacks {
+    override fun onActivityStarted(activity: Activity) = started()
+
+    override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+
+    override fun onActivityResumed(activity: Activity) = Unit
+
+    override fun onActivityPaused(activity: Activity) = Unit
+
+    override fun onActivityStopped(activity: Activity) = Unit
+
+    override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+    override fun onActivityDestroyed(activity: Activity) = Unit
 }

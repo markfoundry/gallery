@@ -99,7 +99,6 @@ import com.markfoundry.gallery.ui.cloudlib.CLOUD_START_FILTER
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryEntry
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryGate
 import com.markfoundry.gallery.ui.cloudlib.CloudViewerEntry
-import com.markfoundry.gallery.ui.cloudlib.ForegroundSweep
 import com.markfoundry.gallery.ui.albums.LibraryToolStatus
 import com.markfoundry.gallery.ui.components.BarHost
 import com.markfoundry.gallery.ui.components.DockedNavBar
@@ -298,7 +297,6 @@ fun AppRoot(
     LifecycleResumeEffect(Unit) {
         vm.refreshIfChanged()
         BackupAuto.onAppOpened(context, BackupLibrary.of(vm)) // usbbackup: only does anything when the user turned "when I open the app" on
-        ForegroundSweep.onForeground(context) // cloudlib: saved copies past their time go when the app comes back (docs/CLOUD_BACKUP.md 13.10)
         onPauseOrDispose {}
     }
     val nav = rememberNavController()

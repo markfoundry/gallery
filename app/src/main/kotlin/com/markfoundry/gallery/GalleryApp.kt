@@ -14,6 +14,7 @@ import com.markfoundry.gallery.icon.AppIconSwitcher
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.MemoryPolicy
 import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.ui.cloudlib.ForegroundSweep
 import com.markfoundry.gallery.ui.cloudlib.workerRestoreList
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.thumbs.MediaThumbFetcher
@@ -33,6 +34,8 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
         AppIconSwitcher.watchActivityStarts(this)
         // The cloud library: decrypted chunks a killed process left open are deleted, on a thread of their own.
         CloudCaches.sweepAtStart(this)
+        // And the saved copies past their time go each time the app comes to the front, by any of its screens (docs/CLOUD_BACKUP.md 13.10).
+        ForegroundSweep.watch(this)
         // A restore names its files from the bucket's own list (the library's index), also in a process no screen of the library ever opened.
         RestoreWiring.list = ::workerRestoreList
     }

@@ -1,59 +1,56 @@
 package com.markfoundry.gallery.ui.cloudlib
 
+import android.app.Activity
+import android.os.Bundle
 import com.markfoundry.gallery.SourceScan
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
-import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
 
 /**
- * docs/CLOUD_BACKUP.md 13.10: the saved copies past their time go when the app comes to the front, so "removed by the next time you open the app"
- * holds for a process that lives for days. Once a minute at most, off the main thread.
+ * docs/CLOUD_BACKUP.md 13.10: the saved copies past their time go when the app comes to the front, by any of its screens, so "removed by the next
+ * time you open the app" holds for a process that lives for days. No throttle (the engine's sweep is one at a time already), off the main thread.
  */
 class ForegroundSweepTest {
-    @Before
-    @After
-    fun fresh() = ForegroundSweep.reset()
-
     @Test
-    fun theAppComingToTheFrontSweepsOnceAMinuteAtMost() {
-        val t = 5_000_000L
-        assertTrue("the first time", ForegroundSweep.due(t))
-        assertFalse("a dialog closing a moment later", ForegroundSweep.due(t + 1_000))
-        assertFalse(ForegroundSweep.due(t + ForegroundSweep.EVERY_MS - 1))
-        assertTrue("a minute after the last sweep", ForegroundSweep.due(t + ForegroundSweep.EVERY_MS))
-        assertFalse(ForegroundSweep.due(t + ForegroundSweep.EVERY_MS + 10))
-        assertEquals(60_000L, ForegroundSweep.EVERY_MS)
+    fun everyActivityStartingSweepsAndNothingElseInItsLifecycleDoes() {
+        val starts = AtomicInteger()
+        val watch = OnActivityStart { starts.incrementAndGet() }
+        val activity = Activity()
+        watch.onActivityCreated(activity, Bundle())
+        watch.onActivityResumed(activity)
+        watch.onActivityPaused(activity)
+        watch.onActivityStopped(activity)
+        watch.onActivitySaveInstanceState(activity, Bundle())
+        watch.onActivityDestroyed(activity)
+        assertEquals(0, starts.get())
+        watch.onActivityStarted(activity)
+        watch.onActivityStarted(activity)
+        assertEquals("each start, however soon after the last", 2, starts.get())
     }
 
     @Test
-    fun theSweepRunsOffTheCallersThread() {
+    fun theSweepIsAskedOffTheCallersThreadEachTime() {
         val caller = Thread.currentThread()
         val ran = AtomicReference<Thread>()
-        val done = CountDownLatch(1)
-        assertTrue(ForegroundSweep.run(1_000L) { ran.set(Thread.currentThread()); done.countDown() })
-        assertTrue(done.await(5, TimeUnit.SECONDS))
+        val done = CountDownLatch(2)
+        ForegroundSweep.run { ran.set(Thread.currentThread()); done.countDown() }
+        ForegroundSweep.run { done.countDown() }
+        assertTrue("both asked, none throttled", done.await(5, TimeUnit.SECONDS))
         assertNotSame(caller, ran.get())
-        assertFalse("not again within the minute", ForegroundSweep.run(2_000L) { throw AssertionError("swept twice") })
     }
 
     @Test
-    fun theAppRootSweepsWhenItComesToTheFrontWithTheEnginesSweep() {
-        val sweep = SourceScan.code(SourceScan.files().first { it.first == "ui/cloudlib/ForegroundSweep.kt" }.second)
-        assertTrue(sweep.contains("run(android.os.SystemClock.elapsedRealtime()) { CloudCaches.sweepNow(app) }"))
-        val root = SourceScan.code(SourceScan.files().first { it.first == "ui/AppRoot.kt" }.second)
-        val resumed = root.substring(root.indexOf("LifecycleResumeEffect(Unit) {")).substringBefore("onPauseOrDispose")
-        assertTrue(resumed, resumed.contains("ForegroundSweep.onForeground(context)"))
-        // The other ways into the app (a photo opened from another app, the picker another app asks for) are the app coming to the front too.
-        for (activity in listOf("ui/open/OpenWithActivity.kt", "ui/open/PickActivity.kt")) {
-            val code = SourceScan.code(SourceScan.files().first { it.first == activity }.second)
-            assertTrue(activity, code.contains("override fun onResume() {\n        super.onResume()\n        ForegroundSweep.onForeground(this)\n    }"))
-        }
+    fun theAppWatchesEveryActivityWithTheEnginesSweep() {
+        fun code(rel: String) = SourceScan.code(SourceScan.files().first { it.first == rel }.second)
+        val sweep = code("ui/cloudlib/ForegroundSweep.kt")
+        assertTrue(sweep.contains("app.registerActivityLifecycleCallbacks(OnActivityStart { onForeground(app) })"))
+        assertTrue(sweep.contains("run { CloudCaches.sweepNow(app) }"))
+        assertTrue(Regex("""CloudCaches\.sweepAtStart\(this\)\s*\n(\s*//[^\n]*\n)*\s*ForegroundSweep\.watch\(this\)""").containsMatchIn(SourceScan.code(SourceScan.files().first { it.first == "GalleryApp.kt" }.second)))
     }
 }

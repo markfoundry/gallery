@@ -59,7 +59,6 @@ import com.markfoundry.gallery.data.MediaRead
 import com.markfoundry.gallery.data.MediaSource
 import com.markfoundry.gallery.domain.FormatKind
 import com.markfoundry.gallery.settings.SettingsStore
-import com.markfoundry.gallery.ui.cloudlib.ForegroundSweep
 import com.markfoundry.gallery.ui.privacy.SecureAppWindow
 import com.markfoundry.gallery.ui.albums.CoverThumb
 import com.markfoundry.gallery.ui.albums.PushedTopBar
@@ -79,12 +78,6 @@ import kotlinx.coroutines.withContext
  * and a one-time read grant only, never a persistable or write grant.
  */
 class PickActivity : ComponentActivity() {
-    // cloudlib: this is the app coming to the front too, so the saved copies past their time go (docs/CLOUD_BACKUP.md 13.10).
-    override fun onResume() {
-        super.onResume()
-        ForegroundSweep.onForeground(this)
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
