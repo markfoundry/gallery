@@ -596,6 +596,12 @@ class PrivacyClaimsTest {
             assertTrue(path, body.contains("Clear saved copies"))
             assertFalse(path, body.contains("for 24 hours after you last opened it") || body.contains("at most 2 GB"))
         }
+        val privacy = text("PRIVACY.md").lines()
+        for (key in listOf("cloud-library", "cloud-thumbs", "cloud-media")) {
+            assertTrue(key, privacy.single { it.startsWith("| `$key` |") }.contains("Gone with Clear saved copies and Stop using"))
+        }
+        val browsing = privacy.single { it.startsWith("**Browsing and restoring from the cloud backup.**") }
+        assertTrue("the browsing paragraph says when a copy goes", browsing.contains("it goes the first time the app runs"))
         assertTrue("the player's line names the phone's saved copy", text("docs/play/DATA-SAFETY.md").contains("or from the phone's saved, still encrypted, copy of those parts"))
     }
 
