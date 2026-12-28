@@ -192,12 +192,13 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (activity?.isChangingConfigurations != true) controller.requestStop() }
     DisposableEffect(controller) { onDispose { if (activity?.isChangingConfigurations != true) controller.requestStop() } }
     // The screen turning itself off is ON_STOP too, and a batch can wait up to two minutes for Android's dialog: while photos move the screen
-    // is kept on, so only leaving it, or switching it off by hand, stops the move (the note says both).
+    // is kept on, so only leaving it, or switching it off by hand, stops the move (the note says both). The view is the activity's own,
+    // shared with the viewer's keep-on while a video plays: this one writes only while moving, and lets go only what it set.
     val view = LocalView.current
     val moving = page.step == FreeUpStep.MOVING
     DisposableEffect(view, moving) {
-        view.keepScreenOn = moving
-        onDispose { view.keepScreenOn = false }
+        if (moving) view.keepScreenOn = true
+        onDispose { if (moving) view.keepScreenOn = false }
     }
 
     fun act(action: FreeUpAction) {
