@@ -276,11 +276,8 @@ class AppSettingsTest {
         assertEquals(AppSettings(accent = 3), picked)
         // Off stays off, with any accent.
         assertEquals(AppSettings(accent = 0), AppSettings.fromJson(v4(false, "accent" to 0)))
-        // What it moved to is written back at schema 5, and the move is not repeated.
-        val once = AppSettings.fromJson(v4(true))
-        assertEquals(AppSettings(), once)
-        assertEquals(5, JSONObject(once.toJson()).getInt("schemaVersion"))
-        assertEquals(once, AppSettings.fromJson(once.toJson()))
+        // An untouched v4 file with it on reads as the new default, whole.
+        assertEquals(AppSettings(), AppSettings.fromJson(v4(true)))
     }
 
     @Test

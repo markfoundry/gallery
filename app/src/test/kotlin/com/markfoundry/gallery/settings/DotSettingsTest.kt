@@ -33,7 +33,7 @@ class DotSettingsTest {
 
     @Test
     fun theDotLookWritesItsRowAndClassicTakesTheStyleBackWithoutTouchingColours() {
-        val mine = defaults.copy(accent = 2, dynamicColor = false, amoled = true, neutralSurfaces = false, themeMode = ThemeMode.DARK)
+        val mine = defaults.copy(accent = 2, dynamicColor = true, amoled = true, neutralSurfaces = false, themeMode = ThemeMode.DARK)
         val dot = LookPresets.apply(mine, Look.DOT)
         assertEquals(Look.DOT, dot.look)
         assertEquals(UiStyle.DOT, dot.uiStyle)
@@ -41,11 +41,11 @@ class DotSettingsTest {
         assertEquals(listOf(4, 7, 2, 0, 0), listOf(dot.columnsPortrait, dot.columnsLandscape, dot.spacingDp, dot.tileCornerDp, dot.gridEdgeDp))
         assertFalse(dot.showMemoriesStrip)
         // Dot ignores the colour choices; it never writes them.
-        assertEquals(listOf(2, false, true, false), listOf(dot.accent, dot.dynamicColor, dot.amoled, dot.neutralSurfaces))
+        assertEquals(listOf(2, true, true, false), listOf(dot.accent, dot.dynamicColor, dot.amoled, dot.neutralSurfaces))
         assertEquals(ThemeMode.DARK, dot.themeMode)
         val back = LookPresets.apply(dot, Look.CLASSIC)
         assertEquals(UiStyle.STANDARD, back.uiStyle)
-        assertEquals(listOf(2, false, true, false), listOf(back.accent, back.dynamicColor, back.amoled, back.neutralSurfaces))
+        assertEquals(listOf(2, true, true, false), listOf(back.accent, back.dynamicColor, back.amoled, back.neutralSurfaces))
         assertEquals(mine.copy(look = Look.CLASSIC, lookBase = Look.CLASSIC), back)
     }
 
@@ -66,7 +66,7 @@ class DotSettingsTest {
         assertFalse(r.uiStyle.accepts("NEON"))
         assertTrue(r.uiStyle.accepts("DOT"))
         assertTrue(r.look.accepts("DOT"))
-        val result = SettingsBackup.parse("""{"settings":{"schemaVersion":6,"uiStyle":"NEON","amoled":true}}""", defaults)
+        val result = SettingsBackup.parse("""{"settings":{"schemaVersion":${AppSettings.SCHEMA_VERSION + 1},"uiStyle":"NEON","amoled":true}}""", defaults)
         val ok = result as SettingsBackup.Result.Ok
         assertEquals(UiStyle.STANDARD, ok.settings.uiStyle)
         assertTrue(ok.settings.amoled)
