@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.cloud.library.LibraryHealth
 import com.markfoundry.gallery.backup.cloud.library.LibraryState
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.PhonePlace
+import com.markfoundry.gallery.domain.PrivateFolders
 import java.io.IOException
 import java.time.ZoneId
 import java.util.Locale
@@ -63,7 +64,7 @@ class CloudViewerModelTest {
         assertEquals(NoticeAction.OPEN_ON_MOBILE_DATA, photo.action)
         assertFalse("a question is not an error", photo.error)
         val video = notice(OpenWhy.NEEDS_METERED, video = true, size = 1_200_000_000)!!
-        assertEquals("This video is 1.2 GB; only the parts you watch are loaded.", video.text)
+        assertEquals("This video is 1.2 GB; only the parts you watch, and a few seconds ahead, are loaded.", video.text)
         assertEquals(NoticeAction.OPEN_ON_MOBILE_DATA, video.action)
     }
 
@@ -92,6 +93,24 @@ class CloudViewerModelTest {
         val unnamed = notice(OpenWhy.REFUSED)!!
         assertEquals("The bucket cannot be used now.", unnamed.text)
         assertEquals(NoticeAction.OPEN_BACKUP, unnamed.action)
+    }
+
+    /** Engine round of 28 Dec: a tile or a page can now be refused for the recovery code or a newer format; each says so, never "damaged". */
+    @Test
+    fun aWrongCodeAndANewerFormatHaveTheirOwnWords() {
+        val code = notice(OpenWhy.REFUSED, CloudWhy.WRONG_CODE)!!
+        assertEquals(CloudViewerText.WRONG_CODE, code.text)
+        assertTrue(code.text.contains("recovery code"))
+        val newer = notice(OpenWhy.REFUSED, CloudWhy.NEWER_FORMAT)!!
+        assertEquals(CloudViewerText.NEWER_FORMAT, newer.text)
+        assertTrue(newer.text.contains("newer version of ${com.markfoundry.gallery.AppInfo.NAME}"))
+        for (n in listOf(code, newer)) {
+            assertEquals(NoticeAction.OPEN_BACKUP, n.action)
+            assertFalse(n.text.contains("damaged") || n.text.contains("check"))
+        }
+        // The video says the same through its source's failure.
+        val video = CloudViewerModel.noticeFor(OpenWhy.REFUSED, CloudWhy.NEWER_FORMAT, 0, true, 0)!!
+        assertEquals(CloudViewerText.NEWER_FORMAT, video.text)
     }
 
     @Test
@@ -153,11 +172,25 @@ class CloudViewerModelTest {
 
     @Test
     fun factsFromAnEntryNameTheKindByItsMimeAndNeverCallItLost() {
-        val facts = ViewerFacts.of(entry(mime = "video/mp4"))!!
+        val facts = ViewerFacts.of(entry(mime = "video/mp4"), PrivateFolders())!!
         assertTrue(facts.isVideo)
         assertFalse(facts.lost)
-        assertFalse(ViewerFacts.of(entry(mime = "image/png"))!!.isVideo)
-        assertNull(ViewerFacts.of(null as CloudEntry?))
+        assertFalse(ViewerFacts.of(entry(mime = "image/png"), PrivateFolders())!!.isVideo)
+        assertNull(ViewerFacts.of(null as CloudEntry?, PrivateFolders()))
+    }
+
+    /**
+     * A viewer that came back after the process ended reads its facts from the entry (no list yet): a folder marked private on this phone NOW makes
+     * it private as the list's rows would (the secure window, the blurred poster, the veil), not only the flag the backup recorded.
+     */
+    @Test
+    fun factsFromAnEntryArePrivateForTheBackupsFlagOrAFolderMarkedPrivateNow() {
+        val plain = entry(folder = "DCIM/Camera/")
+        assertFalse(ViewerFacts.of(plain, PrivateFolders())!!.isPrivate)
+        assertTrue("marked now", ViewerFacts.of(plain, PrivateFolders(keys = setOf("DCIM/Camera/")))!!.isPrivate)
+        assertTrue("marked now, while blurred folders are shown for this session", ViewerFacts.of(plain, PrivateFolders(keys = setOf("DCIM/Camera/"), revealed = true))!!.isPrivate)
+        assertFalse("another folder marked", ViewerFacts.of(plain, PrivateFolders(keys = setOf("DCIM/Other/")))!!.isPrivate)
+        assertTrue("the backup's own flag", ViewerFacts.of(plain.copy(privateFolder = true), PrivateFolders())!!.isPrivate)
     }
 
     @Test

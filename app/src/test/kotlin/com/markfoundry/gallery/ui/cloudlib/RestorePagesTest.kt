@@ -102,10 +102,10 @@ class RestoreCardPageTest {
     }
 
     @Test
-    fun aPauseOffersContinueOnly() {
+    fun aPauseOffersContinueAndClear() {
         for (status in listOf(RestoreStatus.PAUSED_NETWORK, RestoreStatus.PAUSED_SYSTEM, RestoreStatus.PAUSED_BACKUP, RestoreStatus.CANNOT_TELL, RestoreStatus.NO_ROOM)) {
             val p = page(RestoreState(status, total = 120, restored = 34, needBytes = 640_000_000))
-            assertEquals("$status", listOf(RestoreAction.CONTINUE), p.actions)
+            assertEquals("$status", listOf(RestoreAction.CONTINUE, RestoreAction.CLEAR), p.actions)
             assertNull("$status", p.progress)
         }
         assertEquals(BannerTone.WARNING, page(RestoreState(RestoreStatus.NO_ROOM, total = 120, needBytes = 640_000_000)).tone)
@@ -122,7 +122,7 @@ class RestoreCardPageTest {
         val tell = page(RestoreState(RestoreStatus.CANNOT_TELL, total = 120, restored = 30, alreadyHere = 4))
         assertTrue(tell.headline, tell.headline.startsWith("Paused: the phone did not answer, or access to photos or their locations changed. Tap Continue"))
         assertEquals("access may need putting right first", BannerTone.WARNING, tell.tone)
-        assertEquals("the try again of its words is Continue: Try again would requeue failed items only", listOf(RestoreAction.CONTINUE), tell.actions)
+        assertEquals("the try again of its words is Continue: Try again would requeue failed items only", listOf(RestoreAction.CONTINUE, RestoreAction.CLEAR), tell.actions)
     }
 
     @Test
@@ -137,6 +137,38 @@ class RestoreCardPageTest {
         }
     }
 
+    /** A new restore waits until the one on the card is cleared: every card but a going one can be cleared, so none is a dead end. */
+    @Test
+    fun everyCardThatIsNotGoingCanBeCleared() {
+        for (status in RestoreStatus.entries - RestoreStatus.IDLE - RestoreStatus.GOING) {
+            for (backup in listOf(true, false)) {
+                val p = RestoreCardPage.of(RestoreState(status, total = 10, restored = 4, failed = mapOf(RestoreWhy.DAMAGED to 1), refused = CloudWhy.NOT_ALLOWED), uk, canOpenBackup = backup)!!
+                assertTrue("$status: ${p.actions}", RestoreAction.CLEAR in p.actions)
+            }
+        }
+    }
+
+    /** The card's Continue and Try again ask the network first and say why when the restore may not use it; the sheet's Restore asks it and the destination. */
+    @Test
+    fun theTapsThatQueueWorkAskTheNetworkFirstAndSayWhy() {
+        val card = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/RestoreCard.kt" }.second)
+        for (call in listOf("restore.continueNow()", "restore.retryFailed()")) {
+            assertTrue(call, card.contains("held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)\n                                        if (held == null) $call"))
+        }
+        val sheet = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/RestoreSheet.kt" }.second)
+        val tap = sheet.substring(sheet.indexOf("val why = RestoreText.network(restore.networkNow(mobileData), atStart = true) ?: beginCheck?.cannotBegin()"))
+        assertTrue("asked before anything is queued", tap.indexOf("restore.start(ids, mobileData)") > 0 && tap.substringBefore("restore.start(").contains("if (why == null) {"))
+        assertTrue("the words stay in the sheet", sheet.contains("notStarted = why") && sheet.contains("notStarted?.let { why ->"))
+        // Emulator, Dot: the card's words are set as its other lines are.
+        val held = card.substringAfter("held?.let { why ->").substringBefore("\n            }")
+        assertTrue(held.contains("style = if (dot) MaterialTheme.typography.bodySmall.mono() else MaterialTheme.typography.bodySmall"))
+        // Emulator, font 2.0: the words at the end of the scrolled facts were off screen, so the tap seemed to do nothing.
+        val beside = sheet.indexOf("\n            notStarted?.let { why ->")
+        assertTrue("beside the button, at the sheet's own level and not in the scrolled facts", beside > sheet.indexOf(".verticalScroll(") && beside < sheet.indexOf("\n            Button("))
+        val check = sheet.substring(sheet.indexOf("suspend fun cannotBegin()"))
+        assertTrue("the destination as the run opens it", check.indexOf("RestoreWiring.open(") > 0)
+    }
+
     @Test
     fun aStopByTheUserOffersContinueAndClear() {
         val p = page(RestoreState(RestoreStatus.STOPPED, total = 120, restored = 34))
@@ -148,7 +180,7 @@ class RestoreCardPageTest {
     fun aRefusalStopsWithItsWordsAndLeadsToBackUp() {
         val p = page(RestoreState(RestoreStatus.REFUSED, total = 120, restored = 34, refused = CloudWhy.NOT_ALLOWED))
         assertTrue(p.headline.startsWith("Stopped. " + CloudLibraryText.refusedTitle(CloudWhy.NOT_ALLOWED)))
-        assertEquals(listOf(RestoreAction.OPEN_BACKUP, RestoreAction.CLEAR), p.actions)
+        assertEquals("put right in Back up, Continue goes on", listOf(RestoreAction.CONTINUE, RestoreAction.OPEN_BACKUP, RestoreAction.CLEAR), p.actions)
         assertEquals(BannerTone.WARNING, p.tone)
         val bad = page(RestoreState(RestoreStatus.BAD_ANSWERS, total = 120))
         assertEquals(listOf(RestoreAction.CLEAR), bad.actions)
@@ -158,7 +190,7 @@ class RestoreCardPageTest {
     @Test
     fun onTheBackUpPageItselfTheCardHasNoOpenBackUp() {
         val refused = RestoreState(RestoreStatus.REFUSED, total = 120, restored = 34, refused = CloudWhy.NOT_ALLOWED)
-        assertEquals(listOf(RestoreAction.CLEAR), RestoreCardPage.of(refused, uk, canOpenBackup = false)!!.actions)
+        assertEquals(listOf(RestoreAction.CONTINUE, RestoreAction.CLEAR), RestoreCardPage.of(refused, uk, canOpenBackup = false)!!.actions)
         // Everything else is the same card.
         for (status in RestoreStatus.entries) {
             val s = RestoreState(status, total = 10, restored = 4, failed = mapOf(RestoreWhy.DAMAGED to 1), refused = CloudWhy.NOT_ALLOWED)

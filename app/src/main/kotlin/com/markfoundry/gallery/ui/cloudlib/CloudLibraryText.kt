@@ -4,6 +4,7 @@ import com.markfoundry.gallery.backup.BackupEnd
 import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.BackupResult
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.domain.SizeFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -43,6 +44,13 @@ object CloudLibraryText {
     const val CLEAR_TITLE = "Clear the saved copies?"
     const val CLEAR_BODY = "The list and the thumbnails saved on this phone are removed, and read again from the bucket the next time. Nothing in the bucket and no photo on this phone is changed."
     const val CLEAR_CONFIRM = "Clear"
+    const val CLEAR_SAVED_WHILE_RESTORE = "Off while there is a restore: it reads the saved list. Clear the restore on its card first."
+
+    /**
+     * Why "Clear saved copies" is off now, or null when it is on: a restore that is on its card reads the saved list (a run, and the Continue or
+     * Try again that goes on with it), and the list it reads must not go from under it.
+     */
+    fun clearSavedOff(status: RestoreStatus): String? = if (status == RestoreStatus.IDLE) null else CLEAR_SAVED_WHILE_RESTORE
 
     const val EMPTY_TITLE = "Nothing in the bucket yet"
     const val EMPTY_BODY = "Photos show here after a backup."

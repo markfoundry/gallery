@@ -34,10 +34,14 @@ import kotlinx.coroutines.withContext
  */
 class CloudVisitModel(app: Application) : AndroidViewModel(app) {
     val library = BucketLibrary(CloudLibraryWiring.parts(app))
-    val restore: RestoreQueue = PhoneRestoreQueue(app, library::details)
+    // The sheet counts from the rows of this visit (sizes, kinds, on this phone); the entry only for an id they do not name.
+    val restore: RestoreQueue = PhoneRestoreQueue(app, library::details) { CloudViewerModel.rowsOf(library.state.value) }
 
     /** The ids the viewer pages over, in the order the list showed them; null after the process ended. Main thread. */
     var viewerIds: List<String>? = null
+
+    /** The tiles and the chip the library showed last, so it comes back from the viewer as it was left. */
+    val lastTiles = LastTiles()
 
     override fun onCleared() {
         library.end()
@@ -105,6 +109,8 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
                 host = host,
                 startFilter = start,
                 onStartFilterUsed = { entry.savedStateHandle.remove<String>(CLOUD_START_FILTER) },
+                meteredAllowed = visit.library.meteredAllowed,
+                lastTiles = visit.lastTiles,
             )
         }
     }
@@ -125,11 +131,22 @@ fun CloudViewerEntry(entry: NavBackStackEntry, nav: NavController, settings: App
         LaunchedEffect(Unit) { nav.popBackStack() }
         return
     }
+    // The list the viewer was opened with lives in this process only: without it the viewer came back after the process ended, on the page it had
+    // been swiped to, so no page of it was opened by a tap (docs/PRIVATE-BLUR.md).
+    val restored = remember(visit) { visit.viewerIds == null }
     CountedScreen(visit.library)
     CloudViewerScreen(
         visit.library, visit.restore, start.first, start.second,
-        nav = remember(nav, context) { CloudViewerNav(openBackup = { backToBackup(nav) }, stopBackup = { BackupScheduler.stop(context) }) },
+        nav = remember(nav, context) {
+            CloudViewerNav(
+                openBackup = { backToBackup(nav) },
+                stopBackup = { BackupScheduler.stop(context) },
+                openVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
+            )
+        },
         onBack = { nav.popBackStack() },
+        blurInViewer = settings.blurInViewer,
+        restored = restored,
         doubleTapPercent = settings.doubleTapZoomPercent,
         onShown = { entry.savedStateHandle[CLOUD_VIEWER_ID] = it },
     )

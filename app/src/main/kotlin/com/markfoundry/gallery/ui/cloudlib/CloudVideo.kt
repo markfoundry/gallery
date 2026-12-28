@@ -19,6 +19,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.markfoundry.gallery.backup.cloud.library.ChunkSource
@@ -84,6 +85,17 @@ class ChunkReading(private val source: ChunkSource) {
         const val END = -1
         const val UNSET = -1L
     }
+}
+
+/**
+ * How far ahead the cloud player reads, in milliseconds of video: at least [MIN_MS] and at most [MAX_MS] ahead of the playhead, [START_MS] before
+ * playback starts and [RESTART_MS] after it waited for data. A chunk is 1 MiB and a window 4 of them, so this is a window or two for most phone videos.
+ */
+object CloudVideoBuffer {
+    const val MIN_MS = 4_000
+    const val MAX_MS = 10_000
+    const val START_MS = 1_000
+    const val RESTART_MS = 2_000
 }
 
 /** The sources of the videos that are open: a handle's address to its [ChunkSource]. The player asks for its source by the address it was given. */
@@ -163,8 +175,14 @@ class CloudVideoSource(private val sources: CloudVideoSources) : BaseDataSource(
 @Stable
 class CloudPlayer(context: Context, private val library: CloudLibrary) {
     private val sources = CloudVideoSources()
+
+    /** A short read-ahead (ExoPlayer's own is about 50 seconds): what is loaded stays close to what is watched, on mobile data too. */
+    private val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(CloudVideoBuffer.MIN_MS, CloudVideoBuffer.MAX_MS, CloudVideoBuffer.START_MS, CloudVideoBuffer.RESTART_MS)
+        .build()
     private val player: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(ProgressiveMediaSource.Factory(CloudVideoSource.Factory(sources)))
+        .setLoadControl(loadControl)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .setHandleAudioBecomingNoisy(true)
         .build()
@@ -220,8 +238,22 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
         })
     }
 
-    /** Loads [id] (null: nothing) and starts it; [allowMetered] is this video's own tap. Loading the same id again starts it over (after "Open on mobile data"). */
+    /** The player let go of its source when the screen went off ([hold]); binding the same id again goes on from there. */
+    private var held = false
+
+    /**
+     * Loads [id] (null: nothing) and starts it; [allowMetered] is this video's own tap. Loading the same id again starts it over (after "Open on mobile
+     * data"), except after [hold]: then the video is prepared again where it was, paused as it was left.
+     */
     fun bind(id: String?, allowMetered: Boolean, knownDurationMs: Long = 0) {
+        if (held && id != null && id == loaded && handle != null) {
+            held = false
+            failed = false
+            failure = null
+            player.prepare()
+            return
+        }
+        held = false
         // The player lets go of the old source before the handle behind it is closed, so a read cut short cannot arrive as this video's error.
         player.stop()
         player.clearMediaItems()
@@ -268,7 +300,18 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
         player.duration.takeIf { it != C.TIME_UNSET }?.let { durationMs = it }
     }
 
-    fun pause() = player.pause()
+    /**
+     * The screen went off: the video pauses and the player lets go of its source, so nothing more is read or buffered (ExoPlayer would otherwise go
+     * on loading ahead while paused). Its place is kept for the next [bind] of the same id.
+     */
+    fun hold() {
+        if (loaded == null) return
+        held = true
+        positionMs = player.currentPosition.coerceAtLeast(0)
+        player.pause()
+        player.stop()
+        buffering = false
+    }
 
     private fun closeHandle() {
         val h = handle ?: return

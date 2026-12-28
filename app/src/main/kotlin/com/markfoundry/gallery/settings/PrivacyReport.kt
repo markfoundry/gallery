@@ -48,7 +48,7 @@ object PrivacyReport {
         put(P + "RECEIVE_BOOT_COMPLETED", Known(Kind.LIBRARY, "Run at start-up", "Added by a library to restart scheduled work after a reboot"))
     }
 
-    private const val INTERNET_WHY = "For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, on an unmetered network and encrypted on this phone first"
+    private const val INTERNET_WHY = "For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, encrypted on this phone first: a backup waits for an unmetered network, and reading it back (the cloud library, a restore) uses mobile data only after you allow it"
 
     private const val INTERNAL_SUFFIX = ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 
@@ -246,7 +246,7 @@ object PrivacyReport {
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-library", "The cloud backup's list as last read from the bucket, each part still encrypted as it came, so the cloud library opens without reading it all again. Gone with Stop using"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-thumbs", "Thumbnails seen in the cloud library, still encrypted as they came from the bucket, at most 64 MB, the ones not seen for longest going first. Gone with Stop using"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-open", "A photo or the parts of a video open from the cloud backup now, decrypted; deleted when it is closed, at the next start and with Stop using"),
-        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-restore.json", "A restore from the cloud backup while it is queued: which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into. Gone with Clear and Stop using"),
+        Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-restore.json", "A restore from the cloud backup, from the tap until its card is cleared (it stays after the restore ends, for that card and Try again): which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into. Gone with Clear and Stop using"),
         Stored(
             StoreGroup.INDEXES, Folder.NO_BACKUP, "backup-ledger.db",
             "Which photos and videos were copied to your backup folder, and when: names, sizes and where they went. The copies themselves are in the folder you chose",

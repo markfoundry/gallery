@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.cloudlib
 
 import android.graphics.ImageDecoder
 import android.view.TextureView
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -56,6 +57,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -115,6 +117,9 @@ import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.dotOutlined
 import com.markfoundry.gallery.ui.components.dot.dottedBorder
 import com.markfoundry.gallery.ui.components.formatDuration
+import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
+import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
@@ -137,6 +142,7 @@ import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
 /** What the viewer can open besides itself. */
@@ -144,6 +150,8 @@ class CloudViewerNav(
     val openBackup: () -> Unit = {},
     /** The Stop of "A backup is going" in the restore sheet (the backup's own stop). */
     val stopBackup: () -> Unit = {},
+    /** The Vault's own lock screen, for a covered page when the Vault has only a PIN (`RevealGate`); null when it cannot be opened from here. */
+    val openVault: (() -> Unit)? = null,
 )
 
 /**
@@ -152,6 +160,10 @@ class CloudViewerNav(
  * far it is; a video plays through the cloud video source and seeks. A failure says why on the page (damaged, missing, no room, offline, mobile data
  * with its size) and offers the one button that helps. Only the settled page is opened, and nothing is opened while the screen is off. Nothing
  * decrypted is written to a file by this screen: a photo is decoded from memory (or from the engine's own cache file, which is closed after).
+ *
+ * A page of a private entry follows the page-cover rule of docs/PRIVATE-BLUR.md ([CloudVeil]): only the item the user opened by a tap is shown at
+ * once (unless [blurInViewer]); a page reached by swiping shows its blurred thumbnail with "Blurred. Tap to show", opens nothing, plays nothing and
+ * offers no Info until the Vault's lock agrees. [restored]: the viewer came back after the process ended, so no item was opened by a tap in it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -162,10 +174,14 @@ fun CloudViewerScreen(
     startIndex: Int,
     nav: CloudViewerNav,
     onBack: () -> Unit,
+    // "Blur also in the viewer until tapped" (Settings > Privacy): the item opened by a tap is covered too.
+    blurInViewer: Boolean,
+    restored: Boolean,
     doubleTapPercent: Int = 250,
     // The object id of the page the pager settled on: the shell keeps it (only the id) so the viewer comes back on it after the process ended.
     onShown: (String) -> Unit = {},
 ) {
+    val context = LocalContext.current
     val density = LocalDensity.current
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
@@ -186,27 +202,57 @@ fun CloudViewerScreen(
     val rows = remember(state) { CloudViewerModel.rowsOf(state) }
     // Mobile data is a tap for one file: the ids it was given for.
     val allowed = remember { mutableStateOf(emptySet<String>()) }
+    // The item the user opened by a tap, pinned once when the viewer opens (kept across a turn of the phone): the route's saved id follows the page
+    // swiped to, so it is never read for this. After the process ended there is none, and the saved pin itself is cleared (CloudVeil.opened).
+    val pin = rememberSaveable { mutableStateOf(if (restored) null else ids.getOrNull(startIndex)) }
+    if (restored && pin.value != null) pin.value = null
+    val openedId = CloudVeil.opened(restored, pin.value)
+    val veil = rememberCloudVeil(blurInViewer, openedId)
+    val revealGate = rememberRevealGate(nav.openVault) { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
     val currentId = ids.getOrNull(pager.currentPage)
     val currentFacts = rememberFacts(library, rows, currentId)
     val currentLost = currentFacts?.lost != false
+    val currentCovered = currentId != null && veil.covers(currentId, currentFacts?.isPrivate != false)
+    // A covered page shows no name or folder: Info closes with it (the app was left, so a page shown by a tap is covered again).
+    LaunchedEffect(currentCovered) { if (currentCovered) info = null }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val awake = { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
-    val loader = rememberCloudImageLoader(library.thumbs, allowMetered = currentId != null && currentId in allowed.value, epoch = 0, awake = awake)
+    // The posters follow the visit's rule for mobile data; only the page whose own file was allowed asks for its poster over it too (CloudThumb.meteredOk).
+    val loader = rememberCloudImageLoader(library.thumbs, allowMetered = false, epoch = 0, awake = awake)
+    // Whether the screen is on, as state: what plays follows it.
+    val started = remember { mutableStateOf(awake()) }
 
-    // Only the settled page plays; swiping away stops the old video at once. A video the last check found missing is not asked for.
+    // Only the settled page plays; swiping away stops the old video at once. A video the last check found missing is not asked for, and a covered page
+    // plays nothing: its video is bound once it is shown, and let go when it is covered again.
     val rowsNow by rememberUpdatedState(rows)
     val shownNow by rememberUpdatedState(onShown)
-    LaunchedEffect(pager, ids) {
-        snapshotFlow { pager.settledPage }.collect { page ->
+    LaunchedEffect(pager, ids, veil) {
+        snapshotFlow { pager.settledPage }.collectLatest { page ->
             val id = ids.getOrNull(page)
             id?.let(shownNow)
-            val facts = id?.let { ViewerFacts.of(rowsNow, it) ?: ViewerFacts.of(library.details(it)) }
-            player.bind(id?.takeIf { facts?.isVideo == true && !facts.lost }, id != null && id in allowed.value)
+            val facts = id?.let { ViewerFacts.of(rowsNow, it) ?: ViewerFacts.of(library.details(it), PrivateBlur.current) }
+            val video = id?.takeIf { facts?.isVideo == true && !facts.lost }
+            val isPrivate = facts?.isPrivate != false
+            // While the screen is off the player is held where it is ([CloudPlayer.hold]); when it comes back the page is asked again.
+            snapshotFlow { if (!started.value) HELD else video?.takeUnless { veil.covers(it, isPrivate) } }.collect { target ->
+                if (target !== HELD) player.bind(target as String?, target != null && target in allowed.value)
+            }
         }
     }
-    // A video does not keep playing behind a locked screen.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { player.pause() }
+    // A video does not keep playing, or loading, behind a locked screen: the player lets go of its source and keeps its place.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        started.value = false
+        player.hold()
+    }
+    // Each return to the screen after it went off: a photo whose open was cut short then (the visit's session closed under it) opens again.
+    var returns by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (!started.value) {
+            started.value = true
+            returns++
+        }
+    }
     BackHandler(onBack = onBack)
     ViewerSystemBars(visible = chrome, lightIcons = colors.lightIcons)
 
@@ -253,6 +299,10 @@ fun CloudViewerScreen(
             val facts = rememberFacts(library, rows, id) ?: return@HorizontalPager
             // An entry of a private folder holds the secure window (no screenshot, a blank Recents card) while its page is on screen, as the Photos viewer does.
             if (facts.isPrivate) VaultSecureWindow()
+            if (veil.covers(id, facts.isPrivate)) {
+                CoveredPage(id, facts, loader, returns, onReveal = { if (veil.needsGate(id)) revealGate.request { veil.reveal(id) } else veil.reveal(id) })
+                return@HorizontalPager
+            }
             val isCurrent = page == pager.currentPage
             val allow = id in allowed.value
             val onAllow = {
@@ -260,9 +310,9 @@ fun CloudViewerScreen(
                 if (facts.isVideo) player.bind(id, true)
             }
             if (facts.isVideo) {
-                CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, chrome, colors, { chrome = !chrome }, onAllow, nav.openBackup)
+                CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, returns, chrome, colors, { chrome = !chrome }, onAllow, nav.openBackup)
             } else {
-                CloudPhotoPage(library, loader, id, facts, isCurrent, allow, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack)
+                CloudPhotoPage(library, loader, id, facts, isCurrent, allow, returns, awake, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack)
             }
         }
 
@@ -296,7 +346,7 @@ fun CloudViewerScreen(
         ViewerToolbar(
             actions = listOf(
                 ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost),
-                ToolbarAction(CloudViewerText.INFO, Icons.Outlined.Info, { info = id }),
+                ToolbarAction(CloudViewerText.INFO, Icons.Outlined.Info, { info = id }, enabled = !currentCovered),
             ),
             onBlack = true,
         )
@@ -321,8 +371,33 @@ fun CloudViewerScreen(
 private fun rememberFacts(library: CloudLibrary, rows: LibraryRows?, id: String?): ViewerFacts? {
     val known = remember(rows, id) { if (id == null) ViewerFacts.GONE else ViewerFacts.of(rows, id) }
     if (known != null) return known
-    val entry by produceState<ViewerFacts?>(null, id) { value = id?.let { ViewerFacts.of(library.details(it)) } ?: ViewerFacts.GONE }
-    return entry
+    val read by produceState<EntryRead?>(null, id) { value = EntryRead(id?.let { library.details(it) }) }
+    // The folders marked private now are read here, in the composition: marking one draws the page again.
+    val folders = PrivateBlur.current
+    return read?.let { ViewerFacts.of(it.entry, folders) ?: ViewerFacts.GONE }
+}
+
+/** What [CloudLibrary.details] answered for a page (null inside: the list does not name it). */
+private class EntryRead(val entry: CloudEntry?)
+
+/**
+ * A page that is still covered ([CloudVeil]): the blurred thumbnail with "Blurred. Tap to show", as the Photos viewer draws one. Nothing of the
+ * original is asked for, opened or played here; the thumbnail is always the blurred one.
+ */
+@Composable
+private fun CoveredPage(id: String, facts: ViewerFacts, loader: coil3.ImageLoader, returns: Int, onReveal: () -> Unit) {
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val paper = scheme.surfaceContainerHigh.toArgb()
+    val ink = scheme.onSurfaceVariant.toArgb()
+    val poster = remember(id, facts, paper, ink, returns) {
+        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, isPrivate = true, facts.isVideo, facts.hasThumb, paper, ink, wake = returns)).build()
+    }
+    // The page's kind for its words ("Blurred video"); no name, folder or address of the file is in it.
+    val item = remember(id, facts.isVideo) { CloudTiles.coverItem(id, facts.isVideo) }
+    BlurredViewerPage(item, onReveal, picture = { m ->
+        AsyncImage(model = poster, imageLoader = loader, contentDescription = null, contentScale = ContentScale.Fit, modifier = m)
+    })
 }
 
 @Composable
@@ -341,6 +416,9 @@ private fun CloudPhotoPage(
     facts: ViewerFacts,
     isCurrent: Boolean,
     allow: Boolean,
+    // How many times the screen came back after it went off ([awake] false meanwhile): a photo that is not open yet is asked for again then.
+    returns: Int,
+    awake: () -> Boolean,
     zoom: ZoomState?,
     doubleTap: Float,
     colors: ViewerColors,
@@ -361,8 +439,8 @@ private fun CloudPhotoPage(
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
     // A private entry is blurred here too until the photo itself has opened ("Opening one shows it"): the sharp thumbnail never goes into the cache.
-    val poster = remember(id, facts, paper, ink) {
-        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, false, facts.hasThumb, paper, ink)).build()
+    val poster = remember(id, facts, paper, ink, allow, returns) {
+        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, false, facts.hasThumb, paper, ink, meteredOk = allow, wake = returns)).build()
     }
     val state = zoom
     LaunchedEffect(state, image) {
@@ -371,13 +449,13 @@ private fun CloudPhotoPage(
     }
     // Only the settled page is opened; a photo already open stays. A lost item asks nothing of the bucket.
     val factsNow by rememberUpdatedState(facts)
-    LaunchedEffect(id, allow, tries, isCurrent, facts.lost) {
+    LaunchedEffect(id, allow, tries, isCurrent, facts.lost, returns) {
         val facts = factsNow
         if (facts.lost) {
             page = PhotoPage.Notice(CloudViewerModel.lostNotice())
             return@LaunchedEffect
         }
-        if (!isCurrent || image != null) return@LaunchedEffect
+        if (!isCurrent || image != null || !awake()) return@LaunchedEffect
         page = PhotoPage.Opening(0, facts.sizeBytes)
         val result = library.originals.photo(id, allow) { done, total -> page = PhotoPage.Opening(done, total) }
         page = when (result) {
@@ -529,6 +607,7 @@ private fun CloudVideoPage(
     facts: ViewerFacts,
     isCurrent: Boolean,
     allow: Boolean,
+    returns: Int,
     chrome: Boolean,
     colors: ViewerColors,
     onTap: () -> Unit,
@@ -542,8 +621,8 @@ private fun CloudVideoPage(
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
-    val poster = remember(id, facts, paper, ink) {
-        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, true, facts.hasThumb, paper, ink)).build()
+    val poster = remember(id, facts, paper, ink, allow, returns) {
+        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, true, facts.hasThumb, paper, ink, meteredOk = allow, wake = returns)).build()
     }
     val aspect = when {
         loaded && player.aspect > 0f -> player.aspect
@@ -693,9 +772,12 @@ private fun VideoTexture(player: CloudPlayer, modifier: Modifier) {
     }
 }
 
-/** Info (design 1 B): name, folder, date, size, pixels, when it was backed up, whether it is on this phone, and the older copies, each restorable. */
+/**
+ * Info (design 1 B): name, folder, date, size, pixels, when it was backed up, whether it is on this phone, and the older copies, each restorable
+ * ([onRestore] null: Restore is off now, so the copies are listed without it). The viewer's, and the library tile's Info action.
+ */
 @Composable
-private fun CloudInfoSheet(library: CloudLibrary, id: String, onRestore: (String) -> Unit) {
+internal fun CloudInfoSheet(library: CloudLibrary, id: String, onRestore: ((String) -> Unit)?) {
     val entry by produceState<CloudEntry?>(null, id) { value = library.details(id) }
     val place by produceState<PhonePlace>(PhonePlace.NotChecked, id) { value = library.phonePlace(id) }
     val older by produceState(emptyList<CloudEntry>(), id) { value = library.olderCopies(id) }
@@ -726,12 +808,15 @@ private fun CloudInfoSheet(library: CloudLibrary, id: String, onRestore: (String
                 if (dot && i > 0) DotDivider()
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(CloudInfo.olderRow(copy), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { onRestore(copy.id) }) { Text(dotCase(CloudViewerText.RESTORE)) }
+                    if (onRestore != null) TextButton(onClick = { onRestore(copy.id) }) { Text(dotCase(CloudViewerText.RESTORE)) }
                 }
             }
         }
     }
 }
+
+/** What the settled page's player follows while the screen is off: nothing changes, the player is held where it is. */
+private val HELD = Any()
 
 private val ABOVE_TOOLBAR = Spacing.barHeight + Spacing.barBottom + Spacing.sm
 private const val POSTER_PX = 512

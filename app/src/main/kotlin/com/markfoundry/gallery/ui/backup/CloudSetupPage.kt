@@ -83,6 +83,7 @@ import com.markfoundry.gallery.ui.theme.GalleryShape
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.vault.SensitiveClip
 import com.markfoundry.gallery.vault.android.VaultSecureWindow
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -112,9 +113,10 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
             secrets = CloudStores.secrets(context),
             forgetLocal = { CloudStores.forgetLocal(context) },
             forgetLedger = { id -> CloudStores.forgetLedger(context, id) },
-            // A restore from the bucket stops first: it holds the flag the backup's stop waits for (30 s for nothing otherwise).
+            // A restore from the bucket stops first: it holds the flag the backup's stop waits for (30 s for nothing otherwise). One that did not
+            // stop ends the setup before anything is kept (the flow's IOException), so no key is saved under a run that is still writing.
             stopRun = {
-                RestoreScheduler.stopAndWait(context)
+                if (!RestoreScheduler.stopAndWait(context)) throw IOException("stopRun: the restore did not stop")
                 BackupScheduler.stopAndWait(context)
             },
             currentBucket = { CloudStores.currentBucket(context) },

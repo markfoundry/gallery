@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
 import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
@@ -27,6 +28,28 @@ object RestoreText {
     const val NO_LOCATION_ACCESS = "Allow photo locations first, so photos are compared as the camera saved them."
     const val BACKUP_RUNNING = "A backup is going. Stop it, or wait until it ends."
     const val RESTORE_RUNNING = "A restore is going already. Its card shows how far it is."
+
+    // At the tap: nothing is queued when the restore could not start now.
+    const val ON_MOBILE_DATA = "This phone is on mobile data. Connect to Wi-Fi, or turn on Use mobile data for this restore. Nothing was queued."
+    const val OFFLINE_NOW = "This phone is offline. Connect it to the internet first. Nothing was queued."
+    const val SETTINGS_UNREADABLE = "The bucket's settings on this phone could not be read just now. Nothing was queued; tap Restore again."
+
+    /** The card's Continue on a network the restore may not use: it stays as it is, and says why. */
+    const val CONTINUE_ON_MOBILE_DATA = "This phone is on mobile data, and this restore was not allowed to use it. Connect to Wi-Fi to go on."
+    const val CONTINUE_OFFLINE = "This phone is offline. Connect it to the internet to go on."
+
+    /**
+     * The words for why a restore cannot start or go on now ([RestoreQueue.networkNow]: the network against the sheet's switch or the restore's own),
+     * or null when it may. [atStart]: the sheet's Restore; else the card's Continue or Try again.
+     */
+    fun network(refusal: RestoreNetwork?, atStart: Boolean): String? = when (refusal) {
+        null -> null
+        RestoreNetwork.NEEDS_UNMETERED -> if (atStart) ON_MOBILE_DATA else CONTINUE_ON_MOBILE_DATA
+        RestoreNetwork.OFFLINE -> if (atStart) OFFLINE_NOW else CONTINUE_OFFLINE
+    }
+
+    /** The destination does not open as the restore's run would open it ([why]: the backup's refusal; null: its saved settings could not be read). */
+    fun cannotBegin(why: CloudWhy?): String = why?.let { "${CloudLibraryText.refusedTitle(it)}. Nothing was queued." } ?: SETTINGS_UNREADABLE
 
     /** "Restore 120 photos and videos (3.4 GB)", "Restore 1 photo (3.1 MB)", "Restore 3 videos (140 MB)". */
     fun title(photos: Int, videos: Int, bytes: Long, locale: Locale = Locale.getDefault()): String {

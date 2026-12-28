@@ -158,6 +158,7 @@ class BucketLibraryTest {
             }
         }.apply { libraryFails = true }
         val library = BucketLibrary(Parts(phone = phone))
+        library.screenStarted()
         library.read(scope(), allowMetered = false)
         val s = ready(settled(library))
         assertTrue((0 until s.rows.size).none(s.rows::onPhone))
@@ -172,6 +173,7 @@ class BucketLibraryTest {
             libraryFails = true
         }
         val library = BucketLibrary(Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2))))
+        library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
         // Access to photos was given back since the list was read.
@@ -184,11 +186,13 @@ class BucketLibraryTest {
         fill()
         val parts = Parts()
         val first = BucketLibrary(parts)
+        first.screenStarted()
         first.read(scope(), allowMetered = false)
         ready(settled(first))
         first.end()
         fill(4)
         val second = BucketLibrary(parts)
+        second.screenStarted()
         val seenAtListing = CopyOnWriteArrayList<LibraryState>()
         rig.server.onRequest = { r -> if (r.method == "GET" && r.key.isEmpty() && r.param("list-type") == "2") seenAtListing += second.state.value }
         second.read(scope(), allowMetered = false)
@@ -204,12 +208,14 @@ class BucketLibraryTest {
         fill()
         val parts = Parts()
         val first = BucketLibrary(parts)
+        first.screenStarted()
         first.read(scope(), allowMetered = false)
         val saved = ready(settled(first))
         first.end()
         parts.link = Link.NONE
         val before = requests()
         val second = BucketLibrary(parts)
+        second.screenStarted()
         second.read(scope(), allowMetered = false)
         val s = settled(second) as LibraryState.Offline
         assertEquals(9, s.rows!!.size)
@@ -218,6 +224,7 @@ class BucketLibraryTest {
         // No saved list at all: nothing to show.
         File(dir, SegmentCache.ROOT).deleteRecursively()
         val third = BucketLibrary(parts)
+        third.screenStarted()
         third.read(scope(), allowMetered = false)
         assertNull((settled(third) as LibraryState.Offline).rows)
     }
@@ -227,11 +234,13 @@ class BucketLibraryTest {
         fill()
         val parts = Parts()
         val first = BucketLibrary(parts)
+        first.screenStarted()
         first.read(scope(), allowMetered = false)
         ready(settled(first))
         first.end()
         rig.server.inject(10, Fault.Status(503)) { it.method == "GET" && it.key.isEmpty() && it.param("list-type") == "2" }
         val second = BucketLibrary(parts)
+        second.screenStarted()
         second.read(scope(), allowMetered = false)
         val unreachable = settled(second) as LibraryState.Refused
         assertEquals(CloudWhy.NO_CONNECTION, unreachable.why)
@@ -240,6 +249,7 @@ class BucketLibraryTest {
         // A key object that does not open to this phone's key: a different backup, and nothing of the list.
         rig.server.objects["k"] = Stored(CloudRepo.wrapMaster(CloudCode.generate(), CloudRepo.newMaster()), emptyMap())
         val third = BucketLibrary(parts)
+        third.screenStarted()
         third.read(scope(), allowMetered = false)
         val refused = settled(third) as LibraryState.Refused
         assertEquals(CloudWhy.WRONG_CODE, refused.why)
@@ -249,6 +259,7 @@ class BucketLibraryTest {
     @Test
     fun noSessionIsRefusedWithItsReason() {
         val library = BucketLibrary(Parts(refuse = CloudWhy.NOT_ALLOWED))
+        library.screenStarted()
         library.read(scope(), allowMetered = false)
         assertEquals(LibraryState.Refused(CloudWhy.NOT_ALLOWED), settled(library))
         assertEquals("nothing is asked of a bucket the consent does not allow", 0, requests())
@@ -292,6 +303,7 @@ class BucketLibraryTest {
         // A new visit asks again.
         library.end()
         val next = BucketLibrary(parts)
+        next.screenStarted()
         next.read(scope(), allowMetered = false)
         assertTrue(settled(next) is LibraryState.NeedsMeteredOk)
     }
@@ -321,11 +333,45 @@ class BucketLibraryTest {
         assertNull("nothing of an ended visit runs on", runBlocking { library.details(LibraryKit.id(5)) })
     }
 
+    /**
+     * Nothing opens a session behind a screen that went off (a video's player loading ahead, a thumbnail or Info that comes late): no keys are loaded
+     * and nothing is asked of the bucket, and each is told CLOSED, which the screens say nothing for. The screen coming back opens one again.
+     */
+    @Test
+    fun noNewSessionOpensWhileNoScreenOfTheVisitIsOn() {
+        fill()
+        thumb(1)
+        val parts = Parts()
+        val library = BucketLibrary(parts)
+        library.screenStarted()
+        library.read(scope(), allowMetered = false)
+        ready(settled(library))
+        val video = library.originals.video(LibraryKit.id(3), allowMetered = false)
+        library.screenStopped() // the screen went off, with the video still bound to the player
+        assertTrue(parts.readers.single().closed)
+        val asked = requests()
+        val e = runCatching { video.source.open() }.exceptionOrNull() as ChunkSourceException
+        assertEquals("nothing to say: the screen is off", OpenWhy.CLOSED, e.why)
+        runBlocking {
+            assertEquals(ThumbResult.Unavailable(OpenWhy.CLOSED), library.thumbs.jpeg(LibraryKit.id(1), allowMetered = false))
+            assertEquals(OpenResult.Failed(OpenWhy.CLOSED), library.originals.photo(LibraryKit.id(2), allowMetered = false) { _, _ -> })
+            assertNull(library.details(LibraryKit.id(2)))
+        }
+        assertEquals("no session was opened and no key loaded", 1, parts.readers.size)
+        assertEquals("nothing was asked of the bucket", asked, requests())
+        assertTrue("what was shown stays", library.state.value is LibraryState.Ready)
+        library.screenStarted()
+        runBlocking { assertTrue("the screen is back: a new session at the next need", library.thumbs.jpeg(LibraryKit.id(1), allowMetered = false) is ThumbResult.Jpeg) }
+        assertEquals(2, parts.readers.size)
+        video.close()
+    }
+
     @Test
     fun aViewerBeforeAnyListOfThisProcessKnowsTheSizesFromTheSavedList() {
         fill()
         val parts = Parts()
         BucketLibrary(parts).apply {
+            screenStarted()
             read(scope(), allowMetered = false)
             ready(settled(this))
             end()
@@ -345,6 +391,7 @@ class BucketLibraryTest {
         fill()
         var clock = 1_000_000L
         val library = BucketLibrary(Parts()) { clock }
+        library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
         val lists = LibraryKit.lists(rig).size
@@ -363,6 +410,7 @@ class BucketLibraryTest {
         fill()
         thumb(1)
         val library = BucketLibrary(Parts())
+        library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
         runBlocking { assertTrue(library.thumbs.jpeg(LibraryKit.id(1), allowMetered = false) is ThumbResult.Jpeg) }
@@ -380,6 +428,7 @@ class BucketLibraryTest {
     fun namesAreReadWhenAsked() {
         fill()
         val library = BucketLibrary(Parts())
+        library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
         runBlocking {

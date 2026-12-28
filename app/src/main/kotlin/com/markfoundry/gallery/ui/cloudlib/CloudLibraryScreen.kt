@@ -32,7 +32,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -68,9 +70,11 @@ import com.markfoundry.gallery.ui.components.dot.AlertDialog
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.FilterChip
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.ModalBottomSheet
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.rememberSelectionState
 import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.vault.android.VaultSecureWindow
 
 /** From this text scale up, the top bar keeps its title and Select moves into the menu. */
 private const val LARGE_TEXT = 1.5f
@@ -101,10 +105,14 @@ fun CloudLibraryScreen(
     // The chip to open on (the Back up page's "Show them" opens Not restored), used once: [onStartFilterUsed] says it was.
     startFilter: LibraryFilter? = null,
     onStartFilterUsed: () -> Unit = {},
+    // "Use mobile data this time" was tapped earlier in this visit (the library screen is made again after the viewer).
+    meteredAllowed: Boolean = false,
+    // The tiles and the chip this visit showed last, for the first frame after the viewer.
+    lastTiles: LastTiles? = null,
 ) {
     val scope = rememberCoroutineScope()
     val hostNow = rememberUpdatedState(host)
-    val controller = remember(library, restore) { CloudLibraryController(library, restore, scope, host = { hostNow.value }) }
+    val controller = remember(library, restore) { CloudLibraryController(library, restore, scope, host = { hostNow.value }, allowedBefore = meteredAllowed, last = lastTiles ?: LastTiles()) }
     LaunchedEffect(controller, startFilter) {
         if (startFilter != null) {
             controller.choose(startFilter)
@@ -127,6 +135,8 @@ fun CloudLibraryScreen(
     var clearing by remember { mutableStateOf(false) }
     // The ids a restore was asked for (the sheet of design 1 C reads them): from the bar, or from a tile's TalkBack action.
     var asking by remember { mutableStateOf<List<String>?>(null) }
+    // The item whose Info a tile's TalkBack action opened.
+    var info by remember { mutableStateOf<String?>(null) }
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val cardShown = restoreState.status != RestoreStatus.IDLE
     val card: @Composable () -> Unit = {
@@ -134,17 +144,29 @@ fun CloudLibraryScreen(
     }
     val selecting by remember(selection) { derivedStateOf { selection.active } }
     LaunchedEffect(selecting) { if (!selecting) selectMode = false }
-    LaunchedEffect(page.selectEnabled) { if (!page.selectEnabled) selection.clear() }
+    // A list read again (the screen came back after a while) keeps what was chosen that it still has: while it is read Restore is off, not the
+    // choice. A tile chosen or let go meanwhile stays as the user left it.
+    LaunchedEffect(page.rows) {
+        if (!selection.active) return@LaunchedEffect
+        val asked = selection.ids
+        val kept = withContext(Dispatchers.Default) { CloudTiles.stillThere(asked, page.rows) }
+        selection.set(selection.ids.filterTo(HashSet()) { it in kept || it !in asked })
+    }
     BackHandler(enabled = selectMode && !selecting) { selectMode = false }
 
     val epoch by controller.epoch.collectAsStateWithLifecycle()
+    val wake = rememberReturns()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val loader = rememberCloudImageLoader(library.thumbs, allowMetered, epoch) { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
-    val source = remember(tiles, loader, paper, ink) {
-        tileSource(tiles, loader, paper, ink, onRestore = { asking = listOf(it) }, onInfo = { id -> nav.openViewer(tiles.ids, tiles.indexOfObject(id).coerceAtLeast(0)) })
+    val source = remember(tiles, loader, paper, ink, wake, page.selectEnabled, settings.blurInViewer) {
+        tileSource(
+            tiles, loader, paper, ink, wake, page.selectEnabled, settings.blurInViewer,
+            onRestore = { asking = listOf(it) },
+            onInfo = { info = it },
+        )
     }
     val gridSettings = remember(settings) { settings.copy(sortKey = SortKey.TAKEN) }
     val bar = LocalBarHost.current
@@ -190,8 +212,16 @@ fun CloudLibraryScreen(
                                     },
                                 )
                             }
+                            // Off, with its reason, while a restore is on its card: the restore reads the saved list.
+                            val clearOff = CloudLibraryText.clearSavedOff(restoreState.status)
                             DropdownMenuItem(
-                                text = { Text(CloudLibraryText.CLEAR_SAVED) },
+                                text = {
+                                    Column {
+                                        Text(CloudLibraryText.CLEAR_SAVED)
+                                        if (clearOff != null) Text(clearOff, style = MaterialTheme.typography.bodySmall)
+                                    }
+                                },
+                                enabled = clearOff == null,
                                 onClick = {
                                     menu = false
                                     clearing = true
@@ -250,12 +280,13 @@ fun CloudLibraryScreen(
                         )
                     }
                 }
-                PageKind.GRID -> if (tiles.items.isEmpty()) {
+                // The tiles not made yet (a moment, off the main thread) draw nothing; "Nothing here" is for a chip with no tile.
+                PageKind.GRID -> if (tiles.nothingHere) {
                     EmptyState(
                         Icons.Outlined.CloudDownload, CloudLibraryText.FILTER_EMPTY_TITLE, body = CloudLibraryText.FILTER_EMPTY_BODY,
                         actionLabel = PageAction.SHOW_ALL.label, onAction = { controller.choose(LibraryFilter.ALL) },
                     )
-                } else {
+                } else if (tiles.items.isNotEmpty()) {
                     val banner = page.banner
                     MediaGrid(
                         items = tiles.items,
@@ -303,6 +334,24 @@ fun CloudLibraryScreen(
         }
     }
 
+    info?.let { id ->
+        // The name and folder of a private item: no screenshot and a blank Recents card while they show, as under the viewer's page.
+        val row = tiles.rows.indexOf(id)
+        if (row >= 0 && tiles.rows.isPrivate(row)) VaultSecureWindow()
+        ModalBottomSheet(onDismissRequest = { info = null }) {
+            CloudInfoSheet(
+                library, id,
+                onRestore = if (page.selectEnabled) {
+                    { copy ->
+                        info = null
+                        asking = listOf(copy)
+                    }
+                } else {
+                    null
+                },
+            )
+        }
+    }
     asking?.let { ids ->
         RestoreSheet(
             restore, ids,
@@ -323,9 +372,12 @@ fun CloudLibraryScreen(
             confirmButton = {
                 TextButton(onClick = {
                     clearing = false
-                    scope.launch {
-                        library.clearSaved()
-                        controller.tryAgain()
+                    // A restore may have begun while the question was open: then nothing is cleared.
+                    if (CloudLibraryText.clearSavedOff(restore.state.value.status) == null) {
+                        scope.launch {
+                            library.clearSaved()
+                            controller.tryAgain()
+                        }
                     }
                 }) { Text(dotCase(CloudLibraryText.CLEAR_CONFIRM)) }
             },
@@ -336,13 +388,16 @@ fun CloudLibraryScreen(
 
 /**
  * The tiles' pictures and words: each tile is a [CloudThumb] for the cloud loader (no name or folder in it), and TalkBack says the date and what the
- * tile's marks say, with Restore and Info as actions (nothing needs a long press).
+ * tile's marks say, with the actions of [TileActions] (Restore, and Info in a sheet here).
  */
 private fun tileSource(
     tiles: CloudTiles,
     loader: coil3.ImageLoader,
     paper: Int,
     ink: Int,
+    wake: Int,
+    selectEnabled: Boolean,
+    blurInViewer: Boolean,
     onRestore: (String) -> Unit,
     onInfo: (String) -> Unit,
 ): TileSource {
@@ -355,7 +410,7 @@ private fun tileSource(
             } else {
                 val thumb = CloudThumb(
                     rows.id(row), px, rows.isPrivate(row), rows.isVideo(row), rows.hasThumb(row), paper, ink,
-                    marks = CloudThumbs.marksOf(rows.onPhone(row), rows.lost(row)), older = rows.olderCount(row),
+                    marks = CloudThumbs.marksOf(rows.onPhone(row), rows.lost(row)), older = rows.olderCount(row), wake = wake,
                 )
                 data(thumb).memoryCacheKey(thumb.cacheKey).diskCachePolicy(CachePolicy.DISABLED)
             }
@@ -374,9 +429,11 @@ private fun tileSource(
             if (row < 0) {
                 emptyList()
             } else {
-                buildList {
-                    if (!rows.lost(row)) add(CustomAccessibilityAction(CloudLibraryText.ACTION_RESTORE) { onRestore(rows.id(row)); true })
-                    add(CustomAccessibilityAction(CloudLibraryText.ACTION_INFO) { onInfo(rows.id(row)); true })
+                TileActions.of(rows.lost(row), rows.isPrivate(row), selectEnabled, blurInViewer).map { action ->
+                    when (action) {
+                        TileAction.RESTORE -> CustomAccessibilityAction(CloudLibraryText.ACTION_RESTORE) { onRestore(rows.id(row)); true }
+                        TileAction.INFO -> CustomAccessibilityAction(CloudLibraryText.ACTION_INFO) { onInfo(rows.id(row)); true }
+                    }
                 }
             }
         },
