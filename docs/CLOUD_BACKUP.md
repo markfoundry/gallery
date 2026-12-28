@@ -995,8 +995,9 @@ a video plays from memory and from the sealed copies, and needs no free space to
 - Thumbnails have no time limit: least recently used first, and those **taken in the last 7 days last**. A thumbnail object has no date, so the
   date comes from the list's rows (`ThumbStore(takenOf = ...)`) and is kept beside the copy (`recent`), so a later process that trims before its
   list is read keeps them too.
-- Sweeps: at app start (`CloudCaches.sweepAtStart`), after a write, when a library is opened and when an open ends. Nothing periodic, nothing in
-  the background, nothing that wakes the phone.
+- Sweeps: at app start (`CloudCaches.sweepAtStart`), when the app comes back to the front (`CloudCaches.sweepNow`, for the screens to call),
+  after a write, when a library is opened, when an open ends and before the counts. Nothing periodic, nothing in the background, nothing that
+  wakes the phone.
 
 **Reading through the store** (`CloudChunks.head` / `window` with a `SealedStore`, `CloudOriginals(store = ...)`)
 
@@ -1018,7 +1019,8 @@ a video plays from memory and from the sealed copies, and needs no free space to
 - The file of an object is found by the two cheap tiers of 3.4, which name the very file: a ledger row of this destination names `o/<id>` and
   its file is in the library with the row's size and modified time (a restored file, whose own id is another), or the id a backup would give a
   library file now is `<id>`. Then its row is read again: gone, edited (another size or time) or in Trash, and it is not the object. A test
-  holds these tiers equal to `LocalMatch.isHereCheaply` on random libraries and ledgers. The library and the ledger are read once a session.
+  holds these tiers equal to `LocalMatch.isHereCheaply` on random libraries and ledgers. The library and the ledger are read together, and read
+  again once that look is 20 seconds old (below).
 - `ThumbSource.onPhone(id)` and `OriginalOpener.onPhone(id)` answer the file's content address (no request); see "Not done here" for the
   variants the screens use.
 - A private folder's file is its own copy like any other: the screens keep a private tile and page covered whatever the source, and the engine
@@ -1028,9 +1030,12 @@ a video plays from memory and from the sealed copies, and needs no free space to
 
 - `CloudCaches.originals(context, reader, sizeOf)`, as the screens call it, hands the session's `CloudOriginals` the store of its stamp
   (`SealedStore.of`: one per stamp per process, so every screen and video shares what is open and what is kept) and the phone's copies;
-  `thumbs(context, reader, takenOf)` the same phone's copies and the rows' dates (none until the screens pass them). One look at the phone a
-  session (`SessionPhone`), made at the first question and holding the session only weakly: the library is read once, the ledger once, and each
-  file's id is made once, for the copies and, through `CloudCaches.localMatch`, for the library's marks and Info.
+  `thumbs(context, reader, takenOf)` the same phone's copies and the rows' dates (none until the screens pass them). One `SessionPhone` a
+  session, made at the first question and holding the session only weakly, for the copies and, through `CloudCaches.localMatch`, for the
+  library's marks and Info: one look at the library and the ledger, read again at the first question once it is 20 seconds old
+  (`SessionPhone.FRESH_MS`, on a clock that only goes forward), so a restore that finished while the library stays open is seen; a look that
+  failed is not kept; each file's id is made once a session (it is of the file's key, size and modified time, so it stays true). Nothing of it
+  throws for a phone, a ledger or a session that cannot answer now (a closed session's `InterruptedIOException`): it is not on the phone.
 - **Sweeps.** A library visit (each `originals`) drops the copies of other stamps (another key or place: a Stop using cut short) and sweeps, on a
   thread of its own. App start sweeps each stamp's folder on its own: no key is at hand there, so none is known to be in use, and none removes
   another's (the store's first use no longer drops other stamps; a visit does).
@@ -1040,7 +1045,7 @@ a video plays from memory and from the sealed copies, and needs no free space to
 - **The cap** is the owner's choice for this phone: `savedCapBytes` in `files/cloud.json` (0, or a value not offered: 2 GB), read again at every
   write and sweep. `setCapBytes` takes only 1, 2, 5 or 10 GB and sweeps at once; Change keeps it (`keepNewDestination`); Stop using resets
   `cloud.json`, so the cap goes back to 2 GB with it, as "Only while charging" goes back on. `savedCopies` gives the counts ("N items, X MB") of the destination in use only: it reads the
-  sealed key once to know its stamp, and the copies of any other key or place go then.
+  sealed key once to know its stamp, the copies of any other key or place go then, and so does a copy past its time (never one open now).
 - A ledger that cannot be read (`LedgerFull`) means nothing is on this phone, never a failure of the screen.
 
 **Privacy.** The kept files are ciphertext (useless without the key the app holds), in the cache folder (never backed up), stamped per key and
@@ -1106,7 +1111,7 @@ without it).
 - **A clock set back.** A last open after now (opened while the clock ran ahead) counts as now, in the policy and written back by the store at
   load and at every sweep: a copy is never kept for as long as the clock was wrong.
 - **Decimal sizes.** The caps, the 1 GB the store leaves free and the 256 MB of thumbnails are 10^9 and 10^6 bytes, so "2 GB" is what the phone's
-  storage settings call 2 GB (a cap saved in binary units by this branch earlier reads as the default).
+  storage settings call 2 GB (a cap an earlier build saved in binary units is the same choice: see the second round).
 - **A video's close.** A window that finishes during the close never leaves a decrypted chunk in memory (`ended` is asked under the lock the close
   clears under), and the close (on the main thread) never waits for the store: an open waits for the store's lock (its first load, a sweep)
   without holding the lock the close takes, and a lease taken after the close is let go on a thread of its own.
@@ -1116,8 +1121,7 @@ without it).
 - **An older head.** A reader still holding a head the object was read again past (`headAgain`) fails on the new head's chunks, which are good: a
   chunk is dropped only while the head it failed under is the one kept. A sweep that changed nothing (a lease closed on an object the store
   does not keep) writes no index.
-- **One look at the phone a session** (above). `BucketLibrary`'s own `match` (screens code) still makes its own: it can be
-  `CloudCaches.localMatch(app, reader)`, which shares the look.
+- **One look at the phone** (above), which `BucketLibrary`'s marks and Info share through `CloudCaches.localMatch`.
 - **The counts** are the destination in use only, and the copies of another key or place (left by a kill between keeping a new key and the clear,
   for one) go when counted or at the next visit.
 - **Tests added:** the clock set back (policy, this process and the next), decimal sizes, an index written only when something changed and written
@@ -1127,6 +1131,34 @@ without it).
   and map: a miss offline, the right photo online), and the library's Clear with the saved copies (the thumbnails' clear alone leaves them;
   `clearSavedCopies` empties them). 29 mutants of these fixes, 28 red; the one left (the start sweep's list taking a folder set aside for a stamp)
   shows only when a visit sets one aside between that sweep's delete and its list, and then sweeps an empty store.
+
+**The second review round** (a review of the merged branch at 3bdf8857).
+
+- **A session closed during its first look** (a crash). Home pressed while the first look made the files' ids closes the reader, whose
+  `InterruptedIOException` left `SessionPhone.match` (it caught only `LedgerFull`) for a coroutine with no handler. The match and the copies now
+  answer null, not on the phone, for an `IOException`, a `SecurityException` or `LedgerFull`; the `LocalMatch` it gives has every id made already,
+  so the marks and Info it answers later make none.
+- **A look that ages.** The library and the ledger were read once a session, so a restore that finished while the library stayed open never got its
+  marks, and its files' tiles and pages went to the bucket. A look now answers for 20 seconds, then the next question reads both again (a clock, not
+  a `refresh()`: nothing in the screens has to call it); the ids stay. The screens keep the `LocalMatch` of a visit, so the marks follow at the next
+  read of the list.
+- **A failed look is not kept.** `PhoneCopies` kept "nothing on the phone" for the session after one failure (MediaStore busy a moment): only a look
+  that succeeded is kept now.
+- **The counts sweep first.** A copy past its time was counted, and shown, by a process that lived past its day: `savedOf` sweeps first (never an
+  open copy, whose close counts as an open). `CloudCaches.sweepNow` is the start sweep on a thread of its own, one at a time, for the screens to
+  call when the app comes back to the front.
+- **The registry's lock, renames only.** A clear, a forget or a visit waited, under the registry's lock, for the lock of each store it emptied (held
+  through a first load or a sweep), and deleted under it a folder that would not move. Under the lock now: the stores to empty are taken (a
+  forgotten one stops writing at once, by a flag) and folders are renamed aside; after it, each store is emptied under its own lock (a write that
+  came meanwhile goes too) and everything is deleted. What is set aside carries this process's mark (`.gone-<run>-<n>`): a call deletes what it set
+  aside and what another, killed, process left, never what another call of this process is still filling.
+- **Binary caps.** A cap an earlier build saved as n << 30 bytes is n GB.
+- **Tests added:** a session closed during its first look (marks first and copies first) and a refusing phone; a restored file seen once the look is
+  20 seconds old and not before, its id made once; a failed look asked again; the counts sweeping what is past its time but never an open copy;
+  `sweepNow` on its own thread, one at a time, and again after; a store busy during a clear, a forget and a visit (the registry free, a forgotten
+  store taking no write, a cleared one emptied of it); a folder that would not move deleted after the lock; another call's folder set aside left to
+  it, another process's deleted; binary caps. 37 mutants, all red: 29 of these fixes, and 8 earlier ones whose only red test changed (two of them,
+  which named the removed `savedAll`, written again).
 
 **Only a phone can confirm.** A sparse file on One UI's file system (the bytes counted are the map's either way); Android taking back cache
 files under storage pressure while a video plays (a miss, fetched again); how much the last week's thumbnails save over real latency.

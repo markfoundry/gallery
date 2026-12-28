@@ -573,13 +573,20 @@ class SealedStoreTest {
         val ops = listOf<() -> Unit>({ SealedStore.dropOthers(root, b) }, { SealedStore.clearAll(root) }, { SealedStore.forgetAll(root) })
         for ((n, op) in ops.withIndex()) {
             val busy = shared(a)
-            put(busy, 1, chunks = 1)
+            val length = put(busy, 1, chunks = 1)
             // The store's lock is held (its first load reads every map, a sweep): the op waits for it, never with the registry's lock.
             val held = CountDownLatch(1)
+            val writeNow = CountDownLatch(1)
+            val written = CountDownLatch(1)
             val go = CountDownLatch(1)
+            var wrote: Boolean? = null
             val holder = thread {
                 synchronized(busy) {
                     held.countDown()
+                    // A write while the op waits: a forgotten store takes none, a cleared one is emptied of it after.
+                    writeNow.await(10, TimeUnit.SECONDS)
+                    wrote = busy.putHead(id(5), head(5), length, 0)
+                    written.countDown()
                     go.await(10, TimeUnit.SECONDS)
                 }
             }
@@ -592,9 +599,13 @@ class SealedStoreTest {
                 assertEquals("op $n waits for the busy store", Thread.State.BLOCKED, running.state)
                 val got = pool.submit<SealedStore> { shared("d".repeat(64)) }
                 assertTrue("op $n: the registry is free meanwhile", runCatching { got.get(2, TimeUnit.SECONDS) }.isSuccess)
+                writeNow.countDown()
+                assertTrue(written.await(5, TimeUnit.SECONDS))
+                assertEquals("op $n: only a clear's store writes on", n == 1, wrote)
                 go.countDown()
                 running.join(5_000)
                 assertFalse(running.isAlive)
+                assertEquals("op $n: and keeps nothing of it", SealedStore.Saved(0, 0), busy.saved())
             } finally {
                 go.countDown()
                 holder.join(5_000)
@@ -609,6 +620,7 @@ class SealedStoreTest {
         // Copies a killed process left under another stamp, with no store in this process.
         val other = File(root, "c".repeat(64)).apply { mkdirs() }
         File(other, id(1)).writeBytes(ByteArray(10))
+        val killed = File(root, ".gone-9/" + a).apply { mkdirs() }
         var during = false
         SealedStore.renaming = { _, _ -> false }
         SealedStore.emptying = { during = other.exists() }
@@ -620,6 +632,7 @@ class SealedStoreTest {
         }
         assertTrue("not deleted under the lock", during)
         assertFalse("deleted after it", other.exists())
+        assertFalse("with what a killed process left", killed.parentFile!!.exists())
         assertTrue(File(root, "$b/${id(2)}").isFile)
     }
 
