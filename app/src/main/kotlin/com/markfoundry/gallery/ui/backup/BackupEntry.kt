@@ -484,11 +484,12 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
             }
             if (!isCloud) item(key = "auto-label") { GroupLabel("Automatic", Modifier.padding(top = Spacing.sm)) }
             if (!isCloud) item(key = "auto") {
-                // It starts a backup for a drive, so it waits until one is chosen.
+                // It starts a backup for a drive, so it can be turned on once one is chosen; "Stop using" keeps the choice for the next drive, so it can always be turned off.
                 val hasDrive = tree != null
+                val autoEnabled = BackupPageText.autoEnabled(hasDrive, config.autoOnOpen)
                 RowSurface(
                     segmentShape(0, 1),
-                    enabled = hasDrive,
+                    enabled = autoEnabled,
                     onClick = {
                         val turnOn = !config.autoOnOpen
                         configState?.update { it.copy(autoOnOpen = turnOn) }
@@ -500,9 +501,9 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                 ) {
                     RowContent(
                         title = BackupPageText.AUTO_TITLE,
-                        supporting = BackupPageText.autoSummary(hasDrive),
-                        enabled = hasDrive,
-                    ) { SettingSwitch(config.autoOnOpen, enabled = hasDrive, onChange = null) }
+                        supporting = BackupPageText.autoSummary(hasDrive, config.autoOnOpen),
+                        enabled = autoEnabled,
+                    ) { SettingSwitch(config.autoOnOpen, enabled = autoEnabled, onChange = null) }
                 }
             }
             item(key = "privacy") {

@@ -21,7 +21,16 @@ object BackupPageText {
     private const val AUTO_HELP = "Starts a backup of new photos when you open the app."
     private const val AUTO_NEEDS_DRIVE = "Choose a folder or drive first."
 
-    fun autoSummary(hasDrive: Boolean): String = if (hasDrive) AUTO_HELP else AUTO_NEEDS_DRIVE
+    private const val AUTO_ON_NO_DRIVE = "On, and it starts with the next drive you choose. Tap to turn it off."
+
+    /** The switch is on a drive's say, but a user can always turn it off: "Stop using" keeps the choice for the next drive. */
+    fun autoEnabled(hasDrive: Boolean, on: Boolean): Boolean = hasDrive || on
+
+    fun autoSummary(hasDrive: Boolean, on: Boolean = false): String = when {
+        hasDrive -> AUTO_HELP
+        on -> AUTO_ON_NO_DRIVE
+        else -> AUTO_NEEDS_DRIVE
+    }
 
     /** A row of the folders sheet as a screen reader says it: the name and the count with its unit ("Camera, 10 items"). */
     fun folderSpoken(name: String, count: Int, locale: Locale = Locale.getDefault()): String = "$name, ${CleanupFormat.count(count, "item", "items", locale)}"

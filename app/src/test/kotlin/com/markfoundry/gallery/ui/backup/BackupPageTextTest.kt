@@ -165,15 +165,24 @@ class BackupPageTextTest {
     }
 
     @Test
-    fun theAutomaticSwitchWaitsForADriveAndStatesWhatItDoesNotItsDefault() {
+    fun theAutomaticSwitchWaitsForADriveToBeTurnedOnButCanAlwaysBeTurnedOff() {
         assertEquals("Back up when the drive is there", BackupPageText.AUTO_TITLE)
         assertEquals("Starts a backup of new photos when you open the app.", BackupPageText.autoSummary(hasDrive = true))
         assertEquals("Choose a folder or drive first.", BackupPageText.autoSummary(hasDrive = false))
         assertFalse("a default is a state, not help", "default" in BackupPageText.autoSummary(true).lowercase())
+        // No drive and off: cannot be turned on. No drive and ON ("Stop using" keeps the choice for the next drive): it can be turned off, and says so.
+        assertFalse(BackupPageText.autoEnabled(hasDrive = false, on = false))
+        assertTrue("a user can always turn it off", BackupPageText.autoEnabled(hasDrive = false, on = true))
+        assertTrue(BackupPageText.autoEnabled(hasDrive = true, on = false))
+        assertTrue(BackupPageText.autoEnabled(hasDrive = true, on = true))
+        assertEquals("On, and it starts with the next drive you choose. Tap to turn it off.", BackupPageText.autoSummary(hasDrive = false, on = true))
         val code = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
         val row = code.substring(code.indexOf("val hasDrive = tree != null"), code.indexOf("item(key = \"privacy\")"))
-        assertTrue("the row is off until a drive is chosen", Regex("""RowSurface\(\s*segmentShape\(0, 1\),\s*enabled = hasDrive,""").containsMatchIn(row))
-        assertTrue("and so is its switch and its text", row.contains("SettingSwitch(config.autoOnOpen, enabled = hasDrive") && row.contains("autoSummary(hasDrive),\n                        enabled = hasDrive,"))
+        assertTrue("the enabled state comes from the rule", row.contains("val autoEnabled = BackupPageText.autoEnabled(hasDrive, config.autoOnOpen)"))
+        assertTrue("on the row", Regex("""RowSurface\(\s*segmentShape\(0, 1\),\s*enabled = autoEnabled,""").containsMatchIn(row))
+        assertTrue("on its switch and its text", row.contains("SettingSwitch(config.autoOnOpen, enabled = autoEnabled") && row.contains("autoSummary(hasDrive, config.autoOnOpen),\n                        enabled = autoEnabled,"))
+        // A tap on the row turns it the other way, which is what turns it off with no drive.
+        assertTrue(row.contains("val turnOn = !config.autoOnOpen"))
     }
 
     @Test
