@@ -345,14 +345,17 @@ fun CloudViewerScreen(
         val id = currentId ?: return@BarToolbar
         ViewerToolbar(
             actions = listOf(
-                ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost),
+                // A covered page restores nothing: the copy would land sharp where its folder is not marked (Pictures/Restored, another phone),
+                // without the lock, as Copy to folder would (docs/PRIVATE-BLUR.md).
+                ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost && !currentCovered),
                 ToolbarAction(CloudViewerText.INFO, Icons.Outlined.Info, { info = id }, enabled = !currentCovered),
             ),
             onBlack = true,
         )
     }
 
-    info?.let { id ->
+    // Not for a frame over a page that was just covered (the effect above clears it a frame later).
+    info?.takeUnless { currentCovered }?.let { id ->
         ModalBottomSheet(onDismissRequest = { info = null }) {
             CloudInfoSheet(library, id, onRestore = {
                 info = null

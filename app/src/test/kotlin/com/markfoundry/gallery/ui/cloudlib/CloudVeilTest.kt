@@ -127,6 +127,15 @@ class CloudVeilTest {
         val text = source("ui/cloudlib/CloudViewer.kt")
         assertTrue(Regex("""ToolbarAction\(CloudViewerText\.INFO, Icons\.Outlined\.Info, \{ info = id \}, enabled = !currentCovered\)""").containsMatchIn(text))
         assertTrue(text.contains("LaunchedEffect(currentCovered) { if (currentCovered) info = null }"))
+        // Review of 28 Dec: the sheet drew for a frame over a page just covered, before the effect cleared it.
+        assertTrue(text.contains("info?.takeUnless { currentCovered }?.let { id ->") && !text.contains("\n    info?.let { id ->"))
+    }
+
+    /** Review of 28 Dec: Restore on a covered page wrote the entry sharp where its folder is not marked, with no lock (as Copy to folder would). */
+    @Test
+    fun restoreIsOffOnACoveredPage() {
+        val text = source("ui/cloudlib/CloudViewer.kt")
+        assertTrue(text.contains("ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost && !currentCovered)"))
     }
 
     /** The route gives the viewer the setting and whether it came back after the process ended (no list in this process). */
