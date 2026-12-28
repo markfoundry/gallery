@@ -491,6 +491,9 @@ UI = [
     ("Y27 the settling words promise any photo", [(X, "Put them back again once they are in Trash as they were moved.", "Put them back again once they are in Trash.")], []),
     ("Y28 the standing note drops of photos", [(X, 'return "${SizeFormat.bytes(bytes, locale)} of photos in Trash.$how$by"', 'return "${SizeFormat.bytes(bytes, locale)} in Trash.$how$by"')], []),
     ("Y29 the card drops of photos", [(X, 'SizeFormat.bytes(inTrashBytes, locale)} of photos in Trash. Delete', 'SizeFormat.bytes(inTrashBytes, locale)} in Trash. Delete')], []),
+    ("Y30 a move can start while a cancel reads the journal", [(C, "        change { it.copy(busy = true) }\n        launchSafely(\"cancelMove\"", "        launchSafely(\"cancelMove\"")], []),
+    ("Y31 a second cancel reads the journal again", [(C, "        if (s.busy) return\n        change { it.copy(busy = true) }", "        change { it.copy(busy = true) }")], []),
+    ("Y32 a cancel leaves the page busy", [(C, "change { it.copy(confirming = false, busy = false, summary = summary ?: it.summary) }", "change { it.copy(confirming = false, summary = summary ?: it.summary) }")], []),
 ]
 
 def calm():
