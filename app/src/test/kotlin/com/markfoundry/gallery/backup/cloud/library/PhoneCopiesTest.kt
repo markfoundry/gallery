@@ -83,7 +83,7 @@ class PhoneCopiesTest {
         val counting = object : PhoneSide by phone {
             override fun library(): List<BackupSource> = phone.library().also { reads++ }
         }
-        val session = SessionPhone({ counting }, { HashMap(records) }, { ids++; idOf(it) }, { "content://media/external/images/media/${it.mediaId}" }) { 0L }
+        val session = SessionPhone({ counting }, { HashMap(records) }, { ids++; idOf(it) }, { "content://media/external/images/media/${it.mediaId}" }, clock = { 0L })
         val id = idOf(sourceOf(rows[2].mediaId))
         assertEquals("content://media/external/images/media/${rows[2].mediaId}", session.copies.uriOf(id))
         val match = session.match()!!
@@ -194,6 +194,32 @@ class PhoneCopiesTest {
         assertEquals("tried again once due", 1, later.queue.size)
         later.runAll()
         assertEquals("content://media/external/images/media/${restored.mediaId}", session.copies.uriOf(objectId))
+    }
+
+    @Test
+    fun aReadAgainThatThrowsAnythingKeepsTheLookAndNeverThrowsOnItsThread() {
+        // On the phone a throw on the read again's own thread would end the app: a ledger that fails (LedgerFull) and a phone that refuses.
+        val kept = phone.add("IMG_1.jpg", bytes(71))
+        val keptId = idOf(sourceOf(kept.mediaId))
+        var ledgerReads = 0
+        var refuse = false
+        val refusing = object : PhoneSide by phone {
+            override fun library(): List<BackupSource> = if (refuse) throw SecurityException("no access") else phone.library()
+        }
+        var clock = 1_000L
+        val later = Later()
+        val session = SessionPhone({ refusing }, { if (++ledgerReads > 1 && !refuse) throw LedgerFull() else HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }, later)
+        assertEquals("content://media/external/images/media/${kept.mediaId}", session.copies.uriOf(keptId))
+        for (round in 1..2) {
+            refuse = round == 2
+            clock += SessionPhone.FRESH_MS
+            session.copies.uriOf(keptId)
+            assertEquals("round $round", 1, later.queue.size)
+            later.runAll()
+            assertEquals("round $round: the look in use stays", "content://media/external/images/media/${kept.mediaId}", session.copies.uriOf(keptId))
+            clock += SessionPhone.FRESH_MS
+            assertTrue("round $round: the marks' own read too", session.match()!!.isHereCheaply(keptId))
+        }
     }
 
     @Test

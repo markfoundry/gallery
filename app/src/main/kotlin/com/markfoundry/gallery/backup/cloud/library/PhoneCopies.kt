@@ -87,8 +87,8 @@ class PhoneCopies(
 
 /**
  * One look at the phone, shared in a session by what asks "is it on this phone": the thumbnails and originals ([copies], the file itself) and the
- * library's marks and Info ([match]). The library and the ledger are read together, every file's id made, and the copies and the marks made of
- * them, all on the reading thread. **Only the very first look is waited for.** Once one is [FRESH_MS] old, the next question still answers from it
+ * library's marks and Info ([match]). The library and the ledger are read together and every file's id made, on the reading thread. **Only the
+ * very first look is waited for.** Once one is [FRESH_MS] old, the next question still answers from it
  * at once and starts one read again on a thread of its own ([background]), which replaces it when done (a restore that finished since put files
  * on the phone and the ledger rows that name them); a read again that fails keeps the look in use, and is tried again once [FRESH_MS] has passed
  * once more. [match] prefers the phone as it is now: a look that is due is read again on its own thread, unless a read is going on already, which
@@ -111,7 +111,7 @@ class SessionPhone(
     private val ids = ConcurrentHashMap<Triple<String, Long, Long>, String>()
     private val idOnce: (BackupSource) -> String = { s -> ids.getOrPut(Triple(s.key, s.sizeBytes, s.modifiedMs)) { idOf(s) } }
 
-    /** The library and the ledger as they were read, and the copies and the marks made of them, ready: no question waits on them. */
+    /** The library and the ledger as they were read, with every file's id made: no question of this look makes one or reads the phone's library. */
     private inner class Look(sources: List<BackupSource>, ledger: Map<String, BackupRecord>) {
         private val side: PhoneSide = object : PhoneSide by port {
             override fun library(): List<BackupSource> = sources
@@ -121,9 +121,8 @@ class SessionPhone(
 
         init {
             // Every file's id made here, on the reading thread (throws when the session closed meanwhile): the marks, Info and copies this look
-            // answers later never make one.
+            // answers later never make one (the copies' maps are made of the ids kept, at their first question).
             match.isHereCheaply("")
-            copies.sourceOf("")
         }
     }
 
