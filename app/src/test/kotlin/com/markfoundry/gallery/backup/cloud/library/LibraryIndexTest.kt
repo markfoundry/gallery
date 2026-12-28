@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudCode
+import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudWhy
@@ -187,6 +188,121 @@ class LibraryIndexTest {
         assertEquals(1, v.health.unreadable)
         assertEquals(setOf(LibraryKit.name(1), LibraryKit.name(2)), gets().map { it.key.removePrefix("x/") }.toSet())
         assertFalse(File(root, "x/$big").exists())
+    }
+
+    @Test
+    fun aListingThatGoesRoundIsCutTheListIsNotWholeAndNoSavedCopyIsDropped() {
+        fill(4)
+        done(visit(index()))
+        // The bucket no longer lists segment 4, and its listing never ends (every page is the first one, with the same token).
+        LibraryKit.remove(rig, LibraryKit.name(4))
+        for (n in 1..1001) rig.server.objects["x/stray%04d".format(n)] = Stored(ByteArray(10), emptyMap())
+        rig.server.listGoesRound = true
+        rig.server.requests.clear()
+        val v = done(visit(index()))
+        assertEquals("cut at the token it gave before", 2, lists().size)
+        assertFalse("not whole", v.health.complete)
+        assertEquals(9, v.rows.size)
+        assertTrue("a listing cut short drops no saved copy", File(root, "x/" + LibraryKit.name(4)).exists())
+        // Offline, the saved list says the same.
+        link = Link.NONE
+        val saved = (visit(index()) as LibraryIndex.Visit.Offline).saved!!
+        assertFalse(saved.health.complete)
+    }
+
+    @Test
+    fun moreSegmentsThanAListOfOursCanHaveAreNotReadAndTheListIsNotWhole() {
+        // Names of segments with no bytes: none is fetched (no sealed segment is that small).
+        for (n in 1..LibraryIndex.MAX_SEGMENTS + 1) rig.server.objects["x/" + LibraryKit.name(n)] = Stored(ByteArray(0), emptyMap())
+        val v = done(visit(index()))
+        assertEquals("every page up to the cap", LibraryIndex.MAX_SEGMENTS / 1000 + 1, lists().size)
+        assertEquals("nothing fetched", 0, gets().size)
+        assertEquals("no more names than the cap", LibraryIndex.MAX_SEGMENTS, v.stats.segments)
+        assertEquals("the ones listed, and one more for the rest", LibraryIndex.MAX_SEGMENTS + 1, v.health.unreadable)
+    }
+
+    @Test
+    fun aListingOfMorePagesThanAListOfOursCanHaveIsNotReadToItsEnd() {
+        fill(2)
+        for (n in 1..LibraryIndex.MAX_LIST_PAGES * 1000 + 1) rig.server.objects["x/stray%06d".format(n)] = Stored(ByteArray(1), emptyMap())
+        val v = done(visit(index()))
+        assertEquals(LibraryIndex.MAX_LIST_PAGES, lists().size)
+        assertFalse("not whole", v.health.complete)
+        assertEquals(6, v.rows.size)
+    }
+
+    @Test
+    fun aSegmentOfASizeNoSealedSegmentHasIsNotFetchedAndCountedUnreadable() {
+        fill(2)
+        for ((k, size) in listOf(0, 1, 17, 2_000).withIndex()) rig.server.objects["x/" + LibraryKit.name(10 + k)] = Stored(ByteArray(size) { 9 }, emptyMap())
+        val v = done(visit(index()))
+        assertEquals(6, v.rows.size)
+        val possible = listOf(0L, 1, 17, 2_000).count { CloudFormat.plainLength(CloudFormat.KIND_INDEX, it) >= 0 }
+        assertEquals(4, v.health.unreadable)
+        assertEquals("only names of a size a segment can have are asked for", 2 + possible, gets().size)
+        // A segment saved before that the bucket now lists with such a size: the saved copy is of another object, and is not read for it.
+        LibraryKit.put(rig, LibraryKit.name(20), 20, listOf(LibraryKit.entry(60)))
+        assertEquals(7, done(visit(index())).rows.size)
+        rig.server.objects["x/" + LibraryKit.name(20)] = Stored(ByteArray(17), emptyMap())
+        val after = done(visit(index()))
+        assertEquals(6, after.rows.size)
+        assertEquals(5, after.health.unreadable)
+    }
+
+    @Test
+    fun aBodyBiggerThanItsListingSaidIsUnreadableAndNotAskedForAgain() {
+        fill(2)
+        val big = LibraryKit.name(9)
+        rig.server.objects["x/$big"] = Stored(ByteArray(SegmentCache.MAX_SEGMENT + 1), emptyMap())
+        val listed = CloudFormat.objectLength(CloudFormat.KIND_INDEX, 100)
+        rig.server.listedSize = { if (it == "x/$big") listed else null }
+        val first = done(visit(index()))
+        assertEquals(1, first.health.unreadable)
+        assertEquals(1, gets().count { it.key == "x/$big" })
+        rig.server.requests.clear()
+        val second = done(visit(index()))
+        assertEquals(1, second.health.unreadable)
+        assertEquals("not fetched on every visit", 0, gets().size)
+        // Listed with another size: another object, asked for again.
+        rig.server.listedSize = { if (it == "x/$big") listed + 32 else null }
+        done(visit(index()))
+        assertEquals(1, gets().count { it.key == "x/$big" })
+    }
+
+    @Test
+    fun aVisitThatFailsPartWayLeavesTheLastWholeListSoAnOfflineVisitShowsNoDamage() {
+        fill(3)
+        done(visit(index()))
+        // Three new segments; one of them cannot be had now; segment 2 left the bucket.
+        fill(3, from = 4)
+        LibraryKit.remove(rig, LibraryKit.name(2))
+        rig.server.inject(times = 2, fault = Fault.Status(503)) { it.method == "GET" && it.key == "x/" + LibraryKit.name(5) }
+        val failed = visit(index())
+        val unreachable = failed as? LibraryIndex.Visit.Unreachable ?: throw AssertionError("not unreachable: ${failed.javaClass.simpleName}")
+        assertEquals("the last whole list", 9, unreachable.saved!!.rows.size)
+        assertEquals(LibraryHealth(), unreachable.saved!!.health)
+        link = Link.NONE
+        val offline = (visit(index()) as LibraryIndex.Visit.Offline).saved!!
+        assertEquals(9, offline.rows.size)
+        assertEquals("a segment never fetched is no damage", LibraryHealth(), offline.health)
+        // Back online and whole: the new list, and segment 2's copy goes.
+        link = Link.UNMETERED
+        val whole = done(visit(index()))
+        assertEquals(15, whole.rows.size)
+        assertFalse(File(root, "x/" + LibraryKit.name(2)).exists())
+    }
+
+    @Test
+    fun aDamagedListFileKeepsTheSavedCopiesAndTheNextVisitFetchesNothingAgain() {
+        fill(4)
+        done(visit(index()))
+        File(root, "list.json").writeText("{ not a list")
+        assertNull("no list to show until the next visit", runBlocking { index().saved() })
+        rig.server.requests.clear()
+        val v = done(visit(index()))
+        assertEquals(12, v.rows.size)
+        assertEquals(LibraryHealth(), v.health)
+        assertEquals("the copies were kept", 0, gets().size)
     }
 
     @Test
@@ -385,9 +501,10 @@ class LibraryIndexTest {
         var flakyNow = true
         rig.server.inject(100, Fault.Drop) { flakyNow && it.method == "GET" && it.key == "x/$flaky" }
         val second = visit(index()) as LibraryIndex.Visit.Unreachable
-        // The one before it in the listing was asked for first and is saved: the list on the phone has it, and not the flaky one.
-        assertEquals(21, second.saved!!.rows.size)
-        assertEquals("a listed segment that never came is a part of the phone's copy that cannot be read", 1, second.saved!!.health.unreadable)
+        // The one before it in the listing was asked for first and is saved; the list shown is still the last whole one (a segment that never
+        // came is not counted as damage).
+        assertEquals(18, second.saved!!.rows.size)
+        assertEquals(LibraryHealth(), second.saved!!.health)
         assertEquals(firstDone.savedAtMs, second.saved!!.savedAtMs)
         assertTrue(File(root, "x/" + LibraryKit.name(7)).exists())
         assertFalse(File(root, "x/$flaky").exists())
@@ -425,7 +542,7 @@ class LibraryIndexTest {
             val text = String(f.readBytes(), Charsets.ISO_8859_1)
             for (marker in listOf("IMG_", "DCIM", "image/jpeg", "\"seg\"", "\"seq\"", "h256", "\"mod\"")) assertFalse("${f.name} holds $marker", marker in text)
         }
-        assertEquals(setOf("x", "list.json"), root.listFiles()!!.map { it.name }.toSet())
+        assertEquals(setOf("x", "list.json", "stamp"), root.listFiles()!!.map { it.name }.toSet())
     }
 
     @Test

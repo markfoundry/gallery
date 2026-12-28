@@ -92,6 +92,12 @@ class FakeS3Server(
     /** When set, a `Range` header is ignored and the whole object comes back with `200` (a server that does not honour it). */
     @Volatile var ignoresRange = false
 
+    /** A listing that never ends: every page answers as the first one, with the same continuation token. */
+    @Volatile var listGoesRound = false
+
+    /** The size a listing gives for a key, in place of the stored one (a bucket whose listing and objects disagree). */
+    @Volatile var listedSize: (String) -> Long? = { null }
+
     /** When set, a ranged answer starts this many bytes late and says so in its `Content-Range` (a server that answers another range than it was asked for). */
     @Volatile var rangeShift = 0
 
@@ -337,14 +343,14 @@ class FakeS3Server(
     private fun list(r: Seen): Reply {
         val prefix = decode(r.param("prefix") ?: "")
         val max = r.param("max-keys")?.toInt() ?: 1000
-        val after = r.param("continuation-token")?.let { decode(it) } ?: ""
+        val after = if (listGoesRound) "" else r.param("continuation-token")?.let { decode(it) } ?: ""
         val keys = objects.keys.filter { it.startsWith(prefix) && it > after }.sorted()
         val page = keys.take(max)
         val truncated = keys.size > page.size
         val xml = buildString {
             append("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><Name>$bucket</Name><Prefix>${escape(prefix)}</Prefix><KeyCount>${page.size}</KeyCount><MaxKeys>$max</MaxKeys><IsTruncated>$truncated</IsTruncated>")
             if (truncated) append("<NextContinuationToken>${escape(page.last())}</NextContinuationToken>")
-            for (k in page) append("<Contents><Key>${escape(k)}</Key><Size>${objects.getValue(k).bytes.size}</Size></Contents>")
+            for (k in page) append("<Contents><Key>${escape(k)}</Key><Size>${listedSize(k) ?: objects.getValue(k).bytes.size}</Size></Contents>")
             append("</ListBucketResult>")
         }
         return Reply(200, listOf("Content-Type" to "application/xml"), xml.toByteArray())

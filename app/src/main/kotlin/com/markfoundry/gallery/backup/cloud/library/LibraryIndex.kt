@@ -127,15 +127,24 @@ class LibraryIndex(
             CloudReader.RepoCheck.Closed -> return Visit.Closed
         }
 
-        // The listing, a page of up to 1,000 names a request. Nothing is dropped from the saved copies until all of it has come.
+        // The listing, a page of up to 1,000 names a request. Nothing is dropped from the saved copies until all of it has come and every new
+        // segment is saved. A listing that goes round in circles (a token it gave before) or names more than a list of ours can is cut there:
+        // the list is not whole.
         val objects = ArrayList<S3Object>()
+        var cut = false
         try {
             var token: String? = null
+            val tokens = HashSet<String>()
+            var pages = 0
             do {
                 job.ensureActive()
                 val page = reader.reads.list(X, LIST_PAGE, token)
                 objects += page.objects
                 token = page.next
+                if (token != null && (!tokens.add(token) || ++pages >= MAX_LIST_PAGES)) {
+                    cut = true
+                    token = null
+                }
             } while (token != null)
         } catch (e: IOException) {
             return failed(e) { savedList { job.ensureActive() } }
@@ -145,14 +154,21 @@ class LibraryIndex(
         var strays = 0
         for (o in objects) {
             val name = o.key.removePrefix(X)
-            if (CloudIndex.segmentId(name) == null) strays++ else names += name to o.size
+            when {
+                CloudIndex.segmentId(name) == null -> strays++
+                names.size < MAX_SEGMENTS -> names += name to o.size
+                else -> cut = true
+            }
         }
-        cache.retain(names.toMap())
-        val savedBefore = cache.manifest()?.savedAtMs ?: 0L
-        cache.remember(SegmentCache.Manifest(names, strays, savedBefore))
+        val sizes = names.toMap()
+        // A body that came bigger than a segment can be (though listed small) is not asked for again while the bucket lists it with that size.
+        val tooBigBefore = cache.manifest()?.tooBig.orEmpty().filter { (n, size) -> sizes[n] == size }
+        val tooBig = ConcurrentHashMap<String, Long>()
         val distinct = names.distinctBy { it.first }
-        // A segment over the cap is not ours and is not fetched (it is unreadable, as a segment that is not there).
-        val todo = distinct.filter { (name, size) -> size <= SegmentCache.MAX_SEGMENT && !cache.has(name, size) }
+        // A segment over the cap, or of a size no sealed segment has (0, a few bytes), is not ours and is not fetched: it is unreadable, as one that is not there.
+        val todo = distinct.filter { (name, size) ->
+            size <= SegmentCache.MAX_SEGMENT && CloudFormat.plainLength(CloudFormat.KIND_INDEX, size) >= 0 && tooBigBefore[name] != size && !cache.has(name, size)
+        }
         val total = distinct.size
         val done = AtomicInteger(total - todo.size)
         progress(done.get(), total)
@@ -162,7 +178,6 @@ class LibraryIndex(
         val queue = ConcurrentLinkedQueue(todo)
         val memory = ConcurrentHashMap<String, ByteArray>()
         val halt = AtomicReference<Halt?>(null)
-        val sizes = distinct.toMap()
         val building = AtomicBoolean(false)
         val nextPartial = AtomicInteger(maxOf(PARTIAL_FROM, done.get() * 3 / 2 + 1))
         coroutineScope {
@@ -176,7 +191,7 @@ class LibraryIndex(
                             return@launch
                         }
                         try {
-                            fetch(name, memory)
+                            fetch(name, sizes.getValue(name), memory, tooBig)
                         } catch (e: IOException) {
                             halt.compareAndSet(null, Halt.Failed(e))
                             return@launch
@@ -187,7 +202,7 @@ class LibraryIndex(
                         if (partial != null && d < total && d >= nextPartial.get() && building.compareAndSet(false, true)) {
                             try {
                                 val have = names.filter { (n, _) -> memory.containsKey(n) || cache.has(n, sizes.getValue(n)) }.map { it.first }
-                                val built = IndexMerge.build(have, { plainOf(it, memory) }, 0, reader.lostIds, privateFolder) { job.ensureActive() }
+                                val built = IndexMerge.build(have, { plainOf(it, memory, sizes[it]) }, 0, reader.lostIds, privateFolder) { job.ensureActive() }
                                 current = Snapshot(built.rows, memory)
                                 partial(built.rows)
                                 nextPartial.set(maxOf(d + 1, d * 3 / 2))
@@ -208,29 +223,41 @@ class LibraryIndex(
             null -> Unit
         }
 
-        val built = IndexMerge.build(names.map { it.first }, { plainOf(it, memory) }, strays, reader.lostIds, privateFolder) { job.ensureActive() }
+        val built = IndexMerge.build(names.map { it.first }, { plainOf(it, memory, sizes[it]) }, strays, reader.lostIds, privateFolder) { job.ensureActive() }
         val savedAt = now()
-        cache.remember(SegmentCache.Manifest(names, strays, savedAt))
+        // Only now, with every new segment saved: the listing is remembered (a visit cut short leaves the last whole one, so an offline visit
+        // never counts a segment it never fetched as damage), then the copies of names a whole listing no longer has go.
+        cache.remember(SegmentCache.Manifest(names, strays, savedAt, cut, tooBigBefore + tooBig))
+        if (!cut) cache.retain(sizes)
         current = Snapshot(built.rows, memory)
-        Log.i(TAG, "visit: ${names.size} segments, ${todo.size} fetched, ${built.stats.unreadable} unreadable, ${built.rows.size} rows")
-        return Visit.Done(built.rows, health(built, keyObjectMissing), savedAt, built.stats)
+        Log.i(TAG, "visit: ${names.size} segments, ${todo.size} fetched, ${built.stats.unreadable} unreadable, ${built.rows.size} rows, cut $cut")
+        return Visit.Done(built.rows, health(built, keyObjectMissing, cut), savedAt, built.stats)
     }
 
     /** One segment fetched and saved sealed, exactly as it came (damaged or not: the bucket's answer is what is kept, and it is opened at the merge). */
-    private fun fetch(name: String, memory: MutableMap<String, ByteArray>) {
+    private fun fetch(name: String, size: Long, memory: MutableMap<String, ByteArray>, tooBig: MutableMap<String, Long>) {
         val bytes = try {
             reader.reads.get(X + name, limit = SegmentCache.MAX_SEGMENT)
         } catch (e: IOException) {
-            // The listing said a small object and it sent more than a segment can be: not ours, unreadable. Any other failure ends the visit.
-            if (e is S3Error && e.code == TOO_LARGE && !reader.closed) null else throw e
+            // The listing said a small object and it sent more than a segment can be: not ours, unreadable, and remembered so it is not fetched on
+            // every visit. Any other failure ends the visit.
+            if (e is S3Error && e.code == TOO_LARGE && !reader.closed) {
+                tooBig[name] = size
+                null
+            } else {
+                throw e
+            }
         }
         // A copy that cannot be kept (a full phone) is read from memory this visit.
         if (bytes != null && !cache.save(name, bytes)) memory[name] = bytes
     }
 
-    /** The plaintext of a segment: from memory or from the saved copy, opened with this phone's key; null when it is not there or does not open. A closed reader ends the read. */
-    private fun plainOf(name: String, memory: Map<String, ByteArray>): ByteArray? {
-        val sealed = memory[name] ?: cache.read(name) ?: return null
+    /**
+     * The plaintext of a segment: from memory or from the saved copy (one of [size] bytes when the size is known: a copy of another size is another
+     * object), opened with this phone's key; null when it is not there or does not open. A closed reader ends the read.
+     */
+    private fun plainOf(name: String, memory: Map<String, ByteArray>, size: Long? = null): ByteArray? {
+        val sealed = memory[name] ?: cache.read(name)?.takeIf { size == null || it.size.toLong() == size } ?: return null
         val id = CloudIndex.segmentId(name) ?: return null
         return try {
             reader.openSmall(CloudFormat.KIND_INDEX, id, sealed)
@@ -242,13 +269,16 @@ class LibraryIndex(
     private fun savedList(check: () -> Unit): Saved? {
         val m = cache.manifest() ?: return null
         if (m.savedAtMs == 0L) return null
-        val built = IndexMerge.build(m.names.map { it.first }, { plainOf(it, emptyMap()) }, m.strays, reader.lostIds, privateFolder, check)
+        val sizes = m.names.toMap()
+        val built = IndexMerge.build(m.names.map { it.first }, { plainOf(it, emptyMap(), sizes[it]) }, m.strays, reader.lostIds, privateFolder, check)
         current = Snapshot(built.rows, emptyMap())
-        return Saved(built.rows, health(built, false), m.savedAtMs)
+        return Saved(built.rows, health(built, false, m.cut), m.savedAtMs)
     }
 
-    private fun health(built: IndexMerge.Built, keyObjectMissing: Boolean) =
-        LibraryHealth(unreadable = built.stats.unreadable, gaps = built.stats.gaps, badLines = built.stats.badLines, lost = built.lost, keyObjectMissing = keyObjectMissing)
+    /** [cut]: the listing was not read to its end, so the list is not whole (counted as one part that cannot be read). */
+    private fun health(built: IndexMerge.Built, keyObjectMissing: Boolean, cut: Boolean) = LibraryHealth(
+        unreadable = built.stats.unreadable + (if (cut) 1 else 0), gaps = built.stats.gaps, badLines = built.stats.badLines, lost = built.lost, keyObjectMissing = keyObjectMissing,
+    )
 
     /** A visit that could not go on because of the network rule or the reader. */
     private fun stopped(why: OpenWhy): Visit = when (why) {
@@ -352,6 +382,15 @@ class LibraryIndex(
         internal const val PARSED_SEGMENTS = 4
         private const val X = "x/"
         private const val LIST_PAGE = 1000
+
+        /**
+         * The most segments a list is read with. A backup writes about one per run and 256 entries each (100,000 items: about 400; a run a day for
+         * ten years: about 3,700): more is not a list of ours, and the rest is not read (the list is not whole).
+         */
+        internal const val MAX_SEGMENTS = 10_000
+
+        /** Listing pages read at most (strays included): more is a listing that does not end. */
+        internal const val MAX_LIST_PAGES = 20
         private const val PARTIAL_FROM = 4
         private const val TOO_LARGE = "TooLarge"
         private const val TAG = "LibraryIndex"
