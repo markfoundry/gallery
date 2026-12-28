@@ -38,6 +38,12 @@ object Spacing {
     /** The widest a column of form-like content gets (Back up, the cloud form): wider screens centre it instead of stretching it. */
     val contentMaxWidth: Dp = 600.dp
 
+    /**
+     * The padding at each side that centres a column of [contentMaxWidth] on a screen [available] wide. The page itself keeps the whole
+     * width, so a scroll or a swipe beside the column still moves it. On a phone it is the [screenMargin].
+     */
+    fun centredSide(available: Dp): Dp = ((available - contentMaxWidth) / 2).coerceAtLeast(0.dp) + screenMargin
+
     /** The least width of a More menu: its longest label ("Convert to HEIC...") no longer touches the edge. */
     val menuMinWidth: Dp = 232.dp
 }

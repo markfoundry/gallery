@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,8 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -41,7 +40,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -186,135 +184,135 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
         contentWindowInsets = WindowInsets(0),
         topBar = { PushedTopBar(CloudText.OPEN_TITLE, ::back, scroll) },
     ) { padding ->
-        Column(
-            Modifier
-                .fillMaxSize()
-                // A wide screen gets a centred column of form, not fields stretched across it.
-                .wrapContentWidth(Alignment.CenterHorizontally)
-                .widthIn(max = Spacing.contentMaxWidth)
-                .fillMaxWidth()
-                .padding(top = padding.calculateTopPadding())
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = Spacing.screenMargin, vertical = Spacing.m),
-            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
-        ) {
-            when (val s = step) {
-                Step.Form, Step.Working -> {
-                    val working = s == Step.Working
-                    Text(CloudText.FORM_INTRO, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    SegmentedChoice(
-                        labels = CloudText.providers.map(CloudText::providerLabel),
-                        selected = provider.ordinal,
-                        onSelect = { i ->
-                            val next = CloudText.providers[i]
-                            // The tab that is already chosen changes nothing: not the region, and not what the form said.
-                            if (next == provider) return@SegmentedChoice
-                            // An example is a hint, never text in the field: a tab leaves what was typed and clears a host that is only an example.
-                            host = CloudFormRules.hostAfterSwitch(host, provider, next)
-                            region = ""
-                            providerName = next.name
-                            // What was said about the old provider's endpoint or keys no longer applies.
-                            problems = emptyMap()
-                        },
-                        description = "Provider",
-                        enabled = !working,
-                    )
-                    val example = CloudFormRules.exampleHost(provider)
-                    Field(
-                        "Endpoint", host, { host = it; problems = problems - CloudField.HOST }, problems[CloudField.HOST], !working, handles.getValue(CloudField.HOST),
-                        onLeave = { leave(CloudField.HOST) }, keyboard = KeyboardType.Uri, supporting = "For example $example", placeholder = example,
-                    )
-                    Field(
-                        "Region", region, { region = it; problems = problems - CloudField.REGION }, problems[CloudField.REGION], !working, handles.getValue(CloudField.REGION),
-                        onLeave = { leave(CloudField.REGION) }, supporting = CloudText.regionHint(provider, host),
-                    )
-                    Field("Bucket", bucket, { bucket = it; problems = problems - CloudField.BUCKET }, problems[CloudField.BUCKET], !working, handles.getValue(CloudField.BUCKET), onLeave = { leave(CloudField.BUCKET) })
-                    // A password keyboard is the one that shows no suggestion strip and keeps nothing it learns: a key ID is not a word, and is the user's own.
-                    Field(
-                        CloudText.keyIdLabel(provider), keyId, { keyId = it; problems = problems - CloudField.KEY_ID }, problems[CloudField.KEY_ID], !working, handles.getValue(CloudField.KEY_ID),
-                        onLeave = { leave(CloudField.KEY_ID) }, keyboard = KeyboardType.Password,
-                    )
-                    Field(
-                        CloudText.secretLabel(provider), secret, { secret = it; problems = problems - CloudField.SECRET }, problems[CloudField.SECRET], !working, handles.getValue(CloudField.SECRET),
-                        onLeave = { leave(CloudField.SECRET) },
-                        keyboard = KeyboardType.Password,
-                        transformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailing = { TextButton(onClick = { revealed = revealed.not() }) { Text(if (revealed) CloudText.HIDE_SECRET else CloudText.SHOW_SECRET) } },
-                    )
-                    Field(
-                        "Folder in the bucket (optional)", prefix, { prefix = it; problems = problems - CloudField.PREFIX }, problems[CloudField.PREFIX], !working, handles.getValue(CloudField.PREFIX),
-                        onLeave = { leave(CloudField.PREFIX) }, supporting = "A name like phone. The backup goes in an empty folder only.",
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                        for (part in CloudText.helpParts(provider)) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val side = Spacing.centredSide(maxWidth)
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(top = padding.calculateTopPadding())
+                    .imePadding()
+                    // The form scrolls across the whole width; a wide screen centres the fields with padding, not fields stretched across it.
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
+                    .padding(horizontal = side, vertical = Spacing.m),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm),
+            ) {
+                when (val s = step) {
+                    Step.Form, Step.Working -> {
+                        val working = s == Step.Working
+                        Text(CloudText.FORM_INTRO, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        SegmentedChoice(
+                            labels = CloudText.providers.map(CloudText::providerLabel),
+                            selected = provider.ordinal,
+                            onSelect = { i ->
+                                val next = CloudText.providers[i]
+                                // The tab that is already chosen changes nothing: not the region, and not what the form said.
+                                if (next == provider) return@SegmentedChoice
+                                // An example is a hint, never text in the field: a tab leaves what was typed and clears a host that is only an example.
+                                host = CloudFormRules.hostAfterSwitch(host, provider, next)
+                                region = ""
+                                providerName = next.name
+                                // What was said about the old provider's endpoint or keys no longer applies.
+                                problems = emptyMap()
+                            },
+                            description = "Provider",
+                            enabled = !working,
+                        )
+                        val example = CloudFormRules.exampleHost(provider)
+                        Field(
+                            "Endpoint", host, { host = it; problems = problems - CloudField.HOST }, problems[CloudField.HOST], !working, handles.getValue(CloudField.HOST),
+                            onLeave = { leave(CloudField.HOST) }, keyboard = KeyboardType.Uri, supporting = "For example $example", placeholder = example,
+                        )
+                        Field(
+                            "Region", region, { region = it; problems = problems - CloudField.REGION }, problems[CloudField.REGION], !working, handles.getValue(CloudField.REGION),
+                            onLeave = { leave(CloudField.REGION) }, supporting = CloudText.regionHint(provider, host),
+                        )
+                        Field("Bucket", bucket, { bucket = it; problems = problems - CloudField.BUCKET }, problems[CloudField.BUCKET], !working, handles.getValue(CloudField.BUCKET), onLeave = { leave(CloudField.BUCKET) })
+                        // A password keyboard is the one that shows no suggestion strip and keeps nothing it learns: a key ID is not a word, and is the user's own.
+                        Field(
+                            CloudText.keyIdLabel(provider), keyId, { keyId = it; problems = problems - CloudField.KEY_ID }, problems[CloudField.KEY_ID], !working, handles.getValue(CloudField.KEY_ID),
+                            onLeave = { leave(CloudField.KEY_ID) }, keyboard = KeyboardType.Password,
+                        )
+                        Field(
+                            CloudText.secretLabel(provider), secret, { secret = it; problems = problems - CloudField.SECRET }, problems[CloudField.SECRET], !working, handles.getValue(CloudField.SECRET),
+                            onLeave = { leave(CloudField.SECRET) },
+                            keyboard = KeyboardType.Password,
+                            transformation = if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailing = { TextButton(onClick = { revealed = revealed.not() }) { Text(if (revealed) CloudText.HIDE_SECRET else CloudText.SHOW_SECRET) } },
+                        )
+                        Field(
+                            "Folder in the bucket (optional)", prefix, { prefix = it; problems = problems - CloudField.PREFIX }, problems[CloudField.PREFIX], !working, handles.getValue(CloudField.PREFIX),
+                            onLeave = { leave(CloudField.PREFIX) }, supporting = "A name like phone. The backup goes in an empty folder only.",
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                            for (part in CloudText.helpParts(provider)) {
+                                Text(
+                                    part.text,
+                                    style = MaterialTheme.typography.bodySmall.let { if (part.mono) it.copy(fontFamily = FontFamily.Monospace) else it },
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        message?.let { (title, body) ->
                             Text(
-                                part.text,
-                                style = MaterialTheme.typography.bodySmall.let { if (part.mono) it.copy(fontFamily = FontFamily.Monospace) else it },
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                "$title. $body",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
+                        if (working) {
+                            Text(CloudText.TESTING, style = MaterialTheme.typography.bodyMedium)
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        Button(
+                            onClick = {
+                                message = null
+                                when (val c = CloudFormCheck.check(form())) {
+                                    is CloudFormCheck.Problems -> {
+                                        // The first field with a problem, from the top, is scrolled to and focused, so the problem is not a screen away.
+                                        problems = CloudFormRules.describe(form(), c)
+                                        reveal = CloudFormRules.firstProblem(problems)
+                                    }
+                                    is CloudFormCheck.Ok -> {
+                                        problems = emptyMap()
+                                        asking = c
+                                    }
+                                }
+                            },
+                            enabled = !working,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text(dotCase(CloudText.TEST)) }
                     }
-                    message?.let { (title, body) ->
-                        Text(
-                            "$title. $body",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                    }
-                    if (working) {
-                        Text(CloudText.TESTING, style = MaterialTheme.typography.bodyMedium)
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    }
-                    Button(
-                        onClick = {
+                    is Step.NewCode -> NewCodeStep(
+                        code = s.pending.code,
+                        config = s.pending.attempt.config,
+                        message = message?.first,
+                        busy = busy,
+                        onConfirm = { typed ->
                             message = null
-                            when (val c = CloudFormCheck.check(form())) {
-                                is CloudFormCheck.Problems -> {
-                                    // The first field with a problem, from the top, is scrolled to and focused, so the problem is not a screen away.
-                                    problems = CloudFormRules.describe(form(), c)
-                                    reveal = CloudFormRules.firstProblem(problems)
-                                }
-                                is CloudFormCheck.Ok -> {
-                                    problems = emptyMap()
-                                    asking = c
-                                }
+                            busy = true
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) { flow.finishNew(s.pending, typed) }
+                                busy = false
+                                finished(result)?.let { message = it to "" }
                             }
                         },
-                        enabled = !working,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(dotCase(CloudText.TEST)) }
+                    )
+                    is Step.Existing -> ExistingStep(
+                        message = message?.first,
+                        busy = busy,
+                        onContinue = { typed ->
+                            message = null
+                            busy = true
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) { flow.finishExisting(s.look, typed) }
+                                busy = false
+                                finished(result)?.let { message = it to "" }
+                            }
+                        },
+                    )
                 }
-                is Step.NewCode -> NewCodeStep(
-                    code = s.pending.code,
-                    config = s.pending.attempt.config,
-                    message = message?.first,
-                    busy = busy,
-                    onConfirm = { typed ->
-                        message = null
-                        busy = true
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) { flow.finishNew(s.pending, typed) }
-                            busy = false
-                            finished(result)?.let { message = it to "" }
-                        }
-                    },
-                )
-                is Step.Existing -> ExistingStep(
-                    message = message?.first,
-                    busy = busy,
-                    onContinue = { typed ->
-                        message = null
-                        busy = true
-                        scope.launch {
-                            val result = withContext(Dispatchers.IO) { flow.finishExisting(s.look, typed) }
-                            busy = false
-                            finished(result)?.let { message = it to "" }
-                        }
-                    },
-                )
             }
         }
     }

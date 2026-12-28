@@ -180,7 +180,7 @@ class BackupPageTextTest {
         val row = code.substring(code.indexOf("val hasDrive = tree != null"), code.indexOf("item(key = \"privacy\")"))
         assertTrue("the enabled state comes from the rule", row.contains("val autoEnabled = BackupPageText.autoEnabled(hasDrive, config.autoOnOpen)"))
         assertTrue("on the row", Regex("""RowSurface\(\s*segmentShape\(0, 1\),\s*enabled = autoEnabled,""").containsMatchIn(row))
-        assertTrue("on its switch and its text", row.contains("SettingSwitch(config.autoOnOpen, enabled = autoEnabled") && row.contains("autoSummary(hasDrive, config.autoOnOpen),\n                        enabled = autoEnabled,"))
+        assertTrue("on its switch and its text", row.contains("SettingSwitch(config.autoOnOpen, enabled = autoEnabled") && Regex("""autoSummary\(hasDrive, config\.autoOnOpen\),\s*enabled = autoEnabled,""").containsMatchIn(row))
         // A tap on the row turns it the other way, which is what turns it off with no drive.
         assertTrue(row.contains("val turnOn = !config.autoOnOpen"))
     }
@@ -193,12 +193,27 @@ class BackupPageTextTest {
     }
 
     @Test
+    fun theCentredColumnIsSixHundredDpWideOnAWideScreenAndTheSixteenDpMarginsOnAPhone() {
+        val spacing = com.markfoundry.gallery.ui.theme.Spacing
+        fun contentWidth(screen: Float) = screen - 2 * spacing.centredSide(androidx.compose.ui.unit.Dp(screen)).value
+        assertEquals("a phone keeps its margins", 16f, spacing.centredSide(androidx.compose.ui.unit.Dp(400f)).value, 0f)
+        assertEquals(368f, contentWidth(400f), 0f)
+        assertEquals("a screen of exactly the column keeps its margins", 16f, spacing.centredSide(androidx.compose.ui.unit.Dp(600f)).value, 0f)
+        assertEquals("a wide screen centres a column that is the same width as before, margins inside", 173f, spacing.centredSide(androidx.compose.ui.unit.Dp(914f)).value, 0f)
+        assertEquals(568f, contentWidth(914f), 0f)
+        assertEquals(568f, contentWidth(1280f), 0f)
+    }
+
+    @Test
     fun widePagesGetACentredColumnAndTheHeroButtonsKeepCentredLabelsAndASixteenDpGap() {
         val entry = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
         val form = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/CloudSetupPage.kt" }.second)
         for ((name, code) in listOf("BackupEntry" to entry, "CloudSetupPage" to form)) {
-            assertTrue("$name caps its column", code.contains(".wrapContentWidth(Alignment.CenterHorizontally)") && code.contains(".widthIn(max = Spacing.contentMaxWidth)"))
+            assertTrue("$name centres its column with the padding of the screen width", code.contains("Spacing.centredSide(maxWidth)"))
+            assertFalse("$name keeps the page the whole width, so a scroll beside the column still moves it", code.contains(".widthIn(max = Spacing.contentMaxWidth)") || code.contains(".wrapContentWidth("))
         }
+        assertTrue("the list pads both sides by the centred width", entry.contains("PaddingValues(start = side, end = side,"))
+        assertTrue("the form pads both sides by the centred width", form.contains(".padding(horizontal = side, vertical = Spacing.m)"))
         val hero = entry.substring(entry.indexOf("Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {"), entry.indexOf("} else {", entry.indexOf("OutlinedButton(onClick = onChooseCloud)")))
         assertTrue(hero, hero.contains("textAlign = TextAlign.Center") && hero.indexOf("Button(onClick = onChoose)") < hero.indexOf("OutlinedButton(onClick = onChooseCloud)"))
         assertEquals("the gap is the 16 dp step", 16f, com.markfoundry.gallery.ui.theme.Spacing.m.value, 0f)
