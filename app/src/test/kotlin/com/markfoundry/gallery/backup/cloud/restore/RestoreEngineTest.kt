@@ -141,7 +141,7 @@ class RestoreEngineTest {
         val firstFile = phone.events.takeWhile { it != "publish" }
         assertEquals("create", firstFile.first())
         assertEquals(3, firstFile.count { it == "write" })
-        assertEquals("sync", firstFile.last())
+        assertEquals("the last sync, then the file's own date", listOf("sync", "date"), firstFile.takeLast(2))
         assertTrue(shownOnly(a, b))
         assertEquals("one ranged read a window: a head, then chunks 1 and 2", listOf(chunkAt(0), chunkAt(1), chunkAt(2)), windowStarts(a))
         assertTrue("a restore writes nothing to the bucket", writesToTheBucket().isEmpty())
@@ -208,7 +208,79 @@ class RestoreEngineTest {
         assertEquals(1, phone.publishes.size)
     }
 
-    // ------------------------------------------------------------------------------------------------------------- every reason
+    // ------------------------------------------------------------------------------------------------------------- the file's own date
+
+    @Test
+    fun eachFileGetsItsOwnDateOnTheHiddenFileJustBeforeItIsShown() {
+        val a = put(1, plain(2 * c + 5, 1))
+        val noTaken = put(2, plain(400, 2)).let { e -> e.copy(takenMs = 0).also { entries[e.id] = it } }
+        val none = put(3, plain(300, 3)).let { e -> e.copy(takenMs = 0, modifiedMs = 0).also { entries[e.id] = it } }
+        begin(a, noTaken, none)
+        val end = run()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals(3, end.restored)
+        assertEquals(0, end.datesNotKept)
+        // The date it was taken, else when it was last changed; nothing is asked for a file the list gives neither.
+        assertEquals(listOf(a.takenMs, noTaken.modifiedMs), phone.dates.map { it.second })
+        assertEquals("on the file's own hidden row", phone.published.keys.take(2), phone.dates.map { it.first })
+        // DATE_MODIFIED is that date (whole seconds), and the ledger row says the same, so a backup after the restore uploads nothing for it.
+        val row = phone.copiesOf(plains.getValue(a.id)).single()
+        assertEquals(a.takenMs / 1000 * 1000, row.modifiedMs)
+        assertEquals(row.modifiedMs, rowsFor(a).single().modifiedMs)
+        assertEquals(noTaken.modifiedMs, phone.copiesOf(plains.getValue(noTaken.id)).single().modifiedMs)
+        assertEquals("no date to keep: the phone's own time", phone.nowMs, phone.copiesOf(plains.getValue(none.id)).single().modifiedMs)
+        assertEquals(1_690_000_000_001, RestoreEngine.dateOf(a))
+    }
+
+    @Test
+    fun aPhoneThatWillNotSetTheDateRestoresTheFileAllTheSameAndCountsIt() {
+        val a = put(1, plain(500, 1))
+        val b = put(2, plain(c + 600, 2))
+        phone.dateRefused = true
+        begin(a, b)
+        val end = run()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals(2, end.restored)
+        assertTrue("never a failure", end.failed.isEmpty())
+        assertEquals(2, end.datesNotKept)
+        assertEquals(2, phone.publishes.size)
+        assertEquals("the count is in the saved queue", 2, queue().load()!!.state().datesNotKept)
+        for (e in listOf(a, b)) {
+            val r = phone.copiesOf(plains.getValue(e.id)).single()
+            assertEquals("today's time", phone.nowMs, r.modifiedMs)
+            assertEquals("and the ledger row says it, so the next backup still uploads nothing", r.modifiedMs, rowsFor(e).single().modifiedMs)
+        }
+        // A call that throws (it never should) is the same: published, counted, not failed.
+        phone = FakeRestorePhone().also { it.dateThrows = true }
+        ledger = MemoryLedger()
+        dir = null
+        begin(a)
+        val thrown = run()
+        assertEquals(1, thrown.restored)
+        assertEquals(1, thrown.datesNotKept)
+        assertTrue(thrown.failed.isEmpty())
+    }
+
+    @Test
+    fun aDateKeptOnAResumeClearsTheCountOfTheTryBefore() {
+        val a = put(1, plain(500, 1))
+        phone.dateRefused = true
+        begin(a)
+        // The date is refused, then the process dies at the publish: the step is saved, the file still hidden.
+        phone.onEvent = { if (it == "publish") throw SimulatedKill() }
+        try {
+            run()
+            fail("the process was to die")
+        } catch (_: SimulatedKill) {
+        }
+        assertTrue(queue().load()!!.items.single().dateLost)
+        phone.onEvent = {}
+        phone.dateRefused = false
+        val end = run()
+        assertEquals(1, end.restored)
+        assertEquals(0, end.datesNotKept)
+        assertEquals(a.takenMs / 1000 * 1000, phone.copiesOf(plains.getValue(a.id)).single().modifiedMs)
+    }
 
     @Test
     fun aFileShownWithAnotherSizeIsNeverDeletedAndGetsNoLedgerRow() {
@@ -222,6 +294,8 @@ class RestoreEngineTest {
         assertTrue("nothing says it is backed up", rowsFor(a).isEmpty())
         assertTrue("and nothing is left to delete later", queue().load()!!.orphans.isEmpty())
     }
+
+    // ------------------------------------------------------------------------------------------------------------- every reason
 
     @Test
     fun aDamagedOrMissingObjectFailsAloneAndLeavesNothingBehind() {
@@ -531,6 +605,7 @@ class RestoreEngineTest {
             assertEquals(at, 2, end.restored)
             assertEquals(at, 1, end.alreadyHere)
             assertTrue(at, end.failed.isEmpty())
+            assertEquals(at, 0, end.datesNotKept)
             for (e in listOf(a, b, here)) assertEquals(at, 1, phone.copiesOf(plains.getValue(e.id)).size)
             assertTrue("$at: an unverified file was shown", shownOnly(a, b))
             assertEquals(at, 2, phone.publishes.size)

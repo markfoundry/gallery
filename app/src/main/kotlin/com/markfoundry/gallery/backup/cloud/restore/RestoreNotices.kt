@@ -47,6 +47,7 @@ object RestoreNotices {
         val text = when (s.status) {
             RestoreStatus.DONE -> buildString {
                 append("Restored ${nf.format(s.restored)}.")
+                if (s.datesNotKept > 0) append(" The original date of ${nf.format(s.datesNotKept)} could not be kept.")
                 if (s.alreadyHere > 0) append(" ${nf.format(s.alreadyHere)} ${if (s.alreadyHere == 1) "was" else "were"} already on this phone.")
                 if (s.failedCount > 0) append(" ${nf.format(s.failedCount)} could not be restored.")
             }

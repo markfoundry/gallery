@@ -50,6 +50,26 @@ class RestoreQueueTest {
     }
 
     @Test
+    fun aDateNotKeptIsSavedWithItsItemAndCountedOnlyForARestoredOne() {
+        val q = queue()
+        val data = q.begin(listOf(id(1) to 10L, id(2) to 20L, id(3) to 30L), allowMetered = false)!!
+        val next = data.copy(
+            items = listOf(
+                data.items[0].copy(step = Step.RESTORED, dateLost = true),
+                data.items[1].copy(step = Step.RESTORED),
+                data.items[2].copy(step = Step.WRITING, uri = "content://media/external_primary/images/media/8", done = 30, dateLost = true),
+            ),
+        )
+        q.save(next)
+        assertEquals(next, queue().load())
+        assertEquals("a file not shown yet is not counted", 1, next.state().datesNotKept)
+        assertFalse("written only when true", file.readText().contains("\"dl\":false"))
+        // Try again queues a failed item afresh: nothing of its last try is kept.
+        q.save(next.copy(items = next.items.mapIndexed { i, it -> if (i == 2) it.copy(step = Step.FAILED, why = RestoreWhy.NOT_WRITTEN, uri = null, done = 0) else it }))
+        assertFalse(q.retryFailed()!!.items[2].dateLost)
+    }
+
+    @Test
     fun theFileHoldsNoNameAndAKillWhileSavingLeavesTheQueueBefore() {
         val q = queue()
         val first = q.begin(listOf(id(1) to 100L), allowMetered = false)!!

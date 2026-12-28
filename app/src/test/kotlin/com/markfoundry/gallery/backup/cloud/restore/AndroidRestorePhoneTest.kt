@@ -165,6 +165,37 @@ class AndroidRestorePhoneTest {
         assertEquals(1, Regex("""resolver\.delete\(""").findAll(source).count())
         assertEquals(listOf("\"rw\""), Regex("""openFileDescriptor\([^,]+,\s*("[a-z]+")""").findAll(source).map { it.groupValues[1] }.toList())
         assertTrue("a new row is hidden", store.contains("put(C.IS_PENDING, 1)"))
+        // The file's time: the path is asked for with the same selection, so only a hidden row of this app's own has one, and the time is read back.
+        assertTrue(store.contains("resolver.query(Uri.parse(uri), arrayOf(C.DATA), hiddenOfThisApp(), null)"))
+        assertTrue(store.contains("return file.setLastModified(timeMs) && abs(file.lastModified() - timeMs) < FILE_TIME_SLACK_MS"))
+        assertEquals("one path look-up in the file", 1, Regex("""arrayOf\(C\.DATA\)""").findAll(source).count())
+    }
+
+    @Test
+    fun theDateIsSetOnlyOnTheFileOfAHiddenRowOfThisAppAndANoIsNeverAThrow() {
+        val uri = phone.create(entry())
+        writeAll(uri, Random(9).nextBytes(10))
+        val id = AndroidRestorePhone.idOf(uri)!!
+        assertTrue(phone.keepDate(uri, 1_690_000_000_000))
+        assertEquals(1_690_000_000_000, store.fileTimes[id])
+        assertEquals("the publish scan takes it as DATE_MODIFIED", 1_690_000_000_000, phone.publish(uri).modifiedMs)
+        // Shown now (this app's own), another app's shown row and its hidden one: never touched, even by a store whose selection was lost.
+        store.unguarded = true
+        val others = listOf(store.add("IMG_9.jpg", ByteArray(5)), store.add("IMG_8.jpg", ByteArray(0), pending = true)).map { store.uriOf(it) }
+        for (u in listOf(uri) + others) assertFalse(u, phone.keepDate(u, 1_700_000_000_000))
+        assertEquals(mapOf(id to 1_690_000_000_000), store.fileTimes.toMap())
+        assertFalse("a row that is gone", phone.keepDate("content://media/external_primary/images/media/424242", 1_700_000_000_000))
+        store.unguarded = false
+        // No date, a refusal of the file layer, a MediaStore that fails: false, never a throw.
+        val next = phone.create(entry(name = "IMG_2.jpg"))
+        assertFalse(phone.keepDate(next, 0))
+        store.fileTimeRefused = true
+        assertFalse(phone.keepDate(next, 1_690_000_000_000))
+        store.fileTimeRefused = false
+        store.rowFails = SecurityException("refused")
+        assertFalse(phone.keepDate(next, 1_690_000_000_000))
+        store.rowFails = null
+        assertEquals(setOf(id), store.fileTimes.keys)
     }
 
     // ------------------------------------------------------------------------------------------------------------- the hidden file
@@ -219,7 +250,7 @@ class AndroidRestorePhoneTest {
         assertEquals("DCIM/Camera/IMG_1 (1).jpg#${shown.mediaId}", shown.key)
         assertEquals("the other file of that key keeps its own", card, AndroidRestorePhone.sourcesOf(store.library()).single { it.key == "DCIM/Camera/IMG_1 (1).jpg#$card" }.mediaId)
         assertEquals(321, shown.sizeBytes)
-        assertEquals("DATE_MODIFIED read after the publish, never the original's", 1_860_000_123_000, shown.modifiedMs)
+        assertEquals("DATE_MODIFIED read after the publish (no file time was set: the scan's own)", 1_860_000_123_000, shown.modifiedMs)
         assertEquals(RowState.Published(shown), phone.look(uri))
         // A publish that says it changed no row (or two) is not a publish.
         for (answer in listOf(0, 2)) {

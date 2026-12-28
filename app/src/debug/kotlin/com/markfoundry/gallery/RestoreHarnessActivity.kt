@@ -370,14 +370,14 @@ class RestoreHarnessActivity : ComponentActivity() {
             entryOf = { entries(c)[it] },
             idOf = idOf(),
             running = BackupRunning(),
-            onState = { s -> Log.i(TAG, "state: ${s.status} total ${s.total} restored ${s.restored} here ${s.alreadyHere} trash ${s.inTrash} failed ${s.failed} bytes ${s.bytesDone}/${s.bytesTotal}") },
+            onState = { s -> Log.i(TAG, "state: ${s.status} total ${s.total} restored ${s.restored} here ${s.alreadyHere} trash ${s.inTrash} failed ${s.failed} dates not kept ${s.datesNotKept} bytes ${s.bytesDone}/${s.bytesTotal}") },
             window = window,
             syncEvery = syncEvery,
         )
 
         private fun run(c: Context, queue: RestoreQueueFile, bucket: BucketReader) {
             val end = engine(c, queue, bucket).run()
-            Log.i(TAG, "run: ended ${end.status}, restored ${end.restored}, here ${end.alreadyHere}, failed ${end.failed}, need ${end.needBytes}")
+            Log.i(TAG, "run: ended ${end.status}, restored ${end.restored}, here ${end.alreadyHere}, failed ${end.failed}, dates not kept ${end.datesNotKept}, need ${end.needBytes}")
             logQueue(queue)
         }
 
@@ -500,7 +500,8 @@ class RestoreHarnessActivity : ComponentActivity() {
                 TAG,
                 "$label ${r.id} ${r.path}${r.name} mime ${r.mime} pending ${r.pending} own ${r.owner == c.packageName} size ${r.size} " +
                     "taken ${day(r.taken)} (list ${day(e?.takenMs)}, same ${r.taken == e?.takenMs}) modified ${r.modifiedSec} added ${r.addedSec} " +
-                    "ledger modified ${rec?.modifiedMs} (equal ${rec?.modifiedMs == r.modifiedSec * 1000}) bytes ok $bytesOk",
+                    "ledger modified ${rec?.modifiedMs} (equal ${rec?.modifiedMs == r.modifiedSec * 1000}) " +
+                    "date wanted ${e?.let { day(RestoreEngine.dateOf(it)) }} (modified is it ${e?.let { RestoreEngine.dateOf(it) / 1000 == r.modifiedSec }}) bytes ok $bytesOk",
             )
         }
 

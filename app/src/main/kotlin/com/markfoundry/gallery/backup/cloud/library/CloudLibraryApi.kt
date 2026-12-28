@@ -374,6 +374,11 @@ data class RestoreState(
     val status: RestoreStatus = RestoreStatus.IDLE,
     val total: Int = 0,
     val restored: Int = 0,
+    /**
+     * Of [restored]: the phone did not let the file's own date be set, so one with no date inside it (a PNG, a photo without a time zone) shows
+     * the day of the restore. Restored all the same (the card can say it).
+     */
+    val datesNotKept: Int = 0,
     /** Already on this phone, checked by content (left out). */
     val alreadyHere: Int = 0,
     /** Found in the phone's Trash (left out: restoring from Trash is the better way back). */

@@ -30,11 +30,13 @@ import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.isOutOfSpace
 import java.io.Closeable
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.util.Locale
+import kotlin.math.abs
 import android.provider.MediaStore.MediaColumns as C
 
 /**
@@ -45,6 +47,7 @@ import android.provider.MediaStore.MediaColumns as C
  *   from, `Pictures/Restored/<it>`, `Pictures/Restored/`, in the table its type and folder need (`MediaFolders.anyType`).
  * - **Only a hidden row of this app is ever deleted or published**; a row that is shown, or another app's, is refused with an [IOException].
  * - A hidden row's length is its file's, never the SIZE column (MediaStore does not keep that up to date while a row is hidden).
+ * - The photo's date is kept by the hidden file's time ([keepDate]), only on a hidden row of this app; a phone that refuses changes nothing else.
  * - A published row is read back as a backup sees it: [PublishedRow.key] is the key `BackupSelection.sources` gives it now (`key#id` when another
  *   file has the folder and name) and [PublishedRow.modifiedMs] is DATE_MODIFIED read after the publish.
  * - Every failure is an [IOException] ([PhoneFull] for a full disk, [NoLocationAccess] for location access taken back, [InterruptedIOException]
@@ -125,6 +128,19 @@ class AndroidRestorePhone internal constructor(private val store: RestoreStore) 
         val row = io { store.row(uri) } ?: return null
         if (!row.pending || row.owner != store.ownPackage) return null
         return HiddenFile(io { store.openFile(uri) })
+    }
+
+    override fun keepDate(uri: String, timeMs: Long): Boolean {
+        if (timeMs <= 0) return false
+        return try {
+            // Looked at first, and the store's own look names only a hidden row of this app: a shown row's or another app's file is never touched.
+            val row = io { store.row(uri) } ?: return false
+            if (!row.pending || row.owner != store.ownPackage) return false
+            io { store.setFileTime(uri, timeMs) }
+        } catch (e: IOException) {
+            // Refused (no path, the file layer said no): the file is published with the time it has.
+            false
+        }
     }
 
     override fun publish(uri: String): PublishedRow {
@@ -351,6 +367,12 @@ internal interface RestoreStore {
     /** The file of the hidden row [uri], open to read and write (`rw`: never truncated on open). */
     fun openFile(uri: String): StoreFile
 
+    /**
+     * The file time of [uri] set to [timeMs] **only while it is a hidden row of this app** (the look-up of its path names both), through the file
+     * layer, and read back: true only when it took.
+     */
+    fun setFileTime(uri: String, timeMs: Long): Boolean
+
     /** `IS_PENDING = 0` on [uri] **only while it is a hidden row of this app** (the update names both): the rows changed. */
     fun publish(uri: String): Int
 
@@ -455,6 +477,15 @@ internal class ResolverStore(private val app: Context) : RestoreStore {
         return PfdFile(pfd)
     }
 
+    override fun setFileTime(uri: String, timeMs: Long): Boolean {
+        // The app's own hidden file, by the path MediaStore gives for it (Android 11 and later let an app reach its own media files this way).
+        @Suppress("DEPRECATION") // DATA: the one way to the file's time; read only for this row
+        val path = resolver.query(Uri.parse(uri), arrayOf(C.DATA), hiddenOfThisApp(), null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            ?: return false
+        val file = File(path)
+        return file.setLastModified(timeMs) && abs(file.lastModified() - timeMs) < FILE_TIME_SLACK_MS
+    }
+
     override fun publish(uri: String): Int = resolver.update(Uri.parse(uri), ContentValues().apply { put(C.IS_PENDING, 0) }, hiddenOfThisApp())
 
     override fun deleteHidden(uri: String): Int = resolver.delete(Uri.parse(uri), hiddenOfThisApp())
@@ -557,6 +588,9 @@ internal class ResolverStore(private val app: Context) : RestoreStore {
         val FILES: Uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
 
         const val HIDDEN_OF_THIS_APP = "${C.IS_PENDING} = 1 AND ${C.OWNER_PACKAGE_NAME} = ?"
+
+        /** A file system that keeps whole seconds (or two) still keeps the date. */
+        const val FILE_TIME_SLACK_MS = 2_000L
 
         /** What a row's own Uri (an image, a video or a file) is asked for. */
         val ITEM_COLUMNS = arrayOf(
