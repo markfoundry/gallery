@@ -27,6 +27,7 @@ import com.markfoundry.gallery.net.FakeS3Server.Fault
 import com.markfoundry.gallery.net.FakeS3Server.Stored
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,12 +71,20 @@ class BucketLibraryTest {
         val onPhone: Map<String, String> = emptyMap(),
         /** The phone's own files by object id, as the engine's LocalCopies answers them; every question is recorded. */
         val copies: Map<String, String> = emptyMap(),
+        /** The look at the phone for the marks comes back only once this is complete (a slow phone). */
+        val holdMatch: CompletableDeferred<Unit>? = null,
+        /** Every question to the phone's files blocks until this opens, as the engine's does while its first look runs (a slow phone). */
+        val slowPhone: java.util.concurrent.CountDownLatch? = null,
     ) : LibraryParts {
         val readers = CopyOnWriteArrayList<CloudReader>()
         val asked = CopyOnWriteArrayList<String>()
         val dates = CopyOnWriteArrayList<(String) -> Long?>()
         @Volatile var clearedCopies = 0
-        private val local = com.markfoundry.gallery.backup.cloud.library.LocalCopies { id -> asked += id; copies[id] }
+        private val local = com.markfoundry.gallery.backup.cloud.library.LocalCopies { id ->
+            slowPhone?.await()
+            asked += id
+            copies[id]
+        }
 
         override fun open(scope: CoroutineScope): LibraryOpen {
             refuse?.let { return LibraryOpen.Cannot(it) }
@@ -95,8 +104,10 @@ class BucketLibraryTest {
         override fun originals(reader: CloudReader, sizeOf: (String) -> Long?) = CloudOriginals(reader, File(dir, "cloud-open"), sizeOf, { FREE }, phone = local)
 
         /** Tier B: the id a backup would give a library file now, here by name. */
-        override suspend fun match(reader: CloudReader): LocalMatch? =
-            phone?.let { p -> SessionPhone({ p }, { emptyMap() }, { s -> onPhone[s.name] ?: "none" }, { "" }).match() }
+        override suspend fun match(reader: CloudReader): LocalMatch? {
+            holdMatch?.await()
+            return phone?.let { p -> SessionPhone({ p }, { emptyMap() }, { s -> onPhone[s.name] ?: "none" }, { "" }).match() }
+        }
 
         override fun forgetSaved() {
             File(dir, SegmentCache.ROOT).deleteRecursively()
@@ -159,6 +170,69 @@ class BucketLibraryTest {
         assertEquals("tier B marks the one file the phone has", listOf(LibraryKit.id(2)), marked)
         assertTrue("a private folder now blurs its tiles", s.rows.isPrivate(s.rows.indexOf(LibraryKit.id(4))))
         assertEquals("browse writes nothing, ever", emptyList<Any>(), writes())
+    }
+
+    /**
+     * docs/CLOUD_BACKUP.md 13.10: a visit draws the saved list (or a first visit the list's parts) before the look at the phone is back. A tile of a
+     * file on this phone then asks the phone first and the bucket nothing; one that is not on it asks the phone, then the bucket; once the marks are
+     * known, each says so.
+     */
+    @Test
+    fun aTileOfAFileOnThisPhoneAsksTheBucketNothingWhileTheMarksAreStillComing() {
+        fill()
+        for (n in 1..9) thumb(n)
+        val first = BucketLibrary(Parts())
+        first.screenStarted()
+        first.read(scope(), allowMetered = false)
+        ready(settled(first))
+        first.end()
+        val held = CompletableDeferred<Unit>()
+        val here = "content://media/external/images/media/2"
+        val phone = FakeRestorePhone().apply { add("IMG_2.jpg", ByteArray(1002)) }
+        val library = BucketLibrary(Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2)), copies = mapOf(LibraryKit.id(2) to here), holdMatch = held))
+        library.screenStarted()
+        library.read(scope(), allowMetered = false)
+        val end = System.currentTimeMillis() + 15_000
+        var rows = (library.state.value as? LibraryState.Reading)?.rows
+        while (rows == null || rows.size < 9) {
+            if (System.currentTimeMillis() > end) fail("the saved list was not drawn")
+            Thread.sleep(10)
+            rows = (library.state.value as? LibraryState.Reading)?.rows
+        }
+        val two = rows.indexOf(LibraryKit.id(2))
+        val three = rows.indexOf(LibraryKit.id(3))
+        assertNull("not known yet", CloudThumbs.phoneOf(rows, two))
+        fun tile(i: Int) = CloudThumb(rows.id(i), 64, rows.isPrivate(i), rows.isVideo(i), rows.hasThumb(i), 0, 0, phone = CloudThumbs.phoneOf(rows, i))
+        val gate = LaneGate(4)
+        val before = rig.server.requests("GET", "t/").size
+        assertEquals(TileAnswer.Phone(here), runBlocking { CloudThumbs.answer(tile(two), gate, { true }, library.thumbs, false) })
+        assertEquals("the file on this phone asked the bucket nothing", before, rig.server.requests("GET", "t/").size)
+        assertTrue(runBlocking { CloudThumbs.answer(tile(three), gate, { true }, library.thumbs, false) } is TileAnswer.Bucket)
+        assertEquals("the one that is not on it asked the bucket once", before + 1, rig.server.requests("GET", "t/").size)
+        held.complete(Unit)
+        val s = ready(settled(library))
+        assertEquals(true, CloudThumbs.phoneOf(s.rows, s.rows.indexOf(LibraryKit.id(2))))
+        assertEquals(false, CloudThumbs.phoneOf(s.rows, s.rows.indexOf(LibraryKit.id(3))))
+    }
+
+    /** A slow first look at the phone holds a tile whose row is not known yet only for its time limit, and holds no thread while it waits. */
+    @Test
+    fun aTileWaitsForASlowLookAtThePhoneOnlyAWhile() {
+        fill()
+        thumb(3)
+        val slow = java.util.concurrent.CountDownLatch(1)
+        try {
+            val library = BucketLibrary(Parts(slowPhone = slow))
+            library.screenStarted()
+            library.read(scope(), allowMetered = false)
+            val tile = CloudThumb(LibraryKit.id(3), 64, isPrivate = false, video = false, hasThumb = true, paper = 0, ink = 0, phone = null)
+            val started = System.nanoTime()
+            val answer = runBlocking { CloudThumbs.answer(tile, LaneGate(4), { true }, library.thumbs, false, waitMs = 200) }
+            assertTrue("the bucket's thumbnail after the wait: $answer", answer is TileAnswer.Bucket)
+            assertTrue("it did not wait for the look to end", System.nanoTime() - started < 3_000_000_000L)
+        } finally {
+            slow.countDown()
+        }
     }
 
     @Test

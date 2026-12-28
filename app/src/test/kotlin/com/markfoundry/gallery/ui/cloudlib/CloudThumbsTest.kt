@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.ui.cloudlib
 
+import com.markfoundry.gallery.backup.cloud.library.LibraryRow
+import com.markfoundry.gallery.backup.cloud.library.ListRows
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.ThumbResult
 import com.markfoundry.gallery.backup.cloud.library.ThumbSource
@@ -8,6 +10,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -21,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class CloudThumbsTest {
@@ -116,7 +120,62 @@ class CloudThumbsTest {
         val fetcher = source("ui/cloudlib/CloudThumbFetcher.kt")
         assertTrue("a private tile from the phone is blurred as one from the bucket", fetcher.contains("CloudThumbs.finished(data.isPrivate, picture) { blurred(it) }"))
         assertTrue("the fetcher asks this first", fetcher.contains("val answer = CloudThumbs.answer(data, gate, awake, source, allowMetered) ?: return null"))
-        assertTrue("the grid's tiles carry the list's mark", source("ui/cloudlib/CloudLibraryScreen.kt").contains("phone = rows.onPhone(row),"))
+        assertTrue("the grid's tiles carry the list's mark", source("ui/cloudlib/CloudLibraryScreen.kt").contains("phone = CloudThumbs.phoneOf(rows, row),"))
+    }
+
+    /**
+     * docs/CLOUD_BACKUP.md 13.10: a tile whose row is not known yet asks the phone first, but waits for it only a while before the bucket; one known not
+     * to be on the phone never asks it; the key is the same either way, so a list that learns "not here" keeps the tile it drew.
+     */
+    @Test
+    fun aTileNotKnownYetWaitsForThePhoneOnlyAWhileThenAsksTheBucket() = runBlocking {
+        val slow = object : ThumbSource {
+            val jpegs = AtomicInteger()
+            val phoneAsks = AtomicInteger()
+
+            override suspend fun jpeg(id: String, allowMetered: Boolean): ThumbResult {
+                jpegs.incrementAndGet()
+                return ThumbResult.None
+            }
+
+            override suspend fun onPhone(id: String): String? {
+                phoneAsks.incrementAndGet()
+                awaitCancellation()
+            }
+        }
+        val started = System.nanoTime()
+        assertEquals(TileAnswer.Bucket(ThumbResult.None), CloudThumbs.answer(base.copy(phone = null), LaneGate(1), { true }, slow, false, waitMs = 50))
+        assertTrue("it did not wait for the phone's look to end", System.nanoTime() - started < 2_000_000_000L)
+        assertEquals(1, slow.phoneAsks.get())
+        assertEquals(1, slow.jpegs.get())
+        assertEquals(TileAnswer.Bucket(ThumbResult.None), CloudThumbs.answer(base.copy(phone = false), LaneGate(1), { true }, slow, false, waitMs = 50))
+        assertEquals("known not to be on the phone: not asked", 1, slow.phoneAsks.get())
+        val uri = "content://media/external/images/media/7"
+        assertEquals(TileAnswer.Phone(uri), CloudThumbs.answer(base.copy(phone = null), LaneGate(1), { true }, PhoneSource(uri), false))
+        assertEquals(base.copy(phone = false).cacheKey, base.copy(phone = null).cacheKey)
+        assertNotEquals(base.copy(phone = false).cacheKey, base.copy(phone = true).cacheKey)
+        val rows = ListRows(listOf(LibraryRow(testId(1), takenMs = 1, sizeBytes = 1, mime = "image/jpeg", onPhone = true)))
+        assertEquals(true, CloudThumbs.phoneOf(rows, 0))
+        assertNull("the same rows while the marks are coming", CloudThumbs.phoneOf(MarksPending(rows), 0))
+        assertEquals("the viewer's posters are told so too", true, ViewerFacts.of(rows, testId(1))!!.onPhone)
+        assertNull(ViewerFacts.of(MarksPending(rows), testId(1))!!.onPhone)
+    }
+
+    /** A phone file that gives no picture in any way (not only an I/O error) is no picture, so the tile goes on to the bucket or its calm tile. */
+    @Test
+    fun aPhoneFileThatFailsInAnyWayIsNoPicture() = runBlocking {
+        for (e in listOf(IllegalStateException("x"), UnsupportedOperationException("x"), java.io.IOException("x"), SecurityException("x"))) {
+            assertNull(e.javaClass.simpleName, CloudThumbs.guarded<String> { throw e })
+        }
+        assertNull(CloudThumbs.guarded<String> { throw OutOfMemoryError() })
+        assertEquals("a", CloudThumbs.guarded { "a" })
+        try {
+            CloudThumbs.guarded<String> { throw kotlinx.coroutines.CancellationException("left") }
+            fail("a cancel goes through")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            assertEquals("left", e.message)
+        }
+        assertTrue(source("ui/cloudlib/CloudThumbFetcher.kt").contains("val phone = CloudThumbs.guarded { phoneThumb(answer.uri, ThumbBlur.decodePx(data.sizePx, data.isPrivate)) }"))
     }
 
     /** Saved copies: a tile not saved on this phone while the bucket cannot be read is the calm "not saved" tile; other answers keep their own. */

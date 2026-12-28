@@ -29,6 +29,7 @@ import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.memory.MemoryCache
 import coil3.request.Options
+import com.markfoundry.gallery.backup.cloud.library.LibraryRows
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.ThumbResult
 import com.markfoundry.gallery.backup.cloud.library.ThumbSource
@@ -43,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * A request for the picture of one item of the cloud library, about [sizePx] on its long side. [id] is the object's id (opaque, never logged).
@@ -54,7 +56,8 @@ import kotlinx.coroutines.withContext
  * picture is the same. [wake]: how many times the screen came back after a stop. A tile asked while it was off got nothing, or the "not now"
  * placeholder, which is never kept ([CloudThumbs.keep]), so the next [wake] asks again; a kept picture comes from memory, as the key is the same.
  * [phone]: the list says the file is on this phone, so the phone's own file is asked first (docs/CLOUD_BACKUP.md 13.9; a private one is blurred as
- * any other); part of the key, so a list that learns it draws the tile again from the phone.
+ * any other); null: the list does not know yet ([MarksPending]), so the phone is asked first too, for a while ([CloudThumbs.answer]). Only true is
+ * part of the key, so a list that learns it draws the tile again from the phone, and one that learns it is not keeps the tile it has.
  */
 data class CloudThumb(
     val id: String,
@@ -68,11 +71,11 @@ data class CloudThumb(
     val older: Int = 0,
     val meteredOk: Boolean = false,
     val wake: Int = 0,
-    val phone: Boolean = false,
+    val phone: Boolean? = false,
 ) {
     val cacheKey: String
         get() = "cloud:$id@$sizePx" + (if (isPrivate) "~blur" else "") + (if (hasThumb) "" else "~none") + (if (marks != 0) "~m$marks" else "") +
-            (if (older > 0) "~o$older" else "") + (if (phone) "~p" else "") + "#${paper xor (ink * 31)}"
+            (if (older > 0) "~o$older" else "") + (if (phone == true) "~p" else "") + "#${paper xor (ink * 31)}"
 }
 
 class CloudThumbKeyer : Keyer<CloudThumb> {
@@ -87,7 +90,7 @@ class LaneGate(val lanes: Int) {
 }
 
 /**
- * Makes a tile of the cloud library: the phone's own file when the list says it is on this phone ([CloudThumb.phone]), else the thumbnail opened in
+ * Makes a tile of the cloud library: the phone's own file when the list says it is on this phone or does not know yet ([CloudThumb.phone]), else the thumbnail opened in
  * memory by [ThumbSource] (a sealed copy on disk is its business, a plain one never is), decoded scaled, blurred when the entry is private, or the
  * placeholder when the bucket has none, it does not open, or it cannot be had now (a calm "not saved on this phone" one when the phone is offline, on
  * mobile data or the bucket does not answer); then the marks. Nothing is written to disk: the picture lives in the loader's bounded memory cache and
@@ -107,7 +110,7 @@ class CloudThumbFetcher(
         // The phone's own file first, with no lane (no request); a tile that scrolls away is cancelled here, in line or in flight.
         val answer = CloudThumbs.answer(data, gate, awake, source, allowMetered) ?: return null
         if (answer is TileAnswer.Phone) {
-            val phone = phoneThumb(answer.uri, ThumbBlur.decodePx(data.sizePx, data.isPrivate))
+            val phone = CloudThumbs.guarded { phoneThumb(answer.uri, ThumbBlur.decodePx(data.sizePx, data.isPrivate)) }
             val bitmap = phone?.let { withContext(Dispatchers.Default) { fromPhone(it) } }
             if (bitmap != null) return ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource = DataSource.DISK)
         }
@@ -363,13 +366,36 @@ object CloudThumbs {
     }
 
     /**
-     * What a tile is made of: the phone's own file when the list says it is on this phone and the phone still has it ([ThumbSource.onPhone]: no lane,
-     * no request), else [fetch]. Nothing is asked while the screen is off. Only a row the list marks on this phone asks the phone, so no tile waits
-     * behind the session's first look at the phone's library unless it is on it.
+     * What a tile is made of: the phone's own file when the phone has it ([ThumbSource.onPhone]: no lane, no request), else [fetch]. A row the list
+     * marks on this phone asks the phone; one the list does not know about yet ([CloudThumb.phone] null: the session's look at the phone is still
+     * running) asks it too, waiting at most [waitMs] for that look, and goes to the bucket only after; a row known not to be on it asks nothing of
+     * the phone. Nothing is asked while the screen is off.
      */
-    suspend fun answer(thumb: CloudThumb, gate: LaneGate, awake: () -> Boolean, source: ThumbSource, allowMetered: Boolean): TileAnswer? {
-        if (thumb.phone && awake()) source.onPhone(thumb.id)?.let { return TileAnswer.Phone(it) }
+    suspend fun answer(thumb: CloudThumb, gate: LaneGate, awake: () -> Boolean, source: ThumbSource, allowMetered: Boolean, waitMs: Long = MARKS_WAIT_MS): TileAnswer? {
+        if (thumb.phone != false && awake()) {
+            val uri = if (thumb.phone == true) source.onPhone(thumb.id) else withTimeoutOrNull(waitMs) { source.onPhone(thumb.id) }
+            uri?.let { return TileAnswer.Phone(it) }
+        }
         return fetch(thumb, gate, awake, source, allowMetered)?.let { TileAnswer.Bucket(it) }
+    }
+
+    /** How long a tile whose row is not known yet waits for the session's look at the phone before it asks the bucket. */
+    const val MARKS_WAIT_MS = 3_000L
+
+    /** Whether row [i] of [rows] is on this phone: null while the list does not know yet ([MarksPending]). */
+    fun phoneOf(rows: LibraryRows, i: Int): Boolean? = if (rows is MarksPending) null else rows.onPhone(i)
+
+    /** What [block] makes of the phone's own file, or null when that fails in any way but a cancel (the tile then goes on to the bucket, or its calm tile). */
+    suspend fun <T : Any> guarded(block: suspend () -> T?): T? = try {
+        block()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("CloudThumb", "guarded: the phone's file gave no picture, ${e.javaClass.simpleName}")
+        null
+    } catch (e: OutOfMemoryError) {
+        Log.w("CloudThumb", "guarded: out of memory reading the phone's file")
+        null
     }
 }
 

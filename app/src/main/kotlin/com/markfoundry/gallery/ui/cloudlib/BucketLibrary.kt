@@ -59,6 +59,12 @@ sealed interface LibraryOpen {
 }
 
 /**
+ * Rows drawn before the session's look at the phone came back (a first visit, or after Clear): which are on this phone is not known yet, so
+ * [CloudThumbs.phoneOf] says null for each and its tile asks the phone before the bucket.
+ */
+class MarksPending(rows: LibraryRows) : LibraryRows by rows
+
+/**
  * What a visit is made of: a read-only session of the bucket and the engine's pieces over it. The phone's are [PhoneLibraryParts]; the tests
  * and the debug harness give their own (a fake bucket, a bucket held in memory).
  */
@@ -71,7 +77,7 @@ interface LibraryParts {
     fun thumbs(reader: CloudReader, takenOf: (String) -> Long?): ThumbStore
     fun originals(reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals
 
-    /** "Already on this phone" for the marks and Info ([cheapMatch]), with the ledger as it is now; null when the phone cannot be asked. Blocking. */
+    /** "Already on this phone" for the marks and Info, over the session's look at the phone (`CloudCaches.localMatch`); null when the phone cannot be asked. */
     suspend fun match(reader: CloudReader): LocalMatch?
 
     /** "Clear saved copies" while there is no session (the bucket cannot be used now): the saved list and the saved thumbnails go all the same. */
@@ -130,12 +136,13 @@ class BucketLibrary(
     /** Sizes of entries the rows on screen do not name (a viewer that came back after the process was ended, before the list did). */
     private val sizes = ConcurrentHashMap<String, Long>()
 
-    private class Session(val reader: CloudReader, val job: Job, val index: LibraryIndex, val thumbs: ThumbStore, val originals: CloudOriginals) {
+    /** [looked]: the session's first look at the phone (its library and the ledger), asked when it opened; "on this phone" questions wait for it. */
+    private class Session(val reader: CloudReader, val job: Job, val index: LibraryIndex, val thumbs: ThumbStore, val originals: CloudOriginals, val looked: Job) {
         /** The index holds a list to read names from (a read of this session, or the saved list). */
         @Volatile var primed = false
         val priming = Mutex()
 
-        /** The newest read's "already on this phone" (one per read: the ledger may have changed since). */
+        /** The newest read's "already on this phone" (the engine's look at the phone is short-lived, so a later read may see a newer one). */
         val match = AtomicReference<LocalMatch?>(null)
     }
 
@@ -184,12 +191,12 @@ class BucketLibrary(
             is LibraryOpen.Ready -> {
                 cannot = null
                 val r = opened.reader
-                Session(r, job, parts.index(r), parts.thumbs(r, ::takenOf), parts.originals(r, ::sizeOf)).also { s ->
-                    session = s
-                    // The first "on this phone" question of a session reads the whole library and the ledger: asked here, off the main thread, and
-                    // not by the first tile or page that needs it (an id no file has: only the read is wanted).
-                    CoroutineScope(job + Dispatchers.IO).launch { s.thumbs.onPhone(WARM_ID) }
-                }
+                val index = parts.index(r)
+                val thumbs = parts.thumbs(r, ::takenOf)
+                // The first "on this phone" question of a session reads the whole library and the ledger: asked here, off the main thread, and
+                // not by the first tile or page that needs it (an id no file has: only the read is wanted). The others wait for it without a thread.
+                val looked = CoroutineScope(job + Dispatchers.IO).launch { thumbs.onPhone(WARM_ID) }
+                Session(r, job, index, thumbs, parts.originals(r, ::sizeOf), looked).also { session = it }
             }
         }
     }
@@ -238,7 +245,7 @@ class BucketLibrary(
         if (shown == null && asks) {
             s.index.saved()?.let { saved ->
                 s.primed = true
-                shown = marked(saved.rows, ready(match))
+                shown = markedOrPending(saved.rows, match)
                 savedAt = saved.savedAtMs
             }
         }
@@ -252,7 +259,7 @@ class BucketLibrary(
             partial = if (first) {
                 { rows ->
                     s.primed = true
-                    val m = marked(rows, ready(match))
+                    val m = markedOrPending(rows, match)
                     emit(gen, going.updateAndGet { it.copy(rows = m) })
                 }
             } else {
@@ -384,7 +391,7 @@ class BucketLibrary(
         }
 
         // The phone's own file first (docs/CLOUD_BACKUP.md 13.9): asks nothing of the bucket.
-        override suspend fun onPhone(id: String): String? = withContext(Dispatchers.IO) { session() }?.thumbs?.onPhone(id)
+        override suspend fun onPhone(id: String): String? = withContext(Dispatchers.IO) { session() }?.let { s -> s.looked.join(); s.thumbs.onPhone(id) }
     }
 
     /** Originals ask for their own tap on mobile data (once per file, with its size): the visit's tap is not passed on. */
@@ -397,7 +404,7 @@ class BucketLibrary(
 
         override fun video(id: String, allowMetered: Boolean): VideoHandle = LazyVideo(id, allowMetered)
 
-        override suspend fun onPhone(id: String): String? = withContext(Dispatchers.IO) { session() }?.originals?.onPhone(id)
+        override suspend fun onPhone(id: String): String? = withContext(Dispatchers.IO) { session() }?.let { s -> s.looked.join(); s.originals.onPhone(id) }
     }
 
     /**
@@ -465,8 +472,13 @@ class BucketLibrary(
             is LibraryState.Refused -> state.savedAtMs
         }
 
+        /**
+         * [rows] marked when the look at the phone came back; until then [MarksPending], so a tile asks the phone first and the bucket only after
+         * (docs/CLOUD_BACKUP.md 13.10): no thumbnail of a file on this phone is fetched while the marks are still coming.
+         */
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-        private fun ready(match: kotlinx.coroutines.Deferred<LocalMatch?>): LocalMatch? = if (match.isCompleted && !match.isCancelled) match.getCompleted() else null
+        internal fun markedOrPending(rows: PackedRows, match: kotlinx.coroutines.Deferred<LocalMatch?>): LibraryRows =
+            if (match.isCompleted && !match.isCancelled) marked(rows, match.getCompleted()) else MarksPending(rows)
 
         /** [rows] with exactly the files the cheap tiers find on this phone marked; as they are when [match] is null (not read yet, or cannot be). */
         internal fun marked(rows: PackedRows, match: LocalMatch?): PackedRows {
