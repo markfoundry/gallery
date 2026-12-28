@@ -41,6 +41,17 @@ internal object CloudFormRules {
         return (CloudFormCheck.check(form) as? CloudFormCheck.Problems)?.byField?.get(field)?.let { words(form.provider, field, typed(form, field), it) }
     }
 
+    /**
+     * [problems] after the user left [field]. A field that is empty keeps the problem it has: the button flagged it ("Type the ..."), and
+     * moving the cursor away from an empty field (or the focus going to the first bad field above it) must not take that line back. A field
+     * with something in it is checked again: its problem goes when it is fine now, and a new one is shown when it is not.
+     */
+    fun afterLeaving(problems: Map<CloudField, String>, form: CloudForm, field: CloudField): Map<CloudField, String> {
+        if (typed(form, field).isBlank()) return problems
+        val now = onLeaving(form, field)
+        return if (now == null) problems - field else problems + (field to now)
+    }
+
     /** What the Test connection button found, field by field from the top of the form, in the words of the provider. */
     fun describe(form: CloudForm, found: CloudFormCheck.Problems): Map<CloudField, String> =
         onScreen.mapNotNull { f -> found.byField[f]?.let { f to words(form.provider, f, typed(form, f), it) } }.toMap()

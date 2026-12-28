@@ -134,4 +134,38 @@ class CloudFormRulesTest {
         assertEquals("Leave empty for us-east-1", CloudText.regionHint(CloudProvider.CUSTOM, "s3.example.com"))
         assertEquals("Leave empty for auto", CloudText.regionHint(CloudProvider.R2, ""))
     }
+
+    // ---- Test connection's lines survive a field being left (P2-1) ----
+
+    @Test
+    fun anEmptyFieldKeepsTheLineTestConnectionGaveItWhenTheCursorLeavesIt() {
+        val empty = CloudForm(CloudProvider.B2)
+        val found = CloudFormRules.describe(empty, CloudFormCheck.check(empty) as CloudFormCheck.Problems)
+        // The cursor is in the empty Bucket field; Test connection flagged it and the field above; the focus moves to the first bad field.
+        for (field in listOf(CloudField.BUCKET, CloudField.KEY_ID, CloudField.SECRET)) {
+            assertEquals("$field keeps its line", found, CloudFormRules.afterLeaving(found, empty, field))
+        }
+        assertEquals("Type the key ID", CloudFormRules.afterLeaving(found, empty, CloudField.KEY_ID)[CloudField.KEY_ID])
+    }
+
+    @Test
+    fun aFieldWithSomethingInItIsCheckedAgainWhenLeft() {
+        val bad = good.copy(host = "http://s3.example.com")
+        val said = mapOf(CloudField.HOST to "old words", CloudField.BUCKET to "Type something")
+        // Wrong: the line is the current one.
+        assertEquals("Only secure (https) addresses work", CloudFormRules.afterLeaving(said, bad, CloudField.HOST)[CloudField.HOST])
+        // Fine now: the line goes, and only that one.
+        assertEquals(mapOf(CloudField.BUCKET to "Type something"), CloudFormRules.afterLeaving(said, good, CloudField.HOST))
+        // Nothing was said and the field is fine: nothing is said.
+        assertEquals(emptyMap<CloudField, String>(), CloudFormRules.afterLeaving(emptyMap(), good, CloudField.HOST))
+        assertTrue("the page leaves through the rule", page.contains("problems = CloudFormRules.afterLeaving(problems, form(), field)"))
+    }
+
+    @Test
+    fun theTabThatIsAlreadyChosenChangesNothing() {
+        val select = page.substring(page.indexOf("onSelect = { i ->"), page.indexOf("description = \"Provider\""))
+        val early = select.indexOf("if (next == provider) return@SegmentedChoice")
+        assertTrue("an early return for the same tab: $select", early > 0)
+        assertTrue("before it clears the region and the problems", early < select.indexOf("region = \"\"") && early < select.indexOf("problems = emptyMap()"))
+    }
 }

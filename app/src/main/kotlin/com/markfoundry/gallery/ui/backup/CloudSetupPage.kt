@@ -148,7 +148,7 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
     fun form() = CloudForm(provider, host, region, bucket, keyId, secret, prefix)
     // A field that holds something wrong is called wrong when the user leaves it; one left empty is not, until Test connection asks.
     fun leave(field: CloudField) {
-        problems = problems - field + listOfNotNull(CloudFormRules.onLeaving(form(), field)?.let { field to it })
+        problems = CloudFormRules.afterLeaving(problems, form(), field)
     }
 
     // A code that was made and not confirmed goes when the page does, and so does a setup that is still being made on another thread:
@@ -209,6 +209,8 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                         selected = provider.ordinal,
                         onSelect = { i ->
                             val next = CloudText.providers[i]
+                            // The tab that is already chosen changes nothing: not the region, and not what the form said.
+                            if (next == provider) return@SegmentedChoice
                             // An example is a hint, never text in the field: a tab leaves what was typed and clears a host that is only an example.
                             host = CloudFormRules.hostAfterSwitch(host, provider, next)
                             region = ""
