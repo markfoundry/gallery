@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.restore
 
 import com.markfoundry.gallery.actions.Fingerprint
+import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Albums
@@ -8,11 +9,15 @@ import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.BackupSource
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.io.InputStream
+import java.util.Locale
+import kotlin.random.Random
 
 /**
  * The phone's library in memory, as MediaStore would answer a restore: rows with their bytes (and, for a photo with a location, the
  * redacted view an app without location access gets), Trash, and every read counted. The backup keys come from the real
- * [BackupSelection.sources] over the rows, never from anything the restore worked out.
+ * [BackupSelection.sources] over the rows, never from anything the restore worked out. Hidden pending rows hold what was written and
+ * what of it was synced; [crash] is a kill (what was not synced is not what was written), and every publish keeps the bytes it showed.
  */
 open class FakeRestorePhone : PhoneSide {
     class Item(var row: PhoneRow, var bytes: ByteArray, var redacted: ByteArray?, val mime: String)
@@ -106,5 +111,133 @@ open class FakeRestorePhone : PhoneSide {
         duringRead?.invoke(item, view)
         val bytes = if (view == View.REDACTED) item.redacted ?: item.bytes else item.bytes
         return ByteArrayInputStream(bytes).use { Fingerprint.of(it) }
+    }
+
+    // ------------------------------------------------------------------------------------------------- the restore's writes
+
+    class Pending(val folder: String, val name: String, val mime: String, val takenMs: Long) {
+        var bytes = ByteArray(0)
+        var synced = 0
+    }
+
+    val pending = LinkedHashMap<String, Pending>()
+
+    /** Published rows by the Uri they had while hidden (the Uri stays the row's address). */
+    val published = LinkedHashMap<String, Long>()
+
+    /** The bytes of every publish, as the row held them at that moment: no unverified file may ever be among them. */
+    val publishes = ArrayList<ByteArray>()
+
+    /** Every change the restore made, in order. */
+    val events = ArrayList<String>()
+
+    /** Called with each change before it is made (a test stops the "process" there). */
+    var onEvent: (String) -> Unit = {}
+
+    var free = 64L shl 30
+    var refusedFolders: Set<String> = emptySet()
+    var createFails = false
+    var publishFails = false
+
+    /** A cut that does nothing (a phone port whose truncate is lost). */
+    var cutIgnored = false
+
+    /** A write that would take a pending file past this many bytes fails as a full disk. */
+    var fullAt: Long? = null
+
+    /** Writes fail (not a full disk) after this many bytes of a file. */
+    var writeFailsAt: Long? = null
+
+    /** DATE_MODIFIED a publish gives (MediaStore's own time, never the original's). */
+    var nowMs = 1_800_000_000_000L
+    private var uris = 1
+
+    private fun event(what: String) {
+        onEvent(what)
+        events += what
+    }
+
+    /** A kill: past what was synced, a pending file holds bytes nobody wrote. */
+    fun crash() {
+        for (p in pending.values) p.bytes = p.bytes.copyOf(p.synced) + Random(p.synced).nextBytes(777)
+    }
+
+    override fun freeBytes() = free
+
+    override fun create(entry: CloudEntry): String {
+        event("create")
+        if (createFails) throw IOException("refused")
+        val folder = listOf(entry.folder, "Pictures/Restored/" + entry.folder, "Pictures/Restored/").first { it.isNotEmpty() && it !in refusedFolders }
+        val uri = "content://media/external_primary/images/media/" + (9000 + uris++)
+        pending[uri] = Pending(folder, entry.name, entry.mime, entry.takenMs)
+        return uri
+    }
+
+    override fun look(uri: String): RowState {
+        pending[uri]?.let { return RowState.Pending(it.bytes.size.toLong()) }
+        val id = published[uri] ?: return RowState.Gone
+        return if (id in items) RowState.Published(publishedRow(id)) else RowState.Gone
+    }
+
+    override fun open(uri: String): PendingFile? = pending[uri]?.let { OpenFile(it) }
+
+    override fun publish(uri: String): PublishedRow {
+        event("publish")
+        val p = pending[uri] ?: throw IOException("no hidden row")
+        if (publishFails) throw IOException("refused")
+        publishes += p.bytes.copyOf()
+        pending.remove(uri)
+        // MediaStore never overwrites: a name taken in the folder gets " (1)".
+        val taken = items.values.filter { it.row.relativePath.equals(p.folder, true) }.map { it.row.name.lowercase(Locale.ROOT) }.toSet()
+        var name = p.name
+        var n = 1
+        while (name.lowercase(Locale.ROOT) in taken) name = p.name.substringBeforeLast('.') + " (${n++})" + (if ('.' in p.name) "." + p.name.substringAfterLast('.') else "")
+        val row = add(name, p.bytes, folder = p.folder, modifiedMs = nowMs, takenMs = p.takenMs, mime = p.mime)
+        published[uri] = row.mediaId
+        return publishedRow(row.mediaId)
+    }
+
+    override fun delete(uri: String) {
+        event("delete")
+        pending.remove(uri)
+        published.remove(uri)?.let { items.remove(it) }
+    }
+
+    /** The row as a publish reads it back, with the key the real backup rule gives it. */
+    fun publishedRow(id: Long): PublishedRow {
+        val r = item(id).row
+        return PublishedRow(r.mediaId, r.relativePath, r.name, r.sizeBytes, r.modifiedMs, sources().single { it.mediaId == id }.key)
+    }
+
+    /** The library files whose bytes are [bytes], out of Trash. */
+    fun copiesOf(bytes: ByteArray): List<PhoneRow> = items.values.filter { !it.row.trashed && it.bytes.contentEquals(bytes) }.map { it.row }
+
+    private inner class OpenFile(private val p: Pending) : PendingFile {
+        override fun length() = p.bytes.size.toLong()
+
+        override fun cut(length: Long) {
+            event("cut")
+            if (cutIgnored) return
+            p.bytes = p.bytes.copyOf(minOf(length, p.bytes.size.toLong()).toInt())
+            p.synced = minOf(p.synced, p.bytes.size)
+        }
+
+        override fun read(): InputStream = ByteArrayInputStream(p.bytes.copyOf())
+
+        override fun write(position: Long, bytes: ByteArray, offset: Int, length: Int) {
+            event("write")
+            val end = position + length
+            fullAt?.let { if (end > it) throw PhoneFull() }
+            writeFailsAt?.let { if (end > it) throw IOException("the write failed") }
+            if (end > p.bytes.size) p.bytes = p.bytes.copyOf(end.toInt())
+            System.arraycopy(bytes, offset, p.bytes, position.toInt(), length)
+        }
+
+        override fun sync() {
+            event("sync")
+            p.synced = p.bytes.size
+        }
+
+        override fun close() = Unit
     }
 }

@@ -1,8 +1,11 @@
 package com.markfoundry.gallery.backup.cloud.restore
 
 import com.markfoundry.gallery.actions.Fingerprint
+import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.domain.BackupSource
+import java.io.Closeable
 import java.io.IOException
+import java.io.InputStream
 
 /**
  * One library row as a restore sees it (MediaStore on the phone, a fake in tests): [modifiedMs] is DATE_MODIFIED in milliseconds,
@@ -29,9 +32,9 @@ enum class View { ORIGINAL, REDACTED }
 class NoLocationAccess(cause: Throwable? = null) : IOException("location access is off", cause)
 
 /**
- * The phone's side of a restore (design section 2): what is in the library, and the reads that tell whether an entry of the bucket is on
- * the phone already ([LocalMatch]). Every query answers for the library as it is now; one that gets no answer throws [IOException], which
- * is never taken for "not there".
+ * The phone's side of a restore (design section 2): what is in the library, the reads that tell whether an entry of the bucket is on the
+ * phone already ([LocalMatch]), and the hidden pending rows a restore writes into ([RestoreEngine]). Every query answers for the library as it
+ * is now; one that gets no answer throws [IOException], which is never taken for "not there".
  */
 interface PhoneSide {
     /** Every item is visible to the app (not Android 14's partial photo access): only then can "not on this phone" be told. */
@@ -58,4 +61,66 @@ interface PhoneSide {
      * [IOException] or [SecurityException]: it could not be read.
      */
     fun hash(row: PhoneRow, view: View): Fingerprint
+
+    // ---------------------------------------------------------------------------------------------- writing (RestoreEngine)
+
+    /** Free bytes where restored files go now. */
+    fun freeBytes(): Long
+
+    /**
+     * A new **hidden** pending row (`IS_PENDING = 1`) for [entry]: the folders tried in order `d`, `Pictures/Restored/<d>`, `Pictures/Restored/`
+     * (the collection by mime type), the name `n` (the phone picks " (1)" on a clash, never an overwrite), `DATE_TAKEN = t` when above 0. Its Uri,
+     * which the restore saves before a byte is written (never logged). [PhoneFull] when there is no room; any other [IOException]: not made.
+     */
+    fun create(entry: CloudEntry): String
+
+    /** What the row of [uri] is now: gone (removed, expired), still pending (and how long its file is), or published. */
+    fun look(uri: String): RowState
+
+    /** The pending row of [uri], open to read and write; null when it is gone or no longer pending. */
+    fun open(uri: String): PendingFile?
+
+    /**
+     * `IS_PENDING = 0`, which must change exactly one row, then the row read back (step 6). Throws [IOException] when it did not change one
+     * (the caller asks [look] to tell).
+     */
+    fun publish(uri: String): PublishedRow
+
+    /** Removes the row of [uri] (a hidden one of the restore's own); a row that is gone already is fine. */
+    fun delete(uri: String)
+}
+
+/** The phone has no room for what is being written: the restore stops as "no room" (the item is not failed, and goes on after Continue). */
+class PhoneFull(cause: Throwable? = null) : IOException("no room on the phone", cause)
+
+/**
+ * A published row as read back (design 3.5, step 6). [modifiedMs] is DATE_MODIFIED read after the publish (seconds times 1000); [key] is the
+ * one a backup gives this file (`BackupSelection.sources`: relative path and name, `#<id>` when another library file has both).
+ */
+data class PublishedRow(val mediaId: Long, val relativePath: String, val name: String, val sizeBytes: Long, val modifiedMs: Long, val key: String)
+
+/** What a saved Uri is now. */
+sealed interface RowState {
+    data object Gone : RowState
+
+    /** Still hidden; its file holds [length] bytes. */
+    data class Pending(val length: Long) : RowState
+
+    data class Published(val row: PublishedRow) : RowState
+}
+
+/** A hidden pending row's file, open (`rw`). A failure to write is an [IOException] ([PhoneFull] for a full disk). */
+interface PendingFile : Closeable {
+    fun length(): Long
+
+    /** Cuts the file to [length] bytes (what a kill left past the synced part goes). */
+    fun cut(length: Long)
+
+    /** The file's bytes from its start (a kept part is hashed again from what the phone holds). */
+    fun read(): InputStream
+
+    fun write(position: Long, bytes: ByteArray, offset: Int, length: Int)
+
+    /** Makes what was written durable (fsync). */
+    fun sync()
 }

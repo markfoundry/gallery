@@ -1,0 +1,107 @@
+package com.markfoundry.gallery.backup.cloud.restore
+
+import com.markfoundry.gallery.backup.SimulatedKill
+import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** The durable queue (design 2, 4): ids, steps, Uris and byte counts and nothing else; whole on every save, bound to its destination. */
+class RestoreQueueTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val file by lazy { File(tmp.newFolder(), "no_backup/" + RestoreQueueFile.FILE_NAME) }
+    private val stamp = "a".repeat(32)
+
+    private fun id(n: Int) = CloudKeys.hex(MessageDigest.getInstance("SHA-256").digest("object $n".toByteArray()))
+
+    private fun queue(writer: (File, ByteArray) -> Unit = RestoreQueueFile::writeSynced, stamp: String = this.stamp) = RestoreQueueFile(file, stamp, writer)
+
+    @Test
+    fun aQueueIsSavedWholeAndReadBackAsItWas() {
+        val q = queue()
+        val data = q.begin(listOf(id(1) to 100L, id(2) to 2000L, id(1) to 100L), allowMetered = true)!!
+        assertEquals("an id named twice is queued once", listOf(id(1), id(2)), data.items.map { it.id })
+        val next = data.copy(
+            status = RestoreStatus.NO_ROOM, needBytes = 640, refused = CloudWhy.NOT_ALLOWED, orphans = listOf("content://media/external_primary/images/media/7"),
+            items = listOf(data.items[0].copy(step = Step.WRITING, uri = "content://media/external_primary/images/media/8", done = 50), data.items[1].copy(step = Step.FAILED, why = RestoreWhy.DAMAGED)),
+        )
+        q.save(next)
+        assertEquals(next, queue().load())
+        // The state counts what is done and what is written, nothing more.
+        val state = next.state()
+        assertEquals(2, state.total)
+        assertEquals(mapOf(RestoreWhy.DAMAGED to 1), state.failed)
+        assertEquals(listOf(id(2)), state.failedIds)
+        assertEquals(2100L, state.bytesTotal)
+        assertEquals("the written part of the file being restored, and the failed one looked at", 2050L, state.bytesDone)
+        assertEquals(640L, state.needBytes)
+        assertTrue(state.allowMetered)
+    }
+
+    @Test
+    fun theFileHoldsNoNameAndAKillWhileSavingLeavesTheQueueBefore() {
+        val q = queue()
+        val first = q.begin(listOf(id(1) to 100L), allowMetered = false)!!
+        val text = file.readText()
+        for (word in listOf("IMG", "DCIM", "jpg", "image/")) assertFalse(word, word in text)
+        // A writer that dies half way through the bytes, as a killed process would.
+        val dying = queue(writer = { f, bytes ->
+            FileOutputStream(f).use { it.write(bytes, 0, bytes.size / 2) }
+            throw SimulatedKill()
+        })
+        try {
+            dying.save(first.copy(items = listOf(first.items[0].copy(step = Step.RESTORED))))
+        } catch (_: SimulatedKill) {
+        }
+        assertEquals("the queue as it was before the save that was cut", first, queue().load())
+    }
+
+    @Test
+    fun aQueueOfAnotherDestinationOrNotWholeIsNoQueue() {
+        queue().begin(listOf(id(1) to 100L), allowMetered = false)
+        assertNull("another bucket, folder or key", queue(stamp = "b".repeat(32)).load())
+        file.writeText(file.readText().dropLast(5))
+        assertNull(queue().load())
+        file.writeText("""{"v":1,"stamp":"$stamp","status":"GOING","items":[{"id":"nothex","s":1,"step":"WAITING","done":0}]}""")
+        assertNull(queue().load())
+        file.writeText("""{"v":2,"stamp":"$stamp","status":"GOING","items":[]}""")
+        assertNull("a newer queue is not read as this one", queue().load())
+    }
+
+    @Test
+    fun aQueueThatHasNotEndedIsNotReplacedAndTryAgainQueuesTheFailedOnly() {
+        val q = queue()
+        val data = q.begin(listOf(id(1) to 10L, id(2) to 20L, id(3) to 30L), allowMetered = false)!!
+        assertNull("a restore is queued already", q.begin(listOf(id(4) to 1L), allowMetered = false))
+        assertEquals(RestoreStatus.STOPPED, q.stop()!!.status)
+        assertEquals(RestoreStatus.GOING, q.continueNow()!!.status)
+        q.save(
+            data.copy(
+                status = RestoreStatus.DONE,
+                items = listOf(data.items[0].copy(step = Step.RESTORED), data.items[1].copy(step = Step.FAILED, why = RestoreWhy.MISSING), data.items[2].copy(step = Step.FAILED, why = RestoreWhy.DAMAGED, uri = "content://x/1")),
+            ),
+        )
+        assertEquals("a finished queue stays finished", RestoreStatus.DONE, q.stop()!!.status)
+        val again = q.retryFailed()!!
+        assertEquals(RestoreStatus.GOING, again.status)
+        assertEquals(listOf(Step.RESTORED, Step.WAITING, Step.WAITING), again.items.map { it.step })
+        assertTrue(again.items.all { it.why == null })
+        assertEquals("a hidden row a failure left is deleted by the next run", listOf("content://x/1"), again.orphans)
+        // A finished queue makes room for a new one.
+        q.save(again.copy(status = RestoreStatus.DONE))
+        assertEquals(listOf(id(4)), q.begin(listOf(id(4) to 1L), allowMetered = false)!!.items.map { it.id })
+        q.delete()
+        assertNull(q.load())
+    }
+}

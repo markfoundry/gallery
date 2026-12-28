@@ -1,0 +1,597 @@
+package com.markfoundry.gallery.backup.cloud.restore
+
+import com.markfoundry.gallery.backup.BackupRunning
+import com.markfoundry.gallery.backup.MemoryLedger
+import com.markfoundry.gallery.backup.SimulatedKill
+import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.CloudRepo
+import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.CloudChunks
+import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.id
+import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.seal
+import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.RestoreState
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
+import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.gallery.net.FakeS3Server.Fault
+import com.markfoundry.gallery.net.FakeS3Server.Stored
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
+import kotlin.random.Random
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * The restore engine (design 3.5) over the real chunk reader and a fake bucket that checks every signature, and a fake phone that keeps every
+ * hidden row, every write and every publish: a file is shown only once it passed every check, a failure leaves nothing behind, a kill at any
+ * step resumes to one file and one ledger row, and nothing is ever written to the bucket.
+ */
+class RestoreEngineTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+    private var link = Link.UNMETERED
+    private val reader by lazy { rig.reader(link = { link }) }
+    private val bucket by lazy { ChunkBucket(reader) }
+    private var phone = FakeRestorePhone()
+    private var ledger = MemoryLedger()
+    private val running = BackupRunning()
+    private val entries = HashMap<String, CloudEntry>()
+    private val plains = HashMap<String, ByteArray>()
+    private var dir: File? = null
+    private var stopWith: RestoreStop? = null
+    private var clock = 1_850_000_000_000L
+    private val c = CloudChunks.CHUNK
+
+    @After
+    fun stop() {
+        reader.close()
+        rig.close()
+    }
+
+    private fun folder(): File = dir ?: tmp.newFolder().also { dir = it }
+
+    private fun queue(writer: (File, ByteArray) -> Unit = RestoreQueueFile::writeSynced) = RestoreQueueFile(File(folder(), RestoreQueueFile.FILE_NAME), reader.stamp, writer)
+
+    private fun ledgerSide(): LedgerSide = LedgerOf(ledger, rig.targetId)
+
+    private fun engine(queue: RestoreQueueFile = queue(), ledger: LedgerSide = ledgerSide(), bucket: BucketReader = this.bucket, onState: (RestoreState) -> Unit = {}) =
+        RestoreEngine(queue, bucket, phone, ledger, { entries[it] }, this.bucket::idOf, { stopWith }, running, { clock++ }, onState, window = 1, syncEvery = c.toLong())
+
+    private fun plain(size: Int, seed: Int) = Random(seed).nextBytes(size)
+
+    private fun sha(b: ByteArray) = CloudKeys.hex(MessageDigest.getInstance("SHA-256").digest(b))
+
+    /** An original in the bucket, sealed as a backup seals it, and its entry in the list. */
+    private fun put(n: Int, plain: ByteArray, name: String = "IMG_$n.jpg", folder: String = "DCIM/Camera/", hashed: Boolean = true): CloudEntry {
+        val id = id(n)
+        rig.server.objects["o/$id"] = Stored(seal(rig.master, id, plain), emptyMap())
+        val e = CloudEntry(id, name, folder, "image/jpeg", plain.size.toLong(), 1_700_000_000_000, 1_690_000_000_000 + n, 0, 0, false, if (hashed) sha(plain) else null, true, 1_700_000_000_000)
+        entries[id] = e
+        plains[id] = plain
+        return e
+    }
+
+    private fun begin(vararg e: CloudEntry, metered: Boolean = false) = queue().begin(e.map { it.id to it.size }, metered)!!
+
+    private fun run() = engine().run()
+
+    private fun again(): RestoreState {
+        queue().continueNow()
+        return run()
+    }
+
+    private fun writesToTheBucket() = rig.server.requests.filter { it.method == "PUT" || it.method == "POST" || it.method == "DELETE" }
+
+    /** Where each ranged read of [e] after its head began (its windows). */
+    private fun windowStarts(e: CloudEntry): List<Long> =
+        rig.server.requests("GET", "o/" + e.id).mapNotNull { it.headers["range"]?.removePrefix("bytes=")?.substringBefore('-')?.toLongOrNull() }.filter { it > 0 }
+
+    private fun chunkAt(i: Long) = CloudFormat.chunkStart(CloudFormat.KIND_ORIGINAL, i)
+
+    private fun tamper(e: CloudEntry, chunk: Long) {
+        val o = rig.server.objects.getValue("o/" + e.id)
+        val b = o.bytes.copyOf()
+        val at = (chunkAt(chunk) + 10).toInt()
+        b[at] = (b[at].toInt() xor 1).toByte()
+        rig.server.objects["o/" + e.id] = Stored(b, o.meta)
+    }
+
+    private fun rowsFor(e: CloudEntry) = ledger.records(rig.targetId).values.filter { it.destPath == "o/" + e.id }
+
+    private fun shownOnly(vararg e: CloudEntry) = phone.publishes.all { p -> e.any { plains.getValue(it.id).contentEquals(p) } }
+
+    // ------------------------------------------------------------------------------------------------------------- the path
+
+    @Test
+    fun eachFileIsWrittenHiddenAndShownOnlyOnceEveryChunkAndItsHashPassed() {
+        val a = put(1, plain(2 * c + 500, 1))
+        val b = put(2, plain(300, 2), name = "VID_2.mp4", folder = "Movies/")
+        begin(a, b)
+        val states = ArrayList<RestoreState>()
+        val end = engine(onState = { states += it }).run()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals(2, end.restored)
+        assertEquals(a.size + b.size, end.bytesDone)
+        assertTrue("the card is told as it goes", states.size > 4 && states.map { it.bytesDone }.zipWithNext().all { (x, y) -> y >= x })
+        for (e in listOf(a, b)) {
+            val row = phone.copiesOf(plains.getValue(e.id)).single()
+            assertEquals(e.folder, row.relativePath)
+            assertEquals(e.name, row.name)
+            assertEquals("DATE_TAKEN is the entry's", e.takenMs, row.takenMs)
+            // The ledger row points the new file, as a backup keys it, at the object already in the bucket.
+            val s = phone.sources().single { it.mediaId == row.mediaId }
+            val r = rowsFor(e).single()
+            assertEquals(BackupRecord(s.key, s.sizeBytes, s.modifiedMs, "o/" + e.id, r.atMs), r)
+        }
+        assertTrue("no hidden row is left", phone.pending.isEmpty())
+        // Hidden before a byte is written, shown only after the last one is synced.
+        val firstFile = phone.events.takeWhile { it != "publish" }
+        assertEquals("create", firstFile.first())
+        assertEquals(3, firstFile.count { it == "write" })
+        assertEquals("sync", firstFile.last())
+        assertTrue(shownOnly(a, b))
+        assertEquals("one ranged read a window: a head, then chunks 1 and 2", listOf(chunkAt(0), chunkAt(1), chunkAt(2)), windowStarts(a))
+        assertTrue("a restore writes nothing to the bucket", writesToTheBucket().isEmpty())
+    }
+
+    @Test
+    fun theQueueKeepsIdsStepsAndCountsButNoNameAndGoesOnWhereItStopped() {
+        val a = put(1, plain(3 * c + 7, 3), name = "Holiday.jpg", folder = "DCIM/Trip/")
+        begin(a)
+        var syncs = 0
+        phone.onEvent = { if (it == "sync" && ++syncs == 2) stopWith = RestoreStop.USER }
+        val stopped = run()
+        assertEquals(RestoreStatus.STOPPED, stopped.status)
+        assertEquals(2L * c, stopped.bytesDone)
+        val text = File(folder(), RestoreQueueFile.FILE_NAME).readText()
+        for (word in listOf("Holiday", "Trip", "DCIM", "jpg", "image/")) assertFalse(word, word in text)
+        assertEquals("the hidden row is kept with what was synced", 2L * c, (phone.pending.values.single().synced).toLong())
+        stopWith = null
+        phone.onEvent = {}
+        val end = again()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals("the second run fetched only what was not synced", listOf(chunkAt(0), chunkAt(1), chunkAt(2), chunkAt(3)), windowStarts(a))
+        assertEquals(1, phone.copiesOf(plains.getValue(a.id)).size)
+        assertTrue(shownOnly(a))
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- already on this phone
+
+    @Test
+    fun whatIsOnThePhoneOrInItsTrashIsLeftOutAndAFileWithNoHashIsComparedBeforeItIsShown() {
+        val here = put(1, plain(500, 1))
+        phone.add("copy.jpg", plains.getValue(here.id), folder = "Download/")
+        val trash = put(2, plain(600, 2))
+        phone.add(".trashed-1800000000-IMG_2.jpg", plains.getValue(trash.id), trashed = true)
+        val noHash = put(3, plain(c + 5, 3), hashed = false)
+        phone.add("saved.jpg", plains.getValue(noHash.id), folder = "Pictures/")
+        val fresh = put(4, plain(700, 4), hashed = false)
+        begin(here, trash, noHash, fresh)
+        val end = run()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals(1, end.restored)
+        assertEquals(2, end.alreadyHere)
+        assertEquals(1, end.inTrash)
+        assertEquals("only the two with no hash were fetched", 2, phone.events.count { it == "create" })
+        assertTrue("the one found after its download was never shown", shownOnly(fresh))
+        assertTrue(phone.pending.isEmpty())
+        // The files that are the objects' bytes get the ledger rows they lacked; one in Trash gets none.
+        assertEquals("Download/copy.jpg", rowsFor(here).single().key)
+        assertEquals("Pictures/saved.jpg", rowsFor(noHash).single().key)
+        assertTrue(rowsFor(trash).isEmpty())
+        assertEquals(1, phone.copiesOf(plains.getValue(here.id)).size)
+    }
+
+    @Test
+    fun twoEntriesOfTheSameBytesAreRestoredOnce() {
+        val bytes = plain(900, 5)
+        val a = put(1, bytes)
+        val b = put(2, bytes, name = "IMG_1 copy.jpg", folder = "Pictures/")
+        begin(a, b)
+        val end = run()
+        assertEquals(1, end.restored)
+        assertEquals(1, end.alreadyHere)
+        assertEquals(1, phone.copiesOf(bytes).size)
+        assertEquals(1, phone.publishes.size)
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- every reason
+
+    @Test
+    fun aDamagedOrMissingObjectFailsAloneAndLeavesNothingBehind() {
+        val ok = put(1, plain(2 * c + 10, 1))
+        val tampered = put(2, plain(2 * c + 10, 2)).also { tamper(it, 1) }
+        val otherBytes = put(3, plain(500, 3)).let { e -> e.copy(sha256 = sha(plain(500, 99))).also { entries[e.id] = it } }
+        val short = put(4, plain(c + 100, 4)).also { e ->
+            val o = rig.server.objects.getValue("o/" + e.id)
+            rig.server.objects["o/" + e.id] = Stored(o.bytes.copyOf(o.bytes.size - 50), o.meta)
+        }
+        val gone = put(5, plain(400, 5)).also { rig.server.objects.remove("o/" + it.id) }
+        val unlisted = put(6, plain(400, 6)).also { entries.remove(it.id) }
+        begin(ok, tampered, otherBytes, short, gone, unlisted)
+        val end = run()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals(1, end.restored)
+        assertEquals(mapOf(RestoreWhy.DAMAGED to 3, RestoreWhy.MISSING to 2), end.failed)
+        assertEquals(listOf(tampered, otherBytes, short, gone, unlisted).map { it.id }, end.failedIds)
+        assertTrue("only the good file was ever shown, though every chunk of the other-bytes one opened", shownOnly(ok))
+        assertEquals(1, phone.publishes.size)
+        assertTrue(phone.pending.isEmpty())
+        assertEquals("a failed file gets no ledger row", 1, ledger.records(rig.targetId).size)
+    }
+
+    @Test
+    fun aFileThePhoneDoesNotTakeIsNotWrittenAndItsHiddenRowGoes() {
+        val a = put(1, plain(2 * c, 1))
+        phone.createFails = true
+        begin(a)
+        assertEquals(mapOf(RestoreWhy.NOT_WRITTEN to 1), run().failed)
+        phone.createFails = false
+        phone.writeFailsAt = c + 1L
+        queue().retryFailed()
+        assertEquals(mapOf(RestoreWhy.NOT_WRITTEN to 1), run().failed)
+        assertTrue(phone.pending.isEmpty())
+        phone.writeFailsAt = null
+        phone.publishFails = true
+        queue().retryFailed()
+        assertEquals(mapOf(RestoreWhy.NOT_WRITTEN to 1), run().failed)
+        assertTrue(phone.pending.isEmpty())
+        assertTrue(phone.publishes.isEmpty())
+        assertTrue(ledger.records(rig.targetId).isEmpty())
+    }
+
+    @Test
+    fun aPartFailureIsCountedByReasonAndTryAgainQueuesTheFailedOnly() {
+        val ok = put(1, plain(500, 1))
+        val damaged = put(2, plain(500, 2)).also { tamper(it, 0) }
+        val missing = put(3, plain(500, 3)).also { rig.server.objects.remove("o/" + it.id) }
+        val unwritten = put(4, plain(2 * c, 4))
+        phone.writeFailsAt = c + 1L
+        begin(ok, damaged, missing, unwritten)
+        val end = run()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals(1, end.restored)
+        assertEquals(mapOf(RestoreWhy.DAMAGED to 1, RestoreWhy.MISSING to 1, RestoreWhy.NOT_WRITTEN to 1), end.failed)
+        assertEquals(0, end.left)
+        // The bucket is put right and the phone takes the file: Try again restores the three, and the first one stays one.
+        for (e in listOf(damaged, missing)) rig.server.objects["o/" + e.id] = Stored(seal(rig.master, e.id, plains.getValue(e.id)), emptyMap())
+        phone.writeFailsAt = null
+        queue().retryFailed()
+        val after = run()
+        assertEquals(RestoreStatus.DONE, after.status)
+        assertEquals(4, after.restored)
+        assertTrue(after.failed.isEmpty())
+        for (e in listOf(ok, damaged, missing, unwritten)) assertEquals(1, phone.copiesOf(plains.getValue(e.id)).size)
+        assertEquals(4, phone.publishes.size)
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- room, network, refusals
+
+    @Test
+    fun aPhoneWithoutRoomStopsBeforeTheFileAndPartWayAndGoesOnAfterContinue() {
+        val a = put(1, plain(3 * c, 1))
+        begin(a)
+        phone.free = a.size + RestoreEngine.RESERVE_BYTES - 1
+        val noRoom = run()
+        assertEquals(RestoreStatus.NO_ROOM, noRoom.status)
+        assertEquals(1L, noRoom.needBytes)
+        assertTrue("not failed", noRoom.failed.isEmpty())
+        assertTrue("nothing was fetched", rig.server.requests("GET", "o/").isEmpty())
+        phone.free = 64L shl 30
+        phone.fullAt = c + 1L
+        val full = again()
+        assertEquals("a full disk part way", RestoreStatus.NO_ROOM, full.status)
+        assertTrue(full.needBytes > 0)
+        assertEquals("the hidden row and what was synced stay", c, phone.pending.values.single().synced)
+        phone.fullAt = null
+        val end = again()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals(listOf(chunkAt(0), chunkAt(1), chunkAt(1), chunkAt(2)), windowStarts(a))
+        assertEquals(1, phone.copiesOf(plains.getValue(a.id)).size)
+    }
+
+    @Test
+    fun aBucketThatDoesNotAnswerPausesWithTheFileKeptAndGoesOnFromWhereItWas() {
+        val a = put(1, plain(3 * c, 1))
+        begin(a)
+        val second = "bytes=${chunkAt(1)}-"
+        rig.server.inject(times = 2, fault = Fault.Status(503, "SlowDown")) { it.method == "GET" && it.headers["range"]?.startsWith(second) == true }
+        val paused = run()
+        assertEquals(RestoreStatus.PAUSED_NETWORK, paused.status)
+        assertTrue("not failed", paused.failed.isEmpty())
+        assertEquals(c, phone.pending.values.single().synced)
+        val end = again()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals("chunk 0 was not fetched again", 1, windowStarts(a).count { it == chunkAt(0) })
+        assertTrue(shownOnly(a))
+    }
+
+    @Test
+    fun offlineOrOnMobileDataWithoutTheSwitchNothingIsFetched() {
+        val a = put(1, plain(500, 1))
+        begin(a)
+        link = Link.NONE
+        assertEquals(RestoreStatus.PAUSED_NETWORK, run().status)
+        link = Link.METERED
+        assertEquals(RestoreStatus.PAUSED_NETWORK, again().status)
+        assertTrue(rig.server.requests("GET", "o/").isEmpty())
+        queue().delete()
+        begin(a, metered = true)
+        assertEquals(RestoreStatus.DONE, run().status)
+    }
+
+    @Test
+    fun aRefusalOrABucketWhoseAnswersCannotBeUsedStopsTheQueueWithItsWords() {
+        val a = put(1, plain(3 * c, 1))
+        begin(a)
+        var syncs = 0
+        phone.onEvent = { if (it == "sync" && ++syncs == 1) rig.consent = false }
+        val refused = run()
+        assertEquals(RestoreStatus.REFUSED, refused.status)
+        assertEquals(CloudWhy.NOT_ALLOWED, refused.refused)
+        assertTrue("not failed", refused.failed.isEmpty())
+        phone.onEvent = {}
+        rig.consent = true
+        rig.server.ignoresRange = true
+        assertEquals(RestoreStatus.BAD_ANSWERS, again().status)
+        rig.server.ignoresRange = false
+        assertEquals(RestoreStatus.DONE, again().status)
+        assertTrue(shownOnly(a))
+    }
+
+    @Test
+    fun aBucketOfAnotherKeyIsRefusedBeforeAnythingIsMade() {
+        val a = put(1, plain(500, 1))
+        val foreign = rig.reader(master = CloudRepo.newMaster())
+        try {
+            val q = RestoreQueueFile(File(folder(), RestoreQueueFile.FILE_NAME), foreign.stamp)
+            q.begin(listOf(a.id to a.size), allowMetered = false)
+            val other = ChunkBucket(foreign)
+            val end = RestoreEngine(q, other, phone, ledgerSide(), { entries[it] }, other::idOf, running = running).run()
+            assertEquals(RestoreStatus.REFUSED, end.status)
+            assertEquals(CloudWhy.WRONG_CODE, end.refused)
+            assertTrue(phone.events.isEmpty())
+            assertTrue(rig.server.requests("GET", "o/").isEmpty())
+        } finally {
+            foreign.close()
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- stops
+
+    @Test
+    fun theUsersStopAndAndroidsStopAreToldApartAndBothGoOn() {
+        val a = put(1, plain(3 * c, 1))
+        begin(a)
+        phone.onEvent = { if (it == "sync") stopWith = RestoreStop.SYSTEM }
+        assertEquals(RestoreStatus.PAUSED_SYSTEM, run().status)
+        phone.onEvent = { if (it == "sync") stopWith = RestoreStop.USER }
+        stopWith = null
+        assertEquals(RestoreStatus.STOPPED, again().status)
+        assertEquals("a paused or stopped queue is not run until Continue", RestoreStatus.STOPPED, run().status)
+        phone.onEvent = {}
+        stopWith = null
+        assertEquals(RestoreStatus.DONE, again().status)
+        assertEquals(1, phone.copiesOf(plains.getValue(a.id)).size)
+    }
+
+    @Test
+    fun aRestoreNeverRunsBesideABackup() {
+        val a = put(1, plain(500, 1))
+        begin(a)
+        running.enter()
+        assertEquals(RestoreStatus.PAUSED_SYSTEM, run().status)
+        assertTrue(rig.server.requests("GET", "o/").isEmpty())
+        running.exit()
+        // While the restore runs, a backup cannot get in.
+        var backupGotIn: Boolean? = null
+        phone.onEvent = { if (backupGotIn == null) backupGotIn = running.tryEnter().also { if (it) running.exit() } }
+        assertEquals(RestoreStatus.DONE, again().status)
+        assertEquals(false, backupGotIn)
+        assertTrue("and it lets go at the end", running.tryEnter())
+    }
+
+    // ------------------------------------------------------------------------------------------------------------- kills and resumes
+
+    @Test
+    fun aKillAtAnyStepResumesToEachFileOnceVerifiedWithOneLedgerRow() {
+        val a = put(1, plain(2 * c + 500, 1))
+        val b = put(2, plain(c + 10, 2), hashed = false)
+        val here = put(3, plain(700, 3))
+        var k = 1
+        while (true) {
+            phone = FakeRestorePhone().also { it.add("copy.jpg", plains.getValue(here.id), folder = "Download/") }
+            ledger = MemoryLedger()
+            dir = null
+            begin(a, b, here)
+            var ticks = 0
+            var killedAt = ""
+            var before = ""
+            fun kill(what: String) {
+                killedAt = what
+                phone.crash()
+                throw SimulatedKill()
+            }
+            phone.onEvent = { what ->
+                if (++ticks == k) kill(what)
+                before = what
+            }
+            val dying = queue(writer = { f, bytes ->
+                if (++ticks == k) {
+                    // Half of the new queue reaches the disk, then the process is gone.
+                    FileOutputStream(f).use { it.write(bytes, 0, bytes.size / 2) }
+                    kill("save")
+                }
+                before = "save"
+                RestoreQueueFile.writeSynced(f, bytes)
+            })
+            val dyingLedger = object : LedgerSide {
+                override fun records() = ledger.records(rig.targetId)
+
+                override fun record(record: BackupRecord) {
+                    if (++ticks == k) kill("record")
+                    before = "record"
+                    ledger.record(rig.targetId, record)
+                }
+            }
+            val killed = try {
+                engine(queue = dying, ledger = dyingLedger).run()
+                false
+            } catch (_: SimulatedKill) {
+                true
+            }
+            if (!killed) break
+            phone.onEvent = {}
+            val end = run()
+            val at = "kill at step $k ($killedAt after $before)"
+            assertEquals(at, RestoreStatus.DONE, end.status)
+            assertEquals(at, 2, end.restored)
+            assertEquals(at, 1, end.alreadyHere)
+            assertTrue(at, end.failed.isEmpty())
+            for (e in listOf(a, b, here)) assertEquals(at, 1, phone.copiesOf(plains.getValue(e.id)).size)
+            assertTrue("$at: an unverified file was shown", shownOnly(a, b))
+            assertEquals(at, 2, phone.publishes.size)
+            // A kill after a hidden row was made and before its Uri was saved leaves that row, hidden and never shown.
+            val orphan = killedAt == "save" && before == "create"
+            assertEquals(at, if (orphan) 1 else 0, phone.pending.size)
+            val rows = ledger.records(rig.targetId)
+            assertEquals(at, listOf(a, b, here).map { "o/" + it.id }.sorted(), rows.values.map { it.destPath }.sorted())
+            val sources = phone.sources().associateBy { it.key }
+            for (r in rows.values) assertTrue(at, sources[r.key]?.let { it.sizeBytes == r.sizeBytes && it.modifiedMs == r.modifiedMs } == true)
+            k++
+        }
+        assertTrue("every step was a kill point: $k", k > 25)
+    }
+
+    @Test
+    fun aKeptPartIsHashedAgainFromThePhoneSoAChangeInItFailsTheFile() {
+        val a = put(1, plain(3 * c, 1))
+        begin(a)
+        phone.onEvent = { if (it == "sync") stopWith = RestoreStop.USER }
+        run()
+        stopWith = null
+        phone.onEvent = {}
+        // A byte of the part already written changes on the phone while the restore waits.
+        val p = phone.pending.values.single()
+        p.bytes[100] = (p.bytes[100].toInt() xor 1).toByte()
+        val end = again()
+        assertEquals(mapOf(RestoreWhy.DAMAGED to 1), end.failed)
+        assertTrue(phone.publishes.isEmpty())
+        assertTrue(phone.pending.isEmpty())
+    }
+
+    @Test
+    fun aHiddenRowThatWentOrLostBytesStartsTheFileAgainAndJunkPastWhatWasSyncedIsCut() {
+        val a = put(1, plain(3 * c, 1))
+        begin(a)
+        phone.onEvent = { if (it == "sync") stopWith = RestoreStop.USER }
+        run()
+        stopWith = null
+        // Android removed the hidden row (it expires after about a week).
+        phone.pending.clear()
+        assertEquals(RestoreStatus.STOPPED, run().status)
+        assertEquals(RestoreStatus.STOPPED, again().status)
+        assertEquals(1, phone.pending.size)
+        // The row holds less than was synced: the file starts again.
+        val p = phone.pending.values.single()
+        p.bytes = p.bytes.copyOf(10)
+        stopWith = null
+        phone.onEvent = {}
+        val writesBefore = windowStarts(a).size
+        assertEquals(RestoreStatus.DONE, again().status)
+        assertEquals("all three windows again", writesBefore + 3, windowStarts(a).size)
+        assertTrue(shownOnly(a))
+        assertEquals(1, phone.copiesOf(plains.getValue(a.id)).size)
+    }
+
+    @Test
+    fun junkAKillLeftPastTheSyncedPartIsCutAndAnEntryWithNoHashIsFetchedAgainWhole() {
+        // The last chunk is shorter than the junk: a file that kept it would be too long, and fail.
+        val a = put(1, plain(2 * c + 500, 1))
+        val b = put(2, plain(3 * c, 2), hashed = false)
+        begin(a, b)
+        var syncs = 0
+        phone.onEvent = { if (it == "sync" && ++syncs == 2) stopWith = RestoreStop.SYSTEM }
+        run()
+        phone.crash()
+        stopWith = null
+        syncs = 0
+        // a ends with one sync; b stops after its second.
+        phone.onEvent = { if (it == "sync" && ++syncs == 3) stopWith = RestoreStop.SYSTEM }
+        assertEquals(RestoreStatus.PAUSED_SYSTEM, again().status)
+        assertEquals("a: chunk 2 only after the junk was cut", listOf(chunkAt(0), chunkAt(1), chunkAt(2)), windowStarts(a))
+        phone.crash()
+        stopWith = null
+        phone.onEvent = {}
+        val end = again()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals(2, end.restored)
+        assertEquals("b: nothing checks a kept part of it, so it came again from the start", 2, windowStarts(b).count { it == chunkAt(0) })
+        assertTrue(shownOnly(a, b))
+        assertEquals(2, phone.publishes.size)
+    }
+
+    @Test
+    fun aFileLongerThanTheObjectIsNeverShownEvenWhenEveryWrittenByteHashesRight() {
+        // A phone whose cut does nothing: what a kill left past the synced part stays in the file, after the last chunk.
+        val a = put(1, plain(2 * c + 500, 1))
+        begin(a)
+        var syncs = 0
+        phone.onEvent = { if (it == "sync" && ++syncs == 2) stopWith = RestoreStop.SYSTEM }
+        run()
+        phone.crash()
+        phone.cutIgnored = true
+        stopWith = null
+        phone.onEvent = {}
+        val end = again()
+        assertEquals(mapOf(RestoreWhy.DAMAGED to 1), end.failed)
+        assertTrue(phone.publishes.isEmpty())
+        assertTrue(phone.pending.isEmpty())
+    }
+
+    @Test
+    fun clearRecordsAFilePublishedJustBeforeAKillAndDeletesTheHiddenRows() {
+        val a = put(1, plain(500, 1))
+        begin(a)
+        var published = false
+        phone.onEvent = { if (it == "publish") published = true }
+        // The publish went through; the step after it never reached the disk.
+        val dying = queue(writer = { f, bytes ->
+            if (published) throw SimulatedKill()
+            RestoreQueueFile.writeSynced(f, bytes)
+        })
+        try {
+            engine(queue = dying).run()
+            fail("the process was to die")
+        } catch (_: SimulatedKill) {
+        }
+        phone.onEvent = {}
+        engine().clear()
+        assertNull(queue().load())
+        assertEquals(1, phone.copiesOf(plains.getValue(a.id)).size)
+        assertEquals("the file that was shown gets its ledger row", 1, rowsFor(a).size)
+        // A file part way: its hidden row goes with the queue.
+        val b = put(2, plain(3 * c, 2))
+        begin(b)
+        phone.onEvent = { if (it == "sync") stopWith = RestoreStop.USER }
+        assertEquals(RestoreStatus.STOPPED, run().status)
+        assertEquals(1, phone.pending.size)
+        engine().clear()
+        assertTrue(phone.pending.isEmpty())
+        assertNull(queue().load())
+        assertEquals(1, phone.publishes.size)
+    }
+}
