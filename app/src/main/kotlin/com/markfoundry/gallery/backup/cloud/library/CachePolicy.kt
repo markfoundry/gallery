@@ -42,8 +42,11 @@ object CachePolicy {
     /** What the store keeps of one object: its date taken (0: not known), when it was last opened, and the bytes it holds on the phone. */
     data class Kept(val id: String, val takenMs: Long, val lastAccessMs: Long, val bytes: Long)
 
-    /** [bytes] when it is one of [CAP_CHOICES], else the default (a value an older or damaged file holds). */
-    fun capOrDefault(bytes: Long?): Long = bytes?.takeIf { it in CAP_CHOICES } ?: DEFAULT_CAP
+    /**
+     * [bytes] when it is one of [CAP_CHOICES]; the same choice when an earlier build saved it in binary units (n << 30 bytes for n GB); else the
+     * default (a value an older or damaged file holds).
+     */
+    fun capOrDefault(bytes: Long?): Long = bytes?.let { b -> CAP_CHOICES.firstOrNull { it == b || (it / GB) shl 30 == b } } ?: DEFAULT_CAP
 
     /** Taken in the 7 days before [nowMs] (a date in the future counts: it is never older). A date of 0 is not known: never recent. */
     fun isRecent(takenMs: Long, nowMs: Long): Boolean = takenMs > 0 && nowMs - takenMs < RECENT_MS

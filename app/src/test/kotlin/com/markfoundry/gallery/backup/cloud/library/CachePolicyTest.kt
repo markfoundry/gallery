@@ -76,7 +76,9 @@ class CachePolicyTest {
         assertEquals(listOf(1 * GB, 2 * GB, 5 * GB, 10 * GB), CachePolicy.CAP_CHOICES)
         assertEquals(2 * GB, CachePolicy.DEFAULT_CAP)
         assertEquals(5 * GB, CachePolicy.capOrDefault(5 * GB))
-        for (other in listOf(null, 0L, -1L, 3 * GB, 2 * GB + 1, Long.MAX_VALUE)) assertEquals("$other", 2 * GB, CachePolicy.capOrDefault(other))
+        for (other in listOf(null, 0L, -1L, 3 * GB, 2 * GB + 1, 3L shl 30, Long.MAX_VALUE)) assertEquals("$other", 2 * GB, CachePolicy.capOrDefault(other))
+        // A cap an earlier build saved in binary units is the same choice.
+        for (n in listOf(1L, 5L, 10L)) assertEquals("$n GiB", n * GB, CachePolicy.capOrDefault(n shl 30))
         // Plenty of room: the owner's cap.
         assertEquals(2 * GB, CachePolicy.capFor(2 * GB, savedBytes = 0, freeBytes = 50 * GB))
         // What the store holds counts as its own room: 1.5 GB kept and 1 GB free leaves it 1.5 GB, not 0.
