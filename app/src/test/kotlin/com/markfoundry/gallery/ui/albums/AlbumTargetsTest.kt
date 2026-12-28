@@ -118,6 +118,8 @@ class AlbumTargetsTest {
         assertEquals("New album 2", AlbumText.suggestName(none, VirtualAlbums().create("b", "New album", none, 5).first, zone, Locale.ENGLISH))
         assertEquals(0, albums.undo(change).albums.size)
         assertEquals("Created Goa trip", AlbumText.created("Goa trip"))
+        assertEquals("The album goes.", AlbumText.deleteBody(0))
+        assertEquals("The album goes. Its 3 items stay in Photos and in their folders.", AlbumText.deleteBody(3))
         assertEquals("New album", AlbumText.NEW_ALBUM)
     }
 
