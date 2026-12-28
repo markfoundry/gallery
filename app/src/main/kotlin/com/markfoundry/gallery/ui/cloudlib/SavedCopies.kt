@@ -41,10 +41,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The words and numbers of "Saved copies" (docs/CLOUD_BACKUP.md 13.9): what the cloud library keeps on this phone of what was opened. */
+/** The words and numbers of "Saved copies" (docs/CLOUD_BACKUP.md 13.9 and 13.10): what the cloud library keeps on this phone of what was opened. */
 object SavedCopiesText {
     const val TITLE = "Saved copies"
     const val NONE = "Nothing saved on this phone"
+    const val READING = "Reading saved copies"
     const val LIMIT = "Keep at most"
 
     /**
@@ -57,16 +58,17 @@ object SavedCopiesText {
     fun summary(saved: SealedStore.Saved, locale: Locale = Locale.getDefault()): String =
         if (saved.items <= 0) NONE else "${saved.items} ${if (saved.items == 1) "item" else "items"}, ${SizeFormat.bytes(saved.bytes, locale)} saved on this phone"
 
+    /** The line under "Saved copies": [summary] once the counts are read ([now]), [READING] until then, never empty (TalkBack reads it as it changes). */
+    fun line(now: SavedCopiesNow?, locale: Locale = Locale.getDefault()): String = now?.let { summary(it.saved, locale) } ?: READING
+
     /**
      * A cap of [CachePolicy.CAP_CHOICES] as the owner chooses it, in the decimal units of every size the app shows: "2 GB" for a whole number of
      * gigabytes, else as any size is written ([SizeFormat]). Made from the engine's own choices, never written out here.
      */
     fun capLabel(bytes: Long, locale: Locale = Locale.getDefault()): String =
-        if (bytes > 0 && bytes % GB == 0L) "${bytes / GB} GB" else SizeFormat.bytes(bytes, locale)
+        if (bytes > 0 && bytes % CachePolicy.GB == 0L) "${bytes / CachePolicy.GB} GB" else SizeFormat.bytes(bytes, locale)
 
     fun capLabels(locale: Locale = Locale.getDefault()): List<String> = CachePolicy.CAP_CHOICES.map { capLabel(it, locale) }
-
-    private const val GB = 1_000_000_000L
 }
 
 /** What "Saved copies" shows: the counts and the cap, read off the main thread. */
@@ -123,7 +125,7 @@ fun SavedCopiesSheet(clearOff: String?, onClear: () -> Unit, onDismiss: () -> Un
         ) {
             if (dot) DotHeading(SavedCopiesText.TITLE) else Text(SavedCopiesText.TITLE, style = MaterialTheme.typography.titleLarge)
             Text(
-                now?.let { SavedCopiesText.summary(it.saved, locale) } ?: "",
+                SavedCopiesText.line(now, locale),
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )

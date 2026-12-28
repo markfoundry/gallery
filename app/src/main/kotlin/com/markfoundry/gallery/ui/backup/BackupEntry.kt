@@ -437,7 +437,7 @@ private fun BackupPage(
                         item(key = "cloud-saved") {
                             NavRow(
                                 title = SavedCopiesText.TITLE,
-                                summary = saved?.let { SavedCopiesText.summary(it.saved) } ?: "",
+                                summary = SavedCopiesText.line(saved),
                                 shape = segmentShape(2, cloudRows),
                                 onClick = { savedSheet = true },
                                 icon = Icons.Outlined.SdStorage,

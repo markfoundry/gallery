@@ -27,12 +27,24 @@ class SavedCopiesScreenTest {
         assertEquals(listOf("1 GB", "2 GB", "5 GB", "10 GB"), listOf(1_000_000_000L, 2_000_000_000L, 5_000_000_000L, 10_000_000_000L).map { SavedCopiesText.capLabel(it, uk) })
         assertEquals("not a whole number of gigabytes: as any size is written", "1.1 GB", SavedCopiesText.capLabel(1L shl 30, uk))
         assertEquals(CachePolicy.CAP_CHOICES.map { SavedCopiesText.capLabel(it, uk) }, SavedCopiesText.capLabels(uk))
+        assertFalse("the gigabyte is the engine's (CachePolicy.GB), not one of the screen's own", source("ui/cloudlib/SavedCopies.kt").contains("1_000_000_000"))
         // Nothing runs in the background: one past its time goes the first time the app runs after that (review of 28 Dec).
         assertEquals(
             "Kept encrypted for 24 hours after you last opened them (7 days for photos and videos taken in the last week), and removed the first time the app runs after that.",
             SavedCopiesText.KEPT,
         )
         assertTrue("Clear names the copies of what was opened", CloudLibraryText.CLEAR_BODY.contains("the copies of the photos and videos you opened"))
+    }
+
+    /** The line under the title is never empty, so TalkBack's live region has words before the counts and says them when they come. */
+    @Test
+    fun theLineSaysItIsReadingUntilTheCountsCome() {
+        assertEquals("Reading saved copies", SavedCopiesText.line(null, uk))
+        val saved = SealedStore.Saved(3, 1_200_000)
+        assertEquals(SavedCopiesText.summary(saved, uk), SavedCopiesText.line(SavedCopiesNow(saved, CachePolicy.DEFAULT_CAP), uk))
+        assertEquals(SavedCopiesText.NONE, SavedCopiesText.line(SavedCopiesNow(SealedStore.Saved(0, 0), CachePolicy.DEFAULT_CAP), uk))
+        assertTrue("the sheet's live line", source("ui/cloudlib/SavedCopies.kt").contains("SavedCopiesText.line(now, locale),\n                style = MaterialTheme.typography.bodyLarge,\n                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },"))
+        assertTrue("the Back up page's row", source("ui/backup/BackupEntry.kt").contains("summary = SavedCopiesText.line(saved),"))
     }
 
     /** Review of 28 Dec: the counts are the destination's set up now, not another key's copies left by a Stop using cut short. */
