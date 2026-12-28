@@ -153,7 +153,11 @@ fun RestoreCard(
                 Text(line, style = if (dot) MaterialTheme.typography.bodySmall.mono() else MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = Spacing.s))
             }
             held?.let { why ->
-                Text(why, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = Spacing.s).semantics { liveRegion = LiveRegionMode.Polite })
+                Text(
+                    why,
+                    style = if (dot) MaterialTheme.typography.bodySmall.mono() else MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(end = Spacing.s).semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
             page.progress?.let { p -> LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(end = Spacing.s, top = Spacing.xs)) }
             if (page.actions.isNotEmpty()) {

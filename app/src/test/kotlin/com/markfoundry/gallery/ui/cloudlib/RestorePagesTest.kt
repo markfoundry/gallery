@@ -159,6 +159,9 @@ class RestoreCardPageTest {
         val tap = sheet.substring(sheet.indexOf("val why = RestoreText.network(restore.networkNow(mobileData), atStart = true) ?: beginCheck?.cannotBegin()"))
         assertTrue("asked before anything is queued", tap.indexOf("restore.start(ids, mobileData)") > 0 && tap.substringBefore("restore.start(").contains("if (why == null) {"))
         assertTrue("the words stay in the sheet", sheet.contains("notStarted = why") && sheet.contains("notStarted?.let { why ->"))
+        // Emulator, Dot: the card's words are set as its other lines are.
+        val held = card.substringAfter("held?.let { why ->").substringBefore("\n            }")
+        assertTrue(held.contains("style = if (dot) MaterialTheme.typography.bodySmall.mono() else MaterialTheme.typography.bodySmall"))
         // Emulator, font 2.0: the words at the end of the scrolled facts were off screen, so the tap seemed to do nothing.
         val beside = sheet.indexOf("\n            notStarted?.let { why ->")
         assertTrue("beside the button, at the sheet's own level and not in the scrolled facts", beside > sheet.indexOf(".verticalScroll(") && beside < sheet.indexOf("\n            Button("))
