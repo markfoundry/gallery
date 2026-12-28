@@ -31,8 +31,42 @@ class CleanupHeroTest {
         assertEquals(1_000_000L, hero.moreBytes)
         assertEquals("You could free up to", hero.lead)
         assertEquals("Plus 1 MB more to review in the lists below", hero.moreLine(us))
-        // The number and the line add up to the bar, which is all the card draws.
+        // With lists that do not overlap, the number and the line add up to the bar (they need not: see the overlapping cases below).
         assertEquals(CleanupOverview.segments(report).sumOf { it.second }, hero.bytes + hero.moreBytes)
+    }
+
+    @Test
+    fun aVideoSavedTwiceIsCountedOnceAndNothingMoreIsOfferedBeyondTheCopy() {
+        // A 300 MB video and its copy: Duplicates suggests the copy; Large files lists both. The old sum of the lists said "Plus 600 MB more".
+        val original = testItem(10, sizeBytes = 300_000_000, isVideo = true)
+        val twin = testItem(11, sizeBytes = 300_000_000, isVideo = true)
+        val report = CleanupReport(duplicates = listOf(DuplicateSet("v", original, listOf(twin))), large = listOf(original, twin))
+        val hero = CleanupOverview.hero(report)
+        assertEquals(300_000_000L, hero.bytes)
+        assertEquals("the copy is already the number; the keeper is never offered", 0L, hero.moreBytes)
+        assertNull(hero.moreLine(us))
+        assertEquals("the bar's own lists add up to more, which is why the rule that they equal the card is gone", 900_000_000L, CleanupOverview.segments(report).sumOf { it.second })
+        assertEquals("You could free up to 300 megabytes. ${Hero.PROMISE}", hero.spoken(us))
+    }
+
+    @Test
+    fun listsThatOverlapAreCountedItemByItemNotListByList() {
+        // Duplicates (keeper 3 MB, copy 3 MB), Screenshots (1 MB), Large files (the copy), Blurry (the keeper and the screenshot): the same four files in all.
+        val blurryKeeper = com.markfoundry.gallery.domain.BlurryItem(keeper, 30f, com.markfoundry.gallery.domain.BlurScore.Level.SLIGHTLY)
+        val blurryShot = com.markfoundry.gallery.domain.BlurryItem(screenshot, 40f, com.markfoundry.gallery.domain.BlurScore.Level.SLIGHTLY)
+        val report = CleanupReport(
+            duplicates = listOf(DuplicateSet("x", keeper, listOf(copy))),
+            screenshots = listOf(screenshot),
+            large = listOf(copy),
+            blurry = listOf(blurryKeeper, blurryShot),
+        )
+        val hero = CleanupOverview.hero(report)
+        assertEquals(3_000_000L, hero.bytes)
+        // Only the screenshot is more than the copy: the keeper is never counted, and the copy is in the number.
+        assertEquals(1_000_000L, hero.moreBytes)
+        assertEquals("Plus 1 MB more to review in the lists below", hero.moreLine(us))
+        assertEquals(report.upToBytes, hero.bytes + hero.moreBytes)
+        assertTrue("the lists' own totals are far more (3 + 1 + 3 + 4)", CleanupOverview.segments(report).sumOf { it.second } >= 11_000_000L)
     }
 
     @Test

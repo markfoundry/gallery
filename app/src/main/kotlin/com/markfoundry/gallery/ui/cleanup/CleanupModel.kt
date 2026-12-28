@@ -113,14 +113,14 @@ object CleanupOverview {
 
     /**
      * The summary card above the rows (design 5.34). The big number is [CleanupReport.total] (what the pre-selected duplicate copies free, or
-     * everything found when nothing is pre-selected); the bar and the rows hold every list. [Hero.moreBytes] is what the bar holds beyond the
-     * number, so the card says what its number counts and the two never read as one thing: [Hero.bytes] + [Hero.moreBytes] is the sum of
-     * [segments] whenever the number counts the duplicates only.
+     * everything found when nothing is pre-selected). [Hero.moreBytes] is what else could go, **each item once**: [CleanupReport.upToBytes] less
+     * the number. The lists overlap (Blurry and Large files hold duplicate copies, keepers, screenshots and similar shots too), so the sum of the
+     * lists' own totals, which the bar draws, is not it: a 300 MB video saved twice is 300 MB to free, not 900.
      */
     fun hero(report: CleanupReport?): Hero {
         if (report == null || !report.complete) return Hero(checking = true, preselected = true, bytes = 0, moreBytes = 0)
         val total = report.total
-        val more = if (total.preselected) segments(report).filter { it.first != CleanupKind.DUPLICATES }.sumOf { it.second } else 0L
+        val more = if (total.preselected) (report.upToBytes - report.defaultBytes).coerceAtLeast(0L) else 0L
         return Hero(checking = false, preselected = total.preselected, bytes = total.bytes, moreBytes = more)
     }
 
