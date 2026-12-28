@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.cloudlib
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -14,13 +15,10 @@ import com.markfoundry.gallery.backup.cloud.library.LibraryRow
 import com.markfoundry.gallery.backup.cloud.library.LibraryRows
 import com.markfoundry.gallery.backup.cloud.library.LibraryState
 import com.markfoundry.gallery.backup.cloud.library.ListRows
-import com.markfoundry.gallery.backup.cloud.library.OpenResult
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.OriginalOpener
 import com.markfoundry.gallery.backup.cloud.library.PhonePlace
 import com.markfoundry.gallery.backup.cloud.library.ThumbResult
 import com.markfoundry.gallery.backup.cloud.library.ThumbSource
-import com.markfoundry.gallery.backup.cloud.library.VideoHandle
 import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
@@ -34,13 +32,16 @@ import kotlinx.coroutines.launch
  * seeded by the item's place), so every state of the screens can be seen on the emulator. [scenario] says which state it settles in; see
  * [CloudLibraryHarnessActivity]. Nothing here reads a photo of the phone or sends anything anywhere.
  */
-class DemoCloudLibrary(private val scenario: String, count: Int = 240) : CloudLibrary {
+class DemoCloudLibrary(context: Context, private val scenario: String, open: String = "ok", count: Int = 240) : CloudLibrary {
     private val rows: LibraryRows = DemoRows.rows(count)
     private val savedAtMs = DemoRows.BASE_MS - 20 * 60_000L
     private val _state = MutableStateFlow<LibraryState>(LibraryState.Idle)
     override val state: StateFlow<LibraryState> get() = _state
 
     private var job: kotlinx.coroutines.Job? = null
+
+    /** The ids in the list's order (a harness opens the viewer over them). */
+    fun ids(): List<String> = (0 until rows.size).map { rows.id(it) }
 
     override fun read(scope: CoroutineScope, allowMetered: Boolean) {
         job?.cancel()
@@ -99,9 +100,21 @@ class DemoCloudLibrary(private val scenario: String, count: Int = 240) : CloudLi
         )
     }
 
-    override suspend fun olderCopies(id: String): List<CloudEntry> = emptyList()
+    override suspend fun olderCopies(id: String): List<CloudEntry> {
+        val i = DemoRows.indexOf(id)
+        if (i < 0 || i >= rows.size) return emptyList()
+        return (1..rows.olderCount(i)).mapNotNull { n -> details(id)?.let { it.copy(size = it.size - n * 90_000L, atMs = it.atMs - n * 86_400_000L * 3) } }
+    }
 
-    override suspend fun phonePlace(id: String): PhonePlace = PhonePlace.NotChecked
+    override suspend fun phonePlace(id: String): PhonePlace {
+        val i = DemoRows.indexOf(id)
+        return when {
+            i < 0 || i >= rows.size -> PhonePlace.NotChecked
+            rows.onPhone(i) -> PhonePlace.Here("DCIM/Camera/")
+            i % 5 == 1 -> PhonePlace.InTrash
+            else -> PhonePlace.NotFound
+        }
+    }
 
     override val thumbs: ThumbSource = object : ThumbSource {
         override suspend fun jpeg(id: String, allowMetered: Boolean): ThumbResult {
@@ -116,11 +129,7 @@ class DemoCloudLibrary(private val scenario: String, count: Int = 240) : CloudLi
         }
     }
 
-    override val originals: OriginalOpener = object : OriginalOpener {
-        override suspend fun photo(id: String, allowMetered: Boolean, progress: (Long, Long) -> Unit): OpenResult = OpenResult.Failed(OpenWhy.MISSING)
-
-        override fun video(id: String, allowMetered: Boolean): VideoHandle = throw UnsupportedOperationException("the demo has no video yet")
-    }
+    override val originals: OriginalOpener = DemoOriginals(context.applicationContext, rows, open)
 
     override suspend fun clearSaved() {
         delay(300)
@@ -173,8 +182,9 @@ internal object DemoRows {
 
 /** Pictures made on the phone: a gradient with a few shapes, different for every item, so a blurred tile is plainly a blur of something. */
 internal object DemoThumbs {
-    fun jpeg(seed: Int, width: Int, height: Int): ByteArray {
-        val long = 320f / maxOf(width, height)
+    /** [longEdge] 320 is a thumbnail; a larger one is the photo itself and says [label] across it (so a photo is told from its thumbnail). */
+    fun jpeg(seed: Int, width: Int, height: Int, longEdge: Int = 320, label: String? = null): ByteArray {
+        val long = longEdge.toFloat() / maxOf(width, height)
         val w = maxOf(1, (width * long).toInt())
         val h = maxOf(1, (height * long).toInt())
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -192,6 +202,20 @@ internal object DemoThumbs {
         canvas.drawRect(w * 0.1f, h * 0.62f, w * (0.5f + (seed % 3) * 0.15f), h * 0.9f, paint)
         paint.color = Color.argb(220, 255, 210, 60)
         canvas.drawRect(w * 0.62f, h * 0.45f, w * 0.78f, h * 0.9f, paint)
+        if (label != null) {
+            paint.color = Color.WHITE
+            paint.textSize = h * 0.12f
+            paint.isFakeBoldText = true
+            paint.textAlign = Paint.Align.CENTER
+            canvas.drawText(label, w / 2f, h * 0.55f, paint)
+            // A fine grid, so a zoom shows detail the thumbnail never had.
+            paint.strokeWidth = 2f
+            paint.color = Color.argb(70, 255, 255, 255)
+            for (n in 1 until 16) {
+                canvas.drawLine(w * n / 16f, 0f, w * n / 16f, h.toFloat(), paint)
+                canvas.drawLine(0f, h * n / 16f, w.toFloat(), h * n / 16f, paint)
+            }
+        }
         val out = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, 72, out)
         bitmap.recycle()

@@ -1,0 +1,182 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
+import com.markfoundry.gallery.backup.cloud.library.LibraryRows
+import com.markfoundry.gallery.backup.cloud.library.LibraryState
+import com.markfoundry.gallery.backup.cloud.library.OpenWhy
+import com.markfoundry.gallery.backup.cloud.library.PhonePlace
+import com.markfoundry.gallery.domain.SizeFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** The one button a viewer notice offers. */
+enum class NoticeAction(val label: String) {
+    OPEN_ON_MOBILE_DATA("Open on mobile data"),
+    TRY_AGAIN("Try again"),
+    OPEN_BACKUP("Open Back up"),
+}
+
+/** Words over a page of the viewer, and what its button does. [error]: the page could not be opened (the notice is drawn as a problem). */
+data class ViewerNotice(val text: String, val action: NoticeAction? = null, val error: Boolean = true)
+
+/** What a photo page is doing: opening (with its progress), asking for mobile data, shown, or failed. */
+sealed interface PhotoPage {
+    data class Opening(val done: Long, val total: Long) : PhotoPage {
+        /** 0 to 100, or -1 while the size is not known. */
+        val percent: Int get() = if (total <= 0) -1 else ((done.coerceIn(0, total) * 100) / total).toInt()
+    }
+
+    data object Shown : PhotoPage
+
+    data class Notice(val notice: ViewerNotice) : PhotoPage
+}
+
+/** What the viewer knows of an item before it opens: from the list's rows, so no name or folder is needed. */
+data class ViewerFacts(
+    val isVideo: Boolean,
+    val sizeBytes: Long,
+    val width: Int,
+    val height: Int,
+    val takenMs: Long,
+    val isPrivate: Boolean,
+    val hasThumb: Boolean,
+    val lost: Boolean,
+) {
+    companion object {
+        /** An item neither the list nor the entries name: shown as missing, and nothing is asked of the bucket for it. */
+        val GONE = ViewerFacts(isVideo = false, sizeBytes = 0, width = 0, height = 0, takenMs = 0, isPrivate = false, hasThumb = false, lost = true)
+
+        /** From the entry itself, when the list does not name the item: the last check's verdict is not known, so it is not called lost. */
+        fun of(e: CloudEntry?): ViewerFacts? =
+            e?.let { ViewerFacts(it.mime.startsWith("video/"), it.size, it.width, it.height, it.takenMs, it.privateFolder, it.thumbnail, lost = false) }
+
+        fun of(rows: LibraryRows?, id: String): ViewerFacts? {
+            val i = rows?.indexOf(id) ?: return null
+            if (i < 0) return null
+            return ViewerFacts(rows.isVideo(i), rows.sizeBytes(i), rows.width(i), rows.height(i), rows.takenMs(i), rows.isPrivate(i), rows.hasThumb(i), rows.lost(i))
+        }
+    }
+}
+
+object CloudViewerModel {
+    /** The list the viewer reads its facts from: whatever list the library has now (saved, partial or complete). */
+    fun rowsOf(state: LibraryState): LibraryRows? = when (state) {
+        LibraryState.Idle -> null
+        is LibraryState.Reading -> state.rows
+        is LibraryState.Ready -> state.rows
+        is LibraryState.Offline -> state.rows
+        is LibraryState.NeedsMeteredOk -> state.rows
+        is LibraryState.Refused -> state.rows
+    }
+
+    /**
+     * The notice for a failure to open (a photo, or a video that stopped), or null when nothing is to be said ([OpenWhy.CLOSED]: the viewer was left).
+     * [sizeBytes] is the file's size, for the mobile data question; [needBytes] how much more room it needs.
+     */
+    fun noticeFor(why: OpenWhy, refused: CloudWhy?, needBytes: Long, isVideo: Boolean, sizeBytes: Long, locale: Locale = Locale.getDefault()): ViewerNotice? = when (why) {
+        OpenWhy.CLOSED -> null
+        OpenWhy.DAMAGED -> ViewerNotice(CloudViewerText.DAMAGED)
+        OpenWhy.MISSING -> ViewerNotice(CloudViewerText.MISSING)
+        OpenWhy.NO_ROOM -> ViewerNotice(CloudViewerText.noRoom(isVideo, needBytes, locale))
+        OpenWhy.OFFLINE -> ViewerNotice(CloudViewerText.OFFLINE, NoticeAction.TRY_AGAIN, error = false)
+        OpenWhy.NEEDS_METERED -> ViewerNotice(CloudViewerText.metered(isVideo, sizeBytes, locale), NoticeAction.OPEN_ON_MOBILE_DATA, error = false)
+        OpenWhy.UNREACHABLE -> ViewerNotice(CloudViewerText.UNREACHABLE, NoticeAction.TRY_AGAIN)
+        OpenWhy.BAD_ANSWERS -> ViewerNotice(CloudViewerText.BAD_ANSWERS)
+        OpenWhy.REFUSED -> ViewerNotice(
+            if (refused != null) CloudLibraryText.refusedTitle(refused) else CloudViewerText.REFUSED,
+            if (refused == CloudWhy.NO_CONNECTION) NoticeAction.TRY_AGAIN else NoticeAction.OPEN_BACKUP,
+        )
+    }
+
+    /** The notice over a page whose item the last backup check found missing: nothing is asked of the bucket. */
+    fun lostNotice(): ViewerNotice = ViewerNotice(CloudViewerText.MISSING)
+
+    /** The failure a player's error carries: a [ChunkSourceException] anywhere in its causes, or null. */
+    fun chunkFailure(error: Throwable?): ChunkSourceException? {
+        var e = error
+        var guard = 0
+        while (e != null && guard++ < MAX_CAUSES) {
+            if (e is ChunkSourceException) return e
+            e = e.cause
+        }
+        return null
+    }
+
+    private const val MAX_CAUSES = 12
+}
+
+object CloudViewerText {
+    const val DAMAGED = "This copy does not pass its check. It may be damaged, or not from this backup. Nothing was shown."
+    const val MISSING = "This file is not in the bucket any more."
+    const val OFFLINE = "Offline. This is the saved thumbnail."
+    const val UNREACHABLE = "Could not reach the bucket."
+    const val BAD_ANSWERS = "This bucket's answers cannot be used to open files."
+    const val REFUSED = "The bucket cannot be used now."
+    const val LOADING_PART = "Loading this part"
+    const val RESTORE = "Restore"
+    const val INFO = "Info"
+    const val DETAILS = "Details"
+    const val PLAY = "Play"
+    const val PAUSE = "Pause"
+    const val SEEK = "Seek"
+
+    fun noRoom(isVideo: Boolean, needBytes: Long, locale: Locale = Locale.getDefault()): String =
+        "Not enough free space to ${if (isVideo) "play" else "open"} this here" + if (needBytes > 0) " (needs about ${SizeFormat.bytes(needBytes, locale)})." else "."
+
+    fun metered(isVideo: Boolean, sizeBytes: Long, locale: Locale = Locale.getDefault()): String =
+        if (isVideo) {
+            "This video is ${SizeFormat.bytes(sizeBytes, locale)}; only the parts you watch are loaded."
+        } else {
+            "This photo is ${SizeFormat.bytes(sizeBytes, locale)}."
+        }
+
+    /** The pill over the thumbnail while a photo opens: "Opening 4.2 MB, 40%". */
+    fun opening(totalBytes: Long, percent: Int, locale: Locale = Locale.getDefault()): String = when {
+        totalBytes > 0 && percent >= 0 -> "Opening ${SizeFormat.bytes(totalBytes, locale)}, $percent%"
+        totalBytes > 0 -> "Opening ${SizeFormat.bytes(totalBytes, locale)}"
+        else -> "Opening"
+    }
+
+    /** What TalkBack says for the pill. */
+    fun openingSpoken(percent: Int): String = if (percent >= 0) "Opening, $percent percent" else "Opening"
+
+    /** The viewer's title: the day and the time. */
+    fun title(takenMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+        if (takenMs <= 0) "" else DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", locale).format(Instant.ofEpochMilli(takenMs).atZone(zone))
+
+    /** What TalkBack says for a page. */
+    fun pageLabel(isVideo: Boolean, takenMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+        (if (isVideo) "Video" else "Photo") + if (takenMs > 0) ", ${CloudLibraryText.date(takenMs, zone, locale)}" else ""
+}
+
+/** The rows of Info (design 1 B): name, the folder it came from, date taken, size, pixels, when it was backed up, and whether it is on this phone. */
+object CloudInfo {
+    data class Row(val label: String, val value: String)
+
+    fun rows(entry: CloudEntry, place: PhonePlace, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): List<Row> = buildList {
+        add(Row("Name", entry.name))
+        if (entry.folder.isNotBlank()) add(Row("Came from", entry.folder))
+        if (entry.takenMs > 0) add(Row("Taken", CloudViewerText.title(entry.takenMs, zone, locale)))
+        val size = SizeFormat.bytes(entry.size, locale)
+        add(Row("Size", if (entry.width > 0 && entry.height > 0) "$size, ${entry.width} x ${entry.height}" else size))
+        if (entry.atMs > 0) add(Row("Backed up", CloudLibraryText.date(entry.atMs, zone, locale)))
+        add(Row("On this phone", onPhone(place)))
+    }
+
+    fun onPhone(place: PhonePlace): String = when (place) {
+        is PhonePlace.Here -> "Yes, in ${place.folder.trimEnd('/')}"
+        PhonePlace.InTrash -> "Only in Trash on this phone"
+        PhonePlace.NotFound -> "Not found"
+        PhonePlace.NotChecked -> "Not checked"
+    }
+
+    fun olderTitle(count: Int): String = "Older copies in the bucket ($count)"
+
+    /** One older copy: "26 Dec 2026, 3.1 MB". */
+    fun olderRow(entry: CloudEntry, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+        "${CloudLibraryText.date(entry.atMs.takeIf { it > 0 } ?: entry.modifiedMs, zone, locale)}, ${SizeFormat.bytes(entry.size, locale)}"
+}
