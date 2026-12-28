@@ -72,8 +72,25 @@ class CloudViewerModelTest {
     fun offlineAndUnreachableOfferTryAgain() {
         assertEquals(NoticeAction.TRY_AGAIN, notice(OpenWhy.OFFLINE)!!.action)
         assertFalse(notice(OpenWhy.OFFLINE)!!.error)
+        // Saved copies: offline now means not saved on this phone (a saved one opens with no request), never "the saved thumbnail".
+        assertEquals("This photo is not saved on this phone, and the phone is offline. Connect to the internet to open it.", notice(OpenWhy.OFFLINE)!!.text)
+        assertEquals("This video is not saved on this phone, and the phone is offline. Connect to the internet to play it.", notice(OpenWhy.OFFLINE, video = true)!!.text)
         assertEquals("Could not reach the bucket.", notice(OpenWhy.UNREACHABLE)!!.text)
         assertEquals(NoticeAction.TRY_AGAIN, notice(OpenWhy.UNREACHABLE)!!.action)
+    }
+
+    /** Saved copies: a video that played and stopped at a part not saved on this phone says so for that part, never a spinner. */
+    @Test
+    fun aVideoThatStoppedAtAPartNotSavedSaysWhatThatPartNeeds() {
+        val offline = CloudViewerModel.noticeFor(OpenWhy.OFFLINE, null, 0, isVideo = true, sizeBytes = 9_000_000, locale = uk, part = true)!!
+        assertEquals("Needs a connection to play this part.", offline.text)
+        assertEquals(NoticeAction.TRY_AGAIN, offline.action)
+        assertFalse(offline.error)
+        val metered = CloudViewerModel.noticeFor(OpenWhy.NEEDS_METERED, null, 0, isVideo = true, sizeBytes = 9_000_000, locale = uk, part = true)!!
+        assertEquals("Needs your OK for mobile data to play this part.", metered.text)
+        assertEquals("the OK is the mobile data tap", NoticeAction.OPEN_ON_MOBILE_DATA, metered.action)
+        assertFalse(metered.error)
+        assertEquals("a photo has no parts", notice(OpenWhy.OFFLINE)!!.text, CloudViewerModel.noticeFor(OpenWhy.OFFLINE, null, 0, false, 9_000_000, uk, part = true)!!.text)
     }
 
     @Test

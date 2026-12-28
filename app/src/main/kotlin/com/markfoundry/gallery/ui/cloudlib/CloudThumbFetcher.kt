@@ -8,6 +8,8 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.net.Uri
+import android.util.Size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +29,7 @@ import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.memory.MemoryCache
 import coil3.request.Options
+import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.ThumbResult
 import com.markfoundry.gallery.backup.cloud.library.ThumbSource
 import com.markfoundry.gallery.log.Log
@@ -50,6 +53,8 @@ import kotlinx.coroutines.withContext
  * [meteredOk]: this one picture may come over mobile data (the viewer's page whose own file the user allowed); not part of the key, as the
  * picture is the same. [wake]: how many times the screen came back after a stop. A tile asked while it was off got nothing, or the "not now"
  * placeholder, which is never kept ([CloudThumbs.keep]), so the next [wake] asks again; a kept picture comes from memory, as the key is the same.
+ * [phone]: the list says the file is on this phone, so the phone's own file is asked first (docs/CLOUD_BACKUP.md 13.9; a private one is blurred as
+ * any other); part of the key, so a list that learns it draws the tile again from the phone.
  */
 data class CloudThumb(
     val id: String,
@@ -63,10 +68,11 @@ data class CloudThumb(
     val older: Int = 0,
     val meteredOk: Boolean = false,
     val wake: Int = 0,
+    val phone: Boolean = false,
 ) {
     val cacheKey: String
         get() = "cloud:$id@$sizePx" + (if (isPrivate) "~blur" else "") + (if (hasThumb) "" else "~none") + (if (marks != 0) "~m$marks" else "") +
-            (if (older > 0) "~o$older" else "") + "#${paper xor (ink * 31)}"
+            (if (older > 0) "~o$older" else "") + (if (phone) "~p" else "") + "#${paper xor (ink * 31)}"
 }
 
 class CloudThumbKeyer : Keyer<CloudThumb> {
@@ -81,10 +87,12 @@ class LaneGate(val lanes: Int) {
 }
 
 /**
- * Makes a tile of the cloud library: the thumbnail opened in memory by [ThumbSource] (a sealed copy on disk is its business, a plain one never is),
- * decoded scaled, blurred when the entry is private, or the placeholder when the bucket has none, it does not open, or it cannot be had now; then
- * the marks. Nothing is written to disk: the picture lives in the loader's bounded memory cache and is gone with it. A request for a private entry
- * returns the blurred picture or nothing, never the sharp one, whatever the blur does (an exception leaves before anything is returned).
+ * Makes a tile of the cloud library: the phone's own file when the list says it is on this phone ([CloudThumb.phone]), else the thumbnail opened in
+ * memory by [ThumbSource] (a sealed copy on disk is its business, a plain one never is), decoded scaled, blurred when the entry is private, or the
+ * placeholder when the bucket has none, it does not open, or it cannot be had now (a calm "not saved on this phone" one when the phone is offline, on
+ * mobile data or the bucket does not answer); then the marks. Nothing is written to disk: the picture lives in the loader's bounded memory cache and
+ * is gone with it. A request for a private entry returns the blurred picture or nothing, never the sharp one, whatever the blur does (an exception
+ * leaves before anything is returned), from the phone as from the bucket.
  */
 class CloudThumbFetcher(
     private val data: CloudThumb,
@@ -92,20 +100,41 @@ class CloudThumbFetcher(
     private val allowMetered: Boolean,
     private val gate: LaneGate,
     private val awake: () -> Boolean,
+    /** The phone's own thumbnail of a content address, about a size in pixels; null when it cannot be had (the file went meanwhile). */
+    private val phoneThumb: suspend (uri: String, px: Int) -> Bitmap?,
 ) : Fetcher {
     override suspend fun fetch(): FetchResult? {
-        // The lane is held for the request to the bucket only; a tile that scrolls away is cancelled here, in line or in flight.
-        val result = CloudThumbs.fetch(data, gate, awake, source, allowMetered) ?: return null
+        // The phone's own file first, with no lane (no request); a tile that scrolls away is cancelled here, in line or in flight.
+        val answer = CloudThumbs.answer(data, gate, awake, source, allowMetered) ?: return null
+        if (answer is TileAnswer.Phone) {
+            val phone = phoneThumb(answer.uri, ThumbBlur.decodePx(data.sizePx, data.isPrivate))
+            val bitmap = phone?.let { withContext(Dispatchers.Default) { fromPhone(it) } }
+            if (bitmap != null) return ImageFetchResult(image = bitmap.asImage(), isSampled = true, dataSource = DataSource.DISK)
+        }
+        // Not on the phone, or its file could not be read: the bucket's side, as before (the lane is held for the request to the bucket only).
+        val result = (answer as? TileAnswer.Bucket)?.result ?: CloudThumbs.fetch(data, gate, awake, source, allowMetered) ?: return null
         val bitmap = withContext(Dispatchers.Default) { made(result) } ?: return null
         // A picture that is not kept is drawn but never written to the loader's memory cache (Coil skips an image that is not shareable).
         return ImageFetchResult(image = bitmap.asImage(shareable = CloudThumbs.keep(result)), isSampled = false, dataSource = DataSource.NETWORK)
+    }
+
+    /** The phone's picture blurred when the entry is private (only the blurred one is returned), with the marks; null when that fails. */
+    private fun fromPhone(picture: Bitmap): Bitmap? = try {
+        CloudThumbs.finished(data.isPrivate, picture) { blurred(it) }?.let { Art.marked(it, data, damaged = false) }
+    } catch (e: Exception) {
+        Log.w(TAG, "fromPhone: could not make a tile, ${e.javaClass.simpleName}")
+        null
+    } catch (e: OutOfMemoryError) {
+        Log.w(TAG, "fromPhone: out of memory making a tile")
+        null
     }
 
     private fun made(result: ThumbResult): Bitmap? = try {
         var damaged = result is ThumbResult.Damaged
         val picture = when (result) {
             is ThumbResult.Jpeg -> CloudThumbs.finished(data.isPrivate, decode(result.bytes)) { blurred(it) } ?: Art.placeholder(data).also { damaged = true }
-            ThumbResult.None, is ThumbResult.Unavailable, ThumbResult.Damaged -> Art.placeholder(data)
+            is ThumbResult.Unavailable -> if (CloudThumbs.notSaved(result)) Art.notSaved(data) else Art.placeholder(data)
+            ThumbResult.None, ThumbResult.Damaged -> Art.placeholder(data)
         }
         Art.marked(picture, data, damaged)
     } catch (e: Exception) {
@@ -133,8 +162,10 @@ class CloudThumbFetcher(
         private val allowMetered: Boolean,
         private val gate: LaneGate,
         private val awake: () -> Boolean,
+        private val phoneThumb: suspend (uri: String, px: Int) -> Bitmap?,
     ) : Fetcher.Factory<CloudThumb> {
-        override fun create(data: CloudThumb, options: Options, imageLoader: ImageLoader): Fetcher = CloudThumbFetcher(data, source, allowMetered, gate, awake)
+        override fun create(data: CloudThumb, options: Options, imageLoader: ImageLoader): Fetcher =
+            CloudThumbFetcher(data, source, allowMetered, gate, awake, phoneThumb)
     }
 
     private companion object {
@@ -145,15 +176,42 @@ class CloudThumbFetcher(
 /** What is drawn on a tile with the platform's canvas: the placeholder's glyph and the marks. Shapes are in hundredths of the tile. */
 private object Art {
     private const val SCRIM = 0x8C000000.toInt()
+
+    /** The glyph of a tile not saved on this phone, dimmed (about 40%): it is calm, not an error. */
+    private const val NOT_SAVED_ALPHA = 102
     private const val LOST_SCRIM = 0x73000000
     private const val MIN_MARKED_PX = 128
 
-    fun placeholder(data: CloudThumb): Bitmap {
+    /** The calm tile of an item not saved on this phone while the bucket cannot be read: the placeholder's glyph dimmed, and a small cloud crossed out. */
+    fun notSaved(data: CloudThumb): Bitmap {
+        val bitmap = placeholder(data, NOT_SAVED_ALPHA)
+        val canvas = Canvas(bitmap)
+        val unit = bitmap.width / 100f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = data.ink }
+        canvas.drawCircle(74 * unit, 82 * unit, 4 * unit, paint)
+        canvas.drawCircle(80 * unit, 78 * unit, 5.5f * unit, paint)
+        canvas.drawCircle(86 * unit, 82 * unit, 4 * unit, paint)
+        canvas.drawRect(74 * unit, 82 * unit, 86 * unit, 86 * unit, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeCap = Paint.Cap.ROUND
+        paint.color = data.paper
+        paint.strokeWidth = 3.5f * unit
+        canvas.drawLine(70 * unit, 72 * unit, 90 * unit, 90 * unit, paint)
+        paint.color = data.ink
+        paint.strokeWidth = 1.5f * unit
+        canvas.drawLine(70 * unit, 72 * unit, 90 * unit, 90 * unit, paint)
+        return bitmap
+    }
+
+    fun placeholder(data: CloudThumb, glyphAlpha: Int = 255): Bitmap {
         val side = CloudThumbs.placeholderPx(data.sizePx)
         val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.drawColor(data.paper)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = data.ink }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = data.ink
+            alpha = glyphAlpha
+        }
         val unit = side / 100f
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = 4 * unit
@@ -268,6 +326,14 @@ object CloudThumbs {
      */
     fun keep(result: ThumbResult): Boolean = result !is ThumbResult.Unavailable
 
+    /**
+     * Whether "not now" means the picture is not saved on this phone while the bucket cannot be read (offline, mobile data not allowed, the bucket
+     * does not answer): the calm "not saved" tile, not the plain placeholder. A saved one would have opened with no request.
+     */
+    fun notSaved(result: ThumbResult): Boolean = result is ThumbResult.Unavailable && result.why in NOT_SAVED
+
+    private val NOT_SAVED = setOf(OpenWhy.OFFLINE, OpenWhy.NEEDS_METERED, OpenWhy.UNREACHABLE)
+
     /** Requests to the bucket at once: 4 on an unmetered network, 2 on mobile data once the user allowed it. */
     fun lanes(allowMetered: Boolean): Int = if (allowMetered) 2 else 4
 
@@ -295,6 +361,23 @@ object CloudThumbs {
         if (!thumb.hasThumb) return ThumbResult.None
         return gate.run { if (awake()) source.jpeg(thumb.id, allowMetered || thumb.meteredOk) else null }
     }
+
+    /**
+     * What a tile is made of: the phone's own file when the list says it is on this phone and the phone still has it ([ThumbSource.onPhone]: no lane,
+     * no request), else [fetch]. Nothing is asked while the screen is off. Only a row the list marks on this phone asks the phone, so no tile waits
+     * behind the session's first look at the phone's library unless it is on it.
+     */
+    suspend fun answer(thumb: CloudThumb, gate: LaneGate, awake: () -> Boolean, source: ThumbSource, allowMetered: Boolean): TileAnswer? {
+        if (thumb.phone && awake()) source.onPhone(thumb.id)?.let { return TileAnswer.Phone(it) }
+        return fetch(thumb, gate, awake, source, allowMetered)?.let { TileAnswer.Bucket(it) }
+    }
+}
+
+/** What a tile is made of: the phone's own file ([uri], a content address) or what the bucket's side answered. */
+sealed interface TileAnswer {
+    data class Phone(val uri: String) : TileAnswer
+
+    data class Bucket(val result: ThumbResult) : TileAnswer
 }
 
 /**
@@ -309,7 +392,7 @@ fun rememberCloudImageLoader(thumbs: ThumbSource, allowMetered: Boolean, epoch: 
         ImageLoader.Builder(context)
             .components {
                 add(CloudThumbKeyer())
-                add(CloudThumbFetcher.Factory(thumbs, allowMetered, LaneGate(CloudThumbs.lanes(allowMetered)), awake))
+                add(CloudThumbFetcher.Factory(thumbs, allowMetered, LaneGate(CloudThumbs.lanes(allowMetered)), awake, phoneThumbs(context.applicationContext)))
             }
             .memoryCache { MemoryCache.Builder().maxSizeBytes(MEMORY_BYTES).build() }
             .diskCache(null)
@@ -320,6 +403,23 @@ fun rememberCloudImageLoader(thumbs: ThumbSource, allowMetered: Boolean, epoch: 
 }
 
 private const val MEMORY_BYTES = 24L * 1024 * 1024
+
+/** The phone's own thumbnail of a library file (Android's, from its content address), off the main thread; null when it cannot be read now. */
+private fun phoneThumbs(app: android.content.Context): suspend (String, Int) -> Bitmap? = { uri, px ->
+    withContext(Dispatchers.IO) {
+        try {
+            val made = app.contentResolver.loadThumbnail(Uri.parse(uri), Size(px, px), null)
+            // The marks and the blur draw on it: a picture in the GPU's memory is copied into software memory first.
+            if (made.config == Bitmap.Config.HARDWARE) made.copy(Bitmap.Config.ARGB_8888, false) else made
+        } catch (e: java.io.IOException) {
+            null
+        } catch (e: SecurityException) {
+            null
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+}
 
 /** How many times this screen came back after a stop (0 until the first): the [CloudThumb.wake] of its tiles. */
 @Composable

@@ -47,6 +47,8 @@ data class ViewerFacts(
     val isPrivate: Boolean,
     val hasThumb: Boolean,
     val lost: Boolean,
+    /** The list says the file is on this phone: the page and its poster are asked of the phone first. */
+    val onPhone: Boolean = false,
 ) {
     companion object {
         /** An item neither the list nor the entries name: shown as missing, and nothing is asked of the bucket for it. */
@@ -64,7 +66,7 @@ data class ViewerFacts(
         fun of(rows: LibraryRows?, id: String): ViewerFacts? {
             val i = rows?.indexOf(id) ?: return null
             if (i < 0) return null
-            return ViewerFacts(rows.isVideo(i), rows.sizeBytes(i), rows.width(i), rows.height(i), rows.takenMs(i), rows.isPrivate(i), rows.hasThumb(i), rows.lost(i))
+            return ViewerFacts(rows.isVideo(i), rows.sizeBytes(i), rows.width(i), rows.height(i), rows.takenMs(i), rows.isPrivate(i), rows.hasThumb(i), rows.lost(i), rows.onPhone(i))
         }
     }
 }
@@ -82,15 +84,36 @@ object CloudViewerModel {
 
     /**
      * The notice for a failure to open (a photo, or a video that stopped), or null when nothing is to be said ([OpenWhy.CLOSED]: the viewer was left).
-     * [sizeBytes] is the file's size, for the mobile data question; [needBytes] how much more room it needs.
+     * [sizeBytes] is the file's size, for the mobile data question; [needBytes] how much more room it needs. [part]: a video that played and stopped
+     * at a part not saved on this phone (what is saved plays with no request; the rest needs the network).
      */
-    fun noticeFor(why: OpenWhy, refused: CloudWhy?, needBytes: Long, isVideo: Boolean, sizeBytes: Long, locale: Locale = Locale.getDefault()): ViewerNotice? = when (why) {
+    fun noticeFor(
+        why: OpenWhy,
+        refused: CloudWhy?,
+        needBytes: Long,
+        isVideo: Boolean,
+        sizeBytes: Long,
+        locale: Locale = Locale.getDefault(),
+        part: Boolean = false,
+    ): ViewerNotice? = when (why) {
         OpenWhy.CLOSED -> null
         OpenWhy.DAMAGED -> ViewerNotice(CloudViewerText.DAMAGED)
         OpenWhy.MISSING -> ViewerNotice(CloudViewerText.MISSING)
         OpenWhy.NO_ROOM -> ViewerNotice(CloudViewerText.noRoom(isVideo, needBytes, locale))
-        OpenWhy.OFFLINE -> ViewerNotice(CloudViewerText.OFFLINE, NoticeAction.TRY_AGAIN, error = false)
-        OpenWhy.NEEDS_METERED -> ViewerNotice(CloudViewerText.metered(isVideo, sizeBytes, locale), NoticeAction.OPEN_ON_MOBILE_DATA, error = false)
+        OpenWhy.OFFLINE -> ViewerNotice(
+            when {
+                isVideo && part -> CloudViewerText.PART_OFFLINE
+                isVideo -> CloudViewerText.VIDEO_OFFLINE
+                else -> CloudViewerText.PHOTO_OFFLINE
+            },
+            NoticeAction.TRY_AGAIN,
+            error = false,
+        )
+        OpenWhy.NEEDS_METERED -> ViewerNotice(
+            if (isVideo && part) CloudViewerText.PART_METERED else CloudViewerText.metered(isVideo, sizeBytes, locale),
+            NoticeAction.OPEN_ON_MOBILE_DATA,
+            error = false,
+        )
         OpenWhy.UNREACHABLE -> ViewerNotice(CloudViewerText.UNREACHABLE, NoticeAction.TRY_AGAIN)
         OpenWhy.BAD_ANSWERS -> ViewerNotice(CloudViewerText.BAD_ANSWERS)
         OpenWhy.REFUSED -> ViewerNotice(
@@ -130,7 +153,11 @@ object CloudViewerModel {
 object CloudViewerText {
     const val DAMAGED = "This copy does not pass its check. It may be damaged, or not from this backup. Nothing was shown."
     const val MISSING = "This file is not in the bucket any more."
-    const val OFFLINE = "Offline. This is the saved thumbnail."
+    // Saved copies (docs/CLOUD_BACKUP.md 13.9): what was opened opens again offline; these are for what is not saved on this phone.
+    const val PHOTO_OFFLINE = "This photo is not saved on this phone, and the phone is offline. Connect to the internet to open it."
+    const val VIDEO_OFFLINE = "This video is not saved on this phone, and the phone is offline. Connect to the internet to play it."
+    const val PART_OFFLINE = "Needs a connection to play this part."
+    const val PART_METERED = "Needs your OK for mobile data to play this part."
     const val UNREACHABLE = "Could not reach the bucket."
     const val BAD_ANSWERS = "This bucket's answers cannot be used to open files."
     const val REFUSED = "The bucket cannot be used now."

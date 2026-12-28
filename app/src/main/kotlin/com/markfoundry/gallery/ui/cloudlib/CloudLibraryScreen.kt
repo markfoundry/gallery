@@ -417,7 +417,7 @@ private fun tileSource(
             } else {
                 val thumb = CloudThumb(
                     rows.id(row), px, rows.isPrivate(row), rows.isVideo(row), rows.hasThumb(row), paper, ink,
-                    marks = CloudThumbs.marksOf(rows.onPhone(row), rows.lost(row)), older = rows.olderCount(row), wake = wake,
+                    marks = CloudThumbs.marksOf(rows.onPhone(row), rows.lost(row)), older = rows.olderCount(row), wake = wake, phone = rows.onPhone(row),
                 )
                 data(thumb).memoryCacheKey(thumb.cacheKey).diskCachePolicy(CachePolicy.DISABLED)
             }

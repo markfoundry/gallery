@@ -46,7 +46,7 @@ class CloudThumbsTest {
         val others = listOf(
             base.copy(id = testId(2)), base.copy(sizePx = 320), base.copy(isPrivate = true), base.copy(hasThumb = false),
             base.copy(marks = CloudThumbs.MARK_PHONE), base.copy(marks = CloudThumbs.MARK_LOST), base.copy(older = 2), base.copy(older = 3),
-            base.copy(paper = 0x33), base.copy(ink = 0x44),
+            base.copy(paper = 0x33), base.copy(ink = 0x44), base.copy(phone = true),
         )
         assertEquals("every part of the request is in the key", others.size + 1, (others + base).map { it.cacheKey }.toSet().size)
     }
@@ -64,11 +64,71 @@ class CloudThumbsTest {
         val grid = source("ui/cloudlib/CloudLibraryScreen.kt")
         assertTrue("the grid's tiles carry the returns", grid.contains("val wake = rememberReturns()") && grid.contains("remember(tiles, loader, paper, ink, wake,") && grid.contains("wake = wake,"))
         val viewer = source("ui/cloudlib/CloudViewer.kt")
-        assertEquals("every poster of the viewer carries its returns", 3, Regex("""CloudThumb\(id, POSTER_PX, [^\n]*wake = returns\)""").findAll(viewer).count())
+        assertEquals("every poster of the viewer carries its returns", 3, Regex("""CloudThumb\(id, POSTER_PX, [^\n]*wake = returns, phone = facts.onPhone\)""").findAll(viewer).count())
         assertEquals(3, Regex("""remember\(id, facts, paper, ink[^)]*, returns\)""").findAll(viewer).count())
     }
 
     private fun source(rel: String) = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == rel }.second)
+
+    /** A source whose bucket side fails the test when asked, and whose phone has [uri] for every id (null: not on the phone). */
+    private class PhoneSource(private val uri: String?, private val bucket: ThumbResult? = null) : ThumbSource {
+        val phoneAsks = AtomicInteger()
+        val jpegs = AtomicInteger()
+
+        override suspend fun jpeg(id: String, allowMetered: Boolean): ThumbResult {
+            jpegs.incrementAndGet()
+            return bucket ?: throw AssertionError("the bucket was asked for a tile the phone has")
+        }
+
+        override suspend fun onPhone(id: String): String? {
+            phoneAsks.incrementAndGet()
+            return uri
+        }
+    }
+
+    /**
+     * Saved copies (docs/CLOUD_BACKUP.md 13.9): a tile the list marks on this phone is made from the phone's own file, with no lane and no request to
+     * the bucket; one not marked never asks the phone (no tile waits behind the session's first look at the library); one whose file went is the
+     * bucket's again; nothing is asked while the screen is off.
+     */
+    @Test
+    fun aTileOnThisPhoneIsMadeFromThePhonesFileWithNoLaneAndNoRequest() = runBlocking {
+        val uri = "content://media/external/images/media/7"
+        val phone = PhoneSource(uri)
+        val gate = LaneGate(1)
+        // Every lane is held: the phone's answer needs none.
+        val held = CompletableDeferred<Unit>()
+        val holder = launch(Dispatchers.Default) { gate.run { held.await() } }
+        delay(50)
+        assertEquals(TileAnswer.Phone(uri), withTimeout(2_000) { CloudThumbs.answer(base.copy(phone = true), gate, { true }, phone, false) })
+        assertEquals(0, phone.jpegs.get())
+        held.complete(Unit)
+        holder.join()
+        val notMarked = PhoneSource(uri, ThumbResult.None)
+        assertEquals(TileAnswer.Bucket(ThumbResult.None), CloudThumbs.answer(base, gate, { true }, notMarked, false))
+        assertEquals("a tile the list does not mark never asks the phone", 0, notMarked.phoneAsks.get())
+        val gone = PhoneSource(null, ThumbResult.None)
+        assertEquals(TileAnswer.Bucket(ThumbResult.None), CloudThumbs.answer(base.copy(phone = true), gate, { true }, gone, false))
+        assertEquals(1, gone.jpegs.get())
+        val off = PhoneSource(uri)
+        assertNull(CloudThumbs.answer(base.copy(phone = true), gate, { false }, off, false))
+        assertEquals(0, off.phoneAsks.get())
+        val fetcher = source("ui/cloudlib/CloudThumbFetcher.kt")
+        assertTrue("a private tile from the phone is blurred as one from the bucket", fetcher.contains("CloudThumbs.finished(data.isPrivate, picture) { blurred(it) }"))
+        assertTrue("the fetcher asks this first", fetcher.contains("val answer = CloudThumbs.answer(data, gate, awake, source, allowMetered) ?: return null"))
+        assertTrue("the grid's tiles carry the list's mark", source("ui/cloudlib/CloudLibraryScreen.kt").contains("phone = rows.onPhone(row),"))
+    }
+
+    /** Saved copies: a tile not saved on this phone while the bucket cannot be read is the calm "not saved" tile; other answers keep their own. */
+    @Test
+    fun aTileNotSavedWhileTheBucketCannotBeReadIsTheCalmNotSavedTile() {
+        for (why in OpenWhy.entries) {
+            val calm = why == OpenWhy.OFFLINE || why == OpenWhy.NEEDS_METERED || why == OpenWhy.UNREACHABLE
+            assertEquals(why.name, calm, CloudThumbs.notSaved(ThumbResult.Unavailable(why)))
+        }
+        for (answer in listOf(ThumbResult.None, ThumbResult.Damaged, ThumbResult.Jpeg(ByteArray(4)))) assertFalse(CloudThumbs.notSaved(answer))
+        assertTrue(source("ui/cloudlib/CloudThumbFetcher.kt").contains("is ThumbResult.Unavailable -> if (CloudThumbs.notSaved(result)) Art.notSaved(data) else Art.placeholder(data)"))
+    }
 
     @Test
     fun aPrivateTileNeverSharesAKeyWithASharpOne() {
