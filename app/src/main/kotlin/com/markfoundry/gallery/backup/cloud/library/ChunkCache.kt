@@ -10,7 +10,8 @@ import kotlin.math.abs
 /**
  * Decrypted chunks of the one original that is open now (a video), in a folder of its own, `cache/cloud-open/<random>/` (design sections 3.3 and 4):
  * one file per chunk, at most [capBytes] in all; when more come in, the chunks **farthest from the playhead** go first. [close] deletes the folder (the
- * viewer moved on or closed); [sweep] deletes every such folder (app start, for a killed process; Stop using). The plain bytes live nowhere else on disk.
+ * viewer moved on or closed); [sweepOnce] deletes what a killed process left (app start, and before a process's first folder in any case); [sweep]
+ * deletes every such folder (Stop using). The plain bytes live nowhere else on disk.
  */
 class ChunkCache(root: File, private val capBytes: Long) : AutoCloseable {
     val dir: File = newFolder(root)
@@ -80,10 +81,21 @@ class ChunkCache(root: File, private val capBytes: Long) : AutoCloseable {
         /** `min(512 MB, free space - 1 GB)`: what a video may hold now (it may be below what it needs: the caller refuses then). */
         fun capFor(freeBytes: Long): Long = minOf(MAX_BYTES, freeBytes - RESERVE_BYTES)
 
-        /** A new folder of its own under [root], with a random name. */
-        fun newFolder(root: File): File = File(root, CloudKeys.hex(com.markfoundry.gallery.vault.Rng.bytes(16)))
+        private val swept = HashSet<String>()
 
-        /** Every folder of what was open (app start: a killed process left it; Stop using). */
+        /** A new folder of its own under [root], with a random name. The first one of a process clears what a killed process left in [root]. */
+        fun newFolder(root: File): File = synchronized(swept) {
+            sweepOnce(root)
+            File(root, CloudKeys.hex(com.markfoundry.gallery.vault.Rng.bytes(16)))
+        }
+
+        /**
+         * App start: every folder a killed process left in [root] is deleted. Once per process, and never after its first folder (that one
+         * waits for it), so it may run on a thread of its own at start without deleting what was opened since.
+         */
+        fun sweepOnce(root: File) = synchronized(swept) { if (swept.add(root.absolutePath)) sweep(root) }
+
+        /** Every folder of what was open (Stop using; [sweepOnce] at app start). */
         fun sweep(root: File) {
             root.deleteRecursively()
         }

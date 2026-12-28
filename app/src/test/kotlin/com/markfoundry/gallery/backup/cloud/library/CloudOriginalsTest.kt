@@ -329,7 +329,8 @@ class CloudOriginalsTest {
     @Test
     fun aPhoneThatCannotKeepWhatIsOpenedSaysNoRoomNotTryAgain() {
         val id = put(1, plain(3 * c))
-        // A file where the folder should be: nothing can be made under it, as on a full or failing storage.
+        // A file where the folder should be (after the start sweep, which would clear it): nothing can be made under it, as on a full or failing storage.
+        ChunkCache.sweepOnce(openRoot)
         openRoot.parentFile!!.mkdirs()
         openRoot.writeBytes(ByteArray(1))
         val photo = photo(originals(inMemoryMax = c.toLong()), id) as OpenResult.Failed

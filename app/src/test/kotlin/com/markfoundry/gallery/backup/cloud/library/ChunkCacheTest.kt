@@ -65,6 +65,25 @@ class ChunkCacheTest {
     }
 
     @Test
+    fun whatAKilledProcessLeftGoesBeforeTheFirstFolderAndAStartSweepNeverTakesOneOpenedSince() {
+        val left = File(root, "0123456789abcdef0123456789abcdef").apply { mkdirs() }
+        File(left, "c0").writeBytes(chunk(0))
+        val a = ChunkCache(root, 100)
+        assertFalse("a killed process's chunks are gone before the first folder", left.exists())
+        a.put(0, chunk(0), 10, 0)
+        ChunkCache.sweepOnce(root)
+        assertTrue("a start sweep that comes late keeps what is open", a.dir.exists() && a.has(0))
+        val other = File(tmp.newFolder(), "cloud-open")
+        File(other, "0123456789abcdef0123456789abcdef").mkdirs()
+        ChunkCache.sweepOnce(other)
+        assertFalse("app start clears it before anything opens", other.exists())
+        val b = ChunkCache(other, 100)
+        b.put(0, chunk(0), 10, 0)
+        ChunkCache(other, 100)
+        assertTrue("one sweep per process", b.dir.exists())
+    }
+
+    @Test
     fun aVideoMayHoldAtMostHalfAGigabyteAndNeverTheLastGigabyteOfFreeSpace() {
         val gb = 1L shl 30
         assertEquals(ChunkCache.MAX_BYTES, ChunkCache.capFor(10 * gb))
