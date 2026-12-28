@@ -1088,10 +1088,11 @@ copies" in `cloud-media`, `PRIVACY.md` and the policy, the Privacy page's senten
 fails as an unreachable bucket's does, and is counted). A photo opened once (`repo.json`, `k`, two ranged reads) was kept as
 `cache/cloud-media/<stamp>/<id>`, `<id>.map` and `index` (20,558 bytes, one item). With the bucket down and the app killed and started again,
 the saved list and thumbnails showed under "Could not reach the bucket" (one refused request, the list's refresh) and **the photo opened with no
-request at all**; a photo never opened asked once (the repository check, refused) and its page said "Could not reach the bucket. / Try again"
-(read from the screen's hierarchy: the emulator's screenshots of the viewer went black from there, its frames taking up to 19 s, so the rendering
-was not judged). The 8-second video played to its end with the bucket up (two ranged reads), and with the bucket down and the app started
-again **it played to its end again with no request** (two items, 122,184 bytes). The harness's `clean`, which forgets the destination through
+request at all**. On a photo never opened, one refused request came in that window (the repository check) and the page's hierarchy said
+"Could not reach the bucket. / Try again" (the emulator's screenshots of the viewer were black from there on, so its rendering was not
+judged). The 8-second video, with the bucket up, read two ranges; its page's hierarchy then showed 0:08 of 0:08 and a Play button. With the
+bucket down and the app started again, the same page reached 0:08 of 0:08 again **with no request**, and the saved copies were two items,
+122,184 bytes. The `down` probe leaves Wi-Fi up, so the network rule would have let a request through: none was made. The harness's `clean`, which forgets the destination through
 `CloudStores.forget`, left no `cache/cloud-media` and no `cache/cloud-thumbs`. Not seen: the cap and the counts on a screen (no row yet), a
 sweep at start or after a day (the clock), Android taking the cache back, the phone's own copy shown (no screen asks `onPhone` yet).
 
