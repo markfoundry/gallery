@@ -1020,7 +1020,7 @@ a video plays from memory and from the sealed copies, and needs no free space to
   its file is in the library with the row's size and modified time (a restored file, whose own id is another), or the id a backup would give a
   library file now is `<id>`. Then its row is read again: gone, edited (another size or time) or in Trash, and it is not the object. A test
   holds these tiers equal to `LocalMatch.isHereCheaply` on random libraries and ledgers. The library and the ledger are read together, and read
-  again once that look is 20 seconds old (below).
+  again in the background once that look is 20 seconds old (below).
 - `ThumbSource.onPhone(id)` and `OriginalOpener.onPhone(id)` answer the file's content address (no request); see "Not done here" for the
   variants the screens use.
 - A private folder's file is its own copy like any other: the screens keep a private tile and page covered whatever the source, and the engine
@@ -1032,10 +1032,13 @@ a video plays from memory and from the sealed copies, and needs no free space to
   (`SealedStore.of`: one per stamp per process, so every screen and video shares what is open and what is kept) and the phone's copies;
   `thumbs(context, reader, takenOf)` the same phone's copies and the rows' dates (none until the screens pass them). One `SessionPhone` a
   session, made at the first question and holding the session only weakly, for the copies and, through `CloudCaches.localMatch`, for the
-  library's marks and Info: one look at the library and the ledger, read again at the first question once it is 20 seconds old
-  (`SessionPhone.FRESH_MS`, on a clock that only goes forward), so a restore that finished while the library stays open is seen; a look that
-  failed is not kept; each file's id is made once a session (it is of the file's key, size and modified time, so it stays true). Nothing of it
-  throws for a phone, a ledger or a session that cannot answer now (a closed session's `InterruptedIOException`): it is not on the phone.
+  library's marks and Info: one look at the library and the ledger, every file's id made and the copies and marks made of it on the reading
+  thread. Only the very first look is waited for. Once it is 20 seconds old (`SessionPhone.FRESH_MS`, on a clock that only goes forward) a
+  question still answers from it at once and starts one read again on a low-priority daemon thread, which replaces it when done, so a restore
+  that finished while the library stays open is seen; a read again that fails keeps the look in use and is tried once due again. The marks and
+  Info read a due look again themselves, unless a read is going on, which they never wait for. Each file's id is made once a session (it is of
+  the file's key, size and modified time, so it stays true). Nothing of it throws for a phone, a ledger or a session that cannot answer now (a
+  closed session's `InterruptedIOException`): it is not on the phone.
 - **Sweeps.** A library visit (each `originals`) drops the copies of other stamps (another key or place: a Stop using cut short) and sweeps, on a
   thread of its own. App start sweeps each stamp's folder on its own: no key is at hand there, so none is known to be in use, and none removes
   another's (the store's first use no longer drops other stamps; a visit does).
@@ -1139,9 +1142,9 @@ without it).
   answer null, not on the phone, for an `IOException`, a `SecurityException` or `LedgerFull`; the `LocalMatch` it gives has every id made already,
   so the marks and Info it answers later make none.
 - **A look that ages.** The library and the ledger were read once a session, so a restore that finished while the library stayed open never got its
-  marks, and its files' tiles and pages went to the bucket. A look now answers for 20 seconds, then the next question reads both again (a clock, not
-  a `refresh()`: nothing in the screens has to call it); the ids stay. The screens keep the `LocalMatch` of a visit, so the marks follow at the next
-  read of the list.
+  marks, and its files' tiles and pages went to the bucket. A look now answers for 20 seconds, then is read again (in the background since, below; a
+  clock, not a `refresh()`: nothing in the screens has to call it); the ids stay. The screens keep the `LocalMatch` of a visit, so the marks follow
+  at the next read of the list.
 - **A failed look is not kept.** `PhoneCopies` kept "nothing on the phone" for the session after one failure (MediaStore busy a moment): only a look
   that succeeded is kept now.
 - **The counts sweep first.** A copy past its time was counted, and shown, by a process that lived past its day: `savedOf` sweeps first (never an
@@ -1159,6 +1162,13 @@ without it).
   store taking no write, a cleared one emptied of it); a folder that would not move deleted after the lock; another call's folder set aside left to
   it, another process's deleted; binary caps. 37 mutants, all red: 29 of these fixes, and 8 earlier ones whose only red test changed (two of them,
   which named the removed `savedAll`, written again).
+- **A rescan that held the tiles** (after the second round). The per-file look-up (`onPhone`, for tiles and pages) waited, past 20 seconds, for a
+  whole read of the library and the ledger: on a library of 9,000, every 20 seconds while scrolling. A look that aged now answers at once while one
+  read again, on a low-priority daemon thread, replaces it (a failed one keeps it); only the very first look waits. The marks and Info read a due
+  look again themselves, never behind one they did not start. Tests: a due look answering at once with one read again, also past another 20 seconds,
+  and the restored file seen once that read is done; the marks' own read, shared by the copies; a failed read again keeping the look and tried once
+  due; a read again stuck in the phone holding no question and no mark; two first questions reading once; the read again's thread. 16 mutants of
+  it, all red.
 
 **Only a phone can confirm.** A sparse file on One UI's file system (the bytes counted are the map's either way); Android taking back cache
 files under storage pressure while a video plays (a miss, fetched again); how much the last week's thumbnails save over real latency.
