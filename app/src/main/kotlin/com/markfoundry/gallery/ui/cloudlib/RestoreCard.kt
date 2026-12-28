@@ -20,7 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -126,8 +125,6 @@ fun RestoreCard(
 ) {
     val state by restore.state.collectAsStateWithLifecycle()
     val locale = LocalConfiguration.current.locales[0]
-    val context = LocalContext.current
-    val tapCheck = remember(restore) { RestoreTapCheck.of(context, restore) }
     // Why the last Continue changed nothing (a network the restore may not use); gone with the next change of the card.
     var held by remember(state.status) { mutableStateOf<String?>(null) }
     val page = RestoreCardPage.of(state, locale, canOpenBackup = onOpenBackup != null) ?: return
@@ -167,13 +164,13 @@ fun RestoreCard(
                                 when (action) {
                                     RestoreAction.STOP -> restore.stop()
                                     RestoreAction.CONTINUE -> {
-                                        held = tapCheck?.network(state.allowMetered, atStart = false)
+                                        held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)
                                         if (held == null) restore.continueNow()
                                     }
                                     RestoreAction.CLEAR -> restore.clear()
                                     RestoreAction.SHOW_THEM -> onShowFailed()
                                     RestoreAction.TRY_AGAIN -> {
-                                        held = tapCheck?.network(state.allowMetered, atStart = false)
+                                        held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)
                                         if (held == null) restore.retryFailed()
                                     }
                                     RestoreAction.OPEN_BACKUP -> onOpenBackup?.invoke()

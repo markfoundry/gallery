@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
 import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
@@ -39,13 +39,13 @@ object RestoreText {
     const val CONTINUE_OFFLINE = "This phone is offline. Connect it to the internet to go on."
 
     /**
-     * Why a restore cannot start or go on over [link] now, or null when it may: an unmetered network, or any network when mobile data was allowed for
-     * it ([allowMetered], the sheet's switch or the restore's own). [atStart]: the sheet's Restore; else the card's Continue.
+     * The words for why a restore cannot start or go on now ([RestoreQueue.networkNow]: the network against the sheet's switch or the restore's own),
+     * or null when it may. [atStart]: the sheet's Restore; else the card's Continue or Try again.
      */
-    fun network(link: Link, allowMetered: Boolean, atStart: Boolean): String? = when (link) {
-        Link.UNMETERED -> null
-        Link.METERED -> if (allowMetered) null else if (atStart) ON_MOBILE_DATA else CONTINUE_ON_MOBILE_DATA
-        Link.NONE -> if (atStart) OFFLINE_NOW else CONTINUE_OFFLINE
+    fun network(refusal: RestoreNetwork?, atStart: Boolean): String? = when (refusal) {
+        null -> null
+        RestoreNetwork.NEEDS_UNMETERED -> if (atStart) ON_MOBILE_DATA else CONTINUE_ON_MOBILE_DATA
+        RestoreNetwork.OFFLINE -> if (atStart) OFFLINE_NOW else CONTINUE_OFFLINE
     }
 
     /** The destination does not open as the restore's run would open it ([why]: the backup's refusal; null: its saved settings could not be read). */

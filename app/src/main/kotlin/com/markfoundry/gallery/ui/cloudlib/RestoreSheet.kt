@@ -89,36 +89,31 @@ data class RestoreSheetPage(
 }
 
 /**
- * What the sheet and the card ask at a tap, before anything is queued, on the phone's own queue: the network now (through [DeviceLink], the one way
- * the app reads it) against the restore's rule, and, for a new restore, whether the destination opens as the run will open it
- * (`RestoreScheduler.begin` would otherwise give up with no word on screen). The words come from [RestoreText]; null: go on.
+ * What the sheet asks at Restore on the phone's own queue, after the network ([RestoreQueue.networkNow]) and before anything is queued: whether the
+ * destination opens as the run will open it (`RestoreScheduler.begin` would otherwise give up with no word on screen). The words come from
+ * [RestoreText]; null: go on.
  */
-class RestoreTapCheck(private val context: Context) {
-    fun network(allowMetered: Boolean, atStart: Boolean): String? = RestoreText.network(DeviceLink.now(context), allowMetered, atStart)
-
-    suspend fun beforeStart(allowMetered: Boolean): String? {
-        network(allowMetered, atStart = true)?.let { return it }
-        return withContext(Dispatchers.IO) {
-            val session = Job()
-            try {
-                val opened = RestoreWiring.open(context.applicationContext, CoroutineScope(session + Dispatchers.IO)) { DeviceLink.now(context) }
-                (opened as? RestoreOpen.Cannot)?.let { RestoreText.cannotBegin(it.why) }
-            } finally {
-                // Closes the session: its keys are wiped at once.
-                session.cancel()
-            }
+class RestoreBeginCheck(private val context: Context) {
+    suspend fun cannotBegin(): String? = withContext(Dispatchers.IO) {
+        val session = Job()
+        try {
+            val opened = RestoreWiring.open(context.applicationContext, CoroutineScope(session + Dispatchers.IO)) { DeviceLink.now(context) }
+            (opened as? RestoreOpen.Cannot)?.let { RestoreText.cannotBegin(it.why) }
+        } finally {
+            // Closes the session: its keys are wiped at once.
+            session.cancel()
         }
     }
 
     companion object {
         /** Only the phone's queue is asked; a demo or a test queue answers for itself. */
-        fun of(context: Context, restore: RestoreQueue): RestoreTapCheck? = if (restore is PhoneRestoreQueue) RestoreTapCheck(context.applicationContext) else null
+        fun of(context: Context, restore: RestoreQueue): RestoreBeginCheck? = if (restore is PhoneRestoreQueue) RestoreBeginCheck(context.applicationContext) else null
     }
 }
 
 /**
  * The restore sheet (design 1 C) for the object [ids] the user chose: the facts scroll, Restore and Cancel stay in reach, and the mobile data switch is
- * off each time it opens. Restore first asks the network and the destination ([RestoreTapCheck]): when either says no, the words stay in the sheet
+ * off each time it opens. Restore first asks the network and the destination ([RestoreBeginCheck]): when either says no, the words stay in the sheet
  * and nothing is queued. Otherwise it queues the ids and closes the sheet; when the queue refuses it now (a backup began meanwhile) the sheet reads
  * the facts again and says why. [onStopBackup] is the Stop of "A backup is going".
  */
@@ -128,7 +123,7 @@ fun RestoreSheet(restore: RestoreQueue, ids: List<String>, onDismiss: () -> Unit
     val locale = LocalConfiguration.current.locales[0]
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val tapCheck = remember(restore) { RestoreTapCheck.of(context, restore) }
+    val beginCheck = remember(restore) { RestoreBeginCheck.of(context, restore) }
     var again by remember { mutableIntStateOf(0) }
     var mobileData by remember(ids) { mutableStateOf(false) }
     // Why the last tap on Restore queued nothing (the network, the destination), until the next tap.
@@ -176,16 +171,22 @@ fun RestoreSheet(restore: RestoreQueue, ids: List<String>, onDismiss: () -> Unit
                         }
                     }
                     for (note in p.footnotes) Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    notStarted?.let { why ->
-                        Text(why, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                    }
                 }
+            }
+            // Outside the scrolled facts, beside the button: at a large font the end of the facts is off screen, and the tap must show its answer.
+            notStarted?.let { why ->
+                Text(
+                    why,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = Spacing.sm).semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
             Button(
                 onClick = {
                     starting = true
                     scope.launch {
-                        val why = tapCheck?.beforeStart(mobileData)
+                        val why = RestoreText.network(restore.networkNow(mobileData), atStart = true) ?: beginCheck?.cannotBegin()
                         starting = false
                         notStarted = why
                         if (why == null) {

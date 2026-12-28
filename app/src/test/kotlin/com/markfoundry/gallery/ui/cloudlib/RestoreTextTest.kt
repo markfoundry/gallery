@@ -1,8 +1,8 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
+import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
@@ -129,20 +129,14 @@ class RestoreTextTest {
         assertTrue(RestoreText.percent(RestoreState(RestoreStatus.GOING, total = 4, restored = 1, failed = mapOf(RestoreWhy.DAMAGED to 1))) == 50)
     }
 
-    /** Restore and Continue queue work only on a network the restore may use: an unmetered one, or any one when mobile data was allowed for it. */
+    /** Restore and Continue queue work only on a network the restore may use (the queue's networkNow); otherwise these words, and nothing is queued. */
     @Test
     fun theNetworkRuleAtATapAndItsWords() {
-        for (start in listOf(true, false)) {
-            assertEquals(null, RestoreText.network(Link.UNMETERED, allowMetered = false, atStart = start))
-            assertEquals(null, RestoreText.network(Link.UNMETERED, allowMetered = true, atStart = start))
-            assertEquals(null, RestoreText.network(Link.METERED, allowMetered = true, atStart = start))
-        }
-        assertEquals(RestoreText.ON_MOBILE_DATA, RestoreText.network(Link.METERED, allowMetered = false, atStart = true))
-        assertEquals(RestoreText.CONTINUE_ON_MOBILE_DATA, RestoreText.network(Link.METERED, allowMetered = false, atStart = false))
-        for (allow in listOf(true, false)) {
-            assertEquals(RestoreText.OFFLINE_NOW, RestoreText.network(Link.NONE, allow, atStart = true))
-            assertEquals(RestoreText.CONTINUE_OFFLINE, RestoreText.network(Link.NONE, allow, atStart = false))
-        }
+        for (start in listOf(true, false)) assertEquals(null, RestoreText.network(null, atStart = start))
+        assertEquals(RestoreText.ON_MOBILE_DATA, RestoreText.network(RestoreNetwork.NEEDS_UNMETERED, atStart = true))
+        assertEquals(RestoreText.CONTINUE_ON_MOBILE_DATA, RestoreText.network(RestoreNetwork.NEEDS_UNMETERED, atStart = false))
+        assertEquals(RestoreText.OFFLINE_NOW, RestoreText.network(RestoreNetwork.OFFLINE, atStart = true))
+        assertEquals(RestoreText.CONTINUE_OFFLINE, RestoreText.network(RestoreNetwork.OFFLINE, atStart = false))
         assertTrue(RestoreText.ON_MOBILE_DATA, "Use mobile data for this restore" in RestoreText.ON_MOBILE_DATA && "Nothing was queued" in RestoreText.ON_MOBILE_DATA)
     }
 

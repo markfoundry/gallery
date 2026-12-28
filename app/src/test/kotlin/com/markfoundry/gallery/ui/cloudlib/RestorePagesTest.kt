@@ -153,14 +153,17 @@ class RestoreCardPageTest {
     fun theTapsThatQueueWorkAskTheNetworkFirstAndSayWhy() {
         val card = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/RestoreCard.kt" }.second)
         for (call in listOf("restore.continueNow()", "restore.retryFailed()")) {
-            assertTrue(call, card.contains("held = tapCheck?.network(state.allowMetered, atStart = false)\n                                        if (held == null) $call"))
+            assertTrue(call, card.contains("held = RestoreText.network(restore.networkNow(state.allowMetered), atStart = false)\n                                        if (held == null) $call"))
         }
         val sheet = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/cloudlib/RestoreSheet.kt" }.second)
-        val tap = sheet.substring(sheet.indexOf("val why = tapCheck?.beforeStart(mobileData)"))
+        val tap = sheet.substring(sheet.indexOf("val why = RestoreText.network(restore.networkNow(mobileData), atStart = true) ?: beginCheck?.cannotBegin()"))
         assertTrue("asked before anything is queued", tap.indexOf("restore.start(ids, mobileData)") > 0 && tap.substringBefore("restore.start(").contains("if (why == null) {"))
         assertTrue("the words stay in the sheet", sheet.contains("notStarted = why") && sheet.contains("notStarted?.let { why ->"))
-        val check = sheet.substring(sheet.indexOf("suspend fun beforeStart"))
-        assertTrue("the network, then the destination as the run opens it", check.indexOf("network(allowMetered, atStart = true)") in 0 until check.indexOf("RestoreWiring.open("))
+        // Emulator, font 2.0: the words at the end of the scrolled facts were off screen, so the tap seemed to do nothing.
+        val beside = sheet.indexOf("\n            notStarted?.let { why ->")
+        assertTrue("beside the button, at the sheet's own level and not in the scrolled facts", beside > sheet.indexOf(".verticalScroll(") && beside < sheet.indexOf("\n            Button("))
+        val check = sheet.substring(sheet.indexOf("suspend fun cannotBegin()"))
+        assertTrue("the destination as the run opens it", check.indexOf("RestoreWiring.open(") > 0)
     }
 
     @Test
