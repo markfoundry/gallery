@@ -232,7 +232,7 @@ longer the one it started with. A grant is given back only when no browsed
 drive and no destination uses it (`DriveGrants.canRelease`), so "Stop using" on a folder that is also a drive keeps its
 access.
 
-**"When I open the app and the drive is there":** off by default. `BackupAuto.onAppOpened` runs off the main thread each
+**"Back up when the drive is there"** (the switch on Back up photos; its subtitle says it starts a backup of new photos when the app opens): off by default. It can be turned on once a drive is chosen, and **turned off at any time**: "Stop using" keeps the choice for the next drive (`BackupConfig.withoutDestination`), so with no drive chosen the row is greyed out when it is off and still tappable when it is on (`BackupPageText.autoEnabled`). `BackupAuto.onAppOpened` runs off the main thread each
 time the app comes to the front, looks at most every 15 minutes (`BackupAutoRule`), takes the library from the list the
 screen already has (`vm.items`, waited for up to 30 s; a look that finds it unread tries again at the next opening), a
 ledger that cannot be read is no look instead of a crash (`BackupAutoLook`, tested with a fake phone), and starts a run only when the drive

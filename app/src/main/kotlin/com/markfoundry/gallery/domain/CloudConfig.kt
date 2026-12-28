@@ -15,7 +15,10 @@ enum class CloudProvider(val label: String, val exampleHost: String, val example
     ;
 
     /** The region a host name carries (`s3.us-west-004.backblazeb2.com`), or this preset's default when the host does not say. */
-    fun regionFor(host: String): String = regionPattern?.find(host.trim().lowercase())?.groupValues?.get(1) ?: exampleRegion
+    fun regionFor(host: String): String = regionInHost(host) ?: exampleRegion
+
+    /** The region this host name carries, or null when it carries none (`s3.amazonaws.com`, a host of another service, an empty field). */
+    fun regionInHost(host: String): String? = regionPattern?.find(host.trim().lowercase())?.groupValues?.get(1)
 
     companion object {
         fun of(name: String?): CloudProvider = entries.firstOrNull { it.name == name } ?: B2

@@ -149,4 +149,74 @@ class BackupPageTextTest {
         assertEquals("Waiting: Smart search is scanning", BackupPageText.pausedLine(ScanCondition.Waiting("Smart search")))
         assertNull(BackupPageText.pausedLine(ScanCondition.Running))
     }
+
+    @Test
+    fun theFooterNamesTheBucketAndSaysFreeUpSpaceIsForDriveBackups() {
+        val code = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        val at = code.indexOf("\"Backup copies go only to")
+        assertTrue("the footer for a drive or no destination is on the page", at > 0)
+        val branch = code.substring(at, code.indexOf("},", at))
+        val footer = Regex("\"([^\"]*)\"").findAll(branch).joinToString("") { it.groupValues[1] }
+        assertTrue("the page offers the cloud, so the copies may go to a bucket: $footer", "folder, drive or bucket you choose" in footer)
+        assertFalse("not the old claim that only a folder or drive is used", "only to the folder or drive" in footer)
+        assertTrue("Free up space works with a drive backup only: $footer", "separate step for drive backups" in footer)
+        assertTrue(footer, "moves them to Trash first" in footer && "Neither backup deletes anything from the phone" in footer)
+        assertFalse("no em dash", '\u2014' in footer)
+    }
+
+    @Test
+    fun theAutomaticSwitchWaitsForADriveToBeTurnedOnButCanAlwaysBeTurnedOff() {
+        assertEquals("Back up when the drive is there", BackupPageText.AUTO_TITLE)
+        assertEquals("Starts a backup of new photos when you open the app.", BackupPageText.autoSummary(hasDrive = true))
+        assertEquals("Choose a folder or drive first.", BackupPageText.autoSummary(hasDrive = false))
+        assertFalse("a default is a state, not help", "default" in BackupPageText.autoSummary(true).lowercase())
+        // No drive and off: cannot be turned on. No drive and ON ("Stop using" keeps the choice for the next drive): it can be turned off, and says so.
+        assertFalse(BackupPageText.autoEnabled(hasDrive = false, on = false))
+        assertTrue("a user can always turn it off", BackupPageText.autoEnabled(hasDrive = false, on = true))
+        assertTrue(BackupPageText.autoEnabled(hasDrive = true, on = false))
+        assertTrue(BackupPageText.autoEnabled(hasDrive = true, on = true))
+        assertEquals("On, and it starts with the next drive you choose. Tap to turn it off.", BackupPageText.autoSummary(hasDrive = false, on = true))
+        val code = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        val row = code.substring(code.indexOf("val hasDrive = tree != null"), code.indexOf("item(key = \"privacy\")"))
+        assertTrue("the enabled state comes from the rule", row.contains("val autoEnabled = BackupPageText.autoEnabled(hasDrive, config.autoOnOpen)"))
+        assertTrue("on the row", Regex("""RowSurface\(\s*segmentShape\(0, 1\),\s*enabled = autoEnabled,""").containsMatchIn(row))
+        assertTrue("on its switch and its text", row.contains("SettingSwitch(config.autoOnOpen, enabled = autoEnabled") && Regex("""autoSummary\(hasDrive, config\.autoOnOpen\),\s*enabled = autoEnabled,""").containsMatchIn(row))
+        // A tap on the row turns it the other way, which is what turns it off with no drive.
+        assertTrue(row.contains("val turnOn = !config.autoOnOpen"))
+    }
+
+    @Test
+    fun aFolderRowIsReadWithItsCountAndItsUnit() {
+        assertEquals("Camera, 10 items", BackupPageText.folderSpoken("Camera", 10, us))
+        assertEquals("Screenshots, 1 item", BackupPageText.folderSpoken("Screenshots", 1, us))
+        assertEquals("Download, 1,204 items", BackupPageText.folderSpoken("Download", 1204, us))
+    }
+
+    @Test
+    fun theCentredColumnIsSixHundredDpWideOnAWideScreenAndTheSixteenDpMarginsOnAPhone() {
+        val spacing = com.markfoundry.gallery.ui.theme.Spacing
+        fun contentWidth(screen: Float) = screen - 2 * spacing.centredSide(androidx.compose.ui.unit.Dp(screen)).value
+        assertEquals("a phone keeps its margins", 16f, spacing.centredSide(androidx.compose.ui.unit.Dp(400f)).value, 0f)
+        assertEquals(368f, contentWidth(400f), 0f)
+        assertEquals("a screen of exactly the column keeps its margins", 16f, spacing.centredSide(androidx.compose.ui.unit.Dp(600f)).value, 0f)
+        assertEquals("a wide screen centres a column that is the same width as before, margins inside", 173f, spacing.centredSide(androidx.compose.ui.unit.Dp(914f)).value, 0f)
+        assertEquals(568f, contentWidth(914f), 0f)
+        assertEquals(568f, contentWidth(1280f), 0f)
+    }
+
+    @Test
+    fun widePagesGetACentredColumnAndTheHeroButtonsKeepCentredLabelsAndASixteenDpGap() {
+        val entry = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
+        val form = com.markfoundry.gallery.SourceScan.code(com.markfoundry.gallery.SourceScan.files().first { it.first == "ui/backup/CloudSetupPage.kt" }.second)
+        for ((name, code) in listOf("BackupEntry" to entry, "CloudSetupPage" to form)) {
+            assertTrue("$name centres its column with the padding of the screen width", code.contains("Spacing.centredSide(maxWidth)"))
+            assertFalse("$name keeps the page the whole width, so a scroll beside the column still moves it", code.contains(".widthIn(max = Spacing.contentMaxWidth)") || code.contains(".wrapContentWidth("))
+        }
+        assertTrue("the list pads both sides by the centred width", entry.contains("PaddingValues(start = side, end = side,"))
+        assertTrue("the form pads both sides by the centred width", form.contains(".padding(horizontal = side, vertical = Spacing.m)"))
+        val hero = entry.substring(entry.indexOf("Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {"), entry.indexOf("} else {", entry.indexOf("OutlinedButton(onClick = onChooseCloud)")))
+        assertTrue(hero, hero.contains("textAlign = TextAlign.Center") && hero.indexOf("Button(onClick = onChoose)") < hero.indexOf("OutlinedButton(onClick = onChooseCloud)"))
+        assertEquals("the gap is the 16 dp step", 16f, com.markfoundry.gallery.ui.theme.Spacing.m.value, 0f)
+        assertEquals(600f, com.markfoundry.gallery.ui.theme.Spacing.contentMaxWidth.value, 0f)
+    }
 }

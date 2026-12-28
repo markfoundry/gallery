@@ -33,7 +33,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Search results, suggestions | Yes | Code |
 | Smart search: "Photos that look like" row, Best match results, start hint | Yes | Emulator, dark (hint: light only) |
 | Memories, memory detail, hidden memories | Yes | Code |
-| Cleanup overview | Yes | Emulator |
+| Cleanup overview | Yes (summary card: the legend names share a column as wide as the longest and stack above their dot rows at large text, a "Plus ... more to review" line says how much more could go beyond the number, each item counted once, so it is not the sum of the bar's lists, which overlap; the Free up space and HEIC cards are outlined like the rows, with the row title and status type and a chevron) | Emulator, Dot light, font 1.0 and 2.0, 28 Dec 2026 (Free up space card with no drive; the HEIC card needs candidates: code) |
 | Cleanup review list (KEEP pill, inverted "MOVE TO TRASH" capsule) | Yes | Emulator |
 | Cleanup set review, compare pager | Yes | Code |
 | Trash, empty | Yes | Emulator |
@@ -88,6 +88,9 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | `SnackbarHost` (capsule snackbar; Dot dark scheme over the black viewers) | Kit wrapper | Code |
 | Top bars once scrolled (plain background, 1 dp hairline) | `scrolledBarColor`, `dotBarHairline` | Emulator (Library) |
 | Empty states | Yes | Emulator (Trash) |
+| Segmented control at large text (Folder layout, Free up age, Headers): labels that do not fit side by side stack in one column or make a grid of equal cells, in a rounded-rectangle outline with the inverted thumb sliding to the chosen row; a row that fits is the capsule as before | Yes (`SegmentedChoice`) | Emulator, Dot light and Classic, font 2.0 (Folder layout, two rows); the Free up age 2 x 2 grid and a one-column wrapped label are code |
+| List group outlines (joined rows with dotted dividers) | Yes (`dotSegmentOutline`: the sides of a row run to the row below, no hairline notch) | Emulator, Dot light, Cleanup rows |
+| Tool card (`ToolCard`) | Yes (only shown in Dot under Cleanup: outline, no fill, row title and status type, chevron; the Library draws `ToolGroup`) | Emulator, Dot light |
 
 ## Not Dot yet
 

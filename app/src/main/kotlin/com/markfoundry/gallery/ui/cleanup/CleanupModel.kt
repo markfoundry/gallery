@@ -5,6 +5,8 @@ import com.markfoundry.gallery.data.CleanupReport
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.ScanPhase
 import com.markfoundry.gallery.data.ScanProgress
+import com.markfoundry.gallery.data.drive.TreeIds
+import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.BlurScore
 import com.markfoundry.gallery.domain.BlurryItem
 import com.markfoundry.gallery.domain.CleanupFormat
@@ -17,6 +19,7 @@ import com.markfoundry.gallery.domain.MediaFormat
 import com.markfoundry.gallery.domain.Row
 import com.markfoundry.gallery.domain.ScreenshotAge
 import com.markfoundry.gallery.domain.SimilarSet
+import com.markfoundry.gallery.domain.Trash
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -88,9 +91,11 @@ object CleanupOverview {
 
     /** The row's count text and the number behind it. */
     private fun countOf(kind: CleanupKind, report: CleanupReport, locale: Locale): Pair<String, Int> = when (kind) {
-        CleanupKind.DUPLICATES -> report.duplicates.sumOf { it.items.size }.let { CleanupFormat.count(it, "item", "items", locale) to it }
+        // The copies that would go, not every item of every set: the size beside it is what those copies free ("2 extra copies, 108 KB").
+        CleanupKind.DUPLICATES -> report.duplicates.sumOf { it.others.size }.let { CleanupFormat.count(it, "extra copy", "extra copies", locale) to it }
         CleanupKind.SIMILAR -> report.similar.size.let { CleanupFormat.count(it, "set", "sets", locale) to it }
-        CleanupKind.SCREENSHOTS -> report.screenshots.size.let { CleanupFormat.count(it, "item", "items", locale) to it }
+        // The same words as the list's own subtitle ("2 photos, 33 KB").
+        CleanupKind.SCREENSHOTS -> CleanupText.mediaCount(report.screenshots, locale) to report.screenshots.size
         CleanupKind.LARGE -> CleanupText.mediaCount(report.large, locale) to report.large.size
         CleanupKind.BLURRY -> report.blurry.size.let { CleanupFormat.count(it, "item", "items", locale) to it }
     }
@@ -107,6 +112,37 @@ object CleanupOverview {
     fun segments(report: CleanupReport?): List<Pair<CleanupKind, Long>> =
         if (report == null) emptyList() else CleanupKind.entries.filter { it in report.ready }.map { it to bytesOf(it, report) }.filter { it.second > 0 }
 
+    /**
+     * The summary card above the rows (design 5.34). The big number is [CleanupReport.total] (what the pre-selected duplicate copies free, or
+     * everything found when nothing is pre-selected). [Hero.moreBytes] is what else could go, **each item once**: [CleanupReport.upToBytes] less
+     * the number. The lists overlap (Blurry and Large files hold duplicate copies, keepers, screenshots and similar shots too), so the sum of the
+     * lists' own totals, which the bar draws, is not it: a 300 MB video saved twice is 300 MB to free, not 900.
+     */
+    fun hero(report: CleanupReport?): Hero {
+        if (report == null || !report.complete) return Hero(checking = true, preselected = true, bytes = 0, moreBytes = 0)
+        val total = report.total
+        val more = if (total.preselected) (report.upToBytes - report.defaultBytes).coerceAtLeast(0L) else 0L
+        return Hero(checking = false, preselected = total.preselected, bytes = total.bytes, moreBytes = more)
+    }
+
+    /**
+     * The line of the Free up space card: its own [status] when it has one; otherwise, when the backup has no drive (nothing chosen, or a
+     * bucket, which Free up space does not work with), where things stand. [backup] null means the backup is not read yet, and then the
+     * card says nothing rather than something that may be wrong a moment later.
+     */
+    fun freeUpLine(status: String?, backup: BackupConfig?): String? = status ?: when {
+        backup == null -> null
+        backup.treeUri == null -> NEEDS_DRIVE
+        TreeIds.isPhoneStorage(backup.treeUri) -> NEEDS_DRIVE_NOT_PHONE
+        else -> null
+    }
+
+    /** Free up space only moves photos that have a checked copy on a drive. */
+    const val NEEDS_DRIVE = "Needs a drive backup first"
+
+    /** A folder on this phone's own storage is refused (a copy there does not free space), so the card says why it cannot start. */
+    const val NEEDS_DRIVE_NOT_PHONE = "Needs a drive or card, not this phone"
+
     /** Everything finished and nothing found anywhere: the "Nothing to clean up" state. */
     fun nothingAtAll(report: CleanupReport?): Boolean =
         report != null && report.complete && report.duplicates.isEmpty() && report.similar.isEmpty() &&
@@ -115,8 +151,48 @@ object CleanupOverview {
     private const val PREVIEW_COUNT = 2
 }
 
+/** The Dot legend of the summary card: one name per dot row. Whole pixels, so it is unit tested. */
+object DotLegend {
+    /**
+     * True when the names must sit above their dot rows: the column of the longest name ([widestPx], measured on one line) and the gap
+     * would leave the dots less than half the card ([rowPx]). A name is never wrapped or cut, which is what a column of fixed share did at font 2.0.
+     */
+    fun stacked(widestPx: Int, rowPx: Int, gapPx: Int): Boolean = widestPx + gapPx > rowPx / 2
+}
+
+/** The summary card's numbers (see [CleanupOverview.hero]). */
+data class Hero(val checking: Boolean, val preselected: Boolean, val bytes: Long, val moreBytes: Long) {
+    /** The small line above the number. */
+    val lead: String get() = if (checking || preselected) "You could free up to" else "Found to review"
+
+    /** The line under the number that says how much more is found beyond it, each item counted once (the bar's lists can hold an item twice), or null when the number counts it all. */
+    fun moreLine(locale: Locale = Locale.getDefault()): String? =
+        if (checking || moreBytes <= 0) null else "Plus ${CleanupFormat.size(moreBytes, locale)} more to review in the lists below"
+
+    /** What a screen reader says for the whole card: the number, the line under it and both sentences of the promise. */
+    fun spoken(locale: Locale = Locale.getDefault()): String = buildString {
+        append(
+            when {
+                checking -> "Checking your library."
+                preselected -> "You could free up to ${CleanupFormat.spokenSize(bytes, locale)}."
+                else -> "Found ${CleanupFormat.spokenSize(bytes, locale)} to review."
+            },
+        )
+        if (!checking && moreBytes > 0) append(" Plus ${CleanupFormat.spokenSize(moreBytes, locale)} more to review in the lists below.")
+        append(' ').append(PROMISE)
+    }
+
+    companion object {
+        /** The promise under the bar, which the card is also read with. */
+        val PROMISE = "Nothing is removed until you review it. Removed items stay in Trash for ${Trash.RETENTION_DAYS} days."
+    }
+}
+
 /** Words shared by the review screens. */
 object CleanupText {
+    /** Under the title of the Screenshots, Blurry and Large files lists: a tap selects, a long press opens the photo to compare. */
+    const val SELECT_HINT = "Tap to select. Press and hold to look closer."
+
     /** "38 videos", "3 photos", "41 items" when mixed. */
     fun mediaCount(items: List<MediaItem>, locale: Locale = Locale.getDefault()): String = when {
         items.isNotEmpty() && items.all { it.isVideo } -> CleanupFormat.count(items.size, "video", "videos", locale)

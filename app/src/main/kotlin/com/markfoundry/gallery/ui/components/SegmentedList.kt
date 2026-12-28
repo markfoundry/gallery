@@ -97,7 +97,7 @@ fun Modifier.dotSegmentOutline(shape: Shape, gap: Dp = Spacing.groupItemGap): Mo
         val half = stroke / 2
         val g = gap.toPx()
         val top = if (segment.first) half else -g
-        val bottom = size.height - half
+        val bottom = segmentBottom(size.height, half, segment.last)
         val r = minOf(DotCorners.large.toPx(), size.height / 2, size.width / 2)
         val path = segmentPath(size.width, top, bottom, half, r, segment.first, segment.last)
         val pitch = DotSizes.dividerPitch.toPx()
@@ -111,6 +111,13 @@ fun Modifier.dotSegmentOutline(shape: Shape, gap: Dp = Spacing.groupItemGap): Mo
         }
     }
 }
+
+/**
+ * Where the sides of a group item end, counted from its top: the last item ends at its own outline, every other item runs on to the
+ * edge of the item below, whose sides start [dotSegmentOutline]'s gap above it. Ending half a stroke short left a hairline notch in the
+ * outline at every divider.
+ */
+internal fun segmentBottom(height: Float, half: Float, last: Boolean): Float = if (last) height - half else height
 
 /** The open outline of one group item: sides from [top] to [bottom], with rounded ends where it starts or ends the group. */
 internal fun segmentPath(width: Float, top: Float, bottom: Float, inset: Float, r: Float, first: Boolean, last: Boolean): Path = Path().apply {

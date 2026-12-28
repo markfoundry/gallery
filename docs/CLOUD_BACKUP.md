@@ -276,6 +276,12 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
 
 1. The user fills in provider, endpoint, bucket, key id, application key and an optional prefix. **The consent sheet
    comes first**: it names the exact host and bucket and says what is sent. No request is made before it is accepted.
+   The form never types for the user: a provider tab changes the hint under Endpoint (an example, shown as a placeholder), not the field, and clears
+   a host that is only an example; the tab that is already chosen changes nothing. A field that holds something wrong is called wrong when it is left
+   (an empty one waits for the button, and leaving one keeps the line Test connection gave it); Test
+   connection with a problem scrolls to the first field that has one, from the top, and focuses it. The region line under Region says where an empty
+   field gets its value: "Leave empty to take it from the endpoint (<region>)" when the endpoint names one, otherwise "Leave empty for <default>". The two key fields carry the provider's own words
+   (Backblaze: "Key ID" and "Application key"; the S3 services: "Access key ID" and "Secret access key"). All of it is `ui/backup/CloudFormRules.kt`.
 2. **Test connection** = a `ListObjectsV2` of the prefix with at most two keys (the first request: no `HEAD` of the bucket, so
    no `listBuckets` right is needed, and an error text comes back that a clock or a key can be told from), then
    `GET repo.json`. Nothing is written.

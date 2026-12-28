@@ -15,6 +15,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -66,6 +67,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.state.ToggleableState
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -269,249 +271,258 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
     ) { padding ->
         // Nothing is drawn until the stores are read (a few milliseconds): no flash of "choose a drive" for someone who has one.
         if (configState == null) return@Scaffold
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = Spacing.screenMargin, end = Spacing.screenMargin, top = padding.calculateTopPadding(), bottom = Spacing.l),
-            verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
-        ) {
-            item(key = "status") {
-                StatusCard(
-                    config = config,
-                    cloud = cloud,
-                    hasKey = hasKey,
-                    dest = dest,
-                    overview = overview,
-                    work = work,
-                    onChoose = { pick.launch(null) },
-                    onChooseCloud = onOpenCloud,
-                    onBackUp = {
-                        haptics.perform(HapticFeedbackType.Confirm)
-                        start()
-                    },
-                    onStop = { BackupScheduler.stop(context) },
-                )
-            }
-            item(key = "message") {
-                val message = finish?.let { BackupMessages.finish(it.result, config.destName, cloud = isCloud) }
-                AnimatedVisibility(
-                    visible = message != null && !work.active,
-                    enter = fadeIn(LocalMotion.current.effects()),
-                    exit = fadeOut(LocalMotion.current.effects()),
-                ) {
-                    message?.let { m ->
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val side = Spacing.centredSide(maxWidth)
+            LazyColumn(
+                // The list scrolls across the whole width; a wide screen (landscape, a tablet) centres the column with padding, not a card and a control stretched across it.
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = side, end = side, top = padding.calculateTopPadding(), bottom = Spacing.l),
+                verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
+            ) {
+                item(key = "status") {
+                    StatusCard(
+                        config = config,
+                        cloud = cloud,
+                        hasKey = hasKey,
+                        dest = dest,
+                        overview = overview,
+                        work = work,
+                        onChoose = { pick.launch(null) },
+                        onChooseCloud = onOpenCloud,
+                        onBackUp = {
+                            haptics.perform(HapticFeedbackType.Confirm)
+                            start()
+                        },
+                        onStop = { BackupScheduler.stop(context) },
+                    )
+                }
+                item(key = "message") {
+                    val message = finish?.let { BackupMessages.finish(it.result, config.destName, cloud = isCloud) }
+                    AnimatedVisibility(
+                        visible = message != null && !work.active,
+                        enter = fadeIn(LocalMotion.current.effects()),
+                        exit = fadeOut(LocalMotion.current.effects()),
+                    ) {
+                        message?.let { m ->
+                            Banner(
+                                text = m.title + ". " + m.body,
+                                icon = if (m.tone == BackupMessage.Tone.INFO) Icons.Outlined.Info else Icons.Outlined.FolderOff,
+                                tone = if (m.tone == BackupMessage.Tone.INFO) BannerTone.INFO else BannerTone.WARNING,
+                                actions = listOf(BannerAction("Dismiss") { BackupOutcomes.consumed(context) }),
+                                modifier = Modifier.padding(top = Spacing.s),
+                            )
+                        }
+                    }
+                }
+                if (overview?.heldByVault == true && !work.active) {
+                    item(key = "vault-hold") {
+                        val m = BackupMessages.vaultHold()
                         Banner(
                             text = m.title + ". " + m.body,
-                            icon = if (m.tone == BackupMessage.Tone.INFO) Icons.Outlined.Info else Icons.Outlined.FolderOff,
-                            tone = if (m.tone == BackupMessage.Tone.INFO) BannerTone.INFO else BannerTone.WARNING,
-                            actions = listOf(BannerAction("Dismiss") { BackupOutcomes.consumed(context) }),
+                            icon = Icons.Outlined.Lock,
+                            tone = BannerTone.WARNING,
                             modifier = Modifier.padding(top = Spacing.s),
                         )
                     }
                 }
-            }
-            if (overview?.heldByVault == true && !work.active) {
-                item(key = "vault-hold") {
-                    val m = BackupMessages.vaultHold()
-                    Banner(
-                        text = m.title + ". " + m.body,
-                        icon = Icons.Outlined.Lock,
-                        tone = BannerTone.WARNING,
-                        modifier = Modifier.padding(top = Spacing.s),
-                    )
-                }
-            }
-            if (tree != null && TreeIds.isPhoneStorage(tree)) {
-                item(key = "phone") {
-                    Banner(
-                        text = "This folder is on the phone itself. A copy here does not protect photos if the phone is lost.",
-                        icon = Icons.Outlined.Info,
-                        tone = BannerTone.NEUTRAL,
-                        modifier = Modifier.padding(top = Spacing.s),
-                    )
-                }
-            }
-            if (tree != null && placesHidden) {
-                item(key = "places") {
-                    Banner(
-                        text = BackupPageText.PLACES_HIDDEN,
-                        icon = Icons.Outlined.Info,
-                        tone = BannerTone.NEUTRAL,
-                        modifier = Modifier.padding(top = Spacing.s),
-                    )
-                }
-            }
-            // Free up space works with a drive backup for now, and not with a folder on the phone itself or in Android's own folders.
-            if (FreeUpRow.shown(config)) {
-                item(key = "freeup") {
-                    NavRow(
-                        title = FreeUpText.TITLE,
-                        summary = FreeUpText.BACKUP_PAGE_ROW,
-                        shape = segmentShape(0, 1),
-                        onClick = onOpenFreeUp,
-                        icon = Icons.Outlined.SdStorage,
-                        modifier = Modifier.padding(top = Spacing.s),
-                    )
-                }
-            }
-            item(key = "where") { GroupLabel("Where", Modifier.padding(top = Spacing.sm)) }
-            if (isCloud) {
-                // The bucket is the destination: its name, the switch that allows sending, the charger rule, the code and forgetting it.
-                item(key = "cloud-destination") {
-                    NavRow(
-                        title = "Destination",
-                        summary = config.destName + "\n" + BackupPageText.cloudDestination(hasKey, cloud.allowed, cloud.chargingOnly),
-                        shape = segmentShape(0, CLOUD_ROWS),
-                        onClick = onOpenCloud,
-                        icon = Icons.Outlined.Cloud,
-                        trailingText = "Change",
-                    )
-                }
-                item(key = "cloud-allow") {
-                    RowSurface(
-                        segmentShape(1, CLOUD_ROWS),
-                        onClick = { if (cloud.allowed) cloudState?.update { it.withConsent(false) } else allowAsk = true },
-                        role = Role.Switch,
-                        semantics = { toggleableState = ToggleableState(cloud.allowed) },
-                    ) {
-                        RowContent(title = CloudText.CONSENT_ROW_TITLE, supporting = CloudText.consentRowSummary(cloud.allowed)) { SettingSwitch(cloud.allowed, enabled = true, onChange = null) }
-                    }
-                }
-                item(key = "cloud-charging") {
-                    RowSurface(
-                        segmentShape(2, CLOUD_ROWS),
-                        onClick = {
-                            cloudState?.update { it.copy(chargingOnly = !it.chargingOnly) }
-                            // Work that is waiting was started under the old rule and is queued again under the new one; a run that is going is stopped only when the new rule is the stricter.
-                            BackupScheduler.reapplyRules(context, stricter = !cloud.chargingOnly)
-                        },
-                        role = Role.Switch,
-                        semantics = { toggleableState = ToggleableState(cloud.chargingOnly) },
-                    ) {
-                        RowContent(title = CloudText.CHARGING_TITLE, supporting = CloudText.CHARGING_SUMMARY) { SettingSwitch(cloud.chargingOnly, enabled = true, onChange = null) }
-                    }
-                }
-                item(key = "cloud-code") {
-                    NavRow(
-                        title = CloudText.SHOW_CODE_ROW,
-                        summary = CloudText.SHOW_CODE_SUMMARY,
-                        shape = segmentShape(3, CLOUD_ROWS),
-                        onClick = {
-                            val km = context.getSystemService(KeyguardManager::class.java)
-                            val intent = km?.takeIf { it.isDeviceSecure }?.createConfirmDeviceCredentialIntent(CloudText.LOCK_PROMPT_TITLE, CloudText.LOCK_PROMPT_TEXT)
-                            if (intent == null) scope.launch { snackbar.showSnackbar(CloudText.NEEDS_LOCK) } else lock.launch(intent)
-                        },
-                        icon = Icons.Outlined.Key,
-                    )
-                }
-                item(key = "cloud-forget") {
-                    NavRow(
-                        title = CloudText.FORGET_TITLE,
-                        summary = CloudText.FORGET_SUMMARY,
-                        shape = segmentShape(4, CLOUD_ROWS),
-                        onClick = { forget = true },
-                        icon = Icons.AutoMirrored.Outlined.Undo,
-                    )
-                }
-            }
-            // The card above already offers "Choose a folder or drive" until there is one.
-            val whereRows = if (tree == null) 1 else 3
-            if (tree != null) {
-                item(key = "destination") {
-                    NavRow(
-                        title = "Destination",
-                        summary = config.destName + "\n" + BackupPageText.destination(dest.state, dest.freeBytes),
-                        shape = segmentShape(0, whereRows),
-                        onClick = { pick.launch(null) },
-                        icon = Icons.Outlined.Usb,
-                        trailingText = "Change",
-                    )
-                }
-            }
-            item(key = "drives") {
-                NavRow(
-                    title = "Drives and folders",
-                    summary = "Browse and copy from a drive, and remove the ones you added",
-                    shape = if (isCloud) segmentShape(CLOUD_ROWS - 1, CLOUD_ROWS) else segmentShape(if (tree == null) 0 else 1, whereRows),
-                    onClick = onOpenDrives,
-                    icon = Icons.Outlined.Folder,
-                )
-            }
-            if (tree != null) {
-                item(key = "forget") {
-                    NavRow(
-                        title = "Stop using this destination",
-                        summary = "${AppInfo.NAME} forgets it. Files already copied stay where they are.",
-                        shape = segmentShape(2, whereRows),
-                        onClick = { forget = true },
-                        icon = Icons.AutoMirrored.Outlined.Undo,
-                    )
-                }
-            }
-            item(key = "what") { GroupLabel("What to back up", Modifier.padding(top = Spacing.sm)) }
-            item(key = "folders") {
-                val names = remember(config.albums, albums) { chosenNames(config.albums, albums) }
-                NavRow(
-                    title = "Folders",
-                    summary = BackupPageText.folders(names) + "\nThe Vault and Trash are never backed up.",
-                    shape = segmentShape(0, if (isCloud) 1 else 2),
-                    onClick = { chooseFolders = true },
-                    icon = Icons.Outlined.PhotoLibrary,
-                )
-            }
-            // A bucket has no folders of its own: each file is filed under an id, so the folder layout is for drives.
-            if (!isCloud) item(key = "layout") {
-                RowSurface(segmentShape(1, 2)) {
-                    Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical).animateContentSize(LocalMotion.current.spatial())) {
-                        Text("Folder layout", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            BackupPageText.layout(config.arrangement),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        SegmentedChoice(
-                            labels = BackupArrangement.entries.map { it.label },
-                            selected = config.arrangement.ordinal,
-                            onSelect = { i -> configState?.update { it.copy(arrangement = BackupArrangement.entries[i]) } },
-                            description = "Folder layout",
+                if (tree != null && TreeIds.isPhoneStorage(tree)) {
+                    item(key = "phone") {
+                        Banner(
+                            text = "This folder is on the phone itself. A copy here does not protect photos if the phone is lost.",
+                            icon = Icons.Outlined.Info,
+                            tone = BannerTone.NEUTRAL,
                             modifier = Modifier.padding(top = Spacing.s),
                         )
                     }
                 }
-            }
-            if (!isCloud) item(key = "auto-label") { GroupLabel("Automatic", Modifier.padding(top = Spacing.sm)) }
-            if (!isCloud) item(key = "auto") {
-                RowSurface(
-                    segmentShape(0, 1),
-                    onClick = {
-                        val turnOn = !config.autoOnOpen
-                        configState?.update { it.copy(autoOnOpen = turnOn) }
-                        // A start that is only waiting for its retry must not run after the user turned this off.
-                        if (!turnOn) BackupScheduler.cancelWaitingAutomatic(context)
-                    },
-                    role = Role.Switch,
-                    semantics = { toggleableState = ToggleableState(config.autoOnOpen) },
-                ) {
-                    RowContent(
-                        title = "When I open the app and the drive is there",
-                        supporting = "Starts a backup of new photos. Off by default.",
-                    ) { SettingSwitch(config.autoOnOpen, enabled = true, onChange = null) }
+                if (tree != null && placesHidden) {
+                    item(key = "places") {
+                        Banner(
+                            text = BackupPageText.PLACES_HIDDEN,
+                            icon = Icons.Outlined.Info,
+                            tone = BannerTone.NEUTRAL,
+                            modifier = Modifier.padding(top = Spacing.s),
+                        )
+                    }
                 }
-            }
-            item(key = "privacy") {
-                Text(
-                    if (isCloud) {
-                        "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the bucket you chose, and only while you allow it. " +
-                            "${CloudText.WHAT_GOES_WITH_THEM} Neither backup deletes anything from the phone, and this one never deletes anything from the bucket. " +
-                            "Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, which works with a drive backup for now."
-                    } else {
-                        "Backup copies go only to the folder or drive you choose. Nothing is sent anywhere else. " +
-                            "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, " +
-                            "which you start yourself and which moves them to Trash first."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.m),
-                )
+                // Free up space works with a drive backup for now, and not with a folder on the phone itself or in Android's own folders.
+                if (FreeUpRow.shown(config)) {
+                    item(key = "freeup") {
+                        NavRow(
+                            title = FreeUpText.TITLE,
+                            summary = FreeUpText.BACKUP_PAGE_ROW,
+                            shape = segmentShape(0, 1),
+                            onClick = onOpenFreeUp,
+                            icon = Icons.Outlined.SdStorage,
+                            modifier = Modifier.padding(top = Spacing.s),
+                        )
+                    }
+                }
+                item(key = "where") { GroupLabel("Where", Modifier.padding(top = Spacing.sm)) }
+                if (isCloud) {
+                    // The bucket is the destination: its name, the switch that allows sending, the charger rule, the code and forgetting it.
+                    item(key = "cloud-destination") {
+                        NavRow(
+                            title = "Destination",
+                            summary = config.destName + "\n" + BackupPageText.cloudDestination(hasKey, cloud.allowed, cloud.chargingOnly),
+                            shape = segmentShape(0, CLOUD_ROWS),
+                            onClick = onOpenCloud,
+                            icon = Icons.Outlined.Cloud,
+                            trailingText = "Change",
+                        )
+                    }
+                    item(key = "cloud-allow") {
+                        RowSurface(
+                            segmentShape(1, CLOUD_ROWS),
+                            onClick = { if (cloud.allowed) cloudState?.update { it.withConsent(false) } else allowAsk = true },
+                            role = Role.Switch,
+                            semantics = { toggleableState = ToggleableState(cloud.allowed) },
+                        ) {
+                            RowContent(title = CloudText.CONSENT_ROW_TITLE, supporting = CloudText.consentRowSummary(cloud.allowed)) { SettingSwitch(cloud.allowed, enabled = true, onChange = null) }
+                        }
+                    }
+                    item(key = "cloud-charging") {
+                        RowSurface(
+                            segmentShape(2, CLOUD_ROWS),
+                            onClick = {
+                                cloudState?.update { it.copy(chargingOnly = !it.chargingOnly) }
+                                // Work that is waiting was started under the old rule and is queued again under the new one; a run that is going is stopped only when the new rule is the stricter.
+                                BackupScheduler.reapplyRules(context, stricter = !cloud.chargingOnly)
+                            },
+                            role = Role.Switch,
+                            semantics = { toggleableState = ToggleableState(cloud.chargingOnly) },
+                        ) {
+                            RowContent(title = CloudText.CHARGING_TITLE, supporting = CloudText.CHARGING_SUMMARY) { SettingSwitch(cloud.chargingOnly, enabled = true, onChange = null) }
+                        }
+                    }
+                    item(key = "cloud-code") {
+                        NavRow(
+                            title = CloudText.SHOW_CODE_ROW,
+                            summary = CloudText.SHOW_CODE_SUMMARY,
+                            shape = segmentShape(3, CLOUD_ROWS),
+                            onClick = {
+                                val km = context.getSystemService(KeyguardManager::class.java)
+                                val intent = km?.takeIf { it.isDeviceSecure }?.createConfirmDeviceCredentialIntent(CloudText.LOCK_PROMPT_TITLE, CloudText.LOCK_PROMPT_TEXT)
+                                if (intent == null) scope.launch { snackbar.showSnackbar(CloudText.NEEDS_LOCK) } else lock.launch(intent)
+                            },
+                            icon = Icons.Outlined.Key,
+                        )
+                    }
+                    item(key = "cloud-forget") {
+                        NavRow(
+                            title = CloudText.FORGET_TITLE,
+                            summary = CloudText.FORGET_SUMMARY,
+                            shape = segmentShape(4, CLOUD_ROWS),
+                            onClick = { forget = true },
+                            icon = Icons.AutoMirrored.Outlined.Undo,
+                        )
+                    }
+                }
+                // The card above already offers "Choose a folder or drive" until there is one.
+                val whereRows = if (tree == null) 1 else 3
+                if (tree != null) {
+                    item(key = "destination") {
+                        NavRow(
+                            title = "Destination",
+                            summary = config.destName + "\n" + BackupPageText.destination(dest.state, dest.freeBytes),
+                            shape = segmentShape(0, whereRows),
+                            onClick = { pick.launch(null) },
+                            icon = Icons.Outlined.Usb,
+                            trailingText = "Change",
+                        )
+                    }
+                }
+                item(key = "drives") {
+                    NavRow(
+                        title = "Drives and folders",
+                        summary = "Browse and copy from a drive, and remove the ones you added",
+                        shape = if (isCloud) segmentShape(CLOUD_ROWS - 1, CLOUD_ROWS) else segmentShape(if (tree == null) 0 else 1, whereRows),
+                        onClick = onOpenDrives,
+                        icon = Icons.Outlined.Folder,
+                    )
+                }
+                if (tree != null) {
+                    item(key = "forget") {
+                        NavRow(
+                            title = "Stop using this destination",
+                            summary = "${AppInfo.NAME} forgets it. Files already copied stay where they are.",
+                            shape = segmentShape(2, whereRows),
+                            onClick = { forget = true },
+                            icon = Icons.AutoMirrored.Outlined.Undo,
+                        )
+                    }
+                }
+                item(key = "what") { GroupLabel("What to back up", Modifier.padding(top = Spacing.sm)) }
+                item(key = "folders") {
+                    val names = remember(config.albums, albums) { chosenNames(config.albums, albums) }
+                    NavRow(
+                        title = "Folders",
+                        summary = BackupPageText.folders(names) + "\nThe Vault and Trash are never backed up.",
+                        shape = segmentShape(0, if (isCloud) 1 else 2),
+                        onClick = { chooseFolders = true },
+                        icon = Icons.Outlined.PhotoLibrary,
+                    )
+                }
+                // A bucket has no folders of its own: each file is filed under an id, so the folder layout is for drives.
+                if (!isCloud) item(key = "layout") {
+                    RowSurface(segmentShape(1, 2)) {
+                        Column(Modifier.padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical).animateContentSize(LocalMotion.current.spatial())) {
+                            Text("Folder layout", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                BackupPageText.layout(config.arrangement),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            SegmentedChoice(
+                                labels = BackupArrangement.entries.map { it.label },
+                                selected = config.arrangement.ordinal,
+                                onSelect = { i -> configState?.update { it.copy(arrangement = BackupArrangement.entries[i]) } },
+                                description = "Folder layout",
+                                modifier = Modifier.padding(top = Spacing.s),
+                            )
+                        }
+                    }
+                }
+                if (!isCloud) item(key = "auto-label") { GroupLabel("Automatic", Modifier.padding(top = Spacing.sm)) }
+                if (!isCloud) item(key = "auto") {
+                    // It starts a backup for a drive, so it can be turned on once one is chosen; "Stop using" keeps the choice for the next drive, so it can always be turned off.
+                    val hasDrive = tree != null
+                    val autoEnabled = BackupPageText.autoEnabled(hasDrive, config.autoOnOpen)
+                    RowSurface(
+                        segmentShape(0, 1),
+                        enabled = autoEnabled,
+                        onClick = {
+                            val turnOn = !config.autoOnOpen
+                            configState?.update { it.copy(autoOnOpen = turnOn) }
+                            // A start that is only waiting for its retry must not run after the user turned this off.
+                            if (!turnOn) BackupScheduler.cancelWaitingAutomatic(context)
+                        },
+                        role = Role.Switch,
+                        semantics = { toggleableState = ToggleableState(config.autoOnOpen) },
+                    ) {
+                        RowContent(
+                            title = BackupPageText.AUTO_TITLE,
+                            supporting = BackupPageText.autoSummary(hasDrive, config.autoOnOpen),
+                            enabled = autoEnabled,
+                        ) { SettingSwitch(config.autoOnOpen, enabled = autoEnabled, onChange = null) }
+                    }
+                }
+                item(key = "privacy") {
+                    Text(
+                        if (isCloud) {
+                            "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the bucket you chose, and only while you allow it. " +
+                                "${CloudText.WHAT_GOES_WITH_THEM} Neither backup deletes anything from the phone, and this one never deletes anything from the bucket. " +
+                                "Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, which works with a drive backup for now."
+                        } else {
+                            "Backup copies go only to the folder, drive or bucket you choose. Nothing is sent anywhere else. " +
+                                "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step for drive backups, Library > Cleanup > Free up space, " +
+                                "which you start yourself and which moves them to Trash first."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = Spacing.xs, vertical = Spacing.m),
+                    )
+                }
             }
         }
     }
@@ -660,8 +671,11 @@ private fun StatusCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(onClick = onChoose) { Text(dotCase("Choose a folder or drive")) }
-                OutlinedButton(onClick = onChooseCloud) { Text(dotCase(CloudText.OPEN_BUTTON)) }
+                // At large text a label wraps: it stays centred in its pill, and the two pills keep a 16 dp gap.
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
+                    Button(onClick = onChoose) { Text(dotCase("Choose a folder or drive"), textAlign = TextAlign.Center) }
+                    OutlinedButton(onClick = onChooseCloud) { Text(dotCase(CloudText.OPEN_BUTTON), textAlign = TextAlign.Center) }
+                }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     IconWell(if (config.isCloud) Icons.Outlined.Cloud else Icons.Outlined.Backup, tone = WellTone.PRIMARY)

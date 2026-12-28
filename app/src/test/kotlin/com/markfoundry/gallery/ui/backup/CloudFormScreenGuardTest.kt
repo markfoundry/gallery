@@ -8,20 +8,24 @@ import org.junit.Test
 class CloudFormScreenGuardTest {
     private val page = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/CloudSetupPage.kt" }.second)
 
+    /** The line that closes a multi-line call, at whatever indentation it has. */
+    private val callEnd = Regex("\n\\s*\\)\n")
+
     @Test
     fun everyPlainFieldOfTheFormTurnsCorrectionOffAndTheKeyIdIsOneOfThem() {
         val field = page.substring(page.indexOf("private fun Field("))
         assertTrue(field.substring(0, field.indexOf("\n}\n")).contains("autoCorrectEnabled = false"))
-        assertTrue("the key ID uses it", page.contains("""Field("Key ID", keyId,"""))
-        val keyIdField = page.substringAfter("""Field("Key ID", keyId,""").substringBefore("\n")
+        // The labels say what the provider calls the keys (CloudText.keyIdLabel), so the pin is the call and not a literal.
+        assertTrue("the key ID uses it", page.contains("CloudText.keyIdLabel(provider), keyId,"))
+        val keyIdField = page.substringAfter("CloudText.keyIdLabel(provider), keyId,").split(callEnd).first()
         assertTrue("and a keyboard that shows no suggestions and learns nothing: $keyIdField", keyIdField.contains("keyboard = KeyboardType.Password"))
     }
 
     @Test
     fun theSecretFieldIsAPasswordKeyboard() {
-        val at = page.indexOf("\"Application key\"")
+        val at = page.indexOf("CloudText.secretLabel(provider), secret,")
         assertTrue(at > 0)
-        val secret = page.substring(at, at + 300)
+        val secret = page.substring(at).split(callEnd).first()
         assertTrue(secret.contains("keyboard = KeyboardType.Password"))
     }
 

@@ -30,6 +30,25 @@ class DotVariantsTest {
     }
 
     @Test
+    fun theSidesOfJoinedRowsMeetAtTheDividerWithNoNotchInTheOutline() {
+        // Rows of 100 px with a 3 px gap, as the Dot group lays them out; each row draws its sides from 'gap above its top' to segmentBottom.
+        val gap = 3f
+        val half = 0.5f
+        val heights = listOf(100f, 140f, 100f)
+        var top = 0f
+        var previousBottom: Float? = null
+        for ((i, h) in heights.withIndex()) {
+            val last = i == heights.lastIndex
+            val sideFrom = if (i == 0) top + half else top - gap
+            previousBottom?.let { assertEquals("row $i starts where row ${i - 1} ended", it, sideFrom, 0f) }
+            previousBottom = top + segmentBottom(h, half, last)
+            top += h + gap
+        }
+        assertEquals("the last row closes at its own outline", heights.last() - half, segmentBottom(heights.last(), half, last = true), 0f)
+        assertEquals("a row that is not last runs to the row below", 100f, segmentBottom(100f, half, last = false), 0f)
+    }
+
+    @Test
     fun dotFormIsSquareWhereRowsMeetAndRoundAtTheEnds() {
         val middle = segmentShape(1, 3).forDot() as RoundedCornerShape
         val top = segmentShape(0, 3).forDot() as RoundedCornerShape

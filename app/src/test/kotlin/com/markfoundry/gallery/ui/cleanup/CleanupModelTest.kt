@@ -31,12 +31,26 @@ class CleanupOverviewTest {
     fun rowsSayCountAndSizeOrWhyNot() {
         val report = CleanupReport(duplicates = listOf(DuplicateSet("x", a, listOf(b, c))), large = listOf(video))
         val rows = CleanupOverview.rows(report, null, us).associateBy { it.kind }
-        assertEquals("3 items, 6 MB", rows.getValue(CleanupKind.DUPLICATES).supporting(us))
-        assertEquals("Duplicates, 3 items, 6 megabytes", rows.getValue(CleanupKind.DUPLICATES).spoken(us))
+        // The count is the copies that would go (the keeper stays), so it agrees with the 6 MB beside it and with "Move 2 to Trash, 6 MB" inside.
+        assertEquals("2 extra copies, 6 MB", rows.getValue(CleanupKind.DUPLICATES).supporting(us))
+        assertEquals("Duplicates, 2 extra copies, 6 megabytes", rows.getValue(CleanupKind.DUPLICATES).spoken(us))
         assertEquals("1 video, 412 MB", rows.getValue(CleanupKind.LARGE).supporting(us))
         assertEquals(RowStatus.EMPTY, rows.getValue(CleanupKind.BLURRY).status)
         assertEquals("Nothing found", rows.getValue(CleanupKind.BLURRY).supporting(us))
         assertEquals(listOf(1L, 2L), rows.getValue(CleanupKind.DUPLICATES).preview.map { it.id })
+    }
+
+    @Test
+    fun aRowSaysTheSameThingsAsThePageItOpens() {
+        val shot = testItem(5, sizeBytes = 33_000)
+        val report = CleanupReport(duplicates = listOf(DuplicateSet("x", a, listOf(b))), screenshots = listOf(shot, testItem(6, sizeBytes = 1_000)))
+        val rows = CleanupOverview.rows(report, null, us).associateBy { it.kind }
+        // Screenshots: the page says "2 photos, 34 KB" (CleanupText.listSubtitle), and so does the row.
+        assertEquals(CleanupText.listSubtitle(report.screenshots, us), rows.getValue(CleanupKind.SCREENSHOTS).supporting(us))
+        assertEquals("2 photos, 34 KB", rows.getValue(CleanupKind.SCREENSHOTS).supporting(us))
+        // Duplicates: one extra copy, and the size of that copy: what the page's button moves.
+        assertEquals("1 extra copy, 3 MB", rows.getValue(CleanupKind.DUPLICATES).supporting(us))
+        assertEquals(CleanupText.moveLabel(1, 3_000_000, us).substringAfter(", "), rows.getValue(CleanupKind.DUPLICATES).supporting(us).substringAfter(", "))
     }
 
     @Test

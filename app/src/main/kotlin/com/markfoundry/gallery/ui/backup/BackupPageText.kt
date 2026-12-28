@@ -4,6 +4,7 @@ import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupText
+import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanCondition
@@ -15,6 +16,25 @@ enum class DestState { NONE, CHECKING, CONNECTED, NOT_CONNECTED, NO_ACCESS }
 
 /** The words of the Back up photos page. Pure, so the wording is tested. */
 object BackupPageText {
+    /** The switch that starts a backup when the app opens: it needs a drive to start one for, so it waits for one. */
+    const val AUTO_TITLE = "Back up when the drive is there"
+    private const val AUTO_HELP = "Starts a backup of new photos when you open the app."
+    private const val AUTO_NEEDS_DRIVE = "Choose a folder or drive first."
+
+    private const val AUTO_ON_NO_DRIVE = "On, and it starts with the next drive you choose. Tap to turn it off."
+
+    /** The switch is on a drive's say, but a user can always turn it off: "Stop using" keeps the choice for the next drive. */
+    fun autoEnabled(hasDrive: Boolean, on: Boolean): Boolean = hasDrive || on
+
+    fun autoSummary(hasDrive: Boolean, on: Boolean = false): String = when {
+        hasDrive -> AUTO_HELP
+        on -> AUTO_ON_NO_DRIVE
+        else -> AUTO_NEEDS_DRIVE
+    }
+
+    /** A row of the folders sheet as a screen reader says it: the name and the count with its unit ("Camera, 10 items"). */
+    fun folderSpoken(name: String, count: Int, locale: Locale = Locale.getDefault()): String = "$name, ${CleanupFormat.count(count, "item", "items", locale)}"
+
     /** "Camera", "Camera and Screenshots", "Camera and 2 more": the Camera folder first, the rest A to Z. */
     fun folders(names: List<String>): String {
         val ordered = names.distinct().sortedWith(compareBy({ it != CAMERA }, { it.lowercase(Locale.ROOT) }))
