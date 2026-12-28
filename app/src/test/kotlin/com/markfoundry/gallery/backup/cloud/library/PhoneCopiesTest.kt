@@ -139,6 +139,13 @@ class PhoneCopiesTest {
         val copiesFirst = SessionPhone({ phone }, { HashMap(records) }, closing(), { "content://media/external/images/media/${it.mediaId}" })
         assertNull(copiesFirst.copies.uriOf(id))
         assertNull(copiesFirst.match())
+        // A phone that refuses (its permission taken back meanwhile): not on the phone either.
+        val refusing = object : FakeRestorePhone() {
+            override fun library(): List<BackupSource> = throw SecurityException("no access")
+        }
+        val refused = SessionPhone({ refusing }, { HashMap(records) }, idOf, { "x" })
+        assertNull(refused.match())
+        assertNull(refused.copies.uriOf(id))
     }
 
     @Test
