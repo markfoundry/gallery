@@ -206,22 +206,7 @@ class FreeUpController(
             // A read that was slower than a newer choice ends here: the newer read applies its own numbers, and this one's would be for
             // choices that are no longer the page's (the 30 days landing after the 90).
             if (it.options != options) return@change it
-            // A result stays while the journal holds photos in Trash or waiting for Android: a late Allow puts a move's photos in Trash whatever
-            // the move said, and Put them back is for those. With nothing there it is over, unless it moved nothing and waits for nothing (a
-            // "no", a stop, "could not ask": the page says what happened and what to do, until Done).
-            val result = it.result?.takeIf { r ->
-                it.move != null || it.moveFailed || summary.moving > 0 || summary.inTrash > 0 || (r.moved == 0 && r.end != MoveEnd.NO_ANSWER && r.waiting == 0)
-            }
-            // What a put back said belongs to its result and to the journal as it was then.
-            // And to the photos that were being settled then: when that count has moved on (an Allow landed), its words are the past.
-            val putBack = it.putBack?.takeIf { n ->
-                val sameTrash = n.inTrashAt < 0 || n.inTrashAt == summary.inTrash
-                // A note that ended the result stays; one that says how many are still in Trash (a put back that changed nothing twice)
-                // goes when the journal's count in Trash moves, since it would be a claim about the past.
-                (n.movingAt < 0 || n.movingAt == summary.moving) &&
-                    (if (n.batch.isEmpty()) n.left <= 0 || sameTrash else result != null && result.batch == n.batch && sameTrash)
-            }
-            it.copy(
+            keepResult(it, summary).copy(
                 loaded = true,
                 driveName = name,
                 offer = offer,
@@ -229,9 +214,6 @@ class FreeUpController(
                 couldNotRead = offer == null && refusal == null,
                 summary = summary,
                 manage = manageNow,
-                result = result,
-                putBack = putBack,
-                resultInTrash = if (result == null) -1 else if (it.resultInTrash < 0) summary.inTrash else it.resultInTrash,
                 nowMs = clock(),
             )
         }
@@ -239,14 +221,45 @@ class FreeUpController(
     }
 
     /**
-     * Every change to the state goes through here: the confirm is up only while the page that shows it is the one in front (Ready, with
-     * copies to move), so a confirm hidden by a check, a refusal or a result is gone, and never comes back by itself.
+     * What the journal ([summary]) lets stand of a result and of what a put back said. A result stays while the journal holds photos in
+     * Trash or waiting for Android: a late Allow puts a move's photos in Trash whatever the move said, and Put them back is for those.
+     * With nothing there it is over, unless it moved nothing and waits for nothing (a "no", a stop, "could not ask": the page says what
+     * happened and what to do, until Done). What a put back said belongs to its result and to the journal as it was then, and to the photos
+     * that were being settled then: when that count has moved on (an Allow landed), its words are the past. Read by [load] and by
+     * [settleConfirm], so a result that comes back after the confirm is judged by the journal as it is now, not as it was when it was put aside.
      */
-    private fun change(f: (FreeUpUi) -> FreeUpUi) {
-        state.update { old ->
-            val next = f(old)
-            if (next.confirming && !(FreeUpPages.stepOf(next) == FreeUpStep.READY && next.summary.verified > 0)) next.copy(confirming = false) else next
+    private fun keepResult(ui: FreeUpUi, summary: FreeUpSummary): FreeUpUi {
+        val result = ui.result?.takeIf { r ->
+            ui.move != null || ui.moveFailed || summary.moving > 0 || summary.inTrash > 0 || (r.moved == 0 && r.end != MoveEnd.NO_ANSWER && r.waiting == 0)
         }
+        val putBack = ui.putBack?.takeIf { n ->
+            val sameTrash = n.inTrashAt < 0 || n.inTrashAt == summary.inTrash
+            // A note that ended the result stays; one that says how many are still in Trash (a put back that changed nothing twice)
+            // goes when the journal's count in Trash moves, since it would be a claim about the past.
+            (n.movingAt < 0 || n.movingAt == summary.moving) &&
+                (if (n.batch.isEmpty()) n.left <= 0 || sameTrash else result != null && result.batch == n.batch && sameTrash)
+        }
+        return ui.copy(result = result, putBack = putBack, resultInTrash = if (result == null) -1 else if (ui.resultInTrash < 0) summary.inTrash else ui.resultInTrash)
+    }
+
+    /** Every change to the state goes through here ([settleConfirm]). */
+    private fun change(f: (FreeUpUi) -> FreeUpUi) {
+        state.update { old -> settleConfirm(f(old)) }
+    }
+
+    /**
+     * The confirm is up only while the page that shows it is the one in front (Ready, with copies to move), so a confirm hidden by a check,
+     * a refusal or a result is gone, and never comes back by itself. Whatever closes it, Cancel or anything else (a backup that starts, the
+     * copies that run out), the result the ask put aside ([FreeUpUi.held]) comes back, judged by the journal as it is now ([keepResult]); only
+     * Move ([confirmMove]: a move runs, so nothing is brought back over it) and Done ([dismiss], which clears it) let it go. So [FreeUpUi.held] is set only while the confirm is up.
+     */
+    private fun settleConfirm(next: FreeUpUi): FreeUpUi {
+        if (next.confirming && FreeUpPages.stepOf(next) == FreeUpStep.READY && next.summary.verified > 0) return next
+        if (!next.confirming && next.held == null) return next
+        val closed = next.copy(confirming = false, held = null)
+        val h = next.held
+        if (h == null || next.result != null || next.move != null) return closed
+        return keepResult(closed.copy(result = h.result, moveFailed = h.moveFailed, putBack = h.putBack, resultInTrash = h.resultInTrash), closed.summary)
     }
 
     private fun onCheck(c: FreeUpCheckState) {
@@ -344,13 +357,14 @@ class FreeUpController(
      */
     fun askMove() {
         val s = state.value
-        if (s.busy || s.move != null || s.summary.verified <= 0) return
+        if (s.busy || s.move != null || s.confirming || s.summary.verified <= 0) return
         launchSafely("askMove") {
             // What the move will use is what the engine kept at the last check's start, which another window of the app may have changed
             // since this one chose: the confirm says what that includes, not this window's memory of it.
             val saved = savedChoices()
             change {
-                if (it.busy || it.move != null || it.summary.verified <= 0) {
+                // Not while the confirm is up already (a second tap before the choices came back): it would put the Ready page's own "no result" aside.
+                if (it.busy || it.move != null || it.confirming || it.summary.verified <= 0) {
                     it
                 } else {
                     // The result is put aside, not let go: Cancel gives it back with its Put them back (always overwritten, so no older one returns).
@@ -361,16 +375,14 @@ class FreeUpController(
         }
     }
 
-    /** Cancel on the confirm: the result that was put aside for it comes back as it was, so the photos it moved keep their Put them back. */
+    /**
+     * Cancel on the confirm: the result that was put aside for it comes back ([settleConfirm]), so the photos it moved keep their Put them
+     * back. The journal is read again, since a late Allow or a Restore may have changed it while the confirm was up.
+     */
     fun cancelMove() {
-        change { s ->
-            val h = s.held
-            if (s.confirming && h != null) {
-                s.copy(confirming = false, result = h.result, moveFailed = h.moveFailed, putBack = h.putBack, resultInTrash = h.resultInTrash, held = null)
-            } else {
-                s.copy(confirming = false)
-            }
-        }
+        val hadResult = state.value.held != null
+        change { it.copy(confirming = false) }
+        if (hadResult) refresh()
     }
 
     /** The confirm's "Move to Trash". Does nothing unless the confirm is up, and nothing while a move runs. */
@@ -378,7 +390,7 @@ class FreeUpController(
         val s = state.value
         if (!s.confirming || s.move != null || s.busy) return
         stopMove.set(false)
-        change { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1, held = null) }
+        change { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1) }
         scope.launch {
             try {
                 var failed = false
@@ -439,6 +451,8 @@ class FreeUpController(
     fun putBack() {
         val s = state.value
         val batch = s.result?.batch.orEmpty()
+        // Taken now: the read after the put back may let the result go (nothing left in Trash) before the note is made.
+        val changedPhotos = s.result?.changed ?: 0
         // Not while the last tap left nothing to do until the journal changes (the button looks it): each tap after that needs a change.
         if (batch.isEmpty() || s.busy || s.move != null || s.putBack?.takeIf { it.batch == batch }?.waits == true) return
         change { it.copy(busy = true) }
@@ -467,11 +481,13 @@ class FreeUpController(
                     val more = r.busy || (r.stillInTrash > 0 && !stalled) || unsettled
                     // With nothing to put back now and the same answer to get, only a change in the journal gives a tap anything to do.
                     val waits = unsettled && (stalled || (r.back == 0 && r.stillInTrash == 0))
-                    val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled, waits = waits, drive = old.driveName)
+                    // A put back that ends the result takes its warning for changed photos with it: the note says it again.
+                    val changed = if (more) 0 else changedPhotos
+                    val text = FreeUpText.putBackDone(r, unsettled = unsettled, stalled = stalled, waits = waits, drive = old.driveName, changed = changed)
                     val note = if (r.busy) {
                         (before ?: PutBackNote(text, batch, 0, 0, inTrashAt = old.summary.inTrash)).copy(text = text)
                     } else {
-                        PutBackNote(text, if (more) batch else "", r.stillInTrash, r.gone, old.summary.inTrash, if (asked) -1 else r.back, movingAt, waits)
+                        PutBackNote(text, if (more) batch else "", r.stillInTrash, r.gone, old.summary.inTrash, if (asked) -1 else r.back, movingAt, waits, changed)
                     }
                     old.copy(result = if (more) old.result else null, choosing = if (more) old.choosing else false, putBack = note)
                 }
