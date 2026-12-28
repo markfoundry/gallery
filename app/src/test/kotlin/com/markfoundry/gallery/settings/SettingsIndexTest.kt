@@ -149,9 +149,9 @@ class SettingsIndexTest {
 
     @Test
     fun summariesAreBuiltFromValues() {
-        val noWallpaper = defaults.copy(dynamicColor = false)
+        val noWallpaper = defaults
         assertEquals("System, Persimmon", SettingsIndex.summary(Page.THEME, noWallpaper, phone))
-        assertEquals("System, Wallpaper colours", SettingsIndex.summary(Page.THEME, defaults, phone))
+        assertEquals("System, Wallpaper colours", SettingsIndex.summary(Page.THEME, defaults.copy(dynamicColor = true), phone))
         assertEquals("Dark, Blue, pure black", SettingsIndex.summary(Page.THEME, noWallpaper.copy(themeMode = ThemeMode.DARK, accent = 0, amoled = true), phone))
         // Pure black does nothing in the light theme, so the summary does not claim it.
         assertEquals("Light, Persimmon", SettingsIndex.summary(Page.THEME, noWallpaper.copy(themeMode = ThemeMode.LIGHT, amoled = true), phone))

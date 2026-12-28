@@ -27,8 +27,8 @@ class DotSettingsTest {
             assertEquals(look.name, UiStyle.STANDARD, read.uiStyle)
             assertEquals(look.name, look, LookPresets.normalize(read).look)
         }
-        assertEquals(4, AppSettings.SCHEMA_VERSION)
-        assertEquals(4, JSONObject(defaults.toJson()).getInt("schemaVersion"))
+        assertEquals(5, AppSettings.SCHEMA_VERSION)
+        assertEquals(5, JSONObject(defaults.toJson()).getInt("schemaVersion"))
     }
 
     @Test
@@ -66,7 +66,7 @@ class DotSettingsTest {
         assertFalse(r.uiStyle.accepts("NEON"))
         assertTrue(r.uiStyle.accepts("DOT"))
         assertTrue(r.look.accepts("DOT"))
-        val result = SettingsBackup.parse("""{"settings":{"schemaVersion":5,"uiStyle":"NEON","amoled":true}}""", defaults)
+        val result = SettingsBackup.parse("""{"settings":{"schemaVersion":6,"uiStyle":"NEON","amoled":true}}""", defaults)
         val ok = result as SettingsBackup.Result.Ok
         assertEquals(UiStyle.STANDARD, ok.settings.uiStyle)
         assertTrue(ok.settings.amoled)
@@ -122,8 +122,8 @@ class DotSettingsTest {
         assertEquals(Availability.Hidden, r.dynamicColor.availability(dot, Env(30)))
         assertEquals(Availability.Hidden, r.neutralSurfaces.availability(dot, Env(30)))
         // Standard keeps the old rules.
-        assertEquals(Availability.Enabled, r.accent.availability(defaults.copy(dynamicColor = false), phone))
-        assertTrue((r.accent.availability(defaults, phone) as Availability.Disabled).reason.startsWith("Turn off wallpaper"))
+        assertEquals(Availability.Enabled, r.accent.availability(defaults, phone))
+        assertTrue((r.accent.availability(defaults.copy(dynamicColor = true), phone) as Availability.Disabled).reason.startsWith("Turn off wallpaper"))
         // Theme mode and dot headers in Material colours stay available.
         assertEquals(Availability.Enabled, r.themeMode.availability(dot, phone))
         assertEquals(Availability.Enabled, r.headerStyle.availability(defaults, phone))

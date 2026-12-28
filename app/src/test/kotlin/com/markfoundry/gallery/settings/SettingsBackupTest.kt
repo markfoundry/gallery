@@ -218,6 +218,50 @@ class SettingsBackupTest {
         assertTrue(r.notes.toString(), r.notes.isEmpty())
     }
 
+    /** An export as the previous version (schema 4) wrote it: [wallpaper] is what the phone had. */
+    private fun v4Export(wallpaper: Boolean): String {
+        val root = JSONObject(SettingsBackup.export(defaults.copy(dynamicColor = wallpaper)))
+        root.getJSONObject("settings").put("schemaVersion", 4)
+        return root.toString()
+    }
+
+    @Test
+    fun anOldExportWithWallpaperColoursOnImportsAsOff() {
+        val onNow = defaults.copy(dynamicColor = true)
+        for ((name, text) in listOf("v4" to v4Export(true), "v2" to v2Export)) {
+            val r = ok(SettingsBackup.parse(text, onNow))
+            assertEquals(name, false, r.settings.dynamicColor)
+            assertEquals(name, defaults, r.settings)
+            assertEquals(name, listOf("dynamicColor"), SettingsBackup.changes(onNow, r.settings).map { it.key })
+            assertTrue(name + r.notes.toString(), r.notes.isEmpty())
+        }
+        // Off in the file stays off; the phone's own choice is not what the file says.
+        assertEquals(false, ok(SettingsBackup.parse(v4Export(false), onNow)).settings.dynamicColor)
+    }
+
+    @Test
+    fun anOldFileThatLeavesWallpaperColoursOutKeepsThePhonesChoice() {
+        val onNow = defaults.copy(dynamicColor = true)
+        val r = ok(SettingsBackup.parse("""{"settings":{"schemaVersion":4,"amoled":true}}""", onNow))
+        assertEquals(onNow.copy(amoled = true), r.settings)
+    }
+
+    @Test
+    fun aCurrentExportCarriesWallpaperColoursAndRestoresThemEitherWay() {
+        for (wallpaper in listOf(true, false)) {
+            val export = SettingsBackup.export(defaults.copy(dynamicColor = wallpaper))
+            val settings = JSONObject(export).getJSONObject("settings")
+            assertEquals(5, settings.getInt("schemaVersion"))
+            assertEquals(wallpaper, settings.getBoolean("dynamicColor"))
+            // Onto a phone that has the other choice, and onto one that has the same.
+            assertEquals(wallpaper, ok(SettingsBackup.parse(export, defaults.copy(dynamicColor = !wallpaper))).settings.dynamicColor)
+            assertEquals(wallpaper, ok(SettingsBackup.parse(export, defaults.copy(dynamicColor = wallpaper))).settings.dynamicColor)
+        }
+        val on = ok(SettingsBackup.parse(SettingsBackup.export(defaults.copy(dynamicColor = true)), defaults))
+        assertEquals(listOf("dynamicColor"), SettingsBackup.changes(defaults, on.settings).map { it.key })
+        assertEquals(1, on.changed)
+    }
+
     @Test
     fun aPartialV2FileLeavesTheLookAlone() {
         val compact = LookPresets.apply(defaults, Look.COMPACT)
