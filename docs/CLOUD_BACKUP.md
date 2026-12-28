@@ -1169,6 +1169,12 @@ without it).
   due; a read again stuck in the phone holding no question and no mark; a ledger or phone that throws on the read again; two first questions reading
   once; the read again's thread. 19 mutants of it, 18 red; the one left made the copies' maps on the reading thread too, which only moves a few
   milliseconds of work (the ids are made there already), so that line went.
+- **A forgotten store deletes nothing** (a review of 3bdf8857 to 82886cca). After Stop using and the same bucket and code set up again (the same
+  stamp), an old viewer's forgotten store could delete by path the new store's copy of an id: its head read again, a chunk dropped, a forget, a
+  sweep, or a first load or emptying of it that came late. A forgotten store now reads, moves and deletes nothing. Tests: an old viewer going on
+  after the new store kept the same id; a store forgotten while busy, loading and emptied after the new store wrote. 4 mutants, 3 red; the fourth
+  (the flag set before the move) changed nothing, as every store emptied for good was marked under the registry's lock already, so that flag went
+  (its two mutants run again, red).
 
 **Only a phone can confirm.** A sparse file on One UI's file system (the bytes counted are the map's either way); Android taking back cache
 files under storage pressure while a video plays (a miss, fetched again); how much the last week's thumbnails save over real latency.
