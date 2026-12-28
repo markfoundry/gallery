@@ -44,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -190,6 +191,14 @@ fun FreeUpScreen(controller: FreeUpController, nav: FreeUpNav, onBack: () -> Uni
     val activity = LocalContext.current.activity()
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { if (activity?.isChangingConfigurations != true) controller.requestStop() }
     DisposableEffect(controller) { onDispose { if (activity?.isChangingConfigurations != true) controller.requestStop() } }
+    // The screen turning itself off is ON_STOP too, and a batch can wait up to two minutes for Android's dialog: while photos move the screen
+    // is kept on, so only leaving it, or switching it off by hand, stops the move (the note says both).
+    val view = LocalView.current
+    val moving = page.step == FreeUpStep.MOVING
+    DisposableEffect(view, moving) {
+        view.keepScreenOn = moving
+        onDispose { view.keepScreenOn = false }
+    }
 
     fun act(action: FreeUpAction) {
         if (action == FreeUpAction.CHECK || action == FreeUpAction.CONFIRM_MOVE) haptics.perform(HapticFeedbackType.Confirm)
@@ -366,15 +375,19 @@ private fun rememberSpokenProgress(p: FreeUpBlock.Progress): String {
     return said
 }
 
-/** The primary button over the others, one under another so a large font never squeezes a label. */
+/** The primary button over the others (under them when [FreeUpBlock.Buttons.primaryLast]), one under another so a large font never squeezes a label. */
 @Composable
 private fun ButtonsColumn(b: FreeUpBlock.Buttons, onAction: (FreeUpAction) -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
-        b.primary?.let { a ->
-            Button(onClick = { onAction(a.action) }, enabled = a.enabled, modifier = Modifier.fillMaxWidth().testTag(a.action.tag)) { Text(dotCase(a.label)) }
-        }
+        if (!b.primaryLast) b.primary?.let { PrimaryButton(it, onAction) }
         for (a in b.secondary) {
             OutlinedButton(onClick = { onAction(a.action) }, enabled = a.enabled, modifier = Modifier.fillMaxWidth().testTag(a.action.tag)) { Text(dotCase(a.label)) }
         }
+        if (b.primaryLast) b.primary?.let { PrimaryButton(it, onAction) }
     }
+}
+
+@Composable
+private fun PrimaryButton(a: PageAction, onAction: (FreeUpAction) -> Unit) {
+    Button(onClick = { onAction(a.action) }, enabled = a.enabled, modifier = Modifier.fillMaxWidth().testTag(a.action.tag)) { Text(dotCase(a.label)) }
 }

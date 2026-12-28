@@ -46,6 +46,18 @@ class FreeUpUiGuardTest {
     }
 
     @Test
+    fun theScreenIsKeptOnWhileMovingAndLetGoOtherwise() {
+        // The screen's own timeout is ON_STOP, which stops the move (the Moving note says so): it is kept on while photos move, and only then.
+        val screen = ui().single { it.first == "ui/freeup/FreeUpScreen.kt" }.second
+        assertTrue(screen.contains("val moving = page.step == FreeUpStep.MOVING"))
+        assertTrue(screen.contains("DisposableEffect(view, moving)"))
+        assertTrue(screen.contains("view.keepScreenOn = moving"))
+        assertTrue(screen.contains("onDispose { view.keepScreenOn = false }"))
+        assertEquals("one place turns it on, one lets go", 2, Regex("""keepScreenOn\s*=""").findAll(screen).count())
+        assertEquals("no other file of the screens holds the screen on", emptyList<String>(), ui().filter { it.first != "ui/freeup/FreeUpScreen.kt" && it.second.contains("keepScreenOn") }.map { it.first })
+    }
+
+    @Test
     fun theConfirmIsOnlyReachedFromTheConfirmButtonAndOnlyShownByTheAsk() {
         val text = controller()
         val performs = Regex("""FreeUpAction\.(\w+)\s*->\s*confirmMove\(\)""").findAll(text).map { it.groupValues[1] }.toList()

@@ -110,6 +110,11 @@ data class PutBackNote(
     val back: Int = -1,
     val movingAt: Int = -1,
     val waits: Boolean = false,
+    /**
+     * The result's count of photos that changed after their check, when this put back ended the result: the warning under its headline went
+     * with it, so the note says it again, in the warning tone (0: nothing to say).
+     */
+    val changed: Int = 0,
 )
 
 enum class NoteTone { INFO, NEUTRAL, WARNING }
@@ -133,7 +138,8 @@ sealed interface FreeUpBlock {
     /** [fraction] null: not known yet. */
     data class Progress(val fraction: Float?, val line: String, val sub: String?) : FreeUpBlock
 
-    data class Buttons(val primary: PageAction?, val secondary: List<PageAction> = emptyList()) : FreeUpBlock
+    /** [primaryLast]: the filled button is drawn under the others (Done on a result, so one tap on it is not the first thing in reach of Put them back). */
+    data class Buttons(val primary: PageAction?, val secondary: List<PageAction> = emptyList(), val primaryLast: Boolean = false) : FreeUpBlock
 }
 
 /** The confirm before anything moves: two buttons, no ticks. */
@@ -176,7 +182,8 @@ object FreeUpPages {
         // The way to Trash is this note's button unless the Trash note below has it (photos in Trash too).
         if (s.moving > 0) add(FreeUpBlock.Note(FreeUpText.stillMoving(s.moving, locale), NoteTone.WARNING, if (s.inTrash == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
         if (s.inTrash > 0) {
-            add(FreeUpBlock.Note(FreeUpText.inTrash(s.inTrashBytes, s.trashEndsSec, zone, locale), NoteTone.INFO, listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))
+            // Right after a put back its own note says what Restore does: the way to delete is not said beside it.
+            add(FreeUpBlock.Note(FreeUpText.inTrash(s.inTrashBytes, s.trashEndsSec, zone, locale, howToDelete = ui.putBack == null), NoteTone.INFO, listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))
         }
         if (s.freed > 0) {
             add(FreeUpBlock.Note(FreeUpText.freedLine(s.freed, s.freedBytes, locale), NoteTone.NEUTRAL, listOf(act(FreeUpAction.FREED_UP, locale = locale))))
@@ -190,7 +197,7 @@ object FreeUpPages {
      */
     private fun notices(ui: FreeUpUi, locale: Locale, trashAction: Boolean): List<FreeUpBlock> = buildList {
         ui.putBack?.let { n ->
-            add(FreeUpBlock.Note(n.text, NoteTone.INFO, if (n.gone > 0 && trashAction) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
+            add(FreeUpBlock.Note(n.text, if (n.changed > 0) NoteTone.WARNING else NoteTone.INFO, if (n.gone > 0 && trashAction) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))
         }
         ui.notice?.let { add(FreeUpBlock.Note(it, NoteTone.INFO)) }
     }
@@ -397,7 +404,7 @@ object FreeUpPages {
             // Once a read shows that nothing waits any more they have settled, and where to look is all that is known.
             waited -> add(
                 if (settledLate) {
-                    FreeUpBlock.Headline(FreeUpText.MAY_BE_IN_TRASH, FreeUpText.PUT_BACK_FINDS_THEM.takeIf { putBackOffered }, live = true)
+                    FreeUpBlock.Headline(FreeUpText.MAY_BE_IN_TRASH, FreeUpText.putBackFindsThem(r.changed).takeIf { putBackOffered }, live = true)
                 } else {
                     FreeUpBlock.Headline(FreeUpText.WAITING_FOR_ANDROID, null, live = true)
                 },
@@ -425,35 +432,41 @@ object FreeUpPages {
                 MoveEnd.DECLINED, MoveEnd.STOPPED -> NoteTone.NEUTRAL
                 else -> NoteTone.WARNING
             }
-            add(FreeUpBlock.Note(ended, tone, endActions(r, s.verified, ui.busy, locale)))
+            add(FreeUpBlock.Note(ended, tone, endActions(r, s.verified, ui.busy, ui.refusal != null, locale)))
         }
         // A move that threw has no counts to list: nothing of what it says is a figure of its own.
         // What waits for Android is what the journal holds now: after an Allow that landed, "has not answered" and "N are waiting" are false.
         if (!ui.moveFailed) FreeUpText.leftLines(if (nothingWaits) r.copy(waiting = 0) else r, drive, locale).forEach { add(FreeUpBlock.Text(it)) }
-        if (settledLate && r.moved > 0 && putBackOffered) add(FreeUpBlock.Text(FreeUpText.WAITING_SETTLED))
+        if (settledLate && r.moved > 0 && putBackOffered) add(FreeUpBlock.Text(FreeUpText.waitingSettled(r.changed)))
         // What an earlier request of ours put in Trash is there too: the way to Trash is offered for it as well.
         // Not after a put back (the owner just undid it: the way to delete is no news), and not beside changed photos (the page asks for Restore).
         if (inTrashNow && r.changed == 0 && ui.putBack == null) add(FreeUpBlock.Text(FreeUpText.emptyTrashNow()))
         // The accent does not lead to the one step that cannot be undone. Where the page itself sends the owner to Trash (an error, photos that
-        // settled late, changed photos) Open Trash leads; on a clean result it is Done, with Open Trash and Put them back outlined.
-        val leadsToTrash = r.changed > 0 || ui.moveFailed || settledLate
+        // settled late) Open Trash leads; on a clean result it is Done. Changed photos do not send there: the page cannot tell whether they
+        // are in Trash or still on the phone. Put them back is the first of the outlined buttons, before Open Trash, and Done (filled) is the
+        // last: the only button that lets go of the targeted undo is not the first in reach.
+        val leadsToTrash = ui.moveFailed || settledLate
         val primary = when {
             leadsToTrash -> act(FreeUpAction.OPEN_TRASH, locale = locale)
             trashHoldsSome -> act(FreeUpAction.DONE, locale = locale)
             else -> null
         }
         val secondary = buildList {
-            if (trashHoldsSome && !leadsToTrash) add(act(FreeUpAction.OPEN_TRASH, locale = locale))
             if (putBackOffered) {
                 add(act(FreeUpAction.PUT_BACK, locale = locale, enabled = !ui.busy && ui.putBack?.takeIf { it.batch == r.batch }?.waits != true))
             }
+            if (trashHoldsSome && !leadsToTrash) add(act(FreeUpAction.OPEN_TRASH, locale = locale))
             if (primary?.action != FreeUpAction.DONE) add(act(FreeUpAction.DONE, locale = locale))
         }
-        add(FreeUpBlock.Buttons(primary, secondary))
+        add(FreeUpBlock.Buttons(primary, secondary, primaryLast = primary?.action == FreeUpAction.DONE))
     }
 
-    /** The button on an ending line that can be tried again: "Move to Trash" after a no, "Go on" after Stop, "Try again" when Android could not be asked. */
-    private fun endActions(r: MoveResult, verified: Int, busy: Boolean, locale: Locale): List<PageAction> {
+    /**
+     * The button on an ending line that can be tried again: "Move to Trash" after a no, "Go on" after Stop, "Try again" when Android could
+     * not be asked. [refused]: the engine refuses the drive now (a backup running, the drive gone), so the confirm it opens cannot come up
+     * (the page is not Ready) and a tap would do nothing: the button looks off until the refusal is gone.
+     */
+    private fun endActions(r: MoveResult, verified: Int, busy: Boolean, refused: Boolean, locale: Locale): List<PageAction> {
         if (r.end == MoveEnd.LOCATION_ACCESS_LOST) return listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale, enabled = !busy))
         if (!canMoveAgain(r) || verified <= 0) return emptyList()
         val a = when (r.end) {
@@ -462,6 +475,6 @@ object FreeUpPages {
             else -> FreeUpAction.TRY_AGAIN
         }
         // A second tap while something runs does nothing: the button looks it.
-        return listOf(PageAction(a, if (a == FreeUpAction.MOVE) FreeUpText.actionLabel(a, verified, locale) else FreeUpText.actionLabel(a, 0, locale), enabled = !busy))
+        return listOf(PageAction(a, if (a == FreeUpAction.MOVE) FreeUpText.actionLabel(a, verified, locale) else FreeUpText.actionLabel(a, 0, locale), enabled = !busy && !refused))
     }
 }

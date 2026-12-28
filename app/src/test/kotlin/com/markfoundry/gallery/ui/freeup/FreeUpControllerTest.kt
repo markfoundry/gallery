@@ -651,53 +651,280 @@ class FreeUpControllerTest {
         assertEquals(before.result, c.ui.value.result)
     }
 
-    @Test
-    fun aResultPutAsideForAConfirmThatACheckHidIsNotBroughtBackByALaterCancel() {
+    /** A stopped move that put 200 in Trash, its result on the page, and Go on tapped: the confirm is up and the result is put aside. */
+    private fun confirmOverAStoppedResult() {
         openReady()
         movesTo(MoveResult(MoveEnd.STOPPED, moved = 200, movedBytes = 1, notMoved = 9_590, batch = "m1"))
         c.askMove()
         c.confirmMove()
-        waitFor("the result") { c.ui.value.result != null }
+        waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash >= 0 }
         c.perform(FreeUpAction.GO_ON)
         waitFor("the confirm") { c.ui.value.confirming }
-        // A check starts and hides the confirm (and the result was put aside for it): when the check ends Ready is back, with no result.
+        assertEquals("m1", c.ui.value.held?.result?.batch)
+        assertNull(c.ui.value.result)
+    }
+
+    private fun putBackIsOffered() = FreeUpAction.PUT_BACK in FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Buttons>().flatMap { b -> listOfNotNull(b.primary) + b.secondary }.map { it.action }
+
+    @Test
+    fun aCheckThatStartsWhileTheConfirmIsUpGivesTheResultBackWhenItEnds() {
+        confirmOverAStoppedResult()
+        // A check starts and hides the confirm: the result comes back with it (it is not let go by anything but Move and Done), and shows when the check ends.
         engine.check.value = checking()
         assertFalse(c.ui.value.confirming)
+        assertNull(c.ui.value.held)
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertEquals(FreeUpStep.CHECKING, c.step)
         engine.check.value = FreeUpCheckState(lastEnd = CheckEnd.DONE)
-        waitFor("Ready again") { c.step == FreeUpStep.READY }
-        assertNull(c.ui.value.result)
-        // A cancel with no confirm up does not bring a result from the past back.
+        waitFor("the result again") { c.step == FreeUpStep.RESULT }
+        assertTrue(putBackIsOffered())
+        // A cancel with no confirm up changes nothing.
+        c.cancelMove()
+        assertEquals("m1", c.ui.value.result?.batch)
+    }
+
+    @Test
+    fun aConfirmThatARefusalClosesGivesTheResultBackWithItsPutThemBack() {
+        confirmOverAStoppedResult()
+        // The owner left the app with the confirm open and a backup started: on return the engine has no offer, the drive is refused.
+        engine.refusalAnswer = FreeUpRefusal.BACKUP_RUNNING
+        engine.offerAnswer = null
+        c.refresh()
+        waitFor("the refusal") { c.ui.value.refusal == FreeUpRefusal.BACKUP_RUNNING }
+        assertFalse(c.ui.value.confirming)
+        assertNull(c.ui.value.held)
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertEquals(FreeUpStep.RESULT, c.step)
+        assertTrue(putBackIsOffered())
+        // The backup ends: the result is still there, with its Put them back, and Ready is not what shows.
+        engine.refusalAnswer = null
+        engine.offerAnswer = anOffer()
+        c.refresh()
+        waitFor("the refusal gone") { c.ui.value.refusal == null }
+        assertEquals(FreeUpStep.RESULT, c.step)
+        assertTrue(putBackIsOffered())
+    }
+
+    @Test
+    fun aConfirmThatARefusalClosesGivesTheResultBackJudgedByTheJournalOfThatRead() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.STOPPED, moved = 200, movedBytes = 1, notMoved = 9_590, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash >= 0 }
+        engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, inTrash = 195, inTrashBytes = 1, moving = 5)
+        engine.putBackAnswer = 100
+        engine.putBackStill = 0
+        c.refresh()
+        waitFor("settling") { c.ui.value.summary.moving == 5 }
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the note") { c.ui.value.putBack != null && !c.ui.value.busy }
+        assertTrue(c.ui.value.putBack!!.text.contains("still being settled"))
+        c.perform(FreeUpAction.GO_ON)
+        waitFor("the confirm") { c.ui.value.confirming }
+        // One read finds the late Allow landed and a backup running: the confirm closes by the refusal, not by Cancel (nothing re-reads after it).
+        engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, inTrash = 195, inTrashBytes = 1, moving = 0)
+        engine.refusalAnswer = FreeUpRefusal.BACKUP_RUNNING
+        engine.offerAnswer = null
+        c.refresh()
+        waitFor("the refusal") { c.ui.value.refusal == FreeUpRefusal.BACKUP_RUNNING }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertNull("its words are the past: the photos settled", c.ui.value.putBack)
+    }
+
+    @Test
+    fun aConfirmClosedWhenNothingCheckedIsLeftGivesTheResultBack() {
+        confirmOverAStoppedResult()
+        // The copies ran out (or were dropped) while the confirm was up: no Ready page, so no confirm, and the result is what the page says.
+        engine.summaryAnswer = aSummary(verified = 0, inTrash = 200, inTrashBytes = 1)
+        c.refresh()
+        waitFor("nothing checked") { c.ui.value.summary.verified == 0 }
+        assertFalse(c.ui.value.confirming)
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertEquals(FreeUpStep.RESULT, c.step)
+    }
+
+    @Test
+    fun aLateAllowWhileTheConfirmIsUpLeavesNoStillBeingSettledNoteAtCancel() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.STOPPED, moved = 200, movedBytes = 1, notMoved = 9_590, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash >= 0 }
+        // Some of its photos are still being settled when the owner taps Put them back: the note says so and is tied to that count.
+        engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, inTrash = 195, inTrashBytes = 1, moving = 5)
+        engine.putBackAnswer = 100
+        engine.putBackStill = 0
+        c.refresh()
+        waitFor("settling") { c.ui.value.summary.moving == 5 }
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the note") { c.ui.value.putBack != null && !c.ui.value.busy }
+        assertTrue(c.ui.value.putBack!!.text.contains("still being settled"))
+        c.perform(FreeUpAction.GO_ON)
+        waitFor("the confirm") { c.ui.value.confirming }
+        // The late Allow lands while the confirm is up, and the journal is read.
+        engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, inTrash = 195, inTrashBytes = 1, moving = 0)
+        c.refresh()
+        waitFor("settled") { c.ui.value.summary.moving == 0 }
+        assertTrue("still held while the confirm is up", c.ui.value.confirming)
+        c.cancelMove()
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertNull("its words are the past now", c.ui.value.putBack)
+    }
+
+    @Test
+    fun aResultThatTheTrashEmptiedWhileTheConfirmWasUpDoesNotComeBackAtCancel() {
+        confirmOverAStoppedResult()
+        // The result is read against the journal as it is when it comes back. Nothing left in Trash and nothing settling: a move that moved
+        // some is over, as the next read would say.
+        engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, freed = 200, freedBytes = 1)
+        c.refresh()
+        waitFor("emptied") { c.ui.value.summary.freed == 200 }
         c.cancelMove()
         assertNull(c.ui.value.result)
+        assertNull(c.ui.value.putBack)
         assertEquals(FreeUpStep.READY, c.step)
     }
 
     @Test
-    fun theResultPutAsideForAConfirmIsNeverBroughtBackByALaterCancelOrAfterItWasLetGoOrReplaced() {
+    fun cancelReadsTheJournalAgainBeforeTheResultIsTrusted() {
+        confirmOverAStoppedResult()
+        // Nothing has read the journal since the Trash was emptied (no refresh while the confirm was up): the cancel does, and the result goes.
+        engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, freed = 200, freedBytes = 1)
+        val reads = engine.count("summary")
+        c.cancelMove()
+        assertTrue("the journal was read at the cancel", engine.count("summary") > reads)
+        waitFor("the result let go") { c.ui.value.result == null }
+        assertEquals(FreeUpStep.READY, c.step)
+        // With no result put aside, a cancel reads nothing more.
+        val after = engine.count("summary")
+        c.perform(FreeUpAction.MOVE)
+        waitFor("the confirm") { c.ui.value.confirming }
+        c.cancelMove()
+        assertEquals(after, engine.count("summary"))
+    }
+
+    @Test
+    fun aPutBackNoteThatSaysHowManyAreStillInTrashIsLeftBehindWhenTheTrashChangedMeanwhile() {
         openReady()
         movesTo(MoveResult(MoveEnd.STOPPED, moved = 200, movedBytes = 1, notMoved = 9_590, batch = "m1"))
         c.askMove()
         c.confirmMove()
-        waitFor("the result") { c.ui.value.result != null }
-        // Confirm: the move replaces the result, and what was put aside is gone.
+        waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash >= 0 }
+        engine.putBackAnswer = 120
+        engine.putBackStill = 80
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the note") { c.ui.value.putBack != null && !c.ui.value.busy }
+        assertEquals(80, c.ui.value.putBack!!.left)
         c.perform(FreeUpAction.GO_ON)
         waitFor("the confirm") { c.ui.value.confirming }
-        movesTo(MoveResult(MoveEnd.DONE, moved = 10, movedBytes = 1, batch = "m2"))
+        // Some of the 80 were restored in the Trash screen meanwhile: "80 items are still in Trash." would be false.
+        engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, inTrash = 30, inTrashBytes = 1)
+        c.refresh()
+        waitFor("fewer in Trash") { c.ui.value.summary.inTrash == 30 }
+        c.cancelMove()
+        assertEquals("the result stays: there is still something in Trash", "m1", c.ui.value.result?.batch)
+        assertNull(c.ui.value.putBack)
+        // What the Trash held when the result was first read stays its baseline, so the page can see that it is not the move's figure now.
+        assertEquals(200, c.ui.value.resultInTrash)
+    }
+
+    @Test
+    fun aSecondTapOnGoOnBeforeTheChoicesCameBackKeepsTheResultPutAside() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.STOPPED, moved = 200, movedBytes = 1, notMoved = 9_590, batch = "m1"))
+        c.askMove()
         c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash >= 0 }
+        val gate = CompletableDeferred<Unit>()
+        engine.savedOptionsGate = gate
+        c.perform(FreeUpAction.GO_ON)
+        c.perform(FreeUpAction.GO_ON)
+        gate.complete(Unit)
+        waitFor("the confirm") { c.ui.value.confirming }
+        assertEquals("the second tap did not put the first one's nothing aside", "m1", c.ui.value.held?.result?.batch)
+        c.cancelMove()
+        assertEquals("m1", c.ui.value.result?.batch)
+    }
+
+    @Test
+    fun theResultPutAsideForAConfirmIsLetGoOnlyByMoveAndDone() {
+        confirmOverAStoppedResult()
+        // Move: while it runs nothing of the old result is on the page, and when it ends its own result replaces what was put aside.
+        val gate = CompletableDeferred<Unit>()
+        movesTo(MoveResult(MoveEnd.DONE, moved = 10, movedBytes = 1, notMoved = 100, batch = "m2"), gate)
+        c.confirmMove()
+        assertEquals(FreeUpStep.MOVING, c.step)
+        assertNull(c.ui.value.result)
+        assertNull(c.ui.value.held)
+        gate.complete(Unit)
         waitFor("the second result") { c.ui.value.result?.batch == "m2" }
         assertNull(c.ui.value.held)
         c.cancelMove()
         assertEquals("a cancel with no confirm brings nothing back", "m2", c.ui.value.result?.batch)
-        // Done while the confirm is up: nothing comes back at a later cancel.
+        // Done while the confirm is up: the confirm closes and nothing comes back.
+        c.perform(FreeUpAction.GO_ON)
+        waitFor("the confirm again") { c.ui.value.confirming }
+        assertEquals("m2", c.ui.value.held?.result?.batch)
+        c.dismiss()
+        assertNull(c.ui.value.held)
+        assertNull(c.ui.value.result)
+        assertFalse(c.ui.value.confirming)
+        c.cancelMove()
+        assertNull("a cancel after Done brings nothing back", c.ui.value.result)
+        // No result: none is put aside.
         engine.summaryAnswer = ready
         c.refresh()
         waitFor("ready again") { c.ui.value.summary.verified > 0 }
-        c.dismiss()
         c.askMove()
         waitFor("the confirm") { c.ui.value.confirming }
         assertNull("no result was there: none is put aside", c.ui.value.held)
         c.cancelMove()
         assertNull(c.ui.value.result)
+    }
+
+    @Test
+    fun aPutBackThatEndsTheResultSaysAgainThatPhotosChangedAndTheWarningStaysUntilDone() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 1, changed = 2, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash >= 0 }
+        engine.putBackAnswer = 200
+        engine.putBackStill = 0
+        engine.summaryAnswer = aSummary(verified = 0)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the note") { c.ui.value.putBack != null && !c.ui.value.busy }
+        assertNull("it ended the result", c.ui.value.result)
+        val note = c.ui.value.putBack!!
+        assertEquals("Put back 200 items.\n" + FreeUpText.changedAfterCheck(2, US), note.text)
+        assertEquals(2, note.changed)
+        val shown = FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Note>().single { it.text == note.text }
+        assertEquals(NoteTone.WARNING, shown.tone)
+        // A put back that leaves some keeps the result, whose own warning says it: not said twice.
+        c.dismiss()
+        openReady()
+        movesTo(MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 1, changed = 2, batch = "m3"))
+        c.askMove()
+        c.confirmMove()
+        waitFor("the second result") { c.ui.value.result?.batch == "m3" && c.ui.value.resultInTrash >= 0 }
+        engine.putBackAnswer = 120
+        engine.putBackStill = 80
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the second note") { c.ui.value.putBack != null && !c.ui.value.busy }
+        assertEquals("m3", c.ui.value.result?.batch)
+        assertEquals(0, c.ui.value.putBack!!.changed)
+        assertFalse(c.ui.value.putBack!!.text.contains("changed"))
+    }
+
+    @Test
+    fun aPutBackThatEndsAResultWithNoChangedPhotosSaysNothingOfThem() {
+        withMoveResult()
+        engine.putBackAnswer = 9_790
+        engine.summaryAnswer = aSummary()
+        c.perform(FreeUpAction.PUT_BACK)
+        assertEquals("Put back 9,790 items.", c.ui.value.putBack?.text)
+        assertEquals(0, c.ui.value.putBack?.changed)
     }
 
     @Test
@@ -824,6 +1051,8 @@ class FreeUpControllerTest {
         assertEquals(0, c.ui.value.summary.verified)
         assertEquals(FreeUpStep.RESULT, c.step)
         val before = c.ui.value
+        // The engine now holds other choices than the page's memory of them: an ask that went on would take them (the confirm says what they include).
+        engine.savedOptionsAnswer = FreeUpOptions(ageDays = 90)
         c.askMove()
         assertEquals("nothing is checked, so there is nothing to ask about", before, c.ui.value)
     }
@@ -1412,7 +1641,7 @@ class FreeUpControllerTest {
         c.askMove()
         c.confirmMove()
         waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash == 900 }
-        assertEquals("2.5 GB will be free when Trash is emptied. Android starts emptying Trash by itself from 15 Jan.", headlineSub())
+        assertEquals("2.5 GB will be free when Trash is emptied. Android deletes these items by itself from 15 Jan.", headlineSub())
         // The user restores 400 of them in the Trash screen and comes back: older batches keep the journal's count above the 500.
         engine.summaryAnswer = aSummary(inTrash = 500, inTrashBytes = 2_500_000_000L, trashEndsSec = 1_800_000_000L)
         c.open()
@@ -2021,7 +2250,7 @@ class FreeUpControllerTest {
         assertFalse(pageText(), pageText().contains("has not answered"))
         assertFalse(pageText(), pageText().contains("are waiting for Android"))
         assertTrue(pageText(), pageText().contains("Moved 200 items to Trash."))
-        assertTrue("what the headline cannot count is said", pageText().contains(FreeUpText.WAITING_SETTLED))
+        assertTrue("what the headline cannot count is said", pageText().contains(FreeUpText.waitingSettled()))
         assertNull("no figure of the first batch's bytes and date for the Trash of both", headlineSub())
         // Done lets it go as ever.
         c.dismiss()
