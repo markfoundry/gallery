@@ -912,6 +912,31 @@ class FreeUpControllerTest {
     }
 
     @Test
+    fun noMoveStartsAndNoSecondCancelReadsWhileACancelReadsTheJournal() {
+        confirmOverAStoppedResult()
+        // The read is a real hop on the phone, and the confirm is up during it: a tap on Move to Trash then, or a second Cancel (the dialog
+        // dismissed twice), must do nothing.
+        var fired = false
+        engine.onSummary = {
+            if (!fired) {
+                fired = true
+                assertTrue("the confirm is still up during the read", c.ui.value.confirming)
+                assertTrue("and the page is busy", c.ui.value.busy)
+                c.confirmMove()
+                c.cancelMove()
+            }
+        }
+        val before = engine.count("summary")
+        val moves = engine.count("move")
+        c.cancelMove()
+        assertEquals("no move was started", moves, engine.count("move"))
+        assertEquals("one read for the close and one after it", 2, engine.count("summary") - before)
+        assertFalse(c.ui.value.confirming)
+        assertFalse("busy is let go with the close", c.ui.value.busy)
+        assertEquals("m1", c.ui.value.result?.batch)
+    }
+
+    @Test
     fun cancelWhoseJournalReadFailsStillClosesTheConfirmAndGivesTheResultBack() {
         confirmOverAStoppedResult()
         engine.throwOn += "summary"

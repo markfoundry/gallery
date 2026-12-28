@@ -380,16 +380,21 @@ class FreeUpController(
     /**
      * Cancel on the confirm: the result that was put aside for it comes back ([settleConfirm]), so the photos it moved keep their Put them
      * back. The journal is read first and the confirm closes with it, since a late Allow or a Restore may have changed it while the
-     * confirm was up: the result that comes back is judged by that read, so its words are never the past's for a moment.
+     * confirm was up: the result that comes back is judged by that read, so its words are never the past's for a moment. The confirm is
+     * still up during the read (a real hop to IO), so the page is busy meanwhile: Move to Trash starts nothing and a second Cancel is
+     * ignored, as when the confirm is closed already.
      */
     fun cancelMove() {
-        if (state.value.held == null) {
+        val s = state.value
+        if (s.held == null) {
             change { it.copy(confirming = false) }
             return
         }
-        launchSafely("cancelMove", onFailure = { change { it.copy(confirming = false) } }) {
+        if (s.busy) return
+        change { it.copy(busy = true) }
+        launchSafely("cancelMove", onFailure = { change { it.copy(confirming = false, busy = false) } }) {
             val summary = summaryOrNull()
-            change { it.copy(confirming = false, summary = summary ?: it.summary) }
+            change { it.copy(confirming = false, busy = false, summary = summary ?: it.summary) }
             refresh()
         }
     }
