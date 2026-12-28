@@ -183,6 +183,17 @@ class RestoreCardPageTest {
     }
 
     @Test
+    fun filesWhoseDateCouldNotBeKeptAreCountedInEveryStateThatHasACard() {
+        for (status in RestoreStatus.entries.filter { it != RestoreStatus.IDLE }) {
+            val p = page(RestoreState(status, total = 10, restored = 4, datesNotKept = 3))
+            assertTrue("$status", "The original date of 3 could not be kept." in p.details)
+        }
+        assertTrue("none, no line", page(RestoreState(RestoreStatus.DONE, total = 10, restored = 10)).details.isEmpty())
+        val both = page(RestoreState(RestoreStatus.DONE, total = 10, restored = 7, inTrash = 2, datesNotKept = 1))
+        assertEquals(listOf("2 are in Trash on this phone, left out. Restoring from Trash is the better way back.", "The original date of 1 could not be kept."), both.details)
+    }
+
+    @Test
     fun everyStatusButIdleHasAHeadlineAndAButton() {
         for (status in RestoreStatus.entries.filter { it != RestoreStatus.IDLE }) {
             val p = page(RestoreState(status, total = 10, restored = 1))

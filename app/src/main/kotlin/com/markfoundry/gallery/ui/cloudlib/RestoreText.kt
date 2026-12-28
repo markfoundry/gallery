@@ -84,6 +84,9 @@ object RestoreText {
     fun inTrash(count: Int, locale: Locale = Locale.getDefault()): String =
         (if (count == 1) "1 is in Trash on this phone" else "${SizeFormat.count(count, locale)} are in Trash on this phone") + ", left out. Restoring from Trash is the better way back."
 
+    /** Of the files restored, those whose own date the phone did not let be set (one with no date inside it shows the day of the restore). */
+    fun datesNotKept(count: Int, locale: Locale = Locale.getDefault()): String = "The original date of ${SizeFormat.count(count, locale)} could not be kept."
+
     fun left(count: Int, locale: Locale = Locale.getDefault()): String = "${SizeFormat.count(count, locale)} left."
 
     fun pausedNetwork(state: RestoreState, locale: Locale = Locale.getDefault()): String =

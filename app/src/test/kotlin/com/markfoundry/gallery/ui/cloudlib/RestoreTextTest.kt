@@ -74,6 +74,8 @@ class RestoreTextTest {
     fun aStopSaysWhatItNeedsOrWhatWasDone() {
         assertEquals("Stopped: this phone needs 640 MB more for the next file.", RestoreText.noRoomStopped(640_000_000, uk))
         assertEquals("Stopped: this phone needs more free space for the next file.", RestoreText.noRoomStopped(0, uk))
+        assertEquals("The original date of 1 could not be kept.", RestoreText.datesNotKept(1, uk))
+        assertEquals("The original date of 1,200 could not be kept.", RestoreText.datesNotKept(1200, uk))
         assertEquals("Stopped. Restored 34 of 120.", RestoreText.stopped(RestoreState(RestoreStatus.STOPPED, total = 120, restored = 34), uk))
         val refused = RestoreState(RestoreStatus.REFUSED, total = 120, restored = 34, refused = CloudWhy.NOT_ALLOWED)
         assertEquals("Stopped. " + CloudLibraryText.refusedTitle(CloudWhy.NOT_ALLOWED) + ". 86 left.", RestoreText.refused(CloudWhy.NOT_ALLOWED, refused, uk))

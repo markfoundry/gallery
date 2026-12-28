@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Debug builds only: a restore queue that writes nothing and fetches nothing. [scenario] is the card it starts in: `idle`, `going` (goes on by itself to
- * the end), `going-static`, `paused-network`, `paused-system`, `paused-backup`, `cannot-tell`, `no-room`, `stopped`, `refused`, `bad-answers`, `done`, `partial`, `trash`. [check] is
+ * the end), `going-static`, `paused-network`, `paused-system`, `paused-backup`, `cannot-tell`, `no-room`, `stopped`, `refused`, `bad-answers`, `done`, `done-dates`, `partial`, `trash`. [check] is
  * what the sheet finds: `ok`, `already` (6 are here), `all-here`, `partial-access`, `no-location`, `no-room`, `backup`, `restore-running`, `slow`, `many`
  * (everything at once). Restore starts a run that moves; Stop, Continue, Try again and Clear work on it (see [CloudLibraryHarnessActivity]).
  */
@@ -45,6 +45,7 @@ class DemoRestoreQueue(scenario: String, private val check: String = "ok") : Res
             "refused" -> base.copy(status = RestoreStatus.REFUSED, refused = CloudWhy.NOT_ALLOWED)
             "bad-answers" -> base.copy(status = RestoreStatus.BAD_ANSWERS)
             "done" -> base.copy(status = RestoreStatus.DONE, restored = 114, bytesDone = 3_400_000_000)
+            "done-dates" -> base.copy(status = RestoreStatus.DONE, restored = 114, bytesDone = 3_400_000_000, datesNotKept = 3)
             "partial" -> partial()
             "trash" -> base.copy(status = RestoreStatus.GOING, inTrash = 2)
             else -> RestoreState(RestoreStatus.IDLE)

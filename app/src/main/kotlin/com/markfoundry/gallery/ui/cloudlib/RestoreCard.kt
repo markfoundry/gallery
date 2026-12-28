@@ -82,6 +82,7 @@ data class RestoreCardPage(
             val details = buildList {
                 if (going && state.alreadyHere > 0) add(RestoreText.alreadyHere(state.alreadyHere, locale))
                 if (state.inTrash > 0) add(RestoreText.inTrash(state.inTrash, locale))
+                if (state.datesNotKept > 0) add(RestoreText.datesNotKept(state.datesNotKept, locale))
             }
             val actions = when (state.status) {
                 RestoreStatus.IDLE -> emptyList()
