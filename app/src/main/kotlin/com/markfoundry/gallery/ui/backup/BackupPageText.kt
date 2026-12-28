@@ -4,6 +4,7 @@ import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupText
+import com.markfoundry.gallery.domain.CleanupFormat
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.perf.Reason
 import com.markfoundry.gallery.perf.ScanCondition
@@ -15,6 +16,24 @@ enum class DestState { NONE, CHECKING, CONNECTED, NOT_CONNECTED, NO_ACCESS }
 
 /** The words of the Back up photos page. Pure, so the wording is tested. */
 object BackupPageText {
+    /**
+     * The closing paragraph while the backup goes to a drive or nothing is chosen yet. The page offers a bucket as well, so it says the copies
+     * go to "the folder, drive or bucket you choose", and that Free up space is for drive backups (it works with no other).
+     */
+    val DRIVE_FOOTER = "Backup copies go only to the folder, drive or bucket you choose. Nothing is sent anywhere else. " +
+        "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step for drive backups, " +
+        "Library > Cleanup > Free up space, which you start yourself and which moves them to Trash first."
+
+    /** The switch that starts a backup when the app opens: it needs a drive to start one for, so it waits for one. */
+    val AUTO_TITLE = "Back up when the drive is there"
+    private const val AUTO_HELP = "Starts a backup of new photos when you open the app."
+    private const val AUTO_NEEDS_DRIVE = "Choose a folder or drive first."
+
+    fun autoSummary(hasDrive: Boolean): String = if (hasDrive) AUTO_HELP else AUTO_NEEDS_DRIVE
+
+    /** A row of the folders sheet as a screen reader says it: the name and the count with its unit ("Camera, 10 items"). */
+    fun folderSpoken(name: String, count: Int, locale: Locale = Locale.getDefault()): String = "$name, ${CleanupFormat.count(count, "item", "items", locale)}"
+
     /** "Camera", "Camera and Screenshots", "Camera and 2 more": the Camera folder first, the rest A to Z. */
     fun folders(names: List<String>): String {
         val ordered = names.distinct().sortedWith(compareBy({ it != CAMERA }, { it.lowercase(Locale.ROOT) }))

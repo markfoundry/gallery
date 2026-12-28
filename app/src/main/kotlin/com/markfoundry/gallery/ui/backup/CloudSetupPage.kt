@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -39,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.cloud.CloudCode
@@ -185,6 +189,10 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
         Column(
             Modifier
                 .fillMaxSize()
+                // A wide screen gets a centred column of form, not fields stretched across it.
+                .wrapContentWidth(Alignment.CenterHorizontally)
+                .widthIn(max = Spacing.contentMaxWidth)
+                .fillMaxWidth()
                 .padding(top = padding.calculateTopPadding())
                 .imePadding()
                 .verticalScroll(rememberScrollState())
@@ -374,7 +382,7 @@ private fun Field(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
-        placeholder = placeholder?.let { hint -> { Text(hint) } },
+        placeholder = placeholder?.let { hint -> { Text(hint, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         singleLine = true,
         enabled = enabled,
         isError = error != null,

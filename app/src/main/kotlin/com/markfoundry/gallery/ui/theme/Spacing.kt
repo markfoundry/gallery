@@ -35,6 +35,9 @@ object Spacing {
     val icon: Dp = l
     val badgeIcon: Dp = sm
 
+    /** The widest a column of form-like content gets (Back up, the cloud form): wider screens centre it instead of stretching it. */
+    val contentMaxWidth: Dp = 600.dp
+
     /** The least width of a More menu: its longest label ("Convert to HEIC...") no longer touches the edge. */
     val menuMinWidth: Dp = 232.dp
 }

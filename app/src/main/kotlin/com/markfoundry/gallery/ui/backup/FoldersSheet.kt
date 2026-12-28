@@ -17,6 +17,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.SizeFormat
@@ -55,13 +58,15 @@ internal fun FoldersSheet(albums: List<Album>, chosen: Set<String>, onToggle: (S
                         .fillMaxWidth()
                         .heightIn(min = Spacing.touchTarget)
                         .toggleable(value = on, role = Role.Checkbox, onValueChange = { onToggle(album.key) })
+                        // The name and the count are one phrase with its unit ("Camera, 10 items"), not two bare nodes.
+                        .semantics { contentDescription = BackupPageText.folderSpoken(album.name, album.count) }
                         .padding(horizontal = Spacing.screenMargin),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
                 ) {
                     Checkbox(checked = on, onCheckedChange = null)
-                    Text(album.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), maxLines = 1)
-                    Text(SizeFormat.count(album.count), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(album.name, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f).clearAndSetSemantics {}, maxLines = 1)
+                    Text(SizeFormat.count(album.count), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})
                 }
             }
         }

@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
@@ -66,6 +68,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.state.ToggleableState
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -270,7 +273,8 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
         // Nothing is drawn until the stores are read (a few milliseconds): no flash of "choose a drive" for someone who has one.
         if (configState == null) return@Scaffold
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            // A wide screen (landscape, a tablet) gets a centred column, not a card and a control stretched across it.
+            modifier = Modifier.fillMaxSize().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = Spacing.contentMaxWidth).fillMaxWidth(),
             contentPadding = PaddingValues(start = Spacing.screenMargin, end = Spacing.screenMargin, top = padding.calculateTopPadding(), bottom = Spacing.l),
             verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap),
         ) {
@@ -480,8 +484,11 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
             }
             if (!isCloud) item(key = "auto-label") { GroupLabel("Automatic", Modifier.padding(top = Spacing.sm)) }
             if (!isCloud) item(key = "auto") {
+                // It starts a backup for a drive, so it waits until one is chosen.
+                val hasDrive = tree != null
                 RowSurface(
                     segmentShape(0, 1),
+                    enabled = hasDrive,
                     onClick = {
                         val turnOn = !config.autoOnOpen
                         configState?.update { it.copy(autoOnOpen = turnOn) }
@@ -492,9 +499,10 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                     semantics = { toggleableState = ToggleableState(config.autoOnOpen) },
                 ) {
                     RowContent(
-                        title = "When I open the app and the drive is there",
-                        supporting = "Starts a backup of new photos. Off by default.",
-                    ) { SettingSwitch(config.autoOnOpen, enabled = true, onChange = null) }
+                        title = BackupPageText.AUTO_TITLE,
+                        supporting = BackupPageText.autoSummary(hasDrive),
+                        enabled = hasDrive,
+                    ) { SettingSwitch(config.autoOnOpen, enabled = hasDrive, onChange = null) }
                 }
             }
             item(key = "privacy") {
@@ -504,9 +512,7 @@ private fun BackupPage(vm: LibraryViewModel, onBack: () -> Unit, onOpenDrives: (
                             "${CloudText.WHAT_GOES_WITH_THEM} Neither backup deletes anything from the phone, and this one never deletes anything from the bucket. " +
                             "Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, which works with a drive backup for now."
                     } else {
-                        "Backup copies go only to the folder or drive you choose. Nothing is sent anywhere else. " +
-                            "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, " +
-                            "which you start yourself and which moves them to Trash first."
+                        BackupPageText.DRIVE_FOOTER
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -660,8 +666,11 @@ private fun StatusCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(onClick = onChoose) { Text(dotCase("Choose a folder or drive")) }
-                OutlinedButton(onClick = onChooseCloud) { Text(dotCase(CloudText.OPEN_BUTTON)) }
+                // At large text a label wraps: it stays centred in its pill, and the two pills keep a 16 dp gap.
+                Column(verticalArrangement = Arrangement.spacedBy(Spacing.m)) {
+                    Button(onClick = onChoose) { Text(dotCase("Choose a folder or drive"), textAlign = TextAlign.Center) }
+                    OutlinedButton(onClick = onChooseCloud) { Text(dotCase(CloudText.OPEN_BUTTON), textAlign = TextAlign.Center) }
+                }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     IconWell(if (config.isCloud) Icons.Outlined.Cloud else Icons.Outlined.Backup, tone = WellTone.PRIMARY)
