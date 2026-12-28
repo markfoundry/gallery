@@ -166,6 +166,13 @@ class RestoreWorkerTest {
         assertFalse(RestoreScheduler.anyActive(listOf(WorkInfo.State.SUCCEEDED, WorkInfo.State.CANCELLED, WorkInfo.State.FAILED)))
     }
 
+    @Test
+    fun theScreensQueueReadsTheSavedQueueWhenItIsMade() {
+        val queue = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/restore/PhoneRestoreQueue.kt" }.second)
+        assertTrue("after a restart of the app the card shows the saved queue", queue.contains("init {") && queue.contains("RestoreScheduler.refreshSoon(app)"))
+        assertTrue(body("refreshSoon").contains("scope.launch { refresh(app) }"))
+    }
+
     // ------------------------------------------------------------------------------------------------------------- the sheet
 
     private fun entry(n: Int, size: Long, mime: String = "image/jpeg") =

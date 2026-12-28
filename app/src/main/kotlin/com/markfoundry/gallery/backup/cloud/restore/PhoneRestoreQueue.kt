@@ -26,6 +26,11 @@ class PhoneRestoreQueue(context: Context, private val details: suspend (String) 
 
     override val state: StateFlow<RestoreState> = RestoreScheduler.state
 
+    init {
+        // The card shows the queue as saved (after a restart of the app too), and a queue nothing will run waits for Continue.
+        RestoreScheduler.refreshSoon(app)
+    }
+
     override suspend fun check(ids: List<String>): RestoreCheck {
         val entries = ids.distinct().mapNotNull { details(it) }
         return withContext(Dispatchers.IO) {

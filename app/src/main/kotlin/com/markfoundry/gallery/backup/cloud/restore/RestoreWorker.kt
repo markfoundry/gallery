@@ -471,6 +471,12 @@ object RestoreScheduler {
         }
     }
 
+    /** [refresh] on a thread of its own (a screen that opens). */
+    fun refreshSoon(context: Context) {
+        val app = context.applicationContext
+        scope.launch { refresh(app) }
+    }
+
     /** Whether restore work is queued or running. Blocking. */
     internal fun active(app: Context): Boolean = anyActive(WorkManager.getInstance(app).getWorkInfosForUniqueWork(UNIQUE).get().map { it.state })
 
