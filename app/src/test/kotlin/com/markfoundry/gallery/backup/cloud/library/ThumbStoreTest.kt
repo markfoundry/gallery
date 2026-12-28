@@ -1,0 +1,258 @@
+package com.markfoundry.gallery.backup.cloud.library
+
+import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CloudSeal
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.net.FakeS3Server.Fault
+import com.markfoundry.gallery.net.FakeS3Server.Stored
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.random.Random
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** The thumbnails of the library (design section 3.2): opened in memory only, kept sealed as fetched, trimmed, refused when they do not open. */
+class ThumbStoreTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+    private val root by lazy { File(tmp.newFolder(), "cache/cloud-thumbs") }
+    private var clock = 1_800_000_000_000L
+    private var free = 10L * 1024 * 1024 * 1024
+    private var link = Link.UNMETERED
+    private val reader by lazy { rig.reader(link = { link }) }
+
+    @After
+    fun stop() {
+        reader.close()
+        rig.close()
+    }
+
+    private fun store(cap: Long = ThumbStore.CAP_BYTES) = ThumbStore(reader, root, cap, freeBytes = { free }, now = { clock += 1000; clock })
+
+    private fun id(n: Int) = "%064x".format(n)
+
+    /** A JPEG-looking thumbnail of [n] (it starts with the JPEG marker, as every real one does), sealed into the bucket as a backup writes it. */
+    private fun putThumb(n: Int, size: Int = 3000): ByteArray {
+        val plain = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + Random(n).nextBytes(size) + byteArrayOf(0xFF.toByte(), 0xD9.toByte())
+        rig.server.objects["t/" + id(n)] = Stored(CloudSeal.seal(rig.master, CloudFormat.KIND_THUMB, CloudKeys.fromHex(id(n))!!, plain), emptyMap())
+        return plain
+    }
+
+    private fun sealedOf(n: Int) = rig.server.objects.getValue("t/" + id(n)).bytes
+
+    private fun kept(): Map<String, ByteArray> = root.walkTopDown().filter { it.isFile }.associate { it.name to it.readBytes() }
+
+    private fun gets() = rig.server.requests("GET", "t/").size
+
+    private fun jpeg(s: ThumbStore, n: Int, allowMetered: Boolean = false) = runBlocking { s.jpeg(id(n), allowMetered) }
+
+    private fun assertJpeg(plain: ByteArray, result: ThumbResult) {
+        assertTrue("$result", result is ThumbResult.Jpeg)
+        assertArrayEquals(plain, (result as ThumbResult.Jpeg).bytes)
+    }
+
+    @Test
+    fun aThumbnailIsOpenedInMemoryAndKeptSealedByteForByteAsFetched() {
+        val s = store()
+        val plains = (1..5).associateWith { putThumb(it) }
+        for ((n, plain) in plains) assertJpeg(plain, jpeg(s, n))
+        val files = kept()
+        assertEquals(plains.keys.map(::id).toSet(), files.keys)
+        for ((n, _) in plains) assertArrayEquals("kept exactly as the bucket holds it", sealedOf(n), files.getValue(id(n)))
+        assertTrue("nothing on the disk is a picture", files.values.none { it.size >= 2 && it[0] == 0xFF.toByte() && it[1] == 0xD8.toByte() })
+        // A later look, offline even, opens the kept copy and asks nothing.
+        val asked = gets()
+        link = Link.NONE
+        for ((n, plain) in plains) assertJpeg(plain, jpeg(store(), n))
+        assertEquals(asked, gets())
+    }
+
+    @Test
+    fun theKeptCopiesAreTrimmedLeastRecentlyUsedFirstToTheCap() {
+        for (n in 1..5) putThumb(n)
+        val one = sealedOf(1).size.toLong()
+        val s = store(cap = 3 * one)
+        jpeg(s, 1)
+        jpeg(s, 2)
+        jpeg(s, 3)
+        jpeg(s, 1) // used again: now the most recent
+        jpeg(s, 4)
+        assertEquals("the least recently used went", setOf(id(1), id(3), id(4)), kept().keys)
+        jpeg(s, 5)
+        assertEquals(setOf(id(1), id(4), id(5)), kept().keys)
+        // A store with a smaller cap over the same folder trims it at first use.
+        jpeg(store(cap = one), 5)
+        assertEquals(setOf(id(5)), kept().keys)
+    }
+
+    @Test
+    fun aThumbnailThatDoesNotOpenIsDamagedAndNeverKept() {
+        val s = store()
+        putThumb(1)
+        val sealed = sealedOf(1)
+        val flipped = sealed.copyOf().also { it[it.size / 2] = (it[it.size / 2].toInt() xor 1).toByte() }
+        rig.server.objects["t/" + id(1)] = Stored(flipped, emptyMap())
+        assertEquals(ThumbResult.Damaged, jpeg(s, 1))
+        // Another thumbnail's bytes under this name: they are sealed for the other id.
+        putThumb(2)
+        rig.server.objects["t/" + id(3)] = rig.server.objects.getValue("t/" + id(2))
+        assertEquals(ThumbResult.Damaged, jpeg(s, 3))
+        // Cut short.
+        rig.server.objects["t/" + id(4)] = Stored(sealed.copyOf(sealed.size - 1), emptyMap())
+        assertEquals(ThumbResult.Damaged, jpeg(s, 4))
+        assertEquals("nothing that did not open was kept", emptySet<String>(), kept().keys)
+    }
+
+    @Test
+    fun aThumbnailTooBigToBeOursIsDamagedAndNotKept() {
+        // Sealed with this phone's key, so it would open: only its size refuses it.
+        putThumb(1, size = ThumbStore.MAX_SEALED.toInt())
+        assertTrue(sealedOf(1).size > ThumbStore.MAX_SEALED)
+        assertEquals(ThumbResult.Damaged, jpeg(store(), 1))
+        assertTrue(kept().isEmpty())
+        // At the cap itself it is read (and then fails its check, as these bytes are no thumbnail).
+        rig.server.objects["t/" + id(2)] = Stored(ByteArray(ThumbStore.MAX_SEALED.toInt()), emptyMap())
+        assertEquals(ThumbResult.Damaged, jpeg(store(), 2))
+        val plain = putThumb(3, size = 200_000)
+        assertJpeg(plain, jpeg(store(), 3))
+    }
+
+    @Test
+    fun aMissingThumbnailIsNoneForTheRestOfTheVisit() {
+        val s = store()
+        assertEquals(ThumbResult.None, jpeg(s, 7))
+        assertEquals(ThumbResult.None, jpeg(s, 7))
+        assertEquals("asked once", 1, gets())
+        // An id that is not an id's own form is never used as a file name or sent.
+        for (bad in listOf("../" + id(1).drop(3), id(0xabcdef).uppercase(), id(1) + "0", id(1).drop(2), "")) assertEquals(bad, ThumbResult.None, runBlocking { s.jpeg(bad, false) })
+        assertEquals(1, gets())
+    }
+
+    @Test
+    fun aKeptCopyThatNoLongerOpensIsAskedForAgain() {
+        val plain = putThumb(1)
+        jpeg(store(), 1)
+        val file = root.walkTopDown().first { it.isFile }
+        file.writeBytes(file.readBytes().also { it[40] = (it[40].toInt() xor 1).toByte() })
+        assertJpeg(plain, jpeg(store(), 1))
+        assertEquals("fetched again", 2, gets())
+        assertArrayEquals(sealedOf(1), file.readBytes())
+    }
+
+    @Test
+    fun nothingIsFetchedOfflineOrOnMobileDataUnlessAllowed() {
+        val plain = putThumb(1)
+        val s = store()
+        link = Link.NONE
+        assertEquals(ThumbResult.Unavailable(OpenWhy.OFFLINE), jpeg(s, 1, allowMetered = true))
+        link = Link.METERED
+        assertEquals(ThumbResult.Unavailable(OpenWhy.NEEDS_METERED), jpeg(s, 1))
+        assertEquals(0, gets())
+        assertJpeg(plain, jpeg(s, 1, allowMetered = true))
+        assertEquals(1, gets())
+    }
+
+    @Test
+    fun consentWithdrawnRefusesTheNextThumbnailWithoutARequest() {
+        val plain = putThumb(1)
+        putThumb(2)
+        val s = store()
+        jpeg(s, 1)
+        rig.consent = false
+        val asked = rig.server.requests.size
+        assertEquals(ThumbResult.Unavailable(OpenWhy.REFUSED, CloudWhy.NOT_ALLOWED), jpeg(s, 2))
+        assertEquals(asked, rig.server.requests.size)
+        assertJpeg("a kept copy needs no request", plain, jpeg(s, 1))
+    }
+
+    private fun assertJpeg(what: String, plain: ByteArray, result: ThumbResult) {
+        assertTrue("$what: $result", result is ThumbResult.Jpeg)
+        assertArrayEquals(what, plain, (result as ThumbResult.Jpeg).bytes)
+    }
+
+    @Test
+    fun leavingTheScreenEndsAFetchInFlightAndEveryLaterOne() {
+        putThumb(1)
+        putThumb(2)
+        rig.server.inject(fault = Fault.Slow(20_000)) { it.key == "t/" + id(1) }
+        val s = store()
+        val result = runBlocking {
+            val pending = async(Dispatchers.Default) { s.jpeg(id(1), false) }
+            waitUntil("the thumbnail was asked for") { gets() == 1 }
+            reader.close()
+            withTimeout(5_000) { pending.await() }
+        }
+        assertEquals(ThumbResult.Unavailable(OpenWhy.CLOSED), result)
+        assertEquals(ThumbResult.Unavailable(OpenWhy.CLOSED), jpeg(s, 2))
+        assertEquals(1, gets())
+        assertTrue(kept().isEmpty())
+    }
+
+    @Test
+    fun atMostFourThumbnailsAreAskedForAtOnceAndTwoOnMobileData() {
+        val plains = (1..24).associateWith { putThumb(it, size = 500) }
+        val inFlight = AtomicInteger()
+        val most = AtomicInteger()
+        rig.server.onRequest = { seen ->
+            if (seen.key.startsWith("t/")) {
+                most.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
+                Thread.sleep(120)
+                inFlight.decrementAndGet()
+            }
+        }
+        val s = store()
+        val first = runBlocking { (1..12).map { n -> async(Dispatchers.IO) { s.jpeg(id(n), false) } }.awaitAll() }
+        assertTrue(first.all { it is ThumbResult.Jpeg })
+        assertTrue("at most four lanes: ${most.get()}", most.get() in 2..ThumbStore.LANES)
+        most.set(0)
+        link = Link.METERED
+        val second = runBlocking { (13..24).map { n -> async(Dispatchers.IO) { s.jpeg(id(n), true) } }.awaitAll() }
+        assertEquals((13..24).map { plains.getValue(it).size }, second.map { (it as ThumbResult.Jpeg).bytes.size })
+        assertTrue("two on mobile data: ${most.get()}", most.get() in 1..ThumbStore.METERED_LANES)
+    }
+
+    @Test
+    fun nothingNewIsKeptWhenThePhoneIsLowOnSpace() {
+        val plain = putThumb(1)
+        free = ThumbStore.MIN_FREE_BYTES - 1
+        assertJpeg(plain, jpeg(store(), 1))
+        assertTrue(kept().isEmpty())
+    }
+
+    @Test
+    fun theCopiesOfAnotherKeyOrPlaceGoAtFirstUseAndClearRemovesEveryOne() {
+        val other = File(root, "0".repeat(32)).also { it.mkdirs() }
+        File(other, id(9)).writeBytes(ByteArray(10))
+        putThumb(1)
+        val s = store()
+        jpeg(s, 1)
+        assertFalse("another stamp's folder is gone", other.exists())
+        assertEquals(setOf(id(1)), kept().keys)
+        File(root, reader.stamp + "/" + id(2) + ".7.tmp").writeBytes(ByteArray(5))
+        s.clear()
+        assertFalse(root.exists())
+    }
+
+    private fun waitUntil(what: String, ms: Long = 5_000, ok: () -> Boolean) {
+        val end = System.currentTimeMillis() + ms
+        while (!ok()) {
+            if (System.currentTimeMillis() > end) fail("never happened: $what")
+            Thread.sleep(10)
+        }
+    }
+}

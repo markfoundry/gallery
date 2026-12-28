@@ -1,0 +1,180 @@
+package com.markfoundry.gallery.backup.cloud.library
+
+import com.markfoundry.gallery.backup.cloud.CloudCryptoException
+import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.S3Error
+import com.markfoundry.gallery.log.Log
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+
+/**
+ * The library's thumbnails (design section 3.2): `t/<id>` is fetched only for a tile on screen, opened **in memory only** with this phone's key, and
+ * only then kept **sealed, byte for byte as fetched**, in `cache/cloud-thumbs/<stamp>/<id>`, so a later visit (or an offline one) opens it without a
+ * request. The folder is least recently used first trimmed to [capBytes]; nothing new is kept when the phone has under [MIN_FREE_BYTES] free. A
+ * thumbnail that does not open (a changed byte, another object's bytes, one too big to be ours) is "damaged" and never kept; a 404 is "none" for the
+ * rest of the visit. Requests go in at most [LANES] at once ([METERED_LANES] on mobile data, once allowed). Plain bytes never touch the disk.
+ */
+class ThumbStore(
+    private val reader: CloudReader,
+    /** `cache/cloud-thumbs`: one folder per stamp under it (another key or place: another folder, removed at first use). */
+    private val root: File,
+    private val capBytes: Long = CAP_BYTES,
+    /** The phone's free space now (the cache folder's volume; a folder that does not exist yet says 0, so this is the caller's to give). */
+    private val freeBytes: () -> Long,
+    private val now: () -> Long = System::currentTimeMillis,
+) : ThumbSource {
+    private val dir = File(root, reader.stamp)
+    private val none: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val lanes = Semaphore(LANES)
+    private val meteredLanes = Semaphore(METERED_LANES)
+    private val kept = AtomicLong(-1)
+
+    override suspend fun jpeg(id: String, allowMetered: Boolean): ThumbResult = withContext(Dispatchers.IO) {
+        // An id is a file name here: only an id's own form is ever used as one (or sent).
+        val raw = CloudKeys.fromHex(id)?.takeIf { it.size == CloudFormat.ID_BYTES && id.length == 2 * CloudFormat.ID_BYTES } ?: return@withContext ThumbResult.None
+        if (reader.closed) return@withContext ThumbResult.Unavailable(OpenWhy.CLOSED)
+        prepare()
+        saved(id, raw)?.let { return@withContext it }
+        if (id in none) return@withContext ThumbResult.None
+        reader.gate(allowMetered)?.let { return@withContext ThumbResult.Unavailable(it) }
+        val metered = reader.link() == Link.METERED
+        lanes.withPermit {
+            if (metered) meteredLanes.withPermit { fetch(id, raw) } else fetch(id, raw)
+        }
+    }
+
+    /** The kept copy of [id], opened; null when there is none (or it did not open, and is removed so the bucket is asked again). */
+    private fun saved(id: String, raw: ByteArray): ThumbResult? {
+        val file = File(dir, id)
+        val sealed = try {
+            if (!file.isFile || file.length() > MAX_SEALED) return null
+            file.readBytes()
+        } catch (_: IOException) {
+            return null
+        }
+        return try {
+            val plain = reader.openSmall(CloudFormat.KIND_THUMB, raw, sealed)
+            file.setLastModified(now())
+            ThumbResult.Jpeg(plain)
+        } catch (_: CloudCryptoException) {
+            // Changed on the phone, or not this key's: asked of the bucket again.
+            forgetFile(file)
+            null
+        } catch (_: InterruptedIOException) {
+            ThumbResult.Unavailable(OpenWhy.CLOSED)
+        }
+    }
+
+    private suspend fun fetch(id: String, raw: ByteArray): ThumbResult {
+        // A tile that scrolled away while it waited for a lane asks for nothing.
+        coroutineContext.ensureActive()
+        val sealed = try {
+            reader.reads.get("t/$id", limit = MAX_SEALED.toInt())
+        } catch (e: IOException) {
+            if (e is S3Error && e.code == TOO_LARGE && !reader.closed) return ThumbResult.Damaged
+            val (why, refused) = CloudReader.reasonOf(e, reader.closed)
+            return ThumbResult.Unavailable(why, refused)
+        }
+        if (sealed == null) {
+            none += id
+            return ThumbResult.None
+        }
+        val plain = try {
+            reader.openSmall(CloudFormat.KIND_THUMB, raw, sealed)
+        } catch (_: CloudCryptoException) {
+            return if (reader.closed) ThumbResult.Unavailable(OpenWhy.CLOSED) else ThumbResult.Damaged
+        } catch (_: InterruptedIOException) {
+            return ThumbResult.Unavailable(OpenWhy.CLOSED)
+        }
+        keep(id, sealed)
+        return ThumbResult.Jpeg(plain)
+    }
+
+    /** Keeps [sealed] (as fetched) for [id] when there is room, then trims the folder to the cap. A copy that cannot be kept is no failure. */
+    private fun keep(id: String, sealed: ByteArray) {
+        if (freeBytes() < MIN_FREE_BYTES) return
+        try {
+            dir.mkdirs()
+            val file = File(dir, id)
+            val tmp = File(dir, "$id.${Thread.currentThread().id}.tmp")
+            FileOutputStream(tmp).use { it.write(sealed) }
+            val before = if (file.isFile) file.length() else 0L
+            if (!tmp.renameTo(file)) {
+                tmp.delete()
+                return
+            }
+            file.setLastModified(now())
+            if (kept.addAndGet(sealed.size - before) > capBytes) trim()
+        } catch (_: IOException) {
+            // A full or failing cache only costs a request on the next visit.
+        }
+    }
+
+    /** Removes the least recently used copies until the folder is within the cap. */
+    @Synchronized
+    private fun trim() {
+        val files = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".tmp") } ?: return
+        var total = files.sumOf { it.length() }
+        for (f in files.sortedBy { it.lastModified() }) {
+            if (total <= capBytes) break
+            val n = f.length()
+            if (f.delete()) total -= n
+        }
+        kept.set(total)
+    }
+
+    private fun forgetFile(file: File) {
+        val n = file.length()
+        if (file.delete()) kept.addAndGet(-n)
+    }
+
+    /** At first use: the folders of other stamps go (another key or place), and what this one holds is counted. */
+    @Synchronized
+    private fun prepare() {
+        if (kept.get() >= 0) return
+        root.listFiles()?.filter { it.name != reader.stamp }?.forEach { it.deleteRecursively() }
+        val files = dir.listFiles()?.filter { it.isFile } ?: emptyList()
+        // A copy cut by a kill.
+        files.filter { it.name.endsWith(".tmp") }.forEach { it.delete() }
+        kept.set(files.filterNot { it.name.endsWith(".tmp") }.sumOf { it.length() })
+        if (kept.get() > capBytes) trim()
+        Log.d(TAG, "prepare: ${files.size} kept")
+    }
+
+    /** "Clear saved copies": every kept thumbnail of every stamp. */
+    @Synchronized
+    fun clear() {
+        root.deleteRecursively()
+        none.clear()
+        kept.set(-1)
+    }
+
+    companion object {
+        /** The folder under the app's cache that holds the kept thumbnails. */
+        const val DIR = "cloud-thumbs"
+        const val CAP_BYTES = 64L * 1024 * 1024
+
+        /** A sealed thumbnail larger than this is not one of ours (about 320 px JPEGs are tens of kilobytes): damage, and the rest is not read. */
+        const val MAX_SEALED = 256L * 1024
+        const val MIN_FREE_BYTES = 1024L * 1024 * 1024
+        const val LANES = 4
+        const val METERED_LANES = 2
+        private const val TOO_LARGE = "TooLarge"
+        private const val TAG = "ThumbStore"
+
+        /** Stop using: every kept thumbnail goes. */
+        fun forget(root: File) {
+            root.deleteRecursively()
+        }
+    }
+}

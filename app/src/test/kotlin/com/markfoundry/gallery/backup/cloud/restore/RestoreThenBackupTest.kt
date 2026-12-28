@@ -1,0 +1,124 @@
+package com.markfoundry.gallery.backup.cloud.restore
+
+import com.markfoundry.gallery.backup.BackupEnd
+import com.markfoundry.gallery.backup.BackupEngine
+import com.markfoundry.gallery.backup.BackupResult
+import com.markfoundry.gallery.backup.BackupRunning
+import com.markfoundry.gallery.backup.MemoryLedger
+import com.markfoundry.gallery.backup.SourceReader
+import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.library.CloudChunks
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.gallery.domain.BackupArrangement
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.time.ZoneId
+import kotlin.random.Random
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/**
+ * Design 3.6, the item the restore exists for: a restored file gets today's modified time (and maybe a new name), so the id a backup gives it is
+ * not its object's. The ledger row the restore writes is what makes the **real** backup engine and bucket target see it as backed up: after a
+ * restore a backup run uploads nothing and adds no row; after the file is edited, exactly one upload.
+ */
+class RestoreThenBackupTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+    private val utc = ZoneId.of("UTC")
+    private var clock = 1_800_000_000_000L
+
+    @After
+    fun stop() = rig.close()
+
+    private fun backup(phone: FakeRestorePhone, ledger: MemoryLedger): BackupResult {
+        val read = SourceReader { s -> phone.items[s.mediaId]?.let { ByteArrayInputStream(it.bytes) } }
+        // The sources come from the phone's rows through the real selection rule, never from what the restore worked out.
+        return BackupEngine(rig.target(), ledger, read, BackupArrangement.BY_DATE, utc) { clock++ }.run(phone.sources())
+    }
+
+    private fun objectListings() = rig.server.requests("GET").count { it.has("list-type") && it.param("prefix")?.startsWith("o") == true }
+
+    private fun writes() = rig.server.requests.count { it.method == "PUT" || it.method == "POST" || it.method == "DELETE" }
+
+    @Test
+    fun afterARestoreTheNextBackupUploadsNothingAndAnEditIsUploadedOnce() {
+        // The first phone backs up three files, then is gone.
+        val first = FakeRestorePhone()
+        val pa = Random(1).nextBytes(2 * CloudChunks.CHUNK + 300)
+        val pb = Random(2).nextBytes(70_000)
+        val pc = Random(3).nextBytes(4_000)
+        first.add("IMG_1.jpg", pa, modifiedMs = 1_700_000_000_000)
+        first.add("VID_2.mp4", pb, modifiedMs = 1_700_000_100_000, mime = "video/mp4")
+        first.add("IMG_3.jpg", pc, modifiedMs = 1_700_000_200_000)
+        assertEquals(3, backup(first, MemoryLedger()).copied)
+        val entries = rig.indexEntries().associateBy { it.id }
+        assertEquals(3, entries.size)
+        assertTrue(entries.values.all { it.sha256 != null })
+
+        // A new phone, with its own state and ledger. It took a photo of the same name and backed it up; then it got a copy of IMG_3 from a chat.
+        rig.stateFile.delete()
+        rig.journal.delete()
+        val phone = FakeRestorePhone()
+        phone.nowMs = 1_850_000_000_000L
+        val ledger = MemoryLedger()
+        phone.add("IMG_1.jpg", Random(9).nextBytes(500), modifiedMs = 1_840_000_000_000)
+        assertEquals(1, backup(phone, ledger).copied)
+        phone.add("IMG_3.jpg", pc, folder = "Download/", modifiedMs = 1_845_000_000_000)
+
+        // The restore of all three.
+        val reader = rig.reader()
+        val bucket = ChunkBucket(reader)
+        val queue = RestoreQueueFile(File(tmp.newFolder(), RestoreQueueFile.FILE_NAME), reader.stamp)
+        queue.begin(entries.keys.map { it to entries.getValue(it).size }, allowMetered = false)
+        val before = writes()
+        val end = RestoreEngine(queue, bucket, phone, LedgerOf(ledger, rig.targetId), { entries[it] }, bucket::idOf, running = BackupRunning(), now = { clock++ }).run()
+        reader.close()
+        assertEquals(RestoreStatus.DONE, end.status)
+        assertEquals(2, end.restored)
+        assertEquals("IMG_3 is on the phone already, by its bytes", 1, end.alreadyHere)
+        assertEquals("a restore writes nothing to the bucket", before, writes())
+        // The restored files have new times, and IMG_1 a new name: the ids a backup gives them are not their objects'.
+        val a = phone.copiesOf(pa).single()
+        val b = phone.copiesOf(pb).single()
+        assertEquals("IMG_1 (1).jpg", a.name)
+        for (row in listOf(a, b)) {
+            val s = phone.sources().single { it.mediaId == row.mediaId }
+            assertEquals(phone.nowMs, s.modifiedMs)
+            assertTrue(rig.idOf(s) !in entries)
+        }
+        val rows = ledger.records(rig.targetId).size
+        val objects = rig.objectKeys().size
+
+        // The next backup: nothing to upload, no row added.
+        val r = backup(phone, ledger)
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(0, r.copied)
+        assertEquals(0, r.alreadyThere)
+        assertEquals("no PUT, no POST (a multipart start), no DELETE", before, writes())
+        assertEquals(rows, ledger.records(rig.targetId).size)
+        assertEquals(objects, rig.objectKeys().size)
+        // A week on, the target checks its index against the bucket's objects: the rows the restore wrote still hold.
+        val listings = objectListings()
+        rig.nowMs += 8L * 24 * 3_600_000
+        val weekly = backup(phone, ledger)
+        assertTrue("the weekly check ran", objectListings() > listings)
+        assertEquals(0, weekly.copied)
+        assertEquals(0, weekly.lost)
+        assertEquals(before, writes())
+
+        // Edited after the restore: uploaded once, beside the copy it came from.
+        phone.edit(a.mediaId, Random(5).nextBytes(2 * CloudChunks.CHUNK + 301), modifiedMs = 1_860_000_000_000)
+        val edited = backup(phone, ledger)
+        assertEquals(1, edited.copied)
+        assertEquals(objects + 1, rig.objectKeys().size)
+        assertNotEquals(before, writes())
+        assertEquals(0, backup(phone, ledger).copied)
+    }
+}

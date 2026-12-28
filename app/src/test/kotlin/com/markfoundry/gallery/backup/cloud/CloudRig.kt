@@ -22,8 +22,30 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
     /** The phone's clock as the gateway sees it: the real one, unless a test sets [clockOffsetMs]. */
     @Volatile var clockOffsetMs = 0L
 
-    fun gateway(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials) =
+    fun gateway(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials, transport: JdkTransport = this.transport) =
         BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", server.bucket, server.port), transport, { _, _ -> consent }, { credentials }, server.region, { System.currentTimeMillis() + clockOffsetMs })
+
+    /** The ledger id of this rig's destination (what [target] files under). */
+    val targetId: String get() = com.markfoundry.gallery.backup.BackupTargetIds.cloud("127.0.0.1", server.bucket, prefix)
+
+    /**
+     * A read-only session of this bucket, made as `CloudSession.reader` makes one: every client with a transport of its own (a cancel is for good, and
+     * must not end the rig's other clients) and the tries the reader asks for, and **copies** of the keys and the code (the reader wipes its own).
+     */
+    fun reader(
+        link: () -> com.markfoundry.gallery.backup.cloud.library.Link = { com.markfoundry.gallery.backup.cloud.library.Link.UNMETERED },
+        code: CloudCode = this.code.copy(),
+        master: ByteArray = this.master,
+        lostIds: Set<String> = emptySet(),
+    ): com.markfoundry.gallery.backup.cloud.library.CloudReader {
+        val keys = CloudKeys(master)
+        return com.markfoundry.gallery.backup.cloud.library.CloudReader(
+            makeClient = { stop, tries ->
+                S3Client(gateway(transport = JdkTransport(allowCleartext = true)), prefix, stop = { stopped || stop() }, sleep = { sleeps += it }, maxTries = tries, now = { System.currentTimeMillis() + sleeps.sum() })
+            },
+            keys = keys, code = code, stamp = keys.stamp(targetId), targetId = targetId, link = link, lostIds = lostIds,
+        )
+    }
 
     /** The client's time is the real one plus every wait it asked for: a retry that waits does not make a second request "quick". */
     fun s3(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials) =
