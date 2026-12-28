@@ -168,7 +168,11 @@ object FreeUpText {
 
     const val COULD_NOT_READ = "Could not read the list of backed-up photos. Try again."
 
-    /** Freed up is Free up space's own record, read when the page opens and when the journal's count changes: no button to tap, so the way on is to open it again. */
+    /**
+     * Freed up is Free up space's own record, read when the page opens and when the journal's count changes: no button to tap, so the way on
+     * is to open it again. Also under a result's ending while the list could not be read: its move-again button looks off, and the way on is
+     * the same.
+     */
     const val COULD_NOT_READ_LIST = "Could not read the list. Leave this page and open it again."
 
     /** The list of photos with no match is read once each time its sheet opens: close the sheet and open it again. */
