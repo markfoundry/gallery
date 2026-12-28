@@ -296,23 +296,22 @@ class SealedStore(
     /** Every original this store keeps goes; it keeps again from the next open. What is open now reads from the bucket from here on. Blocking. */
     fun clear() {
         val trash = trashIn(root)
-        emptyInto(trash, forever = false)
+        emptyInto(trash)
         trash.deleteRecursively()
     }
 
     /**
-     * Under this store's lock only (never the registry's): its folder, if a write made it again after it was set aside, is moved into [trash] under a
-     * name of its own (the caller deletes it after letting go of its locks) and it keeps nothing; with [forever] it also writes nothing more (its
-     * destination is forgotten).
+     * Under this store's lock only (never the registry's): it keeps nothing, and its folder, if a write made it again after it was set aside, is
+     * moved into [trash] under a name of its own (the caller deletes it after letting go of its locks). A forgotten store ([dead], marked under the
+     * registry's lock) moves nothing.
      */
     @Synchronized
-    private fun emptyInto(trash: File, forever: Boolean) {
+    private fun emptyInto(trash: File) {
         // A forgotten store moves nothing: its folder was set aside when it was forgotten, and the one there now may be a new store's.
         if (!dead && dir.exists()) {
             trash.mkdirs()
             if (!dir.renameTo(File(trash, stamp + "-" + moves.incrementAndGet()))) dir.deleteRecursively()
         }
-        if (forever) dead = true
         objects.clear()
         loaded = true
         dirty = false
@@ -508,8 +507,8 @@ class SealedStore(
          * After the registry's lock: each of [emptied] keeps nothing more (each waits for its own lock only), then [trash], what would not move
          * ([failed]) and what another process left are deleted; with [andRoot], [root] too when it is empty.
          */
-        private fun empty(root: File, trash: File, emptied: List<SealedStore>, forever: Boolean, failed: List<File>, andRoot: Boolean) {
-            emptied.forEach { it.emptyInto(trash, forever) }
+        private fun empty(root: File, trash: File, emptied: List<SealedStore>, failed: List<File>, andRoot: Boolean) {
+            emptied.forEach { it.emptyInto(trash) }
             emptying?.invoke()
             trash.deleteRecursively()
             failed.forEach { it.deleteRecursively() }
@@ -535,7 +534,7 @@ class SealedStore(
             val killed = synchronized(stores) {
                 killUnder(root, keep = stamp).also { setAside(root, trash, failed) { it.name == stamp } }
             }
-            empty(root, trash, killed, forever = true, failed, andRoot = false)
+            empty(root, trash, killed, failed, andRoot = false)
         }
 
         /**
@@ -570,7 +569,7 @@ class SealedStore(
                 setAside(root, trash, failed) { false }
                 under(root)
             }
-            empty(root, trash, live, forever = false, failed, andRoot = true)
+            empty(root, trash, live, failed, andRoot = true)
         }
 
         /** Stop using, a new destination: every stamp's copies go, and the stores of this process keep nothing more (one still open writes nothing). Blocking. */
@@ -580,7 +579,7 @@ class SealedStore(
             val killed = synchronized(stores) {
                 killUnder(root, keep = null).also { setAside(root, trash, failed) { false } }
             }
-            empty(root, trash, killed, forever = true, failed, andRoot = true)
+            empty(root, trash, killed, failed, andRoot = true)
         }
     }
 }
