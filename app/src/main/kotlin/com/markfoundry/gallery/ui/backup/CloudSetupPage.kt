@@ -245,7 +245,15 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
                         "Folder in the bucket (optional)", prefix, { prefix = it; problems = problems - CloudField.PREFIX }, problems[CloudField.PREFIX], !working, handles.getValue(CloudField.PREFIX),
                         onLeave = { leave(CloudField.PREFIX) }, supporting = "A name like phone. The backup goes in an empty folder only.",
                     )
-                    Text(CloudText.help(provider), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {
+                        for (part in CloudText.helpParts(provider)) {
+                            Text(
+                                part.text,
+                                style = MaterialTheme.typography.bodySmall.let { if (part.mono) it.copy(fontFamily = FontFamily.Monospace) else it },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                     message?.let { (title, body) ->
                         Text(
                             "$title. $body",

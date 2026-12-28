@@ -31,16 +31,34 @@ object CloudText {
     fun regionHint(p: CloudProvider, host: String): String =
         if (p == CloudProvider.B2 || p == CloudProvider.S3) "Leave empty to take it from the endpoint (${p.regionFor(host)})" else "Leave empty for ${p.exampleRegion}"
 
-    /** Help under the form: what to create at Backblaze, in the order the website asks. */
-    const val B2_HELP = "At Backblaze, create a bucket (private), then an application key. The website offers Read and Write, Read Only and Write Only: " +
-        "choose Read and Write and restrict it to that one bucket. That key can also delete. A key that cannot delete needs the B2 command line: " +
-        "b2 key create --bucket <bucket> <name> listFiles,readFiles,writeFiles. The endpoint is on the bucket's page and looks like s3.us-west-004.backblazeb2.com. " +
-        "The key ID and the application key are shown only once: copy them here. A Backblaze bucket keeps every version of a file, " +
-        "and a key that can write can also hide files, so keep the key to yourself."
+    /** One paragraph of the help under the form; [mono] is a command, drawn on a line of its own in a monospace face. */
+    class HelpPart(val text: String, val mono: Boolean = false)
 
+    /** Help under the form: what to create at Backblaze, in the order the website asks, in short paragraphs with the command on its own line. */
+    private const val B2_STEPS = "At Backblaze, create a bucket (private), then an application key. The website offers Read and Write, Read Only and Write Only: " +
+        "choose Read and Write and restrict it to that one bucket."
+    private const val B2_NO_DELETE = "That key can also delete. A key that cannot delete needs the B2 command line:"
+    const val B2_COMMAND = "b2 key create --bucket <bucket> <name> listFiles,readFiles,writeFiles"
+    private const val B2_ENDPOINT = "The endpoint is on the bucket's page and looks like s3.us-west-004.backblazeb2.com. " +
+        "The key ID and the application key are shown only once: copy them here."
+    private const val B2_VERSIONS = "A Backblaze bucket keeps every version of a file, and a key that can write can also hide files, so keep the key to yourself."
+    const val B2_HELP = "$B2_STEPS\n$B2_NO_DELETE\n$B2_COMMAND\n$B2_ENDPOINT\n$B2_VERSIONS"
+
+    const val R2_HELP = "The endpoint is your account ID followed by .r2.cloudflarestorage.com, and the region is auto. " +
+        "Make an API token with Object Read and Write for the one bucket. The access key ID and the secret access key are shown only once: copy them here."
+    const val S3_HELP = "The endpoint is s3 and the bucket's region, like s3.eu-central-1.amazonaws.com. " +
+        "Use the key of an IAM user that may list, read and write that one bucket and not delete in it. The access key ID and the secret access key are shown only once: copy them here."
     const val OTHER_HELP = "Any service that speaks the S3 standard works. Use a key for the one bucket, with rights to list, read and write but not to delete."
 
-    fun help(p: CloudProvider): String = if (p == CloudProvider.B2) B2_HELP else OTHER_HELP
+    fun help(p: CloudProvider): String = when (p) {
+        CloudProvider.B2 -> B2_HELP
+        CloudProvider.R2 -> R2_HELP
+        CloudProvider.S3 -> S3_HELP
+        CloudProvider.CUSTOM -> OTHER_HELP
+    }
+
+    fun helpParts(p: CloudProvider): List<HelpPart> =
+        if (p == CloudProvider.B2) listOf(HelpPart(B2_STEPS), HelpPart(B2_NO_DELETE), HelpPart(B2_COMMAND, mono = true), HelpPart(B2_ENDPOINT), HelpPart(B2_VERSIONS)) else listOf(HelpPart(help(p)))
 
     const val CONSENT_TITLE = "Send encrypted copies to this bucket?"
 

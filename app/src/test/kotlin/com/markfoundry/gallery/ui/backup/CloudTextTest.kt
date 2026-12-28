@@ -91,11 +91,36 @@ class CloudTextTest {
     @Test
     fun noWordIsAboutRecognisingPeople() {
         val all = listOf(
-            CloudText.FORM_INTRO, CloudText.B2_HELP, CloudText.OTHER_HELP, CloudText.CODE_INTRO, CloudText.CODE_ALSO, CloudText.EXISTING_INTRO,
+            CloudText.FORM_INTRO, CloudText.B2_HELP, CloudText.R2_HELP, CloudText.S3_HELP, CloudText.OTHER_HELP, CloudText.CODE_INTRO, CloudText.CODE_ALSO, CloudText.EXISTING_INTRO,
             CloudText.consentBody("h.example.com", "bkt"), CloudText.forgetDialog("x"), CloudText.FORGET_SUMMARY, CloudText.CHARGING_SUMMARY,
         )
         for (t in all) {
             assertFalse(t, Regex("(?i)\\\\b(face|faces|recogni[sz]e|recogni[sz]ing|people|person)\\\\b").containsMatchIn(t))
         }
+    }
+
+    @Test
+    fun theBackblazeHelpIsShortParagraphsWithTheCommandOnALineOfItsOwn() {
+        val parts = CloudText.helpParts(CloudProvider.B2)
+        assertEquals("the paragraphs read as the one help text", CloudText.help(CloudProvider.B2), parts.joinToString("\n") { it.text })
+        assertTrue("five short paragraphs, none a wall of text: ${parts.map { it.text.length }}", parts.size == 5 && parts.all { it.text.length <= 230 })
+        val command = parts.filter { it.mono }
+        assertEquals("exactly one monospace line, the command alone", listOf(CloudText.B2_COMMAND), command.map { it.text })
+        assertFalse("the command is not inside a sentence", parts.filter { !it.mono }.any { "b2 key create" in it.text })
+        assertTrue("and it is the line after the sentence that introduces it", parts[parts.indexOf(command.single()) - 1].text.endsWith("command line:"))
+    }
+
+    @Test
+    fun eachProviderTabSaysSomethingOfItsOwnAndOnlyWhatItCanGive() {
+        val r2 = CloudText.help(CloudProvider.R2)
+        val s3 = CloudText.help(CloudProvider.S3)
+        val other = CloudText.help(CloudProvider.CUSTOM)
+        assertEquals(4, setOf(CloudText.help(CloudProvider.B2), r2, s3, other).size)
+        assertTrue(r2, ".r2.cloudflarestorage.com" in r2 && "region is auto" in r2 && "Object Read and Write" in r2)
+        assertTrue(s3, "amazonaws.com" in s3 && "not delete" in s3)
+        assertFalse("R2 and AWS do not repeat the Backblaze advice: $r2 $s3", "Backblaze" in r2 || "Backblaze" in s3 || "listFiles" in r2 + s3)
+        assertTrue("the keys are named as these providers name them", "access key ID" in r2 && "secret access key" in s3)
+        assertTrue(other, "S3 standard" in other)
+        for (p in CloudProvider.entries) assertFalse("${p.name}: no em dash", '\u2014' in CloudText.help(p))
     }
 }
