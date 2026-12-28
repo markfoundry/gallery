@@ -125,9 +125,9 @@ object CloudCaches {
     private fun phone(context: Context, reader: CloudReader): LocalCopies = session(context, reader).copies
 
     /**
-     * The library's marks and Info ("already on this phone") over the same look at the phone as the session's thumbnails and originals (read again
-     * once it is [SessionPhone.FRESH_MS] old), every file's id made once a session; null when the phone, the ledger or the session cannot answer now.
-     * Blocking: off the main thread.
+     * The library's marks and Info ("already on this phone") over the same look at the phone as the session's thumbnails and originals: read again
+     * here once it is [SessionPhone.FRESH_MS] old, unless a read again is going on already (the look in use answers then); every file's id made
+     * once a session; null when the phone, the ledger or the session cannot answer now. Blocking: off the main thread.
      */
     fun localMatch(context: Context, reader: CloudReader): LocalMatch? = session(context, reader).match()
 

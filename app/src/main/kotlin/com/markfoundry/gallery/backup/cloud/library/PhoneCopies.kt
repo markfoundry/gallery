@@ -87,10 +87,13 @@ class PhoneCopies(
 
 /**
  * One look at the phone, shared in a session by what asks "is it on this phone": the thumbnails and originals ([copies], the file itself) and the
- * library's marks and Info ([match]). The library and the ledger are read together, and read again once that look is [FRESH_MS] old (a restore that
- * finished since put files on the phone and the ledger rows that name them); a look that failed is tried again at the next question. The id of each
- * library file is made once a session, whoever asks first: it is of the file's key, size and modified time, so it stays true across the looks.
- * Nothing here throws for a phone, a ledger or a session that cannot answer now: it is not on the phone.
+ * library's marks and Info ([match]). The library and the ledger are read together, every file's id made, and the copies and the marks made of
+ * them, all on the reading thread. **Only the very first look is waited for.** Once one is [FRESH_MS] old, the next question still answers from it
+ * at once and starts one read again on a thread of its own ([background]), which replaces it when done (a restore that finished since put files
+ * on the phone and the ledger rows that name them); a read again that fails keeps the look in use, and is tried again once [FRESH_MS] has passed
+ * once more. [match] prefers the phone as it is now: a look that is due is read again on its own thread, unless a read is going on already, which
+ * it never waits for. The id of each library file is made once a session: it is of the file's key, size and modified time, so it stays true
+ * across the looks. Nothing here throws for a phone, a ledger or a session that cannot answer now: it is not on the phone.
  */
 class SessionPhone(
     /** The phone's port, made at the first question. */
@@ -101,37 +104,87 @@ class SessionPhone(
     private val address: (BackupSource) -> String,
     /** Milliseconds that only go forward, for how old a look is (never the wall clock, which can be set back). */
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Where a look that aged is read again (tests: a queue they run when they choose). */
+    private val background: (Runnable) -> Unit = ::onLowThread,
 ) {
     private val port: PhoneSide by lazy(phone)
     private val ids = ConcurrentHashMap<Triple<String, Long, Long>, String>()
     private val idOnce: (BackupSource) -> String = { s -> ids.getOrPut(Triple(s.key, s.sizeBytes, s.modifiedMs)) { idOf(s) } }
 
-    /** The library and the ledger as they were at [at], and what the copies and the marks make of them (each made at its first question). */
-    private inner class Look(val at: Long, sources: List<BackupSource>, ledger: Map<String, BackupRecord>) {
+    /** The library and the ledger as they were read, and the copies and the marks made of them, ready: no question waits on them. */
+    private inner class Look(sources: List<BackupSource>, ledger: Map<String, BackupRecord>) {
         private val side: PhoneSide = object : PhoneSide by port {
             override fun library(): List<BackupSource> = sources
         }
         val copies = PhoneCopies(side, { ledger }, idOnce, address)
+        val match = LocalMatch(side, ledger, idOnce)
 
-        /** Its library read and every file's id made now, so the marks and Info it answers later never make one (the session may be closed by then). */
-        val match: LocalMatch by lazy { LocalMatch(side, ledger, idOnce).also { it.isHereCheaply("") } }
+        init {
+            // Every file's id made here, on the reading thread (throws when the session closed meanwhile): the marks, Info and copies this look
+            // answers later never make one.
+            match.isHereCheaply("")
+            copies.sourceOf("")
+        }
     }
 
-    private var look: Look? = null
+    private val lock = Any()
+    private val first = Any()
+    @Volatile private var look: Look? = null
 
-    @Synchronized
-    private fun look(): Look {
+    /** When the look in use was asked for, or a read again last started. Under [lock]. */
+    private var askedAt = 0L
+
+    /** A read again is going on. Under [lock]. */
+    private var reading = false
+
+    /** The look in use. The very first is read here (the one wait); one that is due starts a read again on [background] and still answers. */
+    private fun current(): Look {
+        look?.let { l ->
+            if (claim()) background(Runnable { readAgain() })
+            return l
+        }
+        synchronized(first) {
+            look?.let { return it }
+            val t = clock()
+            return Look(port.library(), records()).also {
+                synchronized(lock) {
+                    askedAt = t
+                    look = it
+                }
+            }
+        }
+    }
+
+    /** True when the look in use is [FRESH_MS] old and no read again is going on: the caller then makes the one read again. */
+    private fun claim(): Boolean = synchronized(lock) {
         val t = clock()
-        look?.takeIf { t - it.at < FRESH_MS }?.let { return it }
-        look = null
-        return Look(t, port.library(), records()).also { look = it }
+        if (reading || t - askedAt < FRESH_MS) return false
+        reading = true
+        askedAt = t
+        true
+    }
+
+    /** The read again the caller claimed. The look it made, or the one in use when it failed (tried again once due). Never throws. */
+    private fun readAgain(): Look = try {
+        Look(port.library(), records()).also { synchronized(lock) { look = it } }
+    } catch (e: Exception) {
+        // The phone, the ledger or the session could not answer: the look in use stays.
+        checkNotNull(look)
+    } finally {
+        synchronized(lock) { reading = false }
     }
 
     /** The phone's own file of an object, for the thumbnails and the originals; null when it is not there or the phone cannot tell now. */
-    val copies: LocalCopies = LocalCopies { id -> orNull { look().copies.uriOf(id) } }
+    val copies: LocalCopies = LocalCopies { id -> orNull { current().copies.uriOf(id) } }
 
-    /** A [LocalMatch] for the marks and Info over the same look; null when the phone, its ledger or an id cannot be had now (the session closed during it). Blocking. */
-    fun match(): LocalMatch? = orNull { look().match }
+    /**
+     * A [LocalMatch] for the marks and Info over the same look: one that is due is read again here first, unless a read again is going on (the look
+     * in use answers then); null when there is none and the phone, its ledger or an id cannot be had now (the session closed during it). Blocking.
+     */
+    fun match(): LocalMatch? = orNull {
+        val l = look ?: return@orNull current().match
+        if (claim()) readAgain().match else (look ?: l).match
+    }
 
     private inline fun <T> orNull(block: () -> T?): T? = try {
         block()
@@ -145,7 +198,15 @@ class SessionPhone(
     }
 
     companion object {
-        /** How long one look at the phone answers: a restore that finished since is seen this long after at most. */
+        /** How old a look is before it is read again: a restore that finished since is seen this long after, and a read later, at most. */
         const val FRESH_MS = 20_000L
+
+        /** A read again: on a thread of its own, low priority, that never keeps the process alive. */
+        internal fun onLowThread(work: Runnable) {
+            Thread(work, "cloud-phone-look").apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY
+            }.start()
+        }
     }
 }

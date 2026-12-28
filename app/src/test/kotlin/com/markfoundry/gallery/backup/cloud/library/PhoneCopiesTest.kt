@@ -5,6 +5,7 @@ import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.restore.FakeRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
+import com.markfoundry.gallery.backup.cloud.restore.PhoneRow
 import com.markfoundry.gallery.backup.cloud.restore.PhoneSide
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSource
@@ -91,26 +92,180 @@ class PhoneCopiesTest {
         assertEquals("one id a file", 5, ids)
     }
 
+    /** Reads again only when the test runs them. */
+    private class Later : (Runnable) -> Unit {
+        val queue = ArrayList<Runnable>()
+
+        override fun invoke(work: Runnable) {
+            queue += work
+        }
+
+        fun runAll() {
+            val now = queue.toList()
+            queue.clear()
+            now.forEach { it.run() }
+        }
+    }
+
+    /** A file a restore put on the phone with today's modified time, and the ledger row naming [objectId]. */
+    private fun restore(name: String, n: Int, objectId: String): PhoneRow {
+        val row = phone.add(name, bytes(n), modifiedMs = 1_800_000_000_000L + n * 1000L)
+        val s = sourceOf(row.mediaId)
+        records[s.key] = BackupRecord(s.key, s.sizeBytes, s.modifiedMs, "o/$objectId", 1L)
+        return row
+    }
+
     @Test
-    fun aFileRestoredAfterTheFirstLookIsSeenOnceThatLookIsTwentySecondsOld() {
-        phone.add("IMG_1.jpg", bytes(31))
+    fun anAgedLookStillAnswersAtOnceWhileOneReadAgainReplacesIt() {
+        val kept = phone.add("IMG_1.jpg", bytes(31))
+        val keptId = idOf(sourceOf(kept.mediaId))
         var clock = 1_000L
         var ids = 0
-        val session = SessionPhone({ phone }, { HashMap(records) }, { ids++; idOf(it) }, { "content://media/external/images/media/${it.mediaId}" }) { clock }
+        var reads = 0
+        val counting = object : PhoneSide by phone {
+            override fun library(): List<BackupSource> = phone.library().also { reads++ }
+        }
+        val later = Later()
+        val session = SessionPhone({ counting }, { HashMap(records) }, { ids++; idOf(it) }, { "content://media/external/images/media/${it.mediaId}" }, { clock }, later)
         val objectId = "%064x".format(77)
         assertNull(session.copies.uriOf(objectId))
         assertFalse(session.match()!!.isHereCheaply(objectId))
-        // A restore finishes while the library stays open: the file is on the phone (today's modified time) and the ledger row names the object.
-        val restored = phone.add("IMG_2.jpg", bytes(32), modifiedMs = 1_800_000_000_000L)
-        val s = sourceOf(restored.mediaId)
-        records[s.key] = BackupRecord(s.key, s.sizeBytes, s.modifiedMs, "o/$objectId", 1L)
+        val restored = restore("IMG_2.jpg", 32, objectId)
         clock += SessionPhone.FRESH_MS - 1
         assertNull("the look is not 20 s old yet", session.copies.uriOf(objectId))
-        assertFalse(session.match()!!.isHereCheaply(objectId))
+        assertTrue(later.queue.isEmpty())
         clock += 1
+        // Due: the question answers from the look in use, at once, and one read again is started elsewhere.
+        assertNull(session.copies.uriOf(objectId))
+        assertEquals("content://media/external/images/media/${kept.mediaId}", session.copies.uriOf(keptId))
+        assertEquals("one read again", 1, later.queue.size)
+        // The marks never wait for a read they did not start: the look in use answers.
+        assertFalse(session.match()!!.isHereCheaply(objectId))
+        // A read again that takes longer than another 20 s is still the one.
+        clock += SessionPhone.FRESH_MS
+        assertNull(session.copies.uriOf(objectId))
+        assertEquals(1, later.queue.size)
+        assertEquals("nothing read on the questions' threads", 1, reads)
+        later.runAll()
         assertEquals("content://media/external/images/media/${restored.mediaId}", session.copies.uriOf(objectId))
         assertTrue(session.match()!!.isHereCheaply(objectId))
+        assertEquals(2, reads)
         assertEquals("each file's id is made once across the looks", 2, ids)
+    }
+
+    @Test
+    fun theMarksReadADueLookAgainThemselvesAndTheCopiesShareIt() {
+        phone.add("IMG_1.jpg", bytes(41))
+        var clock = 1_000L
+        val later = Later()
+        val session = SessionPhone({ phone }, { HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }, later)
+        val objectId = "%064x".format(78)
+        assertFalse(session.match()!!.isHereCheaply(objectId))
+        val restored = restore("IMG_2.jpg", 42, objectId)
+        clock += SessionPhone.FRESH_MS
+        assertTrue("the phone as it is now", session.match()!!.isHereCheaply(objectId))
+        assertTrue("on the marks' own thread", later.queue.isEmpty())
+        assertEquals("content://media/external/images/media/${restored.mediaId}", session.copies.uriOf(objectId))
+        assertTrue(later.queue.isEmpty())
+    }
+
+    @Test
+    fun aReadAgainThatFailsKeepsTheLookInUseAndIsTriedOnceDueAgain() {
+        val kept = phone.add("IMG_1.jpg", bytes(51))
+        val keptId = idOf(sourceOf(kept.mediaId))
+        var clock = 1_000L
+        val later = Later()
+        val session = SessionPhone({ phone }, { HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }, later)
+        assertEquals("content://media/external/images/media/${kept.mediaId}", session.copies.uriOf(keptId))
+        phone.libraryFails = true
+        clock += SessionPhone.FRESH_MS
+        session.copies.uriOf(keptId)
+        later.runAll()
+        assertEquals("the look in use stays", "content://media/external/images/media/${kept.mediaId}", session.copies.uriOf(keptId))
+        assertTrue("not tried again before it is due again", later.queue.isEmpty())
+        // The marks' own read again fails the same way: the look in use answers, never null.
+        clock += SessionPhone.FRESH_MS
+        assertTrue(session.match()!!.isHereCheaply(keptId))
+        val objectId = "%064x".format(79)
+        phone.libraryFails = false
+        val restored = restore("IMG_2.jpg", 52, objectId)
+        clock += SessionPhone.FRESH_MS
+        assertNull(session.copies.uriOf(objectId))
+        assertEquals("tried again once due", 1, later.queue.size)
+        later.runAll()
+        assertEquals("content://media/external/images/media/${restored.mediaId}", session.copies.uriOf(objectId))
+    }
+
+    @Test
+    fun aSlowReadAgainHoldsNoQuestionAndTheFirstLookIsReadOnce() {
+        val kept = phone.add("IMG_1.jpg", bytes(61))
+        val keptId = idOf(sourceOf(kept.mediaId))
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val stuck = java.util.concurrent.CountDownLatch(1)
+        val inRead = java.util.concurrent.CountDownLatch(1)
+        val slow = object : PhoneSide by phone {
+            override fun library(): List<BackupSource> {
+                reads.incrementAndGet()
+                inRead.countDown()
+                stuck.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                return phone.library()
+            }
+        }
+        var clock = 1_000L
+        val session = SessionPhone({ slow }, { HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }) { r -> kotlin.concurrent.thread { r.run() } }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+        try {
+            // Two first questions at once: one read, the other waits for it (the one wait there is).
+            val a = pool.submit<String?> { session.copies.uriOf(keptId) }
+            assertTrue(inRead.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val b = pool.submit<String?> { session.copies.uriOf(keptId) }
+            Thread.sleep(100)
+            assertFalse(b.isDone)
+            stuck.countDown()
+            assertEquals("content://media/external/images/media/${kept.mediaId}", a.get(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals("content://media/external/images/media/${kept.mediaId}", b.get(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(1, reads.get())
+        } finally {
+            stuck.countDown()
+            pool.shutdownNow()
+        }
+        // A read again stuck in the phone: the questions and the marks answer from the look in use meanwhile.
+        val held = java.util.concurrent.CountDownLatch(1)
+        val inHeld = java.util.concurrent.CountDownLatch(1)
+        val holding = object : PhoneSide by phone {
+            var calls = 0
+            override fun library(): List<BackupSource> {
+                if (++calls > 1) {
+                    inHeld.countDown()
+                    held.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                return phone.library()
+            }
+        }
+        val third = SessionPhone({ holding }, { HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }) { r -> kotlin.concurrent.thread { r.run() } }
+        val questions = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            assertEquals("content://media/external/images/media/${kept.mediaId}", third.copies.uriOf(keptId))
+            clock += SessionPhone.FRESH_MS
+            assertEquals("content://media/external/images/media/${kept.mediaId}", questions.submit<String?> { third.copies.uriOf(keptId) }.get(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(inHeld.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals("content://media/external/images/media/${kept.mediaId}", questions.submit<String?> { third.copies.uriOf(keptId) }.get(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(questions.submit<Boolean> { third.match()!!.isHereCheaply(keptId) }.get(2, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            held.countDown()
+            questions.shutdownNow()
+        }
+    }
+
+    @Test
+    fun aReadAgainRunsOnADaemonThreadOfLowPriorityNeverTheCallers() {
+        val seen = java.util.concurrent.CompletableFuture<Thread>()
+        SessionPhone.onLowThread { seen.complete(Thread.currentThread()) }
+        val t = seen.get(5, java.util.concurrent.TimeUnit.SECONDS)
+        assertFalse(t === Thread.currentThread())
+        assertTrue(t.isDaemon)
+        assertEquals(Thread.MIN_PRIORITY, t.priority)
+        assertEquals("cloud-phone-look", t.name)
     }
 
     @Test
