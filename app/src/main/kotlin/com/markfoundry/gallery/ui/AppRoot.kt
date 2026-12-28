@@ -268,6 +268,9 @@ fun AppRoot(
     // A screen a notification asked for (AppLaunch.ROUTES): opened once the screens are up, then reported as opened.
     launchRoute: String? = null,
     onLaunchRouteOpened: () -> Unit = {},
+    // The library item "Open in" of the standalone viewer asked for (AppLaunch.viewerIn): opened in the library's own viewer once the library is there.
+    viewerRequest: Long? = null,
+    onViewerRequestHandled: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val vm: LibraryViewModel = viewModel()
@@ -389,6 +392,27 @@ fun AppRoot(
                 if (restored == null) nav.popBackStack() else vm.openViewer(restored.items, restored.index)
             }
             ViewerRestore.Step.Leave -> nav.popBackStack()
+            ViewerRestore.Step.Stay -> Unit
+        }
+    }
+    // "Open in" from the standalone viewer of another app's photo: the library's own viewer on that item, in the grid's order. The
+    // request is checked again (full access, a folder that is not private, the item is in the library) because any app can send it.
+    LaunchedEffect(viewerRequest, items, confirmed, access) {
+        val id = viewerRequest ?: return@LaunchedEffect
+        when (ViewerRestore.request(id, access, items, confirmed, PrivateBlur.current)) {
+            is ViewerRestore.Step.Open -> {
+                val library = items ?: return@LaunchedEffect
+                val key = TimelineKey(settings)
+                val shown = withContext(Dispatchers.Default) { ViewerRestore.session(id, library, key, settings.gridDirection) }
+                // A viewer that is already open keeps its page: close it so this one starts on the item.
+                if (nav.currentBackStackEntry?.destination?.route == Route.VIEWER) {
+                    vm.closeViewer()
+                    nav.popBackStack()
+                }
+                if (shown != null) open(shown.items, shown.index)
+                onViewerRequestHandled()
+            }
+            ViewerRestore.Step.Leave -> onViewerRequestHandled()
             ViewerRestore.Step.Stay -> Unit
         }
     }

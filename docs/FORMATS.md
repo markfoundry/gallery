@@ -119,8 +119,16 @@ audio" page, its button asks again, and allowing lists the files.
   through what was handed over, with Share and Open with another app; one audio file opens the audio player. The screen has
   no task affinity (manifest): started from the sender's task it stays in it, started in a new task (`am start`, a
   notification) it gets a task of its own, never on top of the app's own task. Back closes it and shows the sender again.
-  It never hands the photo to the main screen (until 28 Dec 2026 a library photo did, and that pulled the app's own task to
-  the front: audit core-8).
+  It never hands the photo to the main screen by itself (until 28 Dec 2026 a library photo did, and that pulled the app's own
+  task to the front: audit core-8).
+- **Open in <app>.** A photo or video that is also in the library gets this button at the bottom of the standalone viewer, which
+  hands it to the app's own viewer (Delete, Edit, Favourite, Info, swiping through the library, in the order of the Photos grid).
+  Only for a MediaStore Uri (`content://media/...` or the media documents provider's `image:42`) whose id the library's own
+  query returns (not in the Trash, not an untyped file in a hidden folder), with full photo access, and never for a photo of a
+  folder marked private; any other Uri (another app's file, the photo picker, the Vault's own files, audio) has no button.
+  The user presses it, so the app's own task coming to the front is wanted; the screen then finishes, so Back from the library's
+  viewer does not land on it. The extra on the main screen's intent (`AppLaunch.EXTRA_VIEWER_ID`) is checked again there
+  (full access, the item is in the library, its folder is not private) because any app can send it.
 - The MIME type is the intent's when it is exact, else the provider's, else the file name's, else the file header's.
 - The app reads only what the sender granted; it never asks for a persistable grant. A Uri that cannot be read
   shows "This file is no longer available" with Close.

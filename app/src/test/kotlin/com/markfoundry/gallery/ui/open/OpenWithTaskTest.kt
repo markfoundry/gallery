@@ -12,7 +12,8 @@ import org.w3c.dom.Element
 /**
  * core-8: a photo another app opens with this app shows in a standalone viewer that Back closes to the sender. That holds
  * only while the screen has no task affinity (a start in a new task gets a task of its own, not the app's) and the
- * activity never hands the photo to the main screen (which would start the app's own task on top of the sender).
+ * activity never hands the photo to the main screen by itself (which would start the app's own task on top of the sender).
+ * The one way on is the user's "Open in <app>" button ([OpenInApp]), which starts the main screen through `AppLaunch`.
  */
 class OpenWithTaskTest {
     private val android = "http://schemas.android.com/apk/res/android"
@@ -46,5 +47,24 @@ class OpenWithTaskTest {
             assertFalse("$banned in OpenWithActivity.kt", source.contains(banned))
         }
         assertFalse(File("src/main/kotlin/com/markfoundry/gallery/ui/open/PendingOpen.kt").exists())
+    }
+
+    @Test
+    fun theOnlyWayToTheMainScreenIsTheUsersOpenInButton() {
+        val code = { f: String ->
+            File("src/main/kotlin/com/markfoundry/gallery/ui/open/$f").readLines()
+                .filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("/*") }
+                .joinToString("\n") { it.substringBefore("//") }
+        }
+        val screen = code("OpenWithScreen.kt")
+        assertFalse("MainActivity in OpenWithScreen.kt", screen.contains("MainActivity"))
+        assertFalse("FLAG_ACTIVITY in OpenWithScreen.kt", screen.contains("FLAG_ACTIVITY"))
+        // One start of the app: inside the function the button's click calls, which finishes this screen only when the start worked.
+        assertEquals(1, Regex("""AppLaunch\.viewerIntent\(""").findAll(screen).count())
+        val handler = screen.substring(screen.indexOf("private fun openInApp("))
+        assertTrue(handler.contains("AppLaunch.viewerIntent(context, libraryId)"))
+        assertTrue(handler.contains("if (started) onClose()"))
+        // The button's label names the app through AppInfo only.
+        assertTrue(code("OpenInApp.kt").contains("\"Open in \${AppInfo.NAME}\""))
     }
 }

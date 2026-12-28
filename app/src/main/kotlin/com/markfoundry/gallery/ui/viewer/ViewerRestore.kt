@@ -1,7 +1,10 @@
 package com.markfoundry.gallery.ui.viewer
 
+import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.ViewerSession
+import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.ui.components.GridOrder
 import com.markfoundry.gallery.ui.library.TimelineKey
@@ -12,6 +15,7 @@ import com.markfoundry.gallery.ui.library.TimelineMemo
  * route on top, but the list it pages through lived in memory. The viewer's route remembers only the id of the item it
  * shows (its own saved state, gone with the route), and the shell reopens it on that item in the order of the Photos grid,
  * or leaves for the grid without a word when the item is not in the library any more (deleted, in Trash, hidden).
+ * "Open in" from the standalone viewer of another app's photo asks for the same thing by id ([request]).
  */
 internal object ViewerRestore {
     /** The route's saved-state key for the id of the item on screen. */
@@ -58,6 +62,21 @@ internal object ViewerRestore {
         confirmed == null -> Step.Stay
         confirmed.any { it.id == id } -> Step.Stay
         else -> Step.Leave
+    }
+
+    /**
+     * "Open in" asks for the item with [id] of this app's own library: only with full access to it, and never for a
+     * photo of a folder marked private (the viewer shows the photo it was opened on sharp, docs/PRIVATE-BLUR.md; this is
+     * checked again here because the main screen can be started with the request by any app). [Step.Stay] while the library
+     * is not there yet, [Step.Leave] (drop the request) when it can never be answered.
+     */
+    fun request(id: Long, access: Access, library: List<MediaItem>?, confirmed: List<MediaItem>?, folders: PrivateFolders): Step = when {
+        access != Access.FULL -> Step.Leave
+        library == null -> Step.Stay
+        else -> when (val found = find(id, library, confirmed)) {
+            is Step.Open -> if (library.firstOrNull { it.id == id }?.let { folders.isMarked(Albums.keyOf(it)) } == true) Step.Leave else found
+            else -> found
+        }
     }
 
     /**

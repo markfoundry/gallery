@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.ui.viewer
 
+import com.markfoundry.gallery.data.Access
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.ViewerSession
+import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.testItem
@@ -114,5 +116,39 @@ class ViewerRestoreTest {
         assertEquals(0, ViewerRestore.session(1, library, photos, GridDirection.TOP_DOWN)!!.index)
         assertEquals(4, ViewerRestore.session(5, library, photos, GridDirection.TOP_DOWN)!!.index)
         assertEquals(4, ViewerRestore.session(1, library, photos, GridDirection.BOTTOM_UP)!!.index)
+    }
+
+    // --- "Open in" from the standalone viewer: the same lookup, with the checks of a request that any app may send ---
+
+    private fun request(id: Long, access: Access = Access.FULL, library: List<MediaItem>? = this.library, confirmed: List<MediaItem>? = this.library, folders: PrivateFolders = PrivateFolders()) =
+        ViewerRestore.request(id, access, library, confirmed, folders)
+
+    @Test
+    fun aRequestForALibraryItemOpensIt() {
+        assertEquals(ViewerRestore.Step.Open(4), request(4))
+        // The item is in the shown list: no need to wait for the confirmed one.
+        assertEquals(ViewerRestore.Step.Open(2), request(2, library = library.take(2), confirmed = null))
+    }
+
+    @Test
+    fun aRequestWithoutFullAccessIsDropped() {
+        assertEquals(ViewerRestore.Step.Leave, request(4, access = Access.PARTIAL))
+        assertEquals(ViewerRestore.Step.Leave, request(4, access = Access.NONE))
+    }
+
+    @Test
+    fun aRequestForAnItemThatIsNotThereIsDroppedOnlyOnceTheLibraryIsConfirmed() {
+        assertEquals(ViewerRestore.Step.Stay, request(4, library = null, confirmed = null))
+        assertEquals(ViewerRestore.Step.Stay, request(5, library = library.take(2), confirmed = null))
+        assertEquals(ViewerRestore.Step.Leave, request(99))
+    }
+
+    @Test
+    fun aRequestForAPhotoOfAPrivateFolderIsDroppedWhoeverSendsIt() {
+        val private = library.map { if (it.id == 4L) it.copy(relativePath = "DCIM/Private/", bucket = "Private") else it }
+        val folders = PrivateFolders(keys = setOf("DCIM/Private/"))
+        assertEquals(ViewerRestore.Step.Leave, request(4, library = private, confirmed = private, folders = folders))
+        assertEquals(ViewerRestore.Step.Leave, request(4, library = private, confirmed = private, folders = folders.reveal(true)))
+        assertEquals(ViewerRestore.Step.Open(3), request(3, library = private, confirmed = private, folders = folders))
     }
 }
