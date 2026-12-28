@@ -108,7 +108,7 @@ class CloudVeilTest {
         val covered = text.substring(page, text.indexOf("return@HorizontalPager", page))
         assertTrue("a covered page draws only the covered page", covered.contains("CoveredPage(") && !covered.contains("CloudPhotoPage(") && !covered.contains("CloudVideoPage("))
         assertTrue("and goes no further", text.indexOf("CloudPhotoPage(library", page) > page && text.indexOf("CloudVideoPage(library", page) > page)
-        assertTrue("a swiped page asks the lock", text.contains("if (veil.needsGate(id)) revealGate.request { veil.reveal(id) } else veil.reveal(id)"))
+        assertTrue("a swiped page asks the lock", text.contains("if (veil.needsGate(id)) revealGate.request(RevealWords.one(facts.isVideo)) { veil.reveal(id) } else veil.reveal(id)"))
     }
 
     /** The one player plays the settled page only when the veil does not cover it, and follows it: a tap binds it, leaving the app lets it go. */

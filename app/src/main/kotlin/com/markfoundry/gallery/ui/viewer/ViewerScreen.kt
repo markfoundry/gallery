@@ -153,6 +153,7 @@ import com.markfoundry.gallery.ui.privacy.CoveredPage
 import com.markfoundry.gallery.ui.privacy.PageAction
 import com.markfoundry.gallery.ui.privacy.SecureViewerPages
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.RevealWords
 import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.privacy.showCopyNote
 import com.markfoundry.gallery.ui.privacy.rememberViewerVeil
@@ -688,7 +689,7 @@ private fun ViewerContent(
             if (veil.covers(item)) {
                 BlurredViewerPage(
                     item,
-                    onReveal = { if (veil.needsGate(item)) revealGate.request { veil.reveal(item.id) } else veil.reveal(item.id) },
+                    onReveal = { if (veil.needsGate(item)) revealGate.request(RevealWords.one(item.isVideo)) { veil.reveal(item.id) } else veil.reveal(item.id) },
                     modifier = pageModifier,
                 ) // statsblur
             } else if (item.isVideo) {

@@ -51,10 +51,27 @@ object RevealPolicy {
     fun unblurNeedsGate(folders: PrivateFolders, folderKey: String): Boolean = folders.isBlurred(folderKey)
 }
 
+/** The words of the lock's prompt and of its "unlock first" message: what the tap shows. */
+data class RevealWords(val title: String, val unlockFirst: String) {
+    companion object {
+        /** "Show blurred folders": every blurred folder, for this session. */
+        val FOLDERS = RevealWords("Show blurred folders", "Unlock the Vault first to show blurred folders")
+
+        /** One covered page, the photo or video of a page: only it is shown. */
+        fun one(isVideo: Boolean): RevealWords {
+            val what = if (isVideo) "this video" else "this photo"
+            return RevealWords("Show $what", "Unlock the Vault first to show $what")
+        }
+    }
+}
+
 /** Asks the Vault's lock, then runs what the user wanted. */
 @Stable
-class RevealGate internal constructor(private val ask: (onGranted: () -> Unit) -> Unit) {
-    fun request(onGranted: () -> Unit) = ask(onGranted)
+class RevealGate internal constructor(private val ask: (words: RevealWords, onGranted: () -> Unit) -> Unit) {
+    fun request(onGranted: () -> Unit) = ask(RevealWords.FOLDERS, onGranted)
+
+    /** The same lock, in the words of what the tap shows ([RevealWords.one] for a single page). */
+    fun request(words: RevealWords, onGranted: () -> Unit) = ask(words, onGranted)
 }
 
 /**
@@ -77,11 +94,11 @@ fun rememberRevealGate(onOpenVault: (() -> Unit)?, say: (String) -> Unit): Revea
     val open by rememberUpdatedState(onOpenVault)
     val message by rememberUpdatedState(say)
     return remember(context, activity) {
-        RevealGate { onGranted ->
+        RevealGate { words, onGranted ->
             scope.launch {
                 val vault = withContext(Dispatchers.IO) { VaultHolder.get(context) }
                 fun unlockFirst() {
-                    message(UNLOCK_FIRST)
+                    message(words.unlockFirst)
                     open?.invoke()
                 }
                 when (RevealPolicy.pathFor(vault.state.value)) {
@@ -91,7 +108,7 @@ fun rememberRevealGate(onOpenVault: (() -> Unit)?, say: (String) -> Unit): Revea
                         is BiometricStart.Prompt -> if (activity == null) {
                             unlockFirst()
                         } else {
-                            showVaultBiometricPrompt(activity, start.cipher, PROMPT_TITLE, PROMPT_NEGATIVE) { out ->
+                            showVaultBiometricPrompt(activity, start.cipher, words.title, PROMPT_NEGATIVE) { out ->
                                 when (out) {
                                     is BiometricOutcome.Success -> onGranted()
                                     BiometricOutcome.UsePin -> Unit
@@ -108,6 +125,4 @@ fun rememberRevealGate(onOpenVault: (() -> Unit)?, say: (String) -> Unit): Revea
     }
 }
 
-private const val PROMPT_TITLE = "Show blurred folders"
 private const val PROMPT_NEGATIVE = "Cancel"
-private const val UNLOCK_FIRST = "Unlock the Vault first to show blurred folders"

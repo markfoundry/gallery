@@ -119,6 +119,7 @@ import com.markfoundry.gallery.ui.components.dot.dottedBorder
 import com.markfoundry.gallery.ui.components.formatDuration
 import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
+import com.markfoundry.gallery.ui.privacy.RevealWords
 import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
@@ -300,7 +301,7 @@ fun CloudViewerScreen(
             // An entry of a private folder holds the secure window (no screenshot, a blank Recents card) while its page is on screen, as the Photos viewer does.
             if (facts.isPrivate) VaultSecureWindow()
             if (veil.covers(id, facts.isPrivate)) {
-                CoveredPage(id, facts, loader, returns, onReveal = { if (veil.needsGate(id)) revealGate.request { veil.reveal(id) } else veil.reveal(id) })
+                CoveredPage(id, facts, loader, returns, onReveal = { if (veil.needsGate(id)) revealGate.request(RevealWords.one(facts.isVideo)) { veil.reveal(id) } else veil.reveal(id) })
                 return@HorizontalPager
             }
             val isCurrent = page == pager.currentPage
