@@ -88,7 +88,8 @@ class ThumbStoreTest {
     fun theKeptCopiesAreTrimmedLeastRecentlyUsedFirstToTheCap() {
         for (n in 1..5) putThumb(n)
         val one = sealedOf(1).size.toLong()
-        val s = store(cap = 3 * one)
+        // Three copies and a half: a trim to 90% of it keeps three.
+        val s = store(cap = 3 * one + one / 2)
         jpeg(s, 1)
         jpeg(s, 2)
         jpeg(s, 3)
@@ -100,6 +101,19 @@ class ThumbStoreTest {
         // A store with a smaller cap over the same folder trims it at first use.
         jpeg(store(cap = one), 5)
         assertEquals(setOf(id(5)), kept().keys)
+    }
+
+    @Test
+    fun aTrimLeavesRoomSoTheNextCopiesDeleteNothing() {
+        for (n in 1..12) putThumb(n)
+        val one = sealedOf(1).size.toLong()
+        val s = store(cap = 10 * one)
+        for (n in 1..10) jpeg(s, n)
+        assertEquals(10, kept().size)
+        jpeg(s, 11)
+        assertEquals("a trim goes down to 90% of the cap", (3..11).map(::id).toSet(), kept().keys)
+        jpeg(s, 12)
+        assertEquals("the next copy deletes nothing", (3..12).map(::id).toSet(), kept().keys)
     }
 
     @Test
