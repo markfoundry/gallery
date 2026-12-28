@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup.cloud.library
 
+import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.restore.FakeRestorePhone
@@ -67,6 +68,14 @@ class PhoneCopiesTest {
         assertEquals("back as it was", "content://media/external/images/media/${row.mediaId}", c.uriOf(id))
         phone.items.remove(row.mediaId)
         assertNull("gone", c.uriOf(id))
+    }
+
+    @Test
+    fun aLedgerThatCannotBeReadMeansNothingIsOnThePhoneNotAFailureOfTheScreen() {
+        val row = phone.add("IMG_5.jpg", bytes(6))
+        val id = idOf(sourceOf(row.mediaId))
+        val c = PhoneCopies(phone, { throw LedgerFull() }, idOf) { "content://media/external/images/media/${it.mediaId}" }
+        assertNull(c.uriOf(id))
     }
 
     @Test

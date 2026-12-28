@@ -252,6 +252,7 @@ class SealedStoreTest {
         clock += 2 * HOUR_MS
         put(store(b), 2, chunks = 2)
         assertTrue("a store's first use leaves the other stamps alone", File(root, "$a/${id(1)}").isFile)
+        assertEquals("every stamp counted", SealedStore.Saved(2, 2L * CloudChunks.HEAD + 3L * step), SealedStore.savedAll(root, { cap }, { free }, { clock }))
         clock += DAY_MS - HOUR_MS
         SealedStore.sweepAll(root, { cap }, { free }, { clock })
         assertFalse("past its day", File(root, "$a/${id(1)}").exists())
@@ -285,7 +286,7 @@ class SealedStoreTest {
         x.clear()
         assertEquals(SealedStore.Saved(0, 0), x.saved())
         assertFalse(File(root, a).exists())
-        assertTrue("one store's clear leaves another stamp's copies", y.hasHead(id(2), lengthOf(2L * c)))
+        assertTrue("one store's clear leaves another stamp's copies", y.hasHead(id(2), lengthOf(2L * c)) && File(root, "$b/${id(2)}").isFile)
         put(x, 1, chunks = 1)
         File(root, "c".repeat(64)).mkdirs()
         SealedStore.clearAll(root)

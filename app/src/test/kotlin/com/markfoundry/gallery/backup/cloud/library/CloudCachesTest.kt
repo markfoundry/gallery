@@ -139,6 +139,29 @@ class CloudCachesTest {
     }
 
     @Test
+    fun aLibraryVisitDropsAnotherKeysCopiesAndWhatExpiredOnAThreadOfItsOwn() {
+        val c = contextOver(tmp.newFolder("cache"))
+        val rig = CloudRig(tmp.newFolder()).also { it.writeRepo() }
+        val now = System.currentTimeMillis()
+        saved(CloudCaches.mediaRoot(c), 2, now)
+        saved(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
+        val other = File(CloudCaches.mediaRoot(c), "f".repeat(64) + "/" + id(3)).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
+        val reader = NoBucket(rig).reader(stamp)
+        try {
+            CloudCaches.originals(c, reader) { null }
+            val expired = File(CloudCaches.mediaRoot(c), "$stamp/${id(1)}")
+            val until = System.currentTimeMillis() + 5_000
+            while ((expired.exists() || other.exists()) && System.currentTimeMillis() < until) Thread.sleep(20)
+            assertFalse("another key's copies went", other.parentFile!!.exists())
+            assertFalse("past its day", expired.exists())
+            assertTrue("within its day", File(CloudCaches.mediaRoot(c), "$stamp/${id(2)}").isFile)
+        } finally {
+            reader.close()
+            rig.close()
+        }
+    }
+
+    @Test
     fun theCapIsTheOwnersChoiceInCloudJsonReadAtEveryUseAndANewOneSweepsAtOnce() {
         val c = contextOver(tmp.newFolder("cache"))
         val config = CloudStores.config(c)
