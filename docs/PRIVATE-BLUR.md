@@ -144,6 +144,8 @@ Not covered, by design or by limit:
   restore of a covered page would write it sharp into Photos with no lock). The opened item is pinned when the viewer opens; after the process
   ended there is none. A private entry's page holds the secure window while it is on screen, covered or not. "Show blurred folders" lifts
   neither the tiles' blur nor a page's cover there (its entries need not be folders of this phone).
+  The same holds whatever the picture comes from: a tile or page shown from the phone's own file (an entry that is also on this phone) or
+  from the saved copy is blurred and covered exactly as one read from the bucket (CLOUD_BACKUP.md 13.10).
   The grid's Restore (a selection, Select all included, or a tile's TalkBack Restore) takes private entries too, as "Copy to folder" from a
   phone grid does (above): choosing the tiles is the deliberate act, and a tile shows only its blurred thumbnail. Each goes back to the folder
   it came from: blurred on this phone only when that folder is marked here; one that lands in Pictures/Restored (a folder Android does not let
