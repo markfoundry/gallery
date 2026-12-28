@@ -1401,7 +1401,7 @@ document and the engine). Done, in the order asked:
   LazyColumn the pages are drawn in, so only its words changed. The headline "Moved N items to Trash." after a late Allow, and
   after a put back that leaves none while photos settle, stays (section 12).
 - *Emulator.* Walked on emulator-5556 under the lock (28 Dec, about 6 AM IST; the font scale, night mode and stay-awake were not
-  changed, the screenshots are deleted, the lock is released). The debug build of the final head was installed over the one there. `ready`:
+  changed, the screenshots are deleted, the lock is released). The debug build of this round's code was installed over the one there (the build found was not put back). The Ready page (`result-changed` before the ask):
   "Move sends these 9,790 photos and videos on this phone to Trash. ...", the button "Move 9,790 items to Trash". `result` with `then
   ask,confirm`: "Moved 9,790 items to Trash.", "41.0 GB will be free when Trash is emptied. Android starts emptying Trash by itself from 27 Jan.", the line "To
   get the space now, delete them in Trash. Emptying Trash also deletes anything else in it.", then Done as the filled button with Open
@@ -1505,12 +1505,19 @@ and their code did not change, but a test that only an older entry killed may ha
 warning's place and tone, the accent button on a clean result, the headline after a put back, the blocked tones, the outlined Stop, the
 how-to under Stays, the queued reason and the joins of lines; 50 older ones that were rewritten or sit next to lines this round changed: C6,
 C27, C33, K8, K11, P5 to P7, P21 to P23, P29, P31, P35, P36, S26, S30, S31, S33, S34, S37, G3, G6, G9, T1, T5, N3, X6, X12, X13, X17, X25, X26,
-X42, X44, X48, Q7 to Q19 and Q23). Run, one at a time and alone behind the load gate: 81 entries (the 31 new and those 50). 79 were
-killed at once. One survived: Q17 (a late Allow with a put-back note that lost some: the note carried a second Open Trash beside the
-button), killed after a page test for it. One did not compile (V6 as first written left a nullable unchecked; rewritten to keep the
-check and add an always-false clause) and is killed. Ten entries fail only on their anchors (W4 to W13: the privacy pages and docs that
-other builders changed in `main`; not this round's and left as they are). The other 302 were not run: their anchors match exactly once and
-their code did not change.
+X42, X44, X48, Q7 to Q19 and Q23). Run, one at a time and alone behind the load gate: 81 entries (the 31 new and those 50), then 47 more older ones
+chosen because this round changed the tests that killed them (the buttons and the Trash line: P25, P34, X9, X18, M10, G4, G5, T2 to T4,
+T6, T7, P32, P33, X10, X23, X24, X27 to X29, N4, P37, P8; the confirm and the put back in the controller: C1 to C3, C8, C34, K1; the
+put-back and result words: S25, S27, S32, S36, X37, R10, R23, Q21, Q24, M7, M8, G7, G1, M9, X20, X38, X41, X43). 79 of the 81 were
+killed at once; Q17 survived (a late Allow with a put-back note that lost some: the note carried a second Open Trash beside the
+button) and was killed after a page test for it, and V6 did not compile as first written (a nullable left unchecked), was rewritten to keep
+the check and add an always-false clause, and is killed. Of the 47, 44 were killed at once. P8 survives and is equivalent (recorded in the round 5 and 6 passes:
+whenever `canMoveAgain` is asked for DONE both versions return true). M10 and G4 survived for a reason of this round: the
+test that killed them found a digit ("30 days") in the old delete line, which the new line "To get the space now, delete them in Trash."
+does not have, so the thrown-move page test now asserts that line is absent and that a put-back note there has no second Open Trash;
+both are killed. Ten entries fail only on their anchors (W4 to W13: the privacy pages and docs that other builders changed in `main`; not
+this round's and left as they are). The other 255 were not run: their anchors match exactly once and their code did not change, but a
+test that only an older entry killed may have changed meaning, as the M10 and G4 case shows.
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,
