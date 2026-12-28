@@ -63,7 +63,8 @@ class PrivacyStoredTextTest {
             // Phase 2: a restore's queue, the cloud library's kept thumbnails, its saved copies and what is open now.
             "cloud-restore.json" to listOf("copies and notes"),
             "cloud-thumbs" to listOf("copies and notes"),
-            "cloud-media" to listOf("copies and notes"),
+            // Saved copies (docs/CLOUD_BACKUP.md 13.9): named in the sentence, with when they go (no background work: the app's next run).
+            "cloud-media" to listOf("copies and notes", "saved copies of what you opened", "until the app runs a day (or a week) after you last opened them"),
             "cloud-open" to listOf("copies and notes"),
         ),
     )

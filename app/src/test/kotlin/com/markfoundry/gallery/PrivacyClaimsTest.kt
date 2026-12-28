@@ -583,6 +583,22 @@ class PrivacyClaimsTest {
     /** The words of [text], in order: what a reader reads, whatever the markup. */
     private fun words(text: String): List<String> = Regex("""[\p{L}\p{N}]+""").findAll(text).map { it.value }.toList()
 
+    /**
+     * The saved copies (docs/CLOUD_BACKUP.md 13.9) on every page that names them: nothing runs in the background, so one goes the first time the app
+     * runs after its time (never "kept for 24 hours"); its size is the owner's choice (2 GB unless changed); Clear saved copies removes them.
+     */
+    @Test
+    fun theSavedCopiesAreSaidAsTheyAreKeptOnEveryPage() {
+        for (path in listOf("PRIVACY.md", "README.md", "docs/play/PRIVACY-POLICY.md", "site/privacy.html")) {
+            val body = unescape(text(path))
+            assertTrue(path, body.contains("the first time the app runs"))
+            assertTrue(path, body.contains("2 GB unless you change it"))
+            assertTrue(path, body.contains("Clear saved copies"))
+            assertFalse(path, body.contains("for 24 hours after you last opened it") || body.contains("at most 2 GB"))
+        }
+        assertTrue("the player's line names the phone's saved copy", text("docs/play/DATA-SAFETY.md").contains("or from the phone's saved, still encrypted, copy of those parts"))
+    }
+
     private fun unescape(html: String) = html.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
 
     @Test

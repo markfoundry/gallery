@@ -243,14 +243,14 @@ object PrivacyReport {
         Stored(StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-secrets.bin", "The cloud backup's key ID, application key, recovery code and the master key that opens the backed-up files, sealed with a key that never leaves this phone's secure hardware"),
         Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-index.journal", "Entries of files just sent to the cloud backup that are not in its encrypted list yet, each one encrypted"),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-state.json", "The cloud backup's bookkeeping: unfinished uploads, when its list was last checked against the bucket, files found missing, the next list number. Nothing secret"),
-        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-library", "The cloud backup's list as last read from the bucket, each part still encrypted as it came, so the cloud library opens without reading it all again. Gone with Stop using"),
-        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-thumbs", "Thumbnails seen in the cloud library, still encrypted as they came from the bucket, at most 256 MB, the ones not seen for longest going first and those of the last week's photos last (a note beside them says which those are and when they were taken). Gone with Stop using"),
+        Stored(StoreGroup.INDEXES, Folder.NO_BACKUP, "cloud-library", "The cloud backup's list as last read from the bucket, each part still encrypted as it came, so the cloud library opens without reading it all again. Gone with Clear saved copies and Stop using"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-thumbs", "Thumbnails seen in the cloud library, still encrypted as they came from the bucket, at most 256 MB, the ones not seen for longest going first and those of the last week's photos last (a note beside them says which those are and when they were taken). Gone with Clear saved copies and Stop using"),
         // Saved copies (docs/CLOUD_BACKUP.md 13.9): what was opened, kept as the bucket's own encrypted bytes, so it opens again with no download.
         Stored(
             StoreGroup.TEMPORARY, Folder.CACHE, "cloud-media",
             "Copies of the photos and videos you open from the cloud library, still encrypted as they came from the bucket (never decrypted on the phone's storage), so they open again without downloading, offline too: " +
-                "each is kept for 24 hours after you last opened it, 7 days for photos and videos taken in the last week, at most 2 GB in all and never so much that the phone has less than 1 GB free. " +
-                "A note beside them says when each was taken and last opened. Gone with Stop using",
+                "each goes the first time the app runs 24 hours after you last opened it (7 days for photos and videos taken in the last week), at most the size you choose (2 GB unless you change it) in all and never so much that the phone has less than 1 GB free. " +
+                "A note beside them says when each was taken and last opened. Gone with Clear saved copies and Stop using",
         ),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-open", "A photo too big to open in memory, open from the cloud backup now, decrypted; deleted when it is closed, at the next start and with Stop using"),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-restore.json", "A restore from the cloud backup, from the tap until its card is cleared (it stays after the restore ends, for that card and Try again): which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into. Gone with Clear and Stop using"),
