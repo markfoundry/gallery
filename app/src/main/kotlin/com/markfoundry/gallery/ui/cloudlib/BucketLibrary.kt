@@ -167,10 +167,14 @@ class BucketLibrary(
         visitJob.cancel()
     }
 
-    /** The visit's session, opened when there is none. Null when the bucket cannot be read now ([cannot] says why) or the visit is over. Blocking. */
+    /**
+     * The visit's session, opened when there is none. Null when the bucket cannot be read now ([cannot] says why), the visit is over, or no screen of
+     * it is on: nothing opens a session (its keys, its requests) behind a screen that went off, such as a video's player loading ahead. Blocking.
+     */
     private fun session(): Session? = synchronized(lock) {
         if (ended) return null
         session?.takeUnless { it.reader.closed }?.let { return it }
+        if (screens == 0) return null
         val job = Job(visitJob)
         when (val opened = parts.open(CoroutineScope(job + Dispatchers.IO))) {
             is LibraryOpen.Cannot -> {
@@ -187,8 +191,10 @@ class BucketLibrary(
         }
     }
 
-    /** Why nothing can be had now: the visit is over, or the bucket refuses (the reason beside it). */
-    private fun whyNot(): Pair<OpenWhy, CloudWhy?> = synchronized(lock) { if (ended) OpenWhy.CLOSED to null else OpenWhy.REFUSED to (cannot ?: CloudWhy.NO_SECRETS) }
+    /** Why nothing can be had now: the visit is over or no screen of it is on (nothing to say), or the bucket refuses (the reason beside it). */
+    private fun whyNot(): Pair<OpenWhy, CloudWhy?> = synchronized(lock) {
+        if (ended || screens == 0) OpenWhy.CLOSED to null else OpenWhy.REFUSED to (cannot ?: CloudWhy.NO_SECRETS)
+    }
 
     // ------------------------------------------------------------------------------------------------------------- the list
 
@@ -214,7 +220,7 @@ class BucketLibrary(
     private suspend fun visit(gen: Long) = coroutineScope {
         val s = session()
         if (s == null) {
-            synchronized(lock) { cannot.takeUnless { ended } }?.let { emit(gen, LibraryState.Refused(it)) }
+            synchronized(lock) { cannot.takeUnless { ended || screens == 0 } }?.let { emit(gen, LibraryState.Refused(it)) }
             return@coroutineScope
         }
         val allow = meteredAllowed

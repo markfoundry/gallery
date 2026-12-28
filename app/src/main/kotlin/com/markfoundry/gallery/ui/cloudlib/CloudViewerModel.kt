@@ -135,7 +135,7 @@ object CloudViewerText {
 
     fun metered(isVideo: Boolean, sizeBytes: Long, locale: Locale = Locale.getDefault()): String =
         if (isVideo) {
-            "This video is ${SizeFormat.bytes(sizeBytes, locale)}; only the parts you watch are loaded."
+            "This video is ${SizeFormat.bytes(sizeBytes, locale)}; only the parts you watch, and a few seconds ahead, are loaded."
         } else {
             "This photo is ${SizeFormat.bytes(sizeBytes, locale)}."
         }

@@ -19,6 +19,7 @@ import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.markfoundry.gallery.backup.cloud.library.ChunkSource
@@ -84,6 +85,17 @@ class ChunkReading(private val source: ChunkSource) {
         const val END = -1
         const val UNSET = -1L
     }
+}
+
+/**
+ * How far ahead the cloud player reads, in milliseconds of video: at least [MIN_MS] and at most [MAX_MS] ahead of the playhead, [START_MS] before
+ * playback starts and [RESTART_MS] after it waited for data. A chunk is 1 MiB and a window 4 of them, so this is a window or two for most phone videos.
+ */
+object CloudVideoBuffer {
+    const val MIN_MS = 4_000
+    const val MAX_MS = 10_000
+    const val START_MS = 1_000
+    const val RESTART_MS = 2_000
 }
 
 /** The sources of the videos that are open: a handle's address to its [ChunkSource]. The player asks for its source by the address it was given. */
@@ -163,8 +175,14 @@ class CloudVideoSource(private val sources: CloudVideoSources) : BaseDataSource(
 @Stable
 class CloudPlayer(context: Context, private val library: CloudLibrary) {
     private val sources = CloudVideoSources()
+
+    /** A short read-ahead (ExoPlayer's own is about 50 seconds): what is loaded stays close to what is watched, on mobile data too. */
+    private val loadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(CloudVideoBuffer.MIN_MS, CloudVideoBuffer.MAX_MS, CloudVideoBuffer.START_MS, CloudVideoBuffer.RESTART_MS)
+        .build()
     private val player: ExoPlayer = ExoPlayer.Builder(context)
         .setMediaSourceFactory(ProgressiveMediaSource.Factory(CloudVideoSource.Factory(sources)))
+        .setLoadControl(loadControl)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         .setHandleAudioBecomingNoisy(true)
         .build()

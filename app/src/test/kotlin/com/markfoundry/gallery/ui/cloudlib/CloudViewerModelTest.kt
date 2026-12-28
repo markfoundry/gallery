@@ -64,7 +64,7 @@ class CloudViewerModelTest {
         assertEquals(NoticeAction.OPEN_ON_MOBILE_DATA, photo.action)
         assertFalse("a question is not an error", photo.error)
         val video = notice(OpenWhy.NEEDS_METERED, video = true, size = 1_200_000_000)!!
-        assertEquals("This video is 1.2 GB; only the parts you watch are loaded.", video.text)
+        assertEquals("This video is 1.2 GB; only the parts you watch, and a few seconds ahead, are loaded.", video.text)
         assertEquals(NoticeAction.OPEN_ON_MOBILE_DATA, video.action)
     }
 
