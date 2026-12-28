@@ -1,8 +1,10 @@
 package com.markfoundry.gallery.backup.cloud.library
 
+import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudSeal
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.net.FakeS3Server.Fault
@@ -224,6 +226,38 @@ class ThumbStoreTest {
         val second = runBlocking { (13..24).map { n -> async(Dispatchers.IO) { s.jpeg(id(n), true) } }.awaitAll() }
         assertEquals((13..24).map { plains.getValue(it).size }, second.map { (it as ThumbResult.Jpeg).bytes.size })
         assertTrue("two on mobile data: ${most.get()}", most.get() in 1..ThumbStore.METERED_LANES)
+    }
+
+    @Test
+    fun anotherBackupOrANewerFormatSaysSoBeforeAnyThumbnailIsAsked() {
+        putThumb(1)
+        val cases = listOf<Pair<CloudWhy, () -> Unit>>(
+            CloudWhy.WRONG_CODE to { rig.server.objects["k"] = Stored(CloudRepo.wrapMaster(CloudCode.generate(), rig.master), emptyMap()) },
+            CloudWhy.NEWER_FORMAT to { rig.server.objects["repo.json"] = Stored("""{"gcb":2}""".toByteArray(), emptyMap()) },
+        )
+        for ((why, make) in cases) {
+            rig.writeRepo()
+            make()
+            rig.reader(link = { link }).use { other ->
+                val s = ThumbStore(other, root, freeBytes = { free })
+                assertEquals(ThumbResult.Unavailable(OpenWhy.REFUSED, why), runBlocking { s.jpeg(id(1), false) })
+                assertEquals("$why: no thumbnail was asked for", 0, gets())
+            }
+        }
+        rig.writeRepo()
+        // A bucket that does not answer the check: Try again, and nothing asked of t/.
+        var broken = true
+        rig.server.inject(10, Fault.Status(503)) { broken && it.key == "repo.json" }
+        val s = store()
+        assertEquals(ThumbResult.Unavailable(OpenWhy.UNREACHABLE), jpeg(s, 1))
+        assertEquals(0, gets())
+        broken = false
+        // This phone's backup: the thumbnail comes, and the check is not asked again for the next one.
+        val two = putThumb(2)
+        assertTrue(jpeg(s, 1) is ThumbResult.Jpeg)
+        val checks = rig.server.requests.count { it.key == "repo.json" }
+        assertJpeg(two, jpeg(s, 2))
+        assertEquals("the check is kept for the session", checks, rig.server.requests.count { it.key == "repo.json" })
     }
 
     @Test

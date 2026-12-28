@@ -47,6 +47,7 @@ class ThumbStore(
         saved(id, raw)?.let { return@withContext it }
         if (id in none) return@withContext ThumbResult.None
         reader.gate(allowMetered)?.let { return@withContext ThumbResult.Unavailable(it) }
+        reader.checkRefusal()?.let { (why, refused) -> return@withContext ThumbResult.Unavailable(why, refused) }
         val metered = reader.link() == Link.METERED
         lanes.withPermit {
             if (metered) meteredLanes.withPermit { fetch(id, raw) } else fetch(id, raw)

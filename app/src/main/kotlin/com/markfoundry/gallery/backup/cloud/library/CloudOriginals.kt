@@ -39,6 +39,7 @@ class CloudOriginals(
     override suspend fun photo(id: String, allowMetered: Boolean, progress: (done: Long, total: Long) -> Unit): OpenResult = withContext(Dispatchers.IO) {
         val listed = sizeOf(id) ?: return@withContext OpenResult.Failed(OpenWhy.MISSING)
         reader.gate(allowMetered)?.let { return@withContext OpenResult.Failed(it) }
+        reader.checkRefusal()?.let { (why, refused) -> return@withContext OpenResult.Failed(why, refused) }
         var dir: File? = null
         try {
             val fetch = fetchOf(reader.reads, id)
@@ -110,7 +111,6 @@ class CloudOriginals(
             fun covers(index: Long) = index in first..last
         }
 
-        @Synchronized
         override fun open(): Long {
             if (ended) throw ChunkSourceException(OpenWhy.CLOSED)
             obj?.let { return it.size }
@@ -118,6 +118,15 @@ class CloudOriginals(
             reader.gate(allowMetered)?.let { throw ChunkSourceException(it) }
             val cap = ChunkCache.capFor(freeBytes())
             if (cap < MIN_VIDEO_CACHE) throw ChunkSourceException(OpenWhy.NO_ROOM, needBytes = MIN_VIDEO_CACHE - cap)
+            // Outside the lock: the check's requests are not this video's client, and a close must never wait for them.
+            reader.checkRefusal()?.let { (why, refused) -> throw ChunkSourceException(why, refused) }
+            return head(listed, cap)
+        }
+
+        @Synchronized
+        private fun head(listed: Long, cap: Long): Long {
+            if (ended) throw ChunkSourceException(OpenWhy.CLOSED)
+            obj?.let { return it.size }
             val o = try {
                 CloudChunks.head(reader, id, listed, fetchOf(client(), id))
             } catch (e: IOException) {

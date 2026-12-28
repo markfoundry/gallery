@@ -169,6 +169,17 @@ class CloudReader internal constructor(
         return result
     }
 
+    /**
+     * Null when [check] found this phone's backup: a screen's first read (a thumbnail, an original) asks this before its first request, so a different
+     * backup or a newer format gets its own words instead of "damaged". The answer is kept once final, so later reads ask nothing. Blocking.
+     */
+    internal fun checkRefusal(): Pair<OpenWhy, CloudWhy?>? = when (val c = check()) {
+        is RepoCheck.Ok -> null
+        is RepoCheck.Refused -> OpenWhy.REFUSED to c.why
+        RepoCheck.Unreachable -> OpenWhy.UNREACHABLE to null
+        RepoCheck.Closed -> OpenWhy.CLOSED to null
+    }
+
     private fun opensToThisPhone(obj: ByteArray): Boolean = withMaster { master ->
         if (!CloudRepo.usable(master)) return@withMaster false
         val opened = try {

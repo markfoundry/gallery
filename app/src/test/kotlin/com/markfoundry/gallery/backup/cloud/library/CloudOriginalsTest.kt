@@ -3,8 +3,10 @@ package com.markfoundry.gallery.backup.cloud.library
 import com.markfoundry.gallery.backup.BackupEngine
 import com.markfoundry.gallery.backup.MemoryLedger
 import com.markfoundry.gallery.backup.Phone
+import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.id
 import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.seal
@@ -410,6 +412,43 @@ class CloudOriginalsTest {
         assertEquals(OpenWhy.NO_ROOM, e?.why)
         assertEquals(1L, e?.needBytes)
         assertEquals("nothing was fetched", 0, rig.server.requests.size)
+    }
+
+    @Test
+    fun anotherBackupOrANewerFormatSaysSoBeforeAnyOriginalIsAsked() {
+        val id = put(1, plain(3 * c))
+        val cases = listOf<Pair<CloudWhy, () -> Unit>>(
+            CloudWhy.WRONG_CODE to { rig.server.objects["k"] = Stored(CloudRepo.wrapMaster(CloudCode.generate(), rig.master), emptyMap()) },
+            CloudWhy.NEWER_FORMAT to { rig.server.objects["repo.json"] = Stored("""{"gcb":2}""".toByteArray(), emptyMap()) },
+        )
+        for ((why, make) in cases) {
+            rig.writeRepo()
+            make()
+            rig.reader(link = { link }).use { other ->
+                val o = CloudOriginals(other, openRoot, { sizes[it] }, { free })
+                assertEquals(OpenResult.Failed(OpenWhy.REFUSED, why), photo(o, id))
+                val e = failure { video(o, id).source.open() }
+                assertEquals(why, e?.refused)
+                assertEquals(OpenWhy.REFUSED, e?.why)
+                assertEquals("$why: no original was asked for", 0, rig.server.requests("GET", "o/").size)
+            }
+        }
+        rig.writeRepo()
+        assertTrue(photo(originals(), id) is OpenResult.InMemory)
+    }
+
+    @Test
+    fun aVideoClosedWhileTheCheckIsAskedDoesNotWaitForIt() {
+        val id = put(1, plain(3 * c))
+        rig.server.inject(fault = Fault.Slow(3_000)) { it.key == "repo.json" }
+        val source = video(originals(), id).source
+        val opening = Thread { failure { source.open() } }.apply { start() }
+        waitUntil("the check was asked") { rig.server.requests.any { it.key == "repo.json" } }
+        val started = System.currentTimeMillis()
+        handles.removeAt(0).close()
+        assertTrue("the close waited ${System.currentTimeMillis() - started} ms", System.currentTimeMillis() - started < 1_000)
+        opening.join(10_000)
+        assertEquals("nothing of the video was asked for", 0, rig.server.requests("GET", "o/").size)
     }
 
     @Test
