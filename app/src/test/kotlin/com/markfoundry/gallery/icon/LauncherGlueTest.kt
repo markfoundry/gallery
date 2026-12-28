@@ -117,7 +117,7 @@ class LauncherGlueTest {
     @Test
     fun anyActivityOfTheAppStartingDropsASwitchThatIsWaitingOutItsGrace() {
         // A quick Home and back must not be thrown out a second later, and neither must a photo opened from another app: OpenWithActivity
-        // joins the gallery's task, so MainActivity's onStart alone is not enough.
+        // is its own activity (in the sender's task or one of its own), so MainActivity's onStart alone is not enough.
         val glue = code("icon/AppIconSwitcher.kt")
         val callbacks = glue.substring(glue.indexOf("internal class DropPendingSwitchOnStart("), glue.indexOf("internal fun callIsGoing("))
         assertTrue(Regex("""Application\.ActivityLifecycleCallbacks""").containsMatchIn(callbacks))
@@ -148,7 +148,7 @@ class LauncherGlueTest {
     fun noChooserOrShareOrViewStartsInANewTask() {
         // A chooser (or any hand-off) in a task of its own leaves MainActivity as the top of its own task, and the switch would remove it
         // with the user's photo being shared. Only the intents that open the APP in a task are allowed to say NEW_TASK.
-        val allowed = setOf("AppLaunch.kt", "ui/open/OpenWithActivity.kt")
+        val allowed = setOf("AppLaunch.kt")
         val hits = SourceScan.files().filter { (_, f) -> SourceScan.code(f).contains("FLAG_ACTIVITY_NEW_TASK") }.map { it.first }
         assertEquals(allowed, hits.toSet())
     }

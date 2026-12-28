@@ -156,7 +156,6 @@ import com.markfoundry.gallery.ui.tags.rememberTagReconcile // tags
 import com.markfoundry.gallery.ui.backup.BackupEntry // usbbackup
 import com.markfoundry.gallery.ui.drives.DriveStart
 import com.markfoundry.gallery.ui.drives.DrivesEntry // usbbackup
-import com.markfoundry.gallery.ui.open.LibraryOpenRequests // formats
 import com.markfoundry.gallery.ui.stats.StatsEntry // statsblur
 import com.markfoundry.gallery.ui.freeup.FreeUpEntry // freeup
 import com.markfoundry.gallery.ui.freeup.FreedEntry // freeup
@@ -399,7 +398,6 @@ fun AppRoot(
                     LocalAlbumHub provides albumHub, // albums3
                     LocalTourTargets provides tourTargets,
                 ) {
-                    LibraryOpenRequests(items, ::open) // formats: "Open with" on a library photo or video
                     val fullScreen = route in Route.fullScreen
                     val onTab = Route.isTab(route)
                     val bottom = if (fullScreen || route in padsItsOwnBottom || route in padsItsOwnBottomWorldmap) PaddingValues() else PaddingValues(bottom = barHost.clearance)

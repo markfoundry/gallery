@@ -16,10 +16,6 @@ object OpenRequests {
     private const val SEND = "android.intent.action.SEND"
     private const val SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
 
-    private val libraryPath = Regex("""^content://media/[^/]+/(images|video)/media/(\d+)$""")
-    private val filesPath = Regex("""^content://media/[^/]+/file/(\d+)$""")
-    private val documentPath = Regex("""^content://com\.android\.providers\.media\.documents/document/(image|video)(?::|%3A)(\d+)$""", RegexOption.IGNORE_CASE)
-
     /**
      * The Uris of an intent, in order and without repeats: VIEW's data; SEND's and SEND_MULTIPLE's streams, then
      * their clip data (which carries the read grants). Only `content:` and `file:` Uris. The intent's type goes with
@@ -39,16 +35,6 @@ object OpenRequests {
         val scheme = uri.substringBefore(':', "").lowercase(Locale.ROOT)
         return scheme == "content" || scheme == "file"
     }
-
-    /**
-     * The MediaStore id of a photo or video Uri (`content://media/<volume>/images/media/42`, `.../video/media/42`,
-     * `.../file/42`, or the documents provider's `image:42`), so a library item can open in the library's own viewer;
-     * null for anything else (the photo picker, other apps' files, audio).
-     */
-    fun mediaStoreId(uri: String): Long? =
-        libraryPath.find(uri)?.groupValues?.get(2)?.toLongOrNull()
-            ?: filesPath.find(uri)?.groupValues?.get(1)?.toLongOrNull()
-            ?: documentPath.find(uri)?.groupValues?.get(2)?.toLongOrNull()
 
     /**
      * The MIME type to show an item with: the intent's when it is exact, else the provider's, else the one the file
