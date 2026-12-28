@@ -202,8 +202,13 @@ object FreeUpPages {
         } else {
             // Try again asks the engine: a second tap while it does nothing, and the button looks it.
             val action = FreeUpText.refusalAction(refusal, ui.locationAsked)?.let { act(it, locale = locale, enabled = it != FreeUpAction.TRY_AGAIN || !ui.busy) }
-            // Two of them pass by themselves (a backup or an import finishing): a calm note, not a warning.
-            val tone = if (refusal == FreeUpRefusal.BACKUP_RUNNING || refusal == FreeUpRefusal.VAULT_IMPORT_OPEN) NoteTone.INFO else NoteTone.WARNING
+            // Two of them pass by themselves (a backup or an import finishing): a calm note, not a warning. Three are what is not set up yet
+            // (no drive, the cloud, a folder on the phone): nothing went wrong, so they are neutral too.
+            val tone = when (refusal) {
+                FreeUpRefusal.BACKUP_RUNNING, FreeUpRefusal.VAULT_IMPORT_OPEN -> NoteTone.INFO
+                FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.CLOUD_DESTINATION, FreeUpRefusal.ON_THIS_PHONE -> NoteTone.NEUTRAL
+                else -> NoteTone.WARNING
+            }
             add(FreeUpBlock.Note(FreeUpText.refusal(refusal, ui.driveName), tone, listOfNotNull(action)))
         }
         addAll(standing(ui, locale, zone))
@@ -241,6 +246,7 @@ object FreeUpPages {
         add(FreeUpBlock.Choices)
         val rows = KeptReason.entries.mapNotNull { r -> offer.kept[r]?.takeIf { it > 0 }?.let { FreeUpText.kept(r, it, drive, ui.options.effectiveAgeDays, locale) } }
         if (rows.isNotEmpty()) add(FreeUpBlock.Stays(rows))
+        if ((offer.kept[KeptReason.COPY_JUST_WRITTEN] ?: 0) > 0) add(FreeUpBlock.Text(FreeUpText.recentCopiesHowTo(drive), quiet = true))
         add(FreeUpBlock.Text(FreeUpText.ALWAYS_KEPT, quiet = true))
         if (offer.count > 0) {
             add(FreeUpBlock.Buttons(act(FreeUpAction.CHECK, offer.count, locale, enabled = !ui.busy)))
@@ -275,8 +281,10 @@ object FreeUpPages {
             !c.running && c.queued -> FreeUpText.CHECK_QUEUED
             else -> FreeUpText.checking(c.done, c.total, locale)
         }
-        add(FreeUpBlock.Progress(fraction, line, FreeUpText.checkBytes(c.bytesDone, c.bytesTotal, locale)))
-        add(FreeUpBlock.Buttons(act(FreeUpAction.STOP_CHECK, locale = locale)))
+        val queuedWhy = FreeUpText.CHECK_QUEUED_WHY.takeIf { !c.running && c.queued && !resuming }
+        add(FreeUpBlock.Progress(fraction, line, queuedWhy ?: FreeUpText.checkBytes(c.bytesDone, c.bytesTotal, locale)))
+        // Stop is not the page's accent: the accent says "go on", and the only button here ends the work.
+        add(FreeUpBlock.Buttons(null, listOf(act(FreeUpAction.STOP_CHECK, locale = locale))))
         add(FreeUpBlock.Text(FreeUpText.CHECKING_NOTE, quiet = true))
     }
 
@@ -329,7 +337,7 @@ object FreeUpPages {
         val fraction = if (m.total > 0) (m.moved.toFloat() / m.total).coerceIn(0f, 1f) else null
         return buildList {
             add(FreeUpBlock.Progress(fraction, FreeUpText.moving(m.moved, m.total, locale), if (m.stopping) FreeUpText.STOPPING else null))
-            add(FreeUpBlock.Buttons(act(FreeUpAction.STOP_MOVE, locale = locale, enabled = !m.stopping)))
+            add(FreeUpBlock.Buttons(null, listOf(act(FreeUpAction.STOP_MOVE, locale = locale, enabled = !m.stopping))))
             add(FreeUpBlock.Text(FreeUpText.MOVING_NOTE, quiet = true))
         }
     }

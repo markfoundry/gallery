@@ -63,6 +63,8 @@ class FreeUpTextTest {
         add(FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 1_800_000_000L, UTC, US))
         add(FreeUpText.stillInTrashHeadline(50, US))
         add(FreeUpText.wereMoved(9_790, US))
+        add(FreeUpText.recentCopiesHowTo(drive))
+        add(FreeUpText.CHECK_QUEUED_WHY)
         add(FreeUpText.emptyTrashNow())
         add(FreeUpText.movedHeadline(9_790, US))
         add(FreeUpText.nothingMoved())
@@ -161,7 +163,7 @@ class FreeUpTextTest {
         assertEquals("18 not backed up as they are now", FreeUpText.kept(KeptReason.NOT_BACKED_UP_AS_NOW, 18, drive, 30, US))
         assertEquals("7 changed in the last day", FreeUpText.kept(KeptReason.CHANGED_TODAY, 7, drive, 30, US))
         assertEquals(
-            "40 backed up in the last day or since the phone last started. Restart the phone, or unplug Backup SSD and plug it in again while Free up space is open, then check again after a day",
+            "40 backed up too recently to check",
             FreeUpText.kept(KeptReason.COPY_JUST_WRITTEN, 40, drive, 30, US),
         )
         assertEquals("1 identical to a photo that has the same copy on Backup SSD. Only one of them is offered", FreeUpText.kept(KeptReason.SHARES_A_COPY, 1, drive, 30, US))
@@ -209,7 +211,7 @@ class FreeUpTextTest {
             FreeUpText.refusal(FreeUpRefusal.LOCATION_ACCESS_OFF, drive),
         )
         assertEquals("Finish adding to the Vault first.", FreeUpText.refusal(FreeUpRefusal.VAULT_IMPORT_OPEN, drive))
-        assertEquals("Waiting for the backup to finish.", FreeUpText.refusal(FreeUpRefusal.BACKUP_RUNNING, drive))
+        assertEquals("Waiting for the backup to finish. This page looks again by itself.", FreeUpText.refusal(FreeUpRefusal.BACKUP_RUNNING, drive))
         assertEquals(
             "This backup folder is inside Android/ on the drive, which Android empties with the app it belongs to. Choose another folder for the backup.",
             FreeUpText.refusal(FreeUpRefusal.IN_ANDROID_FOLDER, drive),
@@ -271,6 +273,27 @@ class FreeUpTextTest {
     }
 
     @Test
+    fun theLabelsAndTheLinesOfRoundElevenAreSaidAsWritten() {
+        assertEquals("See them", FreeUpText.actionLabel(FreeUpAction.FREED_UP))
+        assertEquals("Open Back up", FreeUpText.actionLabel(FreeUpAction.BACK_UP_PHOTOS))
+        assertEquals("Open Drives and folders", FreeUpText.actionLabel(FreeUpAction.DRIVES))
+        assertEquals("64 backed up too recently to check", FreeUpText.kept(KeptReason.COPY_JUST_WRITTEN, 64, drive, 30, US))
+        assertEquals(
+            "To check the ones backed up too recently, restart the phone, or unplug Backup SSD and plug it in again while Free up space is open. A copy must also be a day old.",
+            FreeUpText.recentCopiesHowTo(drive),
+        )
+        assertEquals("Waiting to start", FreeUpText.CHECK_QUEUED)
+        assertEquals("If a backup is running, the check starts after it.", FreeUpText.CHECK_QUEUED_WHY)
+        assertEquals("Waiting for the backup to finish. This page looks again by itself.", FreeUpText.BACKUP_WAIT)
+        assertEquals("90 more are in Trash too, from an earlier request that Android answered late.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, landedEarlier = 90), drive, US).single())
+        // The day Trash starts to be emptied, never "emptied on", and the time a check lasts until.
+        assertEquals(
+            "5 items stay on this phone, checked until 15 Jan, 8:00 AM.",
+            FreeUpText.moveEnded(MoveResult(MoveEnd.DECLINED, notMoved = 5), drive, 1_800_000_000_000L, UTC, US),
+        )
+    }
+
+    @Test
     fun theConfirmNamesTheOnlyCopyAndNothingIsPreTicked() {
         assertEquals("Move 9,790 items to Trash?", FreeUpText.moveTitle(9_790, US))
         assertEquals("Move 1 item to Trash?", FreeUpText.moveTitle(1, US))
@@ -310,9 +333,9 @@ class FreeUpTextTest {
     @Test
     fun theResultSaysWhereTheItemsAreAndWhenAndroidEmptiesThem() {
         assertEquals("Moved 9,790 items to Trash.", FreeUpText.movedHeadline(9_790, US))
-        assertEquals("41.0 GB will be free when Trash is emptied, on 15 Jan.", FreeUpText.willBeFree(41_000_000_000L, 1_800_000_000L, UTC, US))
+        assertEquals("41.0 GB will be free when Trash is emptied. Android starts emptying Trash by itself from 15 Jan.", FreeUpText.willBeFree(41_000_000_000L, 1_800_000_000L, UTC, US))
         assertEquals("41.0 GB will be free when Trash is emptied.", FreeUpText.willBeFree(41_000_000_000L, 0, UTC, US))
-        assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied, on 15 Jan.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 1_800_000_000L, UTC, US))
+        assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied. Android starts emptying Trash by itself from 15 Jan.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 1_800_000_000L, UTC, US))
         assertEquals("40.0 GB is in Trash now. It will be free when Trash is emptied.", FreeUpText.inTrashNowWillBeFree(40_000_000_000L, 0, UTC, US))
         assertEquals("50 items are still in Trash.", FreeUpText.stillInTrashHeadline(50, US))
         assertEquals("1 item is still in Trash.", FreeUpText.stillInTrashHeadline(1, US))
@@ -414,21 +437,21 @@ class FreeUpTextTest {
         assertNull(line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 200)))
         // Every batch was asked and some were left (more than Android takes at once): said, never left as if all had moved.
         assertEquals(
-            "2,000 moved to Trash. 500 items stay on this phone, checked until 15 Jan, not moved yet.",
+            "2,000 moved to Trash. 500 items stay on this phone, checked until 15 Jan, 8:00 AM, not moved yet.",
             line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 2_000, notMoved = 500)),
         )
         // What an earlier request of ours put in Trash has its own line: the count here is this move's, never a sum.
         assertEquals(
-            "2,000 moved to Trash. 500 items stay on this phone, checked until 15 Jan, not moved yet.",
+            "2,000 moved to Trash. 500 items stay on this phone, checked until 15 Jan, 8:00 AM, not moved yet.",
             line(MoveEnd.DONE, MoveResult(MoveEnd.DONE, moved = 2_000, notMoved = 500, landedEarlier = 5)),
         )
-        assertEquals("200 items stay on this phone, checked until 15 Jan.", line(MoveEnd.DECLINED))
-        assertEquals("The next batch was not allowed. 200 items stay on this phone, checked until 15 Jan.", line(MoveEnd.DECLINED, base.copy(moved = 400)))
+        assertEquals("200 items stay on this phone, checked until 15 Jan, 8:00 AM.", line(MoveEnd.DECLINED))
+        assertEquals("The next batch was not allowed. 200 items stay on this phone, checked until 15 Jan, 8:00 AM.", line(MoveEnd.DECLINED, base.copy(moved = 400)))
         assertEquals(
-            "Stopped: 4,000 moved to Trash. 5,790 items stay on this phone, checked until 15 Jan, not moved yet.",
+            "Stopped: 4,000 moved to Trash. 5,790 items stay on this phone, checked until 15 Jan, 8:00 AM, not moved yet.",
             line(MoveEnd.STOPPED, MoveResult(MoveEnd.STOPPED, moved = 4_000, notMoved = 5_790)),
         )
-        assertEquals("Could not ask Android. Try again.", line(MoveEnd.COULD_NOT_ASK))
+        assertEquals("Android's confirmation could not be shown. Try again.", line(MoveEnd.COULD_NOT_ASK))
         assertEquals("Android has not answered yet. This page looks again by itself for a few minutes.", line(MoveEnd.NO_ANSWER))
         assertEquals("Plug in Backup SSD. Each copy is looked at once more before its photo moves.", line(MoveEnd.DESTINATION_GONE))
         assertEquals("The backup destination changed. Check again.", line(MoveEnd.DESTINATION_CHANGED))
@@ -462,14 +485,14 @@ class FreeUpTextTest {
                 "3 did not match their copy on Backup SSD at the last look and stay on this phone.",
                 "Left alone: 3 were already in Trash or are no longer on this phone.",
                 "1 changed while it was moved and was put back.",
-                "6 were moved by an earlier request and are in Trash too.",
+                "6 more are in Trash too, from an earlier request that Android answered late.",
                 "4 are waiting for Android. If its dialog is open, answer it. They are on this phone or in Trash.",
             ),
             FreeUpText.leftLines(r, drive, US),
         )
         assertEquals(emptyList<String>(), FreeUpText.leftLines(MoveResult(MoveEnd.DONE, moved = 10), drive, US))
         assertEquals("1 is not offered any more, so it was not moved: since the check it was put in an album, tagged, given a date, changed, deleted or put in Trash, or the choices are not the same.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, notOffered = 1), drive, US).single())
-        assertEquals("1 was moved by an earlier request and is in Trash too.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, landedEarlier = 1), drive, US).single())
+        assertEquals("1 more is in Trash too, from an earlier request that Android answered late.", FreeUpText.leftLines(MoveResult(MoveEnd.DONE, landedEarlier = 1), drive, US).single())
     }
 
     @Test
@@ -545,7 +568,7 @@ class FreeUpTextTest {
         val r = MoveResult(MoveEnd.STOPPED, moved = 3, landedEarlier = 2, notMoved = 5)
         // The headline says "Moved 3": the line under it says 3 too, and the 2 that an earlier request moved have their own line.
         assertEquals("Stopped: 3 moved to Trash. 5 items stay on this phone, not moved yet.", FreeUpText.moveEnded(r, drive, 0, UTC, US))
-        assertEquals("2 were moved by an earlier request and are in Trash too.", FreeUpText.leftLines(r, drive, US).single())
+        assertEquals("2 more are in Trash too, from an earlier request that Android answered late.", FreeUpText.leftLines(r, drive, US).single())
         // Nothing left over: no claim about the rest.
         assertEquals("Stopped: 3 moved to Trash.", FreeUpText.moveEnded(r.copy(notMoved = 0), drive, 0, UTC, US))
     }
@@ -620,7 +643,7 @@ class FreeUpTextTest {
 
     @Test
     fun theFreedRowsSayWhenTheGoneWasNoticedNotWhenTrashWasEmptied() {
-        assertEquals("2.0 MB, noticed gone on 15 Jan", FreeUpText.freedRow(2_000_000, 1_800_000_000_000L, UTC, US))
+        assertEquals("2.0 MB, left Trash by 15 Jan", FreeUpText.freedRow(2_000_000, 1_800_000_000_000L, UTC, US))
     }
 
     @Test

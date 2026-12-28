@@ -127,14 +127,16 @@ object FreeUpText {
             KeptReason.SAME_VOLUME -> "$c on the same storage as ${drive(drive)}"
             KeptReason.PARTNER_KEPT -> if (count == 1) "1 kept because the photo it goes with stays" else "$c kept because the photo they go with stays"
             KeptReason.IN_PROGRESS -> "$c already moving, in Trash or freed"
-            KeptReason.COPY_JUST_WRITTEN ->
-                "$c backed up in the last day or since the phone last started. Restart the phone, or unplug ${drive(drive)} and plug it in again " +
-                    "while Free up space is open, then check again after a day"
+            KeptReason.COPY_JUST_WRITTEN -> "$c backed up too recently to check"
             KeptReason.SHARES_A_COPY ->
                 if (count == 1) "1 identical to a photo that has the same copy on ${drive(drive)}. Only one of them is offered"
                 else "$c identical to photos that have the same copy on ${drive(drive)}. Only one of each is offered"
         }
     }
+
+    /** Under "Stays on this phone" when some are there because their copy is too new: the rule is a day old and written before the phone last started or the drive was last unplugged. */
+    fun recentCopiesHowTo(drive: String): String =
+        "To check the ones backed up too recently, restart the phone, or unplug ${drive(drive)} and plug it in again while Free up space is open. A copy must also be a day old."
 
     fun checkButton(count: Int, locale: Locale = Locale.getDefault()): String = "Check ${copies(count, locale)}"
 
@@ -195,7 +197,8 @@ object FreeUpText {
     }
 
     const val LOCATION_FIRST = "Allow photo locations first. Without it ${AppInfo.NAME} cannot read the photos exactly as they are."
-    const val BACKUP_WAIT = "Waiting for the backup to finish."
+    /** The page reads again every few seconds while a backup runs ([FreeUpScreen]), so it goes on by itself. */
+    const val BACKUP_WAIT = "Waiting for the backup to finish. This page looks again by itself."
 
     /** The button under a refusal, or null when there is nothing to do but wait. */
     fun refusalAction(r: FreeUpRefusal, locationAsked: Boolean = false): FreeUpAction? = when (r) {
@@ -224,15 +227,15 @@ object FreeUpText {
         FreeUpAction.CHOOSE_AGAIN -> "Change what is checked"
         FreeUpAction.SEE_CHECKED -> "Back to the checked copies"
         FreeUpAction.DONE -> "Done"
-        FreeUpAction.FREED_UP -> "Freed up"
-        FreeUpAction.BACK_UP_PHOTOS -> "Back up photos"
+        FreeUpAction.FREED_UP -> "See them"
+        FreeUpAction.BACK_UP_PHOTOS -> "Open Back up"
         FreeUpAction.BACK_UP_NOW -> "Back up now"
         FreeUpAction.OPEN_VAULT -> "Open the Vault"
         FreeUpAction.TRY_AGAIN -> "Try again"
         FreeUpAction.SETTINGS_PAGE -> "Open settings"
         FreeUpAction.ALLOW_LOCATION -> "Allow photo locations"
         FreeUpAction.ALLOW_MEDIA_MANAGEMENT -> "Allow media management"
-        FreeUpAction.DRIVES -> "Drives and folders"
+        FreeUpAction.DRIVES -> "Open Drives and folders"
     }
 
     // ---- Checking (screen 2) ----
@@ -244,7 +247,9 @@ object FreeUpText {
         if (total <= 0) null else "${SizeFormat.bytes(done.coerceIn(0, total), locale)} of ${SizeFormat.bytes(total, locale)}"
 
     const val CHECKING_NOTE = "You can leave this screen. The check goes on, and Stop keeps what was checked."
-    const val CHECK_QUEUED = "Waiting to start. If a backup is running, the check starts after it."
+    /** The title of a queued check, and what it waits for under it (a title is a few words, not a sentence). */
+    const val CHECK_QUEUED = "Waiting to start"
+    const val CHECK_QUEUED_WHY = "If a backup is running, the check starts after it."
     const val CHECK_PAUSED = "Paused. It will go on by itself."
 
     /** A check Android paused (the time it gives to background work ran out) and will start again: not "if a backup is running". */
@@ -387,19 +392,19 @@ object FreeUpText {
 
     fun moveStoppedHeadline(waitingNow: Boolean): String = if (waitingNow) WAITING_FOR_ANDROID else MOVE_STOPPED
 
-    /** "41.0 GB will be free when Trash is emptied, on 26 Jan." */
+    /** "41.0 GB will be free when Trash is emptied. Android starts emptying Trash by itself from 26 Jan." (the day is when it starts, not when it is done). */
     fun willBeFree(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
         val size = SizeFormat.bytes(bytes, locale)
-        return if (endsSec > 0) "$size will be free when Trash is emptied, on ${day(endsSec, zone, locale)}." else "$size will be free when Trash is emptied."
+        return if (endsSec > 0) "$size will be free when Trash is emptied. Android starts emptying Trash by itself from ${day(endsSec, zone, locale)}." else "$size will be free when Trash is emptied."
     }
 
     /**
-     * "40.0 GB is in Trash now. It will be free when Trash is emptied, on 26 Jan." Under "Moved N items to Trash." when fewer are in
+     * "40.0 GB is in Trash now. It will be free when Trash is emptied. Android starts emptying Trash by itself from 26 Jan." Under "Moved N items to Trash." when fewer are in
      * Trash than were moved (some were put back, or Trash was emptied of them): the figure under it is what is there now, not the move's.
      */
     fun inTrashNowWillBeFree(bytes: Long, endsSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
         val size = SizeFormat.bytes(bytes, locale)
-        return if (endsSec > 0) "$size is in Trash now. It will be free when Trash is emptied, on ${day(endsSec, zone, locale)}." else "$size is in Trash now. It will be free when Trash is emptied."
+        return if (endsSec > 0) "$size is in Trash now. It will be free when Trash is emptied. Android starts emptying Trash by itself from ${day(endsSec, zone, locale)}." else "$size is in Trash now. It will be free when Trash is emptied."
     }
 
     /**
@@ -420,7 +425,7 @@ object FreeUpText {
     /** The whole ending of a move as one line, from what MediaStore held afterwards. */
     fun moveEnded(r: MoveResult, drive: String, untilMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String? {
         val d = drive(drive)
-        val until = if (untilMs > 0) ", checked until ${day(untilMs / 1000, zone, locale)}" else ""
+        val until = if (untilMs > 0) ", checked until ${day(untilMs / 1000, zone, locale)}, ${time(untilMs, zone, locale)}" else ""
         val stay = r.notMoved
         return when (r.end) {
             MoveEnd.DONE ->
@@ -430,7 +435,7 @@ object FreeUpText {
             MoveEnd.STOPPED ->
                 "Stopped: ${n(r.moved, locale)} moved to Trash." +
                     if (stay > 0) " ${items(stay, locale)} ${stays(stay)} on this phone$until, not moved yet." else ""
-            MoveEnd.COULD_NOT_ASK -> "Could not ask Android. Try again."
+            MoveEnd.COULD_NOT_ASK -> "Android's confirmation could not be shown. Try again."
             MoveEnd.NO_ANSWER -> NO_ANSWER
             MoveEnd.DESTINATION_GONE -> "Plug in $d. Each copy is looked at once more before its photo moves."
             MoveEnd.DESTINATION_CHANGED -> "The backup destination changed. Check again."
@@ -473,7 +478,7 @@ object FreeUpText {
             if (r.copyMissing > 0) add("${n(r.copyMissing, locale)} did not match ${if (r.copyMissing == 1) "its" else "their"} copy on $d at the last look and ${stays(r.copyMissing)} on this phone.")
             if (r.alreadyInTrash > 0) add("Left alone: ${n(r.alreadyInTrash, locale)} ${if (r.alreadyInTrash == 1) "was" else "were"} already in Trash or ${if (r.alreadyInTrash == 1) "is" else "are"} no longer on this phone.")
             if (r.putBack > 0) add("${n(r.putBack, locale)} changed while ${if (r.putBack == 1) "it was" else "they were"} moved and ${if (r.putBack == 1) "was" else "were"} put back.")
-            if (r.landedEarlier > 0) add("${n(r.landedEarlier, locale)} ${if (r.landedEarlier == 1) "was" else "were"} moved by an earlier request and ${if (r.landedEarlier == 1) "is" else "are"} in Trash too.")
+            if (r.landedEarlier > 0) add("${n(r.landedEarlier, locale)} more ${if (r.landedEarlier == 1) "is" else "are"} in Trash too, from an earlier request that Android answered late.")
             if (r.waiting > 0) add("${n(r.waiting, locale)} ${if (r.waiting == 1) "is" else "are"} waiting for Android. If its dialog is open, answer it. ${if (r.waiting == 1) "It is" else "They are"} on this phone or in Trash.")
         }
     }
@@ -665,7 +670,7 @@ object FreeUpText {
     fun monthLine(count: Int, bytes: Long, locale: Locale = Locale.getDefault()): String = "${items(count, locale)}, ${SizeFormat.bytes(bytes, locale)}"
 
     fun freedRow(sizeBytes: Long, freedAtMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
-        "${SizeFormat.bytes(sizeBytes, locale)}, noticed gone on ${day(freedAtMs / 1000, zone, locale)}"
+        "${SizeFormat.bytes(sizeBytes, locale)}, left Trash by ${day(freedAtMs / 1000, zone, locale)}"
 
     // ---- Dates ----
 
@@ -677,6 +682,7 @@ object FreeUpText {
     fun dayYear(epochSec: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         DateTimeFormatter.ofPattern("d MMM yyyy", locale).format(Instant.ofEpochSecond(epochSec).atZone(zone))
 
+    /** "9:58 PM": the thin no-break space some Java versions put before AM or PM is an ordinary space here, so the words read and compare the same everywhere. */
     private fun time(epochMs: Long, zone: ZoneId, locale: Locale): String =
-        DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(Instant.ofEpochMilli(epochMs).atZone(zone))
+        DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(Instant.ofEpochMilli(epochMs).atZone(zone)).replace('\u202f', ' ')
 }

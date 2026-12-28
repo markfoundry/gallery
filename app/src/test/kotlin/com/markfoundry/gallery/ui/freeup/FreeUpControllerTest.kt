@@ -1391,7 +1391,7 @@ class FreeUpControllerTest {
         c.askMove()
         c.confirmMove()
         waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash == 900 }
-        assertEquals("2.5 GB will be free when Trash is emptied, on 15 Jan.", headlineSub())
+        assertEquals("2.5 GB will be free when Trash is emptied. Android starts emptying Trash by itself from 15 Jan.", headlineSub())
         // The user restores 400 of them in the Trash screen and comes back: older batches keep the journal's count above the 500.
         engine.summaryAnswer = aSummary(inTrash = 500, inTrashBytes = 2_500_000_000L, trashEndsSec = 1_800_000_000L)
         c.open()
