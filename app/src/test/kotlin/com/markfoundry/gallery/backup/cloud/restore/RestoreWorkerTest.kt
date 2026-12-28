@@ -199,7 +199,14 @@ class RestoreWorkerTest {
         assertTrue("it left", wait.await())
         inside.enter()
         assertTrue("another run that sticks is waited for again", msOf { assertFalse(wait.await()) } >= 350)
+        // The stuck run leaves and a new one enters with no ask between: the new one gets the whole wait too.
         inside.exit()
+        inside.enter()
+        wait.entered()
+        assertTrue("a new run is not taken for the stuck one", msOf { assertFalse(wait.await()) } >= 350)
+        inside.exit()
+        val enter = body("enter")
+        assertTrue("every run that enters says so", enter.indexOf("stopWait.entered()") > enter.indexOf("inside.enter()"))
         // Stop using stops once and refuses when the run did not stop; the run's last state is told only while it is current.
         assertTrue(body("stopAndWait").contains("return stopWait.await()"))
         val restore = body("restore")

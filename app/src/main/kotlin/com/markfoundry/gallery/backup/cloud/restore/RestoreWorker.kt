@@ -349,6 +349,8 @@ object RestoreScheduler {
     internal fun enter(gen: Long): Boolean = synchronized(lock) {
         if (gen != generation) return false
         inside.enter()
+        // A new run: one that did not stop before it is gone, and this one gets the whole wait.
+        stopWait.entered()
         true
     }
 
@@ -576,6 +578,11 @@ internal class StopWait(private val inside: BackupRunning, private val waitMs: L
         val left = inside.awaitIdle(if (stuck) 0 else waitMs)
         stuck = !left
         return left
+    }
+
+    /** A run entered: the stuck one (if any) left before it, so the next ask waits in full again. */
+    fun entered() {
+        stuck = false
     }
 }
 
