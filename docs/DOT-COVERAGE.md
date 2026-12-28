@@ -100,7 +100,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Editor top bar, Save flow and its dialog; Edit date option rows | Owned by the save-options work; allow-listed until it lands |
 | Date picker mode toggle (filled pencil) | Drawn inside Material's picker, no slot |
 | Editor canvas rounded corners (`EditorCanvas.kt`) | Outside the tool panels this pass could touch |
-| Dialog titles and button labels | Titles stay sans; button case is mixed (some call sites use `dotCase`, others not). Belongs in the `AlertDialog` wrapper |
+| Dialog titles and button labels | Titles stay sans; button case is mixed (some call sites use `dotCase`, others not) and long capitals stack the two buttons. Not a change the `AlertDialog` wrapper can make: Compose has no text transform, so each of the 48 call sites (30 files, 4 call sites in files that Free up space and backup own) has to wrap its button labels in `dotCase`. Looked at 28 Dec 2026 (settings-31) and left for a pass that owns all of them |
 | People: review overflow menu, name field shape, page transitions under the shutter | Material internals or out of this pass |
 | Vault headlines, About card | Long sentences stay sans |
 | Fast scroller bubble | `FastScroller.kt` is perf-tuned and was left alone |
