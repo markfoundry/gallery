@@ -57,6 +57,25 @@ object MediaSource {
     }
 
     /**
+     * The library's items named exactly [name], in any folder and out of Trash, read and typed as [read] does: a restore works out the backup key
+     * of a file it just published from them (the `key#id` rule only ever joins files of one name). [MediaRead.Failed] when it could not be read.
+     */
+    internal fun readNamed(context: Context, name: String): MediaRead {
+        val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val dates = DateOverrideStore.get(context).flow.value
+        return readCursor(dates, HiddenFolders.primary()) {
+            MediaQuery.both("${C.DISPLAY_NAME} = ?") { selection ->
+                val args = Bundle().apply {
+                    putString(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                    putStringArray(android.content.ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf(name))
+                    putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_EXCLUDE)
+                }
+                context.contentResolver.query(uri, projection, args, null)
+            }?.filled()
+        }
+    }
+
+    /**
      * As before [read] existed: an empty list when there was no cursor, and the provider's exception thrown. Kept for
      * screens that only display; [MediaRead.Failed] tells the two cases apart.
      */

@@ -88,6 +88,14 @@ interface PhoneSide {
 
     /** Removes the row of [uri] (a hidden one of the restore's own); a row that is gone already is fine. */
     fun delete(uri: String)
+
+    /**
+     * At the start of a run: hidden rows the restore made and never saved (a kill between [create] and the save of its Uri) are removed, so
+     * the name they hold is free again. Only a row that is provably such an orphan goes: this app's own, still hidden, named by no Uri in
+     * [tracked], made before this process began, empty, and in a folder with a name that one of [waiting] (entries not started yet) would
+     * get. Anything else stays (Android removes a forgotten hidden row after about a week). The default removes nothing.
+     */
+    fun sweepUntracked(tracked: Set<String>, waiting: List<CloudEntry>) {}
 }
 
 /** The phone has no room for what is being written: the restore stops as "no room" (the item is not failed, and goes on after Continue). */

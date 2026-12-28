@@ -151,6 +151,7 @@ class RestoreEngine(
 
     private fun go(): RestoreState {
         sweepOrphans()
+        sweepUntracked()
         when (val c = bucket.check()) {
             is CloudReader.RepoCheck.Ok -> Unit
             is CloudReader.RepoCheck.Refused -> throw Halt(RestoreStatus.REFUSED, refused = c.why)
@@ -458,6 +459,18 @@ class RestoreEngine(
             }
         }
         save(data.copy(orphans = left))
+    }
+
+    /** The phone removes the hidden rows a kill left between a create and the save of its Uri (only provable ones: [PhoneSide.sweepUntracked]). */
+    private fun sweepUntracked() {
+        val waiting = data.items.filter { it.step == Step.WAITING }
+        if (waiting.isEmpty()) return
+        val tracked = data.items.mapNotNullTo(HashSet()) { it.uri } + data.orphans
+        try {
+            phone.sweepUntracked(tracked, waiting.mapNotNull { entryOf(it.id) })
+        } catch (e: IOException) {
+            // Nothing was decided about any row: they stay, and Android removes forgotten hidden rows after about a week.
+        }
     }
 
     private fun hashPrefix(input: InputStream, length: Long, digest: MessageDigest) {
