@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup.cloud.library
 
+import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import java.lang.reflect.Modifier
 import org.junit.Assert.assertEquals
@@ -13,8 +14,8 @@ class IndexMergeTest {
         LibraryKit.entry(n, name = name, folder = folder, taken = taken, mod = mod, at = at, sha = sha, rebuilt = rebuilt, isPrivate = isPrivate, id = id)
 
     private class Plains(val byName: Map<String, ByteArray>) {
-        fun merge(names: List<String> = byName.keys.sorted(), strays: Int = 0, lost: Set<String> = emptySet(), privateFolder: (String) -> Boolean = { false }) =
-            IndexMerge.build(names, { byName[it] }, strays, lost, privateFolder)
+        fun merge(names: List<String> = byName.keys.sorted(), strays: Int = 0, lost: Set<String> = emptySet(), privateFolder: (String) -> Boolean = { false }, privateMarks: (() -> Set<String>)? = null) =
+            IndexMerge.build(names, { byName[it] }, strays, lost, privateFolder, privateMarks)
     }
 
     private fun build(names: List<String>, byName: Map<String, ByteArray>) = IndexMerge.build(names, { byName[it] }, 0, emptySet(), { false })
@@ -139,12 +140,73 @@ class IndexMergeTest {
     }
 
     @Test
-    fun aPrivateFolderMarksItsRowsAndIsAskedOncePerFolder() {
-        val b = bucket(seg(1, e(1, folder = "Secret/"), e(2, folder = "Secret/"), e(3, folder = "DCIM/", isPrivate = true), e(4, folder = "DCIM/")))
-        val asked = ArrayList<String>()
-        val rows = b.merge(privateFolder = { asked += it; it == "Secret/" }).rows
-        assertEquals(setOf(1, 2, 3), (1..4).filter { rows.isPrivate(rows.indexOf(LibraryKit.id(it))) }.toSet())
-        assertEquals("once per folder, and not for a row that is private already", listOf("Secret/", "DCIM/"), asked.sorted().reversed())
+    fun aFolderMarkedOrUnmarkedAfterTheMergeCountsAtTheNextLook() {
+        // Rows by date: 2 (Secret/), 3 (DCIM/, private when the backup ran), 1 (Secret/), 4 (DCIM/): slot order is not row order.
+        val b = bucket(seg(1, e(1, folder = "Secret/", taken = 100), e(2, folder = "Secret/", taken = 400), e(3, folder = "DCIM/", taken = 300, isPrivate = true), e(4, folder = "DCIM/", taken = 50)))
+        var marked = emptySet<String>()
+        fun privateOf(rows: LibraryRows) = (1..4).filter { rows.isPrivate(rows.indexOf(LibraryKit.id(it))) }.toSet()
+        // The store's set asked at each look (no change signal), and the store's set given (each folder looked up once per change).
+        val counted = ArrayList<String>()
+        val perCall = b.merge(privateFolder = { counted += it; it in marked }).rows
+        val perChange = b.merge(privateFolder = { throw AssertionError("the set is asked instead") }, privateMarks = { marked }).rows
+        for (rows in listOf(perCall, perChange, perCall.withOnPhone(listOf(LibraryKit.id(4))), perChange.withOnPhone(emptyList()))) {
+            marked = emptySet()
+            assertEquals("the backup's own mark stays a reason", setOf(3), privateOf(rows))
+            marked = setOf("Secret/")
+            assertEquals("marked while the list is open: private at the next look", setOf(1, 2, 3), privateOf(rows))
+            marked = setOf("DCIM/")
+            assertEquals("unmarked: sharp again; another folder marked", setOf(3, 4), privateOf(rows))
+            marked = emptySet()
+            assertEquals(setOf(3), privateOf(rows))
+        }
+        assertTrue("a row the backup marked asks nothing", counted.isNotEmpty() && counted.all { it == "Secret/" || it == "DCIM/" })
+    }
+
+    @Test
+    fun theScreensMarksAreTheOneStoreOfTheProcess() {
+        val store = SourceScan.code(SourceScan.files().first { it.first == "data/PrivateFoldersStore.kt" }.second)
+        val of = store.substringAfter("fun of(context: Context)").substringBefore("\n    }\n")
+        assertTrue("one store a file in a process: a mark made on one screen is the cloud library's at once", of.contains("shared.computeIfAbsent(file.absolutePath) { at(file) }"))
+        val library = SourceScan.code(SourceScan.files().first { it.first == "ui/cloudlib/BucketLibrary.kt" }.second)
+        assertTrue(library.contains("val folders = PrivateFoldersStore.of(app)") && library.contains("privateFolder = { folders.flow.value.isMarked(it) }"))
+    }
+
+    @Test
+    fun aMillionLooksAtAHundredThousandRowsInFiveThousandFoldersAreQuickAndSmall() {
+        val n = 100_000
+        val folders = 5_000
+        val b = Plains(
+            (0 until n / 256 + 1).associate { s ->
+                LibraryKit.name(s + 1) to LibraryKit.plain(s + 1, (s * 256 until minOf(n, (s + 1) * 256)).map { e(it + 1, folder = "Folder ${it % folders}/", taken = 1_000L + it) })
+            },
+        )
+        class Counted(val inner: Set<String>) : Set<String> by inner {
+            var asked = 0
+            override fun contains(element: String): Boolean = inner.contains(element).also { asked++ }
+        }
+        var marks = Counted(setOf("Folder 7/"))
+        val rows = b.merge(privateMarks = { marks }).rows
+        assertEquals(n, rows.size)
+        assertTrue("the rows weigh ${rows.memoryBytes} bytes", rows.memoryBytes < 16L * 1024 * 1024)
+        val started = System.nanoTime()
+        var private = 0
+        repeat(10) { for (i in 0 until n) if (rows.isPrivate(i)) private++ }
+        val ms = (System.nanoTime() - started) / 1_000_000
+        assertEquals(10 * n / folders, private)
+        assertEquals("one look-up per folder for a whole set of marks", folders, marks.asked)
+        assertTrue("a million looks took $ms ms", ms < 2_000)
+        // A change of the marks: looked up again once per folder, and it counts at once.
+        marks = Counted(setOf("Folder 7/", "Folder 8/"))
+        assertEquals(2 * n / folders, (0 until n).count { rows.isPrivate(it) })
+        assertEquals(folders, marks.asked)
+        // Without the set (a store's own look-up each time): still well inside the bound.
+        var marked = setOf("Folder 7/")
+        val perCall = b.merge(privateFolder = { it in marked }).rows
+        val again = System.nanoTime()
+        repeat(10) { for (i in 0 until n) perCall.isPrivate(i) }
+        assertTrue("a million looks, each asking the store, took ${(System.nanoTime() - again) / 1_000_000} ms", (System.nanoTime() - again) / 1_000_000 < 2_000)
+        marked = emptySet()
+        assertEquals(0, (0 until n).count { perCall.isPrivate(it) })
     }
 
     @Test
@@ -202,10 +264,12 @@ class IndexMergeTest {
                 is Int, is Long -> Unit
                 is ByteArray, is IntArray, is LongArray -> arrays += java.lang.reflect.Array.getLength(v) * (when (v) { is ByteArray -> 1L; is IntArray -> 4L; else -> 8L })
                 is Array<*> -> assertTrue("${f.name} holds strings, and few", v.all { it is String } && v.size < 1000)
+                // One object for the whole list (the rows' distinct folders and how to ask the marks), not one a row; it counts its own bytes.
+                is FolderMarks -> assertEquals("marks", f.name)
                 else -> throw AssertionError("${f.name} is a ${v?.javaClass}: a column must be a primitive array")
             }
         }
         assertTrue("memoryBytes counts every array (${rows.memoryBytes} against $arrays)", rows.memoryBytes >= arrays && rows.memoryBytes - arrays < 100_000)
-        assertTrue("about 77 bytes a row, not ${rows.memoryBytes / n}", rows.memoryBytes / n in 70..90)
+        assertTrue("about 81 bytes a row, not ${rows.memoryBytes / n}", rows.memoryBytes / n in 70..90)
     }
 }

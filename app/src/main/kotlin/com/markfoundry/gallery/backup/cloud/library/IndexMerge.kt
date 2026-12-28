@@ -36,7 +36,9 @@ internal object IndexMerge {
 
     /**
      * [names] are the segments (32 hex characters each) in the order the bucket lists them; [plain] opens one: the plaintext of the segment, or null when it is not
-     * there or does not open. [strays] are the objects under `x/` that are no segment's (counted, never read). [check] is called before each segment (it throws to stop).
+     * there or does not open. [strays] are the objects under `x/` that are no segment's (counted, never read). [privateFolder] (and [privateMarks], when given)
+     * say whether a folder is marked private: asked when a row is drawn, never baked into the rows ([FolderMarks]). [check] is called before each segment (it
+     * throws to stop).
      */
     fun build(
         names: List<String>,
@@ -44,6 +46,7 @@ internal object IndexMerge {
         strays: Int,
         lostIds: Set<String>,
         privateFolder: (String) -> Boolean,
+        privateMarks: (() -> Set<String>)? = null,
         check: () -> Unit = {},
     ): Built {
         val seqOf = IntArray(names.size)
@@ -88,7 +91,7 @@ internal object IndexMerge {
             strays = strays,
             badLines = kept.sumOf { malformed[it] },
         )
-        return acc.finish(names, stats, lostIds, privateFolder)
+        return acc.finish(names, stats, lostIds, privateFolder, privateMarks)
     }
 
     /**
@@ -232,7 +235,7 @@ internal object IndexMerge {
             return PackedRows.compare(ids, a * ID, ids, b * ID)
         }
 
-        fun finish(names: List<String>, stats: IndexStats, lostIds: Set<String>, privateFolder: (String) -> Boolean): Built {
+        fun finish(names: List<String>, stats: IndexStats, lostIds: Set<String>, privateFolder: (String) -> Boolean, privateMarks: (() -> Set<String>)?): Built {
             // One copy of each file (the same folder and name) is a row, the others are its older copies.
             val leaderOf = HashMap<Long, Int>()
             for (s in 0 until n) {
@@ -263,7 +266,10 @@ internal object IndexMerge {
             val outHashSeg = IntArray(rows)
             val mimeTable = ArrayList<String>()
             val mimeIndex = HashMap<Int, Int>()
-            val privateMemo = HashMap<Int, Boolean>()
+            // The rows' folders only (the shared strings hold every name too): a dense table, and a number a row.
+            val outFolder = IntArray(rows)
+            val folderTable = ArrayList<String>()
+            val folderIndex = HashMap<Int, Int>()
             for ((row, s) in leaders.withIndex()) {
                 System.arraycopy(ids, s * ID, outIds, row * ID, ID)
                 outTaken[row] = taken[s]
@@ -274,9 +280,13 @@ internal object IndexMerge {
                     mimeTable.add(strings[mime[s]])
                     mimeTable.size - 1
                 }
+                outFolder[row] = folderIndex.getOrPut(folder[s]) {
+                    folderTable.add(strings[folder[s]])
+                    folderTable.size - 1
+                }
+                // Only what the backup said (v1's `p`) is a flag: a folder's mark is asked when the row is drawn, so a mark or an unmark made now counts.
                 val f = flags[s].toInt()
-                val isPrivate = f and PRIVATE != 0 || privateMemo.getOrPut(folder[s]) { privateFolder(strings[folder[s]]) }
-                outFlags[row] = ((f and THUMB) or (if (isPrivate) PRIVATE else 0) or (if (strings[mime[s]].startsWith("video/")) VIDEO else 0)).toByte()
+                outFlags[row] = ((f and THUMB) or (f and PRIVATE) or (if (strings[mime[s]].startsWith("video/")) VIDEO else 0)).toByte()
                 outSeg[row] = seg[s]
                 outHashSeg[row] = hashSeg[s]
             }
@@ -319,7 +329,7 @@ internal object IndexMerge {
 
             val packed = PackedRows(
                 rows, n, total, outIds, outTaken, outBytes, outW, outH, outMime, mimeTable.toTypedArray(), outFlags, olderCount, outSeg, outHashSeg, byId,
-                names.toTypedArray(), olderOwner, olderIds, olderSeg, olderHashSeg,
+                names.toTypedArray(), olderOwner, olderIds, olderSeg, olderHashSeg, outFolder, FolderMarks(folderTable.toTypedArray(), privateFolder, privateMarks),
             )
             return Built(packed, stats, lost)
         }
