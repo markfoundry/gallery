@@ -102,6 +102,8 @@ class MediaThumbBlurTest {
             "ui/viewer/DetailLayer.kt" to "sharp zoom detail of the photo the user opened (a covered page is never a photo page)",
             "ui/audio/AudioDetails.kt" to "an audio file's own cover art, not a library photo",
             "ui/components/AppMark.kt" to "the app's own launcher icon layers (resources inside the app), not a library photo",
+            "ui/cloudlib/CloudThumbFetcher.kt" to "the Cloud library's fetcher: an entry of a private folder is decoded straight to the blurred tile, the sharp picture never reaches a cache or the screen",
+            "ui/cloudlib/CloudViewer.kt" to "the Cloud viewer's photo the user opened (decoded in memory): a private entry holds the secure window (VaultSecureWindow) and shows only the blurred poster until it opens",
         )
         val found = SourceScan.files()
             .filter { (rel, _) -> listOf("ui/editor/", "ui/vault/").none { rel.startsWith(it) } && rel.startsWith("ui/") }
@@ -152,6 +154,7 @@ class MediaThumbBlurTest {
             "ui/editor/MarkupTool.kt" to "drawn text labels, not a photo",
             "ui/components/AppMark.kt" to "the app's own launcher icon layers (resources inside the app), not a photo",
             "ui/viewer/lift/LiftArt.kt" to "the lifted subject, drawn on the page of its own photo: any uncovered page the viewer shows holds the secure window for a marked folder, and a covered page never reaches the decoder or the model",
+            "ui/cloudlib/CloudViewer.kt" to "the Cloud viewer: the photo the user opened; a private entry holds the secure window (VaultSecureWindow) while its page is on screen, and before it opens only the blurred poster is drawn",
         )
         val found = SourceScan.files()
             .filter { (rel, _) -> rel.startsWith("ui/") && !rel.startsWith("ui/vault/") }

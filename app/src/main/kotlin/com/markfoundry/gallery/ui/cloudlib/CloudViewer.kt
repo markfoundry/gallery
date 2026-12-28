@@ -131,6 +131,7 @@ import com.markfoundry.gallery.ui.viewer.rememberZoomState
 import com.markfoundry.gallery.ui.viewer.topScrim
 import com.markfoundry.gallery.ui.viewer.viewerColors
 import com.markfoundry.gallery.ui.viewer.zoomGestures
+import com.markfoundry.gallery.vault.android.VaultSecureWindow
 import com.markfoundry.gallery.vault.sampleSizeFor
 import java.nio.ByteBuffer
 import kotlin.math.max
@@ -246,6 +247,8 @@ fun CloudViewerScreen(
         ) { page ->
             val id = ids.getOrNull(page) ?: return@HorizontalPager
             val facts = rememberFacts(library, rows, id) ?: return@HorizontalPager
+            // An entry of a private folder holds the secure window (no screenshot, a blank Recents card) while its page is on screen, as the Photos viewer does.
+            if (facts.isPrivate) VaultSecureWindow()
             val isCurrent = page == pager.currentPage
             val allow = id in allowed.value
             val onAllow = {
@@ -376,8 +379,12 @@ private fun CloudPhotoPage(
         page = when (result) {
             is OpenResult.Failed -> CloudViewerModel.noticeFor(result.why, result.refused, result.needBytes, false, facts.sizeBytes)?.let { PhotoPage.Notice(it) } ?: page
             is OpenResult.InMemory, is OpenResult.InCache -> {
-                val bitmap = decodePhoto(result, screenPx)
-                (result as? AutoCloseable)?.close()
+                // The engine's cache file goes whatever happens to the page (a swipe cancels this effect during the decode).
+                val bitmap = try {
+                    decodePhoto(result, screenPx)
+                } finally {
+                    (result as? AutoCloseable)?.close()
+                }
                 if (bitmap == null) {
                     PhotoPage.Notice(ViewerNotice(CloudViewerText.DAMAGED))
                 } else {
