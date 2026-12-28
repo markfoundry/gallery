@@ -87,8 +87,11 @@ data class FreeUpUi(
     val held: HeldResult? = null,
 )
 
-/** A result put aside for the confirm, with what goes with it, exactly as it was: the page is the Ready page while the confirm is up, and the result's own once it is cancelled. */
-data class HeldResult(val result: MoveResult, val moveFailed: Boolean, val putBack: PutBackNote?, val resultInTrash: Int)
+/**
+ * A result put aside for the confirm, with what goes with it, exactly as it was: the page is the Ready page while the confirm is up, and the result's own once it is cancelled.
+ * [result] is null for a put back's note alone (a put back that ended the result): the note comes back on the Ready page.
+ */
+data class HeldResult(val result: MoveResult?, val moveFailed: Boolean, val putBack: PutBackNote?, val resultInTrash: Int)
 
 /**
  * What "Put them back" said. [batch] ties it to the result it was said about (empty: the put back ended the result, and the words stay
@@ -214,9 +217,6 @@ object FreeUpPages {
         addAll(standing(ui, locale, zone))
     }
 
-    private fun choose(ui: FreeUpUi, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
-        val offer = ui.offer
-        val drive = ui.driveName
     /**
      * Two refusals pass by themselves (a backup or an import finishing): a calm note, not a warning. Three are what is not set up yet
      * (no drive, the cloud, a folder on the phone): nothing went wrong, so they are neutral too.
@@ -227,6 +227,9 @@ object FreeUpPages {
         else -> NoteTone.WARNING
     }
 
+    private fun choose(ui: FreeUpUi, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
+        val offer = ui.offer
+        val drive = ui.driveName
         addAll(standing(ui, locale, zone))
         if (offer == null) {
             add(FreeUpBlock.Note(FreeUpText.COULD_NOT_READ, NoteTone.WARNING, listOf(act(FreeUpAction.TRY_AGAIN, locale = locale, enabled = !ui.busy))))

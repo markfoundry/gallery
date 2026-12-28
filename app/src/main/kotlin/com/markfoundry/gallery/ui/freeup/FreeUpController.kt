@@ -251,7 +251,8 @@ class FreeUpController(
      * The confirm is up only while the page that shows it is the one in front (Ready, with copies to move), so a confirm hidden by a check,
      * a refusal or a result is gone, and never comes back by itself. Whatever closes it, Cancel or anything else (a backup that starts, the
      * copies that run out), the result the ask put aside ([FreeUpUi.held]) comes back, judged by the journal as it is now ([keepResult]); only
-     * Move ([confirmMove]: a move runs, so nothing is brought back over it) and Done ([dismiss], which clears it) let it go. So [FreeUpUi.held] is set only while the confirm is up.
+     * Move ([confirmMove]: a move runs, so nothing is brought back over it; one that ended before it asked Android for anything puts it
+     * back itself, [endedBeforeAsking]) and Done ([dismiss], which clears it) let it go. So [FreeUpUi.held] is set only while the confirm is up.
      */
     private fun settleConfirm(next: FreeUpUi): FreeUpUi {
         if (next.confirming && FreeUpPages.stepOf(next) == FreeUpStep.READY && next.summary.verified > 0) return next
@@ -368,7 +369,8 @@ class FreeUpController(
                     it
                 } else {
                     // The result is put aside, not let go: Cancel gives it back with its Put them back (always overwritten, so no older one returns).
-                    val held = it.result?.let { r -> HeldResult(r, it.moveFailed, it.putBack, it.resultInTrash) }
+                    // A put back that ended the result leaves its note alone on the Ready page: it goes aside too.
+                    val held = if (it.result != null || it.putBack != null) HeldResult(it.result, it.moveFailed, it.putBack, it.resultInTrash) else null
                     it.copy(confirming = true, result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1, held = held, checkedWith = saved ?: it.checkedWith)
                 }
             }
@@ -377,18 +379,34 @@ class FreeUpController(
 
     /**
      * Cancel on the confirm: the result that was put aside for it comes back ([settleConfirm]), so the photos it moved keep their Put them
-     * back. The journal is read again, since a late Allow or a Restore may have changed it while the confirm was up.
+     * back. The journal is read first and the confirm closes with it, since a late Allow or a Restore may have changed it while the
+     * confirm was up: the result that comes back is judged by that read, so its words are never the past's for a moment.
      */
     fun cancelMove() {
-        val hadResult = state.value.held != null
-        change { it.copy(confirming = false) }
-        if (hadResult) refresh()
+        if (state.value.held == null) {
+            change { it.copy(confirming = false) }
+            return
+        }
+        launchSafely("cancelMove", onFailure = { change { it.copy(confirming = false) } }) {
+            val summary = summaryOrNull()
+            change { it.copy(confirming = false, summary = summary ?: it.summary) }
+            refresh()
+        }
     }
+
+    /**
+     * A move that ended before it asked Android for anything (refused at its start: the drive gone, a backup running, nothing to move):
+     * no batch was made, so nothing of it is in Trash or waiting. The engine makes the batch's id only after those early returns.
+     */
+    private fun endedBeforeAsking(r: MoveResult) = r.batch.isEmpty() && r.moved == 0 && r.waiting == 0 && r.landedEarlier == 0
 
     /** The confirm's "Move to Trash". Does nothing unless the confirm is up, and nothing while a move runs. */
     fun confirmMove() {
         val s = state.value
         if (!s.confirming || s.move != null || s.busy) return
+        // What the ask put aside is kept until the move returns: a move refused at its start did nothing, and its answer must not cost the
+        // earlier move's photos in Trash their Put them back.
+        val held = s.held
         stopMove.set(false)
         change { it.copy(confirming = false, move = MoveRun(0, s.summary.verified), result = null, moveFailed = false, choosing = false, notice = null, putBack = null, resultInTrash = -1) }
         scope.launch {
@@ -408,7 +426,13 @@ class FreeUpController(
                 // A move that threw has no counts: what is in Trash is for the page to say from the journal as it is at each read.
                 val summary = summaryOrNull()
                 val result = ended ?: MoveResult(MoveEnd.NO_ANSWER)
-                change { it.copy(move = null, result = result, moveFailed = failed, summary = summary ?: it.summary, resultInTrash = summary?.inTrash ?: -1) }
+                if (held != null && !failed && endedBeforeAsking(result)) {
+                    // The held result comes back through [settleConfirm], judged by the journal just read; the refusal is said as a notice.
+                    val ending = FreeUpText.moveEnded(result, state.value.driveName, (summary ?: state.value.summary).verifiedUntilMs) ?: FreeUpText.nothingMoved()
+                    change { it.copy(move = null, held = held, notice = ending, summary = summary ?: it.summary) }
+                } else {
+                    change { it.copy(move = null, result = result, moveFailed = failed, summary = summary ?: it.summary, resultInTrash = summary?.inTrash ?: -1) }
+                }
             } finally {
                 // Whatever ended the run (an Error as well), the page is never left on "Moving" with Back blocked, or on the counts from
                 // before the move: the journal is read again.
