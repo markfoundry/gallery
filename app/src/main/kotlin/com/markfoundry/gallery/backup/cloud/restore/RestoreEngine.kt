@@ -163,6 +163,8 @@ class RestoreEngine(
     private fun go(): RestoreState {
         sweepOrphans()
         sweepUntracked()
+        // The network rule first: the check's own requests do not go over mobile data this restore was not allowed (or while offline).
+        gate()
         when (val c = bucket.check()) {
             is CloudReader.RepoCheck.Ok -> Unit
             is CloudReader.RepoCheck.Refused -> throw Halt(RestoreStatus.REFUSED, refused = c.why)

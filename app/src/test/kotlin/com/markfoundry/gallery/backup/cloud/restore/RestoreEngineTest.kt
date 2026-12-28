@@ -420,7 +420,7 @@ class RestoreEngineTest {
         assertEquals(RestoreStatus.PAUSED_NETWORK, run().status)
         link = Link.METERED
         assertEquals(RestoreStatus.PAUSED_NETWORK, again().status)
-        assertTrue(rig.server.requests("GET", "o/").isEmpty())
+        assertTrue("nothing at all is asked, not even the repository check", rig.server.requests.isEmpty())
         queue().delete()
         begin(a, metered = true)
         assertEquals(RestoreStatus.DONE, run().status)
