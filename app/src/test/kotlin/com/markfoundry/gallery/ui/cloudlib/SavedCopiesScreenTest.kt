@@ -28,9 +28,9 @@ class SavedCopiesScreenTest {
         assertEquals("not a whole number of gigabytes: as any size is written", "1.1 GB", SavedCopiesText.capLabel(1L shl 30, uk))
         assertEquals(CachePolicy.CAP_CHOICES.map { SavedCopiesText.capLabel(it, uk) }, SavedCopiesText.capLabels(uk))
         assertFalse("the gigabyte is the engine's (CachePolicy.GB), not one of the screen's own", source("ui/cloudlib/SavedCopies.kt").contains("1_000_000_000"))
-        // Nothing runs in the background: one past its time goes the first time the app runs after that (review of 28 Dec).
+        // Nothing runs in the background: one past its time goes when the app next starts or comes to the front (reviews of 28 and 29 Dec).
         assertEquals(
-            "Kept encrypted for 24 hours after you last opened them (7 days for photos and videos taken in the last week), and removed the first time the app runs after that.",
+            "Kept encrypted for 24 hours after you last opened them (7 days for photos and videos taken in the last week), and removed by the next time you open the app after that.",
             SavedCopiesText.KEPT,
         )
         assertTrue("Clear names the copies of what was opened", CloudLibraryText.CLEAR_BODY.contains("the copies of the photos and videos you opened"))

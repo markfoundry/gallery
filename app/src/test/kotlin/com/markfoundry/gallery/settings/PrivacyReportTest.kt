@@ -193,9 +193,9 @@ class PrivacyReportTest {
         assertEquals(PrivacyReport.Folder.CACHE, media.folder)
         assertEquals(PrivacyReport.StoreGroup.TEMPORARY, media.group)
         for (w in listOf("still encrypted", "never decrypted", "24 hours", "7 days", "last week", "2 GB", "1 GB free")) assertTrue(w, media.what.contains(w))
-        // Review of 28 Dec: nothing runs in the background, so a copy goes the first time the app runs after its time; the owner chooses the size, and
+        // Reviews of 28 and 29 Dec: nothing runs in the background, so a copy goes when the app next starts or comes to the front; the owner chooses the size, and
         // Clear saved copies removes them (as it removes the list and the thumbnails).
-        for (w in listOf("goes the first time the app runs 24 hours after you last opened it", "the size you choose (2 GB unless you change it)")) assertTrue(w, media.what.contains(w))
+        for (w in listOf("goes by the next time you open the app once 24 hours have passed since you last opened it", "the size you choose (2 GB unless you change it)")) assertTrue(w, media.what.contains(w))
         assertFalse("not a promise to remove it at 24 hours", media.what.contains("kept for 24 hours") || media.what.contains("at most 2 GB"))
         for (p in listOf("cloud-library", "cloud-thumbs", "cloud-media")) assertTrue(p, paths.getValue(p).what.contains("Gone with Clear saved copies and Stop using"))
         assertTrue("the cap is the thumbnails' now", paths.getValue("cloud-thumbs").what.contains("256 MB"))

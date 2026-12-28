@@ -249,7 +249,7 @@ object PrivacyReport {
         Stored(
             StoreGroup.TEMPORARY, Folder.CACHE, "cloud-media",
             "Copies of the photos and videos you open from the cloud library, still encrypted as they came from the bucket (never decrypted on the phone's storage), so they open again without downloading, offline too: " +
-                "each goes the first time the app runs 24 hours after you last opened it (7 days for photos and videos taken in the last week), at most the size you choose (2 GB unless you change it) in all and never so much that the phone has less than 1 GB free. " +
+                "each goes by the next time you open the app once 24 hours have passed since you last opened it (7 days for photos and videos taken in the last week), at most the size you choose (2 GB unless you change it) in all and never so much that the phone has less than 1 GB free. " +
                 "A note beside them says when each was taken and last opened. Gone with Clear saved copies and Stop using",
         ),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-open", "A photo too big to open in memory, open from the cloud backup now, decrypted; deleted when it is closed, at the next start and with Stop using"),

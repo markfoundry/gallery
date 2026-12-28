@@ -64,7 +64,7 @@ class PrivacyStoredTextTest {
             "cloud-restore.json" to listOf("copies and notes"),
             "cloud-thumbs" to listOf("copies and notes"),
             // Saved copies (docs/CLOUD_BACKUP.md 13.9): named in the sentence, with when they go (no background work: the app's next run).
-            "cloud-media" to listOf("copies and notes", "saved copies of what you opened", "until the app runs a day (or a week) after you last opened them"),
+            "cloud-media" to listOf("copies and notes", "saved copies of what you opened", "until you next open the app a day (or a week) after you last opened them"),
             "cloud-open" to listOf("copies and notes"),
         ),
     )

@@ -50,9 +50,9 @@ object SavedCopiesText {
 
     /**
      * How long they are kept ([CachePolicy]): 24 hours after the last open, 7 days for what was taken in the last week (photos and videos alike). Nothing
-     * runs in the background, so one past its time goes the first time the app runs after that (a start, a visit, an open).
+     * runs in the background, so one past its time goes when the app next starts or comes to the front ([ForegroundSweep]), or at a visit or an open.
      */
-    const val KEPT = "Kept encrypted for 24 hours after you last opened them (7 days for photos and videos taken in the last week), and removed the first time the app runs after that."
+    const val KEPT = "Kept encrypted for 24 hours after you last opened them (7 days for photos and videos taken in the last week), and removed by the next time you open the app after that."
 
     /** "3 items, 1.2 MB saved on this phone"; [NONE] when nothing is. */
     fun summary(saved: SealedStore.Saved, locale: Locale = Locale.getDefault()): String =

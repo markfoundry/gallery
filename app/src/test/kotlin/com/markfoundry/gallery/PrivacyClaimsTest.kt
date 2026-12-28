@@ -591,7 +591,7 @@ class PrivacyClaimsTest {
     fun theSavedCopiesAreSaidAsTheyAreKeptOnEveryPage() {
         for (path in listOf("PRIVACY.md", "README.md", "docs/play/PRIVACY-POLICY.md", "site/privacy.html")) {
             val body = unescape(text(path))
-            assertTrue(path, body.contains("the first time the app runs"))
+            assertTrue(path, body.contains("by the next time you open the app"))
             assertTrue(path, body.contains("2 GB unless you change it"))
             assertTrue(path, body.contains("Clear saved copies"))
             assertFalse(path, body.contains("for 24 hours after you last opened it") || body.contains("at most 2 GB"))
@@ -600,8 +600,9 @@ class PrivacyClaimsTest {
         for (key in listOf("cloud-library", "cloud-thumbs", "cloud-media")) {
             assertTrue(key, privacy.single { it.startsWith("| `$key` |") }.contains("Gone with Clear saved copies and Stop using"))
         }
+        assertTrue("the copies' row says when one goes", privacy.single { it.startsWith("| `cloud-media` |") }.contains("each goes by the next time you open the app"))
         val browsing = privacy.single { it.startsWith("**Browsing and restoring from the cloud backup.**") }
-        assertTrue("the browsing paragraph says when a copy goes", browsing.contains("it goes the first time the app runs"))
+        assertTrue("the browsing paragraph says when a copy goes", browsing.contains("it goes by the next time you open the app"))
         assertTrue("the player's line names the phone's saved copy", text("docs/play/DATA-SAFETY.md").contains("or from the phone's saved, still encrypted, copy of those parts"))
     }
 
