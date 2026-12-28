@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.cloud.library.LibraryRows
 import com.markfoundry.gallery.backup.cloud.library.LibraryState
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.PhonePlace
+import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.domain.SizeFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -50,9 +51,14 @@ data class ViewerFacts(
         /** An item neither the list nor the entries name: shown as missing, and nothing is asked of the bucket for it. */
         val GONE = ViewerFacts(isVideo = false, sizeBytes = 0, width = 0, height = 0, takenMs = 0, isPrivate = false, hasThumb = false, lost = true)
 
-        /** From the entry itself, when the list does not name the item: the last check's verdict is not known, so it is not called lost. */
-        fun of(e: CloudEntry?): ViewerFacts? =
-            e?.let { ViewerFacts(it.mime.startsWith("video/"), it.size, it.width, it.height, it.takenMs, it.privateFolder, it.thumbnail, lost = false) }
+        /**
+         * From the entry itself, when the list does not name the item (a viewer that came back after the process ended, before any list was read):
+         * the last check's verdict is not known, so it is not called lost. Private as the list's rows are: the backup's own flag, or its folder is
+         * marked private on this phone now ([folders]).
+         */
+        fun of(e: CloudEntry?, folders: PrivateFolders): ViewerFacts? = e?.let {
+            ViewerFacts(it.mime.startsWith("video/"), it.size, it.width, it.height, it.takenMs, it.privateFolder || folders.isMarked(it.folder), it.thumbnail, lost = false)
+        }
 
         fun of(rows: LibraryRows?, id: String): ViewerFacts? {
             val i = rows?.indexOf(id) ?: return null

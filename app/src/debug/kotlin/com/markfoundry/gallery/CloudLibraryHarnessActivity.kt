@@ -79,7 +79,10 @@ class CloudLibraryHarnessActivity : ComponentActivity() {
                                 host = "s3.example.invalid",
                             )
                             viewer?.let { (ids, index) ->
-                                CloudViewerScreen(library, queue, ids, index, CloudViewerNav(), onBack = { if (view >= 0) finish() else viewer = null })
+                                CloudViewerScreen(
+                                    library, queue, ids, index, CloudViewerNav(), onBack = { if (view >= 0) finish() else viewer = null },
+                                    blurInViewer = settings.blurInViewer, restored = false,
+                                )
                             }
                             BarHost(barHost, navBar = null, docked = false, hideOnScroll = false, modifier = Modifier.align(Alignment.BottomCenter))
                         }

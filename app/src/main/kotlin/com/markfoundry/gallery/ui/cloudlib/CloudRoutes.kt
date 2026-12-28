@@ -125,11 +125,22 @@ fun CloudViewerEntry(entry: NavBackStackEntry, nav: NavController, settings: App
         LaunchedEffect(Unit) { nav.popBackStack() }
         return
     }
+    // The list the viewer was opened with lives in this process only: without it the viewer came back after the process ended, on the page it had
+    // been swiped to, so no page of it was opened by a tap (docs/PRIVATE-BLUR.md).
+    val restored = remember(visit) { visit.viewerIds == null }
     CountedScreen(visit.library)
     CloudViewerScreen(
         visit.library, visit.restore, start.first, start.second,
-        nav = remember(nav, context) { CloudViewerNav(openBackup = { backToBackup(nav) }, stopBackup = { BackupScheduler.stop(context) }) },
+        nav = remember(nav, context) {
+            CloudViewerNav(
+                openBackup = { backToBackup(nav) },
+                stopBackup = { BackupScheduler.stop(context) },
+                openVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } },
+            )
+        },
         onBack = { nav.popBackStack() },
+        blurInViewer = settings.blurInViewer,
+        restored = restored,
         doubleTapPercent = settings.doubleTapZoomPercent,
         onShown = { entry.savedStateHandle[CLOUD_VIEWER_ID] = it },
     )

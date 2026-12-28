@@ -186,6 +186,15 @@ class CloudTiles(val rows: LibraryRows, val items: List<MediaItem>, private val 
     companion object {
         val EMPTY = CloudTiles(LibraryRows.EMPTY, emptyList(), emptyMap())
 
+        /**
+         * The stand-in a covered page of the viewer is drawn for (`BlurredViewerPage` reads only whether it is a video): no name, folder, date or
+         * address of the file; never in a grid.
+         */
+        fun coverItem(objectId: String, isVideo: Boolean): MediaItem = MediaItem(
+            id = tileId(objectId), isVideo = isVideo, mime = "", name = "", takenMs = 0, dateSource = DateSource.UNKNOWN, sizeBytes = 0,
+            width = 0, height = 0, durationMs = 0, bucket = "", relativePath = "", favorite = false,
+        )
+
         /** A negative id made from the first 63 bits of the object id's hex (the Vault's rule); an id that is not hex still gets a stable one. */
         fun tileId(objectId: String): Long {
             val bits = objectId.take(16).toULongOrNull(16)?.toLong() ?: objectId.hashCode().toLong()

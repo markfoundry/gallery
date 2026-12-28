@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.cloud.library.LibraryHealth
 import com.markfoundry.gallery.backup.cloud.library.LibraryState
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.PhonePlace
+import com.markfoundry.gallery.domain.PrivateFolders
 import java.io.IOException
 import java.time.ZoneId
 import java.util.Locale
@@ -153,11 +154,25 @@ class CloudViewerModelTest {
 
     @Test
     fun factsFromAnEntryNameTheKindByItsMimeAndNeverCallItLost() {
-        val facts = ViewerFacts.of(entry(mime = "video/mp4"))!!
+        val facts = ViewerFacts.of(entry(mime = "video/mp4"), PrivateFolders())!!
         assertTrue(facts.isVideo)
         assertFalse(facts.lost)
-        assertFalse(ViewerFacts.of(entry(mime = "image/png"))!!.isVideo)
-        assertNull(ViewerFacts.of(null as CloudEntry?))
+        assertFalse(ViewerFacts.of(entry(mime = "image/png"), PrivateFolders())!!.isVideo)
+        assertNull(ViewerFacts.of(null as CloudEntry?, PrivateFolders()))
+    }
+
+    /**
+     * A viewer that came back after the process ended reads its facts from the entry (no list yet): a folder marked private on this phone NOW makes
+     * it private as the list's rows would (the secure window, the blurred poster, the veil), not only the flag the backup recorded.
+     */
+    @Test
+    fun factsFromAnEntryArePrivateForTheBackupsFlagOrAFolderMarkedPrivateNow() {
+        val plain = entry(folder = "DCIM/Camera/")
+        assertFalse(ViewerFacts.of(plain, PrivateFolders())!!.isPrivate)
+        assertTrue("marked now", ViewerFacts.of(plain, PrivateFolders(keys = setOf("DCIM/Camera/")))!!.isPrivate)
+        assertTrue("marked now, while blurred folders are shown for this session", ViewerFacts.of(plain, PrivateFolders(keys = setOf("DCIM/Camera/"), revealed = true))!!.isPrivate)
+        assertFalse("another folder marked", ViewerFacts.of(plain, PrivateFolders(keys = setOf("DCIM/Other/")))!!.isPrivate)
+        assertTrue("the backup's own flag", ViewerFacts.of(plain.copy(privateFolder = true), PrivateFolders())!!.isPrivate)
     }
 
     @Test

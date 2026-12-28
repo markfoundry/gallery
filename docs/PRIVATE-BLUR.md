@@ -126,6 +126,14 @@ Not covered, by design or by limit:
   those pages stay covered), and the secure window is held while one is sharp. A Uri that does not say where the file
   is (a chat app, a browser) is not in a blurred folder as far as the app can tell, and is shown. A drive's folder
   opened from Settings > Drives uses the same standalone viewer and the same rule (the photo tapped is the opened one).
+- The Cloud library (Back up photos > Cloud library, docs/CLOUD_BACKUP.md 13): an entry is private when the backup recorded its folder as
+  blurred, or its folder is marked here now (a viewer that came back after the process ended, before any list was read, asks the folders too).
+  Its tiles are always the blurred ones. Its viewer follows the page-cover rule above with the bucket's ids (`CloudVeil`, one rule with
+  `ViewerVeil`'s three parts: the item opened by a tap, the setting, a tap that lasts until the app is left): a page reached by swiping shows the
+  blurred thumbnail with "Blurred. Tap to show", asks the Vault's lock, and until then opens no original, plays no video and offers no Info (Info
+  closes when its page is covered again). The opened item is pinned when the viewer opens; after the process ended there is none. A private
+  entry's page holds the secure window while it is on screen, covered or not. "Show blurred folders" lifts neither the tiles' blur nor a page's
+  cover there (its entries need not be folders of this phone).
 - A covered page shows no name, folder, place, people or tags (the Details sheet is closed and cannot be opened), and
   offers no Edit, Cut out, Print, Set as, Share, Open with, Motion Photo copies, Copy/Move to folder or Rotate (`CoveredPage`,
   one table: a move takes the photo out of the blurred folder, a copy or the rotated copy of a PNG puts a sharp one in

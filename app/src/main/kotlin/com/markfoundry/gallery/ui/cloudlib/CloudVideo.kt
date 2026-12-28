@@ -220,8 +220,22 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
         })
     }
 
-    /** Loads [id] (null: nothing) and starts it; [allowMetered] is this video's own tap. Loading the same id again starts it over (after "Open on mobile data"). */
+    /** The player let go of its source when the screen went off ([hold]); binding the same id again goes on from there. */
+    private var held = false
+
+    /**
+     * Loads [id] (null: nothing) and starts it; [allowMetered] is this video's own tap. Loading the same id again starts it over (after "Open on mobile
+     * data"), except after [hold]: then the video is prepared again where it was, paused as it was left.
+     */
     fun bind(id: String?, allowMetered: Boolean, knownDurationMs: Long = 0) {
+        if (held && id != null && id == loaded && handle != null) {
+            held = false
+            failed = false
+            failure = null
+            player.prepare()
+            return
+        }
+        held = false
         // The player lets go of the old source before the handle behind it is closed, so a read cut short cannot arrive as this video's error.
         player.stop()
         player.clearMediaItems()
@@ -268,7 +282,18 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
         player.duration.takeIf { it != C.TIME_UNSET }?.let { durationMs = it }
     }
 
-    fun pause() = player.pause()
+    /**
+     * The screen went off: the video pauses and the player lets go of its source, so nothing more is read or buffered (ExoPlayer would otherwise go
+     * on loading ahead while paused). Its place is kept for the next [bind] of the same id.
+     */
+    fun hold() {
+        if (loaded == null) return
+        held = true
+        positionMs = player.currentPosition.coerceAtLeast(0)
+        player.pause()
+        player.stop()
+        buffering = false
+    }
 
     private fun closeHandle() {
         val h = handle ?: return
