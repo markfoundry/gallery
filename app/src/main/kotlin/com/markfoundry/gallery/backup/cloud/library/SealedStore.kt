@@ -223,14 +223,25 @@ class SealedStore(
     }
 
     private fun write(o: Obj, position: Long, bytes: ByteArray, offset: Int, length: Int): Boolean = if (dead) false else try {
+        writing?.invoke()
         dir.mkdirs()
-        RandomAccessFile(dataFile(o.id), "rw").use { f ->
+        val file = dataFile(o.id)
+        val made = !file.exists()
+        RandomAccessFile(file, "rw").use { f ->
             val buf = ByteBuffer.wrap(bytes, offset, length)
             val ch = f.channel
             var at = position
             while (buf.hasRemaining()) at += ch.write(buf, at)
         }
-        true
+        // Forgotten while it ran (Stop using: its folder moved aside meanwhile, and made again here): what this write made goes, and that folder
+        // with it when nothing else is in it. A file it did not make may be a new store's of the same stamp: it stays.
+        if (dead) {
+            if (made) file.delete()
+            dir.delete()
+            false
+        } else {
+            true
+        }
     } catch (_: IOException) {
         // A full or failing cache only costs a request next time.
         false
@@ -522,6 +533,9 @@ class SealedStore(
 
         /** Tests: runs where the folders set aside are deleted, after every lock is let go. */
         @Volatile internal var emptying: (() -> Unit)? = null
+
+        /** Tests: runs as a write starts, past its check that the store is not forgotten. */
+        @Volatile internal var writing: (() -> Unit)? = null
 
         /**
          * A library visit of [stamp]'s destination: the copies of every other stamp under [root] go (another key or place: a Stop using cut short by a

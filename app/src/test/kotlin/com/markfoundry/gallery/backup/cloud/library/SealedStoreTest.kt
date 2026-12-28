@@ -692,6 +692,63 @@ class SealedStoreTest {
     }
 
     @Test
+    fun aWriteInFlightAtStopUsingLeavesNoFileAndNoFolderBehind() {
+        val s = shared(stamp)
+        val length = lengthOf(c.toLong())
+        // Stop using runs while the write is past its check: the store is forgotten and its folder moved aside before the write makes it again.
+        var forgetting: Thread? = null
+        SealedStore.writing = {
+            SealedStore.writing = null
+            forgetting = thread { SealedStore.forgetAll(root) }
+            val until = System.currentTimeMillis() + 5_000
+            while (forgetting!!.state != Thread.State.BLOCKED && System.currentTimeMillis() < until) Thread.sleep(5)
+        }
+        try {
+            assertFalse(s.putHead(id(1), head(1), length, 0))
+        } finally {
+            SealedStore.writing = null
+        }
+        forgetting!!.join(5_000)
+        assertFalse("no sealed file and no folder of the forgotten destination", File(root, stamp).exists())
+        assertFalse(root.exists())
+        // The same, while a new store of the same stamp (set up again at once) keeps that id: its file is not this write's, and stays.
+        val old = shared(stamp)
+        var fresh: SealedStore? = null
+        SealedStore.writing = {
+            SealedStore.writing = null
+            forgetting = thread { SealedStore.forgetAll(root) }
+            val until = System.currentTimeMillis() + 5_000
+            while (forgetting!!.state != Thread.State.BLOCKED && System.currentTimeMillis() < until) Thread.sleep(5)
+            fresh = shared(stamp).also { put(it, 1, chunks = 1) }
+        }
+        try {
+            assertFalse(old.putHead(id(1), head(1), length, 0))
+        } finally {
+            SealedStore.writing = null
+        }
+        forgetting!!.join(5_000)
+        assertTrue(File(File(root, stamp), id(1)).isFile)
+        assertTrue(fresh!!.has(id(1), 0))
+        // A chunk in flight: not kept, and nothing left of it.
+        SealedStore.forgetAll(root)
+        val playing = shared(stamp)
+        val two = put(playing, 2, chunks = 2, kept = emptyList())
+        SealedStore.writing = {
+            SealedStore.writing = null
+            forgetting = thread { SealedStore.forgetAll(root) }
+            val until = System.currentTimeMillis() + 5_000
+            while (forgetting!!.state != Thread.State.BLOCKED && System.currentTimeMillis() < until) Thread.sleep(5)
+        }
+        try {
+            assertFalse(playing.putChunk(id(2), 1, sealed(2, 1, two), 0, SealedStore.sealedLength(two, 1)))
+        } finally {
+            SealedStore.writing = null
+        }
+        forgetting!!.join(5_000)
+        assertFalse(root.exists())
+    }
+
+    @Test
     fun aStoreForgottenBeforeItsFirstUseLoadsAndMovesNothingOfTheNewStore() {
         val old = shared(stamp)
         // The old store is busy (its lock held) while Stop using forgets it; a new store of the same stamp keeps copies meanwhile, one being written.
