@@ -1147,7 +1147,8 @@ and in the Cloud library's menu, not in Settings.
 - **Marks not known yet.** Until the session's look at the phone is back, the rows a visit draws (the saved list at once, a first visit's
   parts, the list after Clear) are `MarksPending`: `CloudThumbs.phoneOf` says null for each row, and its tile asks the phone first, waiting up
   to `MARKS_WAIT_MS` (3 s) for that look, and only then the bucket. So no thumbnail of a file on this phone is fetched while the marks are
-  coming (it was, before this round: every tile went to the bucket until the marks landed). A row known to be on the phone asks it; one known
+  coming, as long as that look ends within the 3 s (it was, before this round: every tile went to the bucket until the marks landed); on a
+  phone whose look takes longer, a tile still waiting then goes to the bucket. A row known to be on the phone asks it; one known
   not to be asks nothing of it. Only `true` is part of the tile's key (`~p`), so a row that turns out not to be on the phone keeps its tile,
   and one that turns out to be is drawn again from the phone. The viewer's posters follow the same three states (`ViewerFacts.onPhone`; an
   item named only by its entry is not known).
@@ -1195,8 +1196,8 @@ and in the Cloud library's menu, not in Settings.
   count is a polite live region), UK spelling, no dashes.
 
 **When a copy goes.** Nothing runs in the background. The saved copies are swept at app start, at a visit of the library, after a write, at
-the end of an open, and **when the app comes to the front** (`ForegroundSweep`, from the app root's resume effect: the engine's
-`CloudCaches.sweepNow`, asked off the main thread, once a minute at most), so a process that lives for days removes a copy past its time the
+the end of an open, and **when the app comes to the front** (`ForegroundSweep`, from the app root's resume effect and from the resume of
+Open with and of the picker other apps ask for: the engine's `CloudCaches.sweepNow`, asked off the main thread, once a minute at most), so a process that lives for days removes a copy past its time the
 next time the app is opened, not at its next library visit.
 
 **Privacy words.** No page promises removal at 24 hours: `PrivacyReport` (`cloud-media`), `PRIVACY.md`,
@@ -1218,15 +1219,18 @@ assertions in `PrivacyClaimsTest`). All 49 killed.
 
 **Review round (29 Dec).** New behaviour tests: `BucketLibraryTest` (a tile of a file on this phone, drawn from the saved list while the look
 at the phone is held back, gets the phone's address and the bucket gets no `t/` request, while one that is not on it asks the bucket once;
-the marks then say true and false; a tile waits for a slow look only its time limit), `CloudThumbsTest` (the time limit with a phone that
-never answers, a row known not to be on it never asks it, the keys of the three states, the viewer's facts, a phone file failing in any way),
+the marks then say true and false; a first visit's parts drawn while the look is out are not known yet either, and a file on the phone among
+them asks the bucket nothing; a tile waits for a slow look only its time limit), `CloudThumbsTest` (the time limit with a phone that
+never answers, a row known not to be on it never asks it, the keys of the three states, the viewer's facts, the grid's tiles made from the
+state through the page and every chip still not known, a phone file failing in any way),
 `CloudPlayerTest` (`CloudVideoErrors.after` for every I/O, parsing, decoding and audio code, from the phone and from the bucket; the phone's
 photo decoded on an IO thread, a failure of any kind no picture), `CloudViewerModelTest` (the phone copy's words, "cannot play"),
 `SavedCopiesScreenTest` ("Reading saved copies", the engine's gigabyte) and `ForegroundSweepTest` (once a minute at most, off the caller's
 thread, the app root's wiring). Still read from the source, as a JVM test cannot run ExoPlayer or Compose: `retry()` preparing again rather
 than loading again, the player and pages calling these rules, the grid and posters passing `phoneOf`. Mutation-checked: m23 (24: the
 pending marks, the wait, the guard, the keys, the player's fallback, the format notice, the phone copy's words, the decode thread, the saved
-line, the gigabyte) and m24 (12: the foreground sweep and every page's new words), all killed. One mutant, the wrappers not waiting for the
+line, the gigabyte), m24 (12: the foreground sweep and every page's new words) and m25 (3: a first visit's parts, the sweep from Open with
+and from the picker), all killed. One mutant, the wrappers not waiting for the
 look, first hung its test (the tile blocked on the slow phone for good); the test now ends the slow look by itself after 5 s and the mutant
 fails it.
 
