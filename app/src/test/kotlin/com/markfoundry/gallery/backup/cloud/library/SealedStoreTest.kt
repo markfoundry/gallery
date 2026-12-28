@@ -729,6 +729,23 @@ class SealedStoreTest {
         forgetting!!.join(5_000)
         assertTrue(File(File(root, stamp), id(1)).isFile)
         assertTrue(fresh!!.has(id(1), 0))
+        // A chunk in flight: not kept, and nothing left of it.
+        SealedStore.forgetAll(root)
+        val playing = shared(stamp)
+        val two = put(playing, 2, chunks = 2, kept = emptyList())
+        SealedStore.writing = {
+            SealedStore.writing = null
+            forgetting = thread { SealedStore.forgetAll(root) }
+            val until = System.currentTimeMillis() + 5_000
+            while (forgetting!!.state != Thread.State.BLOCKED && System.currentTimeMillis() < until) Thread.sleep(5)
+        }
+        try {
+            assertFalse(playing.putChunk(id(2), 1, sealed(2, 1, two), 0, SealedStore.sealedLength(two, 1)))
+        } finally {
+            SealedStore.writing = null
+        }
+        forgetting!!.join(5_000)
+        assertFalse(root.exists())
     }
 
     @Test
