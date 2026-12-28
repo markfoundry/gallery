@@ -39,7 +39,9 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.activity.compose.BackHandler
 import coil3.request.CachePolicy
@@ -118,7 +120,9 @@ fun CloudLibraryScreen(
     LaunchedEffect(page.selectEnabled) { if (!page.selectEnabled) selection.clear() }
     BackHandler(enabled = selectMode && !selecting) { selectMode = false }
 
-    val loader = rememberCloudImageLoader(library.thumbs, allowMetered)
+    val epoch by controller.epoch.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val loader = rememberCloudImageLoader(library.thumbs, allowMetered, epoch) { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
@@ -318,7 +322,10 @@ private fun tileSource(
             if (row < 0) {
                 data(null)
             } else {
-                val thumb = CloudThumb(rows.id(row), px, rows.isPrivate(row), rows.isVideo(row), rows.hasThumb(row), paper, ink)
+                val thumb = CloudThumb(
+                    rows.id(row), px, rows.isPrivate(row), rows.isVideo(row), rows.hasThumb(row), paper, ink,
+                    marks = CloudThumbs.marksOf(rows.onPhone(row), rows.lost(row)), older = rows.olderCount(row),
+                )
                 data(thumb).memoryCacheKey(thumb.cacheKey).diskCachePolicy(CachePolicy.DISABLED)
             }
         },

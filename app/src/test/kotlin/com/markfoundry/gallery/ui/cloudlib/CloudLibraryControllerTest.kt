@@ -118,6 +118,33 @@ class CloudLibraryControllerTest {
     }
 
     @Test
+    fun theLoaderIsMadeAgainWhenTheBucketCanBeAskedAgain() {
+        val library = FakeLibrary(ready)
+        val c = controller(library)
+        val start = await { c.epoch.first { it > 0 } }
+        library.flow.value = LibraryState.Reading(1, 4, list)
+        assertEquals("a read that goes on is not a change", start, c.epoch.value)
+        library.flow.value = LibraryState.Offline(list, 1L)
+        val offline = await { c.epoch.first { it > start } }
+        library.flow.value = LibraryState.Refused(CloudWhy.NO_CONNECTION, list, 1L)
+        assertEquals("offline to refused: still not asking", offline, c.epoch.value)
+        library.flow.value = ready
+        val back = await { c.epoch.first { it > offline } }
+        library.flow.value = LibraryState.NeedsMeteredOk(0, null)
+        assertTrue(await { c.epoch.first { it > back } } > back)
+    }
+
+    @Test
+    fun theStatesThatAskTheBucketAreTheOnesThatMayFetchTiles() {
+        assertTrue(CloudLibraryPage.asks(LibraryState.Idle))
+        assertTrue(CloudLibraryPage.asks(LibraryState.Reading(0, 0, null)))
+        assertTrue(CloudLibraryPage.asks(ready))
+        assertFalse(CloudLibraryPage.asks(LibraryState.Offline(null, 0)))
+        assertFalse(CloudLibraryPage.asks(LibraryState.NeedsMeteredOk(0, null)))
+        assertFalse(CloudLibraryPage.asks(LibraryState.Refused(CloudWhy.WRONG_CODE)))
+    }
+
+    @Test
     fun theNotRestoredChipShowsOnlyWhileSomethingFailedAndFiltersByThoseIds() {
         val library = FakeLibrary(ready)
         val queue = FakeQueue()

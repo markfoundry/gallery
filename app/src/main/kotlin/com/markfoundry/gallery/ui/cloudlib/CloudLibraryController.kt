@@ -20,9 +20,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 
 /** The chips under the top bar (design 1 A). */
@@ -76,6 +78,9 @@ object CloudLibraryPage {
         is LibraryState.NeedsMeteredOk -> metered(state, locale)
         is LibraryState.Refused -> refused(state, host, zone, locale)
     }
+
+    /** Whether the bucket is being asked in [state] (the tiles may be fetched), or cannot be now (offline, mobile data not allowed, refused). */
+    fun asks(state: LibraryState): Boolean = state !is LibraryState.Offline && state !is LibraryState.NeedsMeteredOk && state !is LibraryState.Refused
 
     private fun working(title: String, progress: Float?) =
         LibraryPage(PageKind.WORKING, LibraryRows.EMPTY, message = PageMessage(title, null, null), progress = progress)
@@ -246,6 +251,13 @@ class CloudLibraryController(
         .mapLatest { (rows, f, failed) -> CloudTiles.of(rows, f, failed.toSet()) }
         .flowOn(Dispatchers.Default)
         .stateIn(scope, SharingStarted.Eagerly, CloudTiles.EMPTY)
+
+    /**
+     * Changes each time the list goes between "the bucket cannot be asked now" (offline, mobile data not allowed, refused) and a state that asks it: a tile
+     * drawn as a placeholder for "not now" must not stay in the loader's cache when the bucket can be reached again, so the loader is made again.
+     */
+    val epoch: StateFlow<Int> = library.state.map { CloudLibraryPage.asks(it) }.distinctUntilChanged().runningFold(0) { n, _ -> n + 1 }
+        .stateIn(scope, SharingStarted.Eagerly, 0)
 
     /** The chips offered: "Not restored" only while some item failed to restore (or while it is the chip on). */
     val chips: StateFlow<List<LibraryFilter>> = combine(restore.state, chosen) { r, f ->
