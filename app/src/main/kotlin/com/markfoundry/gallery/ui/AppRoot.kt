@@ -62,6 +62,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.markfoundry.gallery.AppLaunch // cloudlib
 import com.markfoundry.gallery.backup.BackupAuto // usbbackup
 import com.markfoundry.gallery.backup.BackupLibrary // usbbackup
 import com.markfoundry.gallery.ui.components.dot.ShutterRoutes
@@ -96,6 +97,7 @@ import com.markfoundry.gallery.ui.albums.HiddenAlbumsScreen
 import com.markfoundry.gallery.ui.cleanup.CleanupScreen
 import com.markfoundry.gallery.ui.cloudlib.CLOUD_START_FILTER
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryEntry
+import com.markfoundry.gallery.ui.cloudlib.CloudLibraryGate
 import com.markfoundry.gallery.ui.cloudlib.CloudViewerEntry
 import com.markfoundry.gallery.ui.albums.LibraryToolStatus
 import com.markfoundry.gallery.ui.components.BarHost
@@ -310,9 +312,12 @@ fun AppRoot(
     val route = backStack?.destination?.route
     LaunchedEffect(launchRoute, route) {
         if (launchRoute != null && route != null) {
-            // cloudlib: the restore's notification opens the library over the Back up page it is reached from (Back goes there).
-            if (launchRoute == Route.CLOUD_LIBRARY) nav.navigate(Route.BACKUP) { launchSingleTop = true }
-            nav.navigate(launchRoute) { launchSingleTop = true }
+            // cloudlib: the restore's notification opens the library over the Back up page it is reached from (Back goes there); with no
+            // bucket set up the route opens nothing.
+            if (AppLaunch.opens(launchRoute) { CloudLibraryGate.shownNow(context) }) {
+                if (launchRoute == Route.CLOUD_LIBRARY) nav.navigate(Route.BACKUP) { launchSingleTop = true }
+                nav.navigate(launchRoute) { launchSingleTop = true }
+            }
             onLaunchRouteOpened()
         }
     }
