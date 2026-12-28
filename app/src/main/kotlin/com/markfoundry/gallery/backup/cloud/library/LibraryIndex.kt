@@ -6,7 +6,6 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudIndex
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.S3Error
-import com.markfoundry.gallery.backup.cloud.S3Object
 import com.markfoundry.gallery.log.Log
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -14,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -40,6 +40,8 @@ class LibraryIndex(
     private val now: () -> Long = System::currentTimeMillis,
     /** The marked folders as they are now (a new set at every change), when the caller has them: each folder is then looked up once per change ([FolderMarks]). */
     private val privateMarks: (() -> Set<String>)? = null,
+    /** What segments that could not be saved (a full phone) may weigh in memory in one visit. */
+    private val inMemoryMax: Long = IN_MEMORY_MAX,
 ) {
     /** The list as saved on this phone, with the time it was last checked against the bucket. */
     class Saved(val rows: PackedRows, val health: LibraryHealth, val savedAtMs: Long)
@@ -130,37 +132,42 @@ class LibraryIndex(
         }
 
         // The listing, a page of up to 1,000 names a request. Nothing is dropped from the saved copies until all of it has come and every new
-        // segment is saved. A listing that goes round in circles (a token it gave before) or names more than a list of ours can is cut there:
-        // the list is not whole.
-        val objects = ArrayList<S3Object>()
+        // segment is saved. What is kept of it is bounded whatever the bucket sends: the segments' names up to MAX_SEGMENTS, strays (an object
+        // under x/ whose name is not a segment's) only counted, a page's entries past the 1,000 asked for not read, and the listing cut at a token
+        // it gave before, at a token too long to be one, at MAX_LISTED objects or at MAX_LIST_PAGES pages: the list is then not whole.
+        val names = ArrayList<Pair<String, Long>>()
+        var strays = 0
         var cut = false
         try {
             var token: String? = null
             val tokens = HashSet<String>()
             var pages = 0
-            do {
+            var listed = 0
+            listing@ do {
                 job.ensureActive()
                 val page = reader.reads.list(X, LIST_PAGE, token)
-                objects += page.objects
+                if (page.objects.size > LIST_PAGE) cut = true
+                for (k in 0 until minOf(page.objects.size, LIST_PAGE)) {
+                    val o = page.objects[k]
+                    val name = o.key.removePrefix(X)
+                    when {
+                        CloudIndex.segmentId(name) == null -> strays++
+                        names.size < MAX_SEGMENTS -> names += name to o.size
+                        else -> {
+                            cut = true
+                            break@listing
+                        }
+                    }
+                }
+                listed += minOf(page.objects.size, LIST_PAGE)
                 token = page.next
-                if (token != null && (!tokens.add(token) || ++pages >= MAX_LIST_PAGES)) {
+                if (token != null && (token.length > MAX_TOKEN || ++pages >= MAX_LIST_PAGES || listed >= MAX_LISTED || !tokens.add(token))) {
                     cut = true
                     token = null
                 }
             } while (token != null)
         } catch (e: IOException) {
             return failed(e) { savedList { job.ensureActive() } }
-        }
-        // An object under x/ whose name is not a segment's is a stray: counted and never fetched.
-        val names = ArrayList<Pair<String, Long>>()
-        var strays = 0
-        for (o in objects) {
-            val name = o.key.removePrefix(X)
-            when {
-                CloudIndex.segmentId(name) == null -> strays++
-                names.size < MAX_SEGMENTS -> names += name to o.size
-                else -> cut = true
-            }
         }
         val sizes = names.toMap()
         // A body that came bigger than a segment can be (though listed small) is not asked for again while the bucket lists it with that size.
@@ -179,6 +186,7 @@ class LibraryIndex(
 
         val queue = ConcurrentLinkedQueue(todo)
         val memory = ConcurrentHashMap<String, ByteArray>()
+        val inMemory = AtomicLong()
         val halt = AtomicReference<Halt?>(null)
         val building = AtomicBoolean(false)
         val nextPartial = AtomicInteger(maxOf(PARTIAL_FROM, done.get() * 3 / 2 + 1))
@@ -193,7 +201,7 @@ class LibraryIndex(
                             return@launch
                         }
                         try {
-                            fetch(name, sizes.getValue(name), memory, tooBig)
+                            fetch(name, sizes.getValue(name), memory, inMemory, tooBig)
                         } catch (e: IOException) {
                             halt.compareAndSet(null, Halt.Failed(e))
                             return@launch
@@ -237,7 +245,7 @@ class LibraryIndex(
     }
 
     /** One segment fetched and saved sealed, exactly as it came (damaged or not: the bucket's answer is what is kept, and it is opened at the merge). */
-    private fun fetch(name: String, size: Long, memory: MutableMap<String, ByteArray>, tooBig: MutableMap<String, Long>) {
+    private fun fetch(name: String, size: Long, memory: MutableMap<String, ByteArray>, inMemory: AtomicLong, tooBig: MutableMap<String, Long>) {
         val bytes = try {
             reader.reads.get(X + name, limit = SegmentCache.MAX_SEGMENT)
         } catch (e: IOException) {
@@ -250,8 +258,15 @@ class LibraryIndex(
                 throw e
             }
         }
-        // A copy that cannot be kept (a full phone) is read from memory this visit.
-        if (bytes != null && !cache.save(name, bytes)) memory[name] = bytes
+        // A copy that cannot be kept (a full phone) is read from memory this visit, up to [inMemoryMax] in all: past it the segment is not kept at
+        // all and counts as one that cannot be read (the list is not whole), never as a list of fewer files.
+        if (bytes == null || cache.save(name, bytes)) return
+        if (inMemory.addAndGet(bytes.size.toLong()) <= inMemoryMax) {
+            memory[name] = bytes
+        } else {
+            inMemory.addAndGet(-bytes.size.toLong())
+            Log.w(TAG, "fetch: no room on the phone and the memory for this visit is full, a segment is not kept")
+        }
     }
 
     /**
@@ -391,8 +406,20 @@ class LibraryIndex(
          */
         internal const val MAX_SEGMENTS = 10_000
 
-        /** Listing pages read at most (strays included): more is a listing that does not end. */
-        internal const val MAX_LIST_PAGES = 20
+        /**
+         * Objects listed at most (segments and strays): twice the most segments, so a provider that serves small pages still lists a bucket of
+         * ours whole. More is not a list of ours.
+         */
+        internal const val MAX_LISTED = 2 * MAX_SEGMENTS
+
+        /** Listing pages read at most: only a listing that never ends (empty pages with new tokens) gets here. */
+        internal const val MAX_LIST_PAGES = 1_000
+
+        /** A continuation token longer than this is not one (it is sent back in the next request's address). */
+        internal const val MAX_TOKEN = 1024
+
+        /** Segments a full phone could not save, kept in memory for one visit at most: 16 segments of the largest size. */
+        const val IN_MEMORY_MAX = 64L * 1024 * 1024
         private const val PARTIAL_FROM = 4
         private const val TOO_LARGE = "TooLarge"
         private const val TAG = "LibraryIndex"
