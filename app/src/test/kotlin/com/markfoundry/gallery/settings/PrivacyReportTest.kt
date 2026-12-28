@@ -180,6 +180,17 @@ class PrivacyReportTest {
     }
 
     @Test
+    fun theCloudLibrarysCachesAreListedWhereTheyAreAndSayWhenTheyGo() {
+        val paths = PrivacyReport.stored.associateBy { it.path }
+        assertEquals(PrivacyReport.Folder.NO_BACKUP, paths.getValue("cloud-library").folder)
+        assertEquals(PrivacyReport.Folder.CACHE, paths.getValue("cloud-thumbs").folder)
+        assertEquals(PrivacyReport.Folder.CACHE, paths.getValue("cloud-open").folder)
+        assertTrue("sealed as they came", paths.getValue("cloud-thumbs").what.contains("still encrypted") && paths.getValue("cloud-library").what.contains("still encrypted"))
+        assertTrue("the open one is plain: it says so", paths.getValue("cloud-open").what.contains("decrypted"))
+        for (p in listOf("cloud-library", "cloud-thumbs", "cloud-open")) assertTrue(p, paths.getValue(p).what.contains("Stop using"))
+    }
+
+    @Test
     fun statesAreRead() {
         val rows = PrivacyReport.rows(merged).associateBy { it.kind }
         val full = PrivacyReport.Facts("FULL", setOf("android.permission.ACCESS_MEDIA_LOCATION"), canManageMedia = false)

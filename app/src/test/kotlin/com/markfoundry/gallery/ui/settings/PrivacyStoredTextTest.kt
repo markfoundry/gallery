@@ -23,6 +23,8 @@ class PrivacyStoredTextTest {
             "stats-index.db" to listOf("camera details"),
             "stats-cache.json" to listOf("remembers its work"),
             "cloud-index.journal" to listOf("backed up"),
+            // The cloud library's saved list (phase 2): what was backed up, as the bucket lists it.
+            "cloud-library" to listOf("backed up", "remembers its work"),
             "backup-ledger.db" to listOf("backed up", "drive names"),
             "freeup" to listOf("freed up", "drive names"),
         ),
@@ -58,6 +60,10 @@ class PrivacyStoredTextTest {
             "heic-convert/single" to listOf("a conversion"),
             "cloud-state.json" to listOf("cloud backup's notes", "as long as it runs"),
             "drive-copy-request.json" to listOf("a backup", "copies and notes"),
+            // Phase 2: a restore's queue, the cloud library's kept thumbnails and what is open now.
+            "cloud-restore.json" to listOf("copies and notes"),
+            "cloud-thumbs" to listOf("copies and notes"),
+            "cloud-open" to listOf("copies and notes"),
         ),
     )
 

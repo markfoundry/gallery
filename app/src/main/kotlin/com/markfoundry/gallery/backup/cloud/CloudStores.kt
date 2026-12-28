@@ -10,8 +10,11 @@ import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
+import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
+import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.PrivateFoldersStore
 import com.markfoundry.gallery.data.drive.DriveGrants
@@ -19,6 +22,7 @@ import com.markfoundry.gallery.data.drive.DriveStores
 import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.BucketGateway
@@ -69,8 +73,24 @@ object CloudStores {
         BackupOutcomes.consumed(app)
     }
 
-    /** What a destination leaves on the phone that belongs to its own keys: the index journal and the state. */
+    /**
+     * What a destination leaves on the phone that belongs to its own keys (Stop using, a new destination), in this order (design 4): the restore is
+     * stopped through its counted gate and waited for; then the cloud library's saved list, the restore's queue (first the hidden rows it names,
+     * which the phone port deletes only when they are this app's own and still hidden, then the file) and both cache folders; then the index journal
+     * and the state. A published file is never touched. Blocking: off the main thread.
+     */
     fun forgetLocal(context: Context) {
+        val app = context.applicationContext
+        RestoreScheduler.stopAndWait(app)
+        File(app.noBackupFilesDir, LIBRARY_DIR).deleteRecursively()
+        try {
+            RestoreScheduler.forgetQueue(RestoreScheduler.queueFile(app), AndroidRestorePhone(app))
+        } catch (e: IOException) {
+            // Its hidden rows were asked to go; a file that stays is no queue for the next destination (it is bound to this one's stamp).
+            Log.w("CloudStores", "forgetLocal: the restore queue could not be removed, ${e.javaClass.simpleName}")
+        }
+        RestoreScheduler.refresh(app)
+        CloudCaches.forget(app)
         journal(context).delete()
         File(journal(context).parentFile, STATE_FILE).delete()
         File(journal(context).parentFile, "$STATE_FILE.tmp").delete()
@@ -82,6 +102,8 @@ object CloudStores {
      * bucket: a later backup to it must look again). **False when the phone had no room to clear the ledger: nothing was forgotten.**
      */
     fun forget(context: Context, targetId: String?): Boolean {
+        // A restore writes ledger rows of this destination: it is stopped (counted) and waited for before the rows go.
+        RestoreScheduler.stopAndWait(context.applicationContext)
         // The one step that can fail (a ledger write on a full phone) goes first, so that a failure leaves the key and the code where they were: never a half-forgotten bucket.
         try {
             targetId?.let { forgetLedger(context, it) }
@@ -99,6 +121,9 @@ object CloudStores {
     const val SECRETS_FILE = "cloud-secrets.bin"
     const val JOURNAL_FILE = "cloud-index.journal"
     const val STATE_FILE = "cloud-state.json"
+
+    /** The cloud library's saved list (`no_backup/cloud-library`, the index's segment cache): it is this destination's, and goes with it. */
+    const val LIBRARY_DIR = "cloud-library"
     const val KEY_ALIAS = "photos_cloud_device"
 }
 

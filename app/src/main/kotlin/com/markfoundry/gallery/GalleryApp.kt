@@ -6,6 +6,7 @@ import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
+import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.icon.AppIconSwitcher
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.MemoryPolicy
@@ -24,6 +25,8 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
         PrivateBlur.init(this)
         // App icon (docs/ICON.md): any activity of the app starting drops a launcher switch that is waiting out its grace.
         AppIconSwitcher.watchActivityStarts(this)
+        // The cloud library: decrypted chunks a killed process left open are deleted, on a thread of their own.
+        CloudCaches.sweepAtStart(this)
     }
 
     /**
