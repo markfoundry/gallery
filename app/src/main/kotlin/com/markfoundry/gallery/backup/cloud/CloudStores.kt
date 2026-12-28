@@ -10,6 +10,8 @@ import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
+import com.markfoundry.gallery.backup.cloud.library.CloudReader
+import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.PrivateFoldersStore
 import com.markfoundry.gallery.data.drive.DriveGrants
@@ -27,6 +29,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 
 /** The cloud destination's files: `files/cloud.json` (the choices and the consent) and, in `no_backup/`, the sealed secrets, the index journal and the state (open uploads, last check, segment number). */
 object CloudStores {
@@ -129,10 +133,13 @@ class AndroidThumbnails(context: Context) : ThumbnailMaker {
  * destination's own policy ([BucketPolicy.forDestination]) and the real transport ([JdkTransport]); `NetworkOnlyInNetTest` pins it.
  */
 object CloudSession {
-    /** An S3 client for [config] with [credentials], that asks [consent] before every request. Null when the saved host or bucket is not a valid destination. */
-    fun client(config: CloudConfig, credentials: () -> BucketCredentials, consent: BucketConsent, stop: () -> Boolean = { false }): S3Client? {
+    /**
+     * An S3 client for [config] with [credentials], that asks [consent] before every request and tries each one up to [maxTries] times. Null when the
+     * saved host or bucket is not a valid destination.
+     */
+    fun client(config: CloudConfig, credentials: () -> BucketCredentials, consent: BucketConsent, stop: () -> Boolean = { false }, maxTries: Int = 5): S3Client? {
         val policy = BucketPolicy.forDestination(config.host, config.bucket) ?: return null
-        return S3Client(BucketGateway(policy, JdkTransport(), consent, credentials, config.region), config.prefix, stop)
+        return S3Client(BucketGateway(policy, JdkTransport(), consent, credentials, config.region), config.prefix, stop, maxTries = maxTries)
     }
 
     /** The client for [config] with the saved [secrets]; when there is none the **loaded key and recovery code are wiped** (nothing keeps them after the run cannot start). */
@@ -187,5 +194,43 @@ object CloudSession {
             AndroidThumbnails(app), { source -> privateFolders.flow.value.isMarked(source.relativePath) }, CloudDestination(config.host, config.bucket, config.prefix),
         )
         return Made.Ready(target)
+    }
+
+    sealed interface ReaderMade {
+        class Ready(val reader: CloudReader) : ReaderMade
+        class Cannot(val why: CloudWhy) : ReaderMade
+    }
+
+    /**
+     * A read-only session of the destination for a screen (the cloud library, the viewer) or the restore job: the same saved choices, secrets and
+     * reasons not to start as a run ([cannotStart]), its own clients with [CloudReader.INTERACTIVE_TRIES] tries per request, the consent read again before
+     * every request, and [link] for the network rule. It is **closed when [scope] ends** (leaving the screen closes the open connection and wipes the keys).
+     * Reads the saved files: off the main thread.
+     */
+    fun reader(context: Context, scope: CoroutineScope, link: () -> Link): ReaderMade {
+        val job = requireNotNull(scope.coroutineContext[Job]) { "a reader is closed with its scope, which needs a Job" }
+        val app = context.applicationContext
+        val config = CloudStores.config(app).flow.value
+        val secrets = CloudStores.secrets(app).load()
+        val cannot = cannotStart(config, secrets) ?: if (BucketPolicy.forDestination(config.host, config.bucket) == null) CloudWhy.WRONG_ENDPOINT else null
+        if (cannot != null) {
+            secrets?.master?.fill(0)
+            secrets?.code?.wipe()
+            return ReaderMade.Cannot(cannot)
+        }
+        checkNotNull(secrets)
+        val consent = BucketConsent { host, bucket -> CloudStores.config(app).flow.value.consents(host, bucket) }
+        val credentials = BucketCredentials(secrets.keyId, secrets.secret)
+        val keys = CloudKeys(secrets.master)
+        secrets.master.fill(0) // CloudKeys holds its own copy
+        val targetId = BackupTargetIds.cloud(config.host, config.bucket, config.prefix)
+        val stamp = keys.stamp(targetId)
+        val reader = CloudReader(
+            makeClient = { stop, tries -> checkNotNull(client(config, { credentials }, consent, stop, maxTries = tries)) },
+            keys = keys, code = secrets.code, stamp = stamp, targetId = targetId, link = link,
+            lostIds = CloudStores.state(app, stamp).lostIds(),
+        )
+        reader.closeWith(job)
+        return ReaderMade.Ready(reader)
     }
 }
