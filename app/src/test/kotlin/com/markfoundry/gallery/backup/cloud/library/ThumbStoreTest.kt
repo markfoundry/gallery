@@ -317,6 +317,73 @@ class ThumbStoreTest {
         assertFalse(root.exists())
     }
 
+    @Test
+    fun theCapIsAQuarterOfAGigabyte() {
+        assertEquals(256L * 1024 * 1024, ThumbStore.CAP_BYTES)
+    }
+
+    @Test
+    fun thumbnailsOfTheLastWeekAreTrimmedLastEvenByAProcessThatHasNoListYet() {
+        for (n in 1..6) putThumb(n)
+        val one = sealedOf(1).size.toLong()
+        val cap = 3 * one + one / 2
+        val week = setOf(id(1), id(2))
+        val dates = { i: String -> if (i in week) clock - CachePolicy.DAY_MS else clock - 400 * CachePolicy.DAY_MS }
+        val s = ThumbStore(reader, root, cap, freeBytes = { free }, now = { clock += 1000; clock }, takenOf = dates)
+        for (n in 1..4) jpeg(s, n)
+        assertEquals("the old one used longest ago went, not the two of the last week", setOf(id(1), id(2), id(4)), kept().keys - ThumbStore.RECENT)
+        // Beside them, the dates of the week's copies: ids and numbers only.
+        val recent = File(File(root, reader.stamp), ThumbStore.RECENT).readText()
+        assertEquals(setOf(id(1), id(2)), recent.lines().filter { it.isNotEmpty() }.map { it.substringBefore(' ') }.toSet())
+        assertTrue(recent.lines().filter { it.isNotEmpty() }.all { Regex("[0-9a-f]{64} [0-9]+").matches(it) })
+        // The next process, before its list is read: the week's copies still go last.
+        val cold = ThumbStore(reader, root, cap, freeBytes = { free }, now = { clock += 1000; clock })
+        jpeg(cold, 5)
+        assertEquals(setOf(id(1), id(2), id(5)), kept().keys - ThumbStore.RECENT)
+        // A week later they are old ones: the least recently used goes, whatever its date, and its date is dropped.
+        clock += 8 * CachePolicy.DAY_MS
+        val later = ThumbStore(reader, root, cap, freeBytes = { free }, now = { clock += 1000; clock })
+        jpeg(later, 6)
+        assertEquals(setOf(id(2), id(5), id(6)), kept().keys - ThumbStore.RECENT)
+        assertEquals("", File(File(root, reader.stamp), ThumbStore.RECENT).readText())
+    }
+
+    @Test
+    fun aCopyKeptBeforeItsDateWasKnownLearnsItWhenItIsSeenAgain() {
+        for (n in 1..7) putThumb(n)
+        val one = sealedOf(1).size.toLong()
+        val cap = 3 * one + one / 2
+        jpeg(ThumbStore(reader, root, cap, freeBytes = { free }, now = { clock += 1000; clock }), 1)
+        // Seen again once the list says it is of the last week: its date is kept beside it from then on.
+        val s = ThumbStore(reader, root, cap, freeBytes = { free }, now = { clock += 1000; clock }, takenOf = { if (it == id(1)) clock - CachePolicy.HOUR_MS else 0L })
+        jpeg(s, 1)
+        // A later process with no list: the copies it adds push out the old ones, not that one.
+        val cold = ThumbStore(reader, root, cap, freeBytes = { free }, now = { clock += 1000; clock })
+        for (n in 2..7) jpeg(cold, n)
+        assertEquals(setOf(id(1), id(6), id(7)), kept().keys - ThumbStore.RECENT)
+    }
+
+    @Test
+    fun aKeptThumbnailOpensOfflineWithNoRequestAtAll() {
+        val plain = putThumb(1)
+        putThumb(2)
+        assertJpeg(plain, jpeg(store(), 1))
+        val bucket = NoBucket(rig)
+        for (link in listOf(Link.NONE, Link.METERED)) {
+            val r = bucket.reader(reader.stamp) { link }
+            try {
+                val s = ThumbStore(r, root, freeBytes = { free })
+                assertJpeg(plain, runBlocking { s.jpeg(id(1), false) })
+                // One not kept says why, and asks nothing either.
+                val why = if (link == Link.NONE) OpenWhy.OFFLINE else OpenWhy.NEEDS_METERED
+                assertEquals(ThumbResult.Unavailable(why), runBlocking { s.jpeg(id(2), false) })
+            } finally {
+                r.close()
+            }
+        }
+        assertEquals(0, bucket.calls.get())
+    }
+
     private fun waitUntil(what: String, ms: Long = 5_000, ok: () -> Boolean) {
         val end = System.currentTimeMillis() + ms
         while (!ok()) {
