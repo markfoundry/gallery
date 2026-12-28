@@ -84,6 +84,8 @@ class CloudTextTest {
         assertTrue(text, "Without your written copy of the code the backup cannot be opened again" in text)
         // Everything that is removed from the phone is named: the master key, the notes of what was copied, and the waiting index entries.
         for (word in listOf("master key", "notes of what was copied", "waiting to be added")) assertTrue("$word: $text", word in text)
+        // cloudlib: Stop using also clears the library's saved list and thumbnails and forgets a restore's queue (what it put back stays).
+        for (word in listOf("Cloud library's saved list and thumbnails", "A restore that has not finished stops there: what it put back stays")) assertTrue("$word: $text", word in text)
         // The row that opens the dialog already says what stays in the bucket.
         assertTrue(CloudText.FORGET_SUMMARY, "What is in the bucket stays there" in CloudText.FORGET_SUMMARY)
     }

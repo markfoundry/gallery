@@ -130,6 +130,7 @@ object CloudText {
     const val FORGET_SUMMARY = "${AppInfo.NAME} forgets the bucket, its key, the code and its list of copies on this phone. What is in the bucket stays there."
 
     fun forgetDialog(name: String): String =
-        "${AppInfo.NAME} forgets $name on this phone: its key, the recovery code and the master key, the notes of what was copied, and what was waiting to be added to the bucket's index. " +
+        "${AppInfo.NAME} forgets $name on this phone: its key, the recovery code and the master key, the notes of what was copied, what was waiting to be added to the bucket's index, " +
+            "and the Cloud library's saved list and thumbnails. A restore that has not finished stops there: what it put back stays. " +
             "Nothing is deleted in the bucket or on this phone. Without your written copy of the code the backup cannot be opened again."
 }
