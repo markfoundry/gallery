@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-28: the app opens in Persimmon (later #1607)
+- Owner decision: wallpaper colours are off by default, so a new install shows the brand accent, Persimmon `#CC4A1E`; "Use wallpaper colours" stays one tap away in Settings > Theme and colour (Android 12 and later). `AppSettings.dynamicColor` defaults to `false`.
+- Schema 5. A file written before it holds `"dynamicColor":true` with every other key (the old default), so `SettingsMigration.toV5` turns it off once when the file's `schemaVersion` is below 5, whatever the accent. A file at schema 5 or newer is never touched, so a later deliberate "on" sticks. A file without the key reads off. Settings import reads the same way (an old export with it on comes in off; a file that leaves the key out keeps the phone's choice), and a restore preview lists the switch like any other change.
+- Known edge: an old file can hold wallpaper colours on together with a picked accent (the swatches are only greyed while they are on, so picking one and then switching wallpaper colours back on reaches it). That file is moved to off too and keeps its accent; one tap puts it back.
+- An older build (schema 4) that opens a schema 5 file treats it as from a newer version: it reads it and does not write over it.
+- No wording on Theme, About or Welcome said wallpaper colours were the default; the README and the site now say the app opens in Persimmon.
+
 ## 2026-12-28: core design and UX fixes (Photos, viewer, editor, Library, Search, Map, Memories, Stats, Trash, open with)
 - The rail's Photos item works from Library and Search in landscape: `selectTab` reads the screen when the item is tapped (the rail's `::selectTab` kept the route of an early composition); the three outcomes are `Route.tabStep`.
 - Info sheet at a large font (Dot): Edit wraps under the time line and the folder button goes under its text from font scale 1.5. Video controls sit on a pill; open with keeps the status bar icons light; Delete permanently uses the dark scheme's red on the viewer pill; the filter sheet has no count until something is asked.
