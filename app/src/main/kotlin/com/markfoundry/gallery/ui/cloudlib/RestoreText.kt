@@ -1,0 +1,144 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
+import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
+import com.markfoundry.gallery.backup.cloud.library.RestoreState
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
+import com.markfoundry.gallery.domain.SizeFormat
+import java.util.Locale
+
+/** All the words of the restore sheet and card (design 1 C and D). Counts only: no name, folder or id is ever spelt out. */
+object RestoreText {
+    // The sheet.
+    const val WHERE = "They go back to the folders they came from. A folder Android does not let an app write goes to Pictures/Restored, in a folder of the same name."
+    const val LEFT_OUT = "Files already on this phone are left out, checked by their content."
+    const val NOTHING_REPLACED = "Nothing on this phone is replaced. Nothing in the bucket changes."
+    const val NETWORK_RULE = "Needs an unmetered network (usually Wi-Fi) now, or mobile data allowed above."
+    const val KEEP_OPEN = "Keep the app open until it starts; it goes on when you leave."
+    const val CHECKING = "Checking what is on this phone"
+    const val NOTHING = "There is nothing to restore here."
+    const val ALL_HERE = "Everything you chose is already on this phone. Nothing to restore."
+    const val RESTORE = "Restore"
+    const val CANCEL = "Cancel"
+    const val STOP = "Stop"
+    const val PARTIAL_ACCESS = "Allow access to all photos first, so the app can tell what is on this phone already."
+    const val NO_LOCATION_ACCESS = "Allow photo locations first, so photos are compared as the camera saved them."
+    const val BACKUP_RUNNING = "A backup is going. Stop it, or wait until it ends."
+    const val RESTORE_RUNNING = "A restore is going already. Its card shows how far it is."
+
+    /** "Restore 120 photos and videos (3.4 GB)", "Restore 1 photo (3.1 MB)", "Restore 3 videos (140 MB)". */
+    fun title(photos: Int, videos: Int, bytes: Long, locale: Locale = Locale.getDefault()): String {
+        val what = when {
+            photos > 0 && videos > 0 -> "${SizeFormat.count(photos + videos, locale)} photos and videos"
+            videos > 0 -> if (videos == 1) "1 video" else "${SizeFormat.count(videos, locale)} videos"
+            else -> if (photos == 1) "1 photo" else "${SizeFormat.count(photos, locale)} photos"
+        }
+        return "Restore $what" + if (bytes > 0) " (${SizeFormat.bytes(bytes, locale)})" else ""
+    }
+
+    /** "6 of these are already on this phone and are left out." */
+    fun alreadyHereOfChosen(alreadyHere: Int, locale: Locale = Locale.getDefault()): String =
+        if (alreadyHere == 1) "1 of these is already on this phone and is left out." else "${SizeFormat.count(alreadyHere, locale)} of these are already on this phone and are left out."
+
+    fun needs(bytes: Long, freeBytes: Long, locale: Locale = Locale.getDefault()): String = "Needs ${SizeFormat.bytes(bytes, locale)}. ${SizeFormat.bytes(freeBytes, locale)} free."
+
+    fun noRoom(bytes: Long, freeBytes: Long, locale: Locale = Locale.getDefault()): String =
+        "Needs ${SizeFormat.bytes(bytes, locale)}, ${SizeFormat.bytes(freeBytes, locale)} free. Choose fewer, or free up space first."
+
+    fun mobileData(bytes: Long, locale: Locale = Locale.getDefault()): String =
+        "Use mobile data for this restore" + if (bytes > 0) " (about ${SizeFormat.bytes(bytes, locale)})" else ""
+
+    fun refusal(refusal: RestoreRefusal, check: RestoreCheck, locale: Locale = Locale.getDefault()): String = when (refusal) {
+        RestoreRefusal.PARTIAL_ACCESS -> PARTIAL_ACCESS
+        RestoreRefusal.NO_LOCATION_ACCESS -> NO_LOCATION_ACCESS
+        RestoreRefusal.NO_ROOM -> noRoom(check.bytes, check.freeBytes, locale)
+        RestoreRefusal.BACKUP_RUNNING -> BACKUP_RUNNING
+        RestoreRefusal.RESTORE_RUNNING -> RESTORE_RUNNING
+    }
+
+    // The card.
+    const val CONTINUE = "Continue"
+    const val CLEAR = "Clear"
+    const val SHOW_THEM = "Show them"
+    const val TRY_AGAIN = "Try again"
+    const val OPEN_BACKUP = "Open Back up"
+    const val BAD_ANSWERS = "This bucket's answers cannot be used to restore files."
+
+    /** "1.1 of 3.4 GB" when both are in one unit, "640 MB of 3.4 GB" when not. */
+    fun progressOf(done: Long, total: Long, locale: Locale = Locale.getDefault()): String {
+        val a = SizeFormat.bytes(done, locale)
+        val b = SizeFormat.bytes(total, locale)
+        val unit = b.substringAfterLast(' ')
+        return if (a.endsWith(" $unit")) "${a.removeSuffix(" $unit")} of $b" else "$a of $b"
+    }
+
+    /** "Restoring 34 of 120 (1.1 of 3.4 GB)". */
+    fun going(state: RestoreState, locale: Locale = Locale.getDefault()): String =
+        "Restoring ${SizeFormat.count(state.restored, locale)} of ${SizeFormat.count(state.total, locale)}" +
+            if (state.bytesTotal > 0) " (${progressOf(state.bytesDone, state.bytesTotal, locale)})" else ""
+
+    fun alreadyHere(count: Int, locale: Locale = Locale.getDefault()): String = "${SizeFormat.count(count, locale)} already on this phone"
+
+    fun inTrash(count: Int, locale: Locale = Locale.getDefault()): String =
+        (if (count == 1) "1 is in Trash on this phone" else "${SizeFormat.count(count, locale)} are in Trash on this phone") + ", left out. Restoring from Trash is the better way back."
+
+    fun left(count: Int, locale: Locale = Locale.getDefault()): String = "${SizeFormat.count(count, locale)} left."
+
+    fun pausedNetwork(state: RestoreState, locale: Locale = Locale.getDefault()): String =
+        "Paused: the ${if (state.allowMetered) "connection" else "Wi-Fi"} went away. ${left(state.left, locale)}"
+
+    fun pausedSystem(state: RestoreState, locale: Locale = Locale.getDefault()): String =
+        "Paused: Android allows long transfers about 6 hours a day, or the app was closed. ${left(state.left, locale)}"
+
+    fun noRoomStopped(needBytes: Long, locale: Locale = Locale.getDefault()): String =
+        if (needBytes > 0) "Stopped: this phone needs ${SizeFormat.bytes(needBytes, locale)} more for the next file." else "Stopped: this phone needs more free space for the next file."
+
+    fun stopped(state: RestoreState, locale: Locale = Locale.getDefault()): String =
+        "Stopped. Restored ${SizeFormat.count(state.restored, locale)} of ${SizeFormat.count(state.total, locale)}."
+
+    fun refused(why: CloudWhy?, state: RestoreState, locale: Locale = Locale.getDefault()): String =
+        "Stopped. " + (why?.let { CloudLibraryText.refusedTitle(it) } ?: "The bucket cannot be used now") + ". ${left(state.left, locale)}"
+
+    fun badAnswers(state: RestoreState, locale: Locale = Locale.getDefault()): String = "Stopped. $BAD_ANSWERS ${left(state.left, locale)}"
+
+    /** The end: "Restored 114. 6 were already on this phone." or, with failures, what could not be restored and why. */
+    fun done(state: RestoreState, locale: Locale = Locale.getDefault()): String {
+        val restored = SizeFormat.count(state.restored, locale)
+        val here = state.alreadyHere
+        val failed = state.failedCount
+        if (failed == 0) {
+            val head = if (state.restored == 0) "Nothing was restored." else "Restored $restored."
+            return if (here > 0) "$head ${SizeFormat.count(here, locale)} ${if (here == 1) "was" else "were"} already on this phone." else head
+        }
+        val head = if (here > 0) "Restored $restored, ${alreadyHere(here, locale)}." else "Restored $restored."
+        return "$head ${SizeFormat.count(failed, locale)} could not be restored: ${reasons(state.failed, locale)}."
+    }
+
+    /** "2 are damaged in the bucket, 1 is missing, 1 could not be written" (the reasons with a count, in this order). */
+    fun reasons(failed: Map<RestoreWhy, Int>, locale: Locale = Locale.getDefault()): String = RestoreWhy.entries.mapNotNull { why ->
+        val n = failed[why] ?: 0
+        if (n <= 0) return@mapNotNull null
+        val count = SizeFormat.count(n, locale)
+        when (why) {
+            RestoreWhy.DAMAGED -> "$count ${if (n == 1) "is" else "are"} damaged in the bucket"
+            RestoreWhy.MISSING -> "$count ${if (n == 1) "is" else "are"} missing"
+            RestoreWhy.NOT_WRITTEN -> "$count could not be written"
+        }
+    }.joinToString(", ")
+
+    /**
+     * What TalkBack is told: while going, the headline changes only every 10% (so the live region speaks at the start, every 10% and at the end, not on
+     * every file); in any other state, the headline itself (an error or an end is spoken once, when the state changes).
+     */
+    fun spoken(state: RestoreState, headline: String): String =
+        if (state.status == RestoreStatus.GOING) "Restoring, ${percent(state) / 10 * 10} percent" else headline
+
+    /** 0 to 100: by bytes when the total is known, else by the items looked at. */
+    fun percent(state: RestoreState): Int = when {
+        state.bytesTotal > 0 -> ((state.bytesDone.coerceIn(0, state.bytesTotal) * 100) / state.bytesTotal).toInt()
+        state.total > 0 -> (((state.total - state.left).coerceIn(0, state.total) * 100L) / state.total).toInt()
+        else -> 0
+    }
+}

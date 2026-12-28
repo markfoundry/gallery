@@ -1,0 +1,168 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
+import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
+import com.markfoundry.gallery.backup.cloud.library.RestoreState
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
+import com.markfoundry.gallery.ui.components.BannerTone
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RestoreSheetPageTest {
+    private val uk = Locale.UK
+    private val ok = RestoreCheck(photos = 100, videos = 20, bytes = 3_400_000_000, freeBytes = 21_000_000_000)
+
+    @Test
+    fun anAllowedRestoreListsTheFactsAndOffersMobileData() {
+        val page = RestoreSheetPage.of(ok, uk)
+        assertEquals("Restore 120 photos and videos (3.4 GB)", page.title)
+        assertEquals(listOf(RestoreText.WHERE, RestoreText.LEFT_OUT, RestoreText.NOTHING_REPLACED, "Needs 3.4 GB. 21.0 GB free."), page.facts)
+        assertTrue(page.refusals.isEmpty())
+        assertEquals("Use mobile data for this restore (about 3.4 GB)", page.mobileData)
+        assertEquals(listOf(RestoreText.NETWORK_RULE, RestoreText.KEEP_OPEN), page.footnotes)
+        assertTrue(page.canRestore)
+    }
+
+    @Test
+    fun filesAlreadyOnThePhoneAreCountedRightAfterTheRuleThatLeavesThemOut() {
+        val page = RestoreSheetPage.of(ok.copy(alreadyHere = 6), uk)
+        assertEquals(listOf(RestoreText.WHERE, RestoreText.LEFT_OUT, "6 of these are already on this phone and are left out.", RestoreText.NOTHING_REPLACED), page.facts.take(4))
+        assertTrue(page.canRestore)
+    }
+
+    @Test
+    fun whenEverythingChosenIsAlreadyHereThereIsNothingToStart() {
+        val page = RestoreSheetPage.of(ok.copy(alreadyHere = 120), uk)
+        assertEquals(listOf(RestoreText.ALL_HERE), page.facts)
+        assertFalse(page.canRestore)
+        assertNull(page.mobileData)
+        assertTrue(page.footnotes.isEmpty())
+        assertEquals("Restore 120 photos and videos (3.4 GB)", page.title)
+    }
+
+    @Test
+    fun nothingChosenSaysSoAndKeepsRestoreOff() {
+        val page = RestoreSheetPage.of(RestoreCheck(photos = 0, videos = 0, bytes = 0, freeBytes = 5), uk)
+        assertEquals("Restore", page.title)
+        assertEquals(listOf(RestoreText.NOTHING), page.facts)
+        assertFalse(page.canRestore)
+        assertNull(page.mobileData)
+    }
+
+    @Test
+    fun notEnoughRoomIsTheRefusalAndNotAlsoAFact() {
+        val page = RestoreSheetPage.of(ok.copy(freeBytes = 1_200_000_000, refusals = listOf(RestoreRefusal.NO_ROOM)), uk)
+        assertEquals(listOf(SheetRefusal("Needs 3.4 GB, 1.2 GB free. Choose fewer, or free up space first.", canStop = false)), page.refusals)
+        assertFalse(page.facts.any { it.startsWith("Needs") })
+        assertFalse(page.canRestore)
+        assertNull("the network rule is of no use while Restore is off", page.mobileData)
+        assertTrue(page.footnotes.isEmpty())
+    }
+
+    @Test
+    fun onlyARunningBackupOffersStop() {
+        val page = RestoreSheetPage.of(ok.copy(refusals = RestoreRefusal.entries.toList()), uk)
+        assertEquals(RestoreRefusal.entries.size, page.refusals.size)
+        assertEquals(listOf(RestoreText.BACKUP_RUNNING), page.refusals.filter { it.canStop }.map { it.text })
+        assertEquals("the refusals keep the order the engine gave", RestoreText.PARTIAL_ACCESS, page.refusals.first().text)
+        assertFalse(page.canRestore)
+    }
+}
+
+class RestoreCardPageTest {
+    private val uk = Locale.UK
+    private fun page(state: RestoreState) = RestoreCardPage.of(state, uk)!!
+
+    @Test
+    fun noRestoreMeansNoCard() {
+        assertNull(RestoreCardPage.of(RestoreState(), uk))
+        assertNull(RestoreCardPage.of(RestoreState(RestoreStatus.IDLE, total = 5), uk))
+    }
+
+    @Test
+    fun goingShowsTheCountsTheProgressAndStop() {
+        val p = page(RestoreState(RestoreStatus.GOING, total = 120, restored = 34, alreadyHere = 6, bytesTotal = 3_400_000_000, bytesDone = 1_100_000_000))
+        assertEquals("Restoring 34 of 120 (1.1 of 3.4 GB)", p.headline)
+        assertEquals(listOf("6 already on this phone"), p.details)
+        assertEquals(0.32f, p.progress!!, 0.001f)
+        assertEquals(listOf(RestoreAction.STOP), p.actions)
+        assertEquals(BannerTone.INFO, p.tone)
+        assertEquals("Restoring, 30 percent", p.spoken)
+    }
+
+    @Test
+    fun goingWithNothingAlreadyHereHasNoSecondLine() {
+        assertTrue(page(RestoreState(RestoreStatus.GOING, total = 10, restored = 1)).details.isEmpty())
+    }
+
+    @Test
+    fun aPauseOffersContinueOnly() {
+        for (status in listOf(RestoreStatus.PAUSED_NETWORK, RestoreStatus.PAUSED_SYSTEM, RestoreStatus.NO_ROOM)) {
+            val p = page(RestoreState(status, total = 120, restored = 34, needBytes = 640_000_000))
+            assertEquals("$status", listOf(RestoreAction.CONTINUE), p.actions)
+            assertNull("$status", p.progress)
+        }
+        assertEquals(BannerTone.WARNING, page(RestoreState(RestoreStatus.NO_ROOM, total = 120, needBytes = 640_000_000)).tone)
+        assertEquals(BannerTone.INFO, page(RestoreState(RestoreStatus.PAUSED_NETWORK, total = 120)).tone)
+        assertEquals("Stopped: this phone needs 640 MB more for the next file.", page(RestoreState(RestoreStatus.NO_ROOM, needBytes = 640_000_000)).headline)
+    }
+
+    @Test
+    fun aStopByTheUserOffersContinueAndClear() {
+        val p = page(RestoreState(RestoreStatus.STOPPED, total = 120, restored = 34))
+        assertEquals("Stopped. Restored 34 of 120.", p.headline)
+        assertEquals(listOf(RestoreAction.CONTINUE, RestoreAction.CLEAR), p.actions)
+    }
+
+    @Test
+    fun aRefusalStopsWithItsWordsAndLeadsToBackUp() {
+        val p = page(RestoreState(RestoreStatus.REFUSED, total = 120, restored = 34, refused = CloudWhy.NOT_ALLOWED))
+        assertTrue(p.headline.startsWith("Stopped. " + CloudLibraryText.refusedTitle(CloudWhy.NOT_ALLOWED)))
+        assertEquals(listOf(RestoreAction.OPEN_BACKUP, RestoreAction.CLEAR), p.actions)
+        assertEquals(BannerTone.WARNING, p.tone)
+        val bad = page(RestoreState(RestoreStatus.BAD_ANSWERS, total = 120))
+        assertEquals(listOf(RestoreAction.CLEAR), bad.actions)
+        assertEquals(BannerTone.WARNING, bad.tone)
+    }
+
+    @Test
+    fun aCleanEndOffersClearOnly() {
+        val p = page(RestoreState(RestoreStatus.DONE, total = 120, restored = 114, alreadyHere = 6))
+        assertEquals("Restored 114. 6 were already on this phone.", p.headline)
+        assertTrue("the end says it in the headline", p.details.isEmpty())
+        assertEquals(listOf(RestoreAction.CLEAR), p.actions)
+        assertEquals(BannerTone.INFO, p.tone)
+        assertNull(p.progress)
+    }
+
+    @Test
+    fun anEndWithFailuresOffersToShowThemTryAgainAndClear() {
+        val p = page(RestoreState(RestoreStatus.DONE, total = 120, restored = 116, failed = mapOf(RestoreWhy.DAMAGED to 4), failedIds = listOf("a", "b", "c", "d")))
+        assertEquals(listOf(RestoreAction.SHOW_THEM, RestoreAction.TRY_AGAIN, RestoreAction.CLEAR), p.actions)
+        assertEquals(BannerTone.WARNING, p.tone)
+        assertEquals("Restored 116. 4 could not be restored: 4 are damaged in the bucket.", p.headline)
+    }
+
+    @Test
+    fun whatIsInTrashIsSaidInEveryStateThatHasACard() {
+        for (status in RestoreStatus.entries.filter { it != RestoreStatus.IDLE }) {
+            val p = page(RestoreState(status, total = 10, restored = 1, inTrash = 2))
+            assertTrue("$status", p.details.any { it.startsWith("2 are in Trash on this phone") })
+        }
+        assertEquals("1 is in Trash on this phone, left out. Restoring from Trash is the better way back.", page(RestoreState(RestoreStatus.DONE, total = 1, inTrash = 1)).details.single())
+    }
+
+    @Test
+    fun everyStatusButIdleHasAHeadlineAndAButton() {
+        for (status in RestoreStatus.entries.filter { it != RestoreStatus.IDLE }) {
+            val p = page(RestoreState(status, total = 10, restored = 1))
+            assertTrue("$status", p.headline.isNotBlank() && p.actions.isNotEmpty())
+        }
+    }
+}

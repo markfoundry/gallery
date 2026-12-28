@@ -1,0 +1,165 @@
+package com.markfoundry.gallery.ui.cloudlib
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
+import com.markfoundry.gallery.backup.cloud.library.RestoreState
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.gallery.ui.components.BannerTone
+import com.markfoundry.gallery.ui.components.colors
+import com.markfoundry.gallery.ui.components.dot.DotContainerShape
+import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator
+import com.markfoundry.gallery.ui.components.dot.dotCase
+import com.markfoundry.gallery.ui.components.dot.dotOutline
+import com.markfoundry.gallery.ui.components.dot.mono
+import com.markfoundry.gallery.ui.theme.GalleryShape
+import com.markfoundry.gallery.ui.theme.LocalUiStyle
+import com.markfoundry.gallery.ui.theme.Spacing
+import com.markfoundry.gallery.ui.theme.isDot
+import java.util.Locale
+
+/** What a button of the card does. */
+enum class RestoreAction(val label: String) {
+    STOP(RestoreText.STOP),
+    CONTINUE(RestoreText.CONTINUE),
+    CLEAR(RestoreText.CLEAR),
+    SHOW_THEM(RestoreText.SHOW_THEM),
+    TRY_AGAIN(RestoreText.TRY_AGAIN),
+    OPEN_BACKUP(RestoreText.OPEN_BACKUP),
+}
+
+/**
+ * What the restore card says for a [RestoreState] (design 1 D): the headline, the lines under it, the progress while it goes (0 to 1) and the buttons.
+ * [spoken] is what TalkBack is told (it changes every 10% while going, so the live region does not speak on every file).
+ */
+data class RestoreCardPage(
+    val headline: String,
+    val details: List<String>,
+    val progress: Float?,
+    val actions: List<RestoreAction>,
+    val tone: BannerTone,
+    val spoken: String,
+) {
+    companion object {
+        /** The card for [state], or null when no restore is queued (no card). */
+        fun of(state: RestoreState, locale: Locale = Locale.getDefault()): RestoreCardPage? {
+            if (state.status == RestoreStatus.IDLE) return null
+            val headline = when (state.status) {
+                RestoreStatus.IDLE -> return null
+                RestoreStatus.GOING -> RestoreText.going(state, locale)
+                RestoreStatus.PAUSED_NETWORK -> RestoreText.pausedNetwork(state, locale)
+                RestoreStatus.PAUSED_SYSTEM -> RestoreText.pausedSystem(state, locale)
+                RestoreStatus.NO_ROOM -> RestoreText.noRoomStopped(state.needBytes, locale)
+                RestoreStatus.STOPPED -> RestoreText.stopped(state, locale)
+                RestoreStatus.REFUSED -> RestoreText.refused(state.refused, state, locale)
+                RestoreStatus.BAD_ANSWERS -> RestoreText.badAnswers(state, locale)
+                RestoreStatus.DONE -> RestoreText.done(state, locale)
+            }
+            val going = state.status == RestoreStatus.GOING
+            // "6 already on this phone" is a line of its own while it goes; the end says it in the headline.
+            val details = buildList {
+                if (going && state.alreadyHere > 0) add(RestoreText.alreadyHere(state.alreadyHere, locale))
+                if (state.inTrash > 0) add(RestoreText.inTrash(state.inTrash, locale))
+            }
+            val actions = when (state.status) {
+                RestoreStatus.IDLE -> emptyList()
+                RestoreStatus.GOING -> listOf(RestoreAction.STOP)
+                RestoreStatus.PAUSED_NETWORK, RestoreStatus.PAUSED_SYSTEM, RestoreStatus.NO_ROOM -> listOf(RestoreAction.CONTINUE)
+                RestoreStatus.STOPPED -> listOf(RestoreAction.CONTINUE, RestoreAction.CLEAR)
+                RestoreStatus.REFUSED -> listOf(RestoreAction.OPEN_BACKUP, RestoreAction.CLEAR)
+                RestoreStatus.BAD_ANSWERS -> listOf(RestoreAction.CLEAR)
+                RestoreStatus.DONE -> if (state.failedCount > 0) listOf(RestoreAction.SHOW_THEM, RestoreAction.TRY_AGAIN, RestoreAction.CLEAR) else listOf(RestoreAction.CLEAR)
+            }
+            val tone = when (state.status) {
+                RestoreStatus.NO_ROOM, RestoreStatus.REFUSED, RestoreStatus.BAD_ANSWERS -> BannerTone.WARNING
+                RestoreStatus.DONE -> if (state.failedCount > 0) BannerTone.WARNING else BannerTone.INFO
+                else -> BannerTone.INFO
+            }
+            return RestoreCardPage(headline, details, if (going) RestoreText.percent(state) / 100f else null, actions, tone, RestoreText.spoken(state, headline))
+        }
+    }
+}
+
+/**
+ * The restore card (design 1 D), shown at the top of the library and the Back up page while a restore is queued: where it is, why it stopped, and the
+ * buttons that go on. It reads the queue's own state, so it survives leaving the screen. The buttons wrap onto lines of their own at a large font.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun RestoreCard(
+    restore: RestoreQueue,
+    onShowFailed: () -> Unit,
+    onOpenBackup: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state by restore.state.collectAsStateWithLifecycle()
+    val locale = LocalConfiguration.current.locales[0]
+    val page = RestoreCardPage.of(state, locale) ?: return
+    val dot = LocalUiStyle.current.isDot
+    val scheme = MaterialTheme.colorScheme
+    val outlined = dot && page.tone != BannerTone.WARNING
+    val (container, content) = if (outlined) Color.Transparent to scheme.onSurface else page.tone.colors(scheme)
+    Surface(
+        color = container,
+        contentColor = content,
+        shape = if (dot) DotContainerShape else GalleryShape.l,
+        modifier = modifier.fillMaxWidth().then(if (outlined) Modifier.dotOutline() else Modifier),
+    ) {
+        Column(Modifier.padding(start = Spacing.m, end = Spacing.s, top = Spacing.sm, bottom = Spacing.xs), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+            val body = MaterialTheme.typography.bodyMedium
+            // The live region speaks the page's own words (every 10% while going), not the headline that changes with every file.
+            Text(
+                page.headline,
+                style = if (dot) body.mono() else body,
+                modifier = Modifier.padding(end = Spacing.s).semantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = page.spoken
+                },
+            )
+            for (line in page.details) {
+                Text(line, style = if (dot) MaterialTheme.typography.bodySmall.mono() else MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = Spacing.s))
+            }
+            page.progress?.let { p -> LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth().padding(end = Spacing.s, top = Spacing.xs)) }
+            if (page.actions.isNotEmpty()) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    for (action in page.actions) {
+                        TextButton(
+                            onClick = {
+                                when (action) {
+                                    RestoreAction.STOP -> restore.stop()
+                                    RestoreAction.CONTINUE -> restore.continueNow()
+                                    RestoreAction.CLEAR -> restore.clear()
+                                    RestoreAction.SHOW_THEM -> onShowFailed()
+                                    RestoreAction.TRY_AGAIN -> restore.retryFailed()
+                                    RestoreAction.OPEN_BACKUP -> onOpenBackup()
+                                }
+                            },
+                            modifier = Modifier.heightIn(min = Spacing.touchTarget),
+                            colors = ButtonDefaults.textButtonColors(contentColor = content),
+                        ) { Text(dotCase(action.label)) }
+                    }
+                }
+            }
+        }
+    }
+}

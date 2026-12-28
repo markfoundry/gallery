@@ -48,7 +48,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -97,6 +96,7 @@ import com.markfoundry.gallery.backup.cloud.library.LibraryRows
 import com.markfoundry.gallery.backup.cloud.library.OpenResult
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.PhonePlace
+import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
 import com.markfoundry.gallery.settings.ViewerBackground
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.LocalHaptics
@@ -141,6 +141,8 @@ import kotlinx.coroutines.withContext
 /** What the viewer can open besides itself. */
 class CloudViewerNav(
     val openBackup: () -> Unit = {},
+    /** The Stop of "A backup is going" in the restore sheet (the backup's own stop). */
+    val stopBackup: () -> Unit = {},
 )
 
 /**
@@ -154,11 +156,11 @@ class CloudViewerNav(
 @Composable
 fun CloudViewerScreen(
     library: CloudLibrary,
+    restore: RestoreQueue,
     ids: List<String>,
     startIndex: Int,
     nav: CloudViewerNav,
     onBack: () -> Unit,
-    onRestore: (List<String>) -> Unit,
     doubleTapPercent: Int = 250,
 ) {
     val density = LocalDensity.current
@@ -167,6 +169,8 @@ fun CloudViewerScreen(
     val pager = rememberPagerState(startIndex.coerceIn(0, (ids.size - 1).coerceAtLeast(0))) { ids.size }
     var chrome by remember { mutableStateOf(true) }
     var info by remember { mutableStateOf<String?>(null) }
+    // The ids a restore was asked for: the sheet of design 1 C reads them.
+    var asking by remember { mutableStateOf<List<String>?>(null) }
     var drag by remember { mutableFloatStateOf(0f) }
     var height by remember { mutableFloatStateOf(1f) }
     var crossed by remember { mutableStateOf(false) }
@@ -284,7 +288,7 @@ fun CloudViewerScreen(
         val id = currentId ?: return@BarToolbar
         ViewerToolbar(
             actions = listOf(
-                ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { onRestore(listOf(id)) }, enabled = !currentLost),
+                ToolbarAction(CloudViewerText.RESTORE, Icons.Outlined.Download, { asking = listOf(id) }, enabled = !currentLost),
                 ToolbarAction(CloudViewerText.INFO, Icons.Outlined.Info, { info = id }),
             ),
             onBlack = true,
@@ -292,8 +296,14 @@ fun CloudViewerScreen(
     }
 
     info?.let { id ->
-        ModalBottomSheet(onDismissRequest = { info = null }) { CloudInfoSheet(library, id, onRestore = { onRestore(listOf(it)) }) }
+        ModalBottomSheet(onDismissRequest = { info = null }) {
+            CloudInfoSheet(library, id, onRestore = {
+                info = null
+                asking = listOf(it)
+            })
+        }
     }
+    asking?.let { chosen -> RestoreSheet(restore, chosen, onDismiss = { asking = null }, onStopBackup = nav.stopBackup, onStarted = { asking = null }) }
 }
 
 /**

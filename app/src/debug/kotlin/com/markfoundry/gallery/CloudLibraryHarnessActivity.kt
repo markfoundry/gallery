@@ -40,7 +40,9 @@ import com.markfoundry.gallery.ui.theme.GalleryTheme
  *   `ready-partial`, `ready-partial-lost`, `ready-gaps`, `ready-notfresh`, `ready-nokey`, `empty`, `offline`, `offline-none`, `metered`,
  *   `metered-saved`, `off`, `refused-noconn`, `refused-noconn-saved`, `refused-<reason>` (wrong_code, newer_format, wrong_key, clock, ...);
  * - `look`: `classic` (default) or `dot`; `dark`: true or false (default false);
- * - `restore`: the restore queue's state (the card and the sheet): see [DemoRestoreQueue];
+ * - `restore`: the restore card's state (`idle`, `going`, `going-static`, `paused-network`, `paused-system`, `no-room`, `stopped`, `refused`,
+ *   `bad-answers`, `done`, `partial`, `trash`) and `check`: what the restore sheet finds (`ok`, `already`, `all-here`, `partial-access`,
+ *   `no-location`, `no-room`, `backup`, `restore-running`, `slow`, `many`): see [DemoRestoreQueue];
  * - `view`: an item number to open the viewer on at once (a tap on a tile opens it too); `open`: what opening a photo or a video does: see [DemoOriginals]
  *   (`ok`, `slow`, `metered`, `damaged`, `missing`, `noroom`, `offline`, `bad`, `unreachable`, `refused`, `refused-noconn`).
  * It needs the DUMP permission (the manifest), which only the shell holds, so no other app can start it.
@@ -51,6 +53,7 @@ class CloudLibraryHarnessActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val state = intent.getStringExtra("state") ?: "ready"
         val restore = intent.getStringExtra("restore") ?: "idle"
+        val check = intent.getStringExtra("check") ?: "ok"
         val open = intent.getStringExtra("open") ?: "ok"
         val view = intent.getIntExtra("view", -1)
         val dot = intent.getStringExtra("look") == "dot"
@@ -61,7 +64,7 @@ class CloudLibraryHarnessActivity : ComponentActivity() {
             val settings = remember(saved, dot, dark) { saved.copy(uiStyle = if (dot) UiStyle.DOT else UiStyle.STANDARD, themeMode = if (dark) ThemeMode.DARK else ThemeMode.LIGHT) }
             val library = remember { DemoCloudLibrary(applicationContext, state, open) }
             var viewer by remember { mutableStateOf<Pair<List<String>, Int>?>(if (view >= 0) library.ids() to view else null) }
-            val queue = remember { DemoRestoreQueue(restore) }
+            val queue = remember { DemoRestoreQueue(restore, check) }
             GalleryTheme(settings) {
                 val barHost = rememberBarHostState()
                 CompositionLocalProvider(LocalBarHost provides barHost, LocalHaptics provides rememberHaptics(settings.haptics)) {
@@ -70,13 +73,13 @@ class CloudLibraryHarnessActivity : ComponentActivity() {
                             CloudLibraryScreen(
                                 library = library,
                                 restore = queue,
-                                nav = CloudLibraryNav(openViewer = { ids, i -> viewer = ids to i }),
+                                nav = CloudLibraryNav(openViewer = { ids, i -> viewer = ids to i }, stopBackup = {}),
                                 onBack = ::finish,
                                 settings = settings,
                                 host = "s3.example.invalid",
                             )
                             viewer?.let { (ids, index) ->
-                                CloudViewerScreen(library, ids, index, CloudViewerNav(), onBack = { if (view >= 0) finish() else viewer = null }, onRestore = {})
+                                CloudViewerScreen(library, queue, ids, index, CloudViewerNav(), onBack = { if (view >= 0) finish() else viewer = null })
                             }
                             BarHost(barHost, navBar = null, docked = false, hideOnScroll = false, modifier = Modifier.align(Alignment.BottomCenter))
                         }

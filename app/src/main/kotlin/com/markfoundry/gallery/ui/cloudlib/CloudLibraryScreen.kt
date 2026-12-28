@@ -48,6 +48,7 @@ import coil3.request.CachePolicy
 import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
 import com.markfoundry.gallery.backup.cloud.library.LibraryRows
 import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
+import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.SortKey
 import com.markfoundry.gallery.ui.albums.BarOrSelection
@@ -79,6 +80,8 @@ class CloudLibraryNav(
     val openBackup: () -> Unit = {},
     /** The viewer over the list on screen (the chip chosen): the object ids in order, and the one tapped. */
     val openViewer: (ids: List<String>, index: Int) -> Unit = { _, _ -> },
+    /** The Stop of "A backup is going" in the restore sheet (the backup's own stop). */
+    val stopBackup: () -> Unit = {},
 )
 
 /**
@@ -115,6 +118,11 @@ fun CloudLibraryScreen(
     var clearing by remember { mutableStateOf(false) }
     // The ids a restore was asked for (the sheet of design 1 C reads them): from the bar, or from a tile's TalkBack action.
     var asking by remember { mutableStateOf<List<String>?>(null) }
+    val restoreState by restore.state.collectAsStateWithLifecycle()
+    val cardShown = restoreState.status != RestoreStatus.IDLE
+    val card: @Composable () -> Unit = {
+        RestoreCard(restore, onShowFailed = { controller.choose(LibraryFilter.NOT_RESTORED) }, onOpenBackup = nav.openBackup)
+    }
     val selecting by remember(selection) { derivedStateOf { selection.active } }
     LaunchedEffect(selecting) { if (!selecting) selectMode = false }
     LaunchedEffect(page.selectEnabled) { if (!page.selectEnabled) selection.clear() }
@@ -185,6 +193,8 @@ fun CloudLibraryScreen(
                 },
             )
         }
+        // The card stays at the top, over every page: a restore goes on while the list is scrolled, and a message does not hide it.
+        if (cardShown) Box(Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s)) { card() }
         if (page.showChips) {
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Spacing.screenMargin, vertical = Spacing.xs),
@@ -284,6 +294,18 @@ fun CloudLibraryScreen(
         }
     }
 
+    asking?.let { ids ->
+        RestoreSheet(
+            restore, ids,
+            onDismiss = { asking = null },
+            onStopBackup = nav.stopBackup,
+            onStarted = {
+                asking = null
+                selection.clear()
+                selectMode = false
+            },
+        )
+    }
     if (clearing) {
         AlertDialog(
             onDismissRequest = { clearing = false },
