@@ -905,7 +905,7 @@ mutants, all killed but one equivalent one, whose redundant line was removed). S
 - **The harness** (debug): a normal photo and a private video beside the private photo, and a `blur` probe (`--ez on false` to unmark; `clean`
   unmarks too).
 - **Found, not changed here**: a folder marked while a visit is open counts only from the next read (the rows' private flag is made at the
-  merge and the rows carry no folder; seen: a swipe opened such a photo sharp, and the grid's tiles read the same flag); `CloudSetupFlow`
+  merge and the rows carry no folder; seen: a swipe opened such a photo sharp; by the code the grid's tiles read the same flag); `CloudSetupFlow`
   words a restore that did not stop as "no room" (`COULD_NOT_KEEP`).
 - **Not seen**: the lock on a reveal (no Vault), the mobile-data words (no cellular data on this emulator), TalkBack itself, a tile asked while
   the screen went off (thumbnails came from the saved copies at once).
