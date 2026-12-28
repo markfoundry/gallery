@@ -11,7 +11,6 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.util.BitSet
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Originals opened from the bucket, kept on this phone **sealed** (docs/CLOUD_BACKUP.md section 13.9): the bucket's own bytes of `o/<id>`, never
@@ -24,11 +23,11 @@ import java.util.concurrent.ConcurrentHashMap
  * beside and renamed. What is kept follows [CachePolicy]: up to a day after the last open, a week for what was taken in the last week, at most the
  * owner's cap and never the last gigabyte of free space; an object open now ([open]) never goes. A write that does not fit is not kept.
  *
- * The root is under the app's cache: Android may take any of it back, and a missing file is a miss. No periodic work: [sweep] runs at app start,
- * after a write and when a library is opened.
+ * The root is under the app's cache: Android may take any of it back, and a missing file is a miss. No periodic work: [sweep] runs at app start
+ * ([sweepAll]), after a write and when a library is opened. Stop using ([forgetAll]) and "Clear saved copies" ([clearAll]) take every stamp's copies.
  */
 class SealedStore(
-    /** `cache/cloud-media`: one folder per stamp under it (another key or place: another folder, removed at first use). */
+    /** `cache/cloud-media`: one folder per stamp under it (another key or place: another folder, removed when a library visit claims its own, [dropOthers]). */
     private val root: File,
     private val stamp: String,
     /** The owner's cap now ([CachePolicy.CAP_CHOICES]). */
@@ -41,6 +40,9 @@ class SealedStore(
     private val objects = HashMap<String, Obj>()
     private val opens = HashMap<String, Int>()
     private var loaded = false
+
+    /** Forgotten ([forgetAll], [dropOthers]): it keeps nothing and writes nothing from here on, so a lease closed later cannot put a forgotten index back. */
+    @Volatile private var dead = false
 
     /** What is kept of one object: [head] (the 2,088 bytes are there), [chunks] (which chunks are there), and the index's fields. */
     private class Obj(val id: String, val objectLength: Long, var takenMs: Long, var lastAccessMs: Long) {
@@ -196,7 +198,7 @@ class SealedStore(
         return true
     }
 
-    private fun write(o: Obj, position: Long, bytes: ByteArray, offset: Int, length: Int): Boolean = try {
+    private fun write(o: Obj, position: Long, bytes: ByteArray, offset: Int, length: Int): Boolean = if (dead) false else try {
         dir.mkdirs()
         RandomAccessFile(dataFile(o.id), "rw").use { f ->
             val buf = ByteBuffer.wrap(bytes, offset, length)
@@ -247,12 +249,19 @@ class SealedStore(
         if (gone.isNotEmpty()) Log.d(TAG, "sweep: ${gone.size} went, ${objects.size} kept")
     }
 
-    /** "Clear saved copies" and Stop using: every kept original of every stamp. What is open now reads from the bucket from here on. */
+    /** Every original this store keeps goes; it keeps again from the next open. What is open now reads from the bucket from here on. */
     @Synchronized
     fun clear() {
-        root.deleteRecursively()
+        dir.deleteRecursively()
         objects.clear()
         loaded = true
+    }
+
+    /** As [clear], and nothing is kept or written again: its destination is forgotten. */
+    @Synchronized
+    private fun kill() {
+        dead = true
+        clear()
     }
 
     @Synchronized
@@ -312,13 +321,12 @@ class SealedStore(
     }
 
     /**
-     * At first use: the folders of other stamps go, the index is read, and every object is checked against its map and its file (an object whose
-     * map or file Android took back is not kept); files no index names go, and the leftovers of a write cut by a kill.
+     * At first use: the index is read, and every object is checked against its map and its file (an object whose map or file Android took back is
+     * not kept); files no index names go, and the leftovers of a write cut by a kill. Other stamps' folders are not this store's ([dropOthers]).
      */
     private fun load() {
         if (loaded) return
         loaded = true
-        root.listFiles()?.filter { it.name != stamp }?.forEach { it.deleteRecursively() }
         val lines = try {
             indexFile().takeIf { it.isFile && it.length() <= MAX_INDEX }?.readText(Charsets.US_ASCII)?.lines()
         } catch (_: IOException) {
@@ -346,7 +354,7 @@ class SealedStore(
     }
 
     /** [bytes] as [file]: written beside, then renamed (every write of the store is under its lock, so one name beside is enough). */
-    private fun replace(file: File, bytes: ByteArray): Boolean = try {
+    private fun replace(file: File, bytes: ByteArray): Boolean = if (dead) false else try {
         dir.mkdirs()
         val tmp = File(dir, "${file.name}$TMP")
         FileOutputStream(tmp).use { it.write(bytes) }
@@ -375,10 +383,63 @@ class SealedStore(
 
         private fun isId(s: String) = s.length == 2 * CloudFormat.ID_BYTES && s.all { it in '0'..'9' || it in 'a'..'f' }
 
-        private val stores = ConcurrentHashMap<String, SealedStore>()
+        /** The stores of this process by root and stamp; every change to it is under its own lock. */
+        private val stores = HashMap<String, SealedStore>()
 
         /** The one store of [root] and [stamp] in this process (every screen and video of it shares what is open and what is kept). */
-        fun of(root: File, stamp: String, capBytes: () -> Long, freeBytes: () -> Long): SealedStore =
-            stores.computeIfAbsent(root.absolutePath + "/" + stamp) { SealedStore(root, stamp, capBytes, freeBytes) }
+        fun of(root: File, stamp: String, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis): SealedStore =
+            synchronized(stores) { stores.getOrPut(key(root, stamp)) { SealedStore(root, stamp, capBytes, freeBytes, now) } }
+
+        private fun key(root: File, stamp: String) = root.absolutePath + "/" + stamp
+
+        private fun under(root: File): List<SealedStore> = stores.values.filter { it.root.absolutePath == root.absolutePath }
+
+        /** Every store of [root] in this process but [keep]'s keeps nothing more, and the next of its stamp is a new one. Under the registry's lock. */
+        private fun killUnder(root: File, keep: String?) {
+            for (s in under(root)) if (s.stamp != keep) {
+                s.kill()
+                stores.remove(key(s.root, s.stamp))
+            }
+        }
+
+        /**
+         * A library visit of [stamp]'s destination: the copies of every other stamp under [root] go (another key or place: a Stop using cut short by a
+         * kill left them), and their stores in this process keep nothing more.
+         */
+        fun dropOthers(root: File, stamp: String) {
+            synchronized(stores) {
+                killUnder(root, keep = stamp)
+                root.listFiles()?.filter { it.name != stamp }?.forEach { it.deleteRecursively() }
+            }
+        }
+
+        /** App start (no key is at hand, so no stamp is known): each stamp's folder is swept on its own, none removes another's. Blocking. */
+        fun sweepAll(root: File, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis) {
+            stampsOf(root, capBytes, freeBytes, now).forEach { it.sweep() }
+        }
+
+        /** What every stamp under [root] keeps, for the screens ("N items, X MB saved on this phone"). Blocking. */
+        fun savedAll(root: File, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis): Saved =
+            stampsOf(root, capBytes, freeBytes, now).map { it.saved() }.fold(Saved(0, 0)) { a, b -> Saved(a.items + b.items, a.bytes + b.bytes) }
+
+        private fun stampsOf(root: File, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long): List<SealedStore> = synchronized(stores) {
+            root.listFiles()?.filter { it.isDirectory }?.map { of(root, it.name, capBytes, freeBytes, now) }.orEmpty()
+        }
+
+        /** "Clear saved copies": every stamp's copies go; the stores stay and keep again from the next open. Blocking. */
+        fun clearAll(root: File) {
+            synchronized(stores) {
+                under(root).forEach { it.clear() }
+                root.deleteRecursively()
+            }
+        }
+
+        /** Stop using, a new destination: every stamp's copies go, and the stores of this process keep nothing more (one still open writes nothing). Blocking. */
+        fun forgetAll(root: File) {
+            synchronized(stores) {
+                killUnder(root, keep = null)
+                root.deleteRecursively()
+            }
+        }
     }
 }

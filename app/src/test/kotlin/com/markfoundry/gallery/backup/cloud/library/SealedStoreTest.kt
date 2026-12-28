@@ -240,22 +240,83 @@ class SealedStoreTest {
         assertEquals(setOf(id(1), id(1) + ".map", SealedStore.INDEX), files())
     }
 
+    private val a = "a".repeat(64)
+    private val b = "b".repeat(64)
+
+    private fun shared(s: String) = SealedStore.of(root, s, { cap }, { free }, { clock })
+
     @Test
-    fun anotherKeysOrPlacesCopiesGoAtFirstUseAndClearRemovesEveryOne() {
-        val a = store("a".repeat(64))
-        put(a, 1, chunks = 1)
-        assertTrue(File(root, "a".repeat(64)).isDirectory)
-        val b = store("b".repeat(64))
-        assertEquals(SealedStore.Saved(0, 0), b.saved())
-        assertFalse("another stamp's folder went", File(root, "a".repeat(64)).exists())
-        put(b, 2, chunks = 2)
-        assertEquals(1, b.saved().items)
-        b.clear()
-        assertEquals(SealedStore.Saved(0, 0), b.saved())
+    fun aSweepAtStartSweepsEveryStampOnItsOwnAndRemovesNoneOfTheOthers() {
+        // An earlier process kept copies under two stamps (no key is at hand at app start, so none is known to be the one in use).
+        put(store(a), 1, chunks = 1)
+        clock += 2 * HOUR_MS
+        put(store(b), 2, chunks = 2)
+        assertTrue("a store's first use leaves the other stamps alone", File(root, "$a/${id(1)}").isFile)
+        clock += DAY_MS - HOUR_MS
+        SealedStore.sweepAll(root, { cap }, { free }, { clock })
+        assertFalse("past its day", File(root, "$a/${id(1)}").exists())
+        assertTrue("within its day, under another stamp", File(root, "$b/${id(2)}").isFile)
+        assertEquals(SealedStore.Saved(1, CloudChunks.HEAD + 2L * step), SealedStore.savedAll(root, { cap }, { free }, { clock }))
+        assertEquals(SealedStore.Saved(0, 0), SealedStore.savedAll(File(root, "none"), { cap }, { free }, { clock }))
+    }
+
+    @Test
+    fun aVisitClaimsItsStampTheOthersGoAndTheirStoresKeepNothingMore() {
+        val old = shared(a)
+        put(old, 1, chunks = 1)
+        val now = shared(b)
+        put(now, 2, chunks = 1)
+        File(root, "stray").writeText("x")
+        SealedStore.dropOthers(root, b)
+        assertEquals(setOf(b), root.list()!!.toSet())
+        assertTrue(now.hasHead(id(2), lengthOf(c.toLong())))
+        assertFalse("a dropped stamp's store keeps nothing more", old.putHead(id(3), head(3), lengthOf(c.toLong()), 0))
+        assertEquals(setOf(b), root.list()!!.toSet())
+        assertFalse("the next of that stamp is a store of its own", old === shared(a))
+        assertTrue(now === shared(b))
+    }
+
+    @Test
+    fun clearEmptiesOneStoreAndClearAllEveryStampAndBothKeepAgainFromTheNextOpen() {
+        val x = shared(a)
+        put(x, 1, chunks = 1)
+        val y = shared(b)
+        put(y, 2, chunks = 2)
+        x.clear()
+        assertEquals(SealedStore.Saved(0, 0), x.saved())
+        assertFalse(File(root, a).exists())
+        assertTrue("one store's clear leaves another stamp's copies", y.hasHead(id(2), lengthOf(2L * c)))
+        put(x, 1, chunks = 1)
+        File(root, "c".repeat(64)).mkdirs()
+        SealedStore.clearAll(root)
         assertFalse(root.exists())
-        assertFalse("nothing is kept for an object whose head went with the clear", b.putChunk(id(2), 0, ByteArray(step), 0, step))
-        put(b, 3, chunks = 1)
-        assertEquals(1, b.saved().items)
+        assertEquals(SealedStore.Saved(0, 0), x.saved())
+        assertEquals(SealedStore.Saved(0, 0), y.saved())
+        assertFalse("nothing is kept for an object whose head went with the clear", y.putChunk(id(2), 0, ByteArray(step), 0, step))
+        put(y, 3, chunks = 1)
+        assertEquals(1, y.saved().items)
+        assertTrue("the stores stay the ones in use", y === shared(b))
+    }
+
+    @Test
+    fun forgetAllLeavesNothingAndAStoreStillOpenWritesNothingBack() {
+        val s = shared(stamp)
+        put(s, 1, chunks = 1)
+        val lease = s.open(id(1))
+        SealedStore.forgetAll(root)
+        assertFalse(root.exists())
+        // A video closed after Stop using: its close sweeps, and the sweep saves no index of the forgotten destination.
+        lease.close()
+        assertFalse(root.exists())
+        assertFalse(s.putHead(id(2), head(2), lengthOf(c.toLong()), 0))
+        assertFalse(s.putChunk(id(1), 0, ByteArray(step), 0, step))
+        s.sweep()
+        assertFalse("nothing of the forgotten destination is written again", root.exists())
+        assertEquals(SealedStore.Saved(0, 0), s.saved())
+        val next = shared(stamp)
+        assertFalse(next === s)
+        put(next, 3, chunks = 1)
+        assertEquals(1, next.saved().items)
     }
 
     @Test
