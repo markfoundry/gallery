@@ -59,6 +59,21 @@ class RestoreWorkerTest {
     }
 
     @Test
+    fun aRerunLetsGoOfTheNoticeAKilledRunLeftAndTransfersNothing() {
+        assertTrue(RestoreGate.staleNotice(listOf(RestoreNotices.DONE_ID, RestoreNotices.NOTIFICATION_ID)))
+        assertFalse(RestoreGate.staleNotice(listOf(RestoreNotices.DONE_ID, 1)))
+        assertFalse(RestoreGate.staleNotice(emptyList()))
+        val work = body("doWork")
+        val gated = work.substring(work.indexOf("RestoreGate.begin(runAttemptCount)"), work.indexOf("return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }"))
+        assertTrue("only when that notice shows", gated.contains("if (RestoreGate.staleNotice(RestoreNotifier.shownIds(app))) releaseStale(RestoreNotifier(app))"))
+        for (never in listOf("restore(", "RestoreWiring", "RestoreEngine", "goForeground(")) assertFalse(never, gated.contains(never))
+        val release = body("releaseStale")
+        assertTrue("the same id, a paused notice", release.contains("setForeground(notifier.info(RestoreNotices.paused()))"))
+        assertTrue("a refusal leaves it as it was", release.contains("catch (e: IllegalStateException)") && release.contains("catch (e: SecurityException)"))
+        assertEquals("Restore paused", RestoreNotices.paused().title)
+    }
+
+    @Test
     fun aForegroundAndroidRefusesPausesItNeverRunsAsPlainWork() {
         val work = body("doWork")
         assertTrue(work.contains("if (!goForeground(notifier)) return ended { RestoreScheduler.pauseIfCurrent(app, generation, RestoreStatus.PAUSED_SYSTEM) }"))
