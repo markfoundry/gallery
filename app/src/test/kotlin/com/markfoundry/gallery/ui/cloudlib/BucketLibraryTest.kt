@@ -215,6 +215,32 @@ class BucketLibraryTest {
         assertEquals(false, CloudThumbs.phoneOf(s.rows, s.rows.indexOf(LibraryKit.id(3))))
     }
 
+    /** A first visit draws the list's parts as they come: those too are not known yet while the look at the phone is out, and a file on it asks the bucket nothing. */
+    @Test
+    fun aFirstVisitsPartsAreDrawnWithTheMarksNotKnownYet() {
+        fill(6)
+        val held = CompletableDeferred<Unit>()
+        val copies = (1..18).filter { it % 2 == 1 }.associate { LibraryKit.id(it) to "content://media/external/images/media/$it" }
+        val library = BucketLibrary(Parts(phone = FakeRestorePhone(), copies = copies, holdMatch = held))
+        library.screenStarted()
+        library.read(scope(), allowMetered = false)
+        val end = System.currentTimeMillis() + 15_000
+        var rows = (library.state.value as? LibraryState.Reading)?.rows
+        while (rows == null || rows.size == 0) {
+            if (System.currentTimeMillis() > end) fail("no part was drawn")
+            Thread.sleep(10)
+            rows = (library.state.value as? LibraryState.Reading)?.rows
+        }
+        for (i in 0 until rows.size) assertNull("row $i", CloudThumbs.phoneOf(rows, i))
+        val here = (0 until rows.size).first { copies.containsKey(rows.id(it)) }
+        val tile = CloudThumb(rows.id(here), 64, rows.isPrivate(here), rows.isVideo(here), rows.hasThumb(here), 0, 0, phone = CloudThumbs.phoneOf(rows, here))
+        val before = rig.server.requests("GET", "t/").size
+        assertEquals(TileAnswer.Phone(copies.getValue(rows.id(here))), runBlocking { CloudThumbs.answer(tile, LaneGate(4), { true }, library.thumbs, false) })
+        assertEquals(before, rig.server.requests("GET", "t/").size)
+        held.complete(Unit)
+        ready(settled(library))
+    }
+
     /** A slow first look at the phone holds a tile whose row is not known yet only for its time limit, and holds no thread while it waits. */
     @Test
     fun aTileWaitsForASlowLookAtThePhoneOnlyAWhile() {

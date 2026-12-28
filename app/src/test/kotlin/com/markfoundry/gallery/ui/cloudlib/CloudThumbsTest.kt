@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.backup.cloud.library.LibraryRow
+import com.markfoundry.gallery.backup.cloud.library.LibraryState
 import com.markfoundry.gallery.backup.cloud.library.ListRows
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.ThumbResult
@@ -159,6 +160,11 @@ class CloudThumbsTest {
         assertNull("the same rows while the marks are coming", CloudThumbs.phoneOf(MarksPending(rows), 0))
         assertEquals("the viewer's posters are told so too", true, ViewerFacts.of(rows, testId(1))!!.onPhone)
         assertNull(ViewerFacts.of(MarksPending(rows), testId(1))!!.onPhone)
+        // The grid is drawn from the state's own rows, through the page and the chip's tiles, so it sees them as not known yet.
+        val pending = MarksPending(rows)
+        for (state in listOf(LibraryState.Reading(0, 0, pending, 1L), LibraryState.Offline(pending, 1L), LibraryState.Refused(com.markfoundry.gallery.backup.cloud.CloudWhy.NO_CONNECTION, pending, 1L))) {
+            for (filter in LibraryFilter.entries) assertNull("$state $filter", CloudThumbs.phoneOf(CloudTiles.of(CloudLibraryPage.of(state).rows, filter).rows, 0))
+        }
     }
 
     /** A phone file that gives no picture in any way (not only an I/O error) is no picture, so the tile goes on to the bucket or its calm tile. */
