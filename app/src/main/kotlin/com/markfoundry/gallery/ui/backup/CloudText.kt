@@ -132,6 +132,9 @@ object CloudText {
     /** The phone had no room for the one write that forgetting a bucket needs: nothing was forgotten. */
     const val COULD_NOT_FORGET = "Could not forget the bucket: the phone has no room. Free up some space and try again."
 
+    /** Stop using under a restore from the bucket that did not stop when asked: nothing was stopped further or forgotten. */
+    const val RESTORE_DID_NOT_STOP = "The restore did not stop. Try again."
+
     const val CHARGING_TITLE = "Only while charging"
     const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network (usually Wi-Fi) and for the charger. Turn this off to back up on battery as well."
     const val SHOW_CODE_ROW = "Show the recovery code"

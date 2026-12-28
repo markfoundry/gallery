@@ -620,17 +620,29 @@ private fun BackupPage(
                     val cloudTarget = config.cloudTarget
                     scope.launch {
                         // The run ends first, then the choice goes: a run must not be left writing to a forgotten place. A restore from the bucket
-                        // stops before the backup: it holds the flag the backup's stop waits for, which would wait out its 30 s for nothing.
-                        withContext(Dispatchers.IO) {
-                            if (wasCloud) RestoreScheduler.stopAndWait(context)
-                            BackupScheduler.stopAndWait(context)
+                        // stops before the backup: it holds the flag the backup's stop waits for, which would wait out its 30 s for nothing. A restore
+                        // that did not stop ends it here: nothing else is stopped or forgotten, and the page says so.
+                        val stopped = withContext(Dispatchers.IO) {
+                            if (wasCloud && !RestoreScheduler.stopAndWait(context)) {
+                                false
+                            } else {
+                                BackupScheduler.stopAndWait(context)
+                                true
+                            }
+                        }
+                        if (!stopped) {
+                            launch { snackbar.showSnackbar(CloudText.RESTORE_DID_NOT_STOP) }
+                            return@launch
                         }
                         if (wasCloud) {
                             // The key, the code and what belongs to that bucket's keys go from this phone, and so do the ledger's rows for it; the bucket is left as it is.
                             // A phone with no room to clear the ledger forgets nothing at all, and says so: never a bucket whose key is gone and whose rows are not.
-                            val forgotten = withContext(Dispatchers.IO) { CloudStores.forget(context, cloudTarget) }
+                            // Nor does a restore that did not stop meanwhile, with its own words (no room is not why).
+                            val end = withContext(Dispatchers.IO) { CloudStores.forgetNow(context, cloudTarget) }
+                            val forgotten = end == CloudStores.ForgetEnd.DONE
                             if (!forgotten) {
-                                launch { snackbar.showSnackbar(CloudText.COULD_NOT_FORGET) }
+                                val why = if (end == CloudStores.ForgetEnd.RESTORE_RUNNING) CloudText.RESTORE_DID_NOT_STOP else CloudText.COULD_NOT_FORGET
+                                launch { snackbar.showSnackbar(why) }
                                 return@launch
                             }
                             cloudState?.update { CloudConfig() }

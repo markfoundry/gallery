@@ -9,6 +9,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CloudTextTest {
+    /** Stop using under a restore that did not stop: its own words, not the full phone's. */
+    @Test
+    fun aRestoreThatDidNotStopIsNotCalledAFullPhone() {
+        assertEquals("The restore did not stop. Try again.", CloudText.RESTORE_DID_NOT_STOP)
+        assertFalse(CloudText.RESTORE_DID_NOT_STOP.contains("room"))
+        assertTrue(CloudText.COULD_NOT_FORGET.contains("no room"))
+    }
+
     @Test
     fun theProvidersAreTheFourOfTheBriefInShortLabels() {
         assertEquals(listOf("B2", "R2", "AWS S3", "Custom"), CloudText.providers.map(CloudText::providerLabel))
