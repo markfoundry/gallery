@@ -12,6 +12,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -190,5 +191,25 @@ class RestoreQueueTest {
         b.join(5_000)
         assertEquals(listOf("worker in", "worker out", "card in"), events.toList())
         assertEquals("the card read what the worker saved", RestoreStatus.STOPPED, queue().load()!!.status)
+    }
+
+    @Test
+    fun aQueueThatWasRemovedIsNotMadeAgainByASave() {
+        val q = queue()
+        val data = q.begin(listOf(id(1) to 10L), allowMetered = false)!!
+        q.delete()
+        for (view in listOf(q, RestoreQueueFile(file, null))) {
+            try {
+                view.save(data.copy(status = RestoreStatus.STOPPED))
+                fail("a removed queue must not be made again")
+            } catch (_: QueueGone) {
+            }
+            assertFalse(file.exists())
+        }
+        assertNull(q.stop())
+        assertNull(q.pause(RestoreStatus.PAUSED_SYSTEM))
+        assertFalse(file.exists())
+        assertEquals("a new restore still makes one", listOf(id(2)), q.begin(listOf(id(2) to 5L), allowMetered = false)!!.items.map { it.id })
+        assertTrue(file.isFile)
     }
 }

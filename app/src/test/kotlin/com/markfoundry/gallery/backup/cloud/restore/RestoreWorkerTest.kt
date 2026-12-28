@@ -3,12 +3,14 @@ package com.markfoundry.gallery.backup.cloud.restore
 import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.library.LibraryRow
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.ListRows
 import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
+import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -181,6 +183,31 @@ class RestoreWorkerTest {
         for (never in listOf("restore(", "RestoreWiring", "RestoreEngine", "setForeground")) assertFalse(never, gated.contains(never))
         // The tap's time goes with every queued work, and nothing else.
         assertTrue(worker.contains(".setInputData(workDataOf(TAP_MS to tapMs))"))
+    }
+
+    @Test
+    fun aRunThatDidNotStopIsNotWaitedForTwice() {
+        val inside = BackupRunning()
+        val wait = StopWait(inside, 400)
+        assertTrue("nothing inside", wait.await())
+        inside.enter()
+        fun msOf(block: () -> Unit): Long = System.nanoTime().let { t -> block(); (System.nanoTime() - t) / 1_000_000 }
+        assertTrue("the first ask waits", msOf { assertFalse(wait.await()) } >= 350)
+        assertTrue("the next ask answers at once", msOf { assertFalse(wait.await()) } < 150)
+        inside.exit()
+        assertTrue("it left", wait.await())
+        inside.enter()
+        assertTrue("another run that sticks is waited for again", msOf { assertFalse(wait.await()) } >= 350)
+        inside.exit()
+        // Stop using stops once and refuses when the run did not stop; the run's last state is told only while it is current.
+        assertTrue(body("stopAndWait").contains("return stopWait.await()"))
+        val restore = body("restore")
+        assertTrue(restore.contains("if (RestoreScheduler.publishIfCurrent(generation, s) && updates.due())"))
+        assertTrue(restore.contains("val current = RestoreScheduler.publishIfCurrent(generation, end)"))
+        assertTrue(restore.contains("if (current && RestoreNotices.endWanted(end.status, Perf.appVisible))"))
+        assertFalse("nothing else tells the card", restore.contains("RestoreScheduler.publish("))
+        assertTrue(RestoreScheduler.publishIfCurrent(RestoreScheduler.generation(), RestoreScheduler.state.value))
+        assertFalse(RestoreScheduler.publishIfCurrent(RestoreScheduler.generation() - 1, RestoreState(status = RestoreStatus.DONE)))
     }
 
     @Test

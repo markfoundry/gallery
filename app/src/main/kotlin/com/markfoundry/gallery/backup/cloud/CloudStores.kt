@@ -77,48 +77,67 @@ object CloudStores {
      * What a destination leaves on the phone that belongs to its own keys (Stop using, a new destination), in this order (design 4): the restore is
      * stopped through its counted gate and waited for; then the cloud library's saved list, the restore's queue (first the hidden rows it names,
      * which the phone port deletes only when they are this app's own and still hidden, then the file) and both cache folders; then the index journal
-     * and the state. A published file is never touched. Blocking: off the main thread.
+     * and the state. A published file is never touched. A new destination calls this after its point of no return, so a restore that did not stop
+     * is not waited for again and the files go all the same: that run saves no queue that is gone and writes no ledger row once stopped
+     * ([RestoreQueueFile.save], the engine's write). Blocking: off the main thread.
      */
     fun forgetLocal(context: Context) {
         val app = context.applicationContext
-        RestoreScheduler.stopAndWait(app)
+        if (!RestoreScheduler.stopAndWait(app)) Log.w("CloudStores", "forgetLocal: the restore did not stop, its files go all the same")
+        clearLocal(app)
+    }
+
+    /** [forgetLocal] with the restore stopped already. */
+    private fun clearLocal(app: Context) {
         File(app.noBackupFilesDir, LIBRARY_DIR).deleteRecursively()
         try {
             RestoreScheduler.forgetQueue(RestoreScheduler.queueFile(app), AndroidRestorePhone(app))
         } catch (e: IOException) {
             // Its hidden rows were asked to go; a file that stays is no queue for the next destination (it is bound to this one's stamp).
-            Log.w("CloudStores", "forgetLocal: the restore queue could not be removed, ${e.javaClass.simpleName}")
+            Log.w("CloudStores", "clearLocal: the restore queue could not be removed, ${e.javaClass.simpleName}")
         }
         RestoreScheduler.refresh(app)
         CloudCaches.forget(app)
-        journal(context).delete()
-        File(journal(context).parentFile, STATE_FILE).delete()
-        File(journal(context).parentFile, "$STATE_FILE.tmp").delete()
+        journal(app).delete()
+        File(journal(app).parentFile, STATE_FILE).delete()
+        File(journal(app).parentFile, "$STATE_FILE.tmp").delete()
     }
+
+    /** How Stop using ended: [DONE]; [NO_ROOM], the phone had no room to clear the ledger; [RESTORE_RUNNING], the restore did not stop. Nothing is forgotten but on [DONE]. */
+    enum class ForgetEnd { DONE, NO_ROOM, RESTORE_RUNNING }
 
     /**
      * Everything this phone keeps for a cloud destination except the choices in `files/cloud.json` (the caller resets those): the key, the code
      * and the master key, the index journal and the state, and the backup ledger's rows of [targetId] (they say what was copied to that
-     * bucket: a later backup to it must look again). **False when the phone had no room to clear the ledger: nothing was forgotten.**
+     * bucket: a later backup to it must look again). **False when nothing was forgotten** (no room to clear the ledger, or a restore that did not
+     * stop: [forgetNow] says which).
      */
-    fun forget(context: Context, targetId: String?): Boolean {
-        // A restore writes ledger rows of this destination: it is stopped (counted) and waited for before the rows go.
-        RestoreScheduler.stopAndWait(context.applicationContext)
+    fun forget(context: Context, targetId: String?): Boolean = forgetNow(context, targetId) == ForgetEnd.DONE
+
+    /** [forget], saying how it ended. Blocking: off the main thread (up to [RestoreScheduler.stopAndWait]'s wait, once). */
+    fun forgetNow(context: Context, targetId: String?): ForgetEnd {
+        val app = context.applicationContext
+        // A restore writes ledger rows of this destination: it is stopped (counted) and waited for, once, before the rows go. One that did not stop
+        // forgets nothing: "try again", never a bucket forgotten under a run.
+        if (!RestoreScheduler.stopAndWait(app)) return ForgetEnd.RESTORE_RUNNING
         // The one step that can fail (a ledger write on a full phone) goes first, so that a failure leaves the key and the code where they were: never a half-forgotten bucket.
         try {
-            targetId?.let { forgetLedger(context, it) }
+            targetId?.let { BackupStores.ledger(app).clear(it) }
         } catch (e: LedgerFull) {
-            return false
+            return ForgetEnd.NO_ROOM
         }
-        secrets(context).clear()
-        forgetLocal(context)
-        return true
+        secrets(app).clear()
+        clearLocal(app)
+        return ForgetEnd.DONE
     }
 
-    /** The backup ledger's rows of [targetId]: they belong to the files of another repository, or to a bucket that is forgotten. Blocks: off the main thread. */
+    /**
+     * The backup ledger's rows of [targetId]: they belong to the files of another repository, or to a bucket that is forgotten. A restore writes this
+     * destination's ledger rows (a setup of the same place for another repository has the same id): it is stopped (counted) and waited for first,
+     * and one that did not stop throws [IOException] with nothing cleared (the setup then keeps nothing). Blocks: off the main thread.
+     */
     fun forgetLedger(context: Context, targetId: String) {
-        // A restore writes this destination's ledger rows (a setup of the same place for another repository has the same id): it is stopped (counted) and waited for first.
-        RestoreScheduler.stopAndWait(context.applicationContext)
+        if (!RestoreScheduler.stopAndWait(context.applicationContext)) throw IOException("the restore did not stop")
         BackupStores.ledger(context.applicationContext).clear(targetId)
     }
 

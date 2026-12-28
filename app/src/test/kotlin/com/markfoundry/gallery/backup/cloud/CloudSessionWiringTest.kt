@@ -33,9 +33,10 @@ class CloudSessionWiringTest {
 
     @Test
     fun forgettingABucketClearsTheLedgerFirstSoAFullPhoneLeavesTheKeyWhereItWasAndTheWordsSayWhy() {
-        val forget = session.substringAfter("fun forget(context: Context, targetId: String?): Boolean {").substringBefore("\n    }\n")
-        assertTrue("the one step that can fail goes first", forget.indexOf("forgetLedger(context, it)") in 0 until forget.indexOf("secrets(context).clear()"))
-        assertTrue(forget.contains("catch (e: LedgerFull)") && forget.contains("return false"))
+        val forget = session.substringAfter("fun forgetNow(context: Context, targetId: String?): ForgetEnd {").substringBefore("\n    }\n")
+        assertTrue("the one step that can fail goes first", forget.indexOf("BackupStores.ledger(app).clear(it)") in 0 until forget.indexOf("secrets(app).clear()"))
+        assertTrue(forget.contains("catch (e: LedgerFull)") && forget.contains("return ForgetEnd.NO_ROOM"))
+        assertTrue(session.contains("fun forget(context: Context, targetId: String?): Boolean = forgetNow(context, targetId) == ForgetEnd.DONE"))
         val entry = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
         assertTrue("the Stop using flow keeps the choices when nothing was forgotten", entry.contains("if (!forgotten) {") && entry.contains("CloudText.COULD_NOT_FORGET"))
     }
@@ -71,9 +72,9 @@ class CloudSessionWiringTest {
 
     @Test
     fun forgettingABucketAlsoClearsTheLedgerRowsOfItsTarget() {
-        assertTrue(session.contains("targetId?.let { forgetLedger(context, it) }"))
+        assertTrue(session.contains("targetId?.let { BackupStores.ledger(app).clear(it) }"))
         assertTrue(session.contains("BackupStores.ledger(context.applicationContext).clear(targetId)"))
         val entry = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)
-        assertTrue("the page passes the target it is forgetting", entry.contains("CloudStores.forget(context, cloudTarget)"))
+        assertTrue("the page passes the target it is forgetting", entry.contains("CloudStores.forget(context, cloudTarget)") || entry.contains("CloudStores.forgetNow(context, cloudTarget)"))
     }
 }

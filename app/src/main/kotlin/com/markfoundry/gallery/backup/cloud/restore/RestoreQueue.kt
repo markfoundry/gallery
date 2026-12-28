@@ -88,6 +88,9 @@ data class QueueData(
     }
 }
 
+/** The queue file is gone (Clear, Stop using removed it): a save does not make it again. */
+class QueueGone : IOException("the restore queue was removed")
+
 /**
  * The durable restore queue, `no_backup/cloud-restore.json` (design 2 and 4): object ids, each item's step, its pending row's Uri and the
  * bytes written; **no name, folder or key**. Bound to the destination by [stamp] (a queue of another bucket, folder or key is not this one's).
@@ -119,8 +122,16 @@ class RestoreQueueFile(
         }
     }
 
-    /** Saves [data] whole (beside, synced, renamed). Throws [IOException] when it could not: the step it was to record has not happened. */
+    /**
+     * Saves [data] whole (beside, synced, renamed). Throws [IOException] when it could not: the step it was to record has not happened. A queue that
+     * is gone (Clear, Stop using) is not made again: [QueueGone] (only [begin] makes a queue).
+     */
     fun save(data: QueueData): Unit = synchronized(lock) {
+        if (!file.isFile) throw QueueGone()
+        write(data)
+    }
+
+    private fun write(data: QueueData) {
         file.parentFile?.mkdirs()
         val tmp = File(file.parentFile, file.name + ".tmp")
         val stamped = stamp ?: rawOf(file)?.optString("stamp")?.takeIf { it.isNotEmpty() } ?: throw IOException("no restore queue to change")
@@ -138,7 +149,7 @@ class RestoreQueueFile(
         if (now != null && now.status != RestoreStatus.DONE) return null
         val seen = HashSet<String>()
         val data = QueueData(RestoreStatus.GOING, items.filter { seen.add(it.first) }.map { QueuedItem(it.first, it.second) }, allowMetered, orphans = now?.orphans.orEmpty())
-        save(data)
+        write(data)
         return data
     }
 

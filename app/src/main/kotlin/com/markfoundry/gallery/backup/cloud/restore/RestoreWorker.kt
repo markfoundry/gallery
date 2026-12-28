@@ -146,16 +146,16 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 idOf = session.idOf,
                 stop = { RestoreGate.stopOf(RestoreScheduler.stoppedSince(stopsAtStart), isStopped, { DeviceLink.now(app) }, allowMetered) },
                 onState = { s ->
-                    RestoreScheduler.publish(s)
-                    if (updates.due()) setForegroundAsync(notifier.info(RestoreNotices.progress(s)))
+                    if (RestoreScheduler.publishIfCurrent(generation, s) && updates.due()) setForegroundAsync(notifier.info(RestoreNotices.progress(s)))
                 },
             ).run()
         } finally {
             RestoreScheduler.inside.exit()
         }
-        RestoreScheduler.publish(end)
-        Log.i(TAG, "restore: ended ${end.status}, restored ${end.restored}, here ${end.alreadyHere}, in trash ${end.inTrash}, failed ${end.failedCount}, left ${end.left}")
-        if (RestoreNotices.endWanted(end.status, Perf.appVisible)) notifier.end(RestoreNotices.end(end))
+        // A run that a newer tap, Clear or Stop using took the queue from says nothing more: the card shows what that one made.
+        val current = RestoreScheduler.publishIfCurrent(generation, end)
+        Log.i(TAG, "restore: ended ${end.status}, restored ${end.restored}, here ${end.alreadyHere}, in trash ${end.inTrash}, failed ${end.failedCount}, left ${end.left}, current=$current")
+        if (current && RestoreNotices.endWanted(end.status, Perf.appVisible)) notifier.end(RestoreNotices.end(end))
         return ended {}
     }
 
@@ -349,6 +349,13 @@ object RestoreScheduler {
         flow.value = s
     }
 
+    /** A run's state, told only while no newer tap (or Clear, Stop using) owns the queue since the run of [gen] began. False when it was not told. */
+    internal fun publishIfCurrent(gen: Long, s: RestoreState): Boolean = synchronized(lock) {
+        if (gen != generation) return false
+        publish(s)
+        true
+    }
+
     // ------------------------------------------------------------------------------------------------------------- taps
 
     /** Restore: a new queue of [items] (id and size) for the destination now, and its work. Off the main thread; the state says how it went. */
@@ -449,15 +456,19 @@ object RestoreScheduler {
 
     internal fun stoppedSince(seen: Long): Boolean = stops.get() != seen
 
+    private val stopWait = StopWait(inside, STOP_WAIT_MS)
+
     /**
-     * Stops the restore and returns once its run has left the engine, for Stop using and a new destination (they must not happen under a run).
-     * Counted, and no older run touches the queue after it. Blocking.
+     * Stops the restore and waits for its run to leave the engine, for Stop using and a new destination (they must not happen under a run).
+     * Counted, and no older run touches the queue after it. **False when the run is still inside after the wait**: the caller refuses (Stop using)
+     * or knows the run saves nothing more (it is stopped, and a removed queue is not made again). A run that did not leave is not waited for again
+     * by the next ask. Blocking.
      */
-    fun stopAndWait(context: Context) {
+    fun stopAndWait(context: Context): Boolean {
         val app = context.applicationContext
         synchronized(lock) { generation++ }
         stopCounted { WorkManager.getInstance(app).cancelUniqueWork(UNIQUE).result.get() }
-        if (!inside.awaitIdle(STOP_WAIT_MS)) Log.w(TAG, "stopAndWait: the run is still inside after ${STOP_WAIT_MS / 1000} s")
+        return stopWait.await().also { if (!it) Log.w(TAG, "stopAndWait: the run is still inside after the wait") }
     }
 
     /** Clear: the restore is stopped and waited for, then the queue is forgotten. Off the main thread. */
@@ -537,6 +548,20 @@ object RestoreScheduler {
 
     internal fun anyActive(states: List<WorkInfo.State>): Boolean =
         states.any { it == WorkInfo.State.ENQUEUED || it == WorkInfo.State.RUNNING || it == WorkInfo.State.BLOCKED }
+}
+
+/**
+ * The wait of [RestoreScheduler.stopAndWait]: true once no run is inside. A run that did not leave within [waitMs] is not waited for again (a second
+ * wait would end the same way, and one Stop using asked up to three times): later asks answer at once until it has left.
+ */
+internal class StopWait(private val inside: BackupRunning, private val waitMs: Long) {
+    @Volatile private var stuck = false
+
+    fun await(): Boolean {
+        val left = inside.awaitIdle(if (stuck) 0 else waitMs)
+        stuck = !left
+        return left
+    }
 }
 
 /** The restore's notifications: their own quiet channel, counts only, Stop, and a tap opens the app. */

@@ -564,6 +564,7 @@ class RestoreEngineTest {
         fun list() = LibraryRestoreList(LibraryIndex(reader, SegmentCache(root, reader.stamp) { 1L shl 40 }), allowMetered = false)
         // b is part way: its hidden row is made, nothing synced yet.
         val uri = phone.create(b)
+        begin(a, b)
         queue().save(QueueData(RestoreStatus.GOING, listOf(QueuedItem(a.id, a.size), QueuedItem(b.id, b.size, Step.WRITING, uri, 0))))
         // "Clear saved copies" on the library screen while a is shown: the list this run read is gone from the disk.
         phone.onEvent = { if (it == "publish") LibraryIndex(reader, SegmentCache(root, reader.stamp) { 1L shl 40 }).clear() }
@@ -582,6 +583,39 @@ class RestoreEngineTest {
         assertEquals(2, end.restored)
         assertEquals(1, phone.copiesOf(plains.getValue(b.id)).size)
         assertTrue(shownOnly(a, b))
+    }
+
+    @Test
+    fun aStopThatCameDuringALongLookWritesNoLedgerRowAndContinueWritesIt() {
+        val a = put(1, plain(500, 1))
+        begin(a)
+        // The stop comes while the file is being shown (as it would during a tier C hash): Stop using may clear the ledger meanwhile.
+        phone.onEvent = { if (it == "publish") stopWith = RestoreStop.USER }
+        assertEquals(RestoreStatus.STOPPED, run().status)
+        assertTrue("no row after the stop", rowsFor(a).isEmpty())
+        assertEquals(Step.PUBLISHED, queue().load()!!.items.single().step)
+        phone.onEvent = {}
+        stopWith = null
+        assertEquals(RestoreStatus.DONE, again().status)
+        assertEquals("Continue writes it, for the file as shown", 1, rowsFor(a).size)
+        assertEquals(1, phone.publishes.size)
+    }
+
+    @Test
+    fun aQueueRemovedUnderTheRunIsNotMadeAgainAndTheRunSaysNothing() {
+        val a = put(1, plain(2 * c, 1))
+        val b = put(2, plain(300, 2))
+        begin(a, b)
+        val file = File(folder(), RestoreQueueFile.FILE_NAME)
+        val states = ArrayList<RestoreState>()
+        // Clear (or Stop using) while the run waited for a slow phone: the file goes under it.
+        phone.onEvent = { if (it == "create") file.delete() }
+        val end = engine(onState = { states += it }).run()
+        assertEquals("a quiet end, nobody's to show", RestoreState(), end)
+        assertFalse("the queue is not made again", file.exists())
+        assertTrue(states.isEmpty())
+        assertTrue(ledger.records(rig.targetId).isEmpty())
+        assertTrue(phone.publishes.isEmpty())
     }
 
     @Test

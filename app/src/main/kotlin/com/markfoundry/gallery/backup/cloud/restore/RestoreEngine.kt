@@ -115,6 +115,9 @@ class RestoreEngine(
     /** The queue file could not be saved (a full phone): nothing more may happen, since a kill would not know it had. */
     private class QueueNotSaved(cause: IOException) : RuntimeException("the restore queue could not be saved", cause)
 
+    /** The queue was removed under the run (Clear, Stop using): nothing more happens, and nothing is said. */
+    private class QueueForgotten : RuntimeException("the restore queue was removed")
+
     private lateinit var data: QueueData
     private var match: LocalMatch? = null
 
@@ -147,6 +150,10 @@ class RestoreEngine(
                     else -> end(RestoreStatus.PAUSED_SYSTEM)
                 }
             }
+        } catch (e: QueueForgotten) {
+            // Clear or Stop using took the queue while this run was busy: it is not made again, and this run's end is nobody's to show.
+            Log.i(TAG, "run: the queue was removed, ended")
+            return RestoreState()
         } catch (e: QueueNotSaved) {
             // What the file says stays as it was; the run ends here, as no room (the phone could not take a small file).
             Log.w(TAG, "run: the queue could not be saved")
@@ -385,6 +392,8 @@ class RestoreEngine(
     private fun recordFile(id: String, row: PublishedRow) = write(BackupRecord(row.key, row.sizeBytes, row.modifiedMs, OBJECT_PREFIX + id, now()))
 
     private fun write(r: BackupRecord) {
+        // A stop asked while a look took long (a tier C hash): no row is written after it, since Stop using may have cleared the ledger meanwhile.
+        stop()?.let { throw Halt(it.status) }
         try {
             ledger.record(r)
         } catch (e: LedgerFull) {
@@ -514,6 +523,8 @@ class RestoreEngine(
     private fun save(next: QueueData) {
         try {
             queue.save(next)
+        } catch (e: QueueGone) {
+            throw QueueForgotten()
         } catch (e: IOException) {
             throw QueueNotSaved(e)
         }
