@@ -8,7 +8,9 @@ import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -564,6 +566,93 @@ class SealedStoreTest {
         put(shared(b), 4, chunks = 1)
         registryIsFreeWhileDeleting { SealedStore.forgetAll(root) }
         assertFalse(root.exists())
+    }
+
+    @Test
+    fun clearingForgettingAndDroppingNeverHoldTheRegistryWhileAStoreIsBusy() {
+        val ops = listOf<() -> Unit>({ SealedStore.dropOthers(root, b) }, { SealedStore.clearAll(root) }, { SealedStore.forgetAll(root) })
+        for ((n, op) in ops.withIndex()) {
+            val busy = shared(a)
+            put(busy, 1, chunks = 1)
+            // The store's lock is held (its first load reads every map, a sweep): the op waits for it, never with the registry's lock.
+            val held = CountDownLatch(1)
+            val go = CountDownLatch(1)
+            val holder = thread {
+                synchronized(busy) {
+                    held.countDown()
+                    go.await(10, TimeUnit.SECONDS)
+                }
+            }
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                assertTrue(held.await(5, TimeUnit.SECONDS))
+                val running = thread { op() }
+                val until = System.currentTimeMillis() + 5_000
+                while (running.state != Thread.State.BLOCKED && System.currentTimeMillis() < until) Thread.sleep(5)
+                assertEquals("op $n waits for the busy store", Thread.State.BLOCKED, running.state)
+                val got = pool.submit<SealedStore> { shared("d".repeat(64)) }
+                assertTrue("op $n: the registry is free meanwhile", runCatching { got.get(2, TimeUnit.SECONDS) }.isSuccess)
+                go.countDown()
+                running.join(5_000)
+                assertFalse(running.isAlive)
+            } finally {
+                go.countDown()
+                holder.join(5_000)
+                pool.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun aFolderThatWouldNotMoveAsideIsDeletedAfterTheRegistrysLock() {
+        put(shared(b), 2, chunks = 1)
+        // Copies a killed process left under another stamp, with no store in this process.
+        val other = File(root, "c".repeat(64)).apply { mkdirs() }
+        File(other, id(1)).writeBytes(ByteArray(10))
+        var during = false
+        SealedStore.renaming = { _, _ -> false }
+        SealedStore.emptying = { during = other.exists() }
+        try {
+            SealedStore.dropOthers(root, b)
+        } finally {
+            SealedStore.renaming = { from, to -> from.renameTo(to) }
+            SealedStore.emptying = null
+        }
+        assertTrue("not deleted under the lock", during)
+        assertFalse("deleted after it", other.exists())
+        assertTrue(File(root, "$b/${id(2)}").isFile)
+    }
+
+    @Test
+    fun whatAnotherCallOfThisProcessIsStillSettingAsideIsNeverDeletedUnderIt() {
+        put(shared(a), 1, chunks = 1)
+        val killed = File(root, ".gone-123/$b").apply { mkdirs() }
+        // A clear stopped where it deletes: what it set aside is still there.
+        val first = AtomicBoolean(true)
+        val deleting = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        SealedStore.emptying = {
+            if (first.getAndSet(false)) {
+                deleting.countDown()
+                go.await(10, TimeUnit.SECONDS)
+            }
+        }
+        try {
+            val clearing = thread { SealedStore.clearAll(root) }
+            assertTrue(deleting.await(5, TimeUnit.SECONDS))
+            val aside = root.listFiles()!!.single { it.name.startsWith(".gone-") && it.name != ".gone-123" }
+            assertTrue(File(aside, a).isDirectory)
+            SealedStore.sweepAll(root, { cap }, { free }, { clock })
+            SealedStore.dropOthers(root, b)
+            assertTrue("this process's own is left to the call that made it", aside.isDirectory)
+            assertFalse("another process's goes", killed.parentFile!!.exists())
+            go.countDown()
+            clearing.join(5_000)
+            assertFalse(aside.exists())
+        } finally {
+            go.countDown()
+            SealedStore.emptying = null
+        }
     }
 
     @Test

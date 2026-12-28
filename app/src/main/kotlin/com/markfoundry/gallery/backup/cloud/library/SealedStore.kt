@@ -11,6 +11,7 @@ import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.util.BitSet
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Originals opened from the bucket, kept on this phone **sealed** (docs/CLOUD_BACKUP.md section 13.9): the bucket's own bytes of `o/<id>`, never
@@ -295,15 +296,16 @@ class SealedStore(
     }
 
     /**
-     * Under this store's lock only: its folder is moved into [trash] (the caller deletes it after letting go of its locks) and it keeps nothing; with
-     * [forever] it also writes nothing more (its destination is forgotten).
+     * Under this store's lock only (never the registry's): its folder, if a write made it again after it was set aside, is moved into [trash] under a
+     * name of its own (the caller deletes it after letting go of its locks) and it keeps nothing; with [forever] it also writes nothing more (its
+     * destination is forgotten).
      */
     @Synchronized
     private fun emptyInto(trash: File, forever: Boolean) {
         if (forever) dead = true
         if (dir.exists()) {
             trash.mkdirs()
-            if (!dir.renameTo(File(trash, stamp))) dir.deleteRecursively()
+            if (!dir.renameTo(File(trash, stamp + "-" + moves.incrementAndGet()))) dir.deleteRecursively()
         }
         objects.clear()
         loaded = true
@@ -457,34 +459,58 @@ class SealedStore(
 
         private fun under(root: File): List<SealedStore> = stores.values.filter { it.root.absolutePath == root.absolutePath }
 
-        /** Every store of [root] in this process but [keep]'s is emptied into [trash] for good, and the next of its stamp is a new one. Under the registry's lock. */
-        private fun killUnder(root: File, keep: String?, trash: File) {
-            for (s in under(root)) if (s.stamp != keep) {
-                s.emptyInto(trash, forever = true)
-                stores.remove(key(s.root, s.stamp))
+        /**
+         * Under the registry's lock: every store of [root] in this process but [keep]'s writes nothing more (a volatile flag: no store's lock is waited
+         * for) and the next of its stamp is a new one. The stores, to empty after the lock.
+         */
+        private fun killUnder(root: File, keep: String?): List<SealedStore> =
+            under(root).filter { it.stamp != keep }.onEach {
+                it.dead = true
+                stores.remove(key(it.root, it.stamp))
             }
-        }
 
-        /** A folder under [root] for what goes: named so that no stamp is ever taken for it (a stamp is hex). */
-        private fun trashIn(root: File) = File(root, GONE + System.nanoTime())
+        /** This process's mark on what it sets aside: one without it was left by another process (killed in the middle of a delete). */
+        private val RUN = java.lang.Long.toHexString(kotlin.random.Random.nextLong() or Long.MIN_VALUE)
+        private val moves = AtomicLong()
+
+        /** A folder under [root] for what goes: named so that no stamp is ever taken for it (a stamp is hex), and so that it says which process made it. */
+        private fun trashIn(root: File) = File(root, GONE + RUN + "-" + moves.incrementAndGet())
 
         private fun isTrash(f: File) = f.name.startsWith(GONE)
 
-        /** Under the registry's lock: what is under [root] and not kept ([keep] says which may stay) is moved into [trash], a rename, never a delete. */
-        private fun setAside(root: File, trash: File, keep: (File) -> Boolean) {
+        /** Set aside by another process, which is gone: never one a call of this process may still be filling. */
+        private fun isLeftover(f: File) = isTrash(f) && !f.name.startsWith("$GONE$RUN-")
+
+        /**
+         * Under the registry's lock, renames only: what is under [root] and not kept ([keep] says which may stay) is moved into [trash]; what would not
+         * move goes into [failed], deleted after the lock.
+         */
+        private fun setAside(root: File, trash: File, failed: MutableList<File>, keep: (File) -> Boolean) {
             for (f in root.listFiles().orEmpty()) {
                 if (isTrash(f) || keep(f)) continue
                 trash.mkdirs()
-                if (!f.renameTo(File(trash, f.name))) f.deleteRecursively()
+                if (!renaming(f, File(trash, f.name))) failed += f
             }
         }
 
-        /** After the locks: [trash] is deleted, and with it what a process killed in the middle of one left; with [andRoot], [root] too when it is empty. */
-        private fun empty(root: File, trash: File, andRoot: Boolean) {
+        /** Tests: how a folder is moved aside. */
+        @Volatile internal var renaming: (File, File) -> Boolean = { from, to -> from.renameTo(to) }
+
+        /**
+         * After the registry's lock: each of [emptied] keeps nothing more (each waits for its own lock only), then [trash], what would not move
+         * ([failed]) and what another process left are deleted; with [andRoot], [root] too when it is empty.
+         */
+        private fun empty(root: File, trash: File, emptied: List<SealedStore>, forever: Boolean, failed: List<File>, andRoot: Boolean) {
+            emptied.forEach { it.emptyInto(trash, forever) }
             emptying?.invoke()
             trash.deleteRecursively()
-            root.listFiles()?.filter(::isTrash)?.forEach { it.deleteRecursively() }
+            failed.forEach { it.deleteRecursively() }
+            deleteLeftovers(root)
             if (andRoot) root.delete()
+        }
+
+        private fun deleteLeftovers(root: File) {
+            root.listFiles()?.filter(::isLeftover)?.forEach { it.deleteRecursively() }
         }
 
         /** Tests: runs where the folders set aside are deleted, after every lock is let go. */
@@ -492,15 +518,16 @@ class SealedStore(
 
         /**
          * A library visit of [stamp]'s destination: the copies of every other stamp under [root] go (another key or place: a Stop using cut short by a
-         * kill left them), and their stores in this process keep nothing more. The registry's lock is held for renames only, never for a delete.
+         * kill left them), and their stores in this process keep nothing more. The registry's lock is held for renames only, never for a delete or
+         * for a store's lock.
          */
         fun dropOthers(root: File, stamp: String) {
             val trash = trashIn(root)
-            synchronized(stores) {
-                killUnder(root, keep = stamp, trash = trash)
-                setAside(root, trash) { it.name == stamp }
+            val failed = ArrayList<File>()
+            val killed = synchronized(stores) {
+                killUnder(root, keep = stamp).also { setAside(root, trash, failed) { it.name == stamp } }
             }
-            empty(root, trash, andRoot = false)
+            empty(root, trash, killed, forever = true, failed, andRoot = false)
         }
 
         /**
@@ -508,7 +535,7 @@ class SealedStore(
          * removes another's. Blocking.
          */
         fun sweepAll(root: File, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis) {
-            root.listFiles()?.filter(::isTrash)?.forEach { it.deleteRecursively() }
+            deleteLeftovers(root)
             stampsOf(root, capBytes, freeBytes, now).forEach { it.sweep() }
         }
 
@@ -530,21 +557,22 @@ class SealedStore(
         /** "Clear saved copies": every stamp's copies go; the stores stay and keep again from the next open. Blocking. */
         fun clearAll(root: File) {
             val trash = trashIn(root)
-            synchronized(stores) {
-                under(root).forEach { it.emptyInto(trash, forever = false) }
-                setAside(root, trash) { false }
+            val failed = ArrayList<File>()
+            val live = synchronized(stores) {
+                setAside(root, trash, failed) { false }
+                under(root)
             }
-            empty(root, trash, andRoot = true)
+            empty(root, trash, live, forever = false, failed, andRoot = true)
         }
 
         /** Stop using, a new destination: every stamp's copies go, and the stores of this process keep nothing more (one still open writes nothing). Blocking. */
         fun forgetAll(root: File) {
             val trash = trashIn(root)
-            synchronized(stores) {
-                killUnder(root, keep = null, trash = trash)
-                setAside(root, trash) { false }
+            val failed = ArrayList<File>()
+            val killed = synchronized(stores) {
+                killUnder(root, keep = null).also { setAside(root, trash, failed) { false } }
             }
-            empty(root, trash, andRoot = true)
+            empty(root, trash, killed, forever = true, failed, andRoot = true)
         }
     }
 }
