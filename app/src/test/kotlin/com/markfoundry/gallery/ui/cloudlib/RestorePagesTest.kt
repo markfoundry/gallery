@@ -103,7 +103,7 @@ class RestoreCardPageTest {
 
     @Test
     fun aPauseOffersContinueOnly() {
-        for (status in listOf(RestoreStatus.PAUSED_NETWORK, RestoreStatus.PAUSED_SYSTEM, RestoreStatus.NO_ROOM)) {
+        for (status in listOf(RestoreStatus.PAUSED_NETWORK, RestoreStatus.PAUSED_SYSTEM, RestoreStatus.PAUSED_BACKUP, RestoreStatus.CANNOT_TELL, RestoreStatus.NO_ROOM)) {
             val p = page(RestoreState(status, total = 120, restored = 34, needBytes = 640_000_000))
             assertEquals("$status", listOf(RestoreAction.CONTINUE), p.actions)
             assertNull("$status", p.progress)
@@ -111,6 +111,30 @@ class RestoreCardPageTest {
         assertEquals(BannerTone.WARNING, page(RestoreState(RestoreStatus.NO_ROOM, total = 120, needBytes = 640_000_000)).tone)
         assertEquals(BannerTone.INFO, page(RestoreState(RestoreStatus.PAUSED_NETWORK, total = 120)).tone)
         assertEquals("Stopped: this phone needs 640 MB more for the next file.", page(RestoreState(RestoreStatus.NO_ROOM, needBytes = 640_000_000)).headline)
+    }
+
+    @Test
+    fun aBackupThatGotInFirstWaitsForContinueAndAPhoneThatCannotTellIsAWarning() {
+        val backup = page(RestoreState(RestoreStatus.PAUSED_BACKUP, total = 120, restored = 30, alreadyHere = 4))
+        assertEquals("Paused: a backup got in first. Tap Continue when it is done. 86 left.", backup.headline)
+        assertEquals("a pause that goes on by a tap is not a warning", BannerTone.INFO, backup.tone)
+        assertEquals(backup.headline, backup.spoken)
+        val tell = page(RestoreState(RestoreStatus.CANNOT_TELL, total = 120, restored = 30, alreadyHere = 4))
+        assertTrue(tell.headline, tell.headline.startsWith("Paused: the phone did not answer, or access to photos or their locations changed. Tap Continue"))
+        assertEquals("access may need putting right first", BannerTone.WARNING, tell.tone)
+        assertEquals("the try again of its words is Continue: Try again would requeue failed items only", listOf(RestoreAction.CONTINUE), tell.actions)
+    }
+
+    @Test
+    fun noStatusShowsItsOwnNameOnScreen() {
+        for (status in RestoreStatus.entries.filter { it != RestoreStatus.IDLE }) {
+            val p = page(RestoreState(status, total = 10, restored = 1, inTrash = 1, needBytes = 5, refused = com.markfoundry.gallery.backup.cloud.CloudWhy.NOT_ALLOWED, failed = mapOf(RestoreWhy.MISSING to 1)))
+            val shown = (listOf(p.headline, p.spoken) + p.details + p.actions.map { it.label }).joinToString(" ")
+            for (name in RestoreStatus.entries.map { it.name } + RestoreWhy.entries.map { it.name }) {
+                assertFalse("$status shows $name: $shown", Regex("""\b$name\b""").containsMatchIn(shown))
+            }
+            assertFalse("$status: no enum spelling on screen: $shown", Regex("""\b[A-Z]{2,}_[A-Z_]+\b""").containsMatchIn(shown))
+        }
     }
 
     @Test

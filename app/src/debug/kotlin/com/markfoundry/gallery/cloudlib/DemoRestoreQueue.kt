@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Debug builds only: a restore queue that writes nothing and fetches nothing. [scenario] is the card it starts in: `idle`, `going` (goes on by itself to
- * the end), `going-static`, `paused-network`, `paused-system`, `no-room`, `stopped`, `refused`, `bad-answers`, `done`, `partial`, `trash`. [check] is
+ * the end), `going-static`, `paused-network`, `paused-system`, `paused-backup`, `cannot-tell`, `no-room`, `stopped`, `refused`, `bad-answers`, `done`, `partial`, `trash`. [check] is
  * what the sheet finds: `ok`, `already` (6 are here), `all-here`, `partial-access`, `no-location`, `no-room`, `backup`, `restore-running`, `slow`, `many`
  * (everything at once). Restore starts a run that moves; Stop, Continue, Try again and Clear work on it (see [CloudLibraryHarnessActivity]).
  */
@@ -38,6 +38,8 @@ class DemoRestoreQueue(scenario: String, private val check: String = "ok") : Res
             "going", "going-static" -> base.copy(status = RestoreStatus.GOING)
             "paused-network" -> base.copy(status = RestoreStatus.PAUSED_NETWORK)
             "paused-system" -> base.copy(status = RestoreStatus.PAUSED_SYSTEM)
+            "paused-backup" -> base.copy(status = RestoreStatus.PAUSED_BACKUP)
+            "cannot-tell" -> base.copy(status = RestoreStatus.CANNOT_TELL)
             "no-room" -> base.copy(status = RestoreStatus.NO_ROOM, needBytes = 640_000_000)
             "stopped" -> base.copy(status = RestoreStatus.STOPPED)
             "refused" -> base.copy(status = RestoreStatus.REFUSED, refused = CloudWhy.NOT_ALLOWED)

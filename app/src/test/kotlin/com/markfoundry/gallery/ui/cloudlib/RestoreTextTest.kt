@@ -63,6 +63,11 @@ class RestoreTextTest {
         assertEquals("Paused: the Wi-Fi went away. 86 left.", RestoreText.pausedNetwork(state, uk))
         assertEquals("Paused: the connection went away. 86 left.", RestoreText.pausedNetwork(state.copy(allowMetered = true), uk))
         assertEquals("Paused: Android allows long transfers about 6 hours a day, or the app was closed. 86 left.", RestoreText.pausedSystem(state, uk))
+        assertEquals("Paused: a backup got in first. Tap Continue when it is done. 86 left.", RestoreText.pausedBackup(state, uk))
+        assertEquals(
+            "Paused: the phone did not answer, or access to photos or their locations changed. Tap Continue to try again. 86 left.",
+            RestoreText.cannotTell(state, uk),
+        )
     }
 
     @Test

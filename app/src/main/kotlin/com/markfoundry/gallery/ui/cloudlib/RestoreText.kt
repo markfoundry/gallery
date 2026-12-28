@@ -92,6 +92,14 @@ object RestoreText {
     fun pausedSystem(state: RestoreState, locale: Locale = Locale.getDefault()): String =
         "Paused: Android allows long transfers about 6 hours a day, or the app was closed. ${left(state.left, locale)}"
 
+    /** A backup got in first (the two never run together): nothing was read. */
+    fun pausedBackup(state: RestoreState, locale: Locale = Locale.getDefault()): String =
+        "Paused: a backup got in first. Tap Continue when it is done. ${left(state.left, locale)}"
+
+    /** The phone could not say what is on it (MediaStore did not answer, or photo or location access changed): nothing was skipped or restored on a guess. */
+    fun cannotTell(state: RestoreState, locale: Locale = Locale.getDefault()): String =
+        "Paused: the phone did not answer, or access to photos or their locations changed. Tap Continue to try again. ${left(state.left, locale)}"
+
     fun noRoomStopped(needBytes: Long, locale: Locale = Locale.getDefault()): String =
         if (needBytes > 0) "Stopped: this phone needs ${SizeFormat.bytes(needBytes, locale)} more for the next file." else "Stopped: this phone needs more free space for the next file."
 

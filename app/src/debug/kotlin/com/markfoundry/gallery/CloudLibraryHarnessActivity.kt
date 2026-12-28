@@ -40,7 +40,7 @@ import com.markfoundry.gallery.ui.theme.GalleryTheme
  *   `ready-partial`, `ready-partial-lost`, `ready-gaps`, `ready-notfresh`, `ready-nokey`, `empty`, `offline`, `offline-none`, `metered`,
  *   `metered-saved`, `off`, `refused-noconn`, `refused-noconn-saved`, `refused-<reason>` (wrong_code, newer_format, wrong_key, clock, ...);
  * - `look`: `classic` (default) or `dot`; `dark`: true or false (default false);
- * - `restore`: the restore card's state (`idle`, `going`, `going-static`, `paused-network`, `paused-system`, `no-room`, `stopped`, `refused`,
+ * - `restore`: the restore card's state (`idle`, `going`, `going-static`, `paused-network`, `paused-system`, `paused-backup`, `cannot-tell`, `no-room`, `stopped`, `refused`,
  *   `bad-answers`, `done`, `partial`, `trash`) and `check`: what the restore sheet finds (`ok`, `already`, `all-here`, `partial-access`,
  *   `no-location`, `no-room`, `backup`, `restore-running`, `slow`, `many`): see [DemoRestoreQueue];
  * - `view`: an item number to open the viewer on at once (a tap on a tile opens it too); `open`: what opening a photo or a video does: see [DemoOriginals]

@@ -69,6 +69,8 @@ data class RestoreCardPage(
                 RestoreStatus.GOING -> RestoreText.going(state, locale)
                 RestoreStatus.PAUSED_NETWORK -> RestoreText.pausedNetwork(state, locale)
                 RestoreStatus.PAUSED_SYSTEM -> RestoreText.pausedSystem(state, locale)
+                RestoreStatus.PAUSED_BACKUP -> RestoreText.pausedBackup(state, locale)
+                RestoreStatus.CANNOT_TELL -> RestoreText.cannotTell(state, locale)
                 RestoreStatus.NO_ROOM -> RestoreText.noRoomStopped(state.needBytes, locale)
                 RestoreStatus.STOPPED -> RestoreText.stopped(state, locale)
                 RestoreStatus.REFUSED -> RestoreText.refused(state.refused, state, locale)
@@ -84,14 +86,16 @@ data class RestoreCardPage(
             val actions = when (state.status) {
                 RestoreStatus.IDLE -> emptyList()
                 RestoreStatus.GOING -> listOf(RestoreAction.STOP)
-                RestoreStatus.PAUSED_NETWORK, RestoreStatus.PAUSED_SYSTEM, RestoreStatus.NO_ROOM -> listOf(RestoreAction.CONTINUE)
+                // Every pause goes on from a tap; "try again" in the words of a phone that did not answer is Continue too (Try again requeues failed items only).
+                RestoreStatus.PAUSED_NETWORK, RestoreStatus.PAUSED_SYSTEM, RestoreStatus.PAUSED_BACKUP, RestoreStatus.CANNOT_TELL, RestoreStatus.NO_ROOM -> listOf(RestoreAction.CONTINUE)
                 RestoreStatus.STOPPED -> listOf(RestoreAction.CONTINUE, RestoreAction.CLEAR)
                 RestoreStatus.REFUSED -> listOf(RestoreAction.OPEN_BACKUP, RestoreAction.CLEAR)
                 RestoreStatus.BAD_ANSWERS -> listOf(RestoreAction.CLEAR)
                 RestoreStatus.DONE -> if (state.failedCount > 0) listOf(RestoreAction.SHOW_THEM, RestoreAction.TRY_AGAIN, RestoreAction.CLEAR) else listOf(RestoreAction.CLEAR)
             }
             val tone = when (state.status) {
-                RestoreStatus.NO_ROOM, RestoreStatus.REFUSED, RestoreStatus.BAD_ANSWERS -> BannerTone.WARNING
+                // Something the user may have to put right first (room, access, the bucket) is a warning; a pause that goes on by a tap is not.
+                RestoreStatus.NO_ROOM, RestoreStatus.CANNOT_TELL, RestoreStatus.REFUSED, RestoreStatus.BAD_ANSWERS -> BannerTone.WARNING
                 RestoreStatus.DONE -> if (state.failedCount > 0) BannerTone.WARNING else BannerTone.INFO
                 else -> BannerTone.INFO
             }
