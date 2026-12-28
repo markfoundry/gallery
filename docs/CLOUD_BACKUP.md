@@ -1079,7 +1079,9 @@ in use; a visit drops them instead.
 wrapper must ask `onPhone(id)` first and show the phone's own file (a private row covered as any other), or add the sealed `OnPhone` variants
 with the three `when` branches in `ui/cloudlib`; `PhoneLibraryParts.thumbs` passes the rows' dates (`takenOf`); the placeholders for what is
 not kept while offline (a tile: `ThumbResult.Unavailable(OFFLINE)`; a part of a video: `ChunkSourceException` with `OFFLINE` or
-`NEEDS_METERED`); the "Saved copies" row in Settings (`CachePolicy.CAP_CHOICES`, `CloudCaches.capBytes` and `setCapBytes`, `savedCopies`,
+`NEEDS_METERED`); the library's own "Clear saved copies" (it clears the list and the thumbnails only: it must call `clearSavedCopies` too,
+and say so), and Stop using's dialog (its list of what goes lacks the saved copies, then says nothing else is deleted); the first `onPhone`
+of a session reads the whole library and the ledger, so warm it off the main thread when the session opens; the "Saved copies" row in Settings (`CachePolicy.CAP_CHOICES`, `CloudCaches.capBytes` and `setCapBytes`, `savedCopies`,
 `clearSavedCopies`, all off the main thread); and, with the row, its words: "the size you choose (2 GB unless you change it)" and "Clear saved
 copies" in `cloud-media`, `PRIVACY.md` and the policy, the Privacy page's sentence for temporary copies (`ui/settings/PrivacyPage.kt`), and
 `docs/play/DATA-SAFETY.md`'s player line (a video's parts come from the bucket or from the phone's saved copy of them).
