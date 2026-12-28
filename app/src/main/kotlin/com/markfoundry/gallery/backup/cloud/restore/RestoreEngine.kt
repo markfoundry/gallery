@@ -169,38 +169,14 @@ class RestoreEngine(
         return end(RestoreStatus.DONE)
     }
 
-    /**
-     * Forgets the queue (one that is not running): the hidden rows of unfinished items are deleted, a file published just before a kill gets
-     * its ledger row, then the queue file goes.
-     */
-    fun clear() {
-        val q = queue.load()
-        if (q != null) {
-            for (it in q.items) {
-                val uri = it.uri ?: continue
-                if (it.step != Step.WRITING && it.step != Step.PUBLISHED) continue
-                when (val s = phone.look(uri)) {
-                    is RowState.Pending -> phone.delete(uri)
-                    is RowState.Published -> try {
-                        recordFile(it.id, s.row)
-                    } catch (h: Halt) {
-                        // No room for the row: the next backup uploads that file again, and nothing is lost.
-                    }
-                    RowState.Gone -> Unit
-                }
-            }
-            for (uri in q.orphans) if (phone.look(uri) is RowState.Pending) phone.delete(uri)
-        }
-        queue.delete()
-    }
-
     // ------------------------------------------------------------------------------------------------------------- one item
 
     private fun item(index: Int) {
         val q = data.items[index]
         if (q.step == Step.PUBLISHED) {
             return when (val s = look(q.uri!!)) {
-                is RowState.Published -> record(index, s.row, entryOf(q.id)?.sha256)
+                // The ledger row only for the file exactly as its publish showed it: one edited since is not the object's bytes any more.
+                is RowState.Published -> if (q.shown?.same(s.row) == true && s.row.sizeBytes == q.size) record(index, s.row, null) else shownChanged(index)
                 // Published, then removed by someone else before its ledger row was written: it was restored all the same.
                 RowState.Gone -> set(index) { it.copy(step = Step.RESTORED) }
                 // Published is saved only after the publish: a row that is still hidden was never shown, and is checked again from its bytes.
@@ -248,8 +224,9 @@ class RestoreEngine(
         val uri = q.uri ?: return restart(index, entry)
         when (val s = look(uri)) {
             RowState.Gone -> return restart(index, entry)
-            // Only this engine publishes, and only after the checks: the kill came before the step was saved.
-            is RowState.Published -> return record(index, s.row, entry.sha256)
+            // Only this engine publishes, and only after the checks: the kill came before the step (and the row as shown) was saved. What
+            // the row holds now may be an edit made since, so it gets no ledger row: the next backup uploads it once more, never a loss.
+            is RowState.Published -> return shownChanged(index)
             is RowState.Pending -> if (s.length < q.done) {
                 // Less is there than was synced: the row is not what was written. It goes, and the file starts again.
                 drop(uri)
@@ -345,7 +322,7 @@ class RestoreEngine(
             (look(uri) as? RowState.Published)?.row ?: return fail(index, uri, RestoreWhy.NOT_WRITTEN)
         }
         if (row.sizeBytes != entry.size) return shownUnlike(index)
-        set(index) { it.copy(step = Step.PUBLISHED, done = entry.size) }
+        set(index) { it.copy(step = Step.PUBLISHED, done = entry.size, shown = Shown.of(row)) }
         record(index, row, sha)
     }
 
@@ -374,6 +351,15 @@ class RestoreEngine(
     private fun shownUnlike(index: Int) {
         Log.w(TAG, "publish: the file is shown with another size, kept as it is")
         set(index) { it.copy(step = Step.FAILED, why = RestoreWhy.NOT_WRITTEN, uri = null, done = 0) }
+    }
+
+    /**
+     * Restored and shown, but the file may not be the object's bytes any more (it changed since its publish, or the publish was not saved before a
+     * kill): it gets **no ledger row**, so the next backup uploads it as a new file. A second copy in the bucket, never an edit left out.
+     */
+    private fun shownChanged(index: Int) {
+        Log.i(TAG, "item: shown before a kill and not as it was then, no ledger row")
+        set(index) { it.copy(step = Step.RESTORED, done = it.size) }
     }
 
     /** Design 3.6: the new file maps to the object already in the bucket, so a backup finds it backed up and uploads nothing for it. */

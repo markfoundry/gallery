@@ -34,7 +34,8 @@ enum class Step {
 
 /**
  * One item of the queue: an object id and its size, never a name. [why] for [Step.FAILED]. [dateLost]: the phone did not let the file's own date
- * be set before its publish (it was published all the same).
+ * be set before its publish (it was published all the same). [shown]: for [Step.PUBLISHED], the row as its publish read it back, so a resume
+ * writes the ledger row only for the file exactly as it was shown (never for one edited since).
  */
 data class QueuedItem(
     val id: String,
@@ -44,7 +45,18 @@ data class QueuedItem(
     val done: Long = 0,
     val why: RestoreWhy? = null,
     val dateLost: Boolean = false,
+    val shown: Shown? = null,
 )
+
+/** A published row as its publish read it back: its media id, size and DATE_MODIFIED (milliseconds). No name. */
+data class Shown(val mediaId: Long, val sizeBytes: Long, val modifiedMs: Long) {
+    /** [row] is still the file that was shown: the same row, size and modified time (any write to it moves the time). */
+    fun same(row: PublishedRow): Boolean = row.mediaId == mediaId && row.sizeBytes == sizeBytes && row.modifiedMs == modifiedMs
+
+    companion object {
+        fun of(row: PublishedRow) = Shown(row.mediaId, row.sizeBytes, row.modifiedMs)
+    }
+}
 
 /** The whole queue as saved. [orphans]: Uris of hidden pending rows a failure could not delete, deleted at the next run or clear. */
 data class QueueData(
@@ -160,7 +172,7 @@ class RestoreQueueFile(
         if (it.status == RestoreStatus.GOING) it.copy(status = status, refused = refused.takeIf { status == RestoreStatus.REFUSED }) else it
     }
 
-    /** Forgets the queue (call [RestoreEngine.clear], which removes its hidden rows first). */
+    /** Forgets the queue (call [RestoreScheduler.forgetQueue], which removes its hidden rows first). */
     fun delete(): Unit = synchronized(lock) {
         File(file.parentFile, file.name + ".tmp").delete()
         if (file.exists() && !file.delete()) throw IOException("could not remove the restore queue")
@@ -193,6 +205,7 @@ class RestoreQueueFile(
                         .also { o -> i.uri?.let { o.put("uri", it) } }
                         .also { o -> i.why?.let { o.put("why", it.name) } }
                         .also { o -> if (i.dateLost) o.put("dl", true) }
+                        .also { o -> i.shown?.let { o.put("shown", JSONArray().put(it.mediaId).put(it.sizeBytes).put(it.modifiedMs)) } }
                 },
             ),
         )
@@ -208,9 +221,10 @@ class RestoreQueueFile(
             val size = i.getLong("s")
             val done = i.getLong("done")
             require(size >= 0 && done in 0..size) { "not a size" }
+            val shown = i.optJSONArray("shown")?.let { Shown(it.getLong(0), it.getLong(1), it.getLong(2)) }
             QueuedItem(
                 id, size, Step.valueOf(i.getString("step")), i.optString("uri").ifEmpty { null }, done,
-                if (i.has("why")) RestoreWhy.valueOf(i.getString("why")) else null, i.optBoolean("dl"),
+                if (i.has("why")) RestoreWhy.valueOf(i.getString("why")) else null, i.optBoolean("dl"), shown,
             )
         }
         val orphans = o.optJSONArray("orphans")?.let { a -> (0 until a.length()).map { a.getString(it) } }.orEmpty()

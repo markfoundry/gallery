@@ -38,6 +38,10 @@ class RestoreQueueTest {
         )
         q.save(next)
         assertEquals(next, queue().load())
+        // A published item keeps the row as its publish showed it (id, size, modified time; no name).
+        val shown = next.copy(items = listOf(next.items[0].copy(step = Step.PUBLISHED, done = 100, shown = Shown(812, 100, 1_700_000_001_000)), next.items[1]))
+        q.save(shown)
+        assertEquals(shown, queue().load())
         // The state counts what is done and what is written, nothing more.
         val state = next.state()
         assertEquals(2, state.total)
