@@ -407,7 +407,7 @@ UI = [
     ('V3 a move keeps the result put aside', [(C, 'putBack = null, resultInTrash = -1, held = null) }', 'putBack = null, resultInTrash = -1) }')], []),
     ('V4 a cancel brings back the result without its put back note', [(C, 'putBack = h.putBack, resultInTrash = h.resultInTrash', 'resultInTrash = h.resultInTrash')], []),
     ('V5 a cancel brings back the result without its figures baseline', [(C, 'putBack = h.putBack, resultInTrash = h.resultInTrash, held = null', 'putBack = h.putBack, held = null')], []),
-    ('V6 a cancel never brings the result back', [(C, 'if (s.confirming && h != null) {', 'if (false) {')], []),
+    ('V6 a cancel never brings the result back', [(C, 'if (s.confirming && h != null) {', 'if (s.confirming && h != null && !s.confirming) {')], []),
     ('V7 the headline after a put back stays Moved', [(P, 'val big = if (putBackLeft) FreeUpText.stillInTrashHeadline(ownLeft!!, locale) else', 'val big = if (false) FreeUpText.stillInTrashHeadline(ownLeft!!, locale) else')], []),
     ('V8 the move is not the history under the headline', [(P, '                        FreeUpText.wereMoved(r.moved, locale),\n', '                        "",\n')], []),
     ('V9 waiting photos have a second way to Trash', [(P, 'if (s.inTrash == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))', 'listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))')], []),
