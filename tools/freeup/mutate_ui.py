@@ -411,7 +411,7 @@ UI = [
     ('V7 the headline after a put back stays Moved', [(P, 'val big = if (putBackLeft) FreeUpText.stillInTrashHeadline(ownLeft!!, locale) else', 'val big = if (false) FreeUpText.stillInTrashHeadline(ownLeft!!, locale) else')], []),
     ('V8 the move is not the history under the headline', [(P, '                        FreeUpText.wereMoved(r.moved, locale),\n', '                        "",\n')], []),
     ('V9 waiting photos have a second way to Trash', [(P, 'if (s.inTrash == 0) listOf(act(FreeUpAction.OPEN_TRASH, locale = locale)) else emptyList()))', 'listOf(act(FreeUpAction.OPEN_TRASH, locale = locale))))')], []),
-    ("R10 a put back note adds a way to Trash beside the waiting note's", [(P, 'trashAction = s.inTrash == 0 && s.moving == 0', 'trashAction = s.inTrash == 0')], []),
+    ("V10 a put back note adds a way to Trash beside the waiting note's", [(P, 'trashAction = s.inTrash == 0 && s.moving == 0', 'trashAction = s.inTrash == 0')], []),
     ('V11 what is not set up is a warning', [(P, 'FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.CLOUD_DESTINATION, FreeUpRefusal.ON_THIS_PHONE -> NoteTone.NEUTRAL', 'FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.CLOUD_DESTINATION, FreeUpRefusal.ON_THIS_PHONE -> NoteTone.WARNING')], []),
     ('V12 Stop leads the checking page', [(P, 'add(FreeUpBlock.Buttons(null, listOf(act(FreeUpAction.STOP_CHECK, locale = locale))))', 'add(FreeUpBlock.Buttons(act(FreeUpAction.STOP_CHECK, locale = locale)))')], []),
     ('V13 Stop leads the moving page', [(P, 'add(FreeUpBlock.Buttons(null, listOf(act(FreeUpAction.STOP_MOVE, locale = locale, enabled = !m.stopping))))', 'add(FreeUpBlock.Buttons(act(FreeUpAction.STOP_MOVE, locale = locale, enabled = !m.stopping)))')], []),
