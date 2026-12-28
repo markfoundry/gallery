@@ -33,7 +33,7 @@ import kotlinx.coroutines.withContext
  * one saved id ([CloudViewerStart]).
  */
 class CloudVisitModel(app: Application) : AndroidViewModel(app) {
-    val library = BucketLibrary(PhoneLibraryParts(app))
+    val library = BucketLibrary(CloudLibraryWiring.parts(app))
     val restore: RestoreQueue = PhoneRestoreQueue(app, library::details)
 
     /** The ids the viewer pages over, in the order the list showed them; null after the process ended. Main thread. */
@@ -42,6 +42,11 @@ class CloudVisitModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         library.end()
     }
+}
+
+/** What a visit is made of: the phone's own parts. A debug harness puts its own here, as `RestoreWiring.open` takes one for the restore. */
+object CloudLibraryWiring {
+    @Volatile var parts: (Context) -> LibraryParts = { PhoneLibraryParts(it) }
 }
 
 /** Whether the Cloud library is there at all: a bucket is the backup's destination and its key is on this phone. */

@@ -45,5 +45,16 @@
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:theme="@style/Theme.Gallery" />
+        <!-- Cloud phase 2 integration: the real library and restore over a bucket sealed on the phone (no network), docs/CLOUD_BACKUP.md 13.6. Needs DUMP, so only adb's shell can start it. -->
+        <activity
+            android:name=".CloudIntegHarnessActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:theme="@style/Theme.Gallery" />
+        <!-- Puts that harness's parts in place at every start of the process (they read its bucket only while it is seeded). Not exported. -->
+        <provider
+            android:name=".IntegHarnessInit"
+            android:authorities="${applicationId}.integharness"
+            android:exported="false" />
     </application>
 </manifest>

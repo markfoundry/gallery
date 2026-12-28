@@ -1,0 +1,40 @@
+package com.markfoundry.gallery
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import com.markfoundry.gallery.cloudlib.IntegHarness
+import com.markfoundry.gallery.log.Log
+import kotlin.concurrent.thread
+
+/**
+ * The integration harness's switches (docs/CLOUD_BACKUP.md 13.6), for adb only (it needs DUMP): `seed` (a bucket sealed on the phone and a
+ * destination set up for it; then the app opens on its Back up page through the real screens), `slow` (milliseconds before each read of an
+ * original), `report` (counts only) and `clean` (every file and row the harness made, and its destination forgotten).
+ */
+class CloudIntegHarnessActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val probe = intent.getStringExtra("probe") ?: "report"
+        val app = applicationContext
+        thread(name = "integ-harness") {
+            try {
+                Log.i(TAG, "probe $probe: start, pid ${android.os.Process.myPid()}")
+                when (probe) {
+                    "seed" -> IntegHarness.seed(app, intent.getIntExtra("photos", 60))
+                    "slow" -> IntegHarness.slow(app, intent.getLongExtra("ms", 0L))
+                    "report" -> IntegHarness.report(app)
+                    "clean" -> IntegHarness.clean(app)
+                    else -> Log.w(TAG, "probe $probe: unknown")
+                }
+                Log.i(TAG, "probe $probe: end")
+            } catch (e: Throwable) {
+                Log.e(TAG, "probe $probe: threw", e)
+            }
+            runOnUiThread { finish() }
+        }
+    }
+
+    private companion object {
+        const val TAG = "IntegHarness"
+    }
+}
