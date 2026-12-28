@@ -680,7 +680,7 @@ confirm.
   hidden rows; a file published just before a kill whose ledger row was not written yet is backed up again by the next backup (a second copy in the
   bucket, never a loss). A queue another destination left is removed at the next Restore.
 - **Names come only from the list.** A run reads entries through `RestoreWiring.list`; until the cloud library's index is wired there, a run pauses
-  having changed nothing. The list must answer null only when a complete list lacks the id (the item then fails as missing) and throw when it cannot
+  having changed nothing (wired at app start since the integration, 13.6). The list must answer null only when a complete list lacks the id (the item then fails as missing) and throw when it cannot
   be read whole.
 
 ### 13.3 What the JVM tests check
@@ -747,3 +747,49 @@ cleanly; a foreground start refused on a real Samsung; One UI's MediaStore (its 
 after a kill, and **the file's date set through its file layer**: whether it takes, and whether its scan dates a JPEG without an offset by it);
 whether the stale notification after a rerun happens on a phone, and whether the rerun may take the foreground there to let it go; how long a
 30-second wait for a run that will not leave is in practice.
+
+### 13.6 The integration: the real engine behind the screens
+
+What wave 4 added on top of 13.1 to 13.5, and what it checked.
+
+- **The real library** (`ui/cloudlib/BucketLibrary.kt`): one visit of the Cloud library (its list and its viewer) over a session of
+  `CloudSession.reader`, with the index (`LibraryIndex` over the segment cache in `no_backup/cloud-library`, private folders read now), the
+  thumbnails (`ThumbStore`) and the originals (`CloudOriginals`). The session is closed when no screen of the visit is started (its keys are
+  wiped) and opened again at the next need; the visit ends with the library's back stack entry. A second visit shows the saved list at once and
+  then checks the bucket; a list checked less than a minute ago is not listed again when a screen comes back. The index's states map as the index
+  builder wrote: no answer from the bucket is "Refused, no connection" with the saved rows, a refusal is its reason. Network state comes only
+  from `DeviceConditions` (through `DeviceLink`).
+- **Mobile data** (decision 1): nothing goes over mobile data until the tap, and the tap holds for that visit's list and thumbnails only; an
+  original asks for its own tap every time. A new visit asks again.
+- **"On this phone" marks**: `PackedRows.withOnPhone` from `LocalMatch` tiers A and B, one match a visit off the main thread, with the phone's
+  library read once (a phone that cannot be asked marks nothing, and Info asks it again later).
+- **The restore's list** (`backup/cloud/library/LibraryRestoreList.kt`, set as `RestoreWiring.list` in `GalleryApp.onCreate`): one visit a run
+  over the run's own session, mobile data only when that restore allowed it; null only from a whole list, a part that cannot be read or a bucket
+  that does not answer pauses the run (never "missing").
+- **One seam in an engine file** (`LibraryIndex.kt`, additive): the last 4 parsed segments are kept for name look-ups, so a selection of
+  thousands opens each segment once instead of once per name.
+- **Routes** `cloud-library` and `cloud-viewer` (`ui/cloudlib/CloudRoutes.kt`): the visit is a view model of the library's entry, shared by the
+  viewer; only object ids go into saved state (the viewer's current id; after the process ended it comes back on that one id). The library
+  route checks for itself that a bucket is the destination and its key is on this phone, and goes back at once otherwise (any app can ask the
+  main screen for a launch route). The Dot shutter does not play into or out of the cloud viewer, as for the Photos viewer.
+- **The Back up page**: a Cloud library row under the bucket's Destination ("See what is in the bucket and put photos back on this phone"),
+  only with the key on this phone; the restore card under the status card (no Open Back up there; Show them opens the library on Not restored);
+  **Back up now off** while a restore goes, with "Restoring from the bucket. Back up when it ends." The start handle Free up space shares
+  (`rememberStartBackup`, now a `StartBackup`) starts nothing then and says so (a backup started under a restore would find the flag taken and
+  do nothing), also after the notification question.
+- **Stop order**: Stop using and a new setup stop the restore before the backup (`RestoreScheduler.stopAndWait`, then
+  `BackupScheduler.stopAndWait`): a restore holds the flag the backup's stop waits for, 30 s for nothing otherwise. The Stop using dialog names
+  the library's saved list and thumbnails and an unfinished restore.
+- **Launch route** `cloud-library` (`AppLaunch.ROUTES`), opened over the Back up page. **Not done here:** the restore's notification
+  (`RestoreNotifier`, in `restore/RestoreWorker.kt`) still opens the app as it was; it needs `AppLaunch.intent(context, AppLaunch.ROUTE_CLOUD_LIBRARY)`.
+- **Privacy rows**: every place that says what notifications and background work are for (the Privacy page, `PRIVACY.md`, the README, the
+  policy, both site pages, `docs/play/PERMISSIONS.md`) names a restore from a cloud backup, and `PrivacyClaimsTest` holds them to it.
+- **Shared files changed**: `GalleryApp.kt`, `AppLaunch.kt`, `ui/AppRoot.kt`, `ui/backup/BackupEntry.kt`, `ui/backup/BackupPageText.kt`,
+  `ui/backup/CloudSetupPage.kt`, `ui/backup/CloudText.kt`, `ui/components/dot/DotShutter.kt`, `settings/PrivacyReport.kt`, and in the screens
+  builder's files small additive parameters (`CloudViewerScreen.onShown`, `CloudLibraryScreen.startFilter`, `RestoreCard.onOpenBackup` nullable).
+- **Checked on the JVM**: `BucketLibraryTest` (13), `LibraryRestoreListTest` (6), `CloudRoutesTest`, `BackupRestoreGuardTest`, and new cases in
+  `BackupPageTextTest`, `RestoreCardPageTest`, `RouteTest`, `AppLaunchTest`, `DotVariantsTest`, `CloudTextTest`. Mutation-checked, all killed: 14
+  for the library (the metered tap in each place, the session's close, the recheck window, the saved-list prime, the marks, a phone asked per
+  row, the worker's list) and 16 for the integration (Back up now off in each place, the stop order in both places, the gate of the row, the
+  card's queue and the route, the viewer's saved id, the launch route, the shutter).
+

@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-28: cloud phase 2 integration (the Cloud library and restore behind the real engine)
+- The Cloud library runs on the real engine: a visit is one read-only session (closed when no screen of it is on), the bucket's index with the saved list in `no_backup/cloud-library`, encrypted thumbnails and originals; offline, a bucket that does not answer and a refusal show the saved list or say why. Nothing goes over mobile data until the tap, which holds for that visit's list and thumbnails, never for an original.
+- Routes `cloud-library` and `cloud-viewer`; only object ids in saved state. The Back up page has a Cloud library row (only with the bucket's key on this phone) and the restore card; Back up now is off while a restore goes ("Restoring from the bucket. Back up when it ends."), on the page and in the start Free up space shares. Stop using and a new setup stop the restore before the backup.
+- The restore reads its names from the same index (`RestoreWiring.list`, set at app start); a part of the list that cannot be read pauses it, never "missing".
+- Privacy: the cloud library only reads from the user's own bucket and sends nothing anywhere else; every privacy page names a restore among the work with a notification. Details, shared files and checks: docs/CLOUD_BACKUP.md 13.6.
+- Not done: the restore notification still opens the app as it was (its builder's file, one line); Settings search has no entry for the Cloud library (needs a place on a settings page, and the design keeps the Back up page row as the only entry).
+
 ## 2026-12-28: the app opens in Persimmon (later #1607)
 - Owner decision: wallpaper colours are off by default, so a new install shows the brand accent, Persimmon `#CC4A1E`; "Use wallpaper colours" stays one tap away in Settings > Theme and colour (Android 12 and later). `AppSettings.dynamicColor` defaults to `false`.
 - Schema 5. A file written before it holds `"dynamicColor":true` with every other key (the old default), so `SettingsMigration.toV5` reads it as off whenever the file's `schemaVersion` is below 5, whatever the accent. The store does not write when it loads, so that repeats on every start until the first change saves the file, which then carries schema 5. A file at schema 5 or newer is never touched, so a later deliberate "on" sticks. A file without the key reads off. Settings import reads the same way (an old export with it on comes in off; a file that leaves the key out keeps the phone's choice), and a restore preview lists the switch like any other change.
