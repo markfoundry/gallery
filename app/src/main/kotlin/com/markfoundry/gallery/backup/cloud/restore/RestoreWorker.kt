@@ -21,6 +21,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.R
 import com.markfoundry.gallery.backup.BackupRunning
@@ -32,6 +33,7 @@ import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.domain.BackupSource
@@ -76,6 +78,11 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         RestoreGate.begin(runAttemptCount)?.let { status ->
             Log.i(TAG, "doWork: run again by WorkManager, paused, attempt=$runAttemptCount")
             if (RestoreGate.staleNotice(RestoreNotifier.shownIds(app))) releaseStale(RestoreNotifier(app))
+            return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }
+        }
+        // Work that waited in the background for its network (a start long after the tap, no screen of the app showing) transfers nothing either.
+        RestoreGate.lateStart(inputData.getLong(RestoreScheduler.TAP_MS, 0), System.currentTimeMillis(), Perf.appVisible)?.let { status ->
+            Log.i(TAG, "doWork: started long after the tap with no screen showing, paused")
             return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }
         }
         val notifier = RestoreNotifier(app)
@@ -225,6 +232,24 @@ internal object RestoreGate {
         }
     }
 
+    /** At a tap: null when a restore may go on [link] now (an unmetered network, or any network when mobile data was allowed for it), else why not. */
+    fun networkRefusal(link: Link, allowMetered: Boolean): RestoreNetwork? = when (link) {
+        Link.UNMETERED -> null
+        Link.METERED -> if (allowMetered) null else RestoreNetwork.NEEDS_UNMETERED
+        Link.NONE -> RestoreNetwork.OFFLINE
+    }
+
+    /** A start this long after its tap, with no screen of the app showing, is work that waited in the background: it transfers nothing. */
+    const val LATE_START_MS = 60_000L
+
+    /**
+     * Before the foreground and the key: work that starts long after its tap ([tapMs], wall clock; 0 for none) while no screen of the app shows
+     * waited in the background for its network (owner decision 3: nothing does), so it pauses for the network and waits for Continue. A clock that
+     * went back counts as late.
+     */
+    fun lateStart(tapMs: Long, nowMs: Long, appVisible: Boolean): RestoreStatus? =
+        if (!appVisible && (tapMs <= 0 || nowMs - tapMs !in 0..LATE_START_MS)) RestoreStatus.PAUSED_NETWORK else null
+
     /** An unmetered network, or any network when mobile data was allowed for this restore; never the charger, never the battery (owner decision 2). */
     fun constraints(allowMetered: Boolean): Constraints = Constraints.Builder()
         .setRequiredNetworkType(if (allowMetered) NetworkType.CONNECTED else NetworkType.UNMETERED)
@@ -305,8 +330,11 @@ object RestoreScheduler {
 
     fun queueFile(context: Context): File = File(context.applicationContext.noBackupFilesDir, RestoreQueueFile.FILE_NAME)
 
-    internal fun request(allowMetered: Boolean): OneTimeWorkRequest =
-        OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).addTag(TAG).build()
+    /** The input data's one value: when the tap that queued the work was (wall clock), so a start long after it is told ([RestoreGate.lateStart]). */
+    internal const val TAP_MS = "tap"
+
+    internal fun request(allowMetered: Boolean, tapMs: Long): OneTimeWorkRequest =
+        OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).setInputData(workDataOf(TAP_MS to tapMs)).addTag(TAG).build()
 
     internal fun generation(): Long = synchronized(lock) { generation }
 
@@ -385,8 +413,14 @@ object RestoreScheduler {
             if (gen != generation) return false
             val q = change() ?: return false
             if (q.status != RestoreStatus.GOING) return false
+            // Nothing waits in the background for a network (owner decision 3): on one this restore may not use now, it is paused for the network.
+            if (RestoreGate.networkRefusal(DeviceLink.now(app), q.allowMetered) != null) {
+                Log.i(TAG, "restart: not on a network this restore may use, paused")
+                publish((RestoreQueueFile(queueFile(app), null).pause(RestoreStatus.PAUSED_NETWORK) ?: q).state())
+                return false
+            }
             publish(q.state())
-            wm.enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request(q.allowMetered)).result.get()
+            wm.enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request(q.allowMetered, System.currentTimeMillis())).result.get()
             return true
         }
     }

@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.work.WorkManager
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
+import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
 import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
@@ -46,9 +48,13 @@ class PhoneRestoreQueue(context: Context, private val details: suspend (String) 
         }
     }
 
+    override fun networkNow(allowMetered: Boolean): RestoreNetwork? = RestoreGate.networkRefusal(DeviceLink.now(app), allowMetered)
+
     override fun start(ids: List<String>, allowMetered: Boolean): Boolean {
         val (items, allowed) = checked ?: return false
         if (!allowed || items.map { it.first } != ids.distinct()) return false
+        // Nothing waits in the background for a network (owner decision 3): no queue on one this restore may not use now.
+        if (networkNow(allowMetered) != null) return false
         checked = null
         RestoreScheduler.begin(app, items, allowMetered, phone)
         return true

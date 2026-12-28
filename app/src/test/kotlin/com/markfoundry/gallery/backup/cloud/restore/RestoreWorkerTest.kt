@@ -5,6 +5,7 @@ import androidx.work.WorkInfo
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import java.io.File
@@ -91,7 +92,7 @@ class RestoreWorkerTest {
         }
         // The one enqueue is the taps' restart, with REPLACE (attempt count 0).
         assertEquals(1, Regex("""\.enqueue\w*\(""").findAll(worker).count())
-        assertTrue(body("restart").contains("wm.enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request(q.allowMetered))"))
+        assertTrue(body("restart").contains("wm.enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request(q.allowMetered, System.currentTimeMillis()))"))
         assertFalse("the worker itself queues nothing", body("doWork").contains("enqueue") || body("restore").contains("enqueue") || body("ended").contains("enqueue"))
         // Every end of a run that was stopped (or run again) cancels its own work, so WorkManager does not run it again.
         assertTrue(body("ended").contains("if (isStopped || runAttemptCount > 0) RestoreScheduler.cancelOwn(applicationContext, id)"))
@@ -137,6 +138,49 @@ class RestoreWorkerTest {
     }
 
     @Test
+    fun aTapQueuesWorkOnlyOnANetworkThisRestoreMayUseNowAndNothingWaitsForOne() {
+        for (allowed in listOf(false, true)) {
+            assertNull(RestoreGate.networkRefusal(Link.UNMETERED, allowed))
+            assertEquals(RestoreNetwork.OFFLINE, RestoreGate.networkRefusal(Link.NONE, allowed))
+        }
+        assertEquals(RestoreNetwork.NEEDS_UNMETERED, RestoreGate.networkRefusal(Link.METERED, allowMetered = false))
+        assertNull(RestoreGate.networkRefusal(Link.METERED, allowMetered = true))
+        // Continue and Try again (and a Restore whose network went since the sheet): the queue is paused for the network, no work is queued.
+        val restart = body("restart")
+        val rule = restart.indexOf("if (RestoreGate.networkRefusal(DeviceLink.now(app), q.allowMetered) != null) {")
+        assertTrue("the network is read at the tap, before any work is queued", rule in 0 until restart.indexOf("enqueueUniqueWork"))
+        val refused = restart.substring(rule, restart.indexOf("return false", rule))
+        assertTrue(refused.contains(".pause(RestoreStatus.PAUSED_NETWORK)"))
+        assertFalse(refused.contains("enqueue"))
+        // The sheet's Restore: refused, no queue.
+        val queue = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/restore/PhoneRestoreQueue.kt" }.second)
+        assertTrue(queue.contains("override fun networkNow(allowMetered: Boolean): RestoreNetwork? = RestoreGate.networkRefusal(DeviceLink.now(app), allowMetered)"))
+        val start = queue.substring(queue.indexOf("override fun start("), queue.indexOf("override fun stop()"))
+        assertTrue(start.indexOf("if (networkNow(allowMetered) != null) return false") in 0 until start.indexOf("RestoreScheduler.begin("))
+    }
+
+    @Test
+    fun workThatStartsLongAfterItsTapWithNoScreenShowingTransfersNothing() {
+        val tap = 1_800_000_000_000L
+        assertNull("at once", RestoreGate.lateStart(tap, tap + 2_000, appVisible = false))
+        assertNull(RestoreGate.lateStart(tap, tap + RestoreGate.LATE_START_MS, appVisible = false))
+        assertEquals(RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(tap, tap + RestoreGate.LATE_START_MS + 1, appVisible = false))
+        assertEquals("hours later", RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(tap, tap + 3 * 3_600_000, appVisible = false))
+        assertEquals("a clock that went back", RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(tap, tap - 1, appVisible = false))
+        assertEquals("no tap time", RestoreStatus.PAUSED_NETWORK, RestoreGate.lateStart(0, tap, appVisible = false))
+        assertNull("the user is there: it goes", RestoreGate.lateStart(tap, tap + 3 * 3_600_000, appVisible = true))
+        // After WorkManager's own gate, before the foreground and the key; it pauses and does nothing else.
+        val work = body("doWork")
+        val late = work.indexOf("RestoreGate.lateStart(inputData.getLong(RestoreScheduler.TAP_MS, 0), System.currentTimeMillis(), Perf.appVisible)")
+        assertTrue(late > work.indexOf("RestoreGate.begin(runAttemptCount)") && late < work.indexOf("goForeground("))
+        val gated = work.substring(late, work.indexOf("val notifier = RestoreNotifier(app)"))
+        assertTrue(gated.contains("return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }"))
+        for (never in listOf("restore(", "RestoreWiring", "RestoreEngine", "setForeground")) assertFalse(never, gated.contains(never))
+        // The tap's time goes with every queued work, and nothing else.
+        assertTrue(worker.contains(".setInputData(workDataOf(TAP_MS to tapMs))"))
+    }
+
+    @Test
     fun theStopIsCountedBeforeItsCancelAndGoesThroughTheReceiver() {
         val before = RestoreScheduler.stopsCount()
         var seenInCancel = false
@@ -162,7 +206,7 @@ class RestoreWorkerTest {
             assertFalse(c.requiresStorageNotLow())
         }
         for ((path, code) in restoreSources) assertFalse(path, code.contains("setRequiresCharging"))
-        assertTrue(worker.contains("OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).addTag(TAG).build()"))
+        assertTrue(worker.contains("OneTimeWorkRequestBuilder<RestoreWorker>().setConstraints(RestoreGate.constraints(allowMetered)).setInputData(workDataOf(TAP_MS to tapMs)).addTag(TAG).build()"))
     }
 
     @Test
