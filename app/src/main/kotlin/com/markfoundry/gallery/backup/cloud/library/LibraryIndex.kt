@@ -1,0 +1,305 @@
+package com.markfoundry.gallery.backup.cloud.library
+
+import com.markfoundry.gallery.backup.cloud.CloudCryptoException
+import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.CloudIndex
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.S3Error
+import com.markfoundry.gallery.backup.cloud.S3Object
+import com.markfoundry.gallery.log.Log
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * The list of the bucket for the Cloud library screen (design section 3.1, steps 2 to 7): the index segments listed (one request per 1,000 names), the ones this
+ * phone does not hold yet fetched in [LANES] at a time and kept sealed in the [SegmentCache], then every segment opened and merged by the rules of version 1
+ * ([IndexMerge]) into compact [PackedRows] and a [LibraryHealth]. **A second visit is the listing pages plus the segments that are new**; offline, the saved list is
+ * merged from the saved copies alone. Names and folders are not in the rows: [entry] reads them from the saved segment when asked.
+ *
+ * **It never writes to the bucket** (it holds only the read-only half of the session) and never writes a decrypted byte to the disk. One index per library screen,
+ * with that screen's [reader]: leaving the screen closes the reader, which ends a request in flight at once.
+ */
+class LibraryIndex(
+    private val reader: CloudReader,
+    private val cache: SegmentCache,
+    /** Whether a folder is a private folder now (a tile of it is blurred). Asked once per folder when the rows are built. */
+    private val privateFolder: (String) -> Boolean = { false },
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    /** The list as saved on this phone, with the time it was last checked against the bucket. */
+    class Saved(val rows: PackedRows, val health: LibraryHealth, val savedAtMs: Long)
+
+    /** How a visit ended. */
+    sealed interface Visit {
+        /** The list of the bucket, checked now. */
+        class Done(val rows: PackedRows, val health: LibraryHealth, val savedAtMs: Long, val stats: IndexStats) : Visit
+
+        /** No network: the saved list, when there is one. Nothing was asked of the bucket. */
+        class Offline(val saved: Saved?) : Visit
+
+        /** On mobile data and not allowed: nothing was asked. [estimateBytes] is about what the list weighs (what is saved of it; 0 when nothing is). */
+        class NeedsMetered(val estimateBytes: Long, val saved: Saved?) : Visit
+
+        /** The bucket cannot be used for [why] (a different backup, a newer format, the key, no such bucket, connections off ...): no list. */
+        class Refused(val why: CloudWhy) : Visit
+
+        /** The bucket did not answer after the client's tries: what is saved, when there is any. */
+        class Unreachable(val saved: Saved?) : Visit
+
+        /** The screen was left, or Stop was pressed. */
+        data object Closed : Visit
+    }
+
+    /** The rows last handed out and the segments that could not be kept on the disk (read from memory): what [entry] reads from. */
+    private class Snapshot(val rows: PackedRows, val memory: Map<String, ByteArray>)
+
+    /** Why the lanes stopped. */
+    private sealed interface Halt {
+        class Gate(val why: OpenWhy) : Halt
+        class Failed(val error: IOException) : Halt
+    }
+
+    @Volatile private var current: Snapshot? = null
+
+    /**
+     * The saved list, merged from the saved copies without any request; null when no visit ever completed for this destination on this phone. Blocking work:
+     * run on IO.
+     */
+    suspend fun saved(): Saved? = withContext(Dispatchers.IO) {
+        val job = currentCoroutineContext().job
+        try {
+            savedList { job.ensureActive() }
+        } catch (_: InterruptedIOException) {
+            null
+        }
+    }
+
+    /**
+     * Reads the list of the bucket now: checks the network and the repository, lists `x/`, fetches the segments not saved yet and merges. [progress] gets (parts
+     * saved, parts listed) as segments arrive (called on a background thread); [partial] gets the rows of what has arrived so far, at growing intervals (so the
+     * tiles show while a first read goes on), and is called on a background thread. Cancelling the caller stops it before the next request; the segments
+     * already fetched stay saved, so the next visit fetches only the rest.
+     */
+    suspend fun visit(
+        allowMetered: Boolean,
+        progress: (done: Int, total: Int) -> Unit = { _, _ -> },
+        partial: ((PackedRows) -> Unit)? = null,
+    ): Visit = withContext(Dispatchers.IO) {
+        try {
+            read(allowMetered, progress, partial)
+        } catch (_: InterruptedIOException) {
+            Visit.Closed
+        }
+    }
+
+    private suspend fun read(allowMetered: Boolean, progress: (Int, Int) -> Unit, partial: ((PackedRows) -> Unit)?): Visit {
+        val job = currentCoroutineContext().job
+        reader.gate(allowMetered)?.let { return stopped(it) }
+        val keyObjectMissing = when (val check = reader.check()) {
+            is CloudReader.RepoCheck.Ok -> check.keyObjectMissing
+            is CloudReader.RepoCheck.Refused -> return Visit.Refused(check.why)
+            CloudReader.RepoCheck.Unreachable -> return Visit.Unreachable(savedList { job.ensureActive() })
+            CloudReader.RepoCheck.Closed -> return Visit.Closed
+        }
+
+        // The listing, a page of up to 1,000 names a request. Nothing is dropped from the saved copies until all of it has come.
+        val objects = ArrayList<S3Object>()
+        try {
+            var token: String? = null
+            do {
+                job.ensureActive()
+                val page = reader.reads.list(X, LIST_PAGE, token)
+                objects += page.objects
+                token = page.next
+            } while (token != null)
+        } catch (e: IOException) {
+            return failed(e) { savedList { job.ensureActive() } }
+        }
+        // An object under x/ whose name is not a segment's is a stray: counted and never fetched.
+        val names = ArrayList<Pair<String, Long>>()
+        var strays = 0
+        for (o in objects) {
+            val name = o.key.removePrefix(X)
+            if (CloudIndex.segmentId(name) == null) strays++ else names += name to o.size
+        }
+        cache.retain(names.toMap())
+        val savedBefore = cache.manifest()?.savedAtMs ?: 0L
+        cache.remember(SegmentCache.Manifest(names, strays, savedBefore))
+        val distinct = names.distinctBy { it.first }
+        // A segment over the cap is not ours and is not fetched (it is unreadable, as a segment that is not there).
+        val todo = distinct.filter { (name, size) -> size <= SegmentCache.MAX_SEGMENT && !cache.has(name, size) }
+        val total = distinct.size
+        val done = AtomicInteger(total - todo.size)
+        progress(done.get(), total)
+
+        val queue = ConcurrentLinkedQueue(todo)
+        val memory = ConcurrentHashMap<String, ByteArray>()
+        val halt = AtomicReference<Halt?>(null)
+        val sizes = distinct.toMap()
+        val building = AtomicBoolean(false)
+        val nextPartial = AtomicInteger(maxOf(PARTIAL_FROM, done.get() * 3 / 2 + 1))
+        coroutineScope {
+            repeat(LANES) {
+                launch {
+                    while (halt.get() == null) {
+                        val (name, _) = queue.poll() ?: break
+                        job.ensureActive()
+                        reader.gate(allowMetered)?.let {
+                            halt.compareAndSet(null, Halt.Gate(it))
+                            return@launch
+                        }
+                        try {
+                            fetch(name, memory)
+                        } catch (e: IOException) {
+                            halt.compareAndSet(null, Halt.Failed(e))
+                            return@launch
+                        }
+                        val d = done.incrementAndGet()
+                        progress(d, total)
+                        // The rows of what has arrived, when it has grown by half since the last time: the whole merge costs as much as all of these together.
+                        if (partial != null && d < total && d >= nextPartial.get() && building.compareAndSet(false, true)) {
+                            try {
+                                val have = names.filter { (n, _) -> memory.containsKey(n) || cache.has(n, sizes.getValue(n)) }.map { it.first }
+                                val built = IndexMerge.build(have, { plainOf(it, memory) }, check = { job.ensureActive() })
+                                current = Snapshot(built.rows, memory)
+                                partial(built.rows)
+                                nextPartial.set(maxOf(d + 1, d * 3 / 2))
+                            } catch (_: InterruptedIOException) {
+                                halt.compareAndSet(null, Halt.Failed(InterruptedIOException("the reader is closed")))
+                                return@launch
+                            } finally {
+                                building.set(false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        when (val h = halt.get()) {
+            is Halt.Gate -> return stopped(h.why)
+            is Halt.Failed -> return failed(h.error) { savedList { job.ensureActive() } }
+            null -> Unit
+        }
+
+        val built = IndexMerge.build(names.map { it.first }, { plainOf(it, memory) }, strays, reader.lostIds, privateFolder) { job.ensureActive() }
+        val savedAt = now()
+        cache.remember(SegmentCache.Manifest(names, strays, savedAt))
+        current = Snapshot(built.rows, memory)
+        Log.i(TAG, "visit: ${names.size} segments, ${todo.size} fetched, ${built.stats.unreadable} unreadable, ${built.rows.size} rows")
+        return Visit.Done(built.rows, health(built, keyObjectMissing), savedAt, built.stats)
+    }
+
+    /** One segment fetched and saved sealed, exactly as it came (damaged or not: the bucket's answer is what is kept, and it is opened at the merge). */
+    private fun fetch(name: String, memory: MutableMap<String, ByteArray>) {
+        val bytes = try {
+            reader.reads.get(X + name, limit = SegmentCache.MAX_SEGMENT)
+        } catch (e: IOException) {
+            // The listing said a small object and it sent more than a segment can be: not ours, unreadable. Any other failure ends the visit.
+            if (e is S3Error && e.code == TOO_LARGE && !reader.closed) null else throw e
+        }
+        // A copy that cannot be kept (a full phone) is read from memory this visit.
+        if (bytes != null && !cache.save(name, bytes)) memory[name] = bytes
+    }
+
+    /** The plaintext of a segment: from memory or from the saved copy, opened with this phone's key; null when it is not there or does not open. A closed reader ends the read. */
+    private fun plainOf(name: String, memory: Map<String, ByteArray>): ByteArray? {
+        val sealed = memory[name] ?: cache.read(name) ?: return null
+        val id = CloudIndex.segmentId(name) ?: return null
+        return try {
+            reader.openSmall(CloudFormat.KIND_INDEX, id, sealed)
+        } catch (_: CloudCryptoException) {
+            null
+        }
+    }
+
+    private fun savedList(check: () -> Unit): Saved? {
+        val m = cache.manifest() ?: return null
+        if (m.savedAtMs == 0L) return null
+        val built = IndexMerge.build(m.names.map { it.first }, { plainOf(it, emptyMap()) }, m.strays, reader.lostIds, privateFolder, check)
+        current = Snapshot(built.rows, emptyMap())
+        return Saved(built.rows, health(built, false), m.savedAtMs)
+    }
+
+    private fun health(built: IndexMerge.Built, keyObjectMissing: Boolean) =
+        LibraryHealth(unreadable = built.stats.unreadable, gaps = built.stats.gaps, badLines = built.stats.badLines, lost = built.lost, keyObjectMissing = keyObjectMissing)
+
+    /** A visit that could not go on because of the network rule or the reader. */
+    private fun stopped(why: OpenWhy): Visit = when (why) {
+        OpenWhy.OFFLINE -> Visit.Offline(savedOrNull())
+        OpenWhy.NEEDS_METERED -> Visit.NeedsMetered(cache.bytes(), savedOrNull())
+        else -> Visit.Closed
+    }
+
+    private fun savedOrNull(): Saved? = try {
+        savedList {}
+    } catch (_: InterruptedIOException) {
+        null
+    }
+
+    /** What a failed request means to the screen: the end of the screen, a refusal of the bucket or the consent, or a bucket that did not answer ([unreachable] makes its saved list). */
+    private fun failed(e: IOException, unreachable: () -> Saved?): Visit {
+        val (why, refused) = CloudReader.reasonOf(e, reader.closed)
+        return when (why) {
+            OpenWhy.CLOSED -> Visit.Closed
+            OpenWhy.REFUSED -> Visit.Refused(checkNotNull(refused))
+            else -> Visit.Unreachable(unreachable())
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ names, on demand
+
+    /** The entry of [id] with its name and folder, as the merge of the bucket's index has it (its newest write, and the plaintext hash of the latest write that has one); null when the list does not name it. */
+    suspend fun entry(id: String): CloudEntry? = withContext(Dispatchers.IO) {
+        val snap = current ?: return@withContext null
+        snap.rows.where(id)?.let { readEntry(snap, it) }
+    }
+
+    /** The older copies of the file [id] is the newest of, newest first (an edit, a turn, a date or location change gives a file a new id and the old object stays). */
+    suspend fun olderCopies(id: String): List<CloudEntry> = withContext(Dispatchers.IO) {
+        val snap = current ?: return@withContext emptyList()
+        val row = snap.rows.indexOf(id)
+        if (row < 0) emptyList() else snap.rows.olderWhere(row).mapNotNull { readEntry(snap, it) }
+    }
+
+    private fun readEntry(snap: Snapshot, at: PackedRows.Where): CloudEntry? {
+        val entries = try {
+            listOf(at.seg, at.hashSeg).filter { it >= 0 }.distinct().sorted().flatMap { si ->
+                val plain = plainOf(snap.rows.segNames[si], snap.memory)?.let(CloudEntry.Companion::parseSegment)
+                plain?.entries?.filter { it.id == at.id } ?: emptyList()
+            }
+        } catch (_: InterruptedIOException) {
+            return null
+        }
+        // The same merge as the whole list, over the two segments that hold the winner and the hash: the same entry comes out.
+        return CloudEntry.merge(entries).firstOrNull()
+    }
+
+    /** "Clear saved copies": the saved list goes (the bucket is not touched); the next visit reads it again. */
+    fun clear() {
+        cache.clear()
+        current = null
+    }
+
+    companion object {
+        /** Segments fetched at the same time. */
+        const val LANES = 4
+        private const val X = "x/"
+        private const val LIST_PAGE = 1000
+        private const val PARTIAL_FROM = 4
+        private const val TOO_LARGE = "TooLarge"
+        private const val TAG = "LibraryIndex"
+    }
+}
