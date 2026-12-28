@@ -87,6 +87,11 @@ class AlbumHub internal constructor(
         if (items.isNotEmpty()) ask = AlbumAsk.Pick(items, onDone)
     }
 
+    /** "New album" from the Library tab: the name dialog, and an album with nothing in it yet (core-20). */
+    fun newAlbum() {
+        ask = AlbumAsk.NewAlbum(emptyList()) {}
+    }
+
     fun moveToFolder(items: List<MediaItem>, onDone: () -> Unit = {}) {
         if (items.isNotEmpty()) ask = AlbumAsk.Folder(items, move = true, onDone)
     }
@@ -158,7 +163,9 @@ class AlbumHub internal constructor(
 
     /** After the picker added [change] to [name]: the count and Undo (design 5.6 asks for "View"; the brief, Undo). */
     internal fun announceAdd(change: AlbumAdd, name: String) {
-        if (change.added.isEmpty()) {
+        if (change.added.isEmpty() && change.created) {
+            notify(AlbumText.created(name), UNDO) { undo(change) }
+        } else if (change.added.isEmpty()) {
             notify(AlbumText.alreadyIn(name))
         } else {
             notify(AlbumText.added(change.added.size, name), UNDO) { undo(change) }

@@ -44,7 +44,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Album
@@ -105,7 +104,7 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
             )
         }
         is AlbumAsk.NewAlbum -> NameDialog(
-            title = "New album",
+            title = AlbumText.NEW_ALBUM,
             label = "Album name",
             initial = remember(ask) { AlbumText.suggestName(ask.items, albums) },
             problem = { VirtualAlbums.nameProblem(it, albums) },
@@ -286,7 +285,7 @@ internal fun RenameOwnAlbumDialog(initial: String, problem: (String) -> String?,
 internal fun DeleteOwnAlbumDialog(name: String, count: Int, onDismiss: () -> Unit, onConfirm: () -> Unit) = AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("Delete “$name”?") },
-    text = { Text("The album goes. Its ${SizeFormat.items(count)} stay in ${AppInfo.NAME} and in their folders.") },
+    text = { Text(AlbumText.deleteBody(count)) },
     confirmButton = { TextButton(onClick = onConfirm) { Text(dotCase("Delete album")) } },
     dismissButton = { TextButton(onClick = onDismiss) { Text(dotCase("Cancel")) } },
 )

@@ -1,0 +1,50 @@
+package com.markfoundry.gallery.ui.open
+
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.w3c.dom.Element
+
+/**
+ * core-8: a photo another app opens with this app shows in a standalone viewer that Back closes to the sender. That holds
+ * only while the screen has no task affinity (a start in a new task gets a task of its own, not the app's) and the
+ * activity never hands the photo to the main screen (which would start the app's own task on top of the sender).
+ */
+class OpenWithTaskTest {
+    private val android = "http://schemas.android.com/apk/res/android"
+
+    private fun openWith(): Element {
+        val doc = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }.newDocumentBuilder().parse(File("src/main/AndroidManifest.xml"))
+        val activities = doc.getElementsByTagName("activity")
+        return (0 until activities.length).map { activities.item(it) as Element }
+            .single { it.getAttributeNS(android, "name") == ".ui.open.OpenWithActivity" }
+    }
+
+    @Test
+    fun theViewerHasNoTaskAffinityAndNoLaunchModeThatPullsAnotherTaskForward() {
+        val activity = openWith()
+        assertTrue("android:taskAffinity must be present and empty", activity.hasAttributeNS(android, "taskAffinity"))
+        assertEquals("", activity.getAttributeNS(android, "taskAffinity"))
+        // singleTask and singleInstance bring an existing task of the app to the front (and clear what is above the viewer).
+        assertFalse(activity.hasAttributeNS(android, "launchMode"))
+        assertFalse(activity.hasAttributeNS(android, "documentLaunchMode"))
+        assertFalse(activity.hasAttributeNS(android, "allowTaskReparenting"))
+        assertEquals("true", activity.getAttributeNS(android, "exported"))
+    }
+
+    @Test
+    fun theActivityNeverStartsTheMainScreenOrAnyOtherTask() {
+        val source = File("src/main/kotlin/com/markfoundry/gallery/ui/open/OpenWithActivity.kt").readLines()
+            .filterNot { it.trimStart().startsWith("*") || it.trimStart().startsWith("/*") }
+            .joinToString("\n") { it.substringBefore("//") }
+        assertNotNull(source)
+        for (banned in listOf("MainActivity", "startActivity", "FLAG_ACTIVITY", "PendingOpen", "TaskStackBuilder")) {
+            assertFalse("$banned in OpenWithActivity.kt", source.contains(banned))
+        }
+        assertFalse(File("src/main/kotlin/com/markfoundry/gallery/ui/open/PendingOpen.kt").exists())
+    }
+}

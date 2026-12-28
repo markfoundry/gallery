@@ -23,8 +23,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** "Moved 1 item to Trash", "Moved 3 items to Trash" (design 5.6). */
 fun trashMessage(count: Int): String = if (count == 1) "Moved 1 item to Trash" else "Moved $count items to Trash"
 
-/** "Added to Favorites" / "Removed from Favorites". */
-fun favoriteMessage(favorite: Boolean): String = if (favorite) "Added to Favorites" else "Removed from Favorites"
+/** "Added to Favourites" / "Removed from Favourites". */
+fun favoriteMessage(favorite: Boolean): String = if (favorite) "Added to Favourites" else "Removed from Favourites"
 
 /**
  * The snackbars that follow a change from a selection. Without media management a change goes through a system

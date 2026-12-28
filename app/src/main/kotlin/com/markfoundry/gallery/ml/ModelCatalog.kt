@@ -86,7 +86,7 @@ object ModelCatalog {
     val OCR = CatalogModel(
         id = "ppocr-v4",
         title = "Live Text model",
-        purpose = "Lets Live Text find and read the text in a photo. PP-OCRv4 detector and recognizer, ONNX by RapidOCR.",
+        purpose = "Lets Live Text find and read the text in a photo. PP-OCRv4 detector and recogniser, ONNX by RapidOCR.",
         licenceFile = "licence_apache_2_0",
         licenceName = "Apache License 2.0",
         dir = "models/ppocr-v4",

@@ -4,7 +4,6 @@ import com.markfoundry.gallery.data.MediaItem
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.ceil
 
@@ -32,7 +31,7 @@ object Trash {
             1 -> "1 day left"
             else -> "$left days left"
         }
-        return "$kind, deleted ${deleted.format(DateTimeFormatter.ofPattern("d MMMM", locale))}, $leftText"
+        return "$kind, deleted ${deleted.format(DatePatterns.formatter(DateSkeleton.DAY_MONTH_LONG, locale))}, $leftText"
     }
 
     /** The confirm dialog title: "Delete 12 items permanently?". */

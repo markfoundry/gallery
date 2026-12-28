@@ -425,8 +425,8 @@ object ActionText {
     fun progress(kind: BulkKind, done: Int, total: Int): String = when (kind) {
         BulkKind.TRASH -> "Moving $done of $total to Trash"
         BulkKind.RESTORE -> "Restoring $done of $total"
-        BulkKind.FAVORITE -> "Adding $done of $total to Favorites"
-        BulkKind.UNFAVORITE -> "Removing $done of $total from Favorites"
+        BulkKind.FAVORITE -> "Adding $done of $total to Favourites"
+        BulkKind.UNFAVORITE -> "Removing $done of $total from Favourites"
         BulkKind.DELETE -> "Deleting $done of $total"
         BulkKind.SHARE -> "Preparing $done of $total to share"
     }
@@ -435,7 +435,7 @@ object ActionText {
     fun couldNotAsk(kind: BulkKind): String = when (kind) {
         BulkKind.TRASH -> "Could not move to Trash. Try fewer items at once."
         BulkKind.RESTORE -> "Could not restore. Try fewer items at once."
-        BulkKind.FAVORITE, BulkKind.UNFAVORITE -> "Could not change Favorites. Try fewer items at once."
+        BulkKind.FAVORITE, BulkKind.UNFAVORITE -> "Could not change Favourites. Try fewer items at once."
         BulkKind.DELETE -> "Could not delete. Try fewer items at once."
         BulkKind.SHARE -> "Could not share. Try fewer items at once."
     }
@@ -450,8 +450,8 @@ object ActionText {
     fun stopped(kind: BulkKind, done: Int, total: Int): String? = when (kind) {
         BulkKind.TRASH -> "Moved $done of ${items(total)} to Trash"
         BulkKind.RESTORE -> "Restored $done of ${items(total)}"
-        BulkKind.FAVORITE -> "Added $done of ${items(total)} to Favorites"
-        BulkKind.UNFAVORITE -> "Removed $done of ${items(total)} from Favorites"
+        BulkKind.FAVORITE -> "Added $done of ${items(total)} to Favourites"
+        BulkKind.UNFAVORITE -> "Removed $done of ${items(total)} from Favourites"
         BulkKind.DELETE -> "Deleted $done of ${items(total)}"
         BulkKind.SHARE -> null
     }

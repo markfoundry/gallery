@@ -3,7 +3,6 @@ package com.markfoundry.gallery.domain
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -59,7 +58,7 @@ object StatsText {
     /** "22:00", or "10:00 PM" when the phone shows a 12 hour clock (as the viewer does). */
     fun hourLabel(hour: Int, is24Hour: Boolean = true, locale: Locale = Locale.getDefault()): String {
         val h = hour.coerceIn(0, 23)
-        return if (is24Hour) "%02d:00".format(Locale.ROOT, h) else DateTimeFormatter.ofPattern("h:mm a", locale).format(LocalTime.of(h, 0))
+        return DatePatterns.clock(is24Hour, locale).format(LocalTime.of(h, 0))
     }
 
     fun peakLine(hours: List<Int>, is24Hour: Boolean = true, locale: Locale = Locale.getDefault()): String? =
@@ -73,7 +72,7 @@ object StatsText {
     fun days(n: Int, locale: Locale = Locale.getDefault()): String =
         "${NumberFormat.getIntegerInstance(locale).format(n)} ${if (n == 1) "day" else "days"}"
 
-    fun day(epochDay: Long, locale: Locale = Locale.getDefault()): String = DateTimeFormatter.ofPattern(WITH_YEAR, locale).format(LocalDate.ofEpochDay(epochDay))
+    fun day(epochDay: Long, locale: Locale = Locale.getDefault()): String = DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale).format(LocalDate.ofEpochDay(epochDay))
 
     /** "10 Mar 2026", "10 Mar to 13 Mar 2026" or "30 Dec 2025 to 2 Jan 2026". */
     fun dayRange(first: Long, last: Long, locale: Locale = Locale.getDefault()): String {
@@ -81,7 +80,7 @@ object StatsText {
         val a = LocalDate.ofEpochDay(first)
         val b = LocalDate.ofEpochDay(last)
         if (a.year != b.year) return "${day(first, locale)} to ${day(last, locale)}"
-        return "${DateTimeFormatter.ofPattern(NO_YEAR, locale).format(a)} to ${day(last, locale)}"
+        return "${DatePatterns.formatter(DateSkeleton.DAY_MONTH, locale).format(a)} to ${day(last, locale)}"
     }
 
     /** What the camera details pass has done, or null when there is nothing to say (all read, or nothing to read). */
@@ -110,6 +109,4 @@ object StatsText {
         else "$f items have no usable capture date, so they are left out of the charts by date."
     }
 
-    private const val WITH_YEAR = "d MMM yyyy"
-    private const val NO_YEAR = "d MMM"
 }

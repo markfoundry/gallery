@@ -147,6 +147,7 @@ import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
+import com.markfoundry.gallery.ui.viewer.ViewerRestore
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
 import kotlinx.coroutines.launch
 import com.markfoundry.gallery.ui.audio.AudioEntry // formats
@@ -155,7 +156,6 @@ import com.markfoundry.gallery.ui.tags.rememberTagReconcile // tags
 import com.markfoundry.gallery.ui.backup.BackupEntry // usbbackup
 import com.markfoundry.gallery.ui.drives.DriveStart
 import com.markfoundry.gallery.ui.drives.DrivesEntry // usbbackup
-import com.markfoundry.gallery.ui.open.LibraryOpenRequests // formats
 import com.markfoundry.gallery.ui.stats.StatsEntry // statsblur
 import com.markfoundry.gallery.ui.freeup.FreeUpEntry // freeup
 import com.markfoundry.gallery.ui.freeup.FreedEntry // freeup
@@ -371,9 +371,15 @@ fun AppRoot(
         barHost.showBar()
     }
 
-    // The viewer's list can empty out (last photo trashed): leave it.
-    LaunchedEffect(session, route) {
-        if (session == null && route == Route.VIEWER) nav.popBackStack()
+    // The viewer's list can empty out (last photo trashed): leave it. After the process was killed the route comes back
+    // without its list: reopen it on the item it showed, or leave quietly when that item is gone (core-29).
+    LaunchedEffect(session, route, items) {
+        val saved = if (route == Route.VIEWER) runCatching { backStack?.savedStateHandle?.get<Long>(ViewerRestore.KEY) }.getOrNull() else null
+        when (val step = ViewerRestore.step(route == Route.VIEWER, session, vm.viewerOpened, saved, items)) {
+            is ViewerRestore.Step.Reopen -> vm.openViewer(step.session.items, step.session.index)
+            ViewerRestore.Step.Leave -> nav.popBackStack()
+            ViewerRestore.Step.Stay -> Unit
+        }
     }
     // A new screen starts with the bar showing.
     LaunchedEffect(route) { barHost.showBar() }
@@ -392,7 +398,6 @@ fun AppRoot(
                     LocalAlbumHub provides albumHub, // albums3
                     LocalTourTargets provides tourTargets,
                 ) {
-                    LibraryOpenRequests(items, ::open) // formats: "Open with" on a library photo or video
                     val fullScreen = route in Route.fullScreen
                     val onTab = Route.isTab(route)
                     val bottom = if (fullScreen || route in padsItsOwnBottom || route in padsItsOwnBottomWorldmap) PaddingValues() else PaddingValues(bottom = barHost.clearance)
@@ -613,9 +618,10 @@ private fun Routes(
                 screen(Route.HIDDEN_ALBUMS) {
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }
-                screen(Route.VIEWER) {
+                screen(Route.VIEWER) { entry ->
                     ViewerScreen(
                         vm, settings, onSettings, actions,
+                        onShown = { entry.savedStateHandle[ViewerRestore.KEY] = it },
                         onClose = {
                             vm.closeViewer()
                             nav.popBackStack()

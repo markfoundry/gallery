@@ -84,6 +84,7 @@ class SearchTest {
         assertEquals(listOf(3L), ids("video"))
         assertEquals(listOf(4L), ids("screenshots"))
         assertEquals(listOf(5L), ids("favorites"))
+        assertEquals("the UK spelling finds them too", listOf(5L), ids("favourites"))
         assertEquals(listOf(6L), ids("large"))
         assertEquals(7, ids("photos").size)
         // Photos and videos together means both.

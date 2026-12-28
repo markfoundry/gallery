@@ -103,11 +103,14 @@
         </activity-alias>
 
         <!-- formats: "Open with" for photos, videos and audio and share-in of photos and videos, from content: and
-             file: Uris. Reads only what the sender granted; never takes a persistable grant. -->
+             file: Uris. Reads only what the sender granted; never takes a persistable grant.
+             No task affinity: started from the sender's task it stays in it, started in a new task it gets one of its own
+             (never on top of the app's own task), so Back always shows the sender again (core-8). -->
         <activity
             android:name=".ui.open.OpenWithActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
-            android:exported="true">
+            android:exported="true"
+            android:taskAffinity="">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

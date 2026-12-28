@@ -7,7 +7,7 @@ enum class MediaKind(val label: String) {
     PHOTO("Photos"),
     VIDEO("Videos"),
     SCREENSHOT("Screenshots"),
-    FAVORITE("Favorites"),
+    FAVORITE("Favourites"),
     LARGE("Large files"),
 }
 

@@ -198,6 +198,7 @@ fun ViewerScreen(
     onEdit: ((MediaItem) -> Unit)? = null,
     onShowInFolder: ((String) -> Unit)? = null,
     onOpenVault: (() -> Unit)? = null, // blurfix2: the lock a covered page asks before it shows
+    onShown: (Long) -> Unit = {}, // core-29: the id of the item on screen, for the route to remember across a killed process
 ) {
     val session by vm.viewer.collectAsStateWithLifecycle()
     // Built with each load off the main thread: opening a photo in a large library does not index it again.
@@ -227,7 +228,7 @@ fun ViewerScreen(
         return
     }
 
-    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, items, liveById, settings, colors, actions, onClose, onEdit, onShowInFolder, onOpenVault)
+    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, items, liveById, settings, colors, actions, onClose, onEdit, onShowInFolder, onOpenVault, onShown)
 }
 
 /** What the user did that only shows its result after the library reloads (or a system dialog is confirmed). */
@@ -256,6 +257,7 @@ private fun ViewerContent(
     onEdit: ((MediaItem) -> Unit)?,
     onShowInFolder: ((String) -> Unit)?,
     onOpenVault: (() -> Unit)?,
+    onShown: (Long) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -309,7 +311,13 @@ private fun ViewerContent(
 
     // The shared element: the photo on screen is the one that flies back to its tile.
     val target = LocalSharedMediaTarget.current
-    LaunchedEffect(pager.settledPage, ids) { items.getOrNull(pager.settledPage)?.let { target.id = it.id } }
+    val shown by rememberUpdatedState(onShown)
+    LaunchedEffect(pager.settledPage, ids) {
+        items.getOrNull(pager.settledPage)?.let {
+            target.id = it.id
+            shown(it.id)
+        }
+    }
 
     var chrome by rememberSaveable { mutableStateOf(true) }
     val sheet = remember { InfoSheetState() }
@@ -943,7 +951,7 @@ private fun ViewerContent(
                     null
                 },
                 ToolbarAction(
-                    if (item.favorite) "Remove from Favorites" else "Add to Favorites",
+                    if (item.favorite) "Remove from Favourites" else "Add to Favourites",
                     if (item.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     { actions.setFavorite(listOf(item), !item.favorite) },
                     signal = item.favorite,

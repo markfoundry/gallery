@@ -101,8 +101,7 @@ class AppIconSwitcher(private val components: LauncherComponents) {
         /**
          * Called once from `GalleryApp.onCreate`: from then on EVERY activity of the app starting drops a switch that waits out its grace
          * ([DropPendingSwitchOnStart]). Not only MainActivity: `OpenWithActivity` is started by another app (a photo opened from a file
-         * manager, joining the gallery's task), and the timer would otherwise run under it and remove
-         * that task with the photo open in it.
+         * manager, in the sender's task or one of its own), and the timer would otherwise run under it.
          */
         fun watchActivityStarts(app: Application) = app.registerActivityLifecycleCallbacks(DropPendingSwitchOnStart(::cancelPendingSwitch))
 

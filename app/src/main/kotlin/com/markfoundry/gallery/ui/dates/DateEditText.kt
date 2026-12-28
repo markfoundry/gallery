@@ -4,9 +4,10 @@ import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.actions.DateSaveMode
 import com.markfoundry.gallery.actions.DateUndoOutcome
 import com.markfoundry.gallery.actions.DateWriteOutcome
+import com.markfoundry.gallery.domain.DatePatterns
+import com.markfoundry.gallery.domain.DateSkeleton
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /** The copy of "Change date and time" (design 5.10 and 5.6), kept free of Android so it can be tested. */
@@ -85,7 +86,9 @@ internal object DateEditText {
 
     /** The new date at the top of the single item's last step: "24 Dec 2026, 18:42". */
     fun at(ms: Long, zone: ZoneId, locale: Locale, is24Hour: Boolean): String =
-        DateTimeFormatter.ofPattern("d MMM yyyy, ${if (is24Hour) "HH:mm" else "h:mm a"}", locale).format(Instant.ofEpochMilli(ms).atZone(zone))
+        Instant.ofEpochMilli(ms).atZone(zone).let {
+            "${DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale).format(it)}, ${DatePatterns.clock(is24Hour, locale).format(it)}"
+        }
 
     /** Under "Write to the file" when [count] of [total] items keep no date in their file here ([DateFileRules]). */
     fun libraryOnly(count: Int, total: Int): String? = when {

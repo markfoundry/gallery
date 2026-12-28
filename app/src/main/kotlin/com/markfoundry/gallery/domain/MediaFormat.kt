@@ -4,7 +4,6 @@ import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.data.DateSource
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -133,16 +132,16 @@ object MediaFormat {
     /** Viewer title: "24 Dec 2026, 14:05", plus "estimated" when the date was not recorded by the camera. */
     fun title(ms: Long, source: DateSource, zone: ZoneId, locale: Locale, is24Hour: Boolean): String {
         if (ms <= 0 || source == DateSource.UNKNOWN) return "Date unknown"
-        val text = DateTimeFormatter.ofPattern("d MMM yyyy, ${if (is24Hour) "HH:mm" else "h:mm a"}", locale)
-            .format(Instant.ofEpochMilli(ms).atZone(zone))
+        val at = Instant.ofEpochMilli(ms).atZone(zone)
+        val text = "${DatePatterns.formatter(DateSkeleton.DAY_MONTH_YEAR, locale).format(at)}, ${DatePatterns.clock(is24Hour, locale).format(at)}"
         return if (source == DateSource.TAKEN || source == DateSource.SET) text else "$text · estimated"
     }
 
     /** Long form for the info sheet: "Thursday, 24 December 2026 · 14:05". */
     fun longDate(ms: Long, zone: ZoneId, locale: Locale, is24Hour: Boolean): String? {
         if (ms <= 0) return null
-        return DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy · ${if (is24Hour) "HH:mm" else "h:mm a"}", locale)
-            .format(Instant.ofEpochMilli(ms).atZone(zone))
+        val at = Instant.ofEpochMilli(ms).atZone(zone)
+        return "${DatePatterns.formatter(DateSkeleton.WEEKDAY_DAY_MONTH_YEAR_LONG, locale).format(at)} · ${DatePatterns.clock(is24Hour, locale).format(at)}"
     }
 
     /** Where the date came from, said plainly. */

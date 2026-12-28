@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Backup
@@ -81,6 +82,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -91,6 +93,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.markfoundry.gallery.ui.components.DOT_PILL_ALPHA
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
 import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
@@ -321,7 +325,12 @@ fun AlbumsTab(
             }
             fullSpan("map") { MapLibraryCard(mapData, onOpen = { onOpenRoute(Route.MAP) }, Modifier.padding(top = Spacing.s)) } // worldmap
             fullSpan("albums-header") {
-                AlbumsHeader(prefs.sort, showSort = arranged.visible.size > 1) { sort -> store.update { it.copy(sort = sort) } }
+                AlbumsHeader(
+                    prefs.sort,
+                    showSort = arranged.visible.size > 1,
+                    onNewAlbum = hub?.let { h -> { h.newAlbum() } }, // core-20: an album can be made here, not only from a selection
+                    onSort = { sort -> store.update { it.copy(sort = sort) } },
+                )
             }
             when {
                 loading -> items(tokens.albumColumns * 2, key = { "placeholder-$it" }, contentType = { "placeholder" }) { AlbumPlaceholder(itemMotion()) }
@@ -559,7 +568,7 @@ private fun Tools(
 }
 
 @Composable
-private fun AlbumsHeader(sort: AlbumSort, showSort: Boolean, onSort: (AlbumSort) -> Unit) {
+private fun AlbumsHeader(sort: AlbumSort, showSort: Boolean, onNewAlbum: (() -> Unit)?, onSort: (AlbumSort) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = Spacing.s), verticalAlignment = Alignment.CenterVertically) {
         // Dot: the section title in dot type (DESIGN-DOT 3.2, dot.header: "ALBUMS").
         if (LocalUiStyle.current.isDot) {
@@ -585,8 +594,14 @@ private fun AlbumsHeader(sort: AlbumSort, showSort: Boolean, onSort: (AlbumSort)
                 }
             }
         }
+        if (onNewAlbum != null) {
+            ToolbarIconButton(ToolbarAction(AlbumText.NEW_ALBUM, Icons.Outlined.Add, onNewAlbum), modifier = Modifier.testTag(NEW_ALBUM_TAG))
+        }
     }
 }
+
+/** The "+" beside Sort on the Library tab (the test tag of its button). */
+internal const val NEW_ALBUM_TAG = "library-new-album-btn"
 
 /**
  * An album in the Library grid: a square cover with the album corner, a "Pinned" pill, the name and count under it.

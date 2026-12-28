@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.albums
 
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.actions.FolderOutcome
 import com.markfoundry.gallery.actions.FolderTransfer
 import com.markfoundry.gallery.actions.MediaFolders
@@ -58,6 +59,16 @@ object FolderTargets {
 /** Copy for album and folder actions (design 5.6 and 5.46). */
 object AlbumText {
     fun items(n: Int): String = SizeFormat.items(n)
+
+    /** The Library's "+" and the name dialog's title. */
+    const val NEW_ALBUM = "New album"
+
+    /** After an album was made with nothing in it yet ("+" on the Library tab): "Created Goa trip". */
+    fun created(album: String): String = "Created $album"
+
+    /** The confirm before deleting an album of the user's own; one with nothing in it just goes (the "+" on the Library tab makes those). */
+    fun deleteBody(count: Int): String =
+        if (count <= 0) "The album goes." else "The album goes. Its ${SizeFormat.items(count)} stay in ${AppInfo.NAME} and in their folders."
 
     /** "Added 3 items to Goa trip". */
     fun added(n: Int, album: String): String = "Added ${items(n)} to $album"

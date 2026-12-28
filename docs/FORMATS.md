@@ -115,9 +115,12 @@ audio" page, its button asks again, and allowing lists the files.
 
 ## Open with, share-in and the picker
 
-- A single photo or video from MediaStore, while the app sees the whole library, opens in the library's own viewer
-  at its place (swipe through the library). Anything else opens in a standalone viewer that swipes only through
-  what was handed over, with Share and Open with another app; one audio file opens the audio player.
+- Whatever another app opens with the app, a library photo or video too, opens in a standalone viewer that swipes only
+  through what was handed over, with Share and Open with another app; one audio file opens the audio player. The screen has
+  no task affinity (manifest): started from the sender's task it stays in it, started in a new task (`am start`, a
+  notification) it gets a task of its own, never on top of the app's own task. Back closes it and shows the sender again.
+  It never hands the photo to the main screen (until 28 Dec 2026 a library photo did, and that pulled the app's own task to
+  the front: audit core-8).
 - The MIME type is the intent's when it is exact, else the provider's, else the file name's, else the file header's.
 - The app reads only what the sender granted; it never asks for a persistable grant. A Uri that cannot be read
   shows "This file is no longer available" with Close.
@@ -125,7 +128,7 @@ audio" page, its button asks again, and allowing lists the files.
   with EXTRA_ALLOW_MULTIPLE) and answer with their Uris and a one-time read grant only.
 - "Open with another app" from inside the app leaves the app's own entries out of the chooser.
 
-Emulator 35: a library photo opened through VIEW lands in the library viewer; with no library access and a read
+Emulator 35 (before 28 Dec 2026; a library photo then opened in the library viewer, see above): with no library access and a read
 grant, a GIF opened in the standalone viewer and played; without a grant the page said "This file is no longer
 available"; a SEND of one PNG opened the standalone viewer; `am start -a VIEW -t image/heic` offered the app in the
 system chooser, and the same damaged HEIC opened in the standalone viewer showed the damaged state; GET_CONTENT with
