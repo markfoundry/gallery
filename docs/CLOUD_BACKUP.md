@@ -679,11 +679,51 @@ the port (a shown row, another app's row, a publish that changes 0 or 2 rows, an
 gate, stop reasons, constraints and the order of its calls (read from the source, as `BackupSchedulerTest` does: WorkManager does not run on the JVM);
 the queue's keyless view and its one lock per file (a card's Stop waits for the worker's save); the sheet's refusals; the Stop using order. Every
 safety rule was mutation-checked (the code edited, a test seen red, the file restored from a copy): 23 mutants for the port, 33 for the worker,
-notices, queue and engine statuses, 14 for the caches, the forget order and the network mapping, all killed.
+notices, queue and engine statuses, 14 for the caches, the forget order and the network mapping, and 3 for an overwrite on a clash and the
+ledger's clear, all killed.
 
-### 13.4 What only a real bucket or phone can confirm
+### 13.4 What was seen on an emulator
+
+An emulator of its own (Android 15, API 35), the debug APK, photo, video and photo-location access granted, **no network**: the debug
+`RestoreHarnessActivity` seals synthetic files with the real format into files of the app's own and reads them back with the primitives `CloudChunks`
+uses (no client, no gateway; `CloudChunks` itself is checked on the JVM only), then runs the **real** engine and phone port into the emulator's
+MediaStore. Every row it made was this app's own and named `rh_`, and all were deleted after.
+
+- **Photo, PNG, video:** each was published with exactly the backed-up bytes (SHA-256 read back), in its own folder.
+- **`DATE_TAKEN` does not survive the publish.** The value the port gives the hidden row is kept while it is hidden and replaced by the publish scan:
+  a JPEG whose EXIF has a `DateTimeOriginal` but no `OffsetTimeOriginal`, and a PNG, came out with **no `DATE_TAKEN` at all** (also after a later
+  rescan), so a gallery that falls back to `DATE_MODIFIED` shows them **on the restore day**; an MP4 came out with the file's own creation time. An
+  update of `DATE_TAKEN` on the shown row changed nothing. **Proposed fix (measured, not built):** set the hidden file's modified time to the
+  original's (`File(DATA).setLastModified`, the app's own file through the system's file layer) before the publish. Then the scan took the photo's
+  EXIF date (Android trusts an EXIF date without an offset only near the file's time) and `DATE_MODIFIED` was the original's, both unchanged by a
+  rescan. The port reads `DATE_MODIFIED` after the publish, so the ledger row stays right either way; this needs a real phone too.
+- **`DATE_MODIFIED`** read back at the publish equalled the ledger row's modified time for every restored file, and a rescan did not move it.
+- **A name clash** gave `rh_clash (1).jpg`; the file that had the name kept its bytes. **A folder Android refuses** (`Android/data/...`) went to
+  `Pictures/Restored/Android/data/...`.
+- **The same photo already on the phone** (another folder, with location tags) was found by its bytes and left out: no new row, and a ledger row for
+  it. With photo-location access, a plain read and `setRequireOriginal` both gave the original bytes; `MediaStore.getRedactedUri` gave other bytes of
+  the same size, so the port's redacted view is a real one.
+- **Item 4 on the device:** the real backup engine over the real library (the harness's files only, through `BackupSelection`), with a target that
+  behaves as the bucket's (by id, the ledger believed) and counts uploads: of 7 files it would upload 1, the photo that was on the phone before under
+  the clashing name. The restored files and the one found by its bytes: nothing.
+- **A kill mid-file** (`kill -9` with 6 MiB synced, 7 MiB written): after the restart the hidden row was still hidden and this app's, its file 7 MiB
+  long (its `SIZE` column said 0), and it **opened `rw` in the new process**. The resume cut it to 6 MiB, hashed that part again, fetched the rest,
+  passed the hash and published that same row: no second row.
+- **No room:** an item larger than the free space ended "no room" with the space it needs, before any read and with no row made.
+- **The worker:** its notification (4128, channel `cloud_restore`) said "Restoring photos" and "0 of 1, 0 B of 14.9 MB", ongoing, with one action;
+  a run that ended with no screen of the app showing left 4129 "Restore done", "Restored 1."; Stop (the call the receiver makes) ended it as stopped,
+  work cancelled, no end notice. After a `kill -9` mid-run, **WorkManager started the process again by itself about 24 seconds later and ran the work
+  with attempt 1: the gate paused the queue, cancelled the work and read nothing.**
+- **Found:** after that rerun, WorkManager's restarted foreground service kept the old "Restoring photos" notification (still there a minute and a
+  half later) until the next restore took the foreground. No work ran under it. A fix (the gate's run taking the foreground for a moment, so the
+  service is released when the work ends) needs a device check, and is not built.
+- **Not seen:** a tap on the notification's own Stop (the receiver is not exported, so adb cannot send it), a foreground refused to a start from the
+  background, Android 15's `dataSync` limit.
+
+### 13.5 What only a real bucket or phone can confirm
 
 B2's ranged `GET` answers (`206` and an exact `Content-Range`, section 12: if B2 answers `200`, opening and restoring refuse loudly); video seeking
 and a 4 GiB restore over real latency; Android 15's `dataSync` limit ending a restore on a device, and whether `onTimeout` reaches the worker
 cleanly; a foreground start refused on a real Samsung; One UI's MediaStore (its renames, `DATE_TAKEN` after the publish scan, a pending row reopened
-after a kill); how long a 30-second wait for a run that will not leave is in practice.
+after a kill, the file-time fix of 13.4 through its file layer); whether the stale notification after a rerun happens on a phone; how long a
+30-second wait for a run that will not leave is in practice.
