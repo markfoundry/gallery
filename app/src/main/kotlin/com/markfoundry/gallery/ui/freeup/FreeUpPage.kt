@@ -87,8 +87,11 @@ data class FreeUpUi(
     val held: HeldResult? = null,
 )
 
-/** A result put aside for the confirm, with what goes with it, exactly as it was: the page is the Ready page while the confirm is up, and the result's own once it is cancelled. */
-data class HeldResult(val result: MoveResult, val moveFailed: Boolean, val putBack: PutBackNote?, val resultInTrash: Int)
+/**
+ * A result put aside for the confirm, with what goes with it, exactly as it was: the page is the Ready page while the confirm is up, and the result's own once it is cancelled.
+ * [result] is null for a put back's note alone (a put back that ended the result): the note comes back on the Ready page.
+ */
+data class HeldResult(val result: MoveResult?, val moveFailed: Boolean, val putBack: PutBackNote?, val resultInTrash: Int)
 
 /**
  * What "Put them back" said. [batch] ties it to the result it was said about (empty: the put back ended the result, and the words stay
@@ -209,16 +212,19 @@ object FreeUpPages {
         } else {
             // Try again asks the engine: a second tap while it does nothing, and the button looks it.
             val action = FreeUpText.refusalAction(refusal, ui.locationAsked)?.let { act(it, locale = locale, enabled = it != FreeUpAction.TRY_AGAIN || !ui.busy) }
-            // Two of them pass by themselves (a backup or an import finishing): a calm note, not a warning. Three are what is not set up yet
-            // (no drive, the cloud, a folder on the phone): nothing went wrong, so they are neutral too.
-            val tone = when (refusal) {
-                FreeUpRefusal.BACKUP_RUNNING, FreeUpRefusal.VAULT_IMPORT_OPEN -> NoteTone.INFO
-                FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.CLOUD_DESTINATION, FreeUpRefusal.ON_THIS_PHONE -> NoteTone.NEUTRAL
-                else -> NoteTone.WARNING
-            }
-            add(FreeUpBlock.Note(FreeUpText.refusal(refusal, ui.driveName), tone, listOfNotNull(action)))
+            add(FreeUpBlock.Note(FreeUpText.refusal(refusal, ui.driveName), refusalTone(refusal), listOfNotNull(action)))
         }
         addAll(standing(ui, locale, zone))
+    }
+
+    /**
+     * Two refusals pass by themselves (a backup or an import finishing): a calm note, not a warning. Three are what is not set up yet
+     * (no drive, the cloud, a folder on the phone): nothing went wrong, so they are neutral too.
+     */
+    private fun refusalTone(refusal: FreeUpRefusal): NoteTone = when (refusal) {
+        FreeUpRefusal.BACKUP_RUNNING, FreeUpRefusal.VAULT_IMPORT_OPEN -> NoteTone.INFO
+        FreeUpRefusal.NO_DESTINATION, FreeUpRefusal.CLOUD_DESTINATION, FreeUpRefusal.ON_THIS_PHONE -> NoteTone.NEUTRAL
+        else -> NoteTone.WARNING
     }
 
     private fun choose(ui: FreeUpUi, locale: Locale, zone: ZoneId): List<FreeUpBlock> = buildList {
@@ -432,7 +438,15 @@ object FreeUpPages {
                 MoveEnd.DECLINED, MoveEnd.STOPPED -> NoteTone.NEUTRAL
                 else -> NoteTone.WARNING
             }
-            add(FreeUpBlock.Note(ended, tone, endActions(r, s.verified, ui.busy, ui.refusal != null, locale)))
+            // The list could not be read is as much a refusal as a drive that is gone: the confirm cannot come up (the page is not Ready).
+            val refused = ui.refusal != null || ui.couldNotRead
+            val buttons = endActions(r, s.verified, ui.busy, refused, locale)
+            add(FreeUpBlock.Note(ended, tone, buttons))
+            // A move-again button that looks off says why, under the ending: the same line the Blocked page says.
+            if (refused && buttons.any { it.action != FreeUpAction.ALLOW_LOCATION }) {
+                val refusal = ui.refusal
+                add(if (refusal == null) FreeUpBlock.Note(FreeUpText.COULD_NOT_READ_LIST, NoteTone.WARNING) else FreeUpBlock.Note(FreeUpText.refusal(refusal, ui.driveName), refusalTone(refusal)))
+            }
         }
         // A move that threw has no counts to list: nothing of what it says is a figure of its own.
         // What waits for Android is what the journal holds now: after an Allow that landed, "has not answered" and "N are waiting" are false.
@@ -463,8 +477,9 @@ object FreeUpPages {
 
     /**
      * The button on an ending line that can be tried again: "Move to Trash" after a no, "Go on" after Stop, "Try again" when Android could
-     * not be asked. [refused]: the engine refuses the drive now (a backup running, the drive gone), so the confirm it opens cannot come up
-     * (the page is not Ready) and a tap would do nothing: the button looks off until the refusal is gone.
+     * not be asked. [refused]: the engine refuses the drive now (a backup running, an import open), or the list could not be read, so the
+     * confirm it opens cannot come up (the page is not Ready) and a tap would do nothing: the button looks off until the refusal is gone,
+     * and the page says why under the ending.
      */
     private fun endActions(r: MoveResult, verified: Int, busy: Boolean, refused: Boolean, locale: Locale): List<PageAction> {
         if (r.end == MoveEnd.LOCATION_ACCESS_LOST) return listOf(act(FreeUpAction.ALLOW_LOCATION, locale = locale, enabled = !busy))

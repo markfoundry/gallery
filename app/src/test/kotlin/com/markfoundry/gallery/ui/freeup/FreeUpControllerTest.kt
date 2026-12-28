@@ -804,6 +804,182 @@ class FreeUpControllerTest {
         assertEquals(after, engine.count("summary"))
     }
 
+    /** The confirm over [confirmOverAStoppedResult]'s result, Move tapped, and the engine answers with [answer]: the move has returned. */
+    private fun moveOverAStoppedResult(answer: MoveResult) {
+        confirmOverAStoppedResult()
+        engine.moveAnswer = { _, _, _ -> answer }
+        c.confirmMove()
+        waitFor("the move returned") { c.ui.value.move == null && !c.ui.value.busy }
+    }
+
+    @Test
+    fun aMoveRefusedAtItsStartGivesTheEarlierResultBackWithItsPutThemBackAndSaysWhy() {
+        // 200 are in Trash from m1. The drive is unplugged while the confirm is up (the offer does not look at it): Go on, then Move.
+        val refused = MoveResult(MoveEnd.DESTINATION_GONE)
+        moveOverAStoppedResult(refused)
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertEquals(FreeUpStep.RESULT, c.step)
+        assertTrue("its Put them back is still there", putBackIsOffered())
+        assertEquals(FreeUpText.moveEnded(refused, DRIVE, 0), c.ui.value.notice)
+        assertTrue(FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Note>().any { it.text == c.ui.value.notice })
+        assertNull(c.ui.value.held)
+        assertFalse(c.ui.value.confirming)
+        assertNull(c.ui.value.move)
+        // Put them back still works for m1's photos.
+        engine.putBackAnswer = 200
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("put back") { engine.calls.contains("putBack:m1") }
+    }
+
+    @Test
+    fun aMoveRefusedAtItsStartIsJudgedByTheJournalItReadsAfterwards() {
+        // The earlier photos left Trash while the move was refused: nothing is left to put back, so the result is not brought back.
+        confirmOverAStoppedResult()
+        engine.moveAnswer = { _, _, _ ->
+            engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, freed = 200, freedBytes = 1)
+            MoveResult(MoveEnd.BUSY)
+        }
+        // The first read after the move is the move's own, the second is the page's: by the second the result is judged by the first.
+        val seen = ArrayList<MoveResult?>()
+        engine.onSummary = { seen += c.ui.value.result }
+        c.confirmMove()
+        waitFor("the move returned") { c.ui.value.move == null && !c.ui.value.busy }
+        assertEquals(listOf(null, null), seen.takeLast(2))
+        assertNull(c.ui.value.result)
+        assertEquals(FreeUpStep.READY, c.step)
+        assertTrue("the answer is still said", c.ui.value.notice!!.contains("Another move or check"))
+    }
+
+    @Test
+    fun aMoveThatDidMoreThanBeRefusedReplacesTheEarlierResult() {
+        // Each of these made a batch, or moved, or left photos waiting: its own result is the page, and m1 is no longer the result shown.
+        val answers = listOf(
+            MoveResult(MoveEnd.DECLINED, notMoved = 9_590, batch = "m2"),
+            MoveResult(MoveEnd.STOPPED, moved = 3, movedBytes = 1, notMoved = 9_587),
+            MoveResult(MoveEnd.NO_ANSWER, waiting = 3),
+            MoveResult(MoveEnd.DONE, landedEarlier = 3),
+        )
+        for (answer in answers) {
+            moveOverAStoppedResult(answer)
+            assertEquals("$answer", answer, c.ui.value.result)
+            assertNull("$answer", c.ui.value.notice)
+            assertNull("$answer", c.ui.value.held)
+            c.dismiss()
+        }
+    }
+
+    @Test
+    fun aMoveThatThrewShowsItsOwnPageAndNotTheEarlierResult() {
+        confirmOverAStoppedResult()
+        engine.moveAnswer = { _, _, _ -> throw IllegalStateException("the move failed") }
+        c.confirmMove()
+        waitFor("the move returned") { c.ui.value.move == null && c.ui.value.moveFailed }
+        assertTrue(c.ui.value.moveFailed)
+        assertEquals(MoveEnd.NO_ANSWER, c.ui.value.result?.end)
+        assertNull(c.ui.value.notice)
+    }
+
+    @Test
+    fun aMoveRefusedAtItsStartWithNoEarlierResultIsItsOwnResult() {
+        openReady()
+        val refused = MoveResult(MoveEnd.DESTINATION_GONE, notMoved = 9_790)
+        engine.moveAnswer = { _, _, _ -> refused }
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null }
+        assertEquals(refused, c.ui.value.result)
+        assertNull(c.ui.value.notice)
+    }
+
+    @Test
+    fun cancelClosesTheConfirmOnlyAfterTheJournalIsReadAndWithWhatItRead() {
+        confirmOverAStoppedResult()
+        // The Trash was emptied while the confirm was up and nothing read the journal since.
+        engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1, freed = 200, freedBytes = 1)
+        val seen = ArrayList<FreeUpUi>()
+        engine.onSummary = { seen += c.ui.value }
+        c.cancelMove()
+        assertTrue("the journal was read twice: for the close, and by the read after it", seen.size >= 2)
+        // The first read is the close's own: the confirm is still up, so the page never shows the old result against the old figures.
+        assertTrue(seen[0].confirming)
+        assertEquals("m1", seen[0].held?.result?.batch)
+        assertNull(seen[0].result)
+        // The close used it: by the second read the result has been judged by what was read (it is let go, nothing is left in Trash).
+        assertFalse(seen[1].confirming)
+        assertNull(seen[1].result)
+        assertEquals(200, seen[1].summary.freed)
+        assertEquals(FreeUpStep.READY, c.step)
+    }
+
+    @Test
+    fun noMoveStartsAndNoSecondCancelReadsWhileACancelReadsTheJournal() {
+        confirmOverAStoppedResult()
+        // The read is a real hop on the phone, and the confirm is up during it: a tap on Move to Trash then, or a second Cancel (the dialog
+        // dismissed twice), must do nothing.
+        var fired = false
+        engine.onSummary = {
+            if (!fired) {
+                fired = true
+                assertTrue("the confirm is still up during the read", c.ui.value.confirming)
+                assertTrue("and the page is busy", c.ui.value.busy)
+                c.confirmMove()
+                c.cancelMove()
+            }
+        }
+        val before = engine.count("summary")
+        val moves = engine.count("move")
+        c.cancelMove()
+        assertEquals("no move was started", moves, engine.count("move"))
+        assertEquals("one read for the close and one after it", 2, engine.count("summary") - before)
+        assertFalse(c.ui.value.confirming)
+        assertFalse("busy is let go with the close", c.ui.value.busy)
+        assertEquals("m1", c.ui.value.result?.batch)
+    }
+
+    @Test
+    fun cancelWhoseJournalReadFailsStillClosesTheConfirmAndGivesTheResultBack() {
+        confirmOverAStoppedResult()
+        engine.throwOn += "summary"
+        c.cancelMove()
+        engine.throwOn.clear()
+        waitFor("closed") { !c.ui.value.confirming }
+        assertEquals("m1", c.ui.value.result?.batch)
+        assertNull(c.ui.value.held)
+    }
+
+    @Test
+    fun aPutBackNoteThatEndedTheResultComesBackWhenTheConfirmIsCancelled() {
+        openReady()
+        movesTo(MoveResult(MoveEnd.DONE, moved = 200, movedBytes = 1, changed = 2, batch = "m1"))
+        c.askMove()
+        c.confirmMove()
+        waitFor("the result") { c.ui.value.result != null && c.ui.value.resultInTrash >= 0 }
+        engine.putBackAnswer = 200
+        engine.putBackStill = 0
+        engine.summaryAnswer = aSummary(verified = 9_590, verifiedBytes = 1)
+        c.perform(FreeUpAction.PUT_BACK)
+        waitFor("the note") { c.ui.value.putBack != null && !c.ui.value.busy }
+        assertNull("it ended the result", c.ui.value.result)
+        val note = c.ui.value.putBack
+        // Move, then Cancel on Ready: the note that carries the changed warning is not lost.
+        c.perform(FreeUpAction.MOVE)
+        waitFor("the confirm") { c.ui.value.confirming }
+        assertNull(c.ui.value.putBack)
+        assertNotNull(c.ui.value.held)
+        assertNull(c.ui.value.held?.result)
+        c.cancelMove()
+        assertEquals(note, c.ui.value.putBack)
+        assertNull(c.ui.value.result)
+        assertNull(c.ui.value.held)
+        assertEquals(FreeUpStep.READY, c.step)
+        // And Done lets it go: it is not held for ever.
+        c.perform(FreeUpAction.MOVE)
+        waitFor("the confirm again") { c.ui.value.confirming }
+        c.dismiss()
+        assertNull(c.ui.value.held)
+        assertNull(c.ui.value.putBack)
+    }
+
     @Test
     fun aPutBackNoteThatSaysHowManyAreStillInTrashIsLeftBehindWhenTheTrashChangedMeanwhile() {
         openReady()
@@ -2106,7 +2282,7 @@ class FreeUpControllerTest {
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("not busy") { !c.ui.value.busy }
         assertNotNull("the result stays: 200 of the 400 were not the engine's to put back yet", c.ui.value.result)
-        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash.", c.ui.value.putBack?.text)
+        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash as they were moved.", c.ui.value.putBack?.text)
         assertTrue(FreeUpAction.PUT_BACK in FreeUpPages.of(c.ui.value, US, UTC).blocks.filterIsInstance<FreeUpBlock.Buttons>().single().secondary.map { it.action })
         // The second tap puts nothing back and the engine has settled nothing. The result stays, since what settles into Trash later
         // needs its button, and the button does nothing until the journal changes (each tap after that needs a change: it cannot loop).
@@ -2272,7 +2448,7 @@ class FreeUpControllerTest {
         engine.summaryAnswer = aSummary(inTrash = 0, moving = 200)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("not busy") { !c.ui.value.busy }
-        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash.", c.ui.value.putBack?.text)
+        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash as they were moved.", c.ui.value.putBack?.text)
         // Then Allow on the dialog still up: they settle into Trash, and nothing of the page vanishes with the note.
         engine.summaryAnswer = aSummary(inTrash = 200, inTrashBytes = 2_000, moving = 0)
         c.refresh()
@@ -2391,7 +2567,7 @@ class FreeUpControllerTest {
         engine.summaryAnswer = aSummary(inTrash = 0, moving = 200)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("not busy") { !c.ui.value.busy }
-        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash.", c.ui.value.putBack?.text)
+        assertEquals("Put back 200 items. Some photos are still being settled. Put them back again once they are in Trash as they were moved.", c.ui.value.putBack?.text)
         assertTrue(putBackButton()!!.enabled)
         c.perform(FreeUpAction.PUT_BACK)
         waitFor("the second put back") { engine.count("putBack:m1") == 2 && !c.ui.value.busy }

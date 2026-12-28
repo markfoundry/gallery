@@ -51,10 +51,26 @@ class FreeUpUiGuardTest {
         val screen = ui().single { it.first == "ui/freeup/FreeUpScreen.kt" }.second
         assertTrue(screen.contains("val moving = page.step == FreeUpStep.MOVING"))
         assertTrue(screen.contains("DisposableEffect(view, moving)"))
-        assertTrue(screen.contains("view.keepScreenOn = moving"))
-        assertTrue(screen.contains("onDispose { view.keepScreenOn = false }"))
+        // Written only while moving, and let go only by the effect that set it: the view is the activity's, shared with the viewer's keep-on.
+        assertTrue(screen.contains("if (moving) view.keepScreenOn = true"))
+        assertTrue(screen.contains("onDispose { if (moving) view.keepScreenOn = false }"))
         assertEquals("one place turns it on, one lets go", 2, Regex("""keepScreenOn\s*=""").findAll(screen).count())
         assertEquals("no other file of the screens holds the screen on", emptyList<String>(), ui().filter { it.first != "ui/freeup/FreeUpScreen.kt" && it.second.contains("keepScreenOn") }.map { it.first })
+    }
+
+    @Test
+    fun theButtonsColumnDrawsThePrimaryLastWhenThePageSaysSo() {
+        // Done is the accent of a clean result and the last of its buttons: with the flag ignored it would be drawn first, or not at all.
+        val screen = ui().single { it.first == "ui/freeup/FreeUpScreen.kt" }.second
+        val fn = screen.indexOf("private fun ButtonsColumn(")
+        assertTrue("ButtonsColumn exists", fn > 0)
+        val column = screen.substring(fn, SourceScan.close(screen, screen.indexOf('{', fn)))
+        val first = column.indexOf("if (!b.primaryLast) b.primary?.let { PrimaryButton(it, onAction) }")
+        val others = column.indexOf("for (a in b.secondary)")
+        val last = column.indexOf("if (b.primaryLast) b.primary?.let { PrimaryButton(it, onAction) }")
+        assertTrue("the primary is drawn first unless it is last", first in 0 until others)
+        assertTrue("and last when it is", others in 0 until last)
+        assertEquals("one draw each way, so the primary is never drawn twice", 2, Regex("""PrimaryButton\(it, onAction\)""").findAll(column).count())
     }
 
     @Test
