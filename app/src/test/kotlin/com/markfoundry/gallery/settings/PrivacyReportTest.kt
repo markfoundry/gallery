@@ -187,7 +187,15 @@ class PrivacyReportTest {
         assertEquals(PrivacyReport.Folder.CACHE, paths.getValue("cloud-open").folder)
         assertTrue("sealed as they came", paths.getValue("cloud-thumbs").what.contains("still encrypted") && paths.getValue("cloud-library").what.contains("still encrypted"))
         assertTrue("the open one is plain: it says so", paths.getValue("cloud-open").what.contains("decrypted"))
-        for (p in listOf("cloud-library", "cloud-thumbs", "cloud-open")) assertTrue(p, paths.getValue(p).what.contains("Stop using"))
+        for (p in listOf("cloud-library", "cloud-thumbs", "cloud-media", "cloud-open")) assertTrue(p, paths.getValue(p).what.contains("Stop using"))
+        // The saved copies (docs/CLOUD_BACKUP.md 13.9): in the cache, sealed, and the policy in the words the owner reads.
+        val media = paths.getValue("cloud-media")
+        assertEquals(PrivacyReport.Folder.CACHE, media.folder)
+        assertEquals(PrivacyReport.StoreGroup.TEMPORARY, media.group)
+        for (w in listOf("still encrypted", "never decrypted", "24 hours", "7 days", "last week", "2 GB", "1 GB free")) assertTrue(w, media.what.contains(w))
+        assertTrue("the cap is the thumbnails' now", paths.getValue("cloud-thumbs").what.contains("256 MB"))
+        assertFalse("a video's parts are held in memory, not here", paths.getValue("cloud-open").what.contains("video"))
+        assertTrue("the cap is a choice of cloud.json", paths.getValue("cloud.json").what.contains("saved copies"))
     }
 
     @Test

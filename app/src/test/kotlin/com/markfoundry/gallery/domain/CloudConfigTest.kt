@@ -13,9 +13,17 @@ class CloudConfigTest {
     fun aConfigRoundTripsAndKeepsNoSecret() {
         val json = config.withConsent(true).toJson()
         assertEquals(config.withConsent(true), CloudConfig.fromJsonObject(JSONObject(json)))
-        assertEquals(setOf("version", "provider", "host", "region", "bucket", "prefix", "consentHost", "consentBucket", "chargingOnly"), JSONObject(json).keys().asSequence().toSet())
+        assertEquals(setOf("version", "provider", "host", "region", "bucket", "prefix", "consentHost", "consentBucket", "chargingOnly", "savedCapBytes"), JSONObject(json).keys().asSequence().toSet())
         assertEquals(CloudConfig(), CloudConfig.fromJsonObject(null))
         assertTrue("charging only is on unless it was turned off", CloudConfig.fromJsonObject(JSONObject("{}")).chargingOnly)
+    }
+
+    @Test
+    fun theSavedCopiesCapRoundTripsAndAFileWithoutItOrWithNonsenseHasTheDefault() {
+        val five = config.copy(savedCapBytes = 5L shl 30)
+        assertEquals(five, CloudConfig.fromJsonObject(JSONObject(five.toJson())))
+        assertEquals(0L, CloudConfig.fromJsonObject(JSONObject("{}")).savedCapBytes)
+        assertEquals(0L, CloudConfig.fromJsonObject(JSONObject("""{"savedCapBytes":"many"}""")).savedCapBytes)
     }
 
     @Test

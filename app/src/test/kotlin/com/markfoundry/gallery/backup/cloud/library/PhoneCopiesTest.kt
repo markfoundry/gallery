@@ -1,0 +1,140 @@
+package com.markfoundry.gallery.backup.cloud.library
+
+import com.markfoundry.gallery.backup.LedgerFull
+import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.CloudRepo
+import com.markfoundry.gallery.backup.cloud.restore.FakeRestorePhone
+import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
+import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.gallery.domain.BackupSource
+import java.io.IOException
+import kotlin.random.Random
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/**
+ * The phone's own copy of a bucket object (docs/CLOUD_BACKUP.md section 13.9): found by the ledger (a restored file) or by the id a backup would give
+ * a library file now, then checked again (gone, edited, in Trash: not the object), and the same as LocalMatch's cheap tiers on random libraries.
+ */
+class PhoneCopiesTest {
+    private val keys = CloudKeys(CloudRepo.newMaster())
+    private val idOf: (BackupSource) -> String = { CloudKeys.hex(keys.id(it.key, it.sizeBytes, it.modifiedMs)) }
+    private val phone = FakeRestorePhone()
+    private val records = HashMap<String, BackupRecord>()
+    private var recordReads = 0
+
+    private fun copies(p: FakeRestorePhone = phone) = PhoneCopies(p, { recordReads++; HashMap(records) }, idOf) { "content://media/external/images/media/${it.mediaId}" }
+
+    private fun sourceOf(mediaId: Long): BackupSource = phone.sources().single { it.mediaId == mediaId }
+
+    private fun bytes(n: Int, size: Int = 100) = Random(n).nextBytes(size)
+
+    @Test
+    fun aFileABackupWouldFileUnderTheIdIsItsCopy() {
+        val row = phone.add("IMG_1.jpg", bytes(1))
+        val id = idOf(sourceOf(row.mediaId))
+        assertEquals("content://media/external/images/media/${row.mediaId}", copies().uriOf(id))
+        assertNull("another id", copies().uriOf("%064x".format(7)))
+    }
+
+    @Test
+    fun aRestoredFileIsFoundByItsLedgerRowThoughItsOwnIdIsAnother() {
+        // A restore gives a file today's modified time: its own id is not the object's, its ledger row names the object.
+        val row = phone.add("IMG_2.jpg", bytes(2), modifiedMs = 1_800_000_000_000L)
+        val s = sourceOf(row.mediaId)
+        val objectId = "%064x".format(42)
+        records[s.key] = BackupRecord(s.key, s.sizeBytes, s.modifiedMs, "o/$objectId", 1L)
+        assertEquals("content://media/external/images/media/${row.mediaId}", copies().uriOf(objectId))
+        // Edited since (another size or time): the ledger row is of the file as it was, so the object is not this file any more.
+        phone.edit(row.mediaId, bytes(3, size = 120), modifiedMs = 1_800_000_100_000L)
+        assertNull(copies().uriOf(objectId))
+    }
+
+    @Test
+    fun aFileThatWentOrChangedOrWentToTrashSinceTheLibraryWasReadIsNotTheObject() {
+        val row = phone.add("IMG_3.jpg", bytes(4))
+        val id = idOf(sourceOf(row.mediaId))
+        val c = copies()
+        assertEquals("content://media/external/images/media/${row.mediaId}", c.uriOf(id))
+        // The library was read once; each look reads the row again.
+        phone.item(row.mediaId).row = row.copy(modifiedMs = row.modifiedMs + 1000)
+        assertNull("its time changed", c.uriOf(id))
+        phone.item(row.mediaId).row = row.copy(sizeBytes = row.sizeBytes + 1)
+        assertNull("its size changed", c.uriOf(id))
+        phone.item(row.mediaId).row = row.copy(trashed = true)
+        assertNull("in Trash", c.uriOf(id))
+        phone.item(row.mediaId).row = row
+        assertEquals("back as it was", "content://media/external/images/media/${row.mediaId}", c.uriOf(id))
+        phone.items.remove(row.mediaId)
+        assertNull("gone", c.uriOf(id))
+    }
+
+    @Test
+    fun aLedgerThatCannotBeReadMeansNothingIsOnThePhoneNotAFailureOfTheScreen() {
+        val row = phone.add("IMG_5.jpg", bytes(6))
+        val id = idOf(sourceOf(row.mediaId))
+        val c = PhoneCopies(phone, { throw LedgerFull() }, idOf) { "content://media/external/images/media/${it.mediaId}" }
+        assertNull(c.uriOf(id))
+    }
+
+    @Test
+    fun aPhoneThatCannotBeAskedHasNothingOnItAndIsAskedOnceASession() {
+        val row = phone.add("IMG_4.jpg", bytes(5))
+        val id = idOf(sourceOf(row.mediaId))
+        phone.libraryFails = true
+        val c = copies()
+        assertNull(c.uriOf(id))
+        phone.libraryFails = false
+        assertNull("the failure holds for the session: one look at the library a session", c.uriOf(id))
+        // A row that cannot be read is not the file either.
+        val failing = object : FakeRestorePhone() {
+            override fun row(row: com.markfoundry.gallery.backup.cloud.restore.PhoneRow) = throw IOException("no answer")
+        }
+        val r2 = failing.add("IMG_5.jpg", bytes(6))
+        val id2 = idOf(failing.sources().single { it.mediaId == r2.mediaId })
+        assertNull(copies(failing).uriOf(id2))
+        // The ledger is read once a session too.
+        recordReads = 0
+        val once = copies()
+        repeat(5) { once.uriOf(id) }
+        assertEquals(1, recordReads)
+    }
+
+    @Test
+    fun aFileOfAPrivateFolderIsItsOwnCopyAsAnyOther() {
+        // The screens keep its tile and page covered whatever the source; the engine hands only its address, never its picture.
+        val row = phone.add("IMG_6.jpg", bytes(7), folder = "Pictures/Hidden/")
+        assertEquals("content://media/external/images/media/${row.mediaId}", copies().uriOf(idOf(sourceOf(row.mediaId))))
+    }
+
+    @Test
+    fun theTiersAreLocalMatchsCheapOnesOnRandomLibrariesAndLedgers() {
+        repeat(200) { round ->
+            val rnd = Random(round)
+            val p = FakeRestorePhone()
+            records.clear()
+            val n = 1 + rnd.nextInt(12)
+            repeat(n) { i ->
+                p.add(if (rnd.nextInt(4) == 0) "IMG_dup.jpg" else "IMG_$i.jpg", bytes(round * 100 + i, size = 10 + rnd.nextInt(3)), folder = if (rnd.nextBoolean()) "DCIM/Camera/" else "Pictures/", modifiedMs = 1_700_000_000_000L + rnd.nextInt(3) * 1000L)
+            }
+            val sources = p.sources()
+            val ids = HashSet<String>()
+            for (s in sources) {
+                ids += idOf(s)
+                when (rnd.nextInt(4)) {
+                    // A row as the file is now, of its own object or of another one (a restored file).
+                    0 -> records[s.key] = BackupRecord(s.key, s.sizeBytes, s.modifiedMs, "o/" + idOf(s), 1L)
+                    1 -> records[s.key] = BackupRecord(s.key, s.sizeBytes, s.modifiedMs, "o/%064x".format(round * 1000 + rnd.nextInt(5)), 1L)
+                    // A row of the file as it was before an edit.
+                    2 -> records[s.key] = BackupRecord(s.key, s.sizeBytes + 1, s.modifiedMs, "o/%064x".format(round * 1000 + 10 + rnd.nextInt(5)), 1L)
+                }
+            }
+            ids += records.values.map { it.destPath.removePrefix("o/") }
+            ids += List(3) { "%064x".format(rnd.nextLong(1, Long.MAX_VALUE)) }
+            val match = LocalMatch(p, HashMap(records), idOf)
+            val c = copies(p)
+            for (id in ids) assertEquals("round $round, $id", match.isHereCheaply(id), c.sourceOf(id) != null)
+        }
+    }
+}

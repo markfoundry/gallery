@@ -3,10 +3,18 @@ package com.markfoundry.gallery.backup.cloud.library
 import android.content.Context
 import android.content.ContextWrapper
 import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.net.FakeS3Server.Stored
 import java.io.File
+import kotlin.random.Random
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -18,9 +26,23 @@ import org.junit.rules.TemporaryFolder
 class CloudCachesTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    /** The cache folder, and a files folder beside it for `cloud.json` (the cap): a context with no files folder would read `cloud.json` from the working folder. */
     private fun contextOver(cache: File): Context = object : ContextWrapper(null) {
         override fun getApplicationContext(): Context = this
         override fun getCacheDir(): File = cache
+        override fun getFilesDir(): File = File(cache.parentFile, "files").apply { mkdirs() }
+    }
+
+    private val stamp = "e".repeat(64)
+
+    private fun id(n: Int) = "%064x".format(n)
+
+    /** One saved copy of [n] (a head and its one chunk) under [root], last opened at [openedMs], as an earlier process left it. */
+    private fun saved(root: File, n: Int, openedMs: Long) {
+        val length = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 10)
+        val s = SealedStore(root, stamp, { CachePolicy.DEFAULT_CAP }, { Long.MAX_VALUE / 4 }, { openedMs })
+        assertTrue(s.putHead(id(n), ByteArray(CloudChunks.HEAD), length, 0))
+        assertTrue(s.putChunk(id(n), 0, ByteArray(SealedStore.sealedLength(length, 0)), 0, SealedStore.sealedLength(length, 0)))
     }
 
     @Test
@@ -29,23 +51,35 @@ class CloudCachesTest {
         val c = contextOver(cache)
         assertEquals(File(cache, ThumbStore.DIR), CloudCaches.thumbsRoot(c))
         assertEquals(File(cache, ChunkCache.DIR), CloudCaches.openRoot(c))
-        assertFalse("the folders are not made before they are needed", CloudCaches.thumbsRoot(c).exists() || CloudCaches.openRoot(c).exists())
+        assertEquals(File(cache, SealedStore.DIR), CloudCaches.mediaRoot(c))
+        assertFalse("the folders are not made before they are needed", CloudCaches.thumbsRoot(c).exists() || CloudCaches.openRoot(c).exists() || CloudCaches.mediaRoot(c).exists())
         val free = CloudCaches.freeBytes(c)()
         assertTrue("a real value (a folder that does not exist would say 0)", free > 0)
         assertEquals(cache.usableSpace.toDouble(), free.toDouble(), (64L shl 20).toDouble())
     }
 
     @Test
-    fun forgettingRemovesBothFoldersAndNothingElseOfTheCache() {
+    fun forgettingRemovesEveryFolderAndNothingElseOfTheCacheAndAVideoStillOpenWritesNothingBack() {
         val cache = tmp.newFolder("cache")
         val c = contextOver(cache)
         File(CloudCaches.thumbsRoot(c), "stamp/" + "a".repeat(64)).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
         File(CloudCaches.openRoot(c), "b".repeat(32) + "/0").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
         val other = File(cache, "share/x.jpg").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(3)) }
+        // A session's store with an object open (a video playing) while Stop using runs.
+        val live = SealedStore.of(CloudCaches.mediaRoot(c), stamp, { CachePolicy.DEFAULT_CAP }, { Long.MAX_VALUE / 4 })
+        val length = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 10)
+        assertTrue(live.putHead(id(1), ByteArray(CloudChunks.HEAD), length, 0))
+        val lease = live.open(id(1))
         CloudCaches.forget(c)
         assertFalse(CloudCaches.thumbsRoot(c).exists())
         assertFalse(CloudCaches.openRoot(c).exists())
+        assertFalse(CloudCaches.mediaRoot(c).exists())
         assertTrue("another cache of the app stays", other.isFile)
+        // The video closes after: no index of the forgotten destination comes back, and nothing more is kept by that store.
+        lease.close()
+        assertFalse(live.putHead(id(2), ByteArray(CloudChunks.HEAD), length, 0))
+        assertFalse("nothing of the forgotten destination is written again", CloudCaches.mediaRoot(c).exists())
+        assertFalse("the next session has a store of its own", live === SealedStore.of(CloudCaches.mediaRoot(c), stamp, { 0 }, { 0 }))
     }
 
     @Test
@@ -53,16 +87,109 @@ class CloudCachesTest {
         val cache = tmp.newFolder("cache")
         val c = contextOver(cache)
         val left = File(CloudCaches.openRoot(c), "c".repeat(32) + "/0").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
+        val now = System.currentTimeMillis()
+        // The fresh one first: a write makes room by what has expired at its own time.
+        saved(CloudCaches.mediaRoot(c), 2, now)
+        saved(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
+        val old = File(CloudCaches.mediaRoot(c), "$stamp/${id(1)}")
+        assertTrue(old.isFile)
         CloudCaches.sweepAtStart(c)
         val until = System.currentTimeMillis() + 5_000
-        while (left.exists() && System.currentTimeMillis() < until) Thread.sleep(20)
+        while ((left.exists() || old.exists()) && System.currentTimeMillis() < until) Thread.sleep(20)
         assertFalse("what was left open is gone", left.exists())
+        assertFalse("a saved copy past its day is gone", old.exists())
+        assertTrue("one opened today stays", File(CloudCaches.mediaRoot(c), "$stamp/${id(2)}").isFile)
         // App start sweeps on a thread of its own, never on the main one.
         val app = SourceScan.code(SourceScan.files().first { it.first == "GalleryApp.kt" }.second)
         val create = app.substring(app.indexOf("override fun onCreate()"), app.indexOf("override fun onTrimMemory("))
         assertTrue(create.contains("CloudCaches.sweepAtStart(this)"))
         val sweep = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/library/CloudCaches.kt" }.second)
-        assertTrue(sweep.contains("Thread({ ChunkCache.sweepOnce(root) }"))
+        assertTrue(sweep.contains("background(\"cloud-cache-sweep\") {"))
+        assertTrue(sweep.contains("Thread(work, name)"))
+    }
+
+    @Test
+    fun aPhotoOpenedThroughTheScreensOriginalsIsSavedAndTheNextVisitOpensItOfflineWithNoRequestUntilItIsCleared() {
+        val c = contextOver(tmp.newFolder("cache"))
+        val rig = CloudRig(tmp.newFolder()).also { it.writeRepo() }
+        try {
+            val p = Random(3).nextBytes(3 * CloudChunks.CHUNK + 5)
+            rig.server.objects["o/" + id(1)] = Stored(CloudChunksTest.seal(rig.master, id(1), p), emptyMap())
+            val online = rig.reader()
+            val first = runBlocking { CloudCaches.originals(c, online) { p.size.toLong() }.photo(id(1), false) { _, _ -> } }
+            assertArrayEquals(p, (first as OpenResult.InMemory).bytes)
+            online.close()
+            assertTrue("kept sealed under the media folder", File(CloudCaches.mediaRoot(c), "${online.stamp}/${id(1)}").isFile)
+            assertEquals(1, CloudCaches.savedCopies(c).items)
+            val bucket = NoBucket(rig)
+            val offline = bucket.reader(online.stamp)
+            val again = runBlocking { CloudCaches.originals(c, offline) { p.size.toLong() }.photo(id(1), false) { _, _ -> } }
+            assertArrayEquals(p, (again as OpenResult.InMemory).bytes)
+            assertEquals("offline, from the saved copy: not one request", 0, bucket.calls.get())
+            // Clear saved copies: nothing is kept, and offline it no longer opens (still with no request).
+            CloudCaches.clearSavedCopies(c)
+            assertEquals(SealedStore.Saved(0, 0), CloudCaches.savedCopies(c))
+            val gone = runBlocking { CloudCaches.originals(c, offline) { p.size.toLong() }.photo(id(1), false) { _, _ -> } }
+            assertTrue("$gone", gone is OpenResult.Failed)
+            assertEquals(0, bucket.calls.get())
+            offline.close()
+        } finally {
+            rig.close()
+        }
+    }
+
+    @Test
+    fun aLibraryVisitDropsAnotherKeysCopiesAndWhatExpiredOnAThreadOfItsOwn() {
+        val c = contextOver(tmp.newFolder("cache"))
+        val rig = CloudRig(tmp.newFolder()).also { it.writeRepo() }
+        val now = System.currentTimeMillis()
+        saved(CloudCaches.mediaRoot(c), 2, now)
+        saved(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
+        val other = File(CloudCaches.mediaRoot(c), "f".repeat(64) + "/" + id(3)).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
+        val reader = NoBucket(rig).reader(stamp)
+        try {
+            CloudCaches.originals(c, reader) { null }
+            val expired = File(CloudCaches.mediaRoot(c), "$stamp/${id(1)}")
+            val until = System.currentTimeMillis() + 5_000
+            while ((expired.exists() || other.exists()) && System.currentTimeMillis() < until) Thread.sleep(20)
+            assertFalse("another key's copies went", other.parentFile!!.exists())
+            assertFalse("past its day", expired.exists())
+            assertTrue("within its day", File(CloudCaches.mediaRoot(c), "$stamp/${id(2)}").isFile)
+        } finally {
+            reader.close()
+            rig.close()
+        }
+    }
+
+    @Test
+    fun theCapIsTheOwnersChoiceInCloudJsonReadAtEveryUseAndANewOneSweepsAtOnce() {
+        val c = contextOver(tmp.newFolder("cache"))
+        val config = CloudStores.config(c)
+        val before = config.flow.value.savedCapBytes
+        try {
+            assertEquals(CachePolicy.capOrDefault(before), CloudCaches.capBytes(c))
+            val now = System.currentTimeMillis()
+            saved(CloudCaches.mediaRoot(c), 2, now)
+            saved(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
+            assertEquals("counted, not swept", 2, CloudCaches.savedCopies(c).items)
+            CloudCaches.setCapBytes(c, 5 * CachePolicy.GIB)
+            assertEquals(5 * CachePolicy.GIB, config.flow.value.savedCapBytes)
+            assertEquals(5 * CachePolicy.GIB, CloudCaches.capBytes(c))
+            assertEquals("a new cap sweeps at once: the copy past its day went", 1, CloudCaches.savedCopies(c).items)
+            for (bad in listOf(0L, -1L, 3 * CachePolicy.GIB, 11 * CachePolicy.GIB)) {
+                try {
+                    CloudCaches.setCapBytes(c, bad)
+                    fail("$bad")
+                } catch (_: IllegalArgumentException) {
+                }
+            }
+            assertEquals(5 * CachePolicy.GIB, CloudCaches.capBytes(c))
+            // Every store reads the cap again at each write and sweep (a value taken once would keep the old one).
+            val code = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/library/CloudCaches.kt" }.second)
+            assertTrue(code.contains("return { capBytes(app) }"))
+        } finally {
+            config.update { it.copy(savedCapBytes = before) }
+        }
     }
 
     @Test
@@ -72,8 +199,9 @@ class CloudCachesTest {
         }.map { it.first }
         assertEquals("a ThumbStore or CloudOriginals made elsewhere picks its own free space", emptyList<String>(), makers)
         val code = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/library/CloudCaches.kt" }.second)
-        assertTrue(code.contains("ThumbStore(reader, thumbsRoot(context), freeBytes = freeBytes(context))"))
-        assertTrue(code.contains("CloudOriginals(reader, openRoot(context), sizeOf, freeBytes(context))"))
+        assertTrue(code.contains("ThumbStore(reader, thumbsRoot(context), freeBytes = freeBytes(context), takenOf = takenOf, phone = phone(context, reader))"))
+        assertTrue(code.contains("CloudOriginals(reader, openRoot(context), sizeOf, freeBytes(context), store = store, phone = phone(context, reader))"))
+        assertTrue(code.contains("SealedStore.of(mediaRoot(context), reader.stamp, cap(context), freeBytes(context))"))
         assertTrue(code.contains("return { dir.usableSpace }"))
     }
 }

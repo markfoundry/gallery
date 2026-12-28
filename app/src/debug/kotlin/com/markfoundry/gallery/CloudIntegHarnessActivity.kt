@@ -9,7 +9,7 @@ import kotlin.concurrent.thread
 /**
  * The integration harness's switches (docs/CLOUD_BACKUP.md 13.6), for adb only (it needs DUMP): `seed` (a bucket sealed on the phone and a
  * destination set up for it; then the app opens on its Back up page through the real screens), `slow` (milliseconds before each read of an
- * original), `blur` (the harness folder marked blurred on the phone, `on` false to unmark), `report` (counts only) and `clean` (every file and
+ * original), `down` (every request fails as an unreachable bucket's, `on` false to end it), `blur` (the harness folder marked blurred on the phone, `on` false to unmark), `report` (counts only) and `clean` (every file and
  * row the harness made, its destination forgotten, its folder unmarked).
  */
 class CloudIntegHarnessActivity : ComponentActivity() {
@@ -23,6 +23,7 @@ class CloudIntegHarnessActivity : ComponentActivity() {
                 when (probe) {
                     "seed" -> IntegHarness.seed(app, intent.getIntExtra("photos", 60))
                     "slow" -> IntegHarness.slow(app, intent.getLongExtra("ms", 0L))
+                    "down" -> IntegHarness.down(app, intent.getBooleanExtra("on", true))
                     "blur" -> IntegHarness.blur(app, IntegHarness.FOLDER, intent.getBooleanExtra("on", true))
                     "report" -> IntegHarness.report(app)
                     "clean" -> IntegHarness.clean(app)

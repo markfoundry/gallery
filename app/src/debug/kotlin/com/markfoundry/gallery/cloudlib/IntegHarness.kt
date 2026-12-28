@@ -26,6 +26,7 @@ import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.S3Client
 import com.markfoundry.gallery.backup.cloud.SealingOutputStream
+import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.Link
@@ -78,6 +79,7 @@ object IntegHarness {
     private fun dir(c: Context) = File(c.applicationContext.filesDir, "integ-harness")
     private fun bucketDir(c: Context) = File(dir(c), "bucket")
     private fun slowFile(c: Context) = File(dir(c), "slow")
+    private fun downFile(c: Context) = File(dir(c), "down")
     private fun mark(c: Context) = File(dir(c), "on")
 
     fun on(c: Context): Boolean = mark(c).isFile
@@ -122,7 +124,7 @@ object IntegHarness {
         val stamp = keys.stamp(id)
         val reader = CloudReader(
             makeClient = { stop, tries ->
-                S3Client(BucketGateway(policy, MemBucket(bucketDir(app), config.bucket, slowFile(app)), consent, { credentials }, config.region), config.prefix, stop, maxTries = tries)
+                S3Client(BucketGateway(policy, MemBucket(bucketDir(app), config.bucket, slowFile(app), downFile(app)), consent, { credentials }, config.region), config.prefix, stop, maxTries = tries)
             },
             keys = keys, code = secrets.code, stamp = stamp, targetId = id, link = link, lostIds = CloudStores.state(app, stamp).lostIds(),
         )
@@ -229,6 +231,13 @@ object IntegHarness {
         Log.i(TAG, "slow: $ms ms a read of an original")
     }
 
+    /** The bucket down ([on]): every request fails as an unreachable bucket does, so what opens came from the phone's saved copies. */
+    fun down(c: Context, on: Boolean) {
+        dir(c).mkdirs()
+        if (on) downFile(c).writeText("down") else downFile(c).delete()
+        Log.i(TAG, "down: $on")
+    }
+
     /** What is on the phone now, counts only: the destination, the saved copies, the queue, the restored files. */
     fun report(c: Context) {
         val app = c.applicationContext
@@ -236,7 +245,7 @@ object IntegHarness {
         val queue = RestoreScheduler.queueFile(app)
         RestoreScheduler.refresh(app)
         Log.i(TAG, "report: mark ${on(app)}, cloud ${BackupStores.config(app).flow.value.isCloud}, key ${CloudStores.secrets(app).exists()}, served ${MemBucket.served.get()}")
-        Log.i(TAG, "report: saved list ${size(File(app.noBackupFilesDir, CloudStores.LIBRARY_DIR))} B, thumbs ${size(File(app.cacheDir, "cloud-thumbs"))} B, open ${size(File(app.cacheDir, "cloud-open"))} B, queue ${if (queue.isFile) queue.length() else -1} B")
+        Log.i(TAG, "report: saved list ${size(File(app.noBackupFilesDir, CloudStores.LIBRARY_DIR))} B, thumbs ${size(File(app.cacheDir, "cloud-thumbs"))} B, media ${size(File(app.cacheDir, "cloud-media"))} B (${CloudCaches.savedCopies(app).items} items), open ${size(File(app.cacheDir, "cloud-open"))} B, queue ${if (queue.isFile) queue.length() else -1} B")
         Log.i(TAG, "report: restore ${RestoreScheduler.state.value.status}, ${RestoreScheduler.state.value.restored} of ${RestoreScheduler.state.value.total}")
         for ((folder, rows) in rows(app).groupBy { it.first }) Log.i(TAG, "report: $folder ${rows.count { !it.second }} shown, ${rows.count { it.second }} hidden")
     }

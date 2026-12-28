@@ -336,19 +336,21 @@ class CloudOriginalsTest {
     }
 
     @Test
-    fun closingAVideoEndsItsFetchAndDeletesItsChunks() {
+    fun closingAVideoEndsItsFetchAndLetsGoOfItsChunks() {
         val p = plain(12 * c)
         val handle = video(originals(), put(1, p))
         handle.source.open()
         rig.server.inject(fault = Fault.Slow(20_000)) { it.headers["range"]?.startsWith("bytes=${chunkAt(4)}-") == true }
         handle.source.read(0, ByteArray(10), 0, 10)
         waitUntil("the window ahead is on its slow way") { chunkAt(4) in windowStarts() }
-        assertTrue("chunks are kept while it plays", files().isNotEmpty())
+        val source = handle.source as CloudOriginals.VideoSource
+        assertTrue("chunks are held while it plays", source.memoryBytes() > 0)
+        assertEquals("in memory only: a video's decrypted chunks never touch the disk", emptyList<File>(), files())
         val start = System.currentTimeMillis()
         handle.close()
         assertTrue(System.currentTimeMillis() - start < 2_000)
-        waitUntil("the window in flight ended with the video", ms = 3_000) { (handle.source as CloudOriginals.VideoSource).fetchIdle() }
-        waitUntil("the chunks are deleted") { files().isEmpty() }
+        waitUntil("the window in flight ended with the video", ms = 3_000) { source.fetchIdle() }
+        assertEquals("the chunks are let go", 0L, source.memoryBytes())
         assertEquals(OpenWhy.CLOSED, failure { handle.source.read(0, ByteArray(10), 0, 10) }?.why)
         assertEquals(OpenWhy.CLOSED, failure { handle.source.open() }?.why)
     }
@@ -397,21 +399,21 @@ class CloudOriginalsTest {
         val photo = photo(originals(inMemoryMax = c.toLong()), id) as OpenResult.Failed
         assertEquals(OpenWhy.NO_ROOM, photo.why)
         assertTrue(photo.needBytes > 0)
+        // A video needs no room on the phone: it plays from memory.
         val source = video(originals(), id).source
         source.open()
-        val e = failure { source.read(0, ByteArray(10), 0, 10) }
-        assertEquals(OpenWhy.NO_ROOM, e?.why)
-        assertTrue(e!!.needBytes > 0)
+        assertEquals(10, source.read(0, ByteArray(10), 0, 10))
     }
 
     @Test
-    fun aVideoNeedsRoomForTwoWindows() {
-        val id = put(1, plain(c))
-        free = ChunkCache.RESERVE_BYTES + CloudOriginals.MIN_VIDEO_CACHE - 1
-        val e = failure { video(originals(), id).source.open() }
-        assertEquals(OpenWhy.NO_ROOM, e?.why)
-        assertEquals(1L, e?.needBytes)
-        assertEquals("nothing was fetched", 0, rig.server.requests.size)
+    fun aVideoPlaysWithNoFreeSpaceAtAllAndNothingOfItTouchesTheDisk() {
+        val p = plain(9 * c + 5)
+        val id = put(1, p)
+        free = 0
+        val source = video(originals(), id).source
+        assertEquals(p.size.toLong(), source.open())
+        assertArrayEquals(p, readFrom(source, 0, 250_001))
+        assertEquals(emptyList<File>(), files())
     }
 
     @Test
@@ -462,10 +464,9 @@ class CloudOriginalsTest {
     }
 
     @Test
-    fun aFourGibibyteVideoPlaysAtAnyPartWithinItsCacheCap() {
+    fun aFourGibibyteVideoPlaysAtAnyPartWithinTheMemoryItMayHold() {
         val big = SyntheticOriginal(rig.master, id(9), 4L * 1024 * 1024 * 1024 + 123)
         sizes[id(9)] = big.size
-        free = ChunkCache.RESERVE_BYTES + CloudOriginals.MIN_VIDEO_CACHE
         val o = CloudOriginals(reader, openRoot, { sizes[it] }, { free }, fetchOf = { _, _ -> big })
         val source = video(o, id(9)).source as CloudOriginals.VideoSource
         assertEquals(big.size, source.open())
@@ -479,7 +480,7 @@ class CloudOriginalsTest {
             val n = source.read(at, buf, 0, 64)
             assertTrue("at $at", n > 0)
             assertArrayEquals("at $at", expected(at, n), buf.copyOf(n))
-            assertTrue("within the cap at $at: ${source.cachedBytes()}", source.cachedBytes() <= CloudOriginals.MIN_VIDEO_CACHE)
+            assertTrue("within the memory it may hold at $at: ${source.memoryBytes()}", source.memoryBytes() <= CloudOriginals.MEMORY_CHUNKS.toLong() * c)
         }
         assertEquals(3, source.read((1L shl 31) - 3, buf, 0, 64))
         assertEquals(-1, source.read(big.size, buf, 0, 64))

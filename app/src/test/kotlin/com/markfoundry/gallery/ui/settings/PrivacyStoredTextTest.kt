@@ -60,9 +60,10 @@ class PrivacyStoredTextTest {
             "heic-convert/single" to listOf("a conversion"),
             "cloud-state.json" to listOf("cloud backup's notes", "as long as it runs"),
             "drive-copy-request.json" to listOf("a backup", "copies and notes"),
-            // Phase 2: a restore's queue, the cloud library's kept thumbnails and what is open now.
+            // Phase 2: a restore's queue, the cloud library's kept thumbnails, its saved copies and what is open now.
             "cloud-restore.json" to listOf("copies and notes"),
             "cloud-thumbs" to listOf("copies and notes"),
+            "cloud-media" to listOf("copies and notes"),
             "cloud-open" to listOf("copies and notes"),
         ),
     )
