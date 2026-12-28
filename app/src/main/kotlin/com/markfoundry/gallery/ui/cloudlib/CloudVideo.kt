@@ -108,6 +108,27 @@ object CloudVideoBuffer {
  */
 object CloudVideoErrors {
     fun atOnce(error: Throwable?): Boolean = CloudViewerModel.chunkFailure(error)?.why.let { it == OpenWhy.OFFLINE || it == OpenWhy.NEEDS_METERED }
+
+    /** A failure to read the file: Media3's I/O codes (`PlaybackException.ERROR_CODE_IO_*`, 2000 to 2999), not its parsing or decoding ones. */
+    fun isRead(errorCode: Int): Boolean = errorCode in 2000..2999
+
+    /**
+     * What the player does after [error] (its [errorCode]): the phone's own file that could not be read (it went or changed) plays from the bucket
+     * at the same place; anything else stops with its reason. A decoding or format failure is the file's own, from the phone or checked from the
+     * bucket: it is "cannot play", never damage, and the bucket is not asked for the same bytes again.
+     */
+    fun after(fromPhone: Boolean, errorCode: Int, error: Throwable?): VideoStep {
+        if (fromPhone && isRead(errorCode)) return VideoStep.FromBucket
+        val failure = CloudViewerModel.chunkFailure(error)
+        return VideoStep.Stop(failure, unplayable = failure == null && !isRead(errorCode))
+    }
+}
+
+/** What the cloud player does after an error ([CloudVideoErrors.after]). */
+sealed interface VideoStep {
+    data object FromBucket : VideoStep
+
+    data class Stop(val failure: ChunkSourceException?, val unplayable: Boolean) : VideoStep
 }
 
 /** The phone's own file of a video (docs/CLOUD_BACKUP.md 13.9): only a content address of the phone's media library is played from the phone. */
@@ -194,7 +215,7 @@ class CloudVideoSource(private val sources: CloudVideoSources) : BaseDataSource(
  * own cache, with a client of its own per video that is closed with the handle. Only the settled page's video is loaded. A failure of the source
  * (a chunk that does not pass its check, an offline phone, mobile data not allowed) ends playback with its reason in [failure]; what played stays played.
  * A video whose own file is on this phone plays from that file ([ContentDataSource], a content address of the media library only), asking nothing of
- * the bucket; if that file fails, the bucket's copy plays from the same place.
+ * the bucket; if that file cannot be read, the bucket's copy plays from the same place (a format the player cannot decode stops, the bucket not asked).
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Stable
@@ -240,6 +261,14 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
     var fromPhone by mutableStateOf(false)
         private set
 
+    /** The phone's own file of the loaded video could not be read, so it plays from the bucket ([CloudViewerText.PHONE_VIDEO_OFFLINE] when that cannot be read either). */
+    var phoneFailed by mutableStateOf(false)
+        private set
+
+    /** The player cannot decode the loaded video (its format): it stopped, and the bucket was not asked again. */
+    var unplayable by mutableStateOf(false)
+        private set
+
     /** The loaded video's own tap for mobile data. */
     private var allowMeteredNow = false
 
@@ -257,14 +286,19 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
 
             override fun onPlayerError(error: PlaybackException) {
                 val id = loaded
-                // The phone's own file did not play (it went or changed meanwhile): the bucket's copy, from the same place.
-                if (fromPhone && id != null) {
-                    bind(id, allowMeteredNow, durationMs, phone = null, startMs = player.currentPosition.coerceAtLeast(0))
-                    return
+                when (val step = CloudVideoErrors.after(fromPhone && id != null, error.errorCode, error)) {
+                    // The phone's own file could not be read (it went or changed meanwhile): the bucket's copy, from the same place.
+                    VideoStep.FromBucket -> if (id != null) {
+                        bind(id, allowMeteredNow, durationMs, phone = null, startMs = player.currentPosition.coerceAtLeast(0))
+                        phoneFailed = true
+                    }
+                    is VideoStep.Stop -> {
+                        failure = step.failure
+                        unplayable = step.unplayable
+                        failed = true
+                        buffering = false
+                    }
                 }
-                failure = CloudViewerModel.chunkFailure(error)
-                failed = true
-                buffering = false
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -291,6 +325,7 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
             held = false
             failed = false
             failure = null
+            unplayable = false
             player.prepare()
             return
         }
@@ -302,6 +337,8 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
         renderedId = null
         failed = false
         failure = null
+        unplayable = false
+        phoneFailed = false
         buffering = false
         aspect = 0f
         positionMs = 0
@@ -333,6 +370,7 @@ class CloudPlayer(context: Context, private val library: CloudLibrary) {
         if (loaded == null || !failed) return
         failed = false
         failure = null
+        unplayable = false
         player.prepare()
     }
 

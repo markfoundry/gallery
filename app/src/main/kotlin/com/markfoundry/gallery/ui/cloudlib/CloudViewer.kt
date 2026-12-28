@@ -92,11 +92,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.markfoundry.gallery.backup.cloud.CloudEntry
-import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
 import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
 import com.markfoundry.gallery.backup.cloud.library.LibraryRows
 import com.markfoundry.gallery.backup.cloud.library.OpenResult
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.PhonePlace
 import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
 import com.markfoundry.gallery.settings.ViewerBackground
@@ -466,15 +464,18 @@ private fun CloudPhotoPage(
         }
         if (!isCurrent || image != null || !awake()) return@LaunchedEffect
         page = PhotoPage.Opening(0, facts.sizeBytes)
-        // The phone's own file first (docs/CLOUD_BACKUP.md 13.9): nothing is asked of the bucket for it; one that does not decode is the bucket's again.
-        library.originals.onPhone(id)?.let { uri -> decodePhone(context, uri, screenPx) }?.let { bitmap ->
+        // The phone's own file first (docs/CLOUD_BACKUP.md 13.9): nothing is asked of the bucket for it; one that does not decode is the bucket's again,
+        // and if that cannot be read either the page says the phone's copy cannot be shown (not "not saved on this phone").
+        val phoneUri = library.originals.onPhone(id)
+        phoneUri?.let { uri -> decodePhone(context, uri, screenPx) }?.let { bitmap ->
             image = bitmap
             page = PhotoPage.Shown
             return@LaunchedEffect
         }
         val result = library.originals.photo(id, allow) { done, total -> page = PhotoPage.Opening(done, total) }
         page = when (result) {
-            is OpenResult.Failed -> CloudViewerModel.noticeFor(result.why, result.refused, result.needBytes, false, facts.sizeBytes)?.let { PhotoPage.Notice(it) } ?: page
+            is OpenResult.Failed ->
+                CloudViewerModel.noticeFor(result.why, result.refused, result.needBytes, false, facts.sizeBytes, phoneCopy = phoneUri != null)?.let { PhotoPage.Notice(it) } ?: page
             is OpenResult.InMemory, is OpenResult.InCache -> {
                 // The engine's cache file goes whatever happens to the page (a swipe cancels this effect during the decode).
                 val bitmap = try {
@@ -549,12 +550,17 @@ private fun CloudPhotoPage(
 }
 
 /** The phone's own file of a photo ([uri], a content address) decoded at about the screen's size; null when it cannot be read or is not a picture. */
-private suspend fun decodePhone(context: android.content.Context, uri: String, screenPx: Int): ImageBitmap? = withContext(Dispatchers.IO) {
+private suspend fun decodePhone(context: android.content.Context, uri: String, screenPx: Int): ImageBitmap? = decodedOffMain {
+    val source = ImageDecoder.createSource(context.contentResolver, android.net.Uri.parse(uri))
+    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        decoder.setTargetSampleSize(sampleSizeFor(info.size.width, info.size.height, screenPx))
+    }.asImageBitmap()
+}
+
+/** What [decode] makes of a file of the phone, run off the main thread (an I/O thread); null when it cannot be read or is not a picture, in any way. */
+internal suspend fun <T : Any> decodedOffMain(decode: () -> T?): T? = withContext(Dispatchers.IO) {
     try {
-        val source = ImageDecoder.createSource(context.contentResolver, android.net.Uri.parse(uri))
-        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            decoder.setTargetSampleSize(sampleSizeFor(info.size.width, info.size.height, screenPx))
-        }.asImageBitmap()
+        decode()
     } catch (e: java.io.IOException) {
         null
     } catch (e: RuntimeException) {
@@ -669,11 +675,8 @@ private fun CloudVideoPage(
     }
     val notice = when {
         facts.lost -> CloudViewerModel.lostNotice()
-        loaded && player.failed -> {
-            val f = player.failure ?: ChunkSourceException(OpenWhy.DAMAGED)
-            // A video that played and stopped at a part not saved on this phone says so for that part.
-            CloudViewerModel.noticeFor(f.why, f.refused, f.needBytes, true, facts.sizeBytes, part = player.renderedId == id)
-        }
+        // A video that played and stopped at a part not saved on this phone says so for that part.
+        loaded && player.failed -> CloudViewerModel.videoNotice(player.failure, player.unplayable, player.phoneFailed, facts.sizeBytes, part = player.renderedId == id)
         else -> null
     }
 

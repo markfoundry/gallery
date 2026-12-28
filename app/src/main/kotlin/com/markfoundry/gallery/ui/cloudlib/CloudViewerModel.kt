@@ -47,8 +47,8 @@ data class ViewerFacts(
     val isPrivate: Boolean,
     val hasThumb: Boolean,
     val lost: Boolean,
-    /** The list says the file is on this phone: the page and its poster are asked of the phone first. */
-    val onPhone: Boolean = false,
+    /** The list says the file is on this phone, or does not know yet (null): the poster is asked of the phone first ([CloudThumbs.answer]). */
+    val onPhone: Boolean? = false,
 ) {
     companion object {
         /** An item neither the list nor the entries name: shown as missing, and nothing is asked of the bucket for it. */
@@ -56,17 +56,17 @@ data class ViewerFacts(
 
         /**
          * From the entry itself, when the list does not name the item (a viewer that came back after the process ended, before any list was read):
-         * the last check's verdict is not known, so it is not called lost. Private as the list's rows are: the backup's own flag, or its folder is
+         * the last check's verdict is not known, so it is not called lost, nor whether it is on this phone. Private as the list's rows are: the backup's own flag, or its folder is
          * marked private on this phone now ([folders]).
          */
         fun of(e: CloudEntry?, folders: PrivateFolders): ViewerFacts? = e?.let {
-            ViewerFacts(it.mime.startsWith("video/"), it.size, it.width, it.height, it.takenMs, it.privateFolder || folders.isMarked(it.folder), it.thumbnail, lost = false)
+            ViewerFacts(it.mime.startsWith("video/"), it.size, it.width, it.height, it.takenMs, it.privateFolder || folders.isMarked(it.folder), it.thumbnail, lost = false, onPhone = null)
         }
 
         fun of(rows: LibraryRows?, id: String): ViewerFacts? {
             val i = rows?.indexOf(id) ?: return null
             if (i < 0) return null
-            return ViewerFacts(rows.isVideo(i), rows.sizeBytes(i), rows.width(i), rows.height(i), rows.takenMs(i), rows.isPrivate(i), rows.hasThumb(i), rows.lost(i), rows.onPhone(i))
+            return ViewerFacts(rows.isVideo(i), rows.sizeBytes(i), rows.width(i), rows.height(i), rows.takenMs(i), rows.isPrivate(i), rows.hasThumb(i), rows.lost(i), CloudThumbs.phoneOf(rows, i))
         }
     }
 }
@@ -85,7 +85,8 @@ object CloudViewerModel {
     /**
      * The notice for a failure to open (a photo, or a video that stopped), or null when nothing is to be said ([OpenWhy.CLOSED]: the viewer was left).
      * [sizeBytes] is the file's size, for the mobile data question; [needBytes] how much more room it needs. [part]: a video that played and stopped
-     * at a part not saved on this phone (what is saved plays with no request; the rest needs the network).
+     * at a part not saved on this phone (what is saved plays with no request; the rest needs the network). [phoneCopy]: the file is on this phone but its
+     * copy there could not be shown, so offline is not "not saved on this phone".
      */
     fun noticeFor(
         why: OpenWhy,
@@ -95,6 +96,7 @@ object CloudViewerModel {
         sizeBytes: Long,
         locale: Locale = Locale.getDefault(),
         part: Boolean = false,
+        phoneCopy: Boolean = false,
     ): ViewerNotice? = when (why) {
         OpenWhy.CLOSED -> null
         OpenWhy.DAMAGED -> ViewerNotice(CloudViewerText.DAMAGED)
@@ -103,6 +105,8 @@ object CloudViewerModel {
         OpenWhy.OFFLINE -> ViewerNotice(
             when {
                 isVideo && part -> CloudViewerText.PART_OFFLINE
+                phoneCopy && isVideo -> CloudViewerText.PHONE_VIDEO_OFFLINE
+                phoneCopy -> CloudViewerText.PHONE_PHOTO_OFFLINE
                 isVideo -> CloudViewerText.VIDEO_OFFLINE
                 else -> CloudViewerText.PHOTO_OFFLINE
             },
@@ -137,6 +141,16 @@ object CloudViewerModel {
     fun lostNotice(): ViewerNotice = ViewerNotice(CloudViewerText.MISSING)
 
     /** The failure a player's error carries: a [ChunkSourceException] anywhere in its causes, or null. */
+    /**
+     * The notice of a video that stopped: [unplayable] (the player cannot decode it) has its own words and nothing to try; else the source's reason
+     * ([failure]; none: the copy did not pass its check), said for the [part] that stopped and for a [phoneCopy] that could not be played.
+     */
+    fun videoNotice(failure: ChunkSourceException?, unplayable: Boolean, phoneCopy: Boolean, sizeBytes: Long, part: Boolean): ViewerNotice? {
+        if (unplayable) return ViewerNotice(CloudViewerText.CANNOT_PLAY)
+        val f = failure ?: ChunkSourceException(OpenWhy.DAMAGED)
+        return noticeFor(f.why, f.refused, f.needBytes, true, sizeBytes, part = part, phoneCopy = phoneCopy)
+    }
+
     fun chunkFailure(error: Throwable?): ChunkSourceException? {
         var e = error
         var guard = 0
@@ -157,6 +171,11 @@ object CloudViewerText {
     const val PHOTO_OFFLINE = "This photo is not saved on this phone, and the phone is offline. Connect to the internet to open it."
     const val VIDEO_OFFLINE = "This video is not saved on this phone, and the phone is offline. Connect to the internet to play it."
     const val PART_OFFLINE = "Needs a connection to play this part."
+    // The file is on this phone, but its copy there could not be shown, and the bucket's cannot be read now: it is not "not saved".
+    const val PHONE_PHOTO_OFFLINE = "The copy of this photo on this phone cannot be shown, and the phone is offline. Connect to the internet to open the backup's copy."
+    const val PHONE_VIDEO_OFFLINE = "The copy of this video on this phone cannot be played, and the phone is offline. Connect to the internet to play the backup's copy."
+    /** A video whose bytes came in whole (from the phone or checked from the bucket) that this phone's player cannot decode: not damage. */
+    const val CANNOT_PLAY = "This phone cannot play this video's format."
     const val PART_METERED = "Needs your OK for mobile data to play this part."
     const val UNREACHABLE = "Could not reach the bucket."
     const val BAD_ANSWERS = "This bucket's answers cannot be used to open files."

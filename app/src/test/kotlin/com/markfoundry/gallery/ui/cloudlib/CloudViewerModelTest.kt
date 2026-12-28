@@ -93,6 +93,28 @@ class CloudViewerModelTest {
         assertEquals("a photo has no parts", notice(OpenWhy.OFFLINE)!!.text, CloudViewerModel.noticeFor(OpenWhy.OFFLINE, null, 0, false, 9_000_000, uk, part = true)!!.text)
     }
 
+    /**
+     * docs/CLOUD_BACKUP.md 13.10: a file that is on this phone but whose copy there could not be shown is never called "not saved on this phone" offline;
+     * a video the player cannot decode says so, with nothing to try; a video that stopped with no reason is the damaged copy as before.
+     */
+    @Test
+    fun aPhoneCopyThatCouldNotBeShownAndAFormatThePhoneCannotPlaySayWhatTheyAre() {
+        val photo = CloudViewerModel.noticeFor(OpenWhy.OFFLINE, null, 0, false, 9_000_000, uk, phoneCopy = true)!!
+        assertEquals("The copy of this photo on this phone cannot be shown, and the phone is offline. Connect to the internet to open the backup's copy.", photo.text)
+        assertEquals(NoticeAction.TRY_AGAIN, photo.action)
+        assertFalse(photo.text.contains("not saved"))
+        val video = CloudViewerModel.videoNotice(ChunkSourceException(OpenWhy.OFFLINE), unplayable = false, phoneCopy = true, sizeBytes = 9_000_000, part = false)!!
+        assertEquals("The copy of this video on this phone cannot be played, and the phone is offline. Connect to the internet to play the backup's copy.", video.text)
+        assertEquals(NoticeAction.TRY_AGAIN, video.action)
+        assertEquals(CloudViewerText.VIDEO_OFFLINE, CloudViewerModel.videoNotice(ChunkSourceException(OpenWhy.OFFLINE), false, phoneCopy = false, sizeBytes = 1, part = false)!!.text)
+        assertEquals("a part is a part either way", CloudViewerText.PART_OFFLINE, CloudViewerModel.videoNotice(ChunkSourceException(OpenWhy.OFFLINE), false, phoneCopy = true, sizeBytes = 1, part = true)!!.text)
+        val cannot = CloudViewerModel.videoNotice(null, unplayable = true, phoneCopy = true, sizeBytes = 1, part = true)!!
+        assertEquals("This phone cannot play this video's format.", cannot.text)
+        assertNull("nothing to try: the same bytes would fail the same way", cannot.action)
+        assertEquals(CloudViewerText.DAMAGED, CloudViewerModel.videoNotice(null, unplayable = false, phoneCopy = false, sizeBytes = 1, part = false)!!.text)
+        assertEquals("only offline changes for the phone's copy", notice(OpenWhy.UNREACHABLE)!!.text, CloudViewerModel.noticeFor(OpenWhy.UNREACHABLE, null, 0, false, 1, uk, phoneCopy = true)!!.text)
+    }
+
     @Test
     fun aBucketThatAnswersWrongOffersNothing() {
         val n = notice(OpenWhy.BAD_ANSWERS)!!
