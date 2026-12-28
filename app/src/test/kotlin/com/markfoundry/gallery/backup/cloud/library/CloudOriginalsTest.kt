@@ -298,6 +298,28 @@ class CloudOriginalsTest {
     }
 
     @Test
+    fun aFarSeekIsNotHeldUpByAnAbandonedWindowThatWaitsToBeAskedForAgain() {
+        // A client that really waits between two tries: the bucket asks for 30 seconds before the window ahead is asked for again.
+        val waiting = rig.reader(sleep = { Thread.sleep(it) })
+        try {
+            val p = plain(16 * c)
+            val source = video(CloudOriginals(waiting, openRoot, { sizes[it] }, { free }), put(1, p)).source
+            source.open()
+            rig.server.inject(fault = Fault.Status(503, "SlowDown", headers = mapOf("Retry-After" to "30"))) { it.headers["range"]?.startsWith("bytes=${chunkAt(4)}-") == true }
+            source.read(0, ByteArray(10), 0, 10)
+            waitUntil("the window ahead was refused and waits to be asked for again") { chunkAt(4) in windowStarts() }
+            Thread.sleep(200)
+            val start = System.currentTimeMillis()
+            val buf = ByteArray(100)
+            assertEquals(100, source.read(12L * c + 5, buf, 0, 100))
+            assertTrue("not held up by the abandoned window's wait: ${System.currentTimeMillis() - start} ms", System.currentTimeMillis() - start < 5_000)
+            assertArrayEquals(p.copyOfRange(12 * c + 5, 12 * c + 105), buf)
+        } finally {
+            waiting.close()
+        }
+    }
+
+    @Test
     fun aWaitForAWindowEndsWhenThePlayersThreadIsInterrupted() {
         val source = video(originals(), put(1, plain(4 * c))).source
         source.open()

@@ -17,6 +17,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.security.MessageDigest
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
@@ -45,10 +46,13 @@ class BucketReads internal constructor(private val s3: S3Client, private val can
 
     internal fun keyObject(): ByteArray? = guard { s3.getKeyObject() }
 
-    /** Closes this client's open connection and refuses every later request of it, for good (a video's seek far away makes a new one). */
+    /**
+     * Closes this client's open connection and refuses every later request of it, for good (a video's seek far away makes a new one). A wait it is
+     * in between two tries (a `Retry-After` of up to a minute) ends too, within a slice of it.
+     */
     fun cancel() {
-        s3.cancel()
         cancelled(this)
+        s3.cancel()
     }
 
     private inline fun <T> guard(block: () -> T): T = try {
@@ -91,7 +95,12 @@ class CloudReader internal constructor(
     /** A client of its own (one per opened video): cancelled with this session, or alone when [stop] says so or its [BucketReads.cancel] is called. */
     fun newReads(stop: () -> Boolean = { false }): BucketReads {
         if (closed) throw InterruptedIOException("the reader is closed")
-        val reads = BucketReads(makeClient({ closed || stop() }, INTERACTIVE_TRIES)) { extra.remove(it) }
+        // Its own stop too: a cancelled client that waits between two tries lets go of its thread at once, not when the wait ends.
+        val cancelled = AtomicBoolean(false)
+        val reads = BucketReads(makeClient({ closed || cancelled.get() || stop() }, INTERACTIVE_TRIES)) {
+            cancelled.set(true)
+            extra.remove(it)
+        }
         extra += reads
         // A close that ran between the look above and the add would miss it.
         if (closed) reads.cancel()
@@ -189,15 +198,27 @@ class CloudReader internal constructor(
     /** A whole small object (a thumbnail, a segment) of [kind] named by [id], opened into memory; [CloudCryptoException] when it does not open. */
     internal fun openSmall(kind: Int, id: ByteArray, bytes: ByteArray): ByteArray = withMaster { CloudSeal.open(it, kind, id, bytes) }
 
-    /** Ends the session when [job] ends (the screen's scope). */
+    /**
+     * Ends the session when [job] ends (the screen's scope). The job may end on the main thread (a screen that stops cancels it there): the session
+     * is closed at once (nothing more is asked of the bucket), and closing the connections and the wipe, which waits for a key in use, go to a
+     * thread of their own.
+     */
     fun closeWith(job: Job) {
-        job.invokeOnCompletion { close() }
+        job.invokeOnCompletion {
+            if (closed) return@invokeOnCompletion
+            closed = true
+            Thread({ release() }, "cloud-reader-close").apply { isDaemon = true }.start()
+        }
     }
 
-    /** Ends every request at once and for good, then wipes the keys and the code. */
+    /** Ends every request at once and for good, then wipes the keys and the code. On the caller's thread. */
     override fun close() {
         if (closed) return
         closed = true
+        release()
+    }
+
+    private fun release() {
         reads.cancel()
         for (r in extra) r.cancel()
         lock.write {
