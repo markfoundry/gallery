@@ -140,13 +140,14 @@ fun CloudLibraryScreen(
     BackHandler(enabled = selectMode && !selecting) { selectMode = false }
 
     val epoch by controller.epoch.collectAsStateWithLifecycle()
+    val wake = rememberReturns()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val loader = rememberCloudImageLoader(library.thumbs, allowMetered, epoch) { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) }
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
-    val source = remember(tiles, loader, paper, ink) {
-        tileSource(tiles, loader, paper, ink, onRestore = { asking = listOf(it) }, onInfo = { id -> nav.openViewer(tiles.ids, tiles.indexOfObject(id).coerceAtLeast(0)) })
+    val source = remember(tiles, loader, paper, ink, wake) {
+        tileSource(tiles, loader, paper, ink, wake, onRestore = { asking = listOf(it) }, onInfo = { id -> nav.openViewer(tiles.ids, tiles.indexOfObject(id).coerceAtLeast(0)) })
     }
     val gridSettings = remember(settings) { settings.copy(sortKey = SortKey.TAKEN) }
     val bar = LocalBarHost.current
@@ -356,6 +357,7 @@ private fun tileSource(
     loader: coil3.ImageLoader,
     paper: Int,
     ink: Int,
+    wake: Int,
     onRestore: (String) -> Unit,
     onInfo: (String) -> Unit,
 ): TileSource {
@@ -368,7 +370,7 @@ private fun tileSource(
             } else {
                 val thumb = CloudThumb(
                     rows.id(row), px, rows.isPrivate(row), rows.isVideo(row), rows.hasThumb(row), paper, ink,
-                    marks = CloudThumbs.marksOf(rows.onPhone(row), rows.lost(row)), older = rows.olderCount(row),
+                    marks = CloudThumbs.marksOf(rows.onPhone(row), rows.lost(row)), older = rows.olderCount(row), wake = wake,
                 )
                 data(thumb).memoryCacheKey(thumb.cacheKey).diskCachePolicy(CachePolicy.DISABLED)
             }

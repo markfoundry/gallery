@@ -10,8 +10,14 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.ImageLoader
 import coil3.asImage
 import coil3.decode.DataSource
@@ -42,7 +48,8 @@ import kotlinx.coroutines.withContext
  * [CloudThumbs.MARK_PHONE]) and [older] are drawn on the tile after the blur, as MediaGrid has no marks of its own. [paper] and [ink] are the
  * placeholder's colours (the theme's, as ARGB): all of these are part of the key, so a change of theme or of what is known draws the tile again.
  * [meteredOk]: this one picture may come over mobile data (the viewer's page whose own file the user allowed); not part of the key, as the
- * picture is the same.
+ * picture is the same. [wake]: how many times the screen came back after a stop. A tile asked while it was off got nothing, or the "not now"
+ * placeholder, which is never kept ([CloudThumbs.keep]), so the next [wake] asks again; a kept picture comes from memory, as the key is the same.
  */
 data class CloudThumb(
     val id: String,
@@ -55,6 +62,7 @@ data class CloudThumb(
     val marks: Int = 0,
     val older: Int = 0,
     val meteredOk: Boolean = false,
+    val wake: Int = 0,
 ) {
     val cacheKey: String
         get() = "cloud:$id@$sizePx" + (if (isPrivate) "~blur" else "") + (if (hasThumb) "" else "~none") + (if (marks != 0) "~m$marks" else "") +
@@ -89,7 +97,8 @@ class CloudThumbFetcher(
         // The lane is held for the request to the bucket only; a tile that scrolls away is cancelled here, in line or in flight.
         val result = CloudThumbs.fetch(data, gate, awake, source, allowMetered) ?: return null
         val bitmap = withContext(Dispatchers.Default) { made(result) } ?: return null
-        return ImageFetchResult(image = bitmap.asImage(), isSampled = false, dataSource = DataSource.NETWORK)
+        // A picture that is not kept is drawn but never written to the loader's memory cache (Coil skips an image that is not shareable).
+        return ImageFetchResult(image = bitmap.asImage(shareable = CloudThumbs.keep(result)), isSampled = false, dataSource = DataSource.NETWORK)
     }
 
     private fun made(result: ThumbResult): Bitmap? = try {
@@ -253,6 +262,12 @@ object CloudThumbs {
 
     private const val PLACEHOLDER_PX = 128
 
+    /**
+     * Whether a tile made of [result] may stay in the loader's memory: not the placeholder of "not now" ([ThumbResult.Unavailable]: offline, mobile
+     * data not allowed, the screen left while it was asked), which would stand for the picture for the rest of the visit. The others are the answer.
+     */
+    fun keep(result: ThumbResult): Boolean = result !is ThumbResult.Unavailable
+
     /** Requests to the bucket at once: 4 on an unmetered network, 2 on mobile data once the user allowed it. */
     fun lanes(allowMetered: Boolean): Int = if (allowMetered) 2 else 4
 
@@ -305,3 +320,18 @@ fun rememberCloudImageLoader(thumbs: ThumbSource, allowMetered: Boolean, epoch: 
 }
 
 private const val MEMORY_BYTES = 24L * 1024 * 1024
+
+/** How many times this screen came back after a stop (0 until the first): the [CloudThumb.wake] of its tiles. */
+@Composable
+fun rememberReturns(): Int {
+    var stopped by remember { mutableStateOf(false) }
+    var returns by remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { stopped = true }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) {
+        if (stopped) {
+            stopped = false
+            returns++
+        }
+    }
+    return returns
+}

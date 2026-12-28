@@ -300,7 +300,7 @@ fun CloudViewerScreen(
             // An entry of a private folder holds the secure window (no screenshot, a blank Recents card) while its page is on screen, as the Photos viewer does.
             if (facts.isPrivate) VaultSecureWindow()
             if (veil.covers(id, facts.isPrivate)) {
-                CoveredPage(id, facts, loader, onReveal = { if (veil.needsGate(id)) revealGate.request { veil.reveal(id) } else veil.reveal(id) })
+                CoveredPage(id, facts, loader, returns, onReveal = { if (veil.needsGate(id)) revealGate.request { veil.reveal(id) } else veil.reveal(id) })
                 return@HorizontalPager
             }
             val isCurrent = page == pager.currentPage
@@ -310,7 +310,7 @@ fun CloudViewerScreen(
                 if (facts.isVideo) player.bind(id, true)
             }
             if (facts.isVideo) {
-                CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, chrome, colors, { chrome = !chrome }, onAllow, nav.openBackup)
+                CloudVideoPage(library, loader, player, id, facts, isCurrent, allow, returns, chrome, colors, { chrome = !chrome }, onAllow, nav.openBackup)
             } else {
                 CloudPhotoPage(library, loader, id, facts, isCurrent, allow, returns, awake, if (isCurrent) zoom else null, ZoomLimits.doubleTapScale(doubleTapPercent), colors, { chrome = !chrome }, onAllow, nav.openBackup, onBack)
             }
@@ -385,13 +385,13 @@ private class EntryRead(val entry: CloudEntry?)
  * original is asked for, opened or played here; the thumbnail is always the blurred one.
  */
 @Composable
-private fun CoveredPage(id: String, facts: ViewerFacts, loader: coil3.ImageLoader, onReveal: () -> Unit) {
+private fun CoveredPage(id: String, facts: ViewerFacts, loader: coil3.ImageLoader, returns: Int, onReveal: () -> Unit) {
     val context = LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
-    val poster = remember(id, facts, paper, ink) {
-        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, isPrivate = true, facts.isVideo, facts.hasThumb, paper, ink)).build()
+    val poster = remember(id, facts, paper, ink, returns) {
+        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, isPrivate = true, facts.isVideo, facts.hasThumb, paper, ink, wake = returns)).build()
     }
     // The page's kind for its words ("Blurred video"); no name, folder or address of the file is in it.
     val item = remember(id, facts.isVideo) { CloudTiles.coverItem(id, facts.isVideo) }
@@ -439,8 +439,8 @@ private fun CloudPhotoPage(
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
     // A private entry is blurred here too until the photo itself has opened ("Opening one shows it"): the sharp thumbnail never goes into the cache.
-    val poster = remember(id, facts, paper, ink, allow) {
-        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, false, facts.hasThumb, paper, ink, meteredOk = allow)).build()
+    val poster = remember(id, facts, paper, ink, allow, returns) {
+        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, false, facts.hasThumb, paper, ink, meteredOk = allow, wake = returns)).build()
     }
     val state = zoom
     LaunchedEffect(state, image) {
@@ -607,6 +607,7 @@ private fun CloudVideoPage(
     facts: ViewerFacts,
     isCurrent: Boolean,
     allow: Boolean,
+    returns: Int,
     chrome: Boolean,
     colors: ViewerColors,
     onTap: () -> Unit,
@@ -620,8 +621,8 @@ private fun CloudVideoPage(
     val scheme = MaterialTheme.colorScheme
     val paper = scheme.surfaceContainerHigh.toArgb()
     val ink = scheme.onSurfaceVariant.toArgb()
-    val poster = remember(id, facts, paper, ink, allow) {
-        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, true, facts.hasThumb, paper, ink, meteredOk = allow)).build()
+    val poster = remember(id, facts, paper, ink, allow, returns) {
+        ImageRequest.Builder(context).data(CloudThumb(id, POSTER_PX, facts.isPrivate, true, facts.hasThumb, paper, ink, meteredOk = allow, wake = returns)).build()
     }
     val aspect = when {
         loaded && player.aspect > 0f -> player.aspect
