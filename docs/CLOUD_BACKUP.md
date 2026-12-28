@@ -985,7 +985,7 @@ a video plays from memory and from the sealed copies, and needs no free space to
 - An original is kept until it was last opened plus **24 hours**; one **taken in the last 7 days** until it was last opened plus **7 days**.
   "Of the last week" is judged at each look, not when it was opened: one that ages out falls back to its 24 hours. A date of 0 (not known) is
   never of the last week; a date in the future is, and is still bounded by the last open.
-- The store holds at most **the owner's cap** (1, 2, 5 or 10 GB; 2 GB to start) and never so much that the phone keeps less than **1 GB free**.
+- The store holds at most **the owner's cap** (1, 2, 5 or 10 GB, in decimal units as Android's storage settings count them; 2 GB to start) and never so much that the phone keeps less than **1 GB free**.
   What the store holds counts as room it may keep (`min(cap, saved + free - 1 GB)`): a bare `free - 1 GB` would shrink as the store fills and
   make it evict itself.
 - Over the cap: the expired go first, then the earliest to expire, then the least recently opened. **An object open now never goes.**
@@ -1028,8 +1028,9 @@ a video plays from memory and from the sealed copies, and needs no free space to
 
 - `CloudCaches.originals(context, reader, sizeOf)`, as the screens call it, hands the session's `CloudOriginals` the store of its stamp
   (`SealedStore.of`: one per stamp per process, so every screen and video shares what is open and what is kept) and the phone's copies;
-  `thumbs(context, reader, takenOf)` the same phone's copies and the rows' dates (none until the screens pass them). One `PhoneCopies` a
-  session, made at the first question, holding the session only weakly.
+  `thumbs(context, reader, takenOf)` the same phone's copies and the rows' dates (none until the screens pass them). One look at the phone a
+  session (`SessionPhone`), made at the first question and holding the session only weakly: the library is read once, the ledger once, and each
+  file's id is made once, for the copies and, through `CloudCaches.localMatch`, for the library's marks and Info.
 - **Sweeps.** A library visit (each `originals`) drops the copies of other stamps (another key or place: a Stop using cut short) and sweeps, on a
   thread of its own. App start sweeps each stamp's folder on its own: no key is at hand there, so none is known to be in use, and none removes
   another's (the store's first use no longer drops other stamps; a visit does).
@@ -1038,7 +1039,8 @@ a video plays from memory and from the sealed copies, and needs no free space to
   index back. **Clear saved copies** (`clearSavedCopies`) empties every store, which keeps again from the next open.
 - **The cap** is the owner's choice for this phone: `savedCapBytes` in `files/cloud.json` (0, or a value not offered: 2 GB), read again at every
   write and sweep. `setCapBytes` takes only 1, 2, 5 or 10 GB and sweeps at once; Change keeps it (`keepNewDestination`); Stop using resets
-  `cloud.json`, so the cap goes back to 2 GB with it, as "Only while charging" goes back on. `savedCopies` gives the counts ("N items, X MB").
+  `cloud.json`, so the cap goes back to 2 GB with it, as "Only while charging" goes back on. `savedCopies` gives the counts ("N items, X MB") of the destination in use only: it reads the
+  sealed key once to know its stamp, and the copies of any other key or place go then.
 - A ledger that cannot be read (`LedgerFull`) means nothing is on this phone, never a failure of the screen.
 
 **Privacy.** The kept files are ciphertext (useless without the key the app holds), in the cache folder (never backed up), stamped per key and
@@ -1097,6 +1099,34 @@ bucket down and the app started again, the same page reached 0:08 of 0:08 again 
 122,184 bytes. The `down` probe leaves Wi-Fi up, so the network rule would have let a request through: none was made. The harness's `clean`, which forgets the destination through
 `CloudStores.forget`, left no `cache/cloud-media` and no `cache/cloud-thumbs`. Not seen: the cap and the counts on a screen (no row yet), a
 sweep at start or after a day (the clock), Android taking the cache back, the phone's own copy shown (no screen asks `onPhone` yet).
+
+**The review round** (an independent review of 8c0b5564 found no wrong-byte path; these are its small fixes, each with a test that goes red
+without it).
+
+- **A clock set back.** A last open after now (opened while the clock ran ahead) counts as now, in the policy and written back by the store at
+  load and at every sweep: a copy is never kept for as long as the clock was wrong.
+- **Decimal sizes.** The caps, the 1 GB the store leaves free and the 256 MB of thumbnails are 10^9 and 10^6 bytes, so "2 GB" is what the phone's
+  storage settings call 2 GB (a cap saved in binary units by this branch earlier reads as the default).
+- **A video's close.** A window that finishes during the close never leaves a decrypted chunk in memory (`ended` is asked under the lock the close
+  clears under), and the close (on the main thread) never waits for the store: an open waits for the store's lock (its first load, a sweep)
+  without holding the lock the close takes, and a lease taken after the close is let go on a thread of its own.
+- **Deletes outside the registry's lock.** A library session asks for its store under the library's own lock, which the screens take on the main
+  thread: forgetting, clearing and dropping other stamps now only rename folders aside (`cloud-media/.gone-*`) under the registry's lock and
+  delete them after it; what a kill left aside goes at the next start sweep and is never taken for a stamp.
+- **An older head.** A reader still holding a head the object was read again past (`headAgain`) fails on the new head's chunks, which are good: a
+  chunk is dropped only while the head it failed under is the one kept. A sweep that changed nothing (a lease closed on an object the store
+  does not keep) writes no index.
+- **One look at the phone a session** (above). `BucketLibrary`'s own `match` (screens code) still makes its own: it can be
+  `CloudCaches.localMatch(app, reader)`, which shares the look.
+- **The counts** are the destination in use only, and the copies of another key or place (left by a kill between keeping a new key and the clear,
+  for one) go when counted or at the next visit.
+- **Tests added:** the clock set back (policy, this process and the next), decimal sizes, an index written only when something changed and written
+  again after a clock set right, an eviction and a map Android took, an older head's reader, folders set aside and deleted after the lock, leftovers
+  of a kill, the counts of the destination in use, one look at the phone a session and a failure asked again, a window that finishes during the
+  close, a close that never waits for the store and lets go a late lease, one object's bytes under another id's name (a chunk, then the whole file
+  and map: a miss offline, the right photo online), and the library's Clear with the saved copies (the thumbnails' clear alone leaves them;
+  `clearSavedCopies` empties them). 29 mutants of these fixes, 28 red; the one left (the start sweep's list taking a folder set aside for a stamp)
+  shows only when a visit sets one aside between that sweep's delete and its list, and then sweeps an empty store.
 
 **Only a phone can confirm.** A sparse file on One UI's file system (the bytes counted are the map's either way); Android taking back cache
 files under storage pressure while a video plays (a miss, fetched again); how much the last week's thumbnails save over real latency.

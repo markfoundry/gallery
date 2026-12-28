@@ -252,13 +252,12 @@ class SealedStoreTest {
         clock += 2 * HOUR_MS
         put(store(b), 2, chunks = 2)
         assertTrue("a store's first use leaves the other stamps alone", File(root, "$a/${id(1)}").isFile)
-        assertEquals("every stamp counted", SealedStore.Saved(2, 2L * CloudChunks.HEAD + 3L * step), SealedStore.savedAll(root, { cap }, { free }, { clock }))
         clock += DAY_MS - HOUR_MS
         SealedStore.sweepAll(root, { cap }, { free }, { clock })
         assertFalse("past its day", File(root, "$a/${id(1)}").exists())
         assertTrue("within its day, under another stamp", File(root, "$b/${id(2)}").isFile)
-        assertEquals(SealedStore.Saved(1, CloudChunks.HEAD + 2L * step), SealedStore.savedAll(root, { cap }, { free }, { clock }))
-        assertEquals(SealedStore.Saved(0, 0), SealedStore.savedAll(File(root, "none"), { cap }, { free }, { clock }))
+        assertEquals(SealedStore.Saved(1, CloudChunks.HEAD + 2L * step), shared(b).saved())
+        assertEquals(SealedStore.Saved(0, 0), shared(a).saved())
     }
 
     @Test
@@ -495,6 +494,28 @@ class SealedStoreTest {
     }
 
     @Test
+    fun theIndexFollowsWhatIsKeptTheTimeSetRightWhatWentAndWhatTheNextProcessFoundGone() {
+        val index = File(File(root, stamp), SealedStore.INDEX)
+        // The clock set back: the corrected time is written down, so the next process does not start the day again from its own now.
+        val right = clock
+        clock = right + 30 * DAY_MS
+        put(store(), 1, chunks = 1)
+        clock = right
+        store().sweep()
+        assertTrue(index.readText(), index.readText().lines().any { it.startsWith(id(1) + " ") && it.split(' ')[2] == "$right" })
+        clock = right + DAY_MS
+        val later = store()
+        later.sweep()
+        assertEquals(SealedStore.Saved(0, 0), later.saved())
+        assertFalse("what went is not in the index", index.readText().contains(id(1)))
+        // An object whose map Android took back: the next process writes an index without it.
+        put(later, 2, chunks = 1)
+        File(File(root, stamp), id(2) + ".map").delete()
+        store().sweep()
+        assertFalse(index.readText().contains(id(2)))
+    }
+
+    @Test
     fun aReaderOfAnOlderHeadDropsNothingOfTheHeadKeptNow() {
         val s = store()
         val length = put(s, 1, chunks = 2)
@@ -550,8 +571,8 @@ class SealedStoreTest {
         put(shared(b), 2, chunks = 1)
         val left = File(root, ".gone-123/" + a).apply { mkdirs() }
         File(left, id(1)).writeBytes(ByteArray(10))
-        assertEquals(1, SealedStore.savedAll(root, { cap }, { free }, { clock }).items)
         SealedStore.sweepAll(root, { cap }, { free }, { clock })
+        assertEquals(1, shared(b).saved().items)
         assertEquals(setOf(b), root.list()!!.toSet())
     }
 

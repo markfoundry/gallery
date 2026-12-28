@@ -493,15 +493,14 @@ class SealedStore(
             empty(root, trash, andRoot = false)
         }
 
-        /** App start (no key is at hand, so no stamp is known): each stamp's folder is swept on its own, none removes another's. Blocking. */
+        /**
+         * App start (no key is at hand, so no stamp is known): what a kill left set aside goes, then each stamp's folder is swept on its own, none
+         * removes another's. Blocking.
+         */
         fun sweepAll(root: File, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis) {
             root.listFiles()?.filter(::isTrash)?.forEach { it.deleteRecursively() }
             stampsOf(root, capBytes, freeBytes, now).forEach { it.sweep() }
         }
-
-        /** What every stamp under [root] keeps. Blocking. */
-        fun savedAll(root: File, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis): Saved =
-            stampsOf(root, capBytes, freeBytes, now).map { it.saved() }.fold(Saved(0, 0)) { a, b -> Saved(a.items + b.items, a.bytes + b.bytes) }
 
         /**
          * What [stamp]'s destination keeps, for the screens ("N items, X MB saved on this phone"): the copies of any other key or place are not counted,
@@ -512,6 +511,7 @@ class SealedStore(
             return of(root, stamp, capBytes, freeBytes, now).saved()
         }
 
+        /** The folder a visit sets aside between the start sweep's delete and this list is never taken for a stamp. */
         private fun stampsOf(root: File, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long): List<SealedStore> = synchronized(stores) {
             root.listFiles()?.filter { it.isDirectory && !isTrash(it) }?.map { of(root, it.name, capBytes, freeBytes, now) }.orEmpty()
         }
