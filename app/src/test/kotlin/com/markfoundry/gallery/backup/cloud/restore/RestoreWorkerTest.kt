@@ -4,11 +4,14 @@ import androidx.work.NetworkType
 import androidx.work.WorkInfo
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.library.LibraryRow
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.ListRows
 import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import java.io.File
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -239,9 +242,11 @@ class RestoreWorkerTest {
 
     private val ok = RestoreFacts(seesEverything = true, readsOriginals = true, freeBytes = 64L shl 30, backupActive = false, restoreQueued = false)
 
+    private fun chosen(vararg e: CloudEntry) = runBlocking { RestoreFacts.chosen(e.map { it.id }, null) { id -> e.firstOrNull { it.id == id } } }
+
     @Test
     fun theSheetCountsAndRefusesMostUrgentFirst() {
-        val entries = listOf(entry(1, 1000), entry(2, 2000, "video/mp4"), entry(3, 3000))
+        val entries = chosen(entry(1, 1000), entry(2, 2000, "video/mp4"), entry(3, 3000))
         val c = RestoreFacts.check(entries, ok)
         assertEquals(2, c.photos)
         assertEquals(1, c.videos)
@@ -255,6 +260,31 @@ class RestoreWorkerTest {
         assertTrue(RestoreFacts.check(entries, ok.copy(freeBytes = edge)).allowed)
         assertEquals(listOf(RestoreRefusal.NO_ROOM), RestoreFacts.check(entries, ok.copy(freeBytes = edge - 1)).refusals)
         assertFalse("nothing chosen is nothing to restore", RestoreFacts.check(emptyList(), ok).allowed)
+    }
+
+    @Test
+    fun selectAllOfALibraryMostlyOnThePhoneCountsFromTheRowsAndNeedsRoomOnlyForTheRest() {
+        // 18,000 items of 5.4 MB (96 GB), 17,000 of them marked on this phone by the cheap checks; 21 GB free.
+        val rows = ListRows(List(18_000) { n -> LibraryRow("%064x".format(n + 1), 1_700_000_000_000 - n, 5_400_000, if (n % 10 == 0) "video/mp4" else "image/jpeg", onPhone = n >= 1_000) })
+        val older = entry(99_999, 7_000)
+        var asked = 0
+        val ids = (0 until 18_000).map { rows.id(it) } + older.id
+        val picked = runBlocking { RestoreFacts.chosen(ids, rows) { id -> asked++; older.takeIf { it.id == id } } }
+        assertEquals("only the id the rows do not hold (an older copy) is looked up", 1, asked)
+        val c = RestoreFacts.check(picked, ok.copy(freeBytes = 21L shl 30))
+        assertEquals(18_001, c.count)
+        assertEquals(1_800, c.videos)
+        assertEquals(17_000, c.alreadyHere)
+        assertEquals("the files not on the phone, and the older copy", 1_000 * 5_400_000L + 7_000, c.bytes)
+        assertTrue("room for those: Restore is on", c.allowed)
+        // Everything chosen is on the phone: the sheet's "all here" case.
+        val here = runBlocking { RestoreFacts.chosen((1_000 until 18_000).map { rows.id(it) }, rows) { null } }
+        val all = RestoreFacts.check(here, ok.copy(freeBytes = 0))
+        assertEquals(all.count, all.alreadyHere)
+        assertEquals(0L, all.bytes)
+        // The screens hand the rows they show to the queue.
+        val queue = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/restore/PhoneRestoreQueue.kt" }.second)
+        assertTrue(queue.contains("val chosen = RestoreFacts.chosen(ids, rows(), details)"))
     }
 
     // ------------------------------------------------------------------------------------------------------------- forgetting

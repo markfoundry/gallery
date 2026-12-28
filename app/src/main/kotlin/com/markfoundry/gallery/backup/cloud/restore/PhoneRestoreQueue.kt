@@ -5,6 +5,7 @@ import androidx.work.WorkManager
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
+import com.markfoundry.gallery.backup.cloud.library.LibraryRows
 import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
 import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
@@ -16,10 +17,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
 /**
- * The phone's one restore queue for the screens ([RestoreQueue]): the sheet's check, and the taps, which go to [RestoreScheduler]. [details] is the
- * cloud library's list (`CloudLibrary.details`): the only place sizes and kinds come from. The state is the process's one ([RestoreScheduler.state]).
+ * The phone's one restore queue for the screens ([RestoreQueue]): the sheet's check, and the taps, which go to [RestoreScheduler]. Sizes, kinds and
+ * the "on this phone" marks come from the cloud library's [rows] (what the screen shows; no segment is opened for them), and [details]
+ * (`CloudLibrary.details`) only for an id the rows do not hold (an older copy, from Info). The state is the process's one ([RestoreScheduler.state]).
  */
-class PhoneRestoreQueue(context: Context, private val details: suspend (String) -> CloudEntry?) : RestoreQueue {
+class PhoneRestoreQueue(
+    context: Context,
+    private val details: suspend (String) -> CloudEntry?,
+    /** The rows the library shows now (null: none yet). */
+    private val rows: () -> LibraryRows?,
+) : RestoreQueue {
+    /** A queue with no rows to count from (the Back up page's card, which only shows the queue): every id is looked up in [details]. */
+    constructor(context: Context, details: suspend (String) -> CloudEntry?) : this(context, details, { null })
+
     private val app = context.applicationContext
     private val phone: () -> PhoneSide = { AndroidRestorePhone(app) }
 
@@ -34,7 +44,7 @@ class PhoneRestoreQueue(context: Context, private val details: suspend (String) 
     }
 
     override suspend fun check(ids: List<String>): RestoreCheck {
-        val entries = ids.distinct().mapNotNull { details(it) }
+        val chosen = RestoreFacts.chosen(ids, rows(), details)
         return withContext(Dispatchers.IO) {
             val p = phone()
             val facts = RestoreFacts(
@@ -44,7 +54,7 @@ class PhoneRestoreQueue(context: Context, private val details: suspend (String) 
                 backupActive = BackupScheduler.anyActive(WorkManager.getInstance(app).getWorkInfosByTag(BackupScheduler.TAG).get().map { it.state }),
                 restoreQueued = RestoreQueueFile(RestoreScheduler.queueFile(app), null).load()?.let { it.status != RestoreStatus.DONE } == true || RestoreScheduler.active(app),
             )
-            RestoreFacts.check(entries, facts).also { checked = entries.map { it.id to it.size } to it.allowed }
+            RestoreFacts.check(chosen, facts).also { checked = chosen.map { it.id to it.size } to it.allowed }
         }
     }
 
@@ -69,6 +79,9 @@ class PhoneRestoreQueue(context: Context, private val details: suspend (String) 
     override fun clear() = RestoreScheduler.clear(app, phone)
 }
 
+/** One file chosen for a restore, as the sheet counts it: its size, its kind, and whether the cheap checks know it is on this phone. */
+internal data class Chosen(val id: String, val size: Long, val video: Boolean, val onPhone: Boolean)
+
 /** What the sheet's refusals are made of, read from the phone. */
 internal data class RestoreFacts(
     val seesEverything: Boolean,
@@ -80,9 +93,21 @@ internal data class RestoreFacts(
     val restoreQueued: Boolean,
 ) {
     companion object {
-        /** The sheet's facts for [entries], refusals most urgent first. Room: every file plus the reserve the run leaves free. */
-        fun check(entries: List<CloudEntry>, f: RestoreFacts): RestoreCheck {
-            val bytes = entries.sumOf { it.size }
+        /**
+         * The files of [ids] (each once, in order): from [rows] when they hold the id, else from [details] (an older copy); an id neither knows is
+         * left out (and [PhoneRestoreQueue.start] refuses a list that is not the checked one).
+         */
+        suspend fun chosen(ids: List<String>, rows: LibraryRows?, details: suspend (String) -> CloudEntry?): List<Chosen> = ids.distinct().mapNotNull { id ->
+            val r = rows?.indexOf(id) ?: -1
+            if (r >= 0) Chosen(id, rows!!.sizeBytes(r), rows.isVideo(r), rows.onPhone(r)) else details(id)?.let { Chosen(it.id, it.size, it.mime.startsWith("video/"), onPhone = false) }
+        }
+
+        /**
+         * The sheet's facts for [chosen], refusals most urgent first. What the cheap checks know is on this phone is counted in
+         * [RestoreCheck.alreadyHere] and left out of the bytes (the run leaves it out too). Room: the other files plus the reserve the run leaves free.
+         */
+        fun check(chosen: List<Chosen>, f: RestoreFacts): RestoreCheck {
+            val bytes = chosen.sumOf { if (it.onPhone) 0L else it.size }
             val refusals = buildList {
                 if (!f.seesEverything) add(RestoreRefusal.PARTIAL_ACCESS)
                 if (!f.readsOriginals) add(RestoreRefusal.NO_LOCATION_ACCESS)
@@ -90,8 +115,8 @@ internal data class RestoreFacts(
                 if (f.backupActive) add(RestoreRefusal.BACKUP_RUNNING)
                 if (f.restoreQueued) add(RestoreRefusal.RESTORE_RUNNING)
             }
-            val videos = entries.count { it.mime.startsWith("video/") }
-            return RestoreCheck(photos = entries.size - videos, videos = videos, bytes = bytes, freeBytes = f.freeBytes, refusals = refusals)
+            val videos = chosen.count { it.video }
+            return RestoreCheck(photos = chosen.size - videos, videos = videos, bytes = bytes, freeBytes = f.freeBytes, alreadyHere = chosen.count { it.onPhone }, refusals = refusals)
         }
     }
 }
