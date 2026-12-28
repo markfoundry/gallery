@@ -801,33 +801,54 @@ Left after round 5, the last engine round. Each keeps photos (doubt keeps) unles
   a tap that changes nothing: the words stop inviting another tap and Put them back looks dead until the journal's count moves.
   An answer that says the records were not written (a flag on `PutBackResult`) would let the page say why; not done, the engine
   was not touched in that round.
-- **A result is held aside at the ask of the next move** (screens round 11, was a residual of round 10). "Move N" after a no, "Go on"
-  after Stop and "Try again" after a failed ask go through `askMove`, which now puts the result in `FreeUpUi.held` (always overwritten,
-  so a later ask never brings back an older one) instead of dropping it. Cancel at the confirm brings it back only while the confirm
-  still stands (`s.confirming`): a check that starts clears the confirm (`change()`), so Cancel after it restores nothing. Move and
-  Done clear it. After a Cancel the owner sees the same Result page, with Put them back, as before the ask.
+- **A result is held aside at the ask of the next move** (screens round 11, was a residual of round 10; reworked in round 12).
+  "Move N" after a no, "Go on" after Stop and "Try again" after a failed ask go through `askMove`, which puts the result in
+  `FreeUpUi.held` instead of dropping it (always overwritten, so a later ask never brings back an older one; a second tap before the
+  choices came back leaves the first one's alone). `held` is set only while the confirm is up: when it closes, whatever closed it (Cancel,
+  a backup that started and refused the drive, a check that started, the copies running out), `settleConfirm` puts the result back
+  through `keepResult`, the same rules `load()` keeps a result by, against the journal as it is then. So a note that says "still being
+  settled" after a late Allow landed, or "80 items are still in Trash." after some were restored, is dropped, and a result with nothing
+  left in Trash is let go as the next read would. Cancel also reads the journal again. Only Move (a move runs: nothing is brought back
+  over it) and Done (`dismiss` clears it) let it go. A check that starts while the confirm is up gives the result back too: Checking
+  shows, and when the check ends the result is the page again.
 - **A result stays while any move's photos are in Trash or settling** (round 10): `load()` reads the whole journal, not this
   batch. Another move's photos in Trash keep a result of this one (which moved nothing and got no answer) with a Put them back that
   acts on this batch only and says what it found there.
 - **After a late Allow the headline still says "Moved N items to Trash."** with N the count the move saw; the line under it says the
-  ones that waited for Android may be in Trash too and that Put them back puts back this move's photos that are in Trash (only while
-  Put them back is offered). No new figure: the journal's batch count is not read for it. After a put back that leaves some of the
+  ones that waited for Android may be in Trash too and that Put them back puts back this move's photos that are in Trash as they were
+  moved, and, when the move counted changed photos, that it does not put back the changed ones (only while Put them back is offered). No new figure: the journal's batch count is not read for it. After a put back that leaves some of the
   move's own items (round 11) the headline is "N items are still in Trash." and the line under it says how many were moved; but a put
   back that leaves none of them while others settle keeps "Moved N items to Trash.", because the put back's counts are not cumulative.
 - **A move that threw cannot be put back from this page** (round 11, freeup-7). The move id is minted inside the engine's `move()`
   (`"m${now()}"`) and a thrown move gives `MoveResult(MoveEnd.NO_ANSWER)` with `batch = ""`, so the controller has no batch for Put
-  them back. The page says it cannot tell which photos are in Trash and points to Restore in Trash. The engine would have to expose
-  the id (or a thrown move's batch) for this to change.
-- **Put them back does not cover photos that changed after their copies were checked** (round 11, freeup-5). They are
-  `LEFT / CHANGED_WHILE_MOVED` rows, and `FreeUpMover.putBack(batch)` acts on `IN_TRASH` rows only. The warning under the headline
-  therefore says to restore them in Trash and does not mention Put them back. Whether the engine should put them back too is open.
+  them back. The page says it cannot tell which photos are in Trash and says to open Trash to look. Since round 12 it says nothing of
+  Restore there: the Trash screen does not mark which photos Free up space put there, so Restore cannot be done for this move's alone.
+  The engine would have to expose the id (or a thrown move's batch) for this to change.
+- **Put them back does not cover photos that changed after their copies were checked** (round 11, freeup-5; words reworked in round
+  12). They are `LEFT / CHANGED_WHILE_MOVED` rows, and `FreeUpMover.putBack(batch)` acts on `IN_TRASH` rows only. Two ways to a
+  changed photo of this move in Trash: its Restore was declined (`MoveResult.changed` counts it) or it changed during the wait and landed
+  late (recovery files it as that row and `changed` stays 0: no warning, nothing on the page can say it). The sentences about what Put
+  them back covers say "in Trash as they were moved", which holds for both, and add "It does not put back the changed ones." when the
+  move counted some. The next start of the app puts changed photos in Trash back (`recoverAtStart`, with the shell's line first, and
+  Android's dialog unless media management is allowed); Restore in Trash does it at once. Whether the engine should put them back
+  from Put them back too is open.
+- **`MoveResult.changed` counts two kinds of photo** (round 12): one the last look before the request caught (never sent, still on this
+  phone: the common case) and one moved before its change was seen whose Restore was declined (in Trash, no checked copy). The page
+  cannot tell them apart, so the warning says both places and that the ones in Trash are put back at the app's next start, and Open
+  Trash is not the accent button for it. A put back that ends the result says the warning again in its note (`PutBackNote.changed`, the
+  warning tone), since the result and its own warning go with it.
+- **A Go on, Move or Try again whose confirm cannot come up does nothing visible** (round 12): when the engine refuses the drive at that
+  moment the page is not Ready, so the confirm is closed at once and the result comes back as it was. Before round 11 it was let go and
+  the refusal showed. Not changed: a notice from the refusal would be a new message.
 - **The put-back words still say "settled"** ("Some photos are still being settled.") in a few lines; the rest of the page now says "waiting
   for Android". Left as it is: it is the engine's term and the lines are rare.
 - **`CHECK_NO_ROOM` also covers an unreadable `options.json`** (the `options.json` item above): the check's words say Free up space
   could not save its record, which is the likelier cause on a full phone, and tell the owner to free room and check again.
-- **Screen off probably stops a move** (code reading only, not tried): `FreeUpScreen` stops a move on Back, the top bar's arrow, `ON_STOP`
-  and dispose, and the screen does not stay awake while moving. The Moving note says leaving the screen or the app stops the move
-  after its batch, and does not claim anything about the screen turning off.
+- **The screen's own timeout stopped a move** (found in round 11, fixed in round 12): `FreeUpScreen` stops a move on Back, the top bar's
+  arrow, `ON_STOP` and dispose, and the screen turning off is `ON_STOP`; a batch can wait two minutes for Android's dialog. The screen
+  is now kept on while the step is Moving (`View.keepScreenOn`, released when it is not and on dispose; a guard test pins it). Turning
+  the screen off by hand still stops the move after its batch, and the Moving note says so ("leaving it, leaving the app or turning the
+  screen off"). Checked in the harness with `dumpsys window` (see the round 12 paragraph).
 - **The age choice is cut off at font scale 2.0** (freeup-13): done by fix/ux3 in the shared `SegmentedChoice`; not touched here.
 - **A put back with photos settling follows them for about 3 minutes** (`followMoving`, 45 reads 4 s apart), the dialog of a late
   Allow lives up to 10 minutes. After the 3 minutes the button is dead (when the tap had nothing to do) and the words say to open
@@ -846,7 +867,11 @@ failure state of design 2.4), **Freed up** (route `freed`), the **Cleanup card**
 `OverviewScreen`), and the Settings search words (the existing "Free up space" entry, which opens Cleanup where the card is,
 now also matches backed up, backup, drive, remove and trash; no second entry with the same title) and, since round 5, a row on the
 Back up page (shown for a drive backup only, and since screens round 6 not for a folder on the phone itself or in Android's own
-folders either, where Free up space refuses: `FreeUpRow.shown`). Not built: the "Stop using" warnings.
+folders either, where Free up space refuses: `FreeUpRow.shown`). Not built: the "Stop using" warnings. The Cleanup card's own status
+wins when it has one (checking, checked, in Trash, offer: `FreeUpText.cardStatus`); when it has none and the backup has no drive,
+`CleanupModel.freeUpLine` (added by fix/ux3, not in `ui/freeup/`) says where things stand: "Needs a drive backup first" for no
+destination or a bucket, "Needs a drive or card, not this phone" for a folder on the phone's own storage (`TreeIds.isPhoneStorage`),
+and nothing while the backup is not read yet, rather than something that may be wrong a moment later.
 
 **Layers.** `FreeUpText` has every word. `FreeUpPages.of(ui)` is a pure function from what the engine says to the blocks of a
 page (so each state and each refusal is a plain test). `FreeUpController` holds the state (`StateFlow<FreeUpUi>`), takes the
@@ -1413,14 +1438,60 @@ document and the engine). Done, in the order asked:
   section. Not walked: the late Allow, the stalled put-back words, `result-noroom`, the Choose card and the blocked tones (page tests
   only), and font scale 2.0.
 
-**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 307 after screens round 11): `FreeUpTextTest` (32, every sentence and
-plural), `FreeUpPagesTest` (80, every step, refusal and failure state), `FreeUpControllerTest` (133, on `FakeFreeUpEngine` which records
-every call and can run a hook at each read of the journal), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (18),
+**Screens round 12** (28 Dec, the last round for this area, after the review of round 11 at 8f47ccfc: one P1, seven P2, seven P3). Where it
+changes what the round 11 paragraph says (the changed warning's words, tone and accent button, the order of the buttons, the date lines, the
+no-answer and still-moving words, the thrown move's note, the Moving note, the Ready sentence), this is the truer one. Prefers deleting
+claims to adding them: each sentence below was checked against the engine.
+- *P1, Put them back is not promised for what it leaves in Trash.* "Put them back puts back this move's photos that are in Trash as they
+  were moved." under the late-settled headline and in the line under "Moved N items to Trash.", plus "It does not put back the changed
+  ones." when `changed` is above 0 (section 12 for the two paths). Page test: changed 1, moved 200, waiting 200, batch "m1", nothing
+  moving, `resultInTrash` 0.
+- *P2-1, the changed warning sends to Trash for photos mostly on the phone.* It says "N photos changed after their copies were checked, so
+  they have no checked copy. They are on this phone, or in Trash if their Restore was declined. Free up space puts the ones in Trash back
+  when the app next starts. To do it now, Restore them in Trash." Open Trash is the outlined button, Done the accent, since nothing says
+  they are in Trash. Not built: a button that calls `recover(requests)` (a new action, controller path and tests; no new features).
+- *P2-2, a put back that ends the result wiped the warning.* The result is kept while it has more to put back (its own warning stays);
+  when the put back ends it, the note says the warning again (`PutBackNote.changed`, taken at the tap, because the read after it can let
+  the result go first) in the warning tone.
+- *P2-3 and P2-4, the held result.* `settleConfirm` and `keepResult` (section 12): one helper used when the confirm closes for any
+  reason and by `load()`. Cancel reads the journal again. Tests change the journal while the confirm is up (a late Allow, Trash emptied,
+  some restored, a refusal, the copies gone, a check that starts).
+- *P2-5, the screen turned off.* Kept on while Moving; the Moving note says leaving it, leaving the app or turning the screen off stops
+  the move after the batch it is on.
+- *P2-6, opposite advice.* The standing in-Trash note leaves out "To get that space now, delete those photos in Trash. ..." while a put
+  back's note stands (it says "Restore in Trash puts them back"). Section 13's earlier line that it is not shown after a put back is true
+  now for the standing note as well as the result's.
+- *P2-7, Done leads.* Put them back, Open Trash, then Done (filled) last: `FreeUpBlock.Buttons.primaryLast`, set when the accent is Done.
+  Where Open Trash leads (an error, photos that settled late) it is drawn first and Done is last as before.
+- *P3.* (a) the thrown move's note no longer says "Restore there puts photos back" (the Trash screen shows days left per tile but
+  Free up space's photos are not marked, so the sentence cannot be done for this move's alone: dropped). (b) One instruction for a wait:
+  "Android has not answered yet. Open Free up space again in a few minutes." and the still-moving note ends the same way; the claim
+  that the page looks again by itself is gone from both (it is true for about 3 minutes only; the backup wait line, which loops for as
+  long as the screen is in front, keeps it). (c) A second tap on Move or Go on before the choices came back returns early. (d) The date
+  lines say "Android deletes these items by itself from D." (the earliest of Free up space's items; the standing note says "those
+  photos"). (e) The card says "X in Trash. Delete those photos in Trash to free the space". (f) Ready says "Move sends up to N photos
+  and videos on this phone to Trash" (the last look before the request can keep some), and for one "unless something changed since its
+  check". (g) The cancelled-confirm tests are rewritten and a test pins that Done during the confirm brings nothing back; `held = null`
+  is no longer set in `confirmMove` (the `move != null` guard in `settleConfirm` does that, a test holds the move to see it).
+- *Emulator.* Walked on emulator-5556 under the lock (28 Dec, about 7 AM IST; font scale, night mode and stay-awake not changed, the
+  screenshots deleted, the lock released); the debug build of this round's code was installed over the one there (the build found was
+  not put back). `result-changed` with `then ask,confirm`: the warning in the warning colours straight under the headline with both
+  places and the next start, then Put them back, Open Trash (both outlined) and Done filled at the bottom; the date line "Android
+  deletes these items by itself from 27 Jan.". `result`: "To get the space now, delete them in Trash. ...", then Put them back,
+  Open Trash, Done (filled, last). `moving`: the note ending "leaving it, leaving the app or turning the screen off stops the move after
+  the batch it is on."; `dumpsys power` shows a `SCREEN_BRIGHT_WAKE_LOCK` from the window manager for the app while Moving (none
+  on `ready`, none after the app was stopped). Not walked: the release when the step changes (the harness's Moving scenario never
+  ends; the guard test pins `onDispose { view.keepScreenOn = false }`), the held result's cancel (round 11's walk stands; the
+  controller tests cover the new closes), and font scale 2.0.
+
+**Tests** (`app/src/test/kotlin/com/markfoundry/gallery/ui/freeup/`, 322 after screens round 12): `FreeUpTextTest` (32, every sentence and
+plural), `FreeUpPagesTest` (84, every step, refusal and failure state), `FreeUpControllerTest` (143, on `FakeFreeUpEngine` which records
+every call and can run a hook at each read of the journal), `FreeUpFoldersTest` (5), `FreedListTest` (16), `FreeUpUiGuardTest` (19),
 `ProgressSpeechTest` (6), `RequestHolderTest` (14) and `FreeUpRowTest` (3), plus the new routes in `RouteTest`, `AppLaunchTest`
 (3), `BannerActionTest`, and `PrivacyReportTest` and `PrivacyClaimsTest` (19) for the privacy pages. Whole suite at round 4: 466 result files, 4,808 tests, 0 failures, 10 skipped; at
 round 5 (with `main`'s cloud backup and the engine's 9e47a831): 493 result files, 5,275 tests, 0 failures, 10 skipped; at
 round 6 (the engine head 03a51c67): 493 result files, 5,285 tests, 0 failures, 10 skipped; at screens round 6 (the final engine head
-73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine). Screens round 7 ran only filtered classes (`ui.freeup.*`, `PrivacyClaimsTest`, `settings.*`), 266 + 19 + the settings tests, all green (the count written here then, 265, missed one `RequestHolderTest` test); screens round 8 ran only `ui.freeup.*` and the guard classes, 0 failures; screens round 9 ran `ui.freeup.*` (288) with the round 8 guard classes (402 tests in 25 classes), 0 failures; screens round 10 ran `ui.freeup.*` (295) with the same guard classes (409 tests in 25 classes), 0 failures; screens round 11 ran `ui.freeup.*` (307) with the same guard classes (430 tests in 25 classes), 0 failures, and then the whole chain once, `./gradlew :app:testDebugUnitTest :app:assembleDebug` in the worktree: 505 result files, 5,474 tests, 0 failures, 10 skipped (the ten `ml` tests), the debug APK built, exit code 0.
+73293d95): 495 result files, 5,308 tests, 0 failures, 10 skipped (the ten are `ml` tests that skip unless a model file is on the machine). Screens round 7 ran only filtered classes (`ui.freeup.*`, `PrivacyClaimsTest`, `settings.*`), 266 + 19 + the settings tests, all green (the count written here then, 265, missed one `RequestHolderTest` test); screens round 8 ran only `ui.freeup.*` and the guard classes, 0 failures; screens round 9 ran `ui.freeup.*` (288) with the round 8 guard classes (402 tests in 25 classes), 0 failures; screens round 10 ran `ui.freeup.*` (295) with the same guard classes (409 tests in 25 classes), 0 failures; screens round 11 ran `ui.freeup.*` (307) with the same guard classes (430 tests in 25 classes), 0 failures, and then the whole chain once, `./gradlew :app:testDebugUnitTest :app:assembleDebug` in the worktree: 505 result files, 5,474 tests, 0 failures, 10 skipped (the ten `ml` tests), the debug APK built, exit code 0; screens round 12 ran `ui.freeup.*` (322) with the same guard classes (445 tests in 25 classes), 0 failures, and the whole chain once on the branch after merging `integ` (round 11 and fix/ux3): 507 result files, 5,529 tests, 0 failures, 10 skipped, the debug APK built, exit code 0.
 **Mutation pass** (`tools/freeup/mutate_ui.py`, 246 edits after round 5 in the controller, pages, words, folders, freed list, guards,
 the launch route and the wiring, same method as `mutate.py`; 110 of them were the first pass): the first pass (94 edits) left 11 loose (an old stop stopping the next move, the move's starting
 total, `Done` not closing the confirm, the Move button live while busy, Put back after a move that moved nothing, the "always
@@ -1518,6 +1589,18 @@ does not have, so the thrown-move page test now asserts that line is absent and 
 both are killed. Ten entries fail only on their anchors (W4 to W13: the privacy pages and docs that other builders changed in `main`; not
 this round's and left as they are). The other 255 were not run: their anchors match exactly once and their code did not change, but a
 test that only an older entry killed may have changed meaning, as the M10 and G4 case shows.
+
+**Screens round 12 mutation pass.** `mutate_ui.py` has 419 entries (393, 26 new in family Z: the held result's restore and its rules,
+a second ask, the changed line of a put back, the standing note, the order of the buttons and Done last, what Put them back covers, the
+changed warning's places, the Ready "up to", the screen kept on, and the words of the waits and the dates). Twenty-eight older ones were
+rewritten because their code or words moved (C4 to C6, C17, C34, P25, X6, X13, S40, S42, S57, B2, B3, H2, N3, T5, K1, K8, K11, Q1, Q23, V2,
+V3, V5, V6, V17, V23, V28). Run, one at a time and alone behind the load gate: 109 entries (the 26 new, the 28 rewritten, the rest of
+family V, and older ones on the buttons, the confirm and the put back words whose tests this round changed). 106 were killed at once.
+Three survived and each got a test: C4 (an ask with nothing checked: `settleConfirm` closes the confirm anyway, so the early return
+only shows in what the ask would have changed, the engine's saved choices; the test now sets them), V5 (a held result brought back
+without the baseline of its figures: the test reads `resultInTrash` after Trash changed), and Z1 (a held result brought back without
+the journal's rules: Cancel's own re-read hid it, so a test closes the confirm by a refusal in a read where a late Allow landed).
+All three are killed. Ten entries fail only on their anchors (W4 to W13, as in round 11). The other 300 were not run.
 
 **Debug harness** (`src/debug` only, never in release; the release manifest has no entry for it): `FreeUpHarnessActivity --es probe
 screens --es scenario <name> [--es then check,ask,confirm,stop,choose,tryagain,show]` draws the real screens over `ScenarioEngine`,
