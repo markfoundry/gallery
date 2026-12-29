@@ -709,6 +709,8 @@ private fun Routes(
                             nav.popBackStack()
                             nav.navigate("album/${android.net.Uri.encode(key)}")
                         },
+                        // The viewer stays under the map, so Back returns to the photo.
+                        onShowOnMap = { at -> nav.navigate(at.path()) { launchSingleTop = true } },
                     )
                 }
                 screen(Route.EDITOR, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
