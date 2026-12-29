@@ -22,12 +22,6 @@ data class BackupSkip(val key: String, val sizeBytes: Long, val modifiedMs: Long
     }
 }
 
-/**
- * The SHA-256 (64 lower-case hex) of a file's bytes as they were read when it had [sizeBytes] and [modifiedMs]: a bucket's run looks
- * for a copy already there by it (docs/DEDUP.md). Good only while the file still has that size and time.
- */
-data class BackupHash(val key: String, val sizeBytes: Long, val modifiedMs: Long, val sha256: String)
-
 /** How the last backup run ended: [complete] is false when it was stopped, or the drive went away part way. */
 data class BackupRun(val finishedMs: Long, val copied: Int, val bytes: Long, val failed: Int, val complete: Boolean)
 

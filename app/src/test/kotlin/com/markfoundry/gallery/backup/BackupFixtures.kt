@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup
 
-import com.markfoundry.gallery.domain.BackupHash
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSkip
 import com.markfoundry.gallery.domain.BackupSource
@@ -228,53 +227,51 @@ class MemoryLedger : BackupLedger {
         records[target]?.remove(key)
     }
 
-    private val hashes = HashMap<String, MutableMap<String, BackupHash>>()
-
-    override fun hashes(target: String): Map<String, BackupHash> = hashes[target].orEmpty().toMap()
-
-    override fun hash(target: String, hash: BackupHash) {
-        if (fullAfterRecords?.let { written >= it } == true) throw LedgerFull()
-        hashes.getOrPut(target) { HashMap() }[hash.key] = hash
-    }
-
     override fun clear(target: String) {
         records.remove(target)
         runs.remove(target)
         skips.remove(target)
         finishes.remove(target)
-        hashes.remove(target)
     }
 }
 
-/** The phone's files, by library id; counts every open. Reads the originals and says each file's size and modified time, as the phone with location access does. */
+/**
+ * The phone's files, by library id; counts every open. Says each file's size, modified time and generation (one counter for the whole library, moved
+ * on by every write, as MediaStore's `GENERATION_MODIFIED`). With [locationAllowed] false it gives what Android gives without photo-location access:
+ * a view of the same size with the location blanked.
+ */
 class Phone : SourceReader {
     private val bytes = java.util.concurrent.ConcurrentHashMap<Long, ByteArray>()
     private val modified = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+    private val generations = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+    private val generation = java.util.concurrent.atomic.AtomicLong()
     val opens: MutableList<Long> = java.util.Collections.synchronizedList(mutableListOf())
     var unreadable = emptySet<Long>()
 
     /** Files whose size and time the library cannot say now. */
     var unknown = emptySet<Long>()
 
-    override var readsOriginals = true
+    @Volatile var locationAllowed = true
 
     fun add(id: Long, name: String = "IMG_$id.jpg", path: String = "DCIM/Camera/", size: Int = 100, dateMs: Long = 1_798_106_400_000L - id * 1000, modifiedMs: Long = 1_700_000_000_000L + id * 1000): BackupSource {
         val data = ByteArray(size) { (it * 31 + id.toInt()).toByte() }
         bytes[id] = data
         modified[id] = modifiedMs
+        generations[id] = generation.incrementAndGet()
         return BackupSource(path + name, name, path, size.toLong(), modifiedMs, dateMs, id, "image/jpeg")
     }
 
-    /** The file of [id] is written over with [data] at [modifiedMs] (an edit after the library was read). */
-    fun edit(id: Long, data: ByteArray, modifiedMs: Long) {
+    /** The file of [id] is written over with [data] at [modifiedMs] (an edit after the library was read); give it the time it had to keep it. */
+    fun edit(id: Long, data: ByteArray, modifiedMs: Long = modified.getValue(id)) {
         bytes[id] = data
         modified[id] = modifiedMs
+        generations[id] = generation.incrementAndGet()
     }
 
     override fun stat(source: BackupSource): FileStat? {
         if (source.mediaId in unknown) return null
         val data = bytes[source.mediaId] ?: return null
-        return FileStat(data.size.toLong(), modified[source.mediaId] ?: return null)
+        return FileStat(data.size.toLong(), modified[source.mediaId] ?: return null, generations.getValue(source.mediaId))
     }
 
     fun content(id: Long): ByteArray = bytes.getValue(id)
@@ -282,16 +279,24 @@ class Phone : SourceReader {
     /** Another file with exactly the bytes of [id] (the same photo on a memory card). */
     fun put(id: Long, data: ByteArray) {
         bytes[id] = data
+        generations[id] = generation.incrementAndGet()
     }
 
     /** The file changed after the library was read: its bytes are not the size the source says. */
     fun grow(id: Long, by: Int) {
         bytes[id] = bytes.getValue(id) + ByteArray(by)
+        generations[id] = generation.incrementAndGet()
     }
 
     override fun open(source: BackupSource): InputStream? {
         opens += source.mediaId
         if (source.mediaId in unreadable) return null
-        return bytes[source.mediaId]?.let { ByteArrayInputStream(it) }
+        return bytes[source.mediaId]?.let { ByteArrayInputStream(if (locationAllowed) it else blanked(it)) }
     }
+
+    /** The bytes of [id] as Android gives them without photo-location access. */
+    fun blankedContent(id: Long): ByteArray = blanked(bytes.getValue(id))
+
+    /** The same size, its first 8 bytes zeroed: where this fake keeps a photo's place. */
+    private fun blanked(data: ByteArray): ByteArray = data.copyOf().also { it.fill(0, 0, minOf(8, it.size)) }
 }

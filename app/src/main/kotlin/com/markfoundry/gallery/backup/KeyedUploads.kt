@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup
 
-import com.markfoundry.gallery.domain.BackupHash
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.perf.Reason
 import java.io.IOException
@@ -45,7 +44,7 @@ internal sealed interface Attempt {
  * With a [hasher] (docs/CLOUD_BACKUP.md 13.14), each upload first hashes its file on its own thread, after [KeyedTarget.alreadyHas] and before
  * anything is sent, and asks [KeyedTarget.holderOf]: a file the destination holds already is recorded as a duplicate of that object
  * ([recordDuplicate]) and nothing is uploaded. A file whose twin (the same hash) is in flight gives its slot back and waits off the slots until the twin
- * ends, then goes again in the plan's order and finds the twin's object, or is uploaded if the twin was not. Hashes read now are kept by [keepHash].
+ * ends, then goes again in the plan's order and finds the twin's object, or is uploaded if the twin was not.
  */
 internal class KeyedUploads(
     private val target: KeyedTarget,
@@ -64,13 +63,12 @@ internal class KeyedUploads(
     private val threads: ThreadFactory = ThreadFactory { r -> Thread(r, THREAD_NAME).apply { isDaemon = true } },
     /** Null: no file is hashed, and every one is uploaded as before. */
     private val hasher: ContentHasher? = null,
-    private val keepHash: (BackupHash) -> Unit = {},
     /** [source] is recorded as held by the object at the ledger path given. */
     private val recordDuplicate: (BackupSource, String) -> Unit = { _, _ -> },
 ) {
     /**
-     * How one file's turn in a slot ended. [holder]: a duplicate of that object. [waitFor]: its twin of that hash is in flight. [hashed]: a hash read
-     * now, to keep. [claimed]: the hash this file uploads for, which its twins wait on.
+     * How one file's turn in a slot ended. [holder]: a duplicate of that object. [waitFor]: its twin of that hash is in flight. [claimed]: the hash
+     * this file uploads for, which its twins wait on.
      */
     private class Ended(
         val index: Int,
@@ -80,7 +78,6 @@ internal class KeyedUploads(
         val error: Throwable? = null,
         val holder: String? = null,
         val waitFor: String? = null,
-        val hashed: BackupHash? = null,
         val claimed: String? = null,
     )
 
@@ -124,7 +121,6 @@ internal class KeyedUploads(
         fun inFlightBytes(): Long = (0 until n).sumOf { partial.get(it) }
 
         fun work(index: Int, slot: Int, s: BackupSource): Ended {
-            var hashed: BackupHash? = null
             var claimed: String? = null
             return try {
                 when {
@@ -134,18 +130,17 @@ internal class KeyedUploads(
                         val h = hasher?.hash(s, hashBuffers[slot] ?: ByteArray(ContentHasher.BUFFER).also { hashBuffers[slot] = it }) { shared.stop() || shared.hold() }
                         if (h == ContentHasher.Result.Stopped) return Ended(index, slot, attempt = if (control.hold()) Attempt.Held else Attempt.Stopped)
                         if (h is ContentHasher.Result.Known) {
-                            hashed = h.hash.takeIf { h.fresh }
-                            val sha = h.hash.sha256
-                            target.holderOf(s, sha)?.let { return Ended(index, slot, holder = it, hashed = hashed) }
-                            if (claims.putIfAbsent(sha, index) != null) return Ended(index, slot, waitFor = sha, hashed = hashed)
+                            val sha = h.sha256
+                            target.holderOf(s, sha)?.let { return Ended(index, slot, holder = it) }
+                            if (claims.putIfAbsent(sha, index) != null) return Ended(index, slot, waitFor = sha)
                             claimed = sha
                         }
                         val buffer = buffers[slot] ?: ByteArray(chunk).also { buffers[slot] = it }
-                        Ended(index, slot, attempt = copy(s, shared, buffer) { bytes -> partial.set(slot, bytes) }, hashed = hashed, claimed = claimed)
+                        Ended(index, slot, attempt = copy(s, shared, buffer) { bytes -> partial.set(slot, bytes) }, claimed = claimed)
                     }
                 }
             } catch (t: Throwable) {
-                Ended(index, slot, error = t, hashed = hashed, claimed = claimed)
+                Ended(index, slot, error = t, claimed = claimed)
             }
         }
 
@@ -175,7 +170,6 @@ internal class KeyedUploads(
             val s = sources[e.index]
             // Its twins go again whatever became of it: they find its object, or are uploaded themselves.
             if (e.claimed != null && claims.remove(e.claimed, e.index)) waiting.remove(e.claimed)?.forEach(::putBack)
-            e.hashed?.let(keepHash)
             if (e.error != null) return fail(e.error)
             if (e.there) {
                 // Found by its id at the destination (a lost ledger, or a kill before the ledger write): recorded, not written again.

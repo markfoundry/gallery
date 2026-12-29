@@ -23,12 +23,10 @@ class MediaStoreReader(context: Context) : SourceReader {
         return app.contentResolver.openInputStream(if (original) MediaStore.setRequireOriginal(uri) else uri)
     }
 
-    override val readsOriginals: Boolean get() = original
-
-    /** The row's size and `DATE_MODIFIED` now, read as the library reads them (seconds, made milliseconds as a source's are). */
+    /** The row's size, `DATE_MODIFIED` (seconds, made milliseconds as a source's are) and `GENERATION_MODIFIED` now. */
     override fun stat(source: BackupSource): FileStat? = try {
         app.contentResolver.query(uriOf(source), STAT_COLUMNS, null, null, null)?.use { c ->
-            if (c.moveToFirst() && !c.isNull(0) && !c.isNull(1)) FileStat(c.getLong(0), c.getLong(1) * 1000) else null
+            if (c.moveToFirst() && !c.isNull(0) && !c.isNull(1) && !c.isNull(2)) FileStat(c.getLong(0), c.getLong(1) * 1000, c.getLong(2)) else null
         }
     } catch (e: RuntimeException) {
         // A provider that fails oddly cannot say: the file is not hashed, and goes as before.
@@ -36,7 +34,7 @@ class MediaStoreReader(context: Context) : SourceReader {
     }
 
     companion object {
-        private val STAT_COLUMNS = arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED)
+        private val STAT_COLUMNS = arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.GENERATION_MODIFIED)
 
         /** The library address of [source] (also what its thumbnail is asked for by). */
         fun uriOf(source: BackupSource): android.net.Uri = ContentUris.withAppendedId(collectionOf(source), source.mediaId)

@@ -1,26 +1,27 @@
 package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.backup.cloud.CloudKeys
-import com.markfoundry.gallery.domain.BackupHash
 import com.markfoundry.gallery.domain.BackupSource
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The SHA-256 of a phone's file, read to find a copy already at the destination (docs/DEDUP.md sections 3 and 4). Made only over a reader that
- * gives the files' own bytes (never a view with the location blanked); streamed through the caller's buffer and cut short by [hash]'s stop at the
- * next read.
- * A hash is trusted only for the size and modified time the plan gives the file: the bytes read must be that many, and the library must still give
- * the file that size and time once they are read. A hash kept from before (the ledger's, or this run's) is used only for that same size and time, and
- * only while the library still gives them; any other file is not hashed and goes as before. Each upload hashes on its own thread.
+ * The SHA-256 of a phone's file, read to find a copy already at the destination (docs/DEDUP.md sections 3 and 4): of the bytes the upload would
+ * send (with photo-location access the file's own, without it the view with the location blanked), streamed through the caller's buffer and cut
+ * short by [hash]'s stop at the next read. A hash is trusted only for the file as the plan has it: the bytes read are exactly the plan's size, and the
+ * library gives the plan's size and time and the same generation before and after the read. Kept for this run only (a file that waits for its twin
+ * is not read again), and used again only while the library still gives that size, time and generation; never kept between runs. Each upload hashes
+ * on its own thread.
  */
-internal class ContentHasher(private val reader: SourceReader, kept: Map<String, BackupHash>) {
-    private val known = ConcurrentHashMap(kept)
+internal class ContentHasher(private val reader: SourceReader) {
+    private class Read(val sha256: String, val generation: Long)
+
+    private val known = ConcurrentHashMap<String, Read>()
 
     sealed interface Result {
-        /** [hash] is of the file as the plan has it; [fresh]: it was read now, and is for the ledger to keep. */
-        class Known(val hash: BackupHash, val fresh: Boolean) : Result
+        /** [sha256] is of the file as the plan has it, now. */
+        class Known(val sha256: String) : Result
 
         /** Not hashed: the library cannot say, the read failed, or the file is not the plan's any more. */
         data object Unknown : Result
@@ -30,9 +31,8 @@ internal class ContentHasher(private val reader: SourceReader, kept: Map<String,
     }
 
     fun hash(s: BackupSource, buffer: ByteArray, stop: () -> Boolean): Result {
-        known[s.key]?.takeIf { it.sizeBytes == s.sizeBytes && it.modifiedMs == s.modifiedMs }?.let {
-            return if (unchanged(s)) Result.Known(it, fresh = false) else Result.Unknown
-        }
+        val before = asPlanned(s) ?: return Result.Unknown
+        known[s.key]?.takeIf { it.generation == before.generation }?.let { return Result.Known(it.sha256) }
         val input = try {
             reader.open(s)
         } catch (e: IOException) {
@@ -55,14 +55,15 @@ internal class ContentHasher(private val reader: SourceReader, kept: Map<String,
         } catch (e: IOException) {
             return Result.Unknown
         }
-        if (total != s.sizeBytes || !unchanged(s)) return Result.Unknown
-        val hash = BackupHash(s.key, s.sizeBytes, s.modifiedMs, CloudKeys.hex(digest.digest()))
-        known[s.key] = hash
-        return Result.Known(hash, fresh = true)
+        // Written over while it was read, even with the same size and time: the generation moved on.
+        if (total != s.sizeBytes || asPlanned(s)?.generation != before.generation) return Result.Unknown
+        val sha = CloudKeys.hex(digest.digest())
+        known[s.key] = Read(sha, before.generation)
+        return Result.Known(sha)
     }
 
-    /** The library still gives [s]'s file the size and modified time of the plan. */
-    private fun unchanged(s: BackupSource): Boolean = reader.stat(s)?.let { it.sizeBytes == s.sizeBytes && it.modifiedMs == s.modifiedMs } == true
+    /** What the library says of [s]'s file now, when that is the plan's size and modified time. */
+    private fun asPlanned(s: BackupSource): FileStat? = reader.stat(s)?.takeIf { it.sizeBytes == s.sizeBytes && it.modifiedMs == s.modifiedMs }
 
     companion object {
         /** The read buffer of one upload's hashing. */

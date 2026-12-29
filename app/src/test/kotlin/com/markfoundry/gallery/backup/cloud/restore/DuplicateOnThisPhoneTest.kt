@@ -32,13 +32,11 @@ class DuplicateOnThisPhoneTest {
     @After
     fun stop() = rig.close()
 
-    /** [phone]'s files as a backup reads them: the originals, with the size and time the library gives. */
+    /** [phone]'s files as a backup reads them, with the size and time the library gives (and a generation that never moves: nothing is written). */
     private fun readerOf(phone: FakeRestorePhone) = object : SourceReader {
         override fun open(source: BackupSource): InputStream? = phone.items[source.mediaId]?.let { ByteArrayInputStream(it.bytes) }
 
-        override fun stat(source: BackupSource): FileStat? = phone.items[source.mediaId]?.row?.let { FileStat(it.sizeBytes, it.modifiedMs) }
-
-        override val readsOriginals = true
+        override fun stat(source: BackupSource): FileStat? = phone.items[source.mediaId]?.row?.let { FileStat(it.sizeBytes, it.modifiedMs, 1) }
     }
 
     private fun backup(phone: FakeRestorePhone, ledger: MemoryLedger) =

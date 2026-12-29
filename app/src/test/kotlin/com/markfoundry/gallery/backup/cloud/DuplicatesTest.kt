@@ -17,7 +17,6 @@ import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Fault
 import java.io.FilterInputStream
 import java.io.InputStream
-import java.security.MessageDigest
 import java.time.ZoneId
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -60,8 +59,6 @@ class DuplicatesTest {
     private fun twin(id: Long, of: BackupSource, path: String = "Download/") =
         phone.add(id, name = "copy_$id.jpg", path = path, size = of.sizeBytes.toInt()).also { phone.put(id, phone.content(of.mediaId)) }
 
-    private fun sha(b: ByteArray) = CloudKeys.hex(MessageDigest.getInstance("SHA-256").digest(b))
-
     private fun rows(l: BackupLedger = ledger) = l.records(rig.targetId)
 
     private fun pathOf(s: BackupSource, l: BackupLedger = ledger) = rows(l).getValue(s.key).destPath
@@ -89,7 +86,7 @@ class DuplicatesTest {
         assertTrue("no thumbnail, no object, not even a look for its own id beyond the first", requestsNaming(rig.idOf(b)).all { it.method == "HEAD" })
         assertEquals("its row names the object that holds its bytes", "o/$idA", pathOf(b))
         assertEquals("the object was seen whole before the row was written", heads + 1, rig.server.requests("HEAD", "o/$idA").size)
-        assertEquals("its hash is kept with its size and time", sha(phone.content(2)), ledger.hashes(rig.targetId).getValue(b.key).sha256)
+        assertEquals("read once, for its hash", 1, phone.opens.count { it == 2L })
         assertEquals("no index entry is added for it: the bucket's list names the first copy only", listOf(idA), rig.indexEntries().map { it.id })
         assertEquals("1 file was already in the bucket and was skipped (3.0 KB).", BackupMessages.finish(r, "", Locale.UK, cloud = true)!!.body)
         // Backed up as the ledger is read: the next run has nothing to do, and reads nothing of it.
@@ -183,7 +180,7 @@ class DuplicatesTest {
         val r = engine(skipping()).run(listOf(b))
         assertEquals(BackupEnd.Complete, r.end)
         assertEquals("the row is not believed over the check", 1, r.copied)
-        assertEquals("its kept hash is used: read once, for the upload", opens + 1, phone.opens.count { it == 2L })
+        assertEquals("hashed again, never by what it was: read for its hash, then for the upload", opens + 2, phone.opens.count { it == 2L })
         assertEquals("the lost object is never taken as a copy again", 0, r.duplicates)
         val idB = rig.idOf(b)
         assertEquals("o/$idB", pathOf(b))
@@ -219,7 +216,7 @@ class DuplicatesTest {
         val idA = rig.idOf(a)
         // Another phone, with the switch off, stored the same bytes under its own id.
         val b = twin(2, a)
-        engine(rig.target(), MemoryLedger()).run(listOf(b))
+        engine(rig.target(contents = null), MemoryLedger()).run(listOf(b))
         rig.server.objects.remove("o/$idA")
         rig.nowMs += 8 * day
         val r = engine(skipping()).run(listOf(a))
@@ -241,7 +238,7 @@ class DuplicatesTest {
                 BackupEngine(rig.target(contents = rig.contents()), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(a))
                 val idA = rig.idOf(a)
                 // The second phone has a row already (so no listing of the objects answers for it): only a HEAD can say the object is whole.
-                BackupEngine(rig.target(), l, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(phone.add(9, size = 50)))
+                BackupEngine(rig.target(contents = null), l, phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(phone.add(9, size = 50)))
                 val stored = rig.server.objects.getValue("o/$idA")
                 if (cut) rig.server.objects["o/$idA"] = FakeS3Server.Stored(stored.bytes.copyOf(stored.bytes.size - 16), stored.meta) else rig.server.objects.remove("o/$idA")
                 val b = twin(2, a)
@@ -283,25 +280,78 @@ class DuplicatesTest {
         val next = engine(skipping()).run(listOf(now))
         assertEquals(1, next.copied)
         assertTrue("read again for its hash, then for the upload", phone.opens.count { it == w.mediaId } >= opens + 2)
-        assertEquals(sha(phone.content(w.mediaId)), ledger.hashes(rig.targetId).getValue(w.key).sha256)
+        assertArrayEquals("its bytes as they are now", phone.content(w.mediaId), rig.openOriginal(rig.idOf(now)))
         assertEquals("o/" + rig.idOf(now), pathOf(now))
     }
 
     @Test
-    fun aFileEditedWhileItIsHashedIsNeverTakenForACopyOfWhatWasRead() {
+    fun aWaitingTwinWrittenOverInPlaceIsHashedAgainAndUploadedAsItIsNow() {
+        val a = phone.add(1, size = 4000)
+        val b = twin(2, a)
+        val ids = mapOf("o/" + rig.idOf(a) to b, "o/" + rig.idOf(b) to a)
+        val edited = AtomicReference<BackupSource>()
+        // The first twin's object is held; meanwhile the other one (hashed, waiting) is written over with the same size and time.
+        rig.server.onRequest = { s ->
+            val waiter = ids[s.key]
+            if (s.method == "PUT" && waiter != null && edited.compareAndSet(null, waiter)) {
+                val until = System.currentTimeMillis() + 5_000
+                while (phone.opens.count { it == waiter.mediaId } < 1 && System.currentTimeMillis() < until) Thread.sleep(5)
+                Thread.sleep(200)
+                phone.edit(waiter.mediaId, phone.content(waiter.mediaId).copyOf().also { it[0] = (it[0] + 1).toByte() })
+            }
+        }
+        val r = engine(skipping(uploads = 2)).run(listOf(a, b))
+        val w = edited.get()
+        assertEquals("its hash of before is not used: read again, no copy of the new bytes, uploaded", 2, r.copied)
+        assertEquals(0, r.duplicates)
+        assertEquals(0, r.failed)
+        assertEquals("o/" + rig.idOf(w), pathOf(w))
+        assertArrayEquals(phone.content(w.mediaId), rig.openOriginal(rig.idOf(w)))
+    }
+
+    @Test
+    fun aFileWrittenOverWhileItIsHashedIsNeverTakenForACopyOfWhatWasRead() {
         val a = phone.add(1, size = 2048)
         engine(skipping()).run(listOf(a))
-        val b = twin(2, a)
-        // The read has the old bytes (a's); the file is written over, same size, a minute newer, as it is read.
-        val once = AtomicBoolean(false)
-        val reader = Watched(phone) {
-            if (once.compareAndSet(false, true)) phone.edit(2, phone.content(2).copyOf().also { it[0] = (it[0] + 1).toByte() }, b.modifiedMs + 60_000)
+        // The read has the old bytes (a's); the file is written over as it is read: in place (same size and time), or a minute newer.
+        for ((id, later) in listOf(2L to 0L, 3L to 60_000L)) {
+            val b = twin(id, a)
+            val once = AtomicBoolean(false)
+            val reader = Watched(phone) {
+                if (once.compareAndSet(false, true)) phone.edit(id, phone.content(id).copyOf().also { it[0] = (it[0] + 1).toByte() }, b.modifiedMs + later)
+            }
+            val r = engine(skipping(), reader = reader).run(listOf(b))
+            assertEquals("later=$later", 0, r.duplicates)
+            assertEquals("it goes as before", 1, r.copied)
+            assertEquals("o/" + rig.idOf(b), pathOf(b))
+            assertArrayEquals(phone.content(id), rig.openOriginal(rig.idOf(b)))
         }
-        val r = engine(skipping(), reader = reader).run(listOf(b))
-        assertEquals(0, r.duplicates)
-        assertEquals("it goes as before", 1, r.copied)
-        assertTrue("no hash of it is kept", ledger.hashes(rig.targetId).keys.none { it == b.key })
-        assertEquals("o/" + rig.idOf(b), pathOf(b))
+    }
+
+    @Test
+    fun aFileWrittenOverBetweenItsHashAndItsUploadNeverVouchesForItsTwin() {
+        val a = phone.add(1, size = 3000)
+        val b = twin(2, a)
+        // The first of the two to be read a second time is the one uploading (its twin cannot start until it ends): it is written over in place
+        // just before that read, so it sends other bytes than the ones it was hashed by.
+        val uploader = AtomicReference<Long>()
+        val reader = object : SourceReader {
+            override fun stat(source: BackupSource) = phone.stat(source)
+
+            override fun open(source: BackupSource): InputStream? {
+                val id = source.mediaId
+                if (phone.opens.count { it == id } == 1 && uploader.compareAndSet(null, id)) phone.edit(id, phone.content(id).copyOf().also { it[0] = (it[0] + 1).toByte() })
+                return phone.open(source)
+            }
+        }
+        val r = engine(skipping(uploads = 2), reader = reader).run(listOf(a, b))
+        assertEquals(2, r.copied)
+        assertEquals(0, r.failed)
+        assertEquals("the twin is not recorded as held by an object of other bytes", 0, r.duplicates)
+        for (s in listOf(a, b)) {
+            assertEquals("o/" + rig.idOf(s), pathOf(s))
+            assertArrayEquals(phone.content(s.mediaId), rig.openOriginal(rig.idOf(s)))
+        }
     }
 
     @Test
@@ -310,17 +360,67 @@ class DuplicatesTest {
         engine(skipping()).run(listOf(a))
         val b = twin(2, a)
         assertEquals(1, engine(skipping()).run(listOf(a, b)).duplicates)
-        val old = ledger.hashes(rig.targetId).getValue(b.key)
         phone.edit(2, phone.content(2).copyOf().also { it[0] = (it[0] + 1).toByte() }, b.modifiedMs + 5_000)
         val now = b.copy(modifiedMs = b.modifiedMs + 5_000)
         val r = engine(skipping()).run(listOf(a, now))
-        assertEquals("the kept hash is of another size or time: never trusted", 1, r.copied)
+        assertEquals(1, r.copied)
         assertEquals(0, r.duplicates)
-        val kept = ledger.hashes(rig.targetId).getValue(b.key)
-        assertEquals(now.modifiedMs, kept.modifiedMs)
-        assertEquals(sha(phone.content(2)), kept.sha256)
-        assertTrue(kept.sha256 != old.sha256)
         assertEquals("o/" + rig.idOf(now), pathOf(now))
+        assertArrayEquals(phone.content(2), rig.openOriginal(rig.idOf(now)))
+    }
+
+    @Test
+    fun aDuplicateWrittenOverInPlaceWhoseObjectIsThenLostIsReadAgainAndNotTakenForASurvivingCopyOfItsOldBytes() {
+        val a = phone.add(1, size = 1700)
+        engine(skipping(), MemoryLedger()).run(listOf(a))
+        val idA = rig.idOf(a)
+        val b = twin(2, a)
+        assertEquals(1, engine(skipping()).run(listOf(b)).duplicates)
+        // Another phone, switch off, keeps a copy of the old bytes; b is then written over with the same size and time, and a's object goes.
+        engine(rig.target(contents = null), MemoryLedger()).run(listOf(twin(3, a, path = "Pictures/")))
+        phone.edit(2, phone.content(2).copyOf().also { it[0] = (it[0] + 1).toByte() })
+        rig.server.objects.remove("o/$idA")
+        rig.nowMs += 8 * day
+        val r = engine(skipping()).run(listOf(b))
+        assertEquals(0, r.duplicates)
+        assertEquals(1, r.copied)
+        assertEquals("o/" + rig.idOf(b), pathOf(b))
+        assertArrayEquals(phone.content(2), rig.openOriginal(rig.idOf(b)))
+    }
+
+    @Test
+    fun aFileWhoseUploadFailedAndThatIsWrittenOverBeforeTheNextRunIsReadAgain() {
+        val c = phone.add(4, size = 1900)
+        // Hashed, then every write of its object fails: nothing of the hash outlives the run.
+        val failing = AtomicBoolean(true)
+        rig.server.inject(times = 1000, fault = Fault.Status(500, "InternalError")) { failing.get() && it.method == "PUT" && it.key == "o/" + rig.idOf(c) }
+        assertEquals(1, engine(skipping()).run(listOf(c)).failed)
+        failing.set(false)
+        assertTrue(rig.objectKeys().isEmpty())
+        // Another phone stores c's bytes as they were; c is written over in place.
+        val old = twin(5, c, path = "Pictures/")
+        engine(rig.target(contents = null), MemoryLedger()).run(listOf(old))
+        phone.edit(4, phone.content(4).copyOf().also { it[0] = (it[0] + 1).toByte() })
+        val r = engine(skipping()).run(listOf(c))
+        assertEquals(0, r.duplicates)
+        assertEquals(1, r.copied)
+        assertArrayEquals(phone.content(4), rig.openOriginal(rig.idOf(c)))
+    }
+
+    @Test
+    fun aKeyThatAnotherFileTakesOverIsNeverAnsweredByWhatWasReadOfTheFirst() {
+        // A photo and a file of the same folder, name, size and time on a card: alone, the photo's key is its path; with the card in, each key
+        // gets its library id (BackupSources.withOwnKeys). The photo is a copy of what the bucket holds; the card's file is not.
+        val a = phone.add(1, size = 1500)
+        engine(skipping(), MemoryLedger()).run(listOf(a))
+        val photo = phone.add(5, name = "IMG_same.jpg", path = "DCIM/", size = 1500).also { phone.put(5, phone.content(1)) }
+        assertEquals(1, engine(skipping()).run(listOf(photo)).duplicates)
+        val card = phone.add(6, name = "IMG_same.jpg", path = "DCIM/", size = 1500, modifiedMs = photo.modifiedMs)
+        val both = listOf(photo.copy(key = photo.key + "#5"), card.copy(key = card.key + "#6"))
+        val r = engine(skipping()).run(both)
+        assertEquals(1, r.duplicates)
+        assertEquals(1, r.copied)
+        assertArrayEquals(phone.content(6), rig.openOriginal(rig.idOf(both[1])))
     }
 
     @Test
@@ -342,7 +442,6 @@ class DuplicatesTest {
         assertEquals(writes, rig.server.requests.count { it.method == "PUT" && it.key.startsWith("o/") })
         assertEquals("o/" + rig.idOf(a), pathOf(b, fresh))
         assertEquals("one more read of the file, for its hash", opens + 1, phone.opens.count { it == 2L })
-        assertEquals(sha(phone.content(2)), fresh.hashes(rig.targetId).getValue(b.key).sha256)
     }
 
     @Test
@@ -356,7 +455,6 @@ class DuplicatesTest {
         assertEquals("and it is closed", 1, reader.closed.get())
         assertEquals("stopped after its first 1 MiB", 1, reader.reads.get())
         assertTrue(rows().isEmpty())
-        assertTrue(ledger.hashes(rig.targetId).isEmpty())
         assertTrue("nothing of it was sent", requestsNaming(rig.idOf(big)).none { it.method != "HEAD" })
         assertTrue(rig.objectKeys().isEmpty())
     }
@@ -369,10 +467,10 @@ class DuplicatesTest {
             CloudRig(tmp.newFolder()).use { rig ->
                 rig.writeRepo()
                 val a = phone.add(1, size = 1200)
-                BackupEngine(rig.target(), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(a))
+                BackupEngine(rig.target(contents = null), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(a))
                 // The list was saved by an earlier read, and a later backup added a segment it has not seen: what was saved is not used alone.
                 rig.contents().read()
-                BackupEngine(rig.target(), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(phone.add(3, size = 700)))
+                BackupEngine(rig.target(contents = null), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(phone.add(3, size = 700)))
                 val b = twin(2, a)
                 val contents = if (how == "offline") rig.contents(link = { Link.NONE }) else rig.contents()
                 if (how != "offline") rig.server.inject(times = 1000, fault = Fault.Status(500, "InternalError")) { it.method == "GET" && it.key.startsWith("x/") && !it.has("list-type") }
@@ -383,8 +481,7 @@ class DuplicatesTest {
                 assertEquals(1, r.copied)
                 assertEquals(0, r.duplicates)
                 assertEquals(3, rig.objectKeys().size)
-                assertEquals("read once, for the upload", opens + 1, phone.opens.size)
-                assertTrue(l.hashes(rig.targetId).isEmpty())
+                assertEquals("read once, for the upload: none hashed", opens + 1, phone.opens.size)
             }
         }
     }
@@ -411,35 +508,45 @@ class DuplicatesTest {
     @Test
     fun withTheSwitchOffNothingIsReadOrHashedAndEveryFileIsUploaded() {
         val a = phone.add(1, size = 1300)
-        engine(rig.target()).run(listOf(a))
+        engine(rig.target(contents = null)).run(listOf(a))
         val b = twin(2, a)
-        val r = engine(rig.target()).run(listOf(a, b))
+        val r = engine(rig.target(contents = null)).run(listOf(a, b))
         assertEquals(1, r.copied)
         assertEquals(0, r.duplicates)
         assertEquals(2, rig.objectKeys().size)
         assertEquals("each file read once, for its upload", listOf(1L, 2L), phone.opens)
-        assertTrue(ledger.hashes(rig.targetId).isEmpty())
         assertTrue("the list is not read for it", rig.server.requests("GET").none { it.key.startsWith("x/") && !it.has("list-type") })
     }
 
     @Test
-    fun aPhoneThatGivesOnlyAViewWithoutTheLocationHashesNothing() {
+    fun withoutPhotoLocationsWhatTheUploadSendsIsHashedSoCopiesOnThisPhoneAreStillSkipped() {
+        phone.locationAllowed = false
         val a = phone.add(1, size = 1400)
-        engine(skipping()).run(listOf(a))
-        val b = twin(2, a)
-        phone.readsOriginals = false
-        val reads = AtomicInteger()
-        val list = rig.contents()
-        val counted = object : ContentSource {
-            override fun read() = list.read().also { reads.incrementAndGet() }
-
-            override fun close() = list.close()
-        }
-        val r = engine(rig.target(contents = counted)).run(listOf(b))
+        val twins = listOf(a, twin(2, a))
+        val r = engine(skipping(uploads = 2)).run(twins)
         assertEquals(1, r.copied)
-        assertEquals(0, r.duplicates)
-        assertTrue(ledger.hashes(rig.targetId).keys.none { it == b.key })
-        assertEquals("the bucket's list is not read for a run that cannot hash", 0, reads.get())
+        assertEquals(1, r.duplicates)
+        val paths = twins.map { pathOf(it) }.toSet()
+        assertEquals("both rows name one object", 1, paths.size)
+        assertArrayEquals("it holds the view that was sent, location blanked", phone.blankedContent(1), rig.openOriginal(paths.single().removePrefix("o/")))
+        // And in the next run, a third copy.
+        val third = twin(3, a, path = "Pictures/")
+        val next = engine(skipping()).run(twins + third)
+        assertEquals(1, next.duplicates)
+        assertEquals(0, next.copied)
+        assertEquals(paths.single(), pathOf(third))
+    }
+
+    @Test
+    fun withoutPhotoLocationsAnOriginalStoredByAPhoneThatHasThemIsNotTakenForACopy() {
+        val a = phone.add(1, size = 1400)
+        engine(skipping(), MemoryLedger()).run(listOf(a))
+        phone.locationAllowed = false
+        val b = twin(2, a)
+        val r = engine(skipping()).run(listOf(b))
+        assertEquals("its bytes as sent are not the original's", 0, r.duplicates)
+        assertEquals(1, r.copied)
+        assertArrayEquals(phone.blankedContent(2), rig.openOriginal(rig.idOf(b)))
     }
 
     @Test
@@ -458,8 +565,6 @@ class DuplicatesTest {
         val opened = AtomicInteger()
         val closed = AtomicInteger()
         val reads = AtomicInteger()
-
-        override val readsOriginals = true
 
         override fun stat(source: BackupSource): FileStat? = phone.stat(source)
 

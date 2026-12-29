@@ -209,13 +209,7 @@ class BackupEngine(
             if (keyed != null) {
                 // A bucket: several files at once, each recorded by this thread once it is in the bucket (docs/CLOUD_BACKUP.md 13.11), and a file
                 // whose bytes it holds already recorded as held by that object, with nothing uploaded (13.14).
-                // Only a reader of the files' own bytes hashes (never a view with the location blanked), so the list is read only for one.
-                val hasher = if (toCopy.isNotEmpty() && reader.readsOriginals && keyed.readContents()) {
-                    val pending = toCopy.mapTo(HashSet()) { it.source.key }
-                    ContentHasher(reader, ledger.hashes(target.id).filterKeys(pending::contains))
-                } else {
-                    null
-                }
+                val hasher = if (toCopy.isNotEmpty() && keyed.readContents()) ContentHasher(reader) else null
                 val uploads = KeyedUploads(
                     keyed, control, t, ::report,
                     copy = { s, shared, buf, partial -> copyFile(Job(s, Dir(emptyList()), s.name, check = false), shared, buf, partial) },
@@ -223,7 +217,6 @@ class BackupEngine(
                     leaveAlone = ::leaveAlone,
                     chunk = CHUNK,
                     hasher = hasher,
-                    keepHash = { ledger.hash(target.id, it) },
                     recordDuplicate = { s, path -> ledger.record(target.id, BackupRecord(s.key, s.sizeBytes, s.modifiedMs, path, now())) },
                 )
                 return result(uploads.run(jobs.map { it.source }))
