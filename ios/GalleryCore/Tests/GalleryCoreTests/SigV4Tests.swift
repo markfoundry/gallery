@@ -122,6 +122,31 @@ final class SigV4Tests: XCTestCase {
         XCTAssertEqual(SigV4.amzDate(ms: (signing["atMs"] as! NSNumber).int64Value), signing["amzDate"] as! String)
     }
 
+    /// The shared vectors (`vectors/sigv4`, made by the Android app's signer): every request gives the same signature, and every address the same bytes.
+    func testEveryRequestOfTheSharedVectorsSignsAsTheAndroidAppSignsIt() throws {
+        let v = try Vectors.json("sigv4/sigv4.json")
+        let signers = v["signers"] as! [String: [String: [String]]]
+        func who(_ c: [String: Any]) -> BucketCredentials {
+            let s = signers[c["signer"] as! String]!
+            return BucketCredentials(keyId: s["id"]!.joined(), appKey: s["value"]!.joined())
+        }
+        let pairs = { (c: [String: Any], k: String) -> [(String, String)] in (c[k] as! [[String]]).map { ($0[0], $0[1]) } }
+        let header = v["header"] as! [[String: Any]]
+        let presigned = v["presigned"] as! [[String: Any]]
+        XCTAssertEqual([header.count, presigned.count], [9, 5])
+        for c in header {
+            let s = SigV4.sign(who(c), region: c["region"] as! String, method: c["method"] as! String, path: c["path"] as! String, query: pairs(c, "query"),
+                               headers: pairs(c, "headers"), payloadSha256: c["payload"] as! String, amzDate: c["date"] as! String)
+            XCTAssertEqual([s.signedHeaders, s.signature], [c["signedHeaders"] as! String, c["signature"] as! String], c["name"] as! String)
+        }
+        for c in presigned {
+            let p = SigV4.presign(who(c), region: c["region"] as! String, host: c["host"] as! String, path: c["path"] as! String, amzDate: c["date"] as! String,
+                                  expiresSeconds: (c["expires"] as! NSNumber).int64Value)
+            let url = String(decoding: try XCTUnwrap(Bytes.fromBase64url(c["url"] as! String)), as: UTF8.self)
+            XCTAssertEqual([p.signature, p.url], [c["signature"] as! String, url], c["name"] as! String)
+        }
+    }
+
     /// The documentation's presigned `GET` example (virtual-host form, 24 hours).
     func testAPresignedAddressMatchesThePublishedExample() {
         let made = SigV4.presign(credentials, region: "us-east-1", host: host, path: "/test.txt", amzDate: date, expiresSeconds: 86400)

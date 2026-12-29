@@ -567,6 +567,14 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
 
 **`tools/b2-check` checks the B2 behaviours of this list that one bucket can show** (ranges, the payload hash, metadata on `HEAD`, `If-None-Match`, multipart, hiding by name; not the cap codes, two close `PUT`s or the signing region). Its README says how to run it.
 
+**The same bytes in every port.** `vectors/` (its README says how each file is used) holds known answers that the Kotlin tests make
+(`WebFixturesTest`, `WebShareFixturesTest`, `VectorsTest`) and fail on when the code makes other bytes: a repository and a share as the bucket
+holds them, 14 SigV4 requests (the four AWS examples above, the fifth vector, three presigned ones, six of the app's own) and recovery codes with
+every verdict. The viewer, the share service, `tools/b2-check`, the iPhone core and the Rust crate read the same files. `tools/vectors/check.sh`
+(offline, about 20 seconds once the app is built) has Kotlin, Swift, JS and Rust (when `rust/` is in the tree) seal 7 objects with fresh salts,
+open every other port's, refuse one changed byte and sign the 14 requests; it prints the matrix and exits 1 on any red cell. One divergence is
+known and left out of the vectors: a Vault code pasted with a line end is a mistyped code to the app and the iPhone, a Vault code to the viewer.
+
 **B2 behaviours that are untrusted, in the code and here, until the owner's first real run** (the app does not depend on any of
 them being true, or fails loudly when one is false):
 
@@ -1506,7 +1514,7 @@ share site setting, its gateway and consent are P5's).
   the id, `S`, the tier, the times, the counts of photos and videos, the cancelled flag; never a file name.
 - **The fake bucket checks presigned requests** on its own (its own encoder and signer): a changed address, a life outside 1 second to 7 days,
   a header and a query signature together, and a request past `X-Amz-Date` plus `X-Amz-Expires` on its `presignClockMs` are refused.
-- **Viewer fixtures** (`web/test/fixtures/share/`, by `WebShareFixturesTest`): an original of 2,448 bytes (one chunk) and its thumbnail as the bucket
+- **Share vectors** (`vectors/share/`, by `WebShareFixturesTest`): an original of 2,448 bytes (one chunk) and its thumbnail as the bucket
   holds them, both manifests (tier 1 on the host `fixture.invalid`, tier 2 without `u`), both link texts and `expected.json` (the plaintext hashes, the
   keys, the salts, the manifests' exact plaintext). They are made by the real creator from a fixed master key, salts, ids, `S` and clock, and the
   test fails with how to make them again when a file differs. The manifests are kept in `expected.json` as base64url, because a presigned address
@@ -1932,7 +1940,7 @@ zeroed once imported). Its pages, share mode and service worker come later (`doc
   listing caps (10,000 segments, 1,000 a page, 20,000 objects, a token given before or over 1 KiB), and a ranged read that must be a `206` with
   exactly the `Content-Range` of section 12. A segment whose body is not its listed size is unreadable, as a saved copy is on the phone.
 - **Known answers come from the app's own code.** `WebFixturesTest` seals a small repository with a fixed key, code and salts (an original of
-  three chunks, its thumbnail, two segments with damaged, newer and rebuilt lines, a gap) into `web/test/fixtures`, with the merged rows and
+  three chunks, its thumbnail, two segments with damaged, newer and rebuilt lines, a gap) into `vectors/repo`, with the merged rows and
   range hashes the Kotlin code reads back, and fails when the committed files differ from what the code makes now; the node tests decrypt them.
   An in-process bucket checks the Signature V4 of every request on its own.
 - **Where a browser differs.** A reader in a page cannot read a response's `Date` (it is not a header CORS exposes by default), so it does not

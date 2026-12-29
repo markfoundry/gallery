@@ -457,7 +457,7 @@ error tones, #B3193A light (6.7:1 on white) and #FFB0C4 dark (9.9:1 on #1C1C1E),
 
 **The core's test plan (no simulator).** Everything with a rule in it is in the core and runs under `swift test` on macOS: known answers (RFC 5869, AWS SigV4, the AES-GCM
 zero-key cases), an independent implementation (Node 24's crypto) for AES-GCM with associated data, the Android app's own fixtures (copied byte for byte from
-`web/test/fixtures/` of the share branches, and held to that folder by `FixtureCopyTests` once it is in this tree: decrypt each and match `expected.json`; seal the
+the repository's `vectors/repo` and `vectors/share`, and held to them by `FixtureCopyTests`, which fails when `vectors/` is missing: decrypt each and match `expected.json`; seal the
 same plaintexts with the same master key, salts and ids and match the bytes), strictness cases from the Kotlin tests, and the engine over a fake bucket, a fake
 photo source, a fake clock and files in memory (a run, a killed run at every step, a lost
 ledger, a missing object, Stop, an iCloud-only item, two phones' segment numbers, the weekly check, a file without room), and the request layer over canned

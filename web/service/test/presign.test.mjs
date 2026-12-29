@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { encode, presignGet, urlSeconds, createPresigner } from '../src/presign.mjs';
 
 // The S3 documentation's example credentials, joined at run time so no key-shaped literal sits in the source.
@@ -28,6 +29,18 @@ test('path style, a dotted bucket, an odd prefix: matches the independent Python
     + '&X-Amz-Credential=' + akid + '%2F20261229%2Fus-west-004%2Fs3%2Faws4_request&X-Amz-Date=20261229T103000Z'
     + '&X-Amz-Expires=600&X-Amz-SignedHeaders=host'
     + '&X-Amz-Signature=306d1ff167bab056803ee4a3c74ef6244e18d23c1728346e08594fab66caa65d');
+});
+
+test('every presigned request of the shared vectors (vectors/sigv4) gives the address the app gives', () => {
+  const v = JSON.parse(readFileSync(new URL('../../../vectors/sigv4/sigv4.json', import.meta.url), 'utf8'));
+  assert.equal(v.presigned.length, 5);
+  for (const c of v.presigned) {
+    const who = v.signers[c.signer];
+    const d = c.date;
+    const nowMs = Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), +d.slice(9, 11), +d.slice(11, 13), +d.slice(13, 15));
+    const url = presignGet({ host: c.host, path: c.path, region: c.region, keyId: who.id.join(''), secret: who.value.join(''), nowMs, expires: c.expires });
+    assert.equal(url, Buffer.from(c.url, 'base64url').toString('utf8'), c.name);
+  }
 });
 
 test('the signature depends on every input', () => {

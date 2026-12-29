@@ -1,10 +1,9 @@
 import Foundation
 import XCTest
 
-/// The fixtures are a copy: once `web/test/fixtures` is in this tree, every file of the copy must be byte-identical to it, so a change there is seen here.
+/// The fixtures are a copy of the repository's `vectors/` (Fixtures/web is vectors/repo, Fixtures/share is vectors/share): every file of the copy must be
+/// byte-identical to it, so a change there is seen here. A missing `vectors/` fails: a wrong path must not pass by skipping.
 final class FixtureCopyTests: XCTestCase {
-    private let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../").standardizedFileURL
-
     private func files(_ dir: URL) -> [String] {
         let all = FileManager.default.enumerator(at: dir, includingPropertiesForKeys: [.isRegularFileKey])?.compactMap { $0 as? URL } ?? []
         return all.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
@@ -12,15 +11,15 @@ final class FixtureCopyTests: XCTestCase {
             .sorted()
     }
 
-    func testTheCopiedFixturesMatchTheWebFixturesWhenTheyAreInTheTree() throws {
-        let web = repo.appendingPathComponent("web/test/fixtures")
-        try XCTSkipUnless(FileManager.default.fileExists(atPath: web.path), "web/test/fixtures is not on this branch yet")
+    func testTheCopiedFixturesMatchTheVectors() throws {
+        XCTAssertTrue(FileManager.default.fileExists(atPath: Vectors.root.appendingPathComponent("repo/expected.json").path), "vectors/ is not where the tests look for it")
         let copied = files(Fixtures.root)
         XCTAssertFalse(copied.isEmpty)
         for rel in copied {
-            // Fixtures/web/x is web/test/fixtures/x; Fixtures/share/x is web/test/fixtures/share/x.
-            let there = rel.hasPrefix("web/") ? String(rel.dropFirst(4)) : rel
-            XCTAssertEqual(try Data(contentsOf: Fixtures.root.appendingPathComponent(rel)), try? Data(contentsOf: web.appendingPathComponent(there)), rel)
+            let there = rel.hasPrefix("web/") ? "repo/" + rel.dropFirst(4) : rel
+            XCTAssertEqual(try Data(contentsOf: Fixtures.root.appendingPathComponent(rel)), try? Data(contentsOf: Vectors.root.appendingPathComponent(there)), rel)
         }
+        let original = files(Vectors.root.appendingPathComponent("repo")).map { "web/" + $0 } + files(Vectors.root.appendingPathComponent("share")).map { "share/" + $0 }
+        XCTAssertEqual(copied, original.sorted(), "every repo and share vector is in the copy")
     }
 }

@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.OpeningInputStream
 import com.markfoundry.gallery.backup.cloud.SealingOutputStream
+import com.markfoundry.gallery.backup.cloud.VectorJson
 import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Stored
@@ -27,16 +28,16 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * The share fixtures of the web viewer (`web/test/fixtures/share/`, docs/WEB_SHARING.md section 9): made by the **real** creator against the fake bucket,
- * from a fixed master key, salts, ids, `S` and clock, so they are the same bytes on every run. The bucket's objects are under `bucket/` as their keys are
- * (`phone/o/<id>`, `phone/t/<id>`, `phone/s/<shareId>`); the manifests the creator `PUT` are sealed again with a fixed salt (their plaintext is the
- * creator's, byte for byte). It writes a file that is not there, and **fails** when one that is there differs, or is there and not made any more: the
- * message says how to make them again. The viewer's own library fixtures in `web/test/fixtures/` are not touched.
+ * The share vectors (`vectors/share/`, docs/WEB_SHARING.md section 9): made by the **real** creator against the fake bucket, from a fixed master key,
+ * salts, ids, `S` and clock, so they are the same bytes on every run. The bucket's objects are under `bucket/` as their keys are (`phone/o/<id>`,
+ * `phone/t/<id>`, `phone/s/<shareId>`); the manifests the creator `PUT` are sealed again with a fixed salt (their plaintext is the creator's, byte for
+ * byte). It **fails** when a file is missing, differs, or is there and not made any more (so a wrong path cannot pass by writing a fresh copy); the
+ * message says how to make them again. The repository vectors in `vectors/repo/` are not touched.
  */
 class WebShareFixturesTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private val dir = File("../web/test/fixtures/share")
+    private val dir = File("../vectors/share")
     private val master = ByteArray(32) { (0x40 + it).toByte() }
     private val at = Instant.parse("2026-12-29T10:30:00Z").toEpochMilli()
     private val host = "fixture.invalid"
@@ -56,14 +57,17 @@ class WebShareFixturesTest {
     @Test
     fun theFixturesAreWhatTheCodeMakesNow() {
         val made = make()
+        if (System.getenv("WRITE_VECTORS") == "1") {
+            dir.walkTopDown().filter { it.isFile && it.relativeTo(dir).invariantSeparatorsPath !in made }.forEach { it.delete() }
+            for ((name, bytes) in made) File(dir, name).also { it.parentFile.mkdirs() }.writeBytes(bytes)
+        }
         val stale = dir.walkTopDown().filter { it.isFile }.map { it.relativeTo(dir).invariantSeparatorsPath }.filter { it !in made }.toList()
-        val differ = made.filter { (name, bytes) -> File(dir, name).let { it.isFile && !it.readBytes().contentEquals(bytes) } }.keys
+        val differ = made.filter { (name, bytes) -> File(dir, name).let { !it.isFile || !it.readBytes().contentEquals(bytes) } }.keys
         assertTrue(
-            "The share fixtures in web/test/fixtures/share/ are not what the code makes now (differ: $differ, not made any more: $stale). If the change is meant " +
-                "(a format or a fixture changed on purpose), delete web/test/fixtures/share/ and run WebShareFixturesTest again: it writes them. Then rerun the viewer's tests.",
+            "The share vectors in vectors/share/ are not what the code makes now (missing or differ: $differ, not made any more: $stale). If the change is meant " +
+                "(a format or a fixture changed on purpose), run WebShareFixturesTest again with WRITE_VECTORS=1: it writes them. Then rerun the other ports' tests.",
             differ.isEmpty() && stale.isEmpty(),
         )
-        for ((name, bytes) in made) File(dir, name).takeUnless { it.isFile }?.let { it.parentFile.mkdirs(); it.writeBytes(bytes) }
     }
 
     @Test
@@ -133,7 +137,7 @@ class WebShareFixturesTest {
         files["bucket/${prefix}o/$idHex"] = original
         files["bucket/${prefix}t/$idHex"] = thumb
         val expected = linkedMapOf<String, Any?>(
-            "about" to "Made by WebShareFixturesTest (app/src/test, package backup.cloud.share) with the app's own code. To make them again, delete this folder and run that test.",
+            "about" to "Made by WebShareFixturesTest (app/src/test, package backup.cloud.share) with the app's own code. To make them again, run that test with WRITE_VECTORS=1.",
             "bucket" to linkedMapOf("host" to host, "bucket" to bucket, "prefix" to prefix, "region" to region),
             "signing" to linkedMapOf("id" to signing.keyId, "value" to signing.secret, "amzDate" to "20261229T103000Z", "atMs" to at),
             "viewer" to viewer,
@@ -145,7 +149,7 @@ class WebShareFixturesTest {
                 "objectLength" to original.size, "thumbLength" to thumb.size,
             ),
         ) + tiers
-        files["expected.json"] = (json(expected, "") + "\n").toByteArray()
+        files["expected.json"] = (VectorJson.write(expected) + "\n").toByteArray()
         return files
     }
 
@@ -198,22 +202,4 @@ class WebShareFixturesTest {
         chunk("IEND", ByteArray(0))
         return out.toByteArray()
     }
-
-    /** JSON with two spaces of indent, keys in the order given (one key and value a line, so the file is easy to read and to diff). */
-    private fun json(v: Any?, indent: String): String = when (v) {
-        null -> "null"
-        is String -> quote(v)
-        is Number, is Boolean -> v.toString()
-        is Map<*, *> -> v.entries.joinToString(",\n", "{\n", "\n$indent}") { "$indent  ${quote(it.key as String)}: ${json(it.value, "$indent  ")}" }
-        is List<*> -> v.joinToString(", ", "[", "]") { json(it, indent) }
-        else -> error("not JSON: $v")
-    }
-
-    private fun quote(text: String): String = text.fold(StringBuilder("\"")) { b, c ->
-        when {
-            c == '"' || c == '\\' -> b.append('\\').append(c)
-            c < ' ' -> b.append("\\u%04x".format(c.code))
-            else -> b.append(c)
-        }
-    }.append('"').toString()
 }

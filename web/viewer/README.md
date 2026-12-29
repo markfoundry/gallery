@@ -126,8 +126,7 @@ them being renewed; `--media` adds files of your own to the links (a real `.mp4`
 node --test 'web/test/*.test.mjs'
 ```
 
-Node 24, nothing to install. The known answers in `web/test/fixtures` are made by the app's own Kotlin format code
-(`WebFixturesTest`), which fails when they drift; after a deliberate format change, make them again with
-`WRITE_WEB_FIXTURES=1 ./gradlew :app:testDebugUnitTest --tests '*WebFixturesTest*' --rerun` and run these tests. `seal.mjs` writes
+Node 24, nothing to install. The known answers are the repository's `vectors/`, made by the app's own Kotlin code, which
+fails when they drift; its README says how each file is used and how to make them again after a deliberate format change. `seal.mjs` writes
 hostile objects with `node:crypto`, independently of `lib/`, and `fake-s3.mjs` is an in-process bucket that checks the Signature V4
 of every request on its own and can ignore `Range`, give a wrong total, answer another status or refuse.

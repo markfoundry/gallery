@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 
 import { ALPHABET, normalize, parseCode } from '../viewer/lib/code.js';
-import { expected } from './helpers.mjs';
+import { expected, vector } from './helpers.mjs';
 
 /** A code of `secret` under `label`, written independently of code.js (bits most significant first, 5 at a time). */
 function write(secret, label) {
@@ -40,6 +40,23 @@ test('one mistyped character fails the checksum; a Vault code is told as one', a
   const secret = Buffer.alloc(16, 7);
   assert.deepEqual(await parseCode(write(secret, 'pv1/recovery-check')), { ok: false, why: 'vault' });
   assert.deepEqual((await parseCode(write(secret, 'gcb1/recovery-check'))).secret, new Uint8Array(secret));
+});
+
+test('the shared code vectors (vectors/code) are written, read and refused as the app does', async () => {
+  const v = vector('code/codes.json');
+  assert.equal(v.alphabet, ALPHABET);
+  const hex = (r) => Buffer.from(r.secret).toString('hex');
+  for (const c of v.codes) {
+    const raw = Buffer.from(c.raw, 'hex');
+    assert.deepEqual([write(raw, 'gcb1/recovery-check'), write(raw, 'pv1/recovery-check')], [c.text, c.vault]);
+    assert.equal(hex(await parseCode(c.text)), c.raw);
+    assert.equal((await parseCode(c.vault)).why, 'vault');
+  }
+  for (const t of v.typed) assert.equal(hex(await parseCode(t.text)), t.raw, JSON.stringify(t.text));
+  for (const r of v.refused) {
+    const { text, ...verdict } = r;
+    assert.deepEqual(await parseCode(text), { ok: false, ...verdict }, JSON.stringify(text));
+  }
 });
 
 test('normalising keeps what it does not know, to be refused as it is', () => {
