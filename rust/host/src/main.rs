@@ -108,7 +108,7 @@ fn open(v: &Value) -> Answer {
         std::fs::write(path, &out).map_err(|_| "cannot write the output")?;
     }
     let segment = if kind == KIND_INDEX {
-        match index::parse_segment(&out) {
+        match index::parse_segment2(&out) {
             Ok(sg) => format!(",\"segment\":{{\"seq\":{},\"entries\":{},\"damaged\":{}}}", sg.seq, sg.entries.len(), sg.damaged),
             Err(_) => ",\"segment\":null".into(),
         }
