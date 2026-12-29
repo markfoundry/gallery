@@ -1355,7 +1355,8 @@ counting the harness bucket's `send: request N` lines, which it writes for every
 Until now a run uploaded **one file at a time**: one request in flight, and each small photo a chain of three requests (thumbnail `PUT`, object
 `PUT`, `HEAD`), each on a connection of its own (the transport disconnects after every answer). A first backup of 50 to 100 GB took 8 to 24 hours, and Android 15 cuts a `dataSync` job after
 6 hours a day. A run to a bucket now uploads **up to N files at once**. Nothing of the format changes: the objects, the ids, the container, the
-index, the journal and the order of a commit are those of sections 4, 5 and 7. A drive is untouched (one file at a time, docs/BACKUP.md).
+index, the journal and the order of a commit are those of sections 4, 5 and 7. A drive still copies one file at a time (docs/BACKUP.md); the one change it shares is that a try a Stop or a
+Vault import cut short is not made again (5).
 
 **N.** 3 (`BucketBackupTarget.DEFAULT_UPLOADS`), never more than 4 (`UploadSlots.MAX`, whatever a target asks), and 1 runs the same code one
 file at a time. It is given to the target when a run starts (`CloudSession.target`), and a run keeps the N it started with. **No "Upload speed"
@@ -1435,12 +1436,13 @@ does not wait (as before). "Three requests in a row that kept failing" now count
    the upload (section 5).
 
 **What was checked.** JVM tests only: no phone, no emulator, no real bucket. The test rig uploads three at once, as the app does (the default of
-`CloudRig.target` is `DEFAULT_UPLOADS`), so the cloud suite (900 tests) proves its guarantees at the N that ships. Nine of its tests count what
-one file at a time does, not an invariant, and are pinned to one upload, each with a comment that says why: six failed at least once in seven
-runs of the suite at three, and three more count the same things.
+`CloudRig.target` is `DEFAULT_UPLOADS`), so the cloud suite (901 tests) runs at the N that ships. Nine of its tests count what one
+file at a time does, not an invariant, and are pinned to one upload, each with a comment that says why: six failed at least once in seven runs
+of the suite at three, and three more count the same things.
 
 - **Segments** (six tests, with a small `flushEvery`): one file at a time writes exactly that many entries per segment; entries that
-  finish together go into the same one. The numbers still run with no gap and none twice, and the entries are the same.
+  finish together go into the same one. At three, `ParallelUploadsTest` asserts what does not depend on it for a phone that lost its state:
+  the numbers run from 1 with no gap and none twice, and the entries are every file's.
 - **Consent withdrawn at the second file:** a third file in flight may finish meanwhile. Run 40 times at three, it ended as not allowed every
   time, no request asked for consent after the withdrawal, and in 5 runs one that had asked just before it (the next file's thumbnail) reached
   the bucket after it, as a request already on the wire does. The aborts after the withdrawal are refused too, so up to N unfinished uploads
@@ -1449,12 +1451,12 @@ runs of the suite at three, and three more count the same things.
   one (`ParallelUploadsTest` bounds it). It is still never every file of the library.
 - **A bucket that fills at the second file's thumbnail:** the first file may still be in flight.
 
-With those pinned, the suite at three passed 11 runs in a row. Thirty mutations of the new code are each caught by a test: a shared part
+With those pinned, the suite at three passed 11 runs in a row. Thirty-one mutations of the new code are each caught by a test: a shared part
 buffer, no gate, no lane, no budget, a halt ignored or never lifted, the entry or the ledger row early, one disputed ETag, the journal unlocked,
 progress from an upload's thread, no wait for the uploads, the first end overwritten, a bug swallowed, a late file not recorded, one salt, the
 pacer after the last file, a bigger file tried, a throttle that holds nobody, a halted run still starting files, an interrupt swallowed, the
 last slow-down holding nobody, a cut try made again, a file with no thread waited for, a pause that halts, a pause that still starts files, a
-pause that hides a Stop, a part buffer never given back, no memory asked for a file, the target's budget unbounded. A thirty-first, spare buffers kept with no
+pause that hides a Stop, a part buffer never given back, no memory asked for a file, the target's budget unbounded, a lost state numbering from 1. A thirty-second, spare buffers kept with no
 cap, was not caught: the cap could never bind, so it was removed.
 
 **What is not claimed.** No speed-up was measured: the fake bucket answers on the same machine. The gain on a phone depends on the uplink, the

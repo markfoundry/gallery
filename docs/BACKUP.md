@@ -158,7 +158,7 @@ go out, the bytes are synced (`fsync`; a sync that fails fails the file, except 
 synced at all), the size is read back from the drive and compared with the bytes read and the size the library gave, and
 the whole file is **read back from the drive** and its CRC32 must equal the one written. A mismatch deletes the partial
 file and tries once more; a second failure counts the file as failed (it stays in "Not backed up yet") and the run goes
-on. A drive that cannot give the file back leaves it unchecked, which fails it. Only then is the file renamed to its real
+on. A try that a Stop or a Vault import cut short is not made again, and its file is not counted as failed. A drive that cannot give the file back leaves it unchecked, which fails it. Only then is the file renamed to its real
 name and written into the ledger. The read-back may be served from the phone's cache rather than the medium, so it
 catches a truncated or corrupted write, not every fault of the stick. If a provider says it cannot rename
 (`FLAG_SUPPORTS_RENAME` off), the bytes are copied under the real name and that second copy is checked (name, size, CRC)
