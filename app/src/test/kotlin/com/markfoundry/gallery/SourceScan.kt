@@ -4,29 +4,48 @@ import java.io.File
 
 /**
  * Reads the app's own Kotlin sources for guard tests (a rule no type can enforce, such as "no screen asks for a picture
- * without the private-folder rule"). Run from the app module, as Gradle does.
+ * without the private-folder rule"), and the cloud package's where a rule holds for it too. Run from the app module, as Gradle does.
  */
 object SourceScan {
     val main = File("src/main/kotlin/com/markfoundry/gallery")
 
-    /** The cloud package's core module, built in place until the package has a repository of its own. It ships inside the app. */
-    val packageModule = File("../cloudcore")
+    /**
+     * The cloud package's modules, built in place until they have a repository of their own (`:cloudcore-jdk` joins when it has main
+     * sources). Their files keep the app's packages, so a path under [main] is the same path under theirs. They ship inside the app.
+     */
+    val packageModules = listOf(File("../cloudcore"))
 
-    /** Its main sources. They keep the app's packages, so a path under this root reads as one under [main]. */
-    val packageMain = File(packageModule, "src/main/kotlin/com/markfoundry/gallery")
+    /** [roots] after checking each one is there: a module that moves fails the scans that read it, instead of dropping out of them. */
+    fun present(roots: List<File>): List<File> = roots.onEach { check(it.isDirectory) { "a scanned root is missing: ${it.absolutePath}" } }
 
-    /** [main] and [packageMain]. Each must exist: a guard whose root went missing would pass on nothing. */
-    fun mainRoots(): List<File> = listOf(main, packageMain).onEach { check(it.isDirectory) { "run from the app module: ${it.absolutePath}" } }
+    /** The `src` folders of the app and of the package's modules. */
+    fun modules(): List<File> = present(listOf(File("src")) + packageModules.map { File(it, "src") })
 
-    /** Every main source file, the app's and the package's, with its path under the package, `/` separated. */
-    fun files(): List<Pair<String, File>> {
-        val all = mainRoots().flatMap { root ->
-            root.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { it.relativeTo(root).invariantSeparatorsPath to it }.toList()
-        }
-        // A lookup by path takes the first match, so one path in both roots would hide a file.
-        check(all.map { it.first }.toSet().size == all.size) { "a path is in the app and in the package: ${all.groupBy { it.first }.filterValues { it.size > 1 }.keys}" }
-        return all.sortedBy { it.first }
+    /** One source set's folder ([set]: `main`, `test`) in the app and in each package module. */
+    fun sourceSets(set: String): List<File> = present(listOf(File("src/$set")) + packageModules.map { File(it, "src/$set") })
+
+    /** [main] and the same package root of each package module. */
+    fun mainRoots(): List<File> = present(sourceSets("main").map { File(it, "kotlin/com/markfoundry/gallery") })
+
+    /**
+     * Every main source file, the app's and the package's, with its path under the package, `/` separated: a guard over the app's code
+     * keeps reading a file that moved to the package. A lookup by path takes the first match, so a path in two modules fails here.
+     */
+    fun files(): List<Pair<String, File>> = mainRoots().flatMap { root ->
+        kotlinUnder(root).also { check(it.isNotEmpty()) { "no source under ${root.absolutePath}" } }
+    }.sortedBy { it.first }.also { all ->
+        val twice = all.groupBy { it.first }.filterValues { it.size > 1 }.keys
+        check(twice.isEmpty()) { "the same path in two modules: $twice" }
     }
+
+    /** The app's own main sources only, for a rule about what the app builds (the package builds its own parts its own way). */
+    fun appFiles(): List<Pair<String, File>> {
+        check(main.isDirectory) { "run from the app module: ${main.absolutePath}" }
+        return kotlinUnder(main)
+    }
+
+    private fun kotlinUnder(root: File): List<Pair<String, File>> = root.walkTopDown().filter { it.isFile && it.extension == "kt" }
+        .map { it.relativeTo(root).invariantSeparatorsPath to it }.sortedBy { it.first }.toList()
 
     /** The text with `//` comments and the contents of string literals' quotes left alone: only the comment tails go. */
     fun code(file: File): String = file.readLines().joinToString("\n") { line ->

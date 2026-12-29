@@ -8,7 +8,9 @@ import org.junit.Test
 
 /**
  * What a release build writes to logcat (Play pre-launch reports and bug reports carry it): ids, counts, class names and
- * timings, never a file name, a path, a content address, a tag, a person's name or text read from a photo.
+ * timings, never a file name, a path, a content address, a tag, a person's name or text read from a photo. The rules over every
+ * line of code read the cloud package's modules too ([SourceScan.files]); the one about what the app makes reads the app
+ * ([SourceScan.appFiles]).
  * - Every log call goes through `log/Log.kt` (which drops debug lines and throwable messages in release); nothing else may import
  *   `android.util.Log`, print to the console or print a stack trace.
  * - The message of a log call (also the `log(...)` callbacks of the engines and the `log.d/i/w(...)` of the cloud code's `CoreLog`, which
@@ -150,7 +152,7 @@ class LogHygieneTest {
     @Test
     fun theAppGivesTheCloudCodeItsOwnLog() {
         val debug = File("src/debug/kotlin/com/markfoundry/gallery")
-        val sources = SourceScan.files() + debug.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { "debug/" + it.relativeTo(debug).invariantSeparatorsPath to it }
+        val sources = SourceScan.appFiles() + debug.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { "debug/" + it.relativeTo(debug).invariantSeparatorsPath to it }
         val found = HashSet<String>()
         val bad = sources.flatMap { (rel, f) ->
             val text = lines(f)
@@ -177,6 +179,6 @@ class LogHygieneTest {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue(!manifest.contains("android:debuggable"))
         assertTrue(!manifest.contains("android:testOnly"))
-        assertTrue(!(listOf(File("src/main/kotlin")) + SourceScan.mainRoots()).any { r -> r.walkTopDown().any { it.isFile && it.name.contains("Harness") } })
+        assertTrue(SourceScan.sourceSets("main").none { set -> File(set, "kotlin").walkTopDown().any { it.isFile && it.name.contains("Harness") } })
     }
 }

@@ -521,6 +521,11 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
 (`host/bucket/key`, which works with dotted bucket names), with the real payload hash. Share links' service has its own
 `ShareGateway`, with the same rules for the share site's host (13.13).
 
+The pure part of `net/` (`SigV4` with `BucketCredentials`, `NetError`, `BucketEndpoint`, `ShareAddress`, the transport and door
+interfaces) is built in the package module `cloudcore/` (same Kotlin package, `cloudcore/src/main/kotlin/com/markfoundry/gallery/net/`),
+with its tests. That module opens no socket: `NoNetworkInCoreTest` fails if its sources name a class `NetworkOnlyInNetTest` forbids, and
+the app's guards that read every source (network, brand, privacy claims, log, spelling) read it too. Only the transport opens a connection.
+
 ## 11. Limits of version 1, and what is phase 2
 
 - No delete from the bucket. The browser and restore are phase 2 (section 13).

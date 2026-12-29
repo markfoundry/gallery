@@ -24,8 +24,10 @@ class PrivacyClaimsTest {
     private val repo = File("..")
     private val main = File("src/main")
 
-    /** The Kotlin of the app and of the cloud package, which ships inside it (each root must exist). */
-    private fun kotlinSources(): List<File> = SourceScan.mainRoots().flatMap { r -> r.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
+    /** The Kotlin of the app's main source set and of the cloud package's, which makes the same promises. */
+    private fun kotlinSources(): List<File> = SourceScan.sourceSets("main").flatMap { set ->
+        File(set, "kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+    }.also { all -> assertTrue("the cloud package's sources are read too", all.any { it.name == "SigV4.kt" }) }
 
     private val sentence = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone."
 
@@ -213,7 +215,7 @@ class PrivacyClaimsTest {
 
     @Test
     fun noSourceOrManifestOrBuildFileStillPromisesNoInternet() {
-        val files = kotlinSources() + listOf(File(main, "AndroidManifest.xml"), File("build.gradle.kts"), File(SourceScan.packageModule, "build.gradle.kts")) +
+        val files = kotlinSources() + listOf(File(main, "AndroidManifest.xml"), File("build.gradle.kts")) + SourceScan.packageModules.map { File(it, "build.gradle.kts") } +
             File(main, "res").walkTopDown().filter { it.isFile && it.extension == "xml" }
         val bad = files.flatMap { hits(it.path, it.readText()) }
         assertTrue("Still says the app has no internet:\n" + bad.joinToString("\n"), bad.isEmpty())
@@ -222,9 +224,11 @@ class PrivacyClaimsTest {
     @Test
     fun theTestsDoNotPinTheOldPromiseEither() {
         val own = "PrivacyClaimsTest.kt"
-        val roots = listOf(File("src/test"), File(SourceScan.packageModule, "src/test"), File(SourceScan.packageModule, "src/testFixtures"))
-        for (r in roots) assertTrue("run from the app module: ${r.absolutePath}", r.isDirectory)
-        val bad = roots.flatMap { r -> r.walkTopDown().filter { it.isFile && it.extension == "kt" && it.name != own }.flatMap { hits(it.path, it.readText()) }.toList() }
+        // The package's test fixtures too: they ship in debug builds.
+        val roots = SourceScan.sourceSets("test") + SourceScan.present(SourceScan.packageModules.map { File(it, "src/testFixtures") })
+        val tests = roots.flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" && it.name != own }.toList() }
+        assertTrue("the cloud package's tests are read too", tests.any { it.name == "SigV4Test.kt" })
+        val bad = tests.flatMap { hits(it.path, it.readText()) }
         assertTrue("A test still pins the old promise:\n" + bad.joinToString("\n"), bad.isEmpty())
     }
 
@@ -373,7 +377,7 @@ class PrivacyClaimsTest {
 
     @Test
     fun theConditionalLinesStillExist() {
-        val files = File("src").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        val files = SourceScan.modules().flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
         for ((file, snippet) in conditional) {
             assertTrue("$file no longer has: $snippet", files.filter { it.path.endsWith(file) }.any { snippet in it.readText() })
         }

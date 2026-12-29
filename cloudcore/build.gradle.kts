@@ -31,8 +31,8 @@ dependencies {
     testImplementation("org.json:json:20240303")
 }
 
+// The signer, code and vector tests compare the committed vectors with what the code makes: a changed vector must run them again.
 tasks.test {
-    // The code and vector tests compare the committed vectors with what the format code makes: a changed vector must run them again.
     inputs.files("../vectors").withPropertyName("vectors")
 }
 

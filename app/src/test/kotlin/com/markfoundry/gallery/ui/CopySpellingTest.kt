@@ -50,15 +50,15 @@ class CopySpellingTest {
 
     private fun isCopy(s: String) = s.contains(' ') || s.firstOrNull()?.isUpperCase() == true
 
-    /** "file:line: literal" for every US form in a copy string of the Kotlin sources under [prefixes]. */
+    /** "file:line: literal" for every US form in a copy string of the Kotlin sources (the app's and the cloud package's) whose path passes [under]. */
     private fun inKotlin(under: (String) -> Boolean): List<String> =
-        SourceScan.files().filter { (p, _) -> under(p) && p !in INTERNAL_FILES }.flatMap { (rel, f) ->
+        SourceScan.files().filter { (p, _) -> under(p) && p !in INTERNAL_FILES }.flatMap { (p, f) ->
             f.readLines().withIndex().flatMap { (i, raw) ->
                 if (raw.trimStart().let { it.startsWith("*") || it.startsWith("/*") || it.startsWith("//") }) return@flatMap emptyList<String>()
                 literal.findAll(raw.substringBefore("//")).map { it.value.trim('"') }
                     .filter { isCopy(it) && it.lowercase() !in KEYWORDS && INTERNAL_PREFIXES.none(it::startsWith) }
                     .filter { usForm(it) != null }
-                    .map { "$rel:${i + 1}: $it" }.toList()
+                    .map { "$p:${i + 1}: $it" }.toList()
             }
         }
 

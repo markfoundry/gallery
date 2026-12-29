@@ -21,9 +21,6 @@ class NetworkOnlyInNetTest {
     private val main = File("src/main/kotlin/com/markfoundry/gallery")
     private val mainJava = File("src/main/java")
     private val debug = File("src/debug/kotlin/com/markfoundry/gallery")
-
-    /** The cloud package's main sources: same packages, so their paths read as the app's. */
-    private val packageMain = com.markfoundry.gallery.SourceScan.packageMain
     private val net = "net/"
 
     /**
@@ -79,11 +76,9 @@ class NetworkOnlyInNetTest {
     internal fun violations(source: String): Set<String> =
         code(source).flatMap { (_, line) -> forbidden.filter { it in line } }.toSet()
 
-    private fun appSources(): List<Pair<String, File>> {
-        // A missing root would make every scan below pass on nothing.
-        check(packageMain.isDirectory) { "run from the app module: ${packageMain.absolutePath}" }
-        return SourceScan.sources(main) + SourceScan.sources(mainJava) + SourceScan.sources(packageMain)
-    }
+    /** The app's main sources and the cloud package's (same packages, so their paths read as the app's); a missing root fails. */
+    private fun appSources(): List<Pair<String, File>> =
+        com.markfoundry.gallery.SourceScan.mainRoots().flatMap { SourceScan.sources(it) } + SourceScan.sources(mainJava)
 
     @Test
     fun noClassThatOpensAConnectionIsUsedOutsideTheGateway() {
@@ -103,9 +98,12 @@ class NetworkOnlyInNetTest {
         assertTrue("Debug code opens connections through net/ too: $bad", bad.isEmpty())
     }
 
+    /** The `net/` of the app and of the cloud package's modules (same package; the core's own guard is `NoNetworkInCoreTest`). */
+    private fun nets(): List<File> = com.markfoundry.gallery.SourceScan.present(com.markfoundry.gallery.SourceScan.mainRoots().map { File(it, "net") })
+
     @Test
     fun onlyTheTransportOpensAConnectionInsideTheGateway() {
-        val opening = SourceScan.sources(File(main, "net")).filter { (_, f) -> code(f.readText()).any { (_, l) -> "openConnection" in l || "openStream" in l || "HttpURLConnection" in l || "HttpsURLConnection" in l } }.map { it.first }
+        val opening = nets().flatMap { SourceScan.sources(it) }.filter { (_, f) -> code(f.readText()).any { (_, l) -> "openConnection" in l || "openStream" in l || "HttpURLConnection" in l || "HttpsURLConnection" in l } }.map { it.first }
         assertEquals(listOf("JdkTransport.kt"), opening)
     }
 
@@ -235,7 +233,9 @@ class NetworkOnlyInNetTest {
 
     @Test
     fun theGatewayHasNoAndroidInIt() {
-        val bad = SourceScan.sources(File(main, "net")).filter { (_, f) -> f.readLines().any { it.trim().startsWith("import android.") || it.trim().startsWith("import androidx.") } }.map { it.first }
+        val files = nets().flatMap { SourceScan.sources(it) }
+        assertTrue("the package's net/ is read too", files.any { it.first == "SigV4.kt" })
+        val bad = files.filter { (_, f) -> f.readLines().any { it.trim().startsWith("import android.") || it.trim().startsWith("import androidx.") } }.map { it.first }
         assertTrue("net/ is plain Kotlin so its rules are unit tested: $bad", bad.isEmpty())
     }
 
@@ -256,8 +256,7 @@ class NetworkOnlyInNetTest {
     fun noFileOfTheAppOtherThanCodeHoldsAWebAddress() {
         // Manifests, resources, assets and the baseline profile: nothing but XML namespace identifiers (which nothing fetches)
         // and the licence texts (which are prose). Network security configs are checked by ManifestPolicy.
-        val roots = listOf(File("src/main"), File("src/debug"), File(com.markfoundry.gallery.SourceScan.packageModule, "src/main"))
-        for (r in roots) assertTrue("run from the app module: ${r.absolutePath}", r.isDirectory)
+        val roots = com.markfoundry.gallery.SourceScan.sourceSets("main") + com.markfoundry.gallery.SourceScan.present(listOf(File("src/debug")))
         val found = roots.flatMap { root ->
             root.walkTopDown().filter { it.isFile && it.extension in setOf("xml", "txt", "json", "pro", "properties", "html", "js") }
                 .filterNot { it.relativeTo(root).invariantSeparatorsPath.startsWith("res/raw/licence_") }
