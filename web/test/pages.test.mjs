@@ -15,7 +15,7 @@ import { makeWorld } from './share-kit.mjs';
 mock.timers.enable({ apis: ['setTimeout'] });
 const { observers, doc } = installDom();
 const { start: startShare } = await import('../viewer/app/share.js');
-const { start: startLibrary } = await import('../viewer/app/library.js');
+const { damageNote, start: startLibrary } = await import('../viewer/app/library.js');
 
 const png = Buffer.from('89504e470d0a1a0a', 'hex');
 const sample = () => [
@@ -350,6 +350,17 @@ test('library mode: a failure marks the field it is about and gives it the keybo
     p.field(name).dispatch('input');
     assert.equal(p.field(name).getAttribute('aria-invalid'), null, 'typing in it takes the mark off');
   }
+});
+
+test('library mode: a damaged deletion is not called a missing file, and the rest of the damage keeps its words (docs/CLOUD_DELETE.md section 13.1)', () => {
+  const whole = { cut: false, unreadable: 0, gaps: 0, badLines: 0, damagedTombstones: 0, newer: 0 };
+  assert.equal(damageNote(whole), '');
+  assert.equal(damageNote({ ...whole, newer: 3 }), '', 'a line of a later format is not damage');
+  assert.equal(damageNote({ ...whole, badLines: 1, damagedTombstones: 1 }), '1 deletion in the list could not be read, so some items deleted from the backup may still show here.');
+  assert.equal(
+    damageNote({ ...whole, unreadable: 1, badLines: 3, damagedTombstones: 2 }),
+    '2 files worth of the list could not be read, so some files are missing here. 2 deletions in the list could not be read, so some items deleted from the backup may still show here.',
+  );
 });
 
 test('library mode: sign in, newest first under month headers with a bar that stays, secrets emptied and never stored, private tiles blurred until tapped, Lock forgets', async () => {

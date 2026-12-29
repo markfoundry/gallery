@@ -31,12 +31,16 @@ const WHERE = { code: 'code', 'wrong-code': 'code', 'no-bucket': 'bucket', refus
 const ENDPOINT_PART = { host: 'endpoint', bucket: 'bucket', region: 'region' };
 const fieldOf = (e) => (e?.why === 'endpoint' ? ENDPOINT_PART[e.detail] ?? 'endpoint' : WHERE[e?.why]);
 
-/** What a damaged list says in words, or nothing when it is whole. */
+/** What a damaged list says in words, or nothing when it is whole. A damaged deletion is not a missing file (docs/CLOUD_DELETE.md section 13.1). */
 export function damageNote(damage) {
-  const lost = damage.unreadable + damage.gaps + damage.badLines;
+  const deletions = damage.damagedTombstones;
+  const lost = damage.unreadable + damage.gaps + damage.badLines - deletions;
   const parts = [];
   if (damage.cut) parts.push('The list was cut short, so some files may be missing here.');
   if (lost > 0) parts.push(`${countWords(lost)} worth of the list could not be read, so some files are missing here.`);
+  if (deletions > 0) {
+    parts.push(`${deletions} ${deletions === 1 ? 'deletion' : 'deletions'} in the list could not be read, so some items deleted from the backup may still show here.`);
+  }
   return parts.join(' ');
 }
 
