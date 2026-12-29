@@ -245,7 +245,8 @@ class MemoryPhone : SourceReader {
     private val modified = java.util.concurrent.ConcurrentHashMap<Long, Long>()
     private val generations = java.util.concurrent.ConcurrentHashMap<Long, Long>()
     private val generation = java.util.concurrent.atomic.AtomicLong()
-    val opens: MutableList<Long> = java.util.Collections.synchronizedList(mutableListOf())
+    /** Every open, in order. Copy on write: a test counts it from a reader's callback while the run's other threads open files. */
+    val opens: MutableList<Long> = java.util.concurrent.CopyOnWriteArrayList()
     var unreadable = emptySet<Long>()
 
     /** Files whose size and time the library cannot say now. */
