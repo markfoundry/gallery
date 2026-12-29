@@ -128,7 +128,8 @@ function original(size, json = entryJson(toHex(id), size), chunks) {
 }
 
 test('an original whose block is not this file is refused at its head', async () => {
-  for (const json of [entryJson(toHex(randomBytes(32)), 100), entryJson(toHex(id), 101), `{"v":2,"id":"${toHex(id)}","n":"a","s":100}`, '{"n":"a"}', '{"id":1}']) {
+  const tombstone = `{"v":2,"k":"del","id":"${toHex(id)}","at":1,"pa":1}`;
+  for (const json of [entryJson(toHex(randomBytes(32)), 100), entryJson(toHex(id), 101), `{"v":2,"id":"${toHex(id)}","n":"a","s":100}`, tombstone, '{"n":"a"}', '{"id":1}']) {
     const { reader } = original(100, json);
     assert.equal((await refusal(async () => openOriginal(await ikm(), id, reader))).why, 'damaged', json);
   }
