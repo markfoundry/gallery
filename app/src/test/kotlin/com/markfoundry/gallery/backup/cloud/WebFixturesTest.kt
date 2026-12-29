@@ -23,11 +23,14 @@ import org.junit.Test
 class WebFixturesTest {
     private val root = File("../web/test/fixtures")
 
+    /** `share/` holds the share fixtures, which `WebShareFixturesTest` makes and checks; this test neither compares nor deletes them. */
+    private fun ownFile(f: File) = f.isFile && !f.relativeTo(root).invariantSeparatorsPath.startsWith("share/")
+
     @Test
     fun theCommittedFixturesAreWhatTheCodeMakesNow() {
         val made = Fixtures().files()
         if (System.getenv("WRITE_WEB_FIXTURES") == "1") write(made)
-        val onDisk = if (root.isDirectory) root.walkTopDown().filter { it.isFile }.map { it.relativeTo(root).invariantSeparatorsPath }.toSet() else emptySet()
+        val onDisk = if (root.isDirectory) root.walkTopDown().filter(::ownFile).map { it.relativeTo(root).invariantSeparatorsPath }.toSet() else emptySet()
         val diffs = made.filter { (path, bytes) -> !File(root, path).isFile || !File(root, path).readBytes().contentEquals(bytes) }.keys + (onDisk - made.keys)
         assertEquals("web/test/fixtures differ from what the code makes: see this test's comment to make them again", emptyList<String>(), diffs.sorted())
         assertTrue("the fixtures stay under 3 MB", made.values.sumOf { it.size } < 3_000_000)
@@ -47,7 +50,7 @@ class WebFixturesTest {
     }
 
     private fun write(made: Map<String, ByteArray>) {
-        if (root.isDirectory) root.walkTopDown().filter { it.isFile && it.relativeTo(root).invariantSeparatorsPath !in made }.forEach { it.delete() }
+        if (root.isDirectory) root.walkTopDown().filter { ownFile(it) && it.relativeTo(root).invariantSeparatorsPath !in made }.forEach { it.delete() }
         for ((path, bytes) in made) File(root, path).also { it.parentFile.mkdirs() }.writeBytes(bytes)
     }
 
