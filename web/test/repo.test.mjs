@@ -17,14 +17,14 @@ test('repo.json: a whole gcb, a check when it is a string, unknown fields ignore
   assert.deepEqual(parseRepo(utf8('{"gcb":1}')), { version: 1, check: null });
   assert.deepEqual(parseRepo(utf8('{"gcb":1,"check":5}')), { version: 1, check: null });
   assert.deepEqual(parseRepo(utf8('{"gcb":99999999999999999999}')), { version: 2147483647, check: null });
-  for (const bad of ['{"gcb":"1"}', '{"gcb":1.0}', '{"gcb":null}', '{}', '[1]', '{"gcb":1,"gcb":1}', '﻿{"gcb":1}', '{"gcb":-99999999999}', '']) {
+  for (const bad of ['{"gcb":"1"}', '{"gcb":1.0}', '{"gcb":null}', '{}', '[1]', '{"gcb":1,"gcb":1}', '\ufeff{"gcb":1}', '{"gcb":-99999999999}', '']) {
     assert.equal(parseRepo(utf8(bad)), null, bad);
   }
   assert.equal(parseRepo(new Uint8Array([0x7b, 0xff, 0x7d])), null);
 });
 
 test('a marker that says a version above 1 is newer in any spelling; one that says nothing of the kind is not', () => {
-  for (const newer of ['{"gcb":2}', '{"gcb":2,"check":"x"}', '﻿{"gcb":2}', '{"gcb":2,"gcb":2}', "{'gcb':2}", '{"gcb"=2}', '{"gcb"=>2}', '{"gcb":"2"}', '{"gcb":+2}', '{"gcb":99999999999999999999999}', '{"gcb" : 3}']) {
+  for (const newer of ['{"gcb":2}', '{"gcb":2,"check":"x"}', '\ufeff{"gcb":2}', '{"gcb":2,"gcb":2}', "{'gcb':2}", '{"gcb"=2}', '{"gcb"=>2}', '{"gcb":"2"}', '{"gcb":+2}', '{"gcb":99999999999999999999999}', '{"gcb" : 3}']) {
     assert.equal(isNewer(utf8(newer)), true, newer);
   }
   for (const not of ['{"gcb":1}', 'garbage', '', '{"gcb":01}', "{'gcb':1}", '{"gcb":0}', '{"gcb":1.5}', '{"check":"x"}']) assert.equal(isNewer(utf8(not)), false, not);

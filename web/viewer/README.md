@@ -1,0 +1,77 @@
+# Web viewer: the reader core
+
+A browser reader for a cloud backup's sealed bucket (`docs/CLOUD_BACKUP.md`, sections 1 to 5 and 13), written as plain ES modules
+with no dependency and no build step: `lib/` is served as it is. This is the core only: parsing, decryption, signing, the index.
+The pages (`library.html` for the owner, `index.html` for a share link), `viewer-config.json`, share mode and the service worker
+come later (`docs/WEB_SHARING.md`) and build on the seams below. Nothing in `lib/` touches the DOM, so it runs in a page, in a
+service worker and under node.
+
+It only reads. It never writes to the bucket, and it keeps no secret anywhere but in memory: no storage of any kind, no cookie,
+nothing in the URL. Keys are WebCrypto keys that cannot be read back; the raw bytes they came from are zeroed as soon as they are
+imported, and `close()` drops the keys. The typed code and the application key are strings, which cannot be wiped.
+
+## Using it
+
+```js
+import { openLibrary } from './lib/library.js';
+
+const lib = await openLibrary({ endpoint, region, bucket, prefix, keyId, secret, code });
+lib.entries;                       // one row per file, newest taken first, each with `older` copies
+lib.damage;                        // what could not be read, counted: unreadable, gaps, badLines, strays, cut, marker ...
+const jpeg = await lib.thumbnail(lib.entries[0].id);
+const file = await lib.original(lib.entries[0]);   // reads and checks the metadata block
+const part = await file.readRange(offset, length); // one ranged GET of whole chunks
+lib.close();
+```
+
+`secret` is the bucket's application key; `code` is the recovery code as typed (or what `parseCode` gave). Every failure is a
+`ViewerError` whose `why` the screens turn into words (`errors.js` lists them). The bucket needs a CORS rule for the page's
+origin (`docs/CLOUD_BACKUP.md`, the top of the file).
+
+## Modules (`lib/`)
+
+| Module | What it does |
+|---|---|
+| `errors.js` | `ViewerError` and its `why` words |
+| `bytes.js` | UTF-8, concatenation, equality |
+| `hex.js` | lower-case hex |
+| `b64.js` | base64url without padding |
+| `hkdf.js` | HKDF-SHA256 over WebCrypto (`importIkm` zeroes the bytes it is given) |
+| `text.js` | strict UTF-8, lines that end at `\n` only |
+| `json.js` | strict JSON: a key twice, nesting past 16 and lenient forms refused, whole numbers kept apart from `3.0` |
+| `entry.js` | an index line or a metadata block as an entry (types never coerced), a segment and its first line |
+| `merge.js` | the merge by id of version 1, replaced segments, the counts, the rows with their older copies |
+| `container.js` | headers, lengths, nonces, keys, chunks, the metadata block, small objects, ranged reads of originals |
+| `code.js` | the recovery code: forgiving typing, its checksum, a Vault code told apart |
+| `repo.js` | `repo.json` (only a newer version refuses), the key object `k`, the informational check |
+| `prefix.js` | the folder prefix rule (and `s`, reserved for sharing) |
+| `http.js` | a body read to a cap, a status as a `ViewerError` |
+| `ranged.js` | a ranged GET that must be a `206` with exactly the `Content-Range` asked |
+| `sigv4.js` | AWS Signature V4, header form, the real payload hash |
+| `xml.js` | a ListObjectsV2 page, read tolerantly and in linear time |
+| `s3.js` | the signed bucket client: list, get to a cap, a Reader of one object |
+| `index.js` | the listing of `x/` (bounded), the segments fetched and opened, the merge |
+| `library.js` | `openLibrary`: the owner's read path |
+
+## Seams for later
+
+- **A Reader** is `{ size, readRange(offset, length) }`. `container.js` reads originals through it only: `s3.js` makes the signed
+  one, and a pre-signed URL reader (share mode) only has to give the same two members; `size` must be the length the authenticated
+  data implies, never a server's `Content-Length`.
+- **`decryptRange(reader, { key, header, id32, size }, a, b)`** takes the object's key, header, id and authenticated content size as
+  arguments. The library learns them from the metadata block (`openOriginal`, which needs the master key); share mode passes a
+  manifest's `K_o` (through `importObjectKey`) and its size, and never reads the block. `contentReader` wraps the same arguments as a
+  Reader of the content, with `readAll`. `openSmallWith(key, ...)` opens a thumbnail with a manifest's `K_t`.
+- **Kind 5** (a share manifest) is one line in `container.js`'s kind table (`5: 16`).
+
+## Tests
+
+```
+node --test 'web/test/*.test.mjs'
+```
+
+Node 24, nothing to install. The known answers in `web/test/fixtures` are made by the app's own Kotlin format code
+(`WebFixturesTest`), which fails when they drift; after a deliberate format change, make them again with
+`WRITE_WEB_FIXTURES=1 ./gradlew :app:testDebugUnitTest --tests '*WebFixturesTest*' --rerun` and run these tests. `seal.mjs` writes
+hostile objects with `node:crypto`, independently of `lib/`, and `fake-s3.mjs` is an in-process bucket that checks the Signature V4
+of every request on its own and can ignore `Range`, give a wrong total, answer another status or refuse.
