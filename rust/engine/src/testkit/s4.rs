@@ -85,7 +85,7 @@ pub fn plain(seq: u32, entries: &[Entry], replaces: &[u32], extra: &[&str]) -> V
 use crate::bucket::client::Listed;
 use crate::cancel::Cancel;
 use crate::error::{CloudError, CloudWhy};
-use crate::library::reader::{MakeReads, ObjectReads, Page, RangedAnswer, TOO_LARGE};
+use crate::library::reader::{MakeReads, ObjectReads, Page, RangedAnswer};
 use crate::ports::{Call, Door, Header, Method, NetError, Response};
 use crate::testkit::{MemBucket, MemDoor};
 use std::sync::Arc;
@@ -169,7 +169,7 @@ impl ObjectReads for MemReads {
     fn get_limited(&self, key: &str, limit: u64) -> Result<Option<Vec<u8>>, CloudError> {
         let r = self.get(key, None)?;
         match r.status {
-            200 if r.body.len() as u64 > limit => Err(CloudError::BadAnswer(TOO_LARGE)),
+            200 if r.body.len() as u64 > limit => Err(CloudError::TooLarge),
             200 => Ok(Some(r.body)),
             _ => match failure(&r) {
                 CloudError::Missing => Ok(None),

@@ -197,7 +197,7 @@ fn an_object_shorter_than_the_list_says_is_damage_and_a_long_body_is_refused_unr
     rig.put(&format!("o/{id}"), &sealed[..chunk_at(5) as usize + 1000]);
     assert_eq!(Err(ChunkError::Damaged), window(&r, &obj, 4, 3, &fetch_of(&r, &id), &mut |_, _| {}), "a window over the cut");
     assert_eq!(Err(ChunkError::Damaged), window(&r, &obj, 6, 2, &fetch_of(&r, &id), &mut |_, _| {}), "wholly past the end: a 416");
-    let too_long = |_, _| Err(ChunkError::of_cloud(&gcb_engine::error::CloudError::BadAnswer("TooLarge"), false));
+    let too_long = |_, _| Err(ChunkError::of_cloud(&gcb_engine::error::CloudError::TooLarge, false));
     assert_eq!(Err(ChunkError::BadAnswers), window(&r, &obj, 0, 1, &too_long, &mut |_, _| {}));
     let busy = |_, _| Err(ChunkError::of_cloud(&gcb_engine::error::CloudError::Transient(gcb_engine::ports::NetError::HttpStatus { code: 503 }), false));
     assert_eq!(Err(ChunkError::Unreachable), window(&r, &obj, 0, 1, &busy, &mut |_, _| {}), "anything else is Try again, never damage");

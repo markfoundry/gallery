@@ -58,20 +58,26 @@ fn every_hash_is_the_one_the_index_merge_of_version_one_keeps() {
     let t = T::new();
     let mut rebuilt5 = e(5, 5, None);
     rebuilt5.rebuilt = true;
-    t.rig.put_segment(&name(1), &plain(1, &[e(1, 1, Some(&h(1))), e(2, 2, None), e(3, 5, Some("old 3")), e(4, 4, Some(&h(4))), rebuilt5], &[], &[]));
+    let mut same6 = e(6, 6, Some(&h(6)));
+    same6.name = "IMG_same.jpg".into();
+    let mut same7 = e(7, 7, Some(&h(7)));
+    same7.name = "IMG_same.jpg".into();
+    t.rig.put_segment(&name(1), &plain(1, &[e(1, 1, Some(&h(1))), e(2, 2, None), e(3, 5, Some("old 3")), e(4, 4, Some(&h(4))), rebuilt5, same6, same7], &[], &[]));
     let mut rebuilt4 = e(4, 70, None);
     rebuilt4.rebuilt = true;
     t.rig.put_segment(&name(2), &plain(2, &[e(1, 50, None), e(3, 9, Some("new 3")), e(5, 60, Some(&h(5))), rebuilt4], &[], &[]));
     t.rig.put_segment(&name(3), &plain(3, &[e(8, 8, Some(&h(8)))], &[], &[]));
     t.rig.put_segment(&name(4), &plain(4, &[e(9, 9, Some(&h(9)))], &[3], &[]));
-    let map = t.contents().read().unwrap().by_hash;
-    let want = [(1, h(1)), (3, "new 3".to_owned()), (4, h(4)), (5, h(5)), (9, h(9))];
-    assert_eq!(want.len(), map.len(), "one map entry for each hashed entry of the merge, and no other: {map:?}");
+    let map = t.contents().read().unwrap();
+    // Two copies of one file (same folder and name, other ids) are both objects with bytes: both are found.
+    let want = [(1, h(1)), (3, "new 3".to_owned()), (4, h(4)), (5, h(5)), (6, h(6)), (7, h(7)), (9, h(9))];
+    assert_eq!(want.len(), map.len(), "one map entry for each hashed entry of the merge, and no other");
     for (n, text) in want {
-        assert_eq!(Some(&id(n)), map.get(&sha(&text)), "file {n}");
+        assert_eq!(vec![(id(n), 1000 + u64::from(n))], map.holders(&sha(&text)), "file {n}");
     }
-    assert!(!map.contains_key(&sha("old 3")));
-    assert!(!map.contains_key(&sha("h8")), "a replaced segment's entry is not there");
+    assert!(map.holders(&sha("old 3")).is_empty());
+    assert!(map.holders(&sha("h2")).is_empty(), "an entry with no hash is not there");
+    assert!(map.holders(&sha("h8")).is_empty(), "a replaced segment's entry is not there");
 }
 
 #[test]
@@ -80,14 +86,14 @@ fn a_second_run_fetches_only_the_segments_that_are_new_and_each_read_closes_its_
     for k in 1..=5 {
         t.rig.put_segment(&name(k), &plain(k, &[entry(k)], &[], &[]));
     }
-    assert_eq!(5, t.contents().read().unwrap().by_hash.len());
+    assert_eq!(5, t.contents().read().unwrap().len());
     assert_eq!(5, t.gets().len());
     t.rig.bucket.clear_requests();
-    assert_eq!(5, t.contents().read().unwrap().by_hash.len());
+    assert_eq!(5, t.contents().read().unwrap().len());
     assert_eq!(0, t.gets().len(), "the saved copies answer");
     t.rig.put_segment(&name(6), &plain(6, &[entry(6)], &[], &[]));
     t.rig.bucket.clear_requests();
-    assert_eq!(6, t.contents().read().unwrap().by_hash.len());
+    assert_eq!(6, t.contents().read().unwrap().len());
     assert_eq!(vec![format!("x/{}", name(6))], t.gets());
     let reader = t.rig.reader();
     LibraryContents::new(t.index_of(reader.clone()), Arc::new(NoLog)).read();

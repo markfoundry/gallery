@@ -4,6 +4,7 @@
 //! and every video client's), then wipes the key and the code; a key is only used inside `with_master`, which a close waits for.
 
 use crate::bucket::client::{Listed, S3Client};
+pub use crate::bucket::client::RangedAnswer;
 use crate::cancel::Cancel;
 use crate::error::{CloudError, CloudWhy, OpenWhy};
 use crate::ports::{Link, LinkSource, Log};
@@ -15,9 +16,6 @@ use zeroize::Zeroizing;
 
 const TAG: &str = "CloudReader";
 
-/// The `BadAnswer` of a body bigger than the limit asked for (Kotlin `S3Error` code `TooLarge`).
-pub const TOO_LARGE: &str = "TooLarge";
-
 /// The most of `k` or `repo.json` that is read: both are a few hundred bytes.
 pub const REPO_FILE_LIMIT: u64 = 4096;
 
@@ -28,35 +26,26 @@ pub struct Page {
     pub next: Option<String>,
 }
 
-/// One ranged read as answered (Kotlin `RangedAnswer`): nothing is read from an answer that is not a 206.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RangedAnswer {
-    pub status: u16,
-    pub content_range: Option<String>,
-    pub bytes: Vec<u8>,
-}
-
 /// The read-only half of a bucket client (Kotlin `BucketReads`): listings and GETs, nothing that writes, so a library, an
 /// open or a restore holds no way to change the bucket. Keys are relative to the destination's folder.
 pub trait ObjectReads: Send + Sync {
     /// One page under `prefix`.
     fn list_page(&self, prefix: &str, max_keys: u32, token: Option<&str>) -> Result<Page, CloudError>;
-    /// The bytes of `key`, at most `limit` of them (more is `BadAnswer(TOO_LARGE)`), `None` when it is not there.
+    /// The bytes of `key`, at most `limit` of them (more is `TooLarge`), `None` when it is not there.
     fn get_limited(&self, key: &str, limit: u64) -> Result<Option<Vec<u8>>, CloudError>;
     /// One ranged read; a missing object is `Err(Missing)` here.
     fn get_ranged(&self, key: &str, from: u64, to_inclusive: u64) -> Result<RangedAnswer, CloudError>;
 }
 
-/// Over S1's client. Until it has a page call, a limited get and the ranged answer's header, the list is one page and the
-/// range answer carries no `Content-Range` (so a chunk read refuses it: docs/RUST_CORE.md, S4 notes).
+/// Over S1's client (its tries, its error map, its 206 rules).
 impl ObjectReads for S3Client {
-    fn list_page(&self, prefix: &str, _max_keys: u32, _token: Option<&str>) -> Result<Page, CloudError> {
-        Ok(Page { objects: self.list(prefix)?, next: None })
+    fn list_page(&self, prefix: &str, max_keys: u32, token: Option<&str>) -> Result<Page, CloudError> {
+        let page = S3Client::list_page(self, prefix, max_keys, token)?;
+        Ok(Page { objects: page.keys, next: page.next })
     }
 
     fn get_limited(&self, key: &str, limit: u64) -> Result<Option<Vec<u8>>, CloudError> {
-        match self.get(key) {
-            Ok(b) if b.len() as u64 > limit => Err(CloudError::BadAnswer(TOO_LARGE)),
+        match self.get_capped(key, usize::try_from(limit).unwrap_or(usize::MAX)) {
             Ok(b) => Ok(Some(b)),
             Err(CloudError::Missing) => Ok(None),
             Err(e) => Err(e),
@@ -64,8 +53,7 @@ impl ObjectReads for S3Client {
     }
 
     fn get_ranged(&self, key: &str, from: u64, to_inclusive: u64) -> Result<RangedAnswer, CloudError> {
-        let bytes = self.get_range(key, from, to_inclusive.saturating_sub(from) + 1)?;
-        Ok(RangedAnswer { status: 206, content_range: None, bytes })
+        S3Client::get_ranged(self, key, from, to_inclusive)
     }
 }
 
@@ -220,14 +208,14 @@ impl CloudReader {
     fn check_once(&self) -> Result<RepoCheck, CloudError> {
         // A marker over the limit is a damaged one (an empty answer), never a failure of the bucket.
         let marker = match self.reads.get_limited("repo.json", REPO_FILE_LIMIT) {
-            Err(CloudError::BadAnswer(TOO_LARGE)) => Some(Vec::new()),
+            Err(CloudError::TooLarge) => Some(Vec::new()),
             other => other?,
         };
         if marker.as_deref().is_some_and(marker_is_newer) {
             return Ok(RepoCheck::Refused(CloudWhy::NewerFormat));
         }
         let obj = match self.reads.get_limited("k", REPO_FILE_LIMIT) {
-            Err(CloudError::BadAnswer(TOO_LARGE)) => return Err(CloudError::Unavailable(CloudWhy::BadRepository)),
+            Err(CloudError::TooLarge) => return Err(CloudError::Unavailable(CloudWhy::BadRepository)),
             other => other?,
         };
         Ok(match obj {
@@ -329,7 +317,7 @@ pub fn reason_of(e: &CloudError, closed: bool) -> (OpenWhy, Option<CloudWhy>) {
         CloudError::Format(_) => (OpenWhy::Damaged, None),
         CloudError::Missing => (OpenWhy::Missing, None),
         // A dropped connection, a 5xx after the tries, or an answer of no known kind: Try again.
-        CloudError::Transient(_) | CloudError::BadAnswer(_) => (OpenWhy::Unreachable, None),
+        CloudError::Transient(_) | CloudError::BadAnswer(_) | CloudError::Refused { .. } | CloudError::TooLarge => (OpenWhy::Unreachable, None),
     }
 }
 

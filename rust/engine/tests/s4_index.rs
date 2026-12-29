@@ -10,7 +10,7 @@ use gcb_engine::library::segments::{SegmentCache, MAX_SEGMENT, MIN_FREE_BYTES};
 use gcb_engine::ports::{Link, Method, NoLog, Store};
 use gcb_engine::testkit::s4::{entry, id, mem_reads, name, plain, LibRig};
 use gcb_engine::testkit::{Fault, ManualClock, MemStore};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -817,8 +817,10 @@ fn the_contents_are_every_hash_the_list_names_with_its_id() {
     assert!(idx.contents().is_none(), "no list read yet");
     done(visit(&idx));
     let c = idx.contents().unwrap();
-    let want: HashMap<String, String> = (1..=3).map(|n| (entry(n).sha256.unwrap(), id(n))).collect();
-    assert_eq!(want, c.by_hash, "the hash of a write that has none comes from the one that has");
+    assert_eq!(3, c.len());
+    for n in 1..=3 {
+        assert_eq!(vec![(id(n), 1000 + u64::from(n))], c.holders(&entry(n).sha256.unwrap()), "the hash of a write that has none comes from the one that has");
+    }
 }
 
 #[test]

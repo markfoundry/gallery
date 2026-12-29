@@ -8,7 +8,7 @@
 //! which S2 ports in `setup::caches`; one of the two should call the other once both land.
 
 use crate::error::{CloudError, CloudWhy, OpenWhy};
-use crate::library::reader::{reason_of, CloudReader, OpenFail, TOO_LARGE};
+use crate::library::reader::{reason_of, CloudReader, OpenFail};
 use crate::library::rows::parse_id;
 use crate::ports::{Clock, Link, Log, Store};
 use std::collections::{HashMap, HashSet};
@@ -222,7 +222,7 @@ impl ThumbStore {
                 lock(&self.none).insert(id.to_owned());
                 return ThumbResult::None;
             }
-            Err(CloudError::BadAnswer(TOO_LARGE)) if !self.reader.closed() => return ThumbResult::Damaged,
+            Err(CloudError::TooLarge) if !self.reader.closed() => return ThumbResult::Damaged,
             Err(e) => {
                 let (why, refused) = reason_of(&e, self.reader.closed());
                 return ThumbResult::Unavailable { why, refused };

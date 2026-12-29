@@ -6,7 +6,7 @@
 //! `Damaged`. Memory: one window and one chunk. (Kotlin's read through a `SealedStore` is not ported yet: S2's store.)
 
 use crate::error::{CloudError, CloudWhy, OpenWhy};
-use crate::library::reader::{reason_of, CloudReader, RangedAnswer, TOO_LARGE};
+use crate::library::reader::{reason_of, CloudReader, RangedAnswer};
 use crate::ports::NetError;
 use gcb_core::format::{self, HEADER, ID, KIND_ORIGINAL, SALT, TAG};
 use gcb_core::index::{parse_line, Entry, Line};
@@ -86,7 +86,7 @@ impl ChunkError {
     pub fn of_cloud(e: &CloudError, closed: bool) -> ChunkError {
         match e {
             _ if closed => ChunkError::Closed,
-            CloudError::BadAnswer(TOO_LARGE) => ChunkError::BadAnswers,
+            CloudError::TooLarge => ChunkError::BadAnswers,
             CloudError::Transient(NetError::HttpStatus { code: 416 }) => ChunkError::Damaged,
             _ => {
                 let (why, refused) = reason_of(e, false);

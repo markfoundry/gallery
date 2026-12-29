@@ -5,11 +5,11 @@
 //! from the saved copies alone. Names and folders are not in the rows: `entry` reads them from the saved segment when asked.
 //! It never writes to the bucket and never writes a decrypted byte to the phone.
 
-use crate::backup::content_ids::ContentIds;
+use crate::backup::content_ids::{Builder, ContentIds};
 use crate::entry::CloudEntry;
 use crate::error::{CloudError, CloudWhy, OpenWhy};
 use crate::library::merge::{self, Built, IndexStats};
-use crate::library::reader::{reason_of, CloudReader, OpenFail, RepoCheck, TOO_LARGE};
+use crate::library::reader::{reason_of, CloudReader, OpenFail, RepoCheck};
 use crate::library::rows::{LibraryHealth, LibraryRows, Marks, Where};
 use crate::library::segments::{self, Manifest, SegmentCache, MAX_SEGMENT};
 use crate::ports::{Clock, Log};
@@ -310,7 +310,7 @@ impl LibraryIndex {
     fn fetch(&self, name: &str, size: u64, memory: &RwLock<HashMap<String, Vec<u8>>>, in_memory: &AtomicU64, too_big: &Mutex<BTreeMap<String, u64>>) -> Result<(), CloudError> {
         let bytes = match self.reader.reads().get_limited(&format!("{X}{name}"), MAX_SEGMENT) {
             // Listed small and sent more than a segment can be: not ours, unreadable, remembered so it is not fetched every visit.
-            Err(CloudError::BadAnswer(TOO_LARGE)) if !self.reader.closed() => {
+            Err(CloudError::TooLarge) if !self.reader.closed() => {
                 lock(too_big).insert(name.to_owned(), size);
                 None
             }
@@ -461,7 +461,7 @@ impl LibraryIndex {
                 by_seg.entry(w.hash_seg as u32).or_default().push(w.id);
             }
         }
-        let mut out = ContentIds::default();
+        let mut out = Builder::default();
         for (si, ids) in by_seg {
             if self.reader.closed() {
                 return None;
@@ -473,12 +473,14 @@ impl LibraryIndex {
                 by_id.entry(e.id.clone()).or_default().push(e);
             }
             for id in ids {
-                if let Some(sha) = by_id.get(&id).and_then(|es| merge_one(es.clone())).and_then(|e| e.sha256) {
-                    out.by_hash.entry(sha).or_insert(id);
+                if let Some(e) = by_id.get(&id).and_then(|es| merge_one(es.clone()))
+                    && let Some(sha) = &e.sha256
+                {
+                    out.add(sha, &id, e.size);
                 }
             }
         }
-        Some(out)
+        Some(out.build())
     }
 
     /// "Clear saved copies": the saved list goes (the bucket is not touched); the next visit reads it again.
@@ -519,21 +521,7 @@ pub(crate) fn merge_one(all: Vec<Entry>) -> Option<CloudEntry> {
     Some(cloud_entry(chosen))
 }
 
-/// The engine's entry of a parsed line (the row half; `rebuilt` is the merge's, not the screen's).
+/// The engine's entry of a parsed line (S2's conversion).
 pub(crate) fn cloud_entry(e: Entry) -> CloudEntry {
-    CloudEntry {
-        id: e.id,
-        name: e.name,
-        folder: e.folder,
-        mime: e.mime,
-        size: e.size,
-        modified_ms: e.modified_ms,
-        taken_ms: e.taken_ms,
-        width: u32::try_from(e.width).unwrap_or(0),
-        height: u32::try_from(e.height).unwrap_or(0),
-        private_folder: e.private_folder,
-        sha256: e.sha256,
-        thumbnail: e.thumbnail,
-        at_ms: e.at_ms,
-    }
+    CloudEntry::from(e)
 }
