@@ -22,6 +22,7 @@ GENERATE_INFOPLIST_FILE = YES
 INFOPLIST_FILE = Info.plist
 INFOPLIST_KEY_CFBundleDisplayName = $(APP_DISPLAY_NAME)
 INFOPLIST_KEY_NSPhotoLibraryUsageDescription = $(APP_DISPLAY_NAME) reads your photos and videos to back them up, encrypted on this iPhone, to the bucket you choose.
+INFOPLIST_KEY_NSFaceIDUsageDescription = Face ID confirms it is you before the recovery code is shown.
 INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
 INFOPLIST_KEY_UILaunchScreen_Generation = YES
 INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait

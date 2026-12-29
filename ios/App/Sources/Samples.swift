@@ -1,0 +1,103 @@
+#if DEBUG
+import GalleryCore
+import SwiftUI
+
+/**
+ * Debug builds only: each screen with made-up state, for the previews and for looking at a screen on the simulator (`simctl launch <udid>
+ * com.markfoundry.gallery -screen backup`). Nothing here connects or reads the library.
+ */
+final class SampleWork: BackupWork, @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: Choices
+    let target: String?
+
+    init(configured: Bool = true) {
+        var c = Choices()
+        if configured { c.use(BucketAddress(host: "s3.eu-central-003.backblazeb2.com", bucket: "family-photos", prefix: "phone/", region: "eu-central-003")) }
+        var r = RunResult()
+        (r.uploaded, r.alreadyThere, r.unchanged, r.skippedByDate, r.notOnThisPhone, r.needsRoom, r.needsRoomLargest) = (128, 3, 2_046, 14_210, 7, 1, 4_300_000_000)
+        c.lastRun = configured ? Choices.LastRun(r, atMs: Int64(Date().timeIntervalSince1970 * 1000) - 3_600_000, hiddenLeftOut: 12) : nil
+        held = c
+        target = configured ? c.address?.targetId : nil
+    }
+
+    func choices() -> Choices { lock.withLock { held } }
+    func save(_ c: Choices) throws { lock.withLock { held = c } }
+    func savedTarget() -> String? { target }
+    func look(_ form: CloudForm.Checked, stop: StopSignal) throws -> SetupFlow.Look { .existing }
+    func adopt(_ form: CloudForm.Checked, code: CloudCode, look: SetupFlow.Look, stop: StopSignal) throws -> SetupFlow.Opened { .wrongCode }
+    func run(stop: StopSignal) -> Result<Choices.LastRun, Problem> {
+        while !stop.requested { Thread.sleep(forTimeInterval: 0.2) }
+        var r = RunResult()
+        r.stopped = true
+        return .success(Choices.LastRun(r, atMs: 0, hiddenLeftOut: 0))
+    }
+    /// Made from bytes at run time: no code-shaped text is written in the tree.
+    func recoveryCode() -> String? { CloudCode(raw: (0..<16).map { UInt8($0 * 17 & 0xFF) }).text }
+    func forget() throws {}
+}
+
+final class QuietNotifications: Notifications {
+    func requestPermission() async -> Bool { true }
+    func schedule(id: String, title: String, body: String, at: DateComponents) async throws {}
+    func cancel(id: String) {}
+}
+
+@MainActor
+enum Samples {
+    static func app(_ work: BackupWork = SampleWork(), access: PhotoAccess = .full, signing: Bool = true) -> AppModel {
+        AppModel(work: work, access: access, askAccess: { access }, reminder: SigningReminder(notifications: QuietNotifications()),
+                 signingExpiry: signing ? Date().addingTimeInterval(5 * 86_400) : nil) { _ in }
+    }
+
+    static func setup(_ phase: (SetupModel) -> Void = { _ in }) -> SetupModel {
+        let m = SetupModel(work: SampleWork(configured: false),
+                           form: CloudForm(host: "s3.eu-central-003.backblazeb2.com", bucket: "family-photos", prefix: "phone", keyId: String(repeating: "k", count: 12),
+                                           appKey: String(repeating: "a", count: 31)))
+        phase(m)
+        return m
+    }
+
+    /// The screen a `-screen <name>` launch argument names.
+    static func screenFromLaunchArguments() -> AnyView? {
+        guard let i = CommandLine.arguments.firstIndex(of: "-screen"), i + 1 < CommandLine.arguments.count else { return nil }
+        return AnyView(NavigationStack { screen(CommandLine.arguments[i + 1]) })
+    }
+
+    @ViewBuilder static func screen(_ name: String) -> some View {
+        switch name {
+        case "setup": SetupView(model: SetupModel(work: SampleWork(configured: false))) {}
+        case "problems": SetupView(model: setup { $0.form.host = "http://192.168.1.4:9000"; $0.form.keyId = ""; $0.test() }) {}
+        case "consent": SetupView(model: setup { $0.test() }) {}
+        case "code": SetupView(model: setup { m in m.test(); if case let .consent(c) = m.phase { m.phase = .code(c, .existing); m.code = "7G2K"; m.codeProblem = Words.Code.length(4) } }) {}
+        case "message": SetupView(model: setup { $0.phase = .message(Problem(Words.Setup.emptyTitle, Words.Setup.emptyBody)) }) {}
+        case "backup": BackupView(model: app()) {}
+        case "running": BackupView(model: running()) {}
+        case "noaccess": BackupView(model: app(access: .limited)) {}
+        case "settings": SettingsView(model: app()) {}
+        case "recovery": RecoveryCodeView(model: app())
+        case "recoveryshown": RecoveryCodeView(model: app(), code: SampleWork().recoveryCode())
+        case "stopusing": StopUsingView(model: app())
+        case "signing": SigningView(model: app())
+        case "privacy": PrivacyView()
+        default: Text(name)
+        }
+    }
+
+    private static func running() -> AppModel {
+        let m = app()
+        Task { await m.backUpNow() }
+        return m
+    }
+}
+
+#Preview("Setup") { NavigationStack { Samples.screen("setup") } }
+#Preview("Consent") { NavigationStack { Samples.screen("consent") } }
+#Preview("Recovery code step") { NavigationStack { Samples.screen("code") } }
+#Preview("Back up") { NavigationStack { Samples.screen("backup") } }
+#Preview("Settings") { NavigationStack { Samples.screen("settings") } }
+#Preview("Show the recovery code") { NavigationStack { Samples.screen("recoveryshown") } }
+#Preview("Stop using") { NavigationStack { Samples.screen("stopusing") } }
+#Preview("Signing") { NavigationStack { Samples.screen("signing") } }
+#Preview("Privacy") { NavigationStack { Samples.screen("privacy") } }
+#endif
