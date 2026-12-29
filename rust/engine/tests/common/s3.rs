@@ -94,7 +94,9 @@ impl IndexRig {
 
 use gcb_engine::backup::content_ids::{Builder, ContentIds, ContentSource};
 use gcb_engine::backup::engine::{BackupEngine, BackupResult, Control, NoControl, NoNotes};
-use gcb_engine::backup::target::{BucketBackupTarget, TargetParts};
+use gcb_engine::backup::target::{BucketBackupTarget, Fail, KeyedTarget, TargetParts};
+use gcb_engine::backup::keyed_uploads::{Attempt, Halt};
+use gcb_engine::ports::BackupRecord;
 use gcb_engine::entry::repo;
 use gcb_engine::ports::{BackupSource, Clock, Ledger, Log, SourceReader, ThumbnailMaker};
 use gcb_engine::testkit::s3::{id_of, MemoryLedger, MemoryPhone, Thumbs};
@@ -221,11 +223,11 @@ impl Cloud {
         BackupEngine { ledger: ledger as Arc<dyn Ledger>, reader: self.phone.clone() as Arc<dyn SourceReader>, clock: self.clock.clone() as Arc<dyn Clock> }
     }
 
-    pub fn run(&self, target: &BucketBackupTarget, sources: &[BackupSource]) -> BackupResult {
+    pub fn run(&self, target: &dyn KeyedTarget, sources: &[BackupSource]) -> BackupResult {
         self.run_with(target, sources, &NoControl)
     }
 
-    pub fn run_with(&self, target: &BucketBackupTarget, sources: &[BackupSource], control: &dyn Control) -> BackupResult {
+    pub fn run_with(&self, target: &dyn KeyedTarget, sources: &[BackupSource], control: &dyn Control) -> BackupResult {
         self.engine().run(target, sources, control, &NoNotes, &self.cancel())
     }
 
@@ -312,5 +314,106 @@ impl ContentSource for IndexContents {
 impl Cloud {
     pub fn contents(&self) -> Arc<IndexContents> {
         Arc::new(IndexContents { cloud_index: self.index(), reads: Default::default(), fail: Default::default() })
+    }
+}
+
+/// Kotlin's CountDownLatch: `wait` gives up after `secs`.
+pub struct Latch {
+    n: Mutex<usize>,
+    cv: std::sync::Condvar,
+}
+
+impl Latch {
+    pub fn new(n: usize) -> Latch {
+        Latch { n: Mutex::new(n), cv: std::sync::Condvar::new() }
+    }
+
+    pub fn count_down(&self) {
+        let mut n = self.n.lock().unwrap();
+        *n = n.saturating_sub(1);
+        self.cv.notify_all();
+    }
+
+    pub fn wait(&self, secs: u64) -> bool {
+        let n = self.n.lock().unwrap();
+        let (n, _) = self.cv.wait_timeout_while(n, std::time::Duration::from_secs(secs), |n| *n > 0).unwrap();
+        *n == 0
+    }
+}
+
+/// A target that tells each halt (Kotlin's `object : KeyedTarget by inner`).
+pub struct Watched<'a> {
+    pub inner: &'a BucketBackupTarget,
+    pub halts: Mutex<Vec<bool>>,
+    pub halted: Latch,
+}
+
+impl<'a> Watched<'a> {
+    pub fn new(inner: &'a BucketBackupTarget) -> Watched<'a> {
+        Watched { inner, halts: Mutex::new(Vec::new()), halted: Latch::new(1) }
+    }
+}
+
+impl KeyedTarget for Watched<'_> {
+    fn id(&self) -> String {
+        self.inner.id()
+    }
+    fn preflight(&self) -> Result<(), Fail> {
+        self.inner.preflight()
+    }
+    fn prepare(&self, rows: usize) -> Result<(), Fail> {
+        self.inner.prepare(rows)
+    }
+    fn needs_replan(&self) -> bool {
+        self.inner.needs_replan()
+    }
+    fn is_there(&self, r: &BackupRecord) -> bool {
+        self.inner.is_there(r)
+    }
+    fn planned(&self, p: usize, rows: usize) -> Result<(), Fail> {
+        self.inner.planned(p, rows)
+    }
+    fn lost_count(&self) -> u32 {
+        self.inner.lost_count()
+    }
+    fn damaged_count(&self) -> u32 {
+        self.inner.damaged_count()
+    }
+    fn finish_run(&self) {
+        self.inner.finish_run()
+    }
+    fn note_end(&self, r: &BackupResult) -> u32 {
+        self.inner.note_end(r)
+    }
+    fn uploads_at_once(&self) -> u32 {
+        self.inner.uploads_at_once()
+    }
+    fn upload_memory(&self, s: &BackupSource) -> u64 {
+        self.inner.upload_memory(s)
+    }
+    fn upload_memory_budget(&self) -> u64 {
+        self.inner.upload_memory_budget()
+    }
+    fn read_contents(&self) -> bool {
+        self.inner.read_contents()
+    }
+    fn holder_of(&self, s: &BackupSource, sha: &str) -> Result<Option<String>, Fail> {
+        self.inner.holder_of(s, sha)
+    }
+    fn halt(&self, on: bool) {
+        self.inner.halt(on);
+        self.halts.lock().unwrap().push(on);
+        if on {
+            self.halted.count_down();
+        }
+    }
+    fn already_has(&self, s: &BackupSource) -> Result<bool, Fail> {
+        self.inner.already_has(s)
+    }
+    fn path_for(&self, s: &BackupSource) -> String {
+        self.inner.path_for(s)
+    }
+    fn copy(&self, s: &BackupSource, reader: &dyn SourceReader, halt: &dyn Halt, partial: &dyn Fn(u64)) -> Result<Attempt, Fail> {
+        self.inner.copy(s, reader, halt, partial)
     }
 }
