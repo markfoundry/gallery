@@ -778,6 +778,8 @@ private fun ViewerContent(
                         itemId = current.id,
                         colors = colors,
                         favorite = null, // the heart lives in the floating toolbar pill
+                        // U02: the date at the top opens Details, where the photo's own details are (not for Trash, not while it is open).
+                        onTitle = if (offers(PageAction.DETAILS) && !trashItem && !sheet.isOpen) ({ sheet.open() }) else null,
                         menu = moreMenu(
                             item = current,
                             motionClip = motionPhotos.clipOf(current.id)?.takeIf { offers(PageAction.MOTION_COPY) },

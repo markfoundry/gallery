@@ -11,6 +11,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -48,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,6 +58,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -174,6 +178,8 @@ internal fun ViewerTopBar(
     onBack: () -> Unit,
     onFavorite: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Tapping the date and time opens Details (U02); null leaves the title as plain text. */
+    onTitle: (() -> Unit)? = null,
 ) {
     Row(
         modifier
@@ -201,7 +207,12 @@ internal fun ViewerTopBar(
             },
             contentAlignment = Alignment.CenterStart,
             label = "viewerTitle",
-            modifier = Modifier.weight(1f).padding(start = Spacing.xs).semantics(mergeDescendants = true) { heading() },
+            modifier = Modifier
+                .weight(1f)
+                // The whole bar height is the target; the text stays centred in it.
+                .then(if (onTitle != null) Modifier.fillMaxHeight().clip(GalleryShape.s).clickable(role = Role.Button, onClickLabel = "Details", onClick = onTitle) else Modifier)
+                .padding(start = Spacing.xs)
+                .semantics(mergeDescendants = true) { heading() },
         ) { lines ->
             Column {
                 if (dot) {
