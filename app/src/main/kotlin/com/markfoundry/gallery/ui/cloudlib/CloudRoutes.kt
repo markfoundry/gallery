@@ -53,7 +53,7 @@ class CloudVisitModel(app: Application) : AndroidViewModel(app) {
 
 /** What a visit is made of: the phone's own parts. A debug harness puts its own here, as `RestoreWiring.open` takes one for the restore. */
 object CloudLibraryWiring {
-    @Volatile var parts: (Context) -> LibraryParts = { PhoneLibraryParts(it) }
+    @Volatile var parts: (Context) -> LibraryParts = { phoneLibraryParts(it) }
 }
 
 /** Whether the Cloud library is there at all: a bucket is the backup's destination and its key is on this phone. */

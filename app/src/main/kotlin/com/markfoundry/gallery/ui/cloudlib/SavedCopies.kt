@@ -26,7 +26,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.markfoundry.gallery.backup.cloud.library.CachePolicy
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
-import com.markfoundry.gallery.backup.cloud.library.SealedStore
+import com.markfoundry.gallery.backup.cloud.library.SavedCopies as SavedCounts
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.ui.components.dot.DotHeading
 import com.markfoundry.gallery.ui.components.dot.FilledTonalButton
@@ -55,7 +55,7 @@ object SavedCopiesText {
     const val KEPT = "Kept encrypted for 24 hours after you last opened them (7 days for photos and videos taken in the last week), and removed by the next time you open the app after that."
 
     /** "3 items, 1.2 MB saved on this phone"; [NONE] when nothing is. */
-    fun summary(saved: SealedStore.Saved, locale: Locale = Locale.getDefault()): String =
+    fun summary(saved: SavedCounts, locale: Locale = Locale.getDefault()): String =
         if (saved.items <= 0) NONE else "${saved.items} ${if (saved.items == 1) "item" else "items"}, ${SizeFormat.bytes(saved.bytes, locale)} saved on this phone"
 
     /** The line under "Saved copies": [summary] once the counts are read ([now]), [READING] until then, never empty (TalkBack reads it as it changes). */
@@ -72,7 +72,7 @@ object SavedCopiesText {
 }
 
 /** What "Saved copies" shows: the counts and the cap, read off the main thread. */
-data class SavedCopiesNow(val saved: SealedStore.Saved, val capBytes: Long)
+data class SavedCopiesNow(val saved: SavedCounts, val capBytes: Long)
 
 object SavedCopies {
     /** The counts of the destination set up now (another key's copies are not counted and go) and the cap. Blocking. */
@@ -86,7 +86,7 @@ object SavedCopies {
      * as the library's own Clear does. Blocking: off the main thread.
      */
     fun clearAll(context: Context) {
-        val parts = PhoneLibraryParts(context)
+        val parts = phoneLibraryParts(context)
         parts.forgetSaved()
         parts.clearSavedCopies()
     }

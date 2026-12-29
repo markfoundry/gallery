@@ -49,7 +49,7 @@ import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryWiring
 import com.markfoundry.gallery.backup.cloud.library.LibraryOpen
 import com.markfoundry.gallery.backup.cloud.library.LibraryParts
-import com.markfoundry.gallery.ui.cloudlib.PhoneLibraryParts
+import com.markfoundry.gallery.ui.cloudlib.phoneLibraryParts
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.vault.Rng
 import java.io.ByteArrayOutputStream
@@ -96,7 +96,7 @@ object IntegHarness {
     }
 
     /** The phone's own parts, with a session of the harness bucket while the mark is there (checked when a session opens, off the main thread). */
-    private class Parts(private val app: Context, private val phone: PhoneLibraryParts = PhoneLibraryParts(app)) : LibraryParts by phone {
+    private class Parts(private val app: Context, private val phone: LibraryParts = phoneLibraryParts(app)) : LibraryParts by phone {
         override fun open(scope: CoroutineScope): LibraryOpen {
             if (!on(app)) return phone.open(scope)
             return when (val made = reader(app, scope) { DeviceLink.now(app) }) {

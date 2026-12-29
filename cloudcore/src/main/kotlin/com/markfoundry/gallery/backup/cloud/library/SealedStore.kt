@@ -72,9 +72,6 @@ class SealedStore(
         fun kept(): CachePolicy.Kept = CachePolicy.Kept(id, takenMs, lastAccessMs, bytes())
     }
 
-    /** Counts only, for the screens ("N items, X MB saved on this phone"). */
-    data class Saved(val items: Int, val bytes: Long)
-
     // ------------------------------------------------------------------------------------------------------------- reading
 
     /** The head of [id] as kept, or null (none, cut, or taken back by Android: a miss). Counts as an open of it. */
@@ -330,20 +327,20 @@ class SealedStore(
     }
 
     @Synchronized
-    fun saved(): Saved {
+    fun saved(): SavedCopies {
         load()
         return savedLocked()
     }
 
     /** What is kept now, for the counts the screens show: what is past its time goes first (never an open object), as at a [sweep]. */
     @Synchronized
-    fun sweptSaved(): Saved {
+    fun sweptSaved(): SavedCopies {
         load()
         sweepLocked()
         return savedLocked()
     }
 
-    private fun savedLocked() = Saved(objects.values.count { it.head }, objects.values.sumOf { it.bytes() })
+    private fun savedLocked() = SavedCopies(objects.values.count { it.head }, objects.values.sumOf { it.bytes() })
 
     // ------------------------------------------------------------------------------------------------------------- the files
 
@@ -566,7 +563,7 @@ class SealedStore(
          * ([sweptSaved]: a long-lived process would show it until a library visit), nor are the copies of any other key or place, which go now
          * ([dropOthers]). Blocking.
          */
-        fun savedOf(root: File, stamp: String, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis): Saved {
+        fun savedOf(root: File, stamp: String, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis): SavedCopies {
             dropOthers(root, stamp)
             return of(root, stamp, capBytes, freeBytes, now).sweptSaved()
         }
@@ -598,3 +595,6 @@ class SealedStore(
         }
     }
 }
+
+/** What the saved copies of a destination hold, counts only, for the screens ("N items, X MB saved on this phone"). */
+data class SavedCopies(val items: Int, val bytes: Long)

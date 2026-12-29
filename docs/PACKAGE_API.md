@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1551 declarations a host may call (1524 in `cloudcore`, 27 in `cloudcore-jdk`); 23 held back.
+1557 declarations a host may call (1530 in `cloudcore`, 27 in `cloudcore-jdk`); 23 held back.
 
 ## What a host may call
 
@@ -518,6 +518,12 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot()` | constructor | `Cannot(val why: CloudWhy)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot.why` | val | `CloudWhy` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.reader` | fun | `fun reader(scope: CoroutineScope, link: () -> Link): Reader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.library` | fun | `fun library(parts: LibraryHost): LibraryVisit` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.libraryParts` | fun | `fun libraryParts(parts: LibraryHost): LibraryParts` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.savedCopies` | fun | `fun savedCopies(cap: () -> Long): SavedCopies` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.sweepSaved` | fun | `fun sweepSaved(cap: () -> Long)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.sweepOpen` | fun | `fun sweepOpen(cap: () -> Long)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.clearSavedCopies` | fun | `fun clearSavedCopies()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.whyNot` | fun | `fun whyNot(to: Destination?, consent: BucketConsent, saved: CloudSecrets.Saved?): CloudWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error` | class | `class S3Error(...) : IOException("...")` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error()` | constructor | `S3Error(val status: Int, val code: String?, val detail: String = "", val serverDateMs: Long? = null)` |
@@ -937,10 +943,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/PhoneCopies.kt` | `SessionPhone.FRESH_MS` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore` | class | `class SealedStore(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore()` | constructor | `SealedStore(private val root: File, private val stamp: String, private val capBytes: () -> Long, private val freeBytes: () -> Long, private val now: () -> Lo...` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.Saved` | data class | `class Saved(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.Saved()` | constructor | `Saved(val items: Int, val bytes: Long)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.Saved.items` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.Saved.bytes` | val | `Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.head` | fun | `fun head(id: String, objectLength: Long): ByteArray?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.hasHead` | fun | `fun hasHead(id: String, objectLength: Long): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.has` | fun | `fun has(id: String, index: Long): Boolean` |
@@ -953,17 +955,21 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.open` | fun | `fun open(id: String): AutoCloseable` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.sweep` | fun | `fun sweep()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.clear` | fun | `fun clear()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.saved` | fun | `fun saved(): Saved` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.sweptSaved` | fun | `fun sweptSaved(): Saved` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.saved` | fun | `fun saved(): SavedCopies` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.sweptSaved` | fun | `fun sweptSaved(): SavedCopies` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.DIR` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.INDEX` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.sealedLength` | fun | `fun sealedLength(objectLength: Long, index: Long): Int` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.of` | fun | `fun of(root: File, stamp: String, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis, log: CoreLog = CoreLog.None): Sea...` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.dropOthers` | fun | `fun dropOthers(root: File, stamp: String)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.sweepAll` | fun | `fun sweepAll(root: File, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.savedOf` | fun | `fun savedOf(root: File, stamp: String, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis): Saved` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.savedOf` | fun | `fun savedOf(root: File, stamp: String, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis): SavedCopies` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.clearAll` | fun | `fun clearAll(root: File)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SealedStore.forgetAll` | fun | `fun forgetAll(root: File)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SavedCopies` | data class | `class SavedCopies(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SavedCopies()` | constructor | `SavedCopies(val items: Int, val bytes: Long)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SavedCopies.items` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/SealedStore.kt` | `SavedCopies.bytes` | val | `Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SegmentCache.kt` | `SegmentCache` | class | `class SegmentCache(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SegmentCache.kt` | `SegmentCache()` | constructor | `SegmentCache(private val root: File, private val stamp: String, private val log: CoreLog = CoreLog.None, private val freeBytes: () -> Long)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SegmentCache.kt` | `SegmentCache.Manifest` | class | `class Manifest(...)` |

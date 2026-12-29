@@ -64,7 +64,7 @@ interface LibraryParts {
     fun thumbs(reader: CloudReader, takenOf: (String) -> Long?): ThumbStore
     fun originals(reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals
 
-    /** "Already on this phone" for the marks and Info, over the session's look at the phone (`CloudCaches.localMatch`); null when the phone cannot be asked. */
+    /** "Already on this phone" for the marks and Info, over the session's look at the phone ([LibraryParts.match]); null when the phone cannot be asked. */
     suspend fun match(reader: CloudReader): LocalMatch?
 
     /** "Clear saved copies" while there is no session (the bucket cannot be used now): the saved list and the saved thumbnails go all the same. */
@@ -91,7 +91,7 @@ interface LibraryParts {
  *   thumbnails until the library is left (a trip to the viewer does not ask again). An original asks for its own tap every time; this never
  *   gives it one.
  * - **On this phone**: the rows are marked with the cheap tiers only (A, the ledger; B, the id a backup would give a library file now), over the
- *   session's look at the phone (`CloudCaches.localMatch`, read again once it is a little old) off the main thread; until it is back the rows are
+ *   session's look at the phone ([LibraryParts.match], read again once it is a little old) off the main thread; until it is back the rows are
  *   [MarksPending] and a tile asks the phone before the bucket; a phone that cannot be asked leaves them so (nothing is marked either way).
  *
  * Network state is read only through the session's link (the app's `DeviceLink`). Nothing here writes to the bucket; logs say counts and states only.

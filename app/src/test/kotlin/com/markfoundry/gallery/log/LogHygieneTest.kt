@@ -159,10 +159,11 @@ class LogHygieneTest {
     /**
      * The classes of the cloud code that log, as the app makes them (the saved copies through their one-per-process factory). A run's target and its
      * list are made by the package's `Repository` from the [Host] the app gives it, which passes its log on (`RepositoryTest`). A link is made by the
-     * package's `LibraryVisit`, which gives its log to the `ShareCreator` it makes (`LibraryVisitLogTest`).
+     * package's `LibraryVisit`, which gives its log to the `ShareCreator` it makes (`LibraryVisitLogTest`); a visit's thumbnails, saved copies and look at
+     * the phone by the package's `Repository.libraryParts`, from the same host (`RepositoryLibraryTest`).
      */
     private val coreLoggers = listOf(
-        "S3Client", "Host", "CloudReader", "LibraryIndex", "SegmentCache", "SealedStore.of", "ThumbStore", "SessionPhone",
+        "S3Client", "Host", "CloudReader", "LibraryIndex", "SegmentCache",
         "RestoreEngine", "LibraryVisit", "ServiceRegistrar",
     )
 

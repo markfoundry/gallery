@@ -86,7 +86,7 @@ class SealedStoreTest {
         assertArrayEquals(last, s.chunk(id(1), 9))
         assertEquals(listOf(5L, 9L), (0L until 10).filter { s.has(id(1), it) })
         assertNull("not kept", s.chunk(id(1), 4))
-        assertEquals(SealedStore.Saved(1, CloudChunks.HEAD + step.toLong() + last.size), s.saved())
+        assertEquals(SavedCopies(1, CloudChunks.HEAD + step.toLong() + last.size), s.saved())
         // Only the object's files and the index.
         assertEquals(setOf(id(1), id(1) + ".map", SealedStore.INDEX), files())
     }
@@ -140,7 +140,7 @@ class SealedStoreTest {
         assertTrue(s.putHead(id(4), head(40), length, 0))
         assertArrayEquals(head(40), s.head(id(4), length))
         assertEquals(0, (0L until 3).count { s.has(id(4), it) })
-        assertEquals(SealedStore.Saved(1, CloudChunks.HEAD.toLong()), s.saved())
+        assertEquals(SavedCopies(1, CloudChunks.HEAD.toLong()), s.saved())
         assertEquals("the old chunks take no room on the phone any more", CloudChunks.HEAD.toLong(), File(File(root, stamp), id(4)).length())
     }
 
@@ -206,7 +206,7 @@ class SealedStoreTest {
         // A damaged index: nothing is believed, and every file goes.
         File(File(root, stamp), SealedStore.INDEX).writeText("not an index")
         val damaged = store()
-        assertEquals(SealedStore.Saved(0, 0), damaged.saved())
+        assertEquals(SavedCopies(0, 0), damaged.saved())
         assertEquals(setOf<String>(), files() - SealedStore.INDEX)
     }
 
@@ -225,7 +225,7 @@ class SealedStoreTest {
         assertFalse(after.hasHead(id(1), lengthOf(2L * c)))
         assertFalse(after.hasHead(id(2), l2))
         assertFalse(after.hasHead(id(2), l2 + 1))
-        assertEquals(SealedStore.Saved(0, 0), after.saved())
+        assertEquals(SavedCopies(0, 0), after.saved())
     }
 
     @Test
@@ -258,8 +258,8 @@ class SealedStoreTest {
         SealedStore.sweepAll(root, { cap }, { free }, { clock })
         assertFalse("past its day", File(root, "$a/${id(1)}").exists())
         assertTrue("within its day, under another stamp", File(root, "$b/${id(2)}").isFile)
-        assertEquals(SealedStore.Saved(1, CloudChunks.HEAD + 2L * step), shared(b).saved())
-        assertEquals(SealedStore.Saved(0, 0), shared(a).saved())
+        assertEquals(SavedCopies(1, CloudChunks.HEAD + 2L * step), shared(b).saved())
+        assertEquals(SavedCopies(0, 0), shared(a).saved())
     }
 
     @Test
@@ -285,15 +285,15 @@ class SealedStoreTest {
         val y = shared(b)
         put(y, 2, chunks = 2)
         x.clear()
-        assertEquals(SealedStore.Saved(0, 0), x.saved())
+        assertEquals(SavedCopies(0, 0), x.saved())
         assertFalse(File(root, a).exists())
         assertTrue("one store's clear leaves another stamp's copies", y.hasHead(id(2), lengthOf(2L * c)) && File(root, "$b/${id(2)}").isFile)
         put(x, 1, chunks = 1)
         File(root, "c".repeat(64)).mkdirs()
         SealedStore.clearAll(root)
         assertFalse(root.exists())
-        assertEquals(SealedStore.Saved(0, 0), x.saved())
-        assertEquals(SealedStore.Saved(0, 0), y.saved())
+        assertEquals(SavedCopies(0, 0), x.saved())
+        assertEquals(SavedCopies(0, 0), y.saved())
         assertFalse("nothing is kept for an object whose head went with the clear", y.putChunk(id(2), 0, ByteArray(step), 0, step))
         put(y, 3, chunks = 1)
         assertEquals(1, y.saved().items)
@@ -314,7 +314,7 @@ class SealedStoreTest {
         assertFalse(s.putChunk(id(1), 0, ByteArray(step), 0, step))
         s.sweep()
         assertFalse("nothing of the forgotten destination is written again", root.exists())
-        assertEquals(SealedStore.Saved(0, 0), s.saved())
+        assertEquals(SavedCopies(0, 0), s.saved())
         val next = shared(stamp)
         assertFalse(next === s)
         put(next, 3, chunks = 1)
@@ -382,7 +382,7 @@ class SealedStoreTest {
         // A lower cap (the owner's choice) holds at the next sweep.
         cap = CloudChunks.HEAD.toLong()
         s.sweep()
-        assertEquals(SealedStore.Saved(0, 0), s.saved())
+        assertEquals(SavedCopies(0, 0), s.saved())
     }
 
     @Test
@@ -400,7 +400,7 @@ class SealedStoreTest {
         assertFalse(s.putHead(id(2), head(2), length, 0))
         assertTrue(s.hasHead(id(1), length))
         s.sweep()
-        assertEquals(SealedStore.Saved(0, 0), s.saved())
+        assertEquals(SavedCopies(0, 0), s.saved())
     }
 
     @Test
@@ -447,7 +447,7 @@ class SealedStoreTest {
         val s = store()
         put(s, 1, chunks = 2)
         put(s, 2, chunks = 1)
-        assertEquals(SealedStore.Saved(2, 2L * CloudChunks.HEAD + 3L * step), s.saved())
+        assertEquals(SavedCopies(2, 2L * CloudChunks.HEAD + 3L * step), s.saved())
         val one = SealedStore.of(root, stamp, { cap }, { free })
         assertTrue(one === SealedStore.of(root, stamp, { 0 }, { 0 }))
         assertFalse(one === SealedStore.of(root, "c".repeat(64), { cap }, { free }))
@@ -476,7 +476,7 @@ class SealedStoreTest {
         assertEquals(1, next.saved().items)
         clock = right + DAY_MS
         next.sweep()
-        assertEquals(SealedStore.Saved(0, 0), next.saved())
+        assertEquals(SavedCopies(0, 0), next.saved())
     }
 
     @Test
@@ -508,7 +508,7 @@ class SealedStoreTest {
         clock = right + DAY_MS
         val later = store()
         later.sweep()
-        assertEquals(SealedStore.Saved(0, 0), later.saved())
+        assertEquals(SavedCopies(0, 0), later.saved())
         assertFalse("what went is not in the index", index.readText().contains(id(1)))
         // An object whose map Android took back: the next process writes an index without it.
         put(later, 2, chunks = 1)
@@ -605,7 +605,7 @@ class SealedStoreTest {
                 go.countDown()
                 running.join(5_000)
                 assertFalse(running.isAlive)
-                assertEquals("op $n: and keeps nothing of it", SealedStore.Saved(0, 0), busy.saved())
+                assertEquals("op $n: and keeps nothing of it", SavedCopies(0, 0), busy.saved())
             } finally {
                 go.countDown()
                 holder.join(5_000)
@@ -804,13 +804,13 @@ class SealedStoreTest {
         put(s, 2, chunks = 1)
         val lease = s.open(id(2))
         clock += DAY_MS
-        assertEquals("both past their day, the one open now still kept", SealedStore.Saved(1, CloudChunks.HEAD + step.toLong()), SealedStore.savedOf(root, stamp, { cap }, { free }, { clock }))
+        assertEquals("both past their day, the one open now still kept", SavedCopies(1, CloudChunks.HEAD + step.toLong()), SealedStore.savedOf(root, stamp, { cap }, { free }, { clock }))
         assertFalse(File(File(root, stamp), id(1)).exists())
         // Its close is an open: a day from now.
         lease.close()
         assertEquals(1, SealedStore.savedOf(root, stamp, { cap }, { free }, { clock }).items)
         clock += DAY_MS
-        assertEquals(SealedStore.Saved(0, 0), SealedStore.savedOf(root, stamp, { cap }, { free }, { clock }))
+        assertEquals(SavedCopies(0, 0), SealedStore.savedOf(root, stamp, { cap }, { free }, { clock }))
     }
 
     @Test
@@ -818,7 +818,7 @@ class SealedStoreTest {
         val old = shared(a)
         put(old, 1, chunks = 1)
         put(shared(b), 2, chunks = 2)
-        assertEquals(SealedStore.Saved(1, CloudChunks.HEAD + 2L * step), SealedStore.savedOf(root, b, { cap }, { free }, { clock }))
+        assertEquals(SavedCopies(1, CloudChunks.HEAD + 2L * step), SealedStore.savedOf(root, b, { cap }, { free }, { clock }))
         assertFalse("the other key's copies went", File(root, a).exists())
         assertFalse(old.putHead(id(3), head(3), lengthOf(c.toLong()), 0))
     }

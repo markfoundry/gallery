@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.cloud.library.CachePolicy
+import com.markfoundry.gallery.backup.cloud.library.SavedCopies as SavedCounts
 import com.markfoundry.gallery.backup.cloud.library.SealedStore
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -20,9 +21,9 @@ class SavedCopiesScreenTest {
 
     @Test
     fun theCountsTheCapsAndHowLongInTheOwnersWords() {
-        assertEquals("Nothing saved on this phone", SavedCopiesText.summary(SealedStore.Saved(0, 0), uk))
-        assertEquals("1 item, 20.6 KB saved on this phone", SavedCopiesText.summary(SealedStore.Saved(1, 20_558), uk))
-        assertEquals("3 items, 1.2 MB saved on this phone", SavedCopiesText.summary(SealedStore.Saved(3, 1_200_000), uk))
+        assertEquals("Nothing saved on this phone", SavedCopiesText.summary(SavedCounts(0, 0), uk))
+        assertEquals("1 item, 20.6 KB saved on this phone", SavedCopiesText.summary(SavedCounts(1, 20_558), uk))
+        assertEquals("3 items, 1.2 MB saved on this phone", SavedCopiesText.summary(SavedCounts(3, 1_200_000), uk))
         // The labels are made from the engine's choices, in the app's decimal units: whole gigabytes as the owner chose them.
         assertEquals(listOf("1 GB", "2 GB", "5 GB", "10 GB"), listOf(1_000_000_000L, 2_000_000_000L, 5_000_000_000L, 10_000_000_000L).map { SavedCopiesText.capLabel(it, uk) })
         assertEquals("not a whole number of gigabytes: as any size is written", "1.1 GB", SavedCopiesText.capLabel(1L shl 30, uk))
@@ -39,9 +40,9 @@ class SavedCopiesScreenTest {
     @Test
     fun theLineSaysItIsReadingUntilTheCountsCome() {
         assertEquals("Reading saved copies", SavedCopiesText.line(null, uk))
-        val saved = SealedStore.Saved(3, 1_200_000)
+        val saved = SavedCounts(3, 1_200_000)
         assertEquals(SavedCopiesText.summary(saved, uk), SavedCopiesText.line(SavedCopiesNow(saved, CachePolicy.DEFAULT_CAP), uk))
-        assertEquals(SavedCopiesText.NONE, SavedCopiesText.line(SavedCopiesNow(SealedStore.Saved(0, 0), CachePolicy.DEFAULT_CAP), uk))
+        assertEquals(SavedCopiesText.NONE, SavedCopiesText.line(SavedCopiesNow(SavedCounts(0, 0), CachePolicy.DEFAULT_CAP), uk))
         assertTrue("the sheet's live line", source("ui/cloudlib/SavedCopies.kt").contains("SavedCopiesText.line(now, locale),\n                style = MaterialTheme.typography.bodyLarge,\n                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },"))
         assertTrue("the Back up page's row", source("ui/backup/BackupEntry.kt").contains("summary = SavedCopiesText.line(saved),"))
     }
@@ -59,7 +60,7 @@ class SavedCopiesScreenTest {
             assertTrue(other.putHead("%064x".format(2), head, length, takenMs = 0))
             assertTrue(other.putHead("%064x".format(3), head, length, takenMs = 0))
             val counted = SealedStore.savedOf(root, "a".repeat(32), { CachePolicy.DEFAULT_CAP }, { 50_000_000_000L })
-            assertEquals(SealedStore.Saved(1, head.size.toLong()), counted)
+            assertEquals(SavedCounts(1, head.size.toLong()), counted)
             assertFalse("the other key's copies went when they were not counted", java.io.File(root, "b".repeat(32)).exists())
             val sheet = source("ui/cloudlib/SavedCopies.kt")
             assertTrue("the counts are the engine's, of the destination set up now", sheet.contains("SavedCopiesNow(CloudCaches.savedCopies(app), CloudCaches.capBytes(app))"))

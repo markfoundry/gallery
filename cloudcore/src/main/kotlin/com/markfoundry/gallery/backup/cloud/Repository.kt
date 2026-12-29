@@ -4,7 +4,10 @@ import com.markfoundry.gallery.backup.KeyedTarget
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.LibraryContents
 import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
+import com.markfoundry.gallery.backup.cloud.library.LibraryParts
+import com.markfoundry.gallery.backup.cloud.library.LibraryVisit
 import com.markfoundry.gallery.backup.cloud.library.Link
+import com.markfoundry.gallery.backup.cloud.library.SavedCopies
 import com.markfoundry.gallery.backup.cloud.library.SegmentCache
 import com.markfoundry.gallery.backup.cloud.share.ShareSigning
 import com.markfoundry.gallery.backup.cloud.share.ShareTools
@@ -190,6 +193,34 @@ class Repository internal constructor(
             throw t
         }
     }
+
+    // ---- stage C2: the library visit and the caches of this device (Host.cache; the saved list in Host.keep)
+
+    private val caches = LibraryCaches(host)
+
+    /** One visit of the cloud library and its viewer over [parts]: its sessions are [reader]'s, its caches this device's. */
+    fun library(parts: LibraryHost): LibraryVisit = LibraryVisit(libraryParts(parts), host.log)
+
+    /** What [library] makes a visit of. Not host API: the app's debug harness wraps them (internal in stage F). */
+    fun libraryParts(parts: LibraryHost): LibraryParts = caches.parts(parts, ::reader)
+
+    /**
+     * What the saved copies of the destination in use hold now ("N items, X MB saved on this phone"): copies kept under another key or place are not
+     * counted, and go now. Nothing when nothing could start from what is saved ([stamp]). Reads the sealed key once: blocking, off the main thread.
+     */
+    fun savedCopies(cap: () -> Long): SavedCopies = stamp()?.let { caches.savedOf(it, cap) } ?: SavedCopies(0, 0)
+
+    /** What is over a new [cap], or past its time, goes now. Blocking. */
+    fun sweepSaved(cap: () -> Long) = caches.sweepSaved(cap)
+
+    /**
+     * What a killed process left open goes (once a process, never what is opened since), and every saved copy past its time. Blocking: the host runs it
+     * on a thread of its own at its start and when it comes back to the front (a process that lives for days would otherwise keep a copy past its day).
+     */
+    fun sweepOpen(cap: () -> Long) = caches.sweepOpen(cap)
+
+    /** "Clear saved copies": every kept original goes (what is open now reads from the bucket); they are kept again from the next open. Blocking. */
+    fun clearSavedCopies() = caches.clearSaved()
 
     companion object {
         /**
