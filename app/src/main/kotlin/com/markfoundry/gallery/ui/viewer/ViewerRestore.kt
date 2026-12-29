@@ -16,6 +16,9 @@ import com.markfoundry.gallery.ui.library.TimelineMemo
  * shows (its own saved state, gone with the route), and the shell reopens it on that item in the order of the Photos grid,
  * or leaves for the grid without a word when the item is not in the library any more (deleted, in Trash, hidden).
  * "Open in" from the standalone viewer of another app's photo asks for the same thing by id ([request]).
+ * Only the first viewer shown after the kill comes back this way: the app keeps one viewer session, so once a viewer has been
+ * opened or restored, a viewer of a tab's saved stack shown later leaves for the grid instead of coming back on its photo
+ * (ViewerOwner).
  */
 internal object ViewerRestore {
     /** The route's saved-state key for the id of the item on screen. */
