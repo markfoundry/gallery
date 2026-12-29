@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.backup.cloud.share
 
-import com.markfoundry.gallery.net.ShareGatewayTest
+import com.markfoundry.gallery.net.FakeShareService
 import com.markfoundry.gallery.vault.FakeDeviceKey
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -18,19 +18,19 @@ import org.junit.rules.TemporaryFolder
 class ShareSiteTest {
     @get:Rule val tmp = TemporaryFolder()
     private val device = FakeDeviceKey()
-    private val token = ShareGatewayTest.token(5)
+    private val owner = FakeShareService.claim(5)
     private val target = "cloud:s3.example.com/photos/phone/"
 
     private fun store() = ShareSiteStore(File(tmp.root, "no_backup/share-site.bin"), device)
 
     @Test
     fun theSiteComesBackAndNothingInTheFileIsReadable() {
-        store().save(ShareSite("https://d1.cloudfront.net", token, "d1.cloudfront.net", target))
+        store().save(ShareSite("https://d1.cloudfront.net", owner, "d1.cloudfront.net", target))
         val text = String(File(tmp.root, "no_backup/share-site.bin").readBytes(), Charsets.ISO_8859_1)
-        for (word in listOf(token, "cloudfront", "s3.example.com", "viewer", "consent")) assertFalse("$word is readable in the file", word in text)
+        for (word in listOf(owner, "cloudfront", "s3.example.com", "viewer", "consent")) assertFalse("$word is readable in the file", word in text)
         val back = store().load(target)!!
         assertEquals("https://d1.cloudfront.net", back.viewer)
-        assertEquals(token, back.tokenText())
+        assertEquals(owner, back.tokenText())
         assertEquals("d1.cloudfront.net", back.host)
         assertTrue(back.serviceReady)
         assertEquals("ShareSite(hidden)", back.toString())
@@ -38,7 +38,7 @@ class ShareSiteTest {
 
     @Test
     fun anotherDestinationsSiteOrAFileThatDoesNotOpenReadsAsNone() {
-        store().save(ShareSite("https://d1.cloudfront.net", token, "d1.cloudfront.net", target))
+        store().save(ShareSite("https://d1.cloudfront.net", owner, "d1.cloudfront.net", target))
         assertNull(store().load("cloud:s3.example.com/photos/other/"))
         device.lose()
         assertNull(store().load(target))
@@ -51,7 +51,7 @@ class ShareSiteTest {
 
     @Test
     fun aChangedHostAsksAgainAndTheServiceNeedsTheTokenAndConsentForThatHost() {
-        val site = ShareSite("https://d1.cloudfront.net", token, "", target)
+        val site = ShareSite("https://d1.cloudfront.net", owner, "", target)
         assertFalse("no consent yet", site.serviceReady)
         val allowed = site.withConsent(true)
         assertTrue(allowed.serviceReady)
@@ -71,14 +71,14 @@ class ShareSiteTest {
         for (bad in listOf("d1.cloudfront.net", "https://d1.cloudfront.net/", "http://d1.cloudfront.net", "https://1.2.3.4", "https://d1.cloudfront.net/x")) {
             assertTrue(bad, runCatching { ShareSite(bad, null, "", target) }.isFailure)
         }
-        for (bad in listOf("", token.dropLast(1), "$token=", token.replaceRange(4, 5, "+"))) {
+        for (bad in listOf("", owner.dropLast(1), "$owner=", owner.replaceRange(4, 5, "+"))) {
             assertTrue(bad, runCatching { ShareSite("https://d1.cloudfront.net", bad, "", target) }.isFailure)
         }
     }
 
     @Test
     fun wipeClearsTheTokensBytes() {
-        val site = ShareSite("https://d1.cloudfront.net", token, "", target)
+        val site = ShareSite("https://d1.cloudfront.net", owner, "", target)
         site.wipe()
         assertTrue(site.tokenText()!!.all { it == '\u0000' })
     }

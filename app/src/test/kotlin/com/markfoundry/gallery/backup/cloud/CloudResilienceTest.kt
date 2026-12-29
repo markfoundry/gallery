@@ -455,7 +455,7 @@ class CloudResilienceTest {
             }
         }
         val creds = rig.server.credentials
-        val gateway = com.markfoundry.gallery.net.BucketGateway(com.markfoundry.gallery.net.BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), transport, { _, _ -> true }, { creds }, rig.server.region)
+        val gateway = com.markfoundry.gallery.net.BucketGateway(com.markfoundry.gallery.net.LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), transport, { _, _ -> true }, { creds }, rig.server.region)
         val r = engine(rig.target(s3 = S3Client(gateway, "", sleep = {}))).run(listOf(phone.add(1)))
         assertEquals(BackupEnd.Cloud(CloudWhy.CLOCK), r.end)
         assertEquals("one request: nothing about a wrong date is cured by asking again", 1, sends)

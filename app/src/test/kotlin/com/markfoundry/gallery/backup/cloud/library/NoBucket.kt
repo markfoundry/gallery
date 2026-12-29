@@ -4,10 +4,10 @@ import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.S3Client
 import com.markfoundry.gallery.net.BucketGateway
-import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.BucketRequest
 import com.markfoundry.gallery.net.BucketTransport
 import com.markfoundry.gallery.net.HttpResponse
+import com.markfoundry.gallery.net.LoopbackNet
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -26,7 +26,7 @@ class NoBucket(private val rig: CloudRig) {
 
     /** A session of [rig]'s keys under [stamp], offline unless [link] says otherwise. */
     fun reader(stamp: String, link: () -> Link = { Link.NONE }): CloudReader {
-        val policy = BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port)
+        val policy = LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port)
         return CloudReader(
             makeClient = { stop, tries -> S3Client(BucketGateway(policy, transport, { _, _ -> true }, { rig.server.credentials }, rig.server.region), "", stop, sleep = {}, maxTries = tries) },
             keys = CloudKeys(rig.master), code = rig.code.copy(), stamp = stamp, targetId = rig.targetId, link = link,

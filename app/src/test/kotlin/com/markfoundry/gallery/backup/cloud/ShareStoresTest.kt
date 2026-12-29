@@ -9,10 +9,9 @@ import com.markfoundry.gallery.backup.cloud.share.ShareSiteStore
 import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.ShareConsent
 import com.markfoundry.gallery.net.ShareGateway
-import com.markfoundry.gallery.net.ShareGatewayTest
 import com.markfoundry.gallery.net.SharePolicy
 import com.markfoundry.gallery.vault.FakeDeviceKey
 import java.io.File
@@ -94,12 +93,12 @@ class ShareStoresTest {
     @Test
     fun theRegistrarReadsTheConsentAndTheTokenFromTheSealedSiteForEveryRequest() {
         val store = ShareSiteStore(File(tmp.root, ShareSiteStore.FILE), FakeDeviceKey())
-        val owner = ShareGatewayTest.token(4)
+        val owner = FakeShareService.claim(4)
         var built: Built? = null
-        fun registrar(policy: (String) -> SharePolicy? = { SharePolicy.forLocalService("127.0.0.1", 9) }) =
+        fun registrar(policy: (String) -> SharePolicy? = { LoopbackNet.sharePolicy("127.0.0.1", 9) }) =
             ShareStores.registrarOf(store, target, policy) { p, c, t ->
                 built = Built(c, t)
-                ShareGateway(p, JdkTransport(allowCleartext = true), c, t, FakeShareService.AGENT)
+                ShareGateway(p, LoopbackNet.transport(), c, t, FakeShareService.AGENT)
             }
         assertNull("no site", registrar())
         store.save(ShareSite("https://viewer.example", null, "viewer.example", target))
@@ -108,7 +107,7 @@ class ShareStoresTest {
         store.save(site)
         assertNull("an address the app may not use", registrar { null })
         val asked = mutableListOf<String>()
-        assertNotNull(registrar { h -> asked += h; SharePolicy.forLocalService("127.0.0.1", 9) })
+        assertNotNull(registrar { h -> asked += h; LoopbackNet.sharePolicy("127.0.0.1", 9) })
         assertEquals("the policy is the saved host's", listOf("viewer.example"), asked)
         val b = checkNotNull(built)
         assertTrue(b.consent.allows("viewer.example"))
@@ -117,9 +116,9 @@ class ShareStoresTest {
         // Withdrawn, a new token, another host: the same registrar's next request sees each at once.
         store.save(site.withConsent(false))
         assertFalse(b.consent.allows("viewer.example"))
-        store.save(site.withToken(ShareGatewayTest.token(8)))
+        store.save(site.withToken(FakeShareService.claim(8)))
         assertTrue(b.consent.allows("viewer.example"))
-        assertEquals(ShareGatewayTest.token(8), b.token())
+        assertEquals(FakeShareService.claim(8), b.token())
         store.save(site.withViewer("https://other.example"))
         assertFalse(b.consent.allows("viewer.example"))
         assertFalse(b.consent.allows("other.example"))

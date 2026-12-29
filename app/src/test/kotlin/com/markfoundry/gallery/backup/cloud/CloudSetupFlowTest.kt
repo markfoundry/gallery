@@ -3,9 +3,8 @@ package com.markfoundry.gallery.backup.cloud
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.net.BucketGateway
-import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.FakeS3Server
-import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.vault.FakeDeviceKey
 import com.markfoundry.gallery.vault.RecoveryCode
 import java.io.File
@@ -53,7 +52,7 @@ class CloudSetupFlowTest {
         CloudSetupFlow(
             newClient = { config, creds, consent, stop ->
                 S3Client(
-                    BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), JdkTransport(allowCleartext = true), consent, { creds }, config.region),
+                    BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, { creds }, config.region),
                     config.prefix,
                     stop,
                 )
@@ -341,7 +340,7 @@ class CloudSetupFlowTest {
         val release = java.util.concurrent.CountDownLatch(1)
         val blocking = CloudSetupFlow(
             newClient = { config, creds, consent, stop ->
-                S3Client(BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), JdkTransport(allowCleartext = true), consent, { creds }, config.region), config.prefix, stop)
+                S3Client(BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, { creds }, config.region), config.prefix, stop)
             },
             secrets = secrets,
             forgetLocal = {},

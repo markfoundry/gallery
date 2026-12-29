@@ -4,10 +4,8 @@ import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
 import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
 import com.markfoundry.gallery.backup.cloud.share.ShareSite
 import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.ShareGateway
-import com.markfoundry.gallery.net.ShareGatewayTest
-import com.markfoundry.gallery.net.SharePolicy
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +24,7 @@ import org.junit.Test
  * at once. The registrar is real and talks to the fake service, gated as the phone gates it (the saved site's consent and token, read per request).
  */
 class ShareSiteModelTest {
-    private val owner = ShareGatewayTest.token(3)
+    private val owner = FakeShareService.claim(3)
     private val service = FakeShareService(owner)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val target = "bucket-target"
@@ -51,7 +49,7 @@ class ShareSiteModelTest {
         override fun registrar(targetId: String): ServiceRegistrar? {
             if (saved?.hasToken != true) return null
             val gate = { _: String -> saved?.serviceReady == true }
-            return ServiceRegistrar(ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), gate, { saved?.tokenText() }, FakeShareService.AGENT))
+            return ServiceRegistrar(ShareGateway(LoopbackNet.sharePolicy("127.0.0.1", service.port), LoopbackNet.transport(), gate, { saved?.tokenText() }, FakeShareService.AGENT))
         }
     }
 

@@ -1,9 +1,9 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.net.BucketGateway
-import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
 import java.io.File
 
 /** A cloud destination wired to a [FakeS3Server]: keys, the S3 client, the index, and a target that can be made again (a "restart"). */
@@ -17,13 +17,13 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
     val journal = File(dir, "cloud-index.journal")
     val stateFile = File(dir, "cloud-state.json")
     var nowMs = 1_700_000_000_000L + 30L * 24 * 3_600_000
-    private val transport = JdkTransport(allowCleartext = true)
+    private val transport = LoopbackNet.transport()
 
     /** The phone's clock as the gateway sees it: the real one, unless a test sets [clockOffsetMs]. */
     @Volatile var clockOffsetMs = 0L
 
     fun gateway(credentials: com.markfoundry.gallery.net.BucketCredentials = server.credentials, transport: JdkTransport = this.transport) =
-        BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", server.bucket, server.port), transport, { _, _ -> consent }, { credentials }, server.region, { System.currentTimeMillis() + clockOffsetMs })
+        BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", server.bucket, server.port), transport, { _, _ -> consent }, { credentials }, server.region, { System.currentTimeMillis() + clockOffsetMs })
 
     /** The ledger id of this rig's destination (what [target] files under). */
     val targetId: String get() = com.markfoundry.gallery.backup.BackupTargetIds.cloud("127.0.0.1", server.bucket, prefix)
@@ -43,7 +43,7 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         val keys = CloudKeys(master)
         return com.markfoundry.gallery.backup.cloud.library.CloudReader(
             makeClient = { stop, tries ->
-                S3Client(gateway(transport = JdkTransport(allowCleartext = true)), prefix, stop = { stopped || stop() }, sleep = sleep ?: { sleeps += it }, maxTries = tries, now = { System.currentTimeMillis() + sleeps.sum() })
+                S3Client(gateway(transport = LoopbackNet.transport()), prefix, stop = { stopped || stop() }, sleep = sleep ?: { sleeps += it }, maxTries = tries, now = { System.currentTimeMillis() + sleeps.sum() })
             },
             keys = keys, code = code, stamp = keys.stamp(targetId), targetId = targetId, link = link, lostIds = lostIds,
         )

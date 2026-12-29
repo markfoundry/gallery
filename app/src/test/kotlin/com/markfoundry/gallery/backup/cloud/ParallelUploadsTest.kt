@@ -20,12 +20,11 @@ import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketGateway
-import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.BucketRequest
 import com.markfoundry.gallery.net.BucketTransport
 import com.markfoundry.gallery.net.FakeS3Server.Fault
 import com.markfoundry.gallery.net.HttpResponse
-import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.NetError
 import java.io.IOException
 import java.io.InputStream
@@ -83,11 +82,11 @@ class ParallelUploadsTest {
     /** A client of [rig] over [transport], whose waits only count time: each thread's clock moves by its own waits, as it would if it slept. */
     private fun client(transport: BucketTransport, consent: BucketConsent = BucketConsent { _, _ -> true }, sleep: (Long) -> Unit = {}): S3Client {
         val slept = ThreadLocal.withInitial { 0L }
-        val gateway = BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), transport, consent, { rig.server.credentials }, rig.server.region)
+        val gateway = BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), transport, consent, { rig.server.credentials }, rig.server.region)
         return S3Client(gateway, "", stop = { rig.stopped }, sleep = { ms -> slept.set(slept.get() + ms); sleep(ms) }, now = { System.currentTimeMillis() + slept.get() })
     }
 
-    private fun live() = JdkTransport(allowCleartext = true)
+    private fun live() = LoopbackNet.transport()
 
     /** A stream that stops at byte [at] until the other files of [meeting] got there too: two files that are read at once, or the test fails. */
     private class MeetAt(private val input: InputStream, private val at: Int, private val meeting: CyclicBarrier) : InputStream() {
@@ -656,7 +655,7 @@ class ParallelUploadsTest {
                     }
                 }
                 val ledger = DyingLedger(MemoryLedger(), dead, if (rnd.nextInt(3) == 0) 1 + rnd.nextInt(sources.size) else null)
-                val gateway = BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), dying, { _, _ -> true }, { rig.server.credentials }, rig.server.region)
+                val gateway = BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), dying, { _, _ -> true }, { rig.server.credentials }, rig.server.region)
                 val s3 = S3Client(gateway, "", sleep = {})
                 val state = rig.state()
                 val target = BucketBackupTarget(s3, rig.keys, rig.code.copy(), CloudIndex(s3, rig.keys, rig.journal, state), state, { byteArrayOf(7, 7) }, { false },

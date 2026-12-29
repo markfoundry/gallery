@@ -18,10 +18,8 @@ import com.markfoundry.gallery.backup.cloud.share.ShareRegistrationFailed
 import com.markfoundry.gallery.backup.cloud.share.ShareRequest
 import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.ShareGateway
-import com.markfoundry.gallery.net.ShareGatewayTest
-import com.markfoundry.gallery.net.SharePolicy
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +39,7 @@ import org.junit.Test
  * tier 1 link with a new id, a stop, and mobile data. Everything runs on the caller's thread ([Dispatchers.Unconfined]).
  */
 class ShareSheetModelTest {
-    private val owner = ShareGatewayTest.token(7)
+    private val owner = FakeShareService.claim(7)
     private val service = FakeShareService(owner)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val viewer = "https://viewer.example"
@@ -86,7 +84,7 @@ class ShareSheetModelTest {
             ShareSheetParts(
                 maker, { site },
                 {
-                    ServiceRegistrar(ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { true }, { owner }, FakeShareService.AGENT))
+                    ServiceRegistrar(ShareGateway(LoopbackNet.sharePolicy("127.0.0.1", service.port), LoopbackNet.transport(), { true }, { owner }, FakeShareService.AGENT))
                         .also { registrars += it }
                 },
                 { it.id in private },

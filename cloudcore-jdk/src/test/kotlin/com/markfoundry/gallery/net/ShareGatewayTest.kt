@@ -15,12 +15,7 @@ import org.junit.Test
  * before a socket is opened, and that it never follows a redirect. The owner token is built at runtime (a key-shaped literal trips the secret scanner).
  */
 class ShareGatewayTest {
-    companion object {
-        /** A token the service takes: 43 base64url characters, made here. */
-        fun token(seed: Int = 1): String = (0 until 43).map { "abcdefXYZ0123456789-_"[(it * 7 + seed) % 21] }.joinToString("")
-    }
-
-    private val owner = token()
+    private val owner = FakeShareService.claim()
     private val service = FakeShareService(owner)
     private val other = FakeShareService(owner)
     private val consent = AtomicBoolean(true)

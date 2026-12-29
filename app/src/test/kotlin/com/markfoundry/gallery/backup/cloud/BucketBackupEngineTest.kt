@@ -390,7 +390,7 @@ class BucketBackupEngineTest {
         try {
             val noBucket = CloudRig(tmp.newFolder(), other)
             val gateway = com.markfoundry.gallery.net.BucketGateway(
-                com.markfoundry.gallery.net.BucketPolicy.forLocalTests("127.0.0.1", "missing-bucket", other.port), com.markfoundry.gallery.net.JdkTransport(allowCleartext = true),
+                com.markfoundry.gallery.net.LoopbackNet.bucketPolicy("127.0.0.1", "missing-bucket", other.port), com.markfoundry.gallery.net.LoopbackNet.transport(),
                 { _, _ -> true }, { other.credentials }, other.region,
             )
             val target = BucketBackupTarget(S3Client(gateway, ""), noBucket.keys, noBucket.code, noBucket.index(), CloudState(null), { null }, { false }, CloudDestination("127.0.0.1", "missing-bucket", ""))

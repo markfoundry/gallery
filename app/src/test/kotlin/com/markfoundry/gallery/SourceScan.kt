@@ -10,10 +10,10 @@ object SourceScan {
     val main = File("src/main/kotlin/com/markfoundry/gallery")
 
     /**
-     * The cloud package's modules, built in place until they have a repository of their own (`:cloudcore-jdk` joins when it has main
-     * sources). Their files keep the app's packages, so a path under [main] is the same path under theirs. They ship inside the app.
+     * The cloud package's modules, built in place until they have a repository of their own: the core and the JDK transport. Their files
+     * keep the app's packages, so a path under [main] is the same path under theirs. They ship inside the app.
      */
-    val packageModules = listOf(File("../cloudcore"))
+    val packageModules = listOf(File("../cloudcore"), File("../cloudcore-jdk"))
 
     /** [roots] after checking each one is there: a module that moves fails the scans that read it, instead of dropping out of them. */
     fun present(roots: List<File>): List<File> = roots.onEach { check(it.isDirectory) { "a scanned root is missing: ${it.absolutePath}" } }

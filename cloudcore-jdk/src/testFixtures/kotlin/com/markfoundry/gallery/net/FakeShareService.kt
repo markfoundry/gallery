@@ -22,6 +22,9 @@ class FakeShareService(private val token: String) : AutoCloseable {
     companion object {
         /** The `User-Agent` the tests give the gateway, and the only one this service takes. */
         const val AGENT = "test-share-links"
+
+        /** An owner value the service takes: 43 base64url characters, made here at runtime (a key-shaped literal trips the secret scanner). */
+        fun claim(seed: Int = 1): String = (0 until 43).map { "abcdefXYZ0123456789-_"[(it * 7 + seed) % 21] }.joinToString("")
     }
 
     class Seen(val method: String, val path: String, val headers: Map<String, String>, val body: ByteArray) {

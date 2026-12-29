@@ -14,9 +14,12 @@ class SourceScanTest {
     @Test
     fun theScanReadsTheAppAndThePackage() {
         val files = SourceScan.files().toMap()
-        assertTrue("an app file", files.getValue("net/JdkTransport.kt").invariantSeparatorsPath.startsWith("src/main/"))
+        assertTrue("an app file", files.getValue("net/ModelGateway.kt").invariantSeparatorsPath.startsWith("src/main/"))
         for (moved in listOf("net/SigV4.kt", "backup/cloud/CloudFormat.kt")) {
             assertTrue("$moved, by its package path", files.getValue(moved).invariantSeparatorsPath.startsWith("../cloudcore/src/main/"))
+        }
+        for (moved in listOf("net/JdkTransport.kt", "net/BucketGateway.kt", "net/ShareGateway.kt")) {
+            assertTrue("$moved, by its package path", files.getValue(moved).invariantSeparatorsPath.startsWith("../cloudcore-jdk/src/main/"))
         }
         assertTrue("both sides in full", files.values.count { it.invariantSeparatorsPath.startsWith("../cloudcore/") } >= 19 && files.size > 500)
         assertEquals("a rule about what the app builds reads only the app", null, SourceScan.appFiles().toMap()["net/SigV4.kt"])
@@ -25,6 +28,6 @@ class SourceScanTest {
     @Test
     fun aRootThatIsGoneFailsTheScanInsteadOfDroppingOut() {
         assertThrows(IllegalStateException::class.java) { SourceScan.present(listOf(File("src"), File("../no-such-module/src"))) }
-        assertEquals(listOf("src", "../cloudcore/src"), SourceScan.modules().map { it.invariantSeparatorsPath })
+        assertEquals(listOf("src", "../cloudcore/src", "../cloudcore-jdk/src"), SourceScan.modules().map { it.invariantSeparatorsPath })
     }
 }

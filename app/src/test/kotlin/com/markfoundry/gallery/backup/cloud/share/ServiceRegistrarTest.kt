@@ -4,10 +4,8 @@ import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.RecordingLog
 import com.markfoundry.gallery.backup.cloud.share.ShareExpiry.Fixed
 import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.ShareGateway
-import com.markfoundry.gallery.net.ShareGatewayTest
-import com.markfoundry.gallery.net.SharePolicy
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.After
@@ -28,7 +26,7 @@ import org.json.JSONObject
 class ServiceRegistrarTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private val owner = ShareGatewayTest.token(3)
+    private val owner = FakeShareService.claim(3)
     private val service = FakeShareService(owner)
     private val consent = AtomicBoolean(true)
     private val log = RecordingLog()
@@ -38,7 +36,7 @@ class ServiceRegistrarTest {
     fun stop() = service.close()
 
     private fun registrar(token: String? = owner) = ServiceRegistrar(
-        ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { consent.get() }, { token }, FakeShareService.AGENT),
+        ShareGateway(LoopbackNet.sharePolicy("127.0.0.1", service.port), LoopbackNet.transport(), { consent.get() }, { token }, FakeShareService.AGENT),
         log,
     )
 
@@ -85,7 +83,7 @@ class ServiceRegistrarTest {
 
     @Test
     fun everyOtherAnswerIsAPlainFailure() {
-        assertEquals(ServiceWhy.TOKEN_REFUSED, why { registrar(ShareGatewayTest.token(9)).ping() })
+        assertEquals(ServiceWhy.TOKEN_REFUSED, why { registrar(FakeShareService.claim(9)).ping() })
         val cases = listOf(
             FakeShareService.Fault.Status(404, """{"error":"not_found"}""") to ServiceWhy.NOT_A_SERVICE,
             FakeShareService.Fault.Status(200, "<html>a page</html>") to ServiceWhy.NOT_A_SERVICE,
