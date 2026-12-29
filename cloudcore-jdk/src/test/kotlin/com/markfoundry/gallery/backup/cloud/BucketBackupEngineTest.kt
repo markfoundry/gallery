@@ -8,7 +8,6 @@ import com.markfoundry.gallery.backup.MemoryPhone
 import com.markfoundry.gallery.backup.SimulatedKill
 import com.markfoundry.gallery.backup.SourceReader
 import com.markfoundry.gallery.domain.BackupArrangement
-import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Fault
