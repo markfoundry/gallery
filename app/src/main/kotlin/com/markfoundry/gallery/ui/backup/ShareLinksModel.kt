@@ -1,0 +1,141 @@
+package com.markfoundry.gallery.ui.backup
+
+import android.content.Context
+import com.markfoundry.gallery.backup.cloud.ShareStores
+import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
+import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
+import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
+import com.markfoundry.gallery.backup.cloud.share.ShareId
+import com.markfoundry.gallery.backup.cloud.share.ShareList
+import com.markfoundry.gallery.backup.cloud.share.ShareRecord
+import com.markfoundry.gallery.backup.cloud.share.ShareSite
+import com.markfoundry.gallery.backup.cloud.share.ShareState
+import com.markfoundry.gallery.backup.cloud.share.ShareTier
+import com.markfoundry.gallery.log.Log
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** The links of the destination set up now, and its share site. */
+class LinksNow(val records: List<ShareRecord>, val unreadable: Boolean, val site: SiteFacts?)
+
+/** What the links page asks of the phone. Every call blocks: off the main thread. */
+interface LinksParts {
+    /** The list and the site; null when the destination's keys are not on this phone. */
+    fun load(): LinksNow?
+
+    /** [block] with the list (its keys made for this call and wiped after); null without the keys. */
+    fun <T> edit(block: (ShareList) -> T): T?
+
+    /** A new registrar of the share site saved now; null when it has no token. */
+    fun registrar(): ServiceRegistrar?
+}
+
+/** What the links page shows. */
+sealed interface LinksState {
+    data object Reading : LinksState
+    data object NoKeys : LinksState
+    data class Ready(val records: List<ShareRecord>, val unreadable: Boolean, val site: SiteFacts?, val busy: Boolean = false, val message: String? = null) : LinksState
+}
+
+/** The facts of a site for the screens: never its token. */
+fun ShareSite.facts(): SiteFacts = SiteFacts(viewer, host, hasToken, serviceReady)
+
+/** The phone's links: the sealed list of the destination set up now ([ShareStores.withList]) and its sealed share site. */
+fun phoneLinksParts(context: Context): LinksParts {
+    val app = context.applicationContext
+    return object : LinksParts {
+        override fun load(): LinksNow? = ShareStores.withList(app) { list, targetId ->
+            val site = ShareStores.site(app).load(targetId)
+            LinksNow(list.all(), list.unreadable(), site?.facts()).also { site?.wipe() }
+        }
+
+        override fun <T> edit(block: (ShareList) -> T): T? = ShareStores.withList(app) { list, _ -> block(list) }
+
+        override fun registrar(): ServiceRegistrar? = ShareStores.targetId(app)?.let { ShareStores.registrar(app, it) }
+    }
+}
+
+/** Stop using's count of the links made on this phone that still work: 0 without a list, null when it is there and cannot be read. Blocking. */
+fun phoneLiveLinks(context: Context, nowMs: Long = System.currentTimeMillis()): Int? {
+    if (!ShareStores.listFile(context).isFile) return 0
+    return ShareStores.withList(context) { list, _ -> if (list.unreadable()) UNKNOWN else list.liveCount(nowMs) }?.takeIf { it != UNKNOWN }
+}
+
+private const val UNKNOWN = -1
+
+/**
+ * Back up photos > Share links (docs/WEB_SHARING.md section 7): the list newest first; Cancel link only for a live tier 2 link of the service consented now
+ * ([ShareLinksText.canCancel]), marked cancelled only once the service said 204; Cancel all links, which marks this list's links of that service cancelled;
+ * Remove from list. Every call is on [io].
+ */
+class ShareLinksModel(
+    private val parts: LinksParts,
+    private val scope: CoroutineScope,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val io: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+) {
+    private val _state = MutableStateFlow<LinksState>(LinksState.Reading)
+    val state: StateFlow<LinksState> = _state.asStateFlow()
+
+    fun reload(message: String? = null) {
+        scope.launch {
+            _state.value = withContext(io) { parts.load() }?.let { LinksState.Ready(it.records.sortedByDescending { r -> r.createdMs }, it.unreadable, it.site, message = message) } ?: LinksState.NoKeys
+        }
+    }
+
+    private fun busy(work: suspend (LinksState.Ready) -> String?) {
+        val ready = _state.value as? LinksState.Ready ?: return
+        if (ready.busy) return
+        _state.value = ready.copy(busy = true, message = null)
+        scope.launch {
+            val said = try {
+                work(ready)
+            } catch (e: IOException) {
+                Log.w(TAG, "busy: not done, ${e.javaClass.simpleName}")
+                ShareLinksText.cancelFailed((e as? ServiceFailed)?.why ?: ServiceWhy.SERVICE_ERROR)
+            }
+            reload(said)
+        }
+    }
+
+    /** Cancel link: the service first, then the list (a cancel the service did not take changes nothing here). */
+    fun cancel(id: ShareId) = busy { ready ->
+        val r = ready.records.firstOrNull { it.id == id }?.takeIf { ShareLinksText.canCancel(it, ready.site, now()) } ?: return@busy null
+        withContext(io) {
+            val service = parts.registrar() ?: throw ServiceFailed(ServiceWhy.NO_TOKEN)
+            service.cancel(r.id)
+            parts.edit { it.markCancelled(r.id) }
+        }
+        ShareLinksText.CANCELLED
+    }
+
+    /** Cancel all links: the service ends every link it made before now; this list's links of that service are marked cancelled. */
+    fun cancelAll() = busy { ready ->
+        val site = ready.site?.takeIf { it.serviceReady } ?: return@busy null
+        withContext(io) {
+            val service = parts.registrar() ?: throw ServiceFailed(ServiceWhy.NO_TOKEN)
+            service.cancelAll()
+            parts.edit { list -> list.all().filter { it.tier == ShareTier.SERVICE && it.serviceHost == site.host && !it.cancelled }.forEach { list.markCancelled(it.id) } }
+        }
+        null
+    }
+
+    fun remove(id: ShareId) = busy {
+        withContext(io) { parts.edit { it.remove(id) } }
+        null
+    }
+
+    companion object {
+        private const val TAG = "ShareLinks"
+
+        /** How many links of [records] through the service at [host] still work: Cancel all's question. */
+        fun liveThrough(records: List<ShareRecord>, host: String?, nowMs: Long): Int =
+            records.count { it.tier == ShareTier.SERVICE && it.serviceHost == host && it.state(nowMs) == ShareState.LIVE }
+    }
+}
