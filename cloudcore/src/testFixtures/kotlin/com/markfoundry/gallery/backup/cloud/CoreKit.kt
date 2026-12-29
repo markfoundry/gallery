@@ -25,7 +25,7 @@ object CoreKit {
         return Repository(host, destination) { file.load()?.also { loads += it.master to it.code } }
     }
 
-    /** A new random recovery code ([CloudCode.generate]; a host is to get one through [SetupAttempt.newKeys], once `generate` is marked). */
+    /** A new random recovery code ([CloudCode.generate]; a host gets one only through [SetupAttempt.newKeys]). */
     fun newCode(): CloudCode = CloudCode.generate()
 
     /** The raw bytes behind [keys]' master key: tests check they are zeroed once the keys are discarded. */

@@ -791,7 +791,7 @@ confirm.
 
 ### 13.1 What was built
 
-- **A read-only session** (`library/CloudReader.kt`, made by `Repository.reader` for the screens and the restore (the app's `CloudSession.reader` calls it) and by `Repository`'s `contentsFor` for a backup
+- **A read-only session** (`library/CloudReader.kt`, made by `Repository.reader` for the screens' visit and the restore (`Repository.library` and `restore` open it) and by `Repository`'s `contentsFor` for a backup
   run's list of what the bucket holds (13.14), both through the app's `CloudSession.doors`, the one place that builds a `BucketGateway`): the saved choices,
   secrets and the v1 reasons not to start, the consent read again before every request, **two tries per request** (`INTERACTIVE_TRIES`: one wait of
   a second or the bucket's `Retry-After`), the repository check once a session (`repo.json` newer than 1 refuses; `k` must open to this phone's
@@ -849,7 +849,7 @@ confirm.
   hidden rows; a file published just before a kill whose ledger row was not written yet is backed up again by the next backup (a second copy in the
   bucket, never a loss). A queue another destination left is removed at the next Restore.
 - **Names come only from the list.** A run reads entries through the session's list: the library's index, made by `Repository.restore` with the
-  session (a session the debug harness makes itself takes `RestoreWiring.list`, wired at app start). The list must answer null only when a complete list lacks the id (the item then fails as missing) and throw when it cannot
+  session (the debug harness's sessions too: its repository's doors reach its own bucket). The list must answer null only when a complete list lacks the id (the item then fails as missing) and throw when it cannot
   be read whole.
 
 ### 13.3 What the JVM tests check
@@ -967,8 +967,8 @@ What wave 4 added on top of 13.1 to 13.5, and what it checked.
 granted, **no network**: the debug `CloudIntegHarnessActivity` seals 66 synthetic files on the phone with the real format (`IntegHarness`: 60
 photos over months, a large PNG, a 10-second video, one already on the phone, one whose original is missing, one whose last chunk is damaged, one
 from a blurred folder; 4 index segments, thumbnails, `repo.json`, `k`) into files of the app's own, keeps a destination as setup keeps one (host
-`s3.harness.invalid`, which never resolves; a key made at run time), and while it is seeded the visit's parts (`CloudLibraryWiring.parts`) and the
-restore's session (`RestoreWiring.open`) read those files through `MemBucket`, a `BucketTransport` that answers `ListObjectsV2`, ranged `GET` and
+`s3.harness.invalid`, which never resolves; a key made at run time), and while it is seeded the visit (`CloudLibraryWiring.visit`) and the
+restore's session (`RestoreWiring.open`), both the package's over a repository whose doors the harness gives, read those files through `MemBucket`, a `BucketTransport` that answers `ListObjectsV2`, ranged `GET` and
 `HEAD` and refuses every write. Everything above the transport is the real code: gateway, client, reader, index, caches, screens, scheduler,
 worker, engine, phone port. All rows it made were deleted after.
 

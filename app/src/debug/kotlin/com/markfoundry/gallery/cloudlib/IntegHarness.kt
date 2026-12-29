@@ -54,7 +54,7 @@ import kotlin.random.Random
  * with the real index, thumbnails and originals) and the **real** restore (scheduler, worker, engine, phone port) over a bucket of synthetic
  * photos and a video sealed on this phone with the real format ([MemBucket], no network), reached from the real Back up page. [seed] keeps a
  * destination as setup keeps one (a host under `.invalid`, which never resolves, and a key made at run time); while its mark is there the
- * library's parts and the restore's session read [MemBucket] instead of the network. [install] runs at every start of the process (a debug
+ * library's visit and the restore's session read [MemBucket] instead of the network. [install] runs at every start of the process (a debug
  * provider), so a restore goes on after a kill. Debug builds only.
  */
 object IntegHarness {
