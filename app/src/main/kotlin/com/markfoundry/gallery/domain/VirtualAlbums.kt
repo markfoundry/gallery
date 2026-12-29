@@ -185,9 +185,13 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
             change.after -> replace(change.before)
             else -> {
                 val added = change.added.toHashSet()
-                val was = change.before.members.associateBy { it.id }
-                val members = now.members.filterNot { it.id in added }.map { m -> was[m.id]?.let { m.copy(addedMs = it.addedMs) } ?: m }
-                replace(now.copy(members = members.sortedBy { it.addedMs }, coverId = now.coverId?.takeUnless { it in added }))
+                val was = change.before.members.withIndex().associate { (i, m) -> m.id to (i to m.addedMs) }
+                // The target's own members in their old order, then any added since the merge in theirs.
+                val members = now.members.filterNot { it.id in added }
+                    .map { m -> was[m.id]?.let { m.copy(addedMs = it.second) } ?: m }
+                    .sortedBy { was[it.id]?.first ?: Int.MAX_VALUE }
+                val used = if (now.usedMs == change.after.usedMs) change.before.usedMs else now.usedMs
+                replace(now.copy(members = members, coverId = now.coverId?.takeUnless { it in added }, usedMs = used))
             }
         }
         return back.restore(change.source, change.index)

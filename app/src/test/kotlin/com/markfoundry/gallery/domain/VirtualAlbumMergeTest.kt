@@ -82,6 +82,21 @@ class VirtualAlbumMergeTest {
     }
 
     @Test
+    fun undoAfterARenamePutsTheUsedTimeAndTheTargetsOwnOrderBack() {
+        // Review P3 1 (probeRenameThenUndoPutsUsedTimeBack): only the merge's own changes are taken back, all of them.
+        val before = three()
+        val (merged, change) = before.merge(goa, trips, t0 + 100)
+        val undone = merged.rename(trips, "Holidays").unmerge(change!!)
+        assertEquals(before.byKey(trips)!!.usedMs, undone.byKey(trips)!!.usedMs)
+        assertEquals("Holidays", undone.byKey(trips)!!.name)
+
+        val unsorted = VirtualAlbum("trips", "Trips", t0, t0 + 20, listOf(AlbumMember(3, t0 + 20, "IMG_3.jpg", 1_000_000), AlbumMember(2, t0 + 10, "IMG_2.jpg", 1_000_000)))
+        val mixed = VirtualAlbums(listOf(before.byKey(goa)!!, unsorted))
+        val (m2, c2) = mixed.merge(goa, trips, t0 + 100)
+        assertEquals(listOf(3L, 2L), m2.rename(trips, "Holidays").unmerge(c2!!).byKey(trips)!!.members.map { it.id })
+    }
+
+    @Test
     fun undoAfterTheTargetWasDeletedStillBringsTheSourceBack() {
         val before = three()
         val (merged, change) = before.merge(goa, trips, t0 + 100)
