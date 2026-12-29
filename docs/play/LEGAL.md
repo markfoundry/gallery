@@ -295,9 +295,9 @@ If a paid version is ever added, "is free to use" must be reworded first.
 
 > `"No links, no update checks, no account. The only connections $name makes are a model download you allowed and, only if you set one up and allow it, a cloud backup to a bucket of your own."`
 
-**Update, 29 Dec 2026:** share links (`docs/WEB_SHARING.md`) can register and cancel links with a share service of the owner's own, a third connection. The row now reads (`PrivacyLinksTest` pins it):
+**Update, 29 Dec 2026:** share links (`docs/WEB_SHARING.md`) can register and cancel links with a share service of the owner's own, a third connection. The row now reads (`PrivacyLinksTest` pins it), with "No links" made "No web links", since it means links to the web and the app now makes share links:
 
-> `"No links, no update checks, no account. The only connections $name makes are a model download you allowed and, only if you set them up and allow them, a cloud backup to a bucket of your own and a share service of your own."`
+> `"No web links, no update checks, no account. The only connections $name makes are a model download you allowed and, only if you set them up and allow them, a cloud backup to a bucket of your own and a share service of your own."`
 
 **Settings > About, the "Working name" row**: delete it when the final name is chosen (it says the name is a working name).
 
