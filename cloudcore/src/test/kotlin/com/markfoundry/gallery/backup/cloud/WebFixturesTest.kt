@@ -69,7 +69,7 @@ class WebFixturesTest {
         private val source = "DCIM/Camera/VID_0001.mp4"
         private val mod = 1_735_000_000_000L
         val originalId = keys.id(source, plain.size.toLong(), mod)
-        private val e1 = CloudEntry(CloudKeys.hex(originalId), "VID_0001.mp4", "DCIM/Camera/", "video/mp4", plain.size.toLong(), mod, 1_734_999_000_000, 1920, 1080, false, CoreKit.sha256Hex(plain), true, 1_735_300_000_000)
+        private val e1 = CloudEntry(CloudKeys.hex(originalId), "VID_0001.mp4", "DCIM/Camera/", "video/mp4", plain.size.toLong(), mod, 1_734_999_000_000, 1920, 1080, false, sha256Hex(plain), true, 1_735_300_000_000)
         val original: ByteArray = sealOriginal()
         val thumbPlain = ByteArray(3000).also { Random(7).nextBytes(it) }
         val thumb = sealSmall(master, CloudFormat.KIND_THUMB, originalId, thumbPlain, "t")
@@ -167,15 +167,15 @@ class WebFixturesTest {
             for ((a, b) in listOf(0L to 99L, 1_048_000L to 1_049_000L, 1_048_576L to 1_048_576L, 2_000_000L to plain.size - 1L, 0L to plain.size - 1L)) {
                 val got = CoreKit.readRanged(CloudKeys(master), originalId, original.copyOf(CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)), a, b, honest())
                 check(got.contentEquals(plain.copyOfRange(a.toInt(), b.toInt() + 1)))
-                ranges.put(JSONObject().put("from", a).put("to", b).put("sha256", CoreKit.sha256Hex(got)))
+                ranges.put(JSONObject().put("from", a).put("to", b).put("sha256", sha256Hex(got)))
             }
             return JSONObject()
                 .put("code", code.text)
                 .put("vaultCode", vault.text)
                 .put("check", CloudRepo.check(code))
                 .put("listing", JSONArray(listing))
-                .put("original", JSONObject().put("id", e1.id).put("size", plain.size).put("objectLength", original.size).put("sha256", CoreKit.sha256Hex(plain)).put("block", json(block)).put("ranges", ranges))
-                .put("thumbnail", JSONObject().put("id", e1.id).put("size", thumbPlain.size).put("sha256", CoreKit.sha256Hex(thumbPlain)))
+                .put("original", JSONObject().put("id", e1.id).put("size", plain.size).put("objectLength", original.size).put("sha256", sha256Hex(plain)).put("block", json(block)).put("ranges", ranges))
+                .put("thumbnail", JSONObject().put("id", e1.id).put("size", thumbPlain.size).put("sha256", sha256Hex(thumbPlain)))
                 .put("segments", JSONArray(parsed.map { (name, seg) -> JSONObject().put("name", name).put("seq", seg.seq).put("entries", seg.entries.size).put("badLines", seg.malformed) }))
                 .put("entries", entries)
                 .put("stats", JSONObject().put("segments", s.segments).put("unreadable", s.unreadable).put("gaps", s.gaps).put("maxSeq", s.maxSeq).put("duplicateSeqs", s.duplicateSeqs).put("strays", s.strays).put("badLines", s.badLines))

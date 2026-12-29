@@ -35,9 +35,6 @@ object CoreKit {
     /** [CloudEntry.header]: a segment's number and the numbers it replaces, from its parsed first line. */
     fun segmentHeader(head: JSONObject): Pair<Int, List<Int>>? = CloudEntry.header(head)
 
-    /** [CloudEntry.dropCodePoints]: [text] without its last [n] code points. */
-    fun dropCodePoints(text: String, n: Int): String = CloudEntry.dropCodePoints(text, n)
-
     /** [CloudRepo.repoOf]: `repo.json` read strictly. */
     fun repoOf(o: JSONObject): CloudRepo.Repo? = CloudRepo.repoOf(o)
 
@@ -46,9 +43,6 @@ object CoreKit {
 
     /** [BucketBackupTarget.mostPartBytes]: the most the part buffers came to at once (what 13.11 bounds). */
     fun mostPartBytes(target: BucketBackupTarget): Long = target.mostPartBytes
-
-    /** The format's own SHA-256 in hex. */
-    fun sha256Hex(data: ByteArray, off: Int = 0, len: Int = data.size): String = com.markfoundry.gallery.backup.cloud.sha256Hex(data, off, len)
 
     /** The library index's caps on a listing ([LibraryIndex.MAX_SEGMENTS] and the three after it): tests fill a bucket to each, and past it. */
     const val MAX_SEGMENTS = LibraryIndex.MAX_SEGMENTS

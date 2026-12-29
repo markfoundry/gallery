@@ -180,8 +180,8 @@ class CloudFormatTest {
         assertFalse("no lone half of a pair became a question mark", back.name.contains('?'))
         assertEquals("what is left is a whole beginning of the name", long.substring(0, back.name.length), back.name)
         assertTrue(back.name.isNotEmpty())
-        assertEquals("a cut on code points", "\uD83D\uDE00\uD83D\uDE00", CoreKit.dropCodePoints("\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00", 2))
-        assertEquals("", CoreKit.dropCodePoints("ab", 8))
+        assertEquals("a cut on code points", "\uD83D\uDE00\uD83D\uDE00", CloudEntry.dropCodePoints("\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00", 2))
+        assertEquals("", CloudEntry.dropCodePoints("ab", 8))
     }
 
     @Test
