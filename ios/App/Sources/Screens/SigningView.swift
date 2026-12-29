@@ -16,7 +16,7 @@ struct SigningView: View {
                     .tint(Theme.accent)
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("signing-reminder-toggle")
-                    if model.reminderRefused { Text(Words.Signing.reminderRefused).font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+                    if model.reminderRefused { Text(Words.Signing.reminderRefused).font(.footnote).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true) }
                 }
             }
             Section(Words.Signing.weekly) {

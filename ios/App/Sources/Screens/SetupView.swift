@@ -45,11 +45,16 @@ struct SetupView: View {
                     Text(Words.Setup.appKey).font(.subheadline).foregroundStyle(.secondary)
                     HStack {
                         Group {
-                            if showKey { TextField(Words.Setup.appKey, text: $model.form.appKey) } else { SecureField(Words.Setup.appKey, text: $model.form.appKey) }
+                            if showKey {
+                                TextField(Words.Setup.appKey, text: $model.form.appKey, prompt: Text(""))
+                            } else {
+                                SecureField(Words.Setup.appKey, text: $model.form.appKey, prompt: Text(""))
+                            }
                         }
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .focused($focused, equals: .appKey)
+                        .frame(minHeight: 44)
                         .accessibilityIdentifier("setup-app-key-field")
                         Button(showKey ? Words.Setup.hide : Words.Setup.show) { showKey.toggle() }
                             .frame(minWidth: 44, minHeight: 44)
@@ -86,7 +91,7 @@ struct SetupView: View {
 
     @ViewBuilder private func problem(_ f: CloudField) -> some View {
         if let p = model.problems[f] {
-            Label(p, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            Label(p, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -141,7 +146,7 @@ struct SetupView: View {
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("setup-code-field")
                     if let p = model.codeProblem {
-                        Label(p, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                        Label(p, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

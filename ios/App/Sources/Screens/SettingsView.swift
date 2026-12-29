@@ -30,7 +30,7 @@ struct SettingsView: View {
             }
             Section {
                 NavigationLink { StopUsingView(model: model) } label: {
-                    TitledText(title: Words.Settings.forget, detail: Words.Settings.forgetSummary).foregroundStyle(.red)
+                    TitledText(title: Words.Settings.forget, detail: Words.Settings.forgetSummary, titleColor: Theme.danger)
                 }
                 .accessibilityIdentifier("settings-stop-using-link")
             }

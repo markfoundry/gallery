@@ -12,7 +12,7 @@ struct StopUsingView: View {
             VStack(alignment: .leading, spacing: 16) {
                 PageHeader(title: Words.StopUsing.title)
                 Text(Words.StopUsing.body(model.destination)).fixedSize(horizontal: false, vertical: true)
-                if failed { Text(Words.StopUsing.couldNot).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+                if failed { Text(Words.StopUsing.couldNot).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true) }
                 Button(role: .destructive) {
                     busy = true
                     Task {
@@ -23,6 +23,7 @@ struct StopUsingView: View {
                     Text(Words.StopUsing.confirm).font(.headline).frame(maxWidth: .infinity, minHeight: 44)
                 }
                 .buttonStyle(.bordered)
+                .tint(Theme.danger)
                 .disabled(busy)
                 .accessibilityIdentifier("stop-using-confirm-btn")
                 Button(Words.StopUsing.cancel) { dismiss() }

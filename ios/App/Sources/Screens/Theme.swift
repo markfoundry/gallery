@@ -6,6 +6,8 @@ enum Theme {
     static let accent = Color(UIColor { $0.userInterfaceStyle == .dark ? rgb(0xFFB599) : rgb(0xCC4A1E) })
     /// Text on the accent: white on #CC4A1E (4.6:1), a dark brown on #FFB599 (9.5:1).
     static let onAccent = Color(UIColor { $0.userInterfaceStyle == .dark ? rgb(0x3D1300) : .white })
+    /// Problems and the row that removes something: the system red is 3.6:1 on white, so the Android app's error tones are used (#B3193A, #FFB0C4).
+    static let danger = Color(UIColor { $0.userInterfaceStyle == .dark ? rgb(0xFFB0C4) : rgb(0xB3193A) })
 
     private static func rgb(_ v: Int) -> UIColor {
         UIColor(red: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
@@ -32,10 +34,12 @@ struct PrimaryButtonStyle: ButtonStyle {
 struct TitledText: View {
     let title: String
     let detail: String?
+    /// Red for a row that removes something; the detail stays grey so it keeps its contrast.
+    var titleColor: Color = .primary
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).foregroundStyle(titleColor)
             if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary) }
         }
         .fixedSize(horizontal: false, vertical: true)

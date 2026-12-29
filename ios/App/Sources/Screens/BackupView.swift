@@ -78,10 +78,10 @@ struct BackupView: View {
                 .frame(minHeight: 44)
                 .accessibilityElement(children: .combine)
             } else if let p = model.problem {
-                TitledText(title: p.title, detail: p.body).foregroundStyle(.red)
+                TitledText(title: p.title, detail: p.body, titleColor: Theme.danger)
             } else if let w = model.lastWords, let at = model.choices.lastRun?.atMs {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(w.title).font(.headline).foregroundStyle(w.isProblem ? .red : .primary)
+                    Text(w.title).font(.headline).foregroundStyle(w.isProblem ? Theme.danger : .primary)
                     Text(Words.Backup.lastRun(at)).font(.subheadline).foregroundStyle(.secondary)
                     ForEach(w.lines, id: \.self) { Text($0).font(.subheadline) }
                 }
