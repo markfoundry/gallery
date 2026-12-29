@@ -60,6 +60,7 @@ impl Fault {
 }
 
 type Matcher = Box<dyn Fn(&Seen) -> bool + Send + Sync>;
+type Hook = Arc<dyn Fn(&Seen) + Send + Sync>;
 
 struct Rule {
     matches: Matcher,
@@ -98,6 +99,18 @@ pub struct Quirks {
     /// Every write answers an ETag of 32 hex characters that is another one each time and the MD5 of nothing.
     pub random_etags: bool,
     pub(crate) randoms: u64,
+    pub(crate) flips: usize,
+    /// A listing of empty pages that never ends, each with a new token.
+    pub list_empty_forever: bool,
+    /// Characters added to every continuation token (a token of kilobytes, sent back in the next request's address).
+    pub list_token_padding: usize,
+    /// The size a listing gives for a key in place of the stored one (a bucket whose listing and objects disagree).
+    pub listed_sizes: BTreeMap<String, u64>,
+    /// The total a ranged answer of a key says in its `Content-Range` in place of the object's length (a number no `u64`
+    /// holds, say).
+    pub content_range_totals: BTreeMap<String, String>,
+    /// A listing of an upload's parts ignores `part-number-marker` and starts at the first part.
+    pub list_parts_from_start: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -137,6 +150,8 @@ struct Shared {
     answering: AtomicUsize,
     most_at_once: AtomicUsize,
     state: Mutex<State>,
+    /// Called for every call as it arrives, before it is answered, with no lock held (it may use the bucket).
+    hook: Mutex<Option<Hook>>,
 }
 
 /// The bucket. Clone it freely (one shared bucket); `door()` gives each client its own door, as `BucketDoors` does.
@@ -174,6 +189,7 @@ impl MemBucket {
                 answering: AtomicUsize::new(0),
                 most_at_once: AtomicUsize::new(0),
                 state: Mutex::new(State { next_upload: 1, ..State::default() }),
+                hook: Mutex::new(None),
             }),
         }
     }
@@ -206,6 +222,16 @@ impl MemBucket {
 
     pub fn quirks(&self, change: impl FnOnce(&mut Quirks)) {
         change(&mut self.state().quirks);
+    }
+
+    /// Runs `hook` on every call as it arrives, before it is answered (Kotlin `onRequest`: something that must happen "in the
+    /// middle" of a call). No lock is held, so it may read or change the bucket; the call counts toward `most_at_once`.
+    pub fn on_request(&self, hook: impl Fn(&Seen) + Send + Sync + 'static) {
+        *self.shared.hook.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(hook));
+    }
+
+    pub fn clear_on_request(&self) {
+        *self.shared.hook.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// The next `times` calls that match get `fault` instead of an answer.
@@ -336,9 +362,13 @@ impl Door for MemDoor {
 impl MemDoor {
     fn answer(&self, call: Call, seen: Seen) -> Result<Response, NetError> {
         let bucket = MemBucket { shared: self.shared.clone() };
+        bucket.state().seen.push(seen.clone());
+        let hook = self.shared.hook.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(hook) = hook {
+            hook(&seen);
+        }
         let fault = {
             let mut state = bucket.state();
-            state.seen.push(seen.clone());
             let rule = state.rules.iter_mut().find(|r| r.times > 0 && (r.matches)(&seen));
             rule.map(|r| {
                 r.times -= 1;
@@ -476,10 +506,12 @@ impl MemBucket {
             }
             (Method::Get, Some(id)) => {
                 let Some(u) = state.uploads.get(&id) else { return error(404, Some("NoSuchUpload"), Vec::new()) };
-                let marker: u32 = call.param("part-number-marker").and_then(|m| m.parse().ok()).unwrap_or(0);
+                let marker: u32 = if state.quirks.list_parts_from_start { 0 } else { call.param("part-number-marker").and_then(|m| m.parse().ok()).unwrap_or(0) };
+                let max: usize = call.param("max-parts").and_then(|m| m.parse().ok()).unwrap_or(1000);
                 let mut x = format!("<?xml version=\"1.0\"?><ListPartsResult><Key>{}</Key><UploadId>{id}</UploadId><IsTruncated>false</IsTruncated>", escape(key));
-                for (n, (bytes, tag)) in u.parts.range(marker + 1..) {
-                    x += &format!("<Part><PartNumber>{n}</PartNumber><ETag>{}</ETag><Size>{}</Size></Part>", escape(tag), bytes.len());
+                // A listing names each part by the ETag of what is held (as an honest provider computes it), not the one answered.
+                for (n, (bytes, _)) in u.parts.range(marker + 1..).take(max) {
+                    x += &format!("<Part><PartNumber>{n}</PartNumber><ETag>{}</ETag><Size>{}</Size></Part>", escape(&honest_etag(&state.quirks, bytes)), bytes.len());
                 }
                 xml(x + "</ListPartsResult>")
             }
@@ -522,12 +554,19 @@ fn stored_body(q: &mut Quirks, mut b: Vec<u8>) -> Vec<u8> {
         b.push(0);
     } else if q.flips_bit > 0 {
         q.flips_bit -= 1;
+        // Another bit each time, so a second write of the same bytes is damaged in another way (and answers another ETag).
         if !b.is_empty() {
-            let at = b.len() / 2;
+            let at = (b.len() / 2 + q.flips) % b.len();
             b[at] ^= 1;
         }
+        q.flips += 1;
     }
     b
+}
+
+/// The ETag of `stored` as the bucket computes it: the MD5, or another form when it encrypts with a key of its own.
+fn honest_etag(q: &Quirks, stored: &[u8]) -> String {
+    if q.encryption_headers.is_empty() { md5::etag(stored) } else { format!("\"{}\"", &sha256_hex(stored)[..32]) }
 }
 
 fn answered_etag(q: &mut Quirks, stored: &[u8]) -> String {
@@ -537,16 +576,13 @@ fn answered_etag(q: &mut Quirks, stored: &[u8]) -> String {
         salted.extend_from_slice(&q.randoms.to_le_bytes());
         return format!("\"{}\"", &sha256_hex(&salted)[..32]);
     }
-    if !q.encryption_headers.is_empty() {
-        return format!("\"{}\"", &sha256_hex(stored)[..32]);
-    }
     if q.wrong_etags > 0 {
         q.wrong_etags -= 1;
         let mut other = stored.to_vec();
         other.push(1);
-        return md5::etag(&other);
+        return honest_etag(q, &other);
     }
-    md5::etag(stored)
+    honest_etag(q, stored)
 }
 
 fn read(state: &State, call: &Call, key: &str) -> Response {
@@ -566,7 +602,8 @@ fn read(state: &State, call: &Call, key: &str) -> Response {
     let Some((from, to)) = shifted else {
         return Response { status: 416, headers: vec![Header::new("Content-Range", &format!("bytes */{len}"))], body: Vec::new(), error_body: error(416, Some("InvalidRange"), Vec::new()).error_body };
     };
-    headers.push(("Content-Range".to_owned(), format!("bytes {from}-{to}/{}", len + state.quirks.content_range_total_shift)));
+    let total = state.quirks.content_range_totals.get(key).cloned().unwrap_or_else(|| (len + state.quirks.content_range_total_shift).to_string());
+    headers.push(("Content-Range".to_owned(), format!("bytes {from}-{to}/{total}")));
     headers.push(("Content-Length".to_owned(), (to + 1 - from).to_string()));
     Response { status: 206, headers: pairs(headers), body: if head { Vec::new() } else { o.bytes[from..=to].to_vec() }, error_body: Vec::new() }
 }
@@ -593,10 +630,15 @@ fn parse_range(header: &str, len: usize) -> Option<(usize, usize)> {
 fn list(state: &State, call: &Call, bucket: &str) -> Response {
     let prefix = call.param("prefix").unwrap_or("");
     let max: usize = call.param("max-keys").and_then(|m| m.parse().ok()).unwrap_or(1000);
+    if state.quirks.list_empty_forever {
+        let n = call.param("continuation-token").and_then(|t| t.strip_prefix("page-")).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+        return xml(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><Name>{bucket}</Name><KeyCount>0</KeyCount><IsTruncated>true</IsTruncated><NextContinuationToken>page-{}</NextContinuationToken></ListBucketResult>", n + 1));
+    }
     let after = if state.quirks.list_goes_round {
         None
     } else {
-        match call.param("continuation-token").map(gcb_core::from_hex) {
+        // The padding (`~ttt...`) is the bucket's own: it is cut off again before the token is read.
+        match call.param("continuation-token").map(|t| gcb_core::from_hex(t.split('~').next().unwrap_or(""))) {
             Some(Ok(bytes)) => Some(String::from_utf8(bytes).unwrap_or_default()),
             Some(Err(_)) => return error(400, Some("InvalidArgument"), Vec::new()),
             None => call.param("start-after").map(str::to_owned),
@@ -616,10 +658,12 @@ fn list(state: &State, call: &Call, bucket: &str) -> Response {
         page.len()
     );
     if truncated && let Some((last, _)) = page.last() {
-        x += &format!("<NextContinuationToken>{}</NextContinuationToken>", gcb_core::to_hex(last.as_bytes()));
+        let padding = if state.quirks.list_token_padding > 0 { format!("~{}", "t".repeat(state.quirks.list_token_padding)) } else { String::new() };
+        x += &format!("<NextContinuationToken>{}{padding}</NextContinuationToken>", gcb_core::to_hex(last.as_bytes()));
     }
     for (k, o) in page {
-        x += &format!("<Contents><Key>{}</Key><Size>{}</Size><ETag>{}</ETag></Contents>", escape(k), o.bytes.len(), escape(&md5::etag(&o.bytes)));
+        let size = state.quirks.listed_sizes.get(k.as_str()).copied().unwrap_or(o.bytes.len() as u64);
+        x += &format!("<Contents><Key>{}</Key><Size>{size}</Size><ETag>{}</ETag></Contents>", escape(k), escape(&md5::etag(&o.bytes)));
     }
     xml(x + "</ListBucketResult>")
 }
