@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import com.markfoundry.gallery.log.LogFile
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.theme.Spacing
 import kotlinx.coroutines.Dispatchers
@@ -41,7 +40,7 @@ object LogFileText {
 
 /**
  * Settings > Privacy > Log file: the two buttons under the "Keep a log file" switch. Share log hands a copy of the log to the system share
- * sheet ([LogShare]); Clear log deletes the file. The answer is a line of text under them, read out by TalkBack.
+ * sheet ([LogShare]); Clear log deletes the files and the copies made for sharing. The answer is a line of text under them, read out by TalkBack.
  */
 @Composable
 fun LogFileRow(shape: Shape, flash: Boolean) {
@@ -72,7 +71,7 @@ fun LogFileRow(shape: Shape, flash: Boolean) {
                     onClick = {
                         busy = true
                         scope.launch {
-                            note = if (withContext(Dispatchers.IO) { LogFile.clear() }) LogFileText.CLEARED else LogFileText.NOT_CLEARED
+                            note = if (withContext(Dispatchers.IO) { LogShare.clear(context) }) LogFileText.CLEARED else LogFileText.NOT_CLEARED
                             busy = false
                         }
                     },

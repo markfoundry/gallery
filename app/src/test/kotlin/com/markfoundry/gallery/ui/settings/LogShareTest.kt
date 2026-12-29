@@ -57,4 +57,38 @@ class LogShareTest {
         assertTrue(recent.exists())
         assertTrue(File(share(), "log-$now/gallery-log.txt").exists())
     }
+
+    @Test
+    fun clearingTheLogAlsoRemovesEveryCopyMadeForSharing() {
+        val copy = LogShare.prepare(share(), now, writes("the lines"))!!
+        val photo = File(share(), "42-7/photo.jpg").apply { parentFile!!.mkdirs(); writeText("a photo being shared") }
+        var cleared = 0
+        assertTrue(LogShare.clear(share()) { cleared++; true })
+        assertEquals(1, cleared)
+        assertFalse(copy.exists())
+        assertFalse(copy.parentFile!!.exists())
+        // Only the log's copies: a photo being shared is not the log's to remove.
+        assertTrue(photo.exists())
+    }
+
+    @Test
+    fun theCopiesGoEvenWhenTheLogItselfCouldNotBeCleared() {
+        val copy = LogShare.prepare(share(), now, writes("the lines"))!!
+        assertFalse(LogShare.clear(share()) { false })
+        assertFalse(copy.exists())
+    }
+
+    @Test
+    fun clearingWithNoShareFolderIsNotAnError() {
+        assertTrue(LogShare.clear(share()) { true })
+    }
+
+    @Test
+    fun theShareSheetGetsPlainTextAndOneReadGrant() {
+        // The sheet itself is Android's: what this checks is what the app asks it for.
+        val source = File("src/main/kotlin/com/markfoundry/gallery/ui/settings/LogShare.kt").readText()
+        assertTrue(source.contains("""type = "text/plain""""))
+        assertTrue(source.contains("Intent.FLAG_GRANT_READ_URI_PERMISSION"))
+        assertTrue(source.contains("Intent.ACTION_SEND"))
+    }
 }
