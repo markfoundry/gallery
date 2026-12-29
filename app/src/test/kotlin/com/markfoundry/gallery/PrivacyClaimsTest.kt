@@ -225,7 +225,7 @@ class PrivacyClaimsTest {
     fun theTestsDoNotPinTheOldPromiseEither() {
         val own = "PrivacyClaimsTest.kt"
         // The package's test fixtures too: they ship in debug builds.
-        val roots = SourceScan.sourceSets("test") + SourceScan.present(SourceScan.packageModules.map { File(it, "src/testFixtures") })
+        val roots = SourceScan.sourceSets("test") + SourceScan.present(SourceScan.withFixtures.map { File(it, "src/testFixtures") })
         val tests = roots.flatMap { root -> root.walkTopDown().filter { it.isFile && it.extension == "kt" && it.name != own }.toList() }
         assertTrue("the cloud package's tests are read too", tests.any { it.name == "SigV4Test.kt" })
         val bad = tests.flatMap { hits(it.path, it.readText()) }

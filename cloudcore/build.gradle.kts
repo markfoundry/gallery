@@ -48,7 +48,7 @@ apply(from = rootProject.file("gradle/rust-tests.gradle.kts"))
 // The package's own guards (PackageLogTest, PackageTextTest) read the JDK module's files and the API page too: a change there runs them again.
 tasks.test {
     inputs.files("../vectors").withPropertyName("vectors")
-    inputs.files("../cloudcore-jdk/src", "../cloudcore-jdk/build.gradle.kts", "../docs/PACKAGE_API.md").withPropertyName("packageFiles")
+    inputs.files("../cloudcore-jdk/src", "../cloudcore-jdk/build.gradle.kts", "../cloudcore-rust/src", "../cloudcore-rust/build.gradle.kts", "../docs/PACKAGE_API.md").withPropertyName("packageFiles")
 }
 
 // The Kotlin JVM plugin puts its scripting compiler plugin (for .kts script sources) on every compilation's plugin classpath. This module

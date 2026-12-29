@@ -130,7 +130,7 @@ android {
             // The vector tests compare the committed vectors with what the format code makes: a changed vector must run them again.
             it.inputs.files("../vectors").withPropertyName("vectors")
             // The guards over every line of code read the cloud package's sources as text (SourceScan.packageModules).
-            it.inputs.files("../cloudcore/src", "../cloudcore/build.gradle.kts", "../cloudcore-jdk/src", "../cloudcore-jdk/build.gradle.kts").withPropertyName("packageSources")
+            it.inputs.files("../cloudcore/src", "../cloudcore/build.gradle.kts", "../cloudcore-jdk/src", "../cloudcore-jdk/build.gradle.kts", "../cloudcore-rust/src").withPropertyName("packageSources")
             // RustNativeBuildTest reads how the Rust library is built, packed and kept in a release, and the licence texts it ships with.
             it.inputs.files("../cloudcore-rust/build.gradle.kts", "../gradle/rust-tests.gradle.kts", "../settings.gradle.kts", "../licenses", "build.gradle.kts", "proguard-rules.pro").withPropertyName("rustBuildFiles")
         }

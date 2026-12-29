@@ -1,5 +1,6 @@
 package com.markfoundry.gallery
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -79,9 +80,14 @@ class PackageTextTest {
             "/cloudcore/src/testFixtures/kotlin/com/markfoundry/gallery/backup/cloud/HarnessKit.kt", "/cloudcore/src/test/kotlin/com/markfoundry/gallery/PackageTextTest.kt",
             "/cloudcore-jdk/build.gradle.kts", "/cloudcore-jdk/src/main/kotlin/com/markfoundry/gallery/net/JdkTransport.kt",
             "/cloudcore-jdk/src/testFixtures/kotlin/com/markfoundry/gallery/net/LoopbackNet.kt", "/vectors/README.md", "/docs/PACKAGE_API.md",
+            "/cloudcore-rust/build.gradle.kts", "/cloudcore-rust/src/main/kotlin/com/markfoundry/gallery/backup/cloud/rust/RustFormat.kt",
+            "/cloudcore-rust/src/test/kotlin/com/markfoundry/gallery/backup/cloud/rust/RustBridgeSmokeTest.kt",
         )) {
             assertTrue(end, seen.any { it.endsWith(end) })
         }
+        // The generator's file is the one text of the package that is not ours.
+        assertTrue(seen.none { "/cloudcore-rust/src/generated/" in it })
+        assertTrue(File("../cloudcore-rust/src/generated").isDirectory)
         assertTrue("${files.size} files", files.size > 150)
         assertTrue(seen.none { "/build/" in it })
     }

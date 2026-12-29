@@ -8,8 +8,14 @@ import java.io.File
  * moves fails the scans instead of dropping out of them.
  */
 internal object PackageSource {
-    /** The package's two modules: this one and the JDK transport. */
-    val modules = listOf(File("."), File("../cloudcore-jdk"))
+    /** The package's modules: this one, the JDK transport and the bridge to the Rust format layer. */
+    val modules = listOf(File("."), File("../cloudcore-jdk"), File("../cloudcore-rust"))
+
+    /** The bridge has no test fixtures (nothing of its tests is meant for a host's debug build): the one source set a module may lack. */
+    private val withoutFixtures = setOf("cloudcore-rust")
+
+    /** What the bridge's generator wrote: its own text (dashes, US spellings), never edited by hand, so no rule of ours is held over it. */
+    private fun isGenerated(dir: File) = dir.name == "generated" && dir.parentFile?.name == "src"
 
     /** The vectors both modules' tests read: the format's examples and their README, part of the package. */
     val vectors = File("../vectors")
@@ -24,7 +30,7 @@ internal object PackageSource {
 
     /** The Kotlin package root of [set] (`main`, `testFixtures`) in each module. */
     fun codeRoots(vararg sets: String): List<File> =
-        present(modules.flatMap { m -> sets.map { File(m, "src/$it/kotlin/com/markfoundry/gallery") } })
+        present(modules.flatMap { m -> sets.filterNot { it == "testFixtures" && m.canonicalFile.name in withoutFixtures }.map { File(m, "src/$it/kotlin/com/markfoundry/gallery") } })
 
     /** Every `.kt` file under [roots]: (module folder name + path under its root, file). */
     fun kotlin(roots: List<File>): List<Pair<String, File>> = roots.flatMap { root ->
@@ -36,7 +42,7 @@ internal object PackageSource {
 
     /** Every text file of the package's modules (sources of every set, build files, docs), of the vectors, and its pages. */
     fun textFiles(): List<File> = present(modules + vectors).flatMap { root ->
-        root.walkTopDown().onEnter { it.name !in skipDirs }
+        root.walkTopDown().onEnter { it.name !in skipDirs && !isGenerated(it) }
             .filter { it.isFile && it.extension in setOf("kt", "kts", "java", "md", "txt", "json", "properties", "pro", "xml") }.toList()
     }.plus(pages.onEach { check(it.isFile) { "a scanned page is missing: ${it.canonicalPath}" } }).distinctBy { it.canonicalPath }
 
