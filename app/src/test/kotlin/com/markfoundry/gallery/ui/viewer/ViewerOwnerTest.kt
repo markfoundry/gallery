@@ -294,6 +294,14 @@ class ViewerOwnerTest {
         assertTrue("it runs again when one viewer replaces another on top", root.contains("LaunchedEffect(session, backStack?.id, route, items, confirmed)"))
         val viewer = SourceScan.code(SourceScan.files().first { it.first == "ui/viewer/ViewerScreen.kt" }.second)
         assertFalse("the viewer does not read the app's session for what it draws", viewer.contains("vm.viewer.collectAsState"))
+        // A viewer covered by the Map or a person page is not left: nothing but the user's ways out ends its session. A close on
+        // the route's disposal would end A's session whenever the Map covers it, and on every recreation.
+        assertFalse("no end on the route's disposal: $route", route.contains("DisposableEffect") || route.contains("onDispose"))
+        assertEquals("the arrow and drag-down, Show in folder", 2, Regex("""\bvm\.closeViewer\(\)""").findAll(route).count())
+        val ends = SourceScan.files().filter { it.first != "data/LibraryViewModel.kt" }
+            .associate { (path, file) -> path to Regex("""\b(closeViewer|endViewer)\b""").findAll(SourceScan.code(file)).map { it.value }.toList() }
+            .filterValues { it.isNotEmpty() }
+        assertEquals("the route's two, Open in's, and the owner's pop", mapOf("ui/AppRoot.kt" to List(3) { "closeViewer" }, "ui/viewer/ViewerOwner.kt" to listOf("endViewer")), ends)
         // LibraryViewModel's viewer calls are ViewerSessions', tested above.
         val vm = SourceScan.code(SourceScan.files().first { it.first == "data/LibraryViewModel.kt" }.second)
         for (call in listOf("val viewer: StateFlow<ViewerSession?> = sessions.session", "= sessions.open(items, index, restored)", "= sessions.replace(items, index)", "= sessions.close()", "= sessions.end(opening)", "get() = sessions.opened", "get() = sessions.pending", "= sessions.take(opening)", "sessions.keepOnly { it.id in ids || it.expiresSec > 0 }")) {
