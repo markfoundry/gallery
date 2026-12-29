@@ -1,0 +1,79 @@
+# Shared by deploy.sh and teardown.sh. Sourcing this file only defines things; it runs nothing.
+# Written for bash 3.2 (the macOS one) and zsh: no associative arrays, no mapfile, no [[ =~ ]].
+
+REGION=ap-south-1
+STACK=${GALLERY_STACK_NAME:-gallery-share}
+SSM_PREFIX=/$STACK
+
+die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
+
+# Every AWS call goes through here, with the profile and the region spelled out. Nothing relies on a default.
+awsx() { aws --profile "$GALLERY_AWS_PROFILE" --region "$REGION" "$@"; }
+
+# Visible answer into REPLY_VALUE (a variable, because a $( ) subshell could not set it). A default may be offered.
+ask() {
+  if [ -n "${2:-}" ]; then printf '%s [%s]: ' "$1" "$2" >&2; else printf '%s: ' "$1" >&2; fi
+  IFS= read -r REPLY_VALUE || die "no input"
+  if [ -z "$REPLY_VALUE" ]; then REPLY_VALUE=${2:-}; fi
+}
+
+# Hidden answer (nothing is echoed) into REPLY_VALUE.
+ask_secret() {
+  printf '%s: ' "$1" >&2
+  IFS= read -r -s REPLY_VALUE || die "no input"
+  printf '\n' >&2
+}
+
+yes_no() {
+  printf '%s [y/N]: ' "$1" >&2
+  IFS= read -r _answer || die "no input"
+  case $_answer in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+
+# matches VALUE EXTENDED-REGEX (the newline gives an empty value one empty line to match)
+matches() { printf '%s\n' "$1" | grep -Eq "$2"; }
+
+sha256_hex() { openssl dgst -sha256 | awk '{print $NF}'; }
+
+# 32 random bytes as 43 base64url characters (used for the owner token and the origin secret).
+new_secret() { openssl rand -base64 32 | tr -d '\n' | tr '+/' '-_' | tr -d '='; }
+
+# put_param NAME TYPE VALUE. The value reaches the AWS CLI through a pipe (a file descriptor), so it is never in the
+# argument list that `ps` shows and never in a file. Only characters that need no JSON escaping are allowed.
+put_param() {
+  matches "$3" '^[A-Za-z0-9+/=_.-]+$' || die "a value has characters this script does not pass on"
+  awsx ssm put-parameter --overwrite --cli-input-json file://<(printf '{"Name":"%s","Type":"%s","Value":"%s"}' "$1" "$2" "$3") >/dev/null
+}
+
+param_exists() { awsx ssm get-parameter --name "$SSM_PREFIX/$1" --query Parameter.Name --output text >/dev/null 2>&1; }
+
+# First gate, no AWS call yet: refuses unless the profile is named on purpose, and clears the environment of other credentials.
+need_profile() {
+  [ -n "${GALLERY_AWS_PROFILE:-}" ] || die "GALLERY_AWS_PROFILE is not set. Name the AWS profile of YOUR OWN account (never an employer's) and run again. The default profile is never used."
+  [ "$GALLERY_AWS_PROFILE" != default ] || die "the profile 'default' is refused: it may be an employer account. Make a named profile for your own account."
+  matches "$STACK" '^[A-Za-z][A-Za-z0-9-]{0,40}$' || die "GALLERY_STACK_NAME must be letters, digits and hyphens, starting with a letter"
+  unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE AWS_ENDPOINT_URL
+  export AWS_PAGER=
+  command -v aws >/dev/null || die "the AWS CLI (version 2) is not installed"
+  command -v openssl >/dev/null || die "openssl is not installed"
+  [ -t 0 ] || die "run this in a terminal: it asks questions"
+}
+
+# Second gate: shows which account the profile is, and goes on only if the person types the account id back.
+confirm_account() {
+  ACCOUNT_ID=$(awsx sts get-caller-identity --query Account --output text) || die "could not read the identity of profile $GALLERY_AWS_PROFILE"
+  CALLER=$(awsx sts get-caller-identity --query Arn --output text)
+  ALIAS=$(awsx iam list-account-aliases --query 'AccountAliases[0]' --output text 2>/dev/null || true)
+  say "Profile : $GALLERY_AWS_PROFILE"
+  say "Account : $ACCOUNT_ID (alias: ${ALIAS:-none})"
+  say "Caller  : $CALLER"
+  say "Region  : $REGION"
+  say "If this is not your OWN account, stop now (Ctrl-C)."
+  ask "Type the account id to go on"
+  [ "$REPLY_VALUE" = "$ACCOUNT_ID" ] || die "that is not the account id"
+}
+
+stack_resource() { awsx cloudformation describe-stack-resource --stack-name "$STACK" --logical-resource-id "$1" --query StackResourceDetail.PhysicalResourceId --output text; }
+
+ARTIFACT_BUCKET_PREFIX=gallery-share-artifacts
