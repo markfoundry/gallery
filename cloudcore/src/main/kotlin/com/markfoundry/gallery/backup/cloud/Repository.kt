@@ -50,6 +50,10 @@ class Repository internal constructor(
         }
     }
 
+    // ---- stage E: the links this device made and the share site (design 2.6)
+    /** The list of links and the share site of the destination, with [doors] to the share service. Holds no key, as this does not. */
+    fun links(doors: ShareDoors): ShareLinks = ShareLinks(host, destination, load, doors)
+
     /** The stamp the device's records of this key and place carry, or null when nothing could start from what is saved. */
     fun stamp(): String? {
         val to = destination()

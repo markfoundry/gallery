@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1522 declarations a host may call (1495 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
+1532 declarations a host may call (1505 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
 
 ## What a host may call
 
@@ -507,6 +507,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Cannot()` | constructor | `Cannot(val why: CloudWhy)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Target.Cannot.why` | val | `CloudWhy` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.cannotStart` | fun | `fun cannotStart(): CloudWhy?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.links` | fun | `fun links(doors: ShareDoors): ShareLinks` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.stamp` | fun | `fun stamp(): String?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.backupTarget` | fun | `fun backupTarget(parts: BackupParts, options: BackupOptions = BackupOptions(), stop: () -> Boolean): Target` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader` | sealed interface | `interface Reader` |
@@ -574,6 +575,15 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/SecretWrap.kt` | `SecretWrap` | interface | `interface SecretWrap` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/SecretWrap.kt` | `SecretWrap.seal` | fun | `fun seal(plain: ByteArray, ad: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/SecretWrap.kt` | `SecretWrap.open` | fun | `fun open(sealed: ByteArray, ad: ByteArray): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ShareLinks.kt` | `ShareDoors` | fun interface | `interface ShareDoors` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ShareLinks.kt` | `ShareDoors.open` | fun | `fun open(host: String, consent: ShareConsent, token: () -> String?): ShareDoor?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ShareLinks.kt` | `ShareLinks` | class | `class ShareLinks internal constructor(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ShareLinks.kt` | `ShareLinks.site` | fun | `fun site(): ShareSite?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ShareLinks.kt` | `ShareLinks.saveSite` | fun | `fun saveSite(site: ShareSite)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ShareLinks.kt` | `ShareLinks.list` | fun | `fun <T> list(block: (ShareList) -> T): T?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ShareLinks.kt` | `ShareLinks.liveCount` | fun | `fun liveCount(nowMs: Long): Int?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ShareLinks.kt` | `ShareLinks.service` | fun | `fun service(): ServiceRegistrar?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ShareLinks.kt` | `ShareLinks.forget` | fun | `fun forget()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CachePolicy.kt` | `CachePolicy` | object | `object CachePolicy` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CachePolicy.kt` | `CachePolicy.HOUR_MS` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CachePolicy.kt` | `CachePolicy.DAY_MS` | const val | `(inferred)` |
