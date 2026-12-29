@@ -357,7 +357,7 @@ class RestoreWorkerTest {
     fun everyQueueEditAndRunGoesThroughTheJobOfThePhonesDestination() {
         // The job of the destination the phone saves, over the phone's media library and the backup ledger; the session the run reads, its own.
         val job = worker.substring(worker.indexOf("fun job(context: Context"), worker.indexOf("fun openBucket("))
-        for (needle in listOf("LibraryHost(link, { AndroidRestorePhone(app) }, BackupStores.ledger(app),", "CloudSession.phoneRepository(app).restore(parts)")) {
+        for (needle in listOf("LibraryHost(link, { AndroidRestorePhone(app) }, BackupStores.ledgerOnUse(app),", "CloudSession.phoneRepository(app).restore(parts)")) {
             assertEquals(needle, 1, job.split(needle).size - 1)
         }
         assertTrue(body("openBucket").contains("job(context, link).open(scope)"))

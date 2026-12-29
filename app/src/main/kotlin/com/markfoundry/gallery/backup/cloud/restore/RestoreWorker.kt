@@ -273,11 +273,11 @@ object RestoreWiring {
 
     /**
      * The restore of the destination this phone saves ([Repository.restore]): the queue in `no_backup/`, the phone's media library, the backup ledger,
-     * [link] for a session's network rule. Holds no key; makes nothing until asked.
+     * [link] for a session's network rule. Holds no key; makes nothing until asked (the ledger is asked for at its first question).
      */
     fun job(context: Context, link: () -> Link = { DeviceLink.now(context.applicationContext) }): RestoreJob {
         val app = context.applicationContext
-        val parts = LibraryHost(link, { AndroidRestorePhone(app) }, BackupStores.ledger(app), { source -> MediaStoreReader.uriOf(source).toString() })
+        val parts = LibraryHost(link, { AndroidRestorePhone(app) }, BackupStores.ledgerOnUse(app), { source -> MediaStoreReader.uriOf(source).toString() })
         return CloudSession.phoneRepository(app).restore(parts)
     }
 
