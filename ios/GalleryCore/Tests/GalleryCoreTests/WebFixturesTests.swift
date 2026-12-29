@@ -104,7 +104,9 @@ final class WebFixturesTests: XCTestCase {
             let seg = CloudEntry.parseSegment(plain)!
             XCTAssertEqual(Int(seg.seq), s["seq"] as? Int)
             XCTAssertEqual(seg.entries.count, s["entries"] as? Int)
-            XCTAssertEqual(seg.malformed, s["badLines"] as? Int)
+            // Android's version 1 reader skipped the vector's one `{"v":2,...}` line, which has no `k`, as newer: format 2 calls it damage
+            // (docs/CLOUD_DELETE.md section 3.2, rule 5), and `vectors/repo` stays byte for byte.
+            XCTAssertEqual(seg.malformed, (s["badLines"] as! Int) + seg.version2Lines)
             let fresh = CloudFormat.withSalt(master, kind: CloudFormat.kindIndex, id: id, salt: Fixtures.fixed("salt x/" + name, 16))
             XCTAssertEqual(try CloudSeal.sealWith(fresh, kind: CloudFormat.kindIndex, id: id, metaBlock: nil, plain: plain), sealed)
             // Moved to another name, it does not open.
@@ -127,7 +129,9 @@ final class WebFixturesTests: XCTestCase {
         XCTAssertEqual(Int(read.maxSeq), stats["maxSeq"] as? Int)
         XCTAssertEqual(read.duplicateSeqs, stats["duplicateSeqs"] as? Int)
         XCTAssertEqual(read.strays, stats["strays"] as? Int)
-        XCTAssertEqual(read.badLines, stats["badLines"] as? Int)
+        XCTAssertEqual(read.version2Lines, 1, "the vector's one version 2 line, without a kind")
+        XCTAssertEqual(read.badLines, (stats["badLines"] as! Int) + 1, "format 2 makes it damage")
+        XCTAssertTrue(read.deleted.isEmpty)
 
         // Every merged entry, shown or older, is the one the Android merge chose.
         var want: [[String: Any]] = []

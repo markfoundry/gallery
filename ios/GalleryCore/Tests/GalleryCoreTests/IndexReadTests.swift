@@ -145,7 +145,7 @@ final class IndexReadTests: XCTestCase {
     }
 
     func testALineThatIsNotAnEntryIsDamageCountedByItsLinesAndOneOfANewerFormatIsNot() throws {
-        try put(name(1), CloudEntry.segment(seq: 1, entries: [e(1)]) + Bytes.utf8("\n{\"v\":2,\"id\":\"future\",\"n\":\"x\",\"s\":1}"))
+        try put(name(1), CloudEntry.segment(seq: 1, entries: [e(1)]) + Bytes.utf8("\n{\"v\":3,\"id\":\"future\",\"n\":\"x\",\"s\":1}"))
         let newerOnly = try read()
         XCTAssertEqual(newerOnly.unreadable, 0)
         XCTAssertEqual(newerOnly.badLines, 0, "a line of a newer format is skipped on purpose")
