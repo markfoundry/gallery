@@ -16,7 +16,7 @@ public struct S3Error: Error, Equatable, Sendable {
     public var retryable: Bool { status == 408 || status == 429 || ((500...599).contains(status) && status != 501 && status != 505) }
 
     /// A refusal of the request itself (4xx, not a time-out or a rate limit): the id is gone, or this key may not do it.
-    var refused: Bool { (400...499).contains(status) && status != 408 && status != 429 }
+    public var refused: Bool { (400...499).contains(status) && status != 408 && status != 429 }
 }
 
 /// Why a bucket destination cannot be used, as the page words it (`CloudWhy`, `CloudFailures.kt`).
