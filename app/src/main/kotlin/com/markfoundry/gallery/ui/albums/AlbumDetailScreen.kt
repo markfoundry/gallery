@@ -225,6 +225,9 @@ fun AlbumDetailScreen(
                             scroll = scroll,
                             subtitle = Albums.detailLine(album, title = prefs.nameOf(album)),
                             subtitleFade = rememberSubtitleFade(grid),
+                            // U05: the summary opens the figures behind it (path, count, size, newest and oldest).
+                            onSubtitle = { dialog = DetailDialog.DETAILS },
+                            onSubtitleLabel = if (own) "Album details" else "Folder details",
                             actions = {
                                 ToolbarIconButton(ToolbarAction("Search in album", Icons.Outlined.Search, { searching = true }))
                                 AlbumMenu(
@@ -346,6 +349,7 @@ fun AlbumDetailScreen(
                 onBack()
             }
         }
+        DetailDialog.DETAILS -> if (album != null) FolderDetailsDialog(album, prefs.nameOf(album), createdMs = ownAlbums.byKey(albumKey)?.createdMs) { dialog = null }
         DetailDialog.SORT -> ChoiceDialog(
             "Sort by", AlbumSortChoices, gridSettings.sortKey to gridSettings.sortDescending, onDismiss = { dialog = null },
         ) { (key, descending) ->
@@ -364,7 +368,7 @@ fun AlbumDetailScreen(
     }
 }
 
-private enum class DetailDialog { SORT, GROUP, LOOK, RENAME, DELETE }
+private enum class DetailDialog { SORT, GROUP, LOOK, RENAME, DELETE, DETAILS }
 
 /** How long an emptied album waits before it checks for a snackbar and goes back. */
 private const val EMPTY_POP_DELAY_MS = 400L
