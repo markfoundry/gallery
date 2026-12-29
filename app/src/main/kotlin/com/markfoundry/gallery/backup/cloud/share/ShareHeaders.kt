@@ -14,6 +14,7 @@ import java.io.InterruptedIOException
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /** What the headers of one chosen item said (docs/WEB_SHARING.md section 3). */
 sealed interface ItemHeaders {
@@ -46,13 +47,15 @@ internal object ShareHeaders {
 
     /**
      * What the headers of [items] said, by id. Throws what the bucket said ([BucketReads] classifies it), a [ChunkRefused] of [OpenWhy.BAD_ANSWERS] for a
-     * bucket whose ranged answers cannot be used, and an [InterruptedIOException] once [stop] says so (checked before each item).
+     * bucket whose ranged answers cannot be used, and an [InterruptedIOException] once [stop] says so (checked before each item). [done] is told how many
+     * items are read so far, from the lanes' threads.
      */
-    fun read(reads: BucketReads, items: List<CloudEntry>, stop: () -> Boolean): Map<String, ItemHeaders> {
+    fun read(reads: BucketReads, items: List<CloudEntry>, done: (Int) -> Unit = {}, stop: () -> Boolean): Map<String, ItemHeaders> {
         if (items.isEmpty()) return emptyMap()
         val pool = Executors.newFixedThreadPool(minOf(LANES, items.size)) { Thread(it, "share-headers").apply { isDaemon = true } }
+        val count = AtomicInteger()
         try {
-            val asked = items.map { e -> pool.submit(Callable { e.id to item(reads, e, stop) }) }
+            val asked = items.map { e -> pool.submit(Callable { (e.id to item(reads, e, stop)).also { done(count.incrementAndGet()) } }) }
             return asked.associate { f ->
                 try {
                     f.get()

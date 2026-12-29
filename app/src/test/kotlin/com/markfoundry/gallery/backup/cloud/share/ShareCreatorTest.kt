@@ -222,6 +222,16 @@ class ShareCreatorTest {
         assertEquals(40, rig.server.requests.count { it.headers["range"] == "bytes=0-23" })
     }
 
+    /** The sheet's progress (docs/WEB_SHARING.md section 7): one count per item whose headers are read, every one of them, of the whole. */
+    @Test
+    fun progressCountsEachItemAsItsHeadersAreReadUpToTheTotal() {
+        val items = (1..9).map { ShareKit.put(rig, it, thumb = it % 2 == 0) }
+        val seen = java.util.concurrent.CopyOnWriteArrayList<Pair<Int, Int>>()
+        creator().create(request(items), progress = { done, total -> seen += done to total })
+        assertEquals((1..9).toSet(), seen.map { it.first }.toSet())
+        assertTrue(seen.all { it.second == 9 })
+    }
+
     @Test
     fun aStopEndsTheCreatorCleanlyAtEveryStep() {
         val a = ShareKit.put(rig, 1)

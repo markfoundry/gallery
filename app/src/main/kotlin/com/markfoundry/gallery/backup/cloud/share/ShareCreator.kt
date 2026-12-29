@@ -34,6 +34,11 @@ class ShareSigning(val credentials: BucketCredentials, val region: String, val h
     override fun toString(): String = "ShareSigning(hidden)"
 }
 
+/** What a session of the destination makes links with besides its reader: the manifest's writer and the bucket's signing facts. [toString] says nothing. */
+class ShareTools(val writer: ShareWriter, val signing: ShareSigning) {
+    override fun toString(): String = "ShareTools(hidden)"
+}
+
 /** The one write a link makes: the manifest's `PUT` (the app gives the destination's own client, `S3Client.put`). */
 fun interface ShareWriter {
     @Throws(IOException::class)
@@ -70,7 +75,8 @@ class ShareCreator(
     private val now: () -> Long,
     private val rng: (Int) -> ByteArray,
 ) {
-    fun create(request: ShareRequest, stop: () -> Boolean = { false }): ShareCreated {
+    /** [progress] is told how many of the items' headers are read so far, of how many (500 items are up to 1,000 reads), from the reading threads. */
+    fun create(request: ShareRequest, progress: (done: Int, total: Int) -> Unit = { _, _ -> }, stop: () -> Boolean = { false }): ShareCreated {
         val items = request.items.distinctBy { it.id }
         require(items.size in 1..ShareManifest.MAX_ITEMS) { "1 to 500 items" }
         require(request.expiry.allows(request.tier)) { "that time is not for this tier" }
@@ -80,7 +86,7 @@ class ShareCreator(
         reader.checkRefusal()?.let { (why, refused) -> throw ShareFailed(why, refused) }
         val reads = reader.newReads(stopped)
         val salts = try {
-            ShareHeaders.read(reads, items, stopped)
+            ShareHeaders.read(reads, items, done = { progress(it, items.size) }, stop = stopped)
         } catch (e: IOException) {
             throw failure(e)
         } finally {
@@ -109,14 +115,14 @@ class ShareCreator(
      * The tier 1 link offered after [failed] (docs/WEB_SHARING.md section 7): a **new** share id and `S` (the failed `S` was wiped), and a best-effort cancel
      * of the failed id, since a registration whose answer was lost may have been made. [request] must be tier 1.
      */
-    fun fallBack(failed: ShareRegistrationFailed, request: ShareRequest, stop: () -> Boolean = { false }): ShareCreated {
+    fun fallBack(failed: ShareRegistrationFailed, request: ShareRequest, progress: (done: Int, total: Int) -> Unit = { _, _ -> }, stop: () -> Boolean = { false }): ShareCreated {
         require(request.tier == ShareTier.PRESIGNED)
         try {
             registrar?.cancel(failed.id)
         } catch (e: IOException) {
             Log.w(TAG, "fallBack: the failed share could not be cancelled, ${e.javaClass.simpleName}")
         }
-        return create(request, stop)
+        return create(request, progress, stop)
     }
 
     private fun make(request: ShareRequest, items: List<CloudEntry>, salts: Map<String, ItemHeaders>, id: ShareId, s: ByteArray, stopped: () -> Boolean): ShareCreated {
