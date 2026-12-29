@@ -4,17 +4,45 @@ import java.io.File
 
 /**
  * Reads the app's own Kotlin sources for guard tests (a rule no type can enforce, such as "no screen asks for a picture
- * without the private-folder rule"). Run from the app module, as Gradle does.
+ * without the private-folder rule"), and the cloud package's where a rule holds for it too. Run from the app module, as Gradle does.
  */
 object SourceScan {
     val main = File("src/main/kotlin/com/markfoundry/gallery")
 
+    /**
+     * The cloud package's modules, built in place until they have a repository of their own (`:cloudcore-jdk` joins when it has main
+     * sources). Their files keep the app's packages, so a path under [main] is the same path under theirs.
+     */
+    val packageModules = listOf(File("../cloudcore"))
+
+    /** [roots] after checking each one is there: a module that moves fails the scans that read it, instead of dropping out of them. */
+    fun present(roots: List<File>): List<File> = roots.onEach { check(it.isDirectory) { "a scanned root is missing: ${it.absolutePath}" } }
+
+    /** The `src` folders of the app and of the package's modules. */
+    fun modules(): List<File> = present(listOf(File("src")) + packageModules.map { File(it, "src") })
+
+    /** One source set's folder ([set]: `main`, `test`) in the app and in each package module. */
+    fun sourceSets(set: String): List<File> = present(listOf(File("src/$set")) + packageModules.map { File(it, "src/$set") })
+
+    /** [main] and the same package root of each package module. */
+    fun mainRoots(): List<File> = present(sourceSets("main").map { File(it, "kotlin/com/markfoundry/gallery") })
+
     /** Every main source file with its path under the package, `/` separated. */
     fun files(): List<Pair<String, File>> {
         check(main.isDirectory) { "run from the app module: ${main.absolutePath}" }
-        return main.walkTopDown().filter { it.isFile && it.extension == "kt" }
-            .map { it.relativeTo(main).invariantSeparatorsPath to it }.sortedBy { it.first }.toList()
+        return kotlinUnder(main)
     }
+
+    /** [files] and the package's main sources, for the rules that hold for every line of code (a path names one file in one place). */
+    fun allFiles(): List<Pair<String, File>> = mainRoots().flatMap { root ->
+        kotlinUnder(root).also { check(it.isNotEmpty()) { "no source under ${root.absolutePath}" } }
+    }.sortedBy { it.first }.also { all ->
+        val twice = all.groupBy { it.first }.filterValues { it.size > 1 }.keys
+        check(twice.isEmpty()) { "the same path in two modules: $twice" }
+    }
+
+    private fun kotlinUnder(root: File): List<Pair<String, File>> = root.walkTopDown().filter { it.isFile && it.extension == "kt" }
+        .map { it.relativeTo(root).invariantSeparatorsPath to it }.sortedBy { it.first }.toList()
 
     /** The text with `//` comments and the contents of string literals' quotes left alone: only the comment tails go. */
     fun code(file: File): String = file.readLines().joinToString("\n") { line ->

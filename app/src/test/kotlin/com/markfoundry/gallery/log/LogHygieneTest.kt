@@ -8,7 +8,8 @@ import org.junit.Test
 
 /**
  * What a release build writes to logcat (Play pre-launch reports and bug reports carry it): ids, counts, class names and
- * timings, never a file name, a path, a content address, a tag, a person's name or text read from a photo.
+ * timings, never a file name, a path, a content address, a tag, a person's name or text read from a photo. The rules over every
+ * line of code read the cloud package's modules too ([SourceScan.allFiles]); the one about what the app makes reads the app.
  * - Every log call goes through `log/Log.kt` (which drops debug lines and throwable messages in release); nothing else may import
  *   `android.util.Log`, print to the console or print a stack trace.
  * - The message of a log call (also the `log(...)` callbacks of the engines and the `log.d/i/w(...)` of the cloud code's `CoreLog`, which
@@ -46,7 +47,7 @@ class LogHygieneTest {
 
     @Test
     fun everyLogCallGoesThroughTheAppsOwnLog() {
-        val bad = SourceScan.files().filter { (rel, f) ->
+        val bad = SourceScan.allFiles().filter { (rel, f) ->
             rel != "log/Log.kt" && Regex("""import\s+android\.util\.Log\b|android\.util\.Log\.|System\.(out|err)\b|printStackTrace\(|\bprintln\(|StrictMode""").containsMatchIn(lines(f))
         }.map { it.first }
         assertEquals("Import com.markfoundry.gallery.log.Log instead of android.util.Log, and never print to the console:", emptyList<String>(), bad)
@@ -55,7 +56,7 @@ class LogHygieneTest {
     @Test
     fun theLogFileIsWrittenOnlyThroughTheAppsOwnLog() {
         // Log.kt decides what a line says (no debug lines or throwable messages in release); a second door would bypass it.
-        val bad = SourceScan.files().filter { (rel, f) ->
+        val bad = SourceScan.allFiles().filter { (rel, f) ->
             !rel.startsWith("log/") && Regex("""\bLogFile\.append\(|\bLogFileWriter\(""").containsMatchIn(lines(f))
         }.map { it.first }
         assertEquals("Write to the log with com.markfoundry.gallery.log.Log, never to the log file itself:", emptyList<String>(), bad)
@@ -63,7 +64,7 @@ class LogHygieneTest {
         for (level in listOf("V", "D", "I", "W", "E")) assertTrue(level, inLog.contains("LogFile.append('$level'"))
     }
 
-    private fun messages(): List<Triple<String, Int, String>> = SourceScan.files().filter { it.first != "log/Log.kt" }.flatMap { (rel, f) ->
+    private fun messages(): List<Triple<String, Int, String>> = SourceScan.allFiles().filter { it.first != "log/Log.kt" }.flatMap { (rel, f) ->
         val text = lines(f)
         loggers.flatMap { name ->
             SourceScan.calls(text, name).filter { (line, _) ->
@@ -177,6 +178,6 @@ class LogHygieneTest {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue(!manifest.contains("android:debuggable"))
         assertTrue(!manifest.contains("android:testOnly"))
-        assertTrue(!File("src/main/kotlin").walkTopDown().any { it.isFile && it.name.contains("Harness") })
+        assertTrue(SourceScan.sourceSets("main").none { set -> File(set, "kotlin").walkTopDown().any { it.isFile && it.name.contains("Harness") } })
     }
 }
