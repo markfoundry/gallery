@@ -465,10 +465,11 @@ impl PhoneSide for FakePhone {
             if s.delete_fails {
                 return Err(PortError::Failed { what: "refused".into() });
             }
-            s.pending.remove(&uri);
-            if let Some(id) = s.published.remove(&uri) {
-                s.items.remove(&id);
+            // As Android: only a hidden row of this app goes; a shown one is refused and stays (the PhoneSide contract).
+            if s.published.contains_key(&uri) {
+                return Err(PortError::Failed { what: "shown".into() });
             }
+            s.pending.remove(&uri);
             Ok(())
         })
     }
