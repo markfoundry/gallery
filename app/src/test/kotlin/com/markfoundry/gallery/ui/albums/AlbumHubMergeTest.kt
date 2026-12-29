@@ -43,7 +43,8 @@ class AlbumHubMergeTest {
     private val direct = Executor { it.run() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val messages = SnackbarHostState()
-    private val journal = AlbumIdJournal()
+    private var clock = 0L
+    private val journal = AlbumIdJournal { clock }
     private val moves = mutableListOf<Triple<List<Long>, String, Boolean>>()
     private var outcome: ((List<MediaItem>) -> FolderOutcome) = { FolderOutcome(it, it.size) }
     private var busy = false
@@ -56,6 +57,7 @@ class AlbumHubMergeTest {
     private val goa = VirtualAlbums.keyOf("goa")
     private val trips = VirtualAlbums.keyOf("trips")
     private val heic = IdChange(1, 99, FileId("IMG_1.jpg", "DCIM/Camera/", 1_000_000), FileId("IMG_1.heic", "DCIM/Camera/", 400_000))
+    private val other = IdChange(7, 70, FileId("IMG_7.jpg", "DCIM/Camera/", 1_000_000), FileId("IMG_7.heic", "DCIM/Camera/", 400_000))
 
     private val camera = listOf(item(1), item(2))
     private val tripFiles = listOf(item(3, path = "Pictures/Trips/", bucket = "Trips"))
@@ -132,6 +134,51 @@ class AlbumHubMergeTest {
         await("the Undo") { store.flow.value.byKey(goa) != null }
         assertEquals(listOf(99L, 2L), store.flow.value.byKey(goa)!!.members.map { it.id })
         assertEquals(listOf(3L), store.flow.value.byKey(trips)!!.members.map { it.id })
+    }
+
+    @Test
+    fun anOwnMergeUndoneAfterAConversionAndItsRollBackPutsThePhotoBackInTheSource() {
+        // Review 2, P2 1 (probe probeHubUndoAfterAConversionAndItsRollBack): the store went 1 -> 99 -> 1.
+        val hub = hub()
+        ownAlbums(hub)
+        hub.confirmMerge(shown(goa), shown(trips), folders = emptyList())
+        for (b in listOf(listOf(heic), listOf(heic.reversed()))) journal.recording(b) { store.update { AlbumRemap.apply(it, b) } }
+        messages.currentSnackbarData!!.performAction()
+        await("the Undo") { store.flow.value.byKey(goa) != null }
+        assertEquals(listOf(1L, 2L), store.flow.value.byKey(goa)!!.members.map { it.id })
+        assertEquals(listOf(3L), store.flow.value.byKey(trips)!!.members.map { it.id })
+    }
+
+    @Test
+    fun anUndoWhoseConversionsWereForgottenChangesNothingAndSaysSo() {
+        // Review 2, P3 1: a change made after the Undo was forgotten, so the Undo could put back a JPG in Trash.
+        val hub = hub()
+        ownAlbums(hub)
+        hub.confirmMerge(shown(goa), shown(trips), folders = emptyList())
+        val undo = messages.currentSnackbarData!!
+        journal.recording(listOf(heic)) { store.update { AlbumRemap.apply(it, listOf(heic)) } }
+        clock += AlbumIdJournal.MAX_AGE_MS + 1
+        journal.recording(listOf(other)) { store.update { AlbumRemap.apply(it, listOf(other)) } }
+        val albums = store.flow.value
+        val kept = prefs.flow.value
+        undo.performAction()
+        await("the words") { said() == AlbumText.UNDO_TOO_LATE }
+        assertEquals("the merge stands", albums, store.flow.value)
+        assertEquals(kept, prefs.flow.value)
+    }
+
+    @Test
+    fun aDeleteUndoWhoseConversionsWereForgottenChangesNothingAndSaysSo() {
+        val hub = hub()
+        ownAlbums(hub)
+        val gone = hub.delete(goa)!!
+        journal.recording(listOf(heic)) { store.update { AlbumRemap.apply(it, listOf(heic)) } }
+        clock += AlbumIdJournal.MAX_AGE_MS + 1
+        journal.recording(listOf(other)) {}
+        val albums = store.flow.value
+        hub.restore(gone)
+        assertEquals(albums, store.flow.value)
+        await("the words") { said() == AlbumText.UNDO_TOO_LATE }
     }
 
     @Test

@@ -150,6 +150,7 @@ class AlbumHub internal constructor(
     /** Deletes the album (never its photos) and drops its pin, row card, hiding and view. */
     fun delete(key: String): DeletedAlbum? {
         val before = prefs.flow.value
+        // Before the write: a conversion recorded between the two would otherwise be missed by the Undo.
         val mark = ids.mark()
         var index = -1
         val album = change { s ->
@@ -160,9 +161,9 @@ class AlbumHub internal constructor(
         return DeletedAlbum(album, index, before, mark)
     }
 
-    /** Undo of [delete], its photos as they are now ([AlbumIdJournal]). */
+    /** Undo of [delete], its photos as they are now ([AlbumIdJournal]); nothing, and says so, once that is not known. */
     fun restore(deleted: DeletedAlbum) {
-        ids.since(deleted.idMark) { changes -> store.update { it.restore(AlbumRemap.apply(deleted.album, changes), deleted.index) } }
+        ids.since(deleted.idMark) { batches -> store.update { it.restore(AlbumRemap.apply(deleted.album, batches), deleted.index) } } ?: return tooLate()
         prefs.update { it.unforget(deleted.album.key, deleted.prefsBefore) }
     }
 
@@ -178,6 +179,8 @@ class AlbumHub internal constructor(
      */
     fun merge(from: String, into: String): MergedAlbums? {
         val before = prefs.flow.value
+        // Before the write: a conversion recorded between the two would otherwise be missed by the Undo (one recorded
+        // between the mark and the write is applied twice, which changes nothing).
         val mark = ids.mark()
         val change = change { it.merge(from, into, now()) } ?: return null
         if (!store.readOnly) prefs.update { it.forget(from) }
@@ -186,8 +189,14 @@ class AlbumHub internal constructor(
 
     /** Undo of [merge], the photos as they are now ([AlbumIdJournal]: a HEIC conversion may have moved one meanwhile). */
     fun unmerge(merged: MergedAlbums) {
-        ids.since(merged.idMark) { changes -> store.update { it.unmerge(AlbumRemap.apply(merged.change, changes)) } }
+        ids.since(merged.idMark) { batches -> store.update { it.unmerge(AlbumRemap.apply(merged.change, batches)) } } ?: return tooLate()
         prefs.update { it.unforget(merged.change.source.key, merged.prefsBefore) }
+    }
+
+    /** An Undo whose photos may have changed since in a way no longer known: putting back the old ids could point at a JPG in Trash. */
+    private fun tooLate() {
+        Log.i(TAG, "undo: refused, a photo id change it needed is forgotten")
+        notify(AlbumText.UNDO_TOO_LATE)
     }
 
     /**

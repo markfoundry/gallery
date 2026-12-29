@@ -289,6 +289,9 @@ object AlbumText {
     /** The merge picker once nothing of the same kind is left to merge into. */
     const val NO_MERGE_TARGET = "No other album to merge into now."
 
+    /** An Undo whose photos may have changed since in a way no longer known (a HEIC conversion long ago): nothing is done. */
+    const val UNDO_TOO_LATE = "That was too long ago to undo. Nothing changed."
+
     /** A folder merge whose system dialog was declined. */
     const val NOTHING_MOVED = "Nothing moved"
 
