@@ -122,6 +122,7 @@ fn the_original_opens_by_its_block_chunk_by_chunk_and_by_range() {
     let meta = keys.open_meta(id.clone(), bytes[..24 + 2064].to_vec()).unwrap();
     let gcb_core::index::Line::Entry(entry) = gcb_core::index::parse_line(std::str::from_utf8(&meta).unwrap()) else { panic!("an entry") };
     assert_eq!((entry.id.as_str(), entry.size as i64), (id_hex, size));
+    assert_eq!(open_meta(master(), id.clone(), bytes[..24 + 2064].to_vec()).unwrap(), meta);
     // Chunk by chunk, with the key kept in Rust and with a copy of it: the content's hash.
     let key = keys.object_key(1, id.clone(), header.clone()).unwrap();
     let (step, start) = (1usize << 20, 24 + 2064);
