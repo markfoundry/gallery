@@ -4,11 +4,11 @@ export const KEY_RE = /^(s\/[0-9a-f]{32}|o\/[0-9a-f]{64}|t\/[0-9a-f]{64})$/;
 export const MAX_BODY_BYTES = 256 * 1024;
 export const MIN_EXP_MS = 60 * 1000;
 export const MAX_EXP_MS = 10 * 365 * 24 * 3600 * 1000;
-export const MAX_SHARE_KEYS = 1001;
-export const MAX_URL_KEYS = 60;
+const MAX_SHARE_KEYS = 1001;
+const MAX_URL_KEYS = 60;
 
 /** Parses a JSON object body; null if too large, not JSON, or not an object. */
-export function parseObject(body) {
+function parseObject(body) {
   if (typeof body !== 'string' || Buffer.byteLength(body, 'utf8') > MAX_BODY_BYTES) return null;
   let value;
   try {
