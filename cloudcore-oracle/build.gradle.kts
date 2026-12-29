@@ -39,7 +39,7 @@ dependencies {
 
 tasks.test {
     // The copy check reads the sources; the host subject runs a gcb binary built outside Gradle (build-host.sh), named by -Poracle.gcb.
-    inputs.files("src/main", "oracle-sources.txt").withPropertyName("oracleSources")
+    inputs.files("src/main", "oracle-sources.txt", "../tools/vectors/OracleDriver.java").withPropertyName("oracleSources")
     systemProperty("oracle.root", projectDir.path)
     systemProperty("oracle.work", layout.buildDirectory.dir("oracle-work").get().asFile.path)
     providers.gradleProperty("oracle.gcb").orNull?.let {
@@ -50,6 +50,26 @@ tasks.test {
     providers.gradleProperty("oracle.cases").orNull?.let { systemProperty("oracle.cases", it) }
     testLogging {
         showStandardStreams = true
+    }
+}
+
+// INTERIM, until split/rust-wire brings :cloudcore-rust with R1's whole surface: -Poracle.bindings=<folder of gcb_ffi.kt> and
+// -Poracle.lib=<folder of libgcb_ffi.dylib> compile those bindings and src/bindings into the tests, with JNA out of Android Studio as
+// G1's interim does (decision D1). Without the property nothing of it is built.
+providers.gradleProperty("oracle.bindings").orNull?.let { bindings ->
+    val studio = providers.gradleProperty("androidStudioHome").orElse("/Applications/Android Studio.app/Contents").get()
+    val jna = tasks.register<Sync>("oracleJna") {
+        from(zipTree(File(studio, "lib/util-8.jar"))) { include("com/sun/jna/*.class", "com/sun/jna/ptr/**", "com/sun/jna/internal/**") }
+        into(layout.buildDirectory.dir("oracle-jna"))
+    }
+    kotlin.sourceSets.named("test") {
+        kotlin.srcDir(bindings)
+        kotlin.srcDir("src/bindings/kotlin")
+    }
+    dependencies { testImplementation(files(layout.buildDirectory.dir("oracle-jna")).builtBy(jna)) }
+    tasks.test {
+        inputs.dir(providers.gradleProperty("oracle.lib")).withPropertyName("rustLib")
+        jvmArgs("-Djna.nosys=true", "-Djna.boot.library.path=$studio/lib/jna/aarch64", "-Djna.library.path=" + providers.gradleProperty("oracle.lib").get())
     }
 }
 

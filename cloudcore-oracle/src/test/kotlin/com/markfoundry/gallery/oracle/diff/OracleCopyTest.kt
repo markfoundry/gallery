@@ -15,14 +15,15 @@ class OracleCopyTest {
     @Test
     fun everyOracleFileIsTheTrunkFileWithOnlyTheNamespaceChanged() {
         val listed = File(root, "oracle-sources.txt").readLines().filter { it.isNotBlank() && !it.startsWith("#") }.map { it.split(" ", limit = 2) }
-        assertEquals("files listed", 9, listed.size)
+        assertEquals("files listed", 10, listed.size)
         for ((blob, path) in listed) {
-            val copied = File(root, "src/main/kotlin/com/markfoundry/gallery/oracle/$path").readText()
+            // The driver (tools/vectors/OracleDriver.java) has one more change, its class name.
+            val copied = if (path.startsWith("../")) File(root, path).readText().replace("OracleDriver", "KotlinDriver") else File(root, "src/main/kotlin/com/markfoundry/gallery/oracle/$path").readText()
             val back = copied.replace("com.markfoundry.gallery.oracle.", "com.markfoundry.gallery.").toByteArray(Charsets.UTF_8)
             assertEquals(path, blob, blobId(back))
         }
         // Nothing else lives beside the copies but the harness package.
         val copiedDirs = File(root, "src/main/kotlin/com/markfoundry/gallery/oracle").walkTopDown().filter { it.isFile }.map { it.relativeTo(File(root, "src/main/kotlin/com/markfoundry/gallery/oracle")).path }.filterNot { it.startsWith("diff/") }.toSet()
-        assertEquals(listed.map { it[1] }.toSet(), copiedDirs)
+        assertEquals(listed.map { it[1] }.filterNot { it.startsWith("../") }.toSet(), copiedDirs)
     }
 }

@@ -35,5 +35,11 @@ for f in FILES:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text.replace(FROM, TO), encoding="utf-8")
     lines.append(f"{blob} {f}")
+# The matrix's oracle column: the Kotlin driver of the same commit over the oracle's classes (one more change: its class name).
+driver = "tools/vectors/KotlinDriver.java"
+text = subprocess.run(["git", "show", f"{COMMIT}:{driver}"], cwd=root, check=True, capture_output=True).stdout.decode("utf-8")
+blob = subprocess.run(["git", "rev-parse", f"{COMMIT}:{driver}"], cwd=root, check=True, capture_output=True).stdout.decode().strip()
+(root / "tools/vectors/OracleDriver.java").write_text(text.replace(FROM, TO).replace("KotlinDriver", "OracleDriver"), encoding="utf-8")
+lines.append(f"{blob} ../tools/vectors/OracleDriver.java")
 (here / "oracle-sources.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
-print(f"copied {len(FILES)} files from {COMMIT}")
+print(f"copied {len(FILES)} files and the driver from {COMMIT}")
