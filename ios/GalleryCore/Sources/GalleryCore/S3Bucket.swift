@@ -45,5 +45,10 @@ public final class S3Bucket: Bucket {
         }
     }
 
-    public func listUploads(_ prefix: String) throws -> [OpenUpload] { try guarded { try client.listUploads(prefix) } }
+    /// A key that may not list unfinished uploads is no reason to stop (`BucketBackupTarget.abortStale`): an old upload of another phone is left for later.
+    public func listUploads(_ prefix: String) throws -> [OpenUpload] {
+        try guarded {
+            do { return try client.listUploads(prefix) } catch let e as S3Error where e.refused { return [] }
+        }
+    }
 }

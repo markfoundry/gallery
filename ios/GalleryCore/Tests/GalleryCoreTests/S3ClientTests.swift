@@ -165,6 +165,15 @@ final class S3ClientTests: XCTestCase {
         XCTAssertNoThrow(try S3Bucket(client: client(CannedTransport { _, _ in CannedTransport.error(403, "AccessDenied") })).abort("o/a", uploadId: "u"), "a refusal is done")
     }
 
+    /// A scoped key without the right to list multipart uploads backs up on Android; on the iPhone it must not end every run at the start as "refused".
+    func testAKeyThatMayNotListUploadsGetsNoneAndARunGoesOn() throws {
+        let t = CannedTransport { _, _ in CannedTransport.error(403, "AccessDenied") }
+        XCTAssertEqual(try S3Bucket(client: client(t)).listUploads("o/"), [])
+        XCTAssertEqual(t.sent.count, 1)
+        let busy = CannedTransport { _, _ in CannedTransport.error(503) }
+        XCTAssertThrowsError(try S3Bucket(client: client(busy)).listUploads("o/"), "a busy bucket is not a refusal")
+    }
+
     // MARK: retries
 
     func testABusyBucketIsAskedAgainWithBackOffOrItsRetryAfterAndGivesUpAfterFiveTries() throws {
