@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.net
 
-import java.net.HttpURLConnection
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -30,20 +29,7 @@ class FakeS3ServerPresignTest {
     private fun presign(key: String = "phone/o/abc", life: Long = 3600, who: BucketCredentials = server.credentials, region: String = server.region) =
         SigV4.presign(who, region, "127.0.0.1:${server.port}", server.bucket, key, signedAt, life).url
 
-    private class Answer(val code: Int, val contentRange: String?, val body: ByteArray, val error: String)
-
-    private fun get(url: String, range: String? = "bytes=10-19", extra: Map<String, String> = emptyMap()): Answer {
-        val c = java.net.URI(url.replaceFirst("https://", "http://")).toURL().openConnection() as HttpURLConnection
-        try {
-            range?.let { c.setRequestProperty("Range", it) }
-            for ((k, v) in extra) c.setRequestProperty(k, v)
-            val code = c.responseCode
-            val bytes = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
-            return Answer(code, c.getHeaderField("Content-Range"), bytes, if (code >= 400) String(bytes) else "")
-        } finally {
-            c.disconnect()
-        }
-    }
+    private fun get(url: String, range: String? = "bytes=10-19", extra: Map<String, String> = emptyMap()) = PlainGet.get(url, range, extra)
 
     @Test
     fun aPresignedRangedGetIsAnsweredWithTheRange() {
