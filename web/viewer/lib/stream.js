@@ -8,7 +8,7 @@ import { typeClass } from './types.js';
 export const MEDIA_PATH = '/_m/';
 /** The chunk of a sealed original (1 MiB, as `container.js`): every read asked of the page lies inside one, so no chunk is fetched twice. */
 export const CHUNK = 2 ** 20;
-/** The most one inline answer holds (4 chunks): the media element asks again for what follows. */
+/** The most one inline answer holds, counting from the start of the chunk it begins in (4 chunks): the media element asks again for what follows. */
 export const WINDOW = 4 * CHUNK;
 /** How many reads are asked of the page beyond what the browser has taken (a slow reader holds back the download). */
 export const READ_AHEAD = 2;
@@ -128,7 +128,8 @@ export async function mediaResponse({ method = 'GET', rangeHeader = null, meta, 
   const whole = range === null;
   const from = whole ? 0 : range.from;
   let to = whole ? size - 1 : range.to;
-  if (!download && !whole) to = Math.min(to, from + WINDOW - 1);
+  // An inline answer ends where a chunk ends, so the next window (the browser asks from where this one ended) never starts inside a chunk this one read.
+  if (!download && !whole) to = Math.min(to, (Math.floor(from / CHUNK) + WINDOW / CHUNK) * CHUNK - 1);
   const headers = lockedHeaders({
     'content-type': shown ? mime : 'application/octet-stream', 'content-disposition': disposition, 'accept-ranges': 'bytes', 'content-length': String(size === 0 ? 0 : to - from + 1),
     ...(whole ? {} : { 'content-range': `bytes ${from}-${to}/${size}` }),
