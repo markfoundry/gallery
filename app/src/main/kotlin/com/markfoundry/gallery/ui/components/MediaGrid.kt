@@ -378,20 +378,16 @@ fun MediaGrid(
                 }
                 placement.saved = null
             }
-            // Pinned to the newest end: new photos, a taller banner or a new padding keep a bottom-up grid there.
-            if (bottomUp && rows.isNotEmpty() && !zoom.pinching && (geometry !== lastGeometry || viewportPx != placement.lastViewport)) {
-                val wasAtEnd = restoredAtEnd || lastGeometry != null && GridOrder.isAtStart(
+            // Pinned to the newest end: new photos, a taller banner or a new padding keep a bottom-up grid there
+            // (GridOrder.keepsStart: not a padding that changes while selecting, and never a top-down grid).
+            if (plan == null && rows.isNotEmpty() && !zoom.pinching) {
+                val wasAtStart = restoredAtEnd || lastGeometry != null && GridOrder.isAtStart(
                     lastGeometry,
                     lastGeometry.scrollOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset),
                     placement.lastViewport,
-                    GridDirection.BOTTOM_UP,
+                    shownDirection,
                 )
-                if (wasAtEnd && plan == null) plan = GridPlan.End
-            }
-            // And a top-down grid at its far end stays there when its padding changes (the last real layout says where it is).
-            val laidOut = placement.lastViewport.takeIf { lastGeometry != null }
-            if (plan == null && rows.isNotEmpty() && !zoom.pinching && GridOrder.keepsFarEnd(shownDirection, laidOut, viewportPx, !state.canScrollForward)) {
-                plan = GridPlan.End
+                if (GridOrder.keepsStart(shownDirection, wasAtStart, geometry !== lastGeometry, viewportPx != placement.lastViewport, selecting)) plan = GridPlan.End
             }
             if (returning[0]) {
                 returning[0] = false

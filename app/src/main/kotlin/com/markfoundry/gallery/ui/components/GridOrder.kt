@@ -51,14 +51,14 @@ object GridOrder {
         hasEnd && if (direction == GridDirection.BOTTOM_UP) fraction <= 0f else fraction >= 1f
 
     /**
-     * True when a TOP_DOWN grid that was at its far end ([atFarEnd]: it could not scroll forward in its last layout) goes
-     * back there for a new [viewport]. A padding that changed (an edge-swipe Back, where the bar's clearance comes after
-     * the grid; a toolbar) then leaves the Photos tab's Albums in reach. [lastViewport] is null until the grid has been
-     * laid out in this visit: coming back, it has no layout yet and cannot scroll, which is not being at the end.
-     * BOTTOM_UP grids keep their newest end instead.
+     * True when a grid that was at its start edge ([wasAtStart]) is sent back there after a change. Only a BOTTOM_UP
+     * grid: its start, the newest end at the bottom, moves when new photos or a taller banner change its geometry
+     * ([geometryChanged]) or its padding changes ([viewportChanged]). A padding that changes while [selecting] (the
+     * selection toolbar coming in) leaves it be, so nothing moves under a held finger. A TOP_DOWN grid is never moved:
+     * not at its far end, not when it fits on screen (review r20-delta P2-1, P2-2).
      */
-    fun keepsFarEnd(direction: GridDirection, lastViewport: Int?, viewport: Int, atFarEnd: Boolean): Boolean =
-        direction == GridDirection.TOP_DOWN && lastViewport != null && viewport != lastViewport && atFarEnd
+    fun keepsStart(direction: GridDirection, wasAtStart: Boolean, geometryChanged: Boolean, viewportChanged: Boolean, selecting: Boolean): Boolean =
+        direction == GridDirection.BOTTOM_UP && wasAtStart && (geometryChanged || viewportChanged && !selecting)
 
     /** True when scrolled to the start edge: the top, or for BOTTOM_UP the bottom end. */
     fun isAtStart(geometry: GridGeometry, scrollPx: Int, viewport: Int, direction: GridDirection): Boolean =

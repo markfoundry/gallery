@@ -216,27 +216,35 @@ class GridOrderTest {
     }
 
     @Test
-    fun aTopDownGridAtItsFarEndStaysThereWhenItsPaddingChanges() {
-        // Back from a pushed screen by an edge swipe: the bar's clearance arrives after the grid's first layout (review tabs-a P2-1).
-        assertTrue(GridOrder.keepsFarEnd(down, lastViewport = 1_800, viewport = 1_540, atFarEnd = true))
-        assertTrue("a toolbar going away too", GridOrder.keepsFarEnd(down, lastViewport = 1_540, viewport = 1_800, atFarEnd = true))
-        // Short of the end, with the same viewport, or bottom-up (its newest end has a pin of its own): left alone.
-        assertFalse(GridOrder.keepsFarEnd(down, lastViewport = 1_800, viewport = 1_540, atFarEnd = false))
-        assertFalse(GridOrder.keepsFarEnd(down, lastViewport = 1_540, viewport = 1_540, atFarEnd = true))
-        assertFalse(GridOrder.keepsFarEnd(up, lastViewport = 1_800, viewport = 1_540, atFarEnd = true))
-        // Coming back the grid has no layout yet, so it cannot scroll forward: that is not being at the end.
-        assertFalse(GridOrder.keepsFarEnd(down, lastViewport = null, viewport = 1_540, atFarEnd = true))
+    fun aTopDownGridIsNeverMovedWhenItsPaddingOrLayoutChanges() {
+        // Review r20-delta: at its far end a selection toolbar coming in moved it a row under the finger (P2-1), and a
+        // grid that fits on screen counts as at its far end too, so short results jumped to their last row (P2-2).
+        for (wasAtStart in listOf(true, false)) for (geometryChanged in listOf(true, false)) for (viewportChanged in listOf(true, false)) {
+            for (selecting in listOf(true, false)) {
+                assertFalse(GridOrder.keepsStart(down, wasAtStart, geometryChanged, viewportChanged, selecting))
+            }
+        }
     }
 
     @Test
-    fun theGridPinsItsFarEndFromItsLastRealLayout() {
+    fun aBottomUpGridKeepsItsNewestEndButNotUnderAHeldFinger() {
+        assertTrue("new photos", GridOrder.keepsStart(up, wasAtStart = true, geometryChanged = true, viewportChanged = false, selecting = false))
+        assertTrue("a new padding", GridOrder.keepsStart(up, wasAtStart = true, geometryChanged = false, viewportChanged = true, selecting = false))
+        assertTrue("new photos while selecting", GridOrder.keepsStart(up, wasAtStart = true, geometryChanged = true, viewportChanged = false, selecting = true))
+        // The selection toolbar coming in changes only the padding: the grid stays under the finger.
+        assertFalse(GridOrder.keepsStart(up, wasAtStart = true, geometryChanged = false, viewportChanged = true, selecting = true))
+        // Scrolled away from the newest end, or nothing changed: left alone.
+        assertFalse(GridOrder.keepsStart(up, wasAtStart = false, geometryChanged = true, viewportChanged = true, selecting = false))
+        assertFalse(GridOrder.keepsStart(up, wasAtStart = true, geometryChanged = false, viewportChanged = false, selecting = false))
+    }
+
+    @Test
+    fun theGridIsKeptAtItsStartOnlyThroughTheRule() {
         val grid = SourceScan.code(File(SourceScan.main, "ui/components/MediaGrid.kt"))
-        assertTrue(grid.contains("val laidOut = placement.lastViewport.takeIf { lastGeometry != null }"))
-        val pin = Regex("""if \(plan == null && rows\.isNotEmpty\(\) && !zoom\.pinching && GridOrder\.keepsFarEnd\(shownDirection, laidOut, viewportPx, !state\.canScrollForward\)\) \{\s*plan = GridPlan\.End""")
-        assertEquals(1, pin.findAll(grid).count())
-        // Before the viewer's return, which keeps the photo it ended on in view, and after the bottom-up pin.
-        val at = pin.find(grid)!!.range.first
-        assertTrue(at > grid.indexOf("if (wasAtEnd && plan == null) plan = GridPlan.End") && at < grid.indexOf("if (returning[0]) {"))
+        val pin = """GridOrder.keepsStart(shownDirection, wasAtStart, geometry !== lastGeometry, viewportPx != placement.lastViewport, selecting)) plan = GridPlan.End"""
+        assertEquals(1, Regex(Regex.escape(pin)).findAll(grid).count())
+        // Being unable to scroll forward says nothing about where a grid is (it is also true when everything fits).
+        assertFalse(grid.contains("canScrollForward"))
     }
 
     @Test
