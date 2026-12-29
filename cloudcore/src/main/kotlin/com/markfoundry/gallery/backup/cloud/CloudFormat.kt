@@ -214,7 +214,7 @@ class SealingOutputStream private constructor(
     companion object {
         /**
          * A stream that seals an object of [kind] under [ikm] (the master key; the recovery code's secret for the key object, a link's for a
-         * manifest) with a fresh salt, the only way an object is sealed, so a key is never used twice with a counter. [metaJson] is the line of
+         * manifest) with a fresh salt drawn in Rust, so a key is never used twice with a counter. [metaJson] is the line of
          * an original's metadata block (originals only, at most [CloudFormat.META_PLAIN] - 2 bytes); [expected] the promised content length.
          */
         fun fresh(out: OutputStream, ikm: ByteArray, kind: Int, id: ByteArray, metaJson: ByteArray?, expected: Long?): SealingOutputStream {

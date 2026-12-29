@@ -61,8 +61,8 @@ internal class Gate(private val check: () -> Unit) {
 /**
  * The one door from the package into the Rust format layer: the generated bindings stay behind it (the core takes this module with
  * `implementation`, so a host app never sees them). Nothing here loads the library until the first call; that call runs [selfTest] once for the
- * process, and every call after a failed one is [FormatUnavailable]. A refusal of the layer is a [FormatRefusal]. The first call is wherever a
- * repository first needs a key or an object: off the main thread, as every repository call is.
+ * process, and every call after a failed one is [FormatUnavailable]. A refusal of the layer is a [FormatRefusal]. The first call is wherever the
+ * package first needs a key, an object, a signature or a recovery code; an app without a cloud backup never makes one.
  */
 object RustFormat {
     private val gate = Gate { selfTest() }
