@@ -33,7 +33,17 @@ class RestoreWorkerTest {
 
     private val worker by lazy { SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/restore/RestoreWorker.kt" }.second) }
 
-    private val restoreSources by lazy { SourceScan.files().filter { it.first.startsWith("backup/cloud/restore/") }.map { it.first to SourceScan.code(it.second) } }
+    /** The restore's files, in the app and in the package: the absence rules below read each, so one the scan stops seeing fails here, not silently. */
+    private val restoreFiles = listOf(
+        "AndroidRestorePhone", "LocalMatch", "PhoneRestoreQueue", "PhoneSide", "RestoreEngine",
+        "RestoreList", "RestoreNotices", "RestoreQueue", "RestoreStopReceiver", "RestoreWorker",
+    ).map { "backup/cloud/restore/$it.kt" }
+
+    private val restoreSources by lazy {
+        SourceScan.files().filter { it.first.startsWith("backup/cloud/restore/") }.map { it.first to SourceScan.code(it.second) }.also { seen ->
+            assertEquals("the restore scan sees at least these files", emptyList<String>(), restoreFiles - seen.map { it.first }.toSet())
+        }
+    }
 
     /** The body of `fun [name](` in the worker's source, to its closing brace. */
     private fun body(name: String): String {
