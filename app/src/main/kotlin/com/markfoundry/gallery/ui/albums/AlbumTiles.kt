@@ -42,6 +42,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -252,6 +253,21 @@ internal fun AlbumPlaceholder(modifier: Modifier = Modifier) {
     Column(modifier) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainer))
         Box(Modifier.padding(top = Spacing.s).fillMaxWidth(0.6f).height(Spacing.sm).clip(GalleryShape.full).background(MaterialTheme.colorScheme.surfaceContainer))
+    }
+}
+
+/**
+ * An [AlbumCover] while the albums are worked out: the square and two blank lines in the tile's own type, so a row of
+ * them is exactly as tall as the tiles that replace them.
+ */
+@Composable
+internal fun AlbumCoverPlaceholder(modifier: Modifier = Modifier) {
+    val corner = LocalLookTokens.current.albumCorner
+    val dot = LocalUiStyle.current.isDot
+    Column(modifier.clearAndSetSemantics { }) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainer))
+        Text(" ", style = if (dot) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.padding(top = Spacing.s))
+        Text(" ", style = if (dot) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall, maxLines = 1)
     }
 }
 

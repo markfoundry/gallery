@@ -11,8 +11,15 @@ enum class TileShape { SQUARE, ORIGINAL, TALL }
 
 enum class SortKey { TAKEN, ADDED, MODIFIED, NAME, SIZE }
 
-/** `ALBUMS` is the Library tab (the stored name stays for old files). */
+/** `ALBUMS` is the Utilities tab, once called Library (the stored name stays for old files). */
 enum class StartTab { PHOTOS, ALBUMS, SEARCH }
+
+/** The three tabs' names, as the bar, the rail, their titles and Settings > Open on say them (layout A). */
+object TabNames {
+    const val PHOTOS = "Photos"
+    const val UTILITIES = "Utilities"
+    const val SEARCH = "Search"
+}
 
 enum class ViewerBackground { BLACK, THEME }
 

@@ -32,6 +32,19 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import com.markfoundry.gallery.domain.CollectionKind
+import com.markfoundry.gallery.ui.albums.AlbumOptionsHost
+import com.markfoundry.gallery.ui.albums.ShowOrganizeNotices
+import com.markfoundry.gallery.ui.albums.rememberAlbumNotify
+import com.markfoundry.gallery.ui.components.GridOrder
+import com.markfoundry.gallery.ui.components.LocalHaptics
+import com.markfoundry.gallery.ui.components.ToolbarAction
+import com.markfoundry.gallery.ui.components.ToolbarIconButton
+import com.markfoundry.gallery.ui.privacy.rememberRevealGate
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -101,9 +114,11 @@ private const val JUMP_SCREENS = 2
  * as the grid scrolls, with the gear as its only action. The grid draws under the floating bar. Selecting swaps the
  * title for the selection bar and the navigation bar for the selection toolbar. Sort and grouping live in Settings
  * and in a long press on any header, written through [onSettings]. Tapping the Photos tab again scrolls to the top.
- * [topContent] goes above the first section (the partial-access banner, the memory strip). With `gridDirection`
- * bottom to top, all of that mirrors: newest at the bottom where the grid opens, [topContent] at that end next to the
- * bar, and the tab tapped again goes back down there.
+ * [topContent] goes above the first section (the partial-access banner, the memory strip). After the last photo come
+ * the Albums, Collections and a short Utilities part ([PhotosEndContent], layout A); the album button in the top bar
+ * goes straight there. With `gridDirection` bottom to top, all of that mirrors: newest at the bottom where the grid
+ * opens, [topContent] at that end next to the bar, the Albums at the far end (the top), and the tab tapped again goes
+ * back down there. [onOpenAlbum], [onOpenCollection] and [onOpenRoute] open what those parts lead to.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,6 +129,9 @@ fun PhotosTab(
     onOpen: (items: List<MediaItem>, index: Int) -> Unit,
     onSettings: ((AppSettings) -> AppSettings) -> Unit = {},
     topContent: (@Composable () -> Unit)? = null,
+    onOpenAlbum: (key: String) -> Unit = {},
+    onOpenCollection: (CollectionKind) -> Unit = {},
+    onOpenRoute: (route: String) -> Unit = {},
 ) {
     val allState = vm.items.collectAsStateWithLifecycle()
     val all by allState
@@ -200,6 +218,23 @@ fun PhotosTab(
     }
     OnTabReselected(Route.PHOTOS) { scrollToStartEdge(grid, scrollBehavior, direction, motion.reduced) }
 
+    // Layout A: a long press on an album after the last photo opens its options here, with the tab's snackbars.
+    val haptics = LocalHaptics.current
+    var sheetKey by remember { mutableStateOf<String?>(null) }
+    val notify = rememberAlbumNotify(snackbar)
+    val revealGate = rememberRevealGate(onOpenVault = { onOpenRoute(Route.VAULT) }, say = { notify(it, null) })
+    // Hiding or deleting an album from its own screen, opened from the Albums here, comes back with Undo.
+    ShowOrganizeNotices(notify)
+    val endContent: @Composable () -> Unit = {
+        PhotosEndContent(
+            vm, bottomUp, onOpenAlbum, onOpenCollection, onOpenRoute,
+            onOptions = { album ->
+                haptics.perform(HapticFeedbackType.LongPress)
+                sheetKey = album.key
+            },
+        )
+    }
+
     // The grid draws under the floating bar (design 2.7, 6.2): its last row clears the bar by the host's clearance,
     // and the shell leaves this route unpadded (Route.PHOTOS in padsItsOwnBottom).
     val clearance = LocalBarHost.current.clearance
@@ -243,7 +278,13 @@ fun PhotosTab(
             Box {
                 LargeTopAppBar(
                     title = { TabTitle("Photos") },
-                    actions = { SettingsButton() },
+                    actions = {
+                        // Only with photos on screen: the Albums follow the last one.
+                        if (content == Content.GRID) {
+                            ToolbarIconButton(ToolbarAction(ALBUMS_BUTTON, Icons.Outlined.PhotoAlbum, { scope.launch { jumpToAlbums(grid, scrollBehavior, direction, motion.reduced) } }))
+                        }
+                        SettingsButton()
+                    },
                     collapsedHeight = tokens.topBarHeight,
                     expandedHeight = tokens.topBarHeight + Spacing.xl,
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -305,6 +346,7 @@ fun PhotosTab(
                         tileActions = tileActions,
                         direction = direction,
                         startKey = order,
+                        endContent = endContent,
                     )
                 }
             }
@@ -328,6 +370,31 @@ fun PhotosTab(
         snackbars = snackbars,
         onMessage = { scope.launch { snackbar.showSnackbar(it) } },
     )
+    AlbumOptionsHost(sheetKey, vm, settings, actions, snackbars, revealGate, notify, onDismiss = { sheetKey = null })
+}
+
+/** The album button's name (its tooltip and what TalkBack says). */
+internal const val ALBUMS_BUTTON = "Albums"
+
+/**
+ * The album button (layout A): to the Albums after the last photo ([GridOrder.farRow]), by [PhotosEnd.jump]: from far
+ * away a jump, close by an animated scroll. The large title collapses on the way, as it would scrolling there.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+private suspend fun jumpToAlbums(grid: LazyGridState, bar: TopAppBarScrollBehavior, direction: GridDirection, reduced: Boolean) {
+    val info = grid.layoutInfo
+    if (info.totalItemsCount == 0) return
+    val target = GridOrder.farRow(info.totalItemsCount, direction)
+    val shown = info.visibleItemsInfo
+    val step = PhotosEnd.jump(target, shown.firstOrNull()?.index ?: 0, shown.lastOrNull()?.index ?: 0, shown.size, reduced)
+    val to = bar.state.heightOffsetLimit
+    if (step == JumpStep.JUMP) {
+        grid.scrollToItem(target)
+        bar.state.heightOffset = to
+    } else {
+        grid.animateScrollToItem(target)
+        animate(bar.state.heightOffset, to) { v, _ -> bar.state.heightOffset = v }
+    }
 }
 
 /**

@@ -618,7 +618,15 @@ private fun Routes(
                 },
                 predictivePopExitTransition = { popExit(motion) },
             ) {
-                screen(Route.PHOTOS) { PhotosTab(vm, settings, actions, open, onSettings, topContent = photosTopContent) }
+                screen(Route.PHOTOS) {
+                    PhotosTab(
+                        vm, settings, actions, open, onSettings, topContent = photosTopContent,
+                        // tabs-a: the Albums, Collections and Utilities after the last photo.
+                        onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
+                        onOpenCollection = { nav.navigate("collection/${it.name}") },
+                        onOpenRoute = { nav.navigate(it) },
+                    )
+                }
                 screen(Route.ALBUMS) {
                     val context = LocalContext.current
                     val cleanup by remember(context) { CleanupEngine.get(context).state }.collectAsStateWithLifecycle()
