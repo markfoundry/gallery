@@ -127,6 +127,7 @@ traits need: the `ffi` crate declares a mirror trait per port with `#[uniffi::ex
 | `ShareDoors` | ShareDoors | `open(host) -> Option<ShareDoor>`. |
 | `Door` | BucketDoor | `host`, `bucket`, `send(Call) -> Result<Response, NetError>`, `now_ms`, `adjust_clock`, `cancel`. Implemented by the engine's `bucket::gateway::Gateway` (shipped) and `testkit::MemDoor` (tests); a host never implements it. |
 | `Transport` | BucketTransport, JdkTransport | `send(HttpRequest)`, `cancel_all`. The only port that opens a socket: on Android the app's `net/` code. |
+| `Transports` | (CloudStores: a `JdkTransport` per gateway) | `open() -> Transport`, one per door, so `GatewayDoors` gives each client a transport of its own and a door's cancel ends only its calls (S1 added). |
 | `Consent` | BucketConsent | `allows(host, bucket)`, asked before every call. |
 | `ShareDoor` | ShareDoor | `host`, `send(method, path, body)`, `cancel`. |
 | `Clock` | (System.currentTimeMillis, Thread.sleep) | `now_ms`, `sleep_ms(ms, Arc<Cancel>)`. Waiting is a port so a back-off costs a test nothing. |

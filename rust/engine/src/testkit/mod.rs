@@ -5,6 +5,7 @@
 mod fakes;
 mod mem_bucket;
 mod rig;
+mod signed_bucket;
 
 /// Each stream's own fakes (S1 owns the rest of this folder).
 pub mod s2;
@@ -15,3 +16,4 @@ pub mod s5;
 pub use fakes::{Allow, ManualClock, MemStore, SeqRng, VecLog};
 pub use rig::{MemDoors, MemWrap, Rig, Spot};
 pub use mem_bucket::{Fault, MemBucket, MemDoor, Quirks, Seen, MIN_PART, http_date, watched};
+pub use signed_bucket::{SignedBucket, Wire, signature_of};
