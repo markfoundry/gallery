@@ -56,6 +56,9 @@ object PeopleText {
 
     fun displayName(name: String?): String = name ?: "Unnamed person"
 
+    /** TalkBack for a face chip in Details (it opens that person's photos): says nothing about how the group was made. */
+    fun openPhotosOf(name: String?): String = if (name != null) "Open $name's photos" else "Open this person's photos"
+
     /** "2019 to 2026", "2026", or null when no photo has a date. */
     fun years(takenMs: List<Long>, zone: ZoneId = ZoneId.systemDefault()): String? {
         val years = takenMs.filter { it > 0 }.map { Instant.ofEpochMilli(it).atZone(zone).year }

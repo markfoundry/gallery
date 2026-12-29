@@ -199,6 +199,7 @@ fun ViewerScreen(
     actions: MediaActions,
     onClose: () -> Unit,
     onEdit: ((MediaItem) -> Unit)? = null,
+    onOpenPerson: ((Long) -> Unit)? = null,
     onShowInFolder: ((String) -> Unit)? = null,
     onOpenVault: (() -> Unit)? = null, // blurfix2: the lock a covered page asks before it shows
     onShown: (Long) -> Unit = {}, // core-29: the id of the item on screen, for the route to remember across a killed process
@@ -236,7 +237,7 @@ fun ViewerScreen(
         return
     }
 
-    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, s.restored, items, liveById, settings, colors, actions, onClose, onEdit, onShowInFolder, onOpenVault, onShown)
+    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, s.restored, items, liveById, settings, colors, actions, onClose, onEdit, onOpenPerson, onShowInFolder, onOpenVault, onShown)
 }
 
 /** What the user did that only shows its result after the library reloads (or a system dialog is confirmed). */
@@ -264,6 +265,7 @@ private fun ViewerContent(
     actions: MediaActions,
     onClose: () -> Unit,
     onEdit: ((MediaItem) -> Unit)?,
+    onOpenPerson: ((Long) -> Unit)?,
     onShowInFolder: ((String) -> Unit)?,
     onOpenVault: (() -> Unit)?,
     onShown: (Long) -> Unit,
@@ -330,6 +332,14 @@ private fun ViewerContent(
 
     var chrome by rememberSaveable { mutableStateOf(true) }
     val sheet = remember { InfoSheetState() }
+    // A page opened from Details (a person) leaves the viewer under it; Back brings Details back as it was.
+    var detailsWasOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (detailsWasOpen) {
+            detailsWasOpen = false
+            sheet.open()
+        }
+    }
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
     // An item Free up space moved to Trash always gets the confirm, with when its copy was checked (design 4.4).
     var confirmNote by remember { mutableStateOf<DeleteNote?>(null) }
@@ -883,6 +893,13 @@ private fun ViewerContent(
                 onShowInFolder = onShowInFolder?.let { open -> { open(Albums.keyOf(current)) } },
                 onMessage = ::say,
                 modifier = Modifier.align(Alignment.BottomCenter),
+                // U07: not for an item in the trash.
+                onOpenPerson = if (current.expiresSec > 0) null else onOpenPerson?.let { open ->
+                    { id ->
+                        detailsWasOpen = true
+                        open(id)
+                    }
+                },
                 // dates4: not for an item in the trash.
                 onEditDate = if (current.expiresSec > 0) null else ({ dateEditId = current.id }),
                 onRemoveLocation = if (current.expiresSec > 0) null else ({ locationEditId = current.id }),

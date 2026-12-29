@@ -181,6 +181,7 @@ internal fun InfoSheet(
     onShowInFolder: (() -> Unit)?,
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenPerson: ((Long) -> Unit)? = null, // U07: a face chip opens that person's page
     onMoveToVault: (() -> Unit)? = null, // vault3
     onAddToAlbum: (() -> Unit)? = null, // albums3
     onEditDate: (() -> Unit)? = null, // dates4: "Edit" beside the time opens "Change date and time"
@@ -378,7 +379,7 @@ internal fun InfoSheet(
             }
             InfoRows(rows, dot)
             // People (people3): who is in this photo, while People is on (design 5.10).
-            if (!item.isVideo) PeopleInPhotoRow(item.id)
+            if (!item.isVideo) PeopleInPhotoRow(item.id, onOpenPerson = onOpenPerson)
             // Tags (12-25): the photo's tags, suggestions, rating and colour label.
             TagsInfoRow(item)
         }

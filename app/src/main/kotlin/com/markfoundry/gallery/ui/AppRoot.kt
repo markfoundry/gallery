@@ -134,6 +134,7 @@ import com.markfoundry.gallery.ui.onboarding.PermissionGate
 import com.markfoundry.gallery.ui.onboarding.SmartFeaturesGate
 import com.markfoundry.gallery.ui.onboarding.rememberOnboarding
 import com.markfoundry.gallery.ui.people.PeopleEntry
+import com.markfoundry.gallery.ui.people.personRoute
 import com.markfoundry.gallery.ui.people.rememberPeopleToolStatus
 import com.markfoundry.gallery.ui.tour.LocalTourTargets
 import com.markfoundry.gallery.ui.tour.TourFlow
@@ -699,6 +700,7 @@ private fun Routes(
                             nav.popBackStack()
                         },
                         onEdit = { item -> nav.navigate("editor/${item.id}") },
+                        onOpenPerson = { id -> nav.navigate(personRoute(id)) }, // U07: the viewer stays under the page, so Back returns to the photo
                         onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } }, // blurfix2: the lock for a covered page
                         onShowInFolder = { key ->
                             vm.closeViewer()
