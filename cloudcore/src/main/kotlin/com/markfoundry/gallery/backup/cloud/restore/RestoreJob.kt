@@ -38,9 +38,11 @@ sealed interface RestoreOpen {
  * a read-only session. Scheduling, the host's own gates and the notices are the host's.
  *
  * The queue's own operations need **no key and no network** (the card works without either): they read the queue whatever its stamp and keep the
- * file's own stamp on a save. A host with gates of its own between opening a run and its engine ([RestoreEngine] never runs two at once, a newer
- * tap owns the queue) uses the halves: [open], [queued], [run] over the session, and [begin] for a session's stamp. A host with none uses the two
- * whole calls, `begin(items, ...)` and `run(scope, ...)`. Blocking: off the main thread, but [check].
+ * file's own stamp on a save. A host with gates of its own between opening a run and its engine (the app: a newer tap owns the queue, a run
+ * still ending is waited for) uses the steps: [open], [queueOf], [runIn] over the session, and [beginIn] for a session's stamp. A host with none
+ * uses the two whole calls, [begin] and [run]. **One run at a time is the host's to keep**: a second run while one goes finds the process's
+ * flag taken and saves the queue as paused for a backup. A run never goes while a backup does ([BackupRunning.global], owner decision 8).
+ * Blocking: off the main thread, but [check].
  */
 class RestoreJob internal constructor(
     private val file: File,
@@ -89,13 +91,14 @@ class RestoreJob internal constructor(
     fun open(scope: CoroutineScope): RestoreOpen = opener(scope)
 
     /** The queue of [session]'s stamp, or null: none, or one another destination left (it never runs here). */
-    fun queued(session: RestoreSession): RestoreState? = of(session).load()?.state()
+    fun queueOf(session: RestoreSession): RestoreState? = of(session).load()?.state()
 
     /**
      * A new queue of [items] (object id and size, the user's order) for [session]'s stamp, going. A queue another destination left is forgotten first,
-     * its hidden rows before the file ([clear] with [phone], made only then). Null: a queue of this destination that has not ended is here.
+     * its hidden rows before the file ([clear] with [phone], made only then). Null: a queue of this destination that has not ended is here. Throws
+     * [IOException] when the old file cannot be removed or the new queue cannot be written.
      */
-    fun begin(session: RestoreSession, items: List<Pair<String, Long>>, allowMetered: Boolean, phone: () -> PhoneSide): RestoreState? {
+    fun beginIn(session: RestoreSession, items: List<Pair<String, Long>>, allowMetered: Boolean, phone: () -> PhoneSide): RestoreState? {
         if (keyless().load() != null && of(session).load() == null) clear(phone())
         return of(session).begin(items, allowMetered)?.state()
     }
@@ -116,8 +119,11 @@ class RestoreJob internal constructor(
         RestoreFacts.check(chosen, facts)
     }
 
-    /** One engine run of [session]'s queue to the phone, recording in the ledger of its destination. [onState] after every save. Never while [running] is held. */
-    fun run(session: RestoreSession, stop: () -> RestoreStop?, onState: (RestoreState) -> Unit = {}, running: BackupRunning = BackupRunning.global): RestoreState =
+    /**
+     * One engine run of [session]'s queue to the phone, recording in the ledger of its destination; [onState] after every save. Call [queueOf] first:
+     * with no queue of that stamp this answers an empty [RestoreState]. The session stays the caller's to end.
+     */
+    fun runIn(session: RestoreSession, stop: () -> RestoreStop?, onState: (RestoreState) -> Unit = {}): RestoreState =
         RestoreEngine(
             queue = of(session),
             bucket = session.bucket,
@@ -126,7 +132,8 @@ class RestoreJob internal constructor(
             entryOf = { id -> session.list.entry(id) },
             idOf = session.idOf,
             stop = stop,
-            running = running,
+            // The one flag of the process: never while a backup runs (the engine saves the queue as paused for it).
+            running = BackupRunning.global,
             onState = onState,
             log = log,
         ).run()
@@ -138,25 +145,35 @@ class RestoreJob internal constructor(
     }
 
     /**
-     * [begin] for the stamp of now, over a session of its own that is ended before this returns (its keys are wiped a moment after, on the
-     * session's close thread). False: the destination cannot be read now, or a queue of it that has not ended is here.
+     * [beginIn] for the stamp of now, over a session of its own that is ended before this returns (its keys are wiped a moment after, on the
+     * session's close thread). False: the destination cannot be read now, or a queue of it that has not ended is here. Throws [IOException] as
+     * [beginIn] does.
      */
     fun begin(items: List<Pair<String, Long>>, allowMetered: Boolean, phone: () -> PhoneSide): Boolean = within(CoroutineScope(Job())) { session ->
-        session != null && begin(session, items, allowMetered, phone) != null
+        session != null && beginIn(session, items, allowMetered, phone) != null
     }
 
     /**
      * One engine run over a read-only session that is ended when this returns, or when [scope] ends first (its keys are wiped a moment after, on
-     * the session's close thread). Blocking.
+     * the session's close thread). When the destination cannot be read, a queue still going waits for Continue as the app's run leaves it:
+     * refused with the reason, or paused by the system when there is none (a save that fails leaves it as it was). Blocking.
      */
-    fun run(scope: CoroutineScope, stop: () -> RestoreStop?, onState: (RestoreState) -> Unit = {}, running: BackupRunning = BackupRunning.global): Run {
+    fun run(scope: CoroutineScope, stop: () -> RestoreStop?, onState: (RestoreState) -> Unit = {}): Run {
         var why: CloudWhy? = null
         return within(scope, { why = it }) { session ->
             when {
-                session == null -> Run.Cannot(why)
-                queued(session) == null -> Run.NoQueue
-                else -> Run.Ended(run(session, stop, onState, running))
+                session == null -> Run.Cannot(why).also { settle(why) }
+                queueOf(session) == null -> Run.NoQueue
+                else -> Run.Ended(runIn(session, stop, onState))
             }
+        }
+    }
+
+    private fun settle(why: CloudWhy?) {
+        try {
+            pause(if (why == null) RestoreStatus.PAUSED_SYSTEM else RestoreStatus.REFUSED, why)
+        } catch (e: IOException) {
+            // The queue stays as it was saved: the next look or run settles it.
         }
     }
 

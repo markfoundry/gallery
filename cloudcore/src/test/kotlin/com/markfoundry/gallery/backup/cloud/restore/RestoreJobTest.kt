@@ -11,6 +11,8 @@ import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -34,7 +36,8 @@ class RestoreJobTest {
     private val ours = "a".repeat(32)
     private val theirs = "b".repeat(32)
 
-    private fun job(phone: PhoneSide = this.phone) = RestoreJob(file, { phone }, MemoryLedger(), CoreLog.None) { throw AssertionError("no session is opened here") }
+    private fun job(phone: PhoneSide = this.phone, opener: (CoroutineScope) -> RestoreOpen = { throw AssertionError("no session is opened here") }) =
+        RestoreJob(file, { phone }, MemoryLedger(), CoreLog.None, opener)
 
     /** A session of [stamp] whose bucket and list are never read: only its stamp is. */
     private fun session(stamp: String) = RestoreSession(stamp, "cloud:h/b/", Unread, { RestoreList { throw AssertionError("not read") } }, { throw AssertionError("not read") })
@@ -66,7 +69,7 @@ class RestoreJobTest {
     fun theQueuesOwnOperationsNeedNoKeyAndKeepTheFilesStamp() {
         val job = job()
         for (none in listOf(job.state(), job.stop(), job.continueNow(), job.retryFailed(), job.pause(RestoreStatus.PAUSED_SYSTEM))) assertNull("no queue", none)
-        assertNotNull(job.begin(session(ours), listOf(id(1) to 10L, id(2) to 20L, id(1) to 10L), allowMetered = true) { phone })
+        assertNotNull(job.beginIn(session(ours), listOf(id(1) to 10L, id(2) to 20L, id(1) to 10L), allowMetered = true) { phone })
         assertEquals(RestoreStatus.GOING, job.state()!!.status)
         assertEquals("an id named twice is queued once", 2, job.state()!!.total)
         assertTrue(job.state()!!.allowMetered)
@@ -86,8 +89,27 @@ class RestoreJobTest {
         assertEquals(RestoreStatus.GOING to 0, retried.status to retried.failedCount)
         assertEquals(retried, job.state())
         assertEquals("every save kept the file's own stamp", ours, stampOnFile())
-        assertNotNull(job.queued(session(ours)))
-        assertNull("a session of another destination has no queue here", job.queued(session(theirs)))
+        assertNotNull(job.queueOf(session(ours)))
+        assertNull("a session of another destination has no queue here", job.queueOf(session(theirs)))
+    }
+
+    @Test
+    fun aWholeRunThatCannotOpenLeavesAGoingQueueWaitingForContinueAsTheAppsRunDoes() {
+        fun run(why: CloudWhy?) = job { RestoreOpen.Cannot(why) }.run(CoroutineScope(Job()), { null })
+        job().beginIn(session(ours), listOf(id(1) to 10L), allowMetered = false) { phone }
+        assertNull("no reason: the saved files could not be read now", (run(null) as RestoreJob.Run.Cannot).why)
+        assertEquals("paused by the system", RestoreStatus.PAUSED_SYSTEM to null, job().state()!!.let { it.status to it.refused })
+        assertEquals(RestoreStatus.GOING, job().continueNow()!!.status)
+        assertEquals(CloudWhy.NO_SECRETS, (run(CloudWhy.NO_SECRETS) as RestoreJob.Run.Cannot).why)
+        assertEquals("refused, with the reason", RestoreStatus.REFUSED to CloudWhy.NO_SECRETS, job().state()!!.let { it.status to it.refused })
+        // A queue that is not going stays as it is.
+        job().stop()
+        run(CloudWhy.NOT_ALLOWED)
+        assertEquals(RestoreStatus.STOPPED, job().state()!!.status)
+        // No queue: nothing is made.
+        file.delete()
+        run(null)
+        assertFalse(file.exists())
     }
 
     @Test
@@ -119,7 +141,7 @@ class RestoreJobTest {
         var made = 0
         val seen = ArrayList<Boolean>()
         phone.onEvent = { if (it == "delete") seen += file.isFile }
-        val begun = job().begin(session(ours), listOf(id(7) to 70L), allowMetered = false) { made++; phone }!!
+        val begun = job().beginIn(session(ours), listOf(id(7) to 70L), allowMetered = false) { made++; phone }!!
         assertEquals("the phone port is made once, to forget", 1, made)
         assertEquals("both rows went while the old file was still there", listOf(true, true), seen)
         assertTrue(rows.none { it in phone.pending })
@@ -128,12 +150,12 @@ class RestoreJobTest {
         assertTrue("the old queue's rows are not carried over", RestoreQueueFile(file, ours).uris().isEmpty())
         // A queue of this destination that has not ended: nothing is forgotten, nothing begun.
         seen.clear()
-        assertNull(job().begin(session(ours), listOf(id(8) to 80L), allowMetered = false) { made++; phone })
+        assertNull(job().beginIn(session(ours), listOf(id(8) to 80L), allowMetered = false) { made++; phone })
         assertEquals(1, made)
         assertEquals(listOf(id(7)), RestoreQueueFile(file, ours).load()!!.items.map { it.id })
         // No queue at all: the port is not made.
         file.delete()
-        assertNotNull(job().begin(session(ours), listOf(id(9) to 90L), allowMetered = false) { made++; phone })
+        assertNotNull(job().beginIn(session(ours), listOf(id(9) to 90L), allowMetered = false) { made++; phone })
         assertEquals(1, made)
         assertTrue(seen.isEmpty())
     }

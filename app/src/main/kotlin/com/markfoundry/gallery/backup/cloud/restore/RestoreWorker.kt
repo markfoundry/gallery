@@ -126,7 +126,7 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             }
         }
         val job = RestoreWiring.job(app)
-        val allowMetered = job.queued(session)?.allowMetered ?: run {
+        val allowMetered = job.queueOf(session)?.allowMetered ?: run {
             // No queue of this destination (none, or one an earlier destination left, which Stop using and a new setup remove): nothing to do.
             Log.i(TAG, "restore: no queue of this destination")
             return ended {}
@@ -143,7 +143,7 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
         val updates = BackupThrottle(UPDATE_EVERY_MS)
         val end = try {
-            job.run(
+            job.runIn(
                 session,
                 stop = { RestoreGate.stopOf(RestoreScheduler.stoppedSince(stopsAtStart), isStopped, { DeviceLink.now(app) }, allowMetered) },
                 onState = { s ->
@@ -358,7 +358,7 @@ object RestoreScheduler {
                     return@launch
                 }
                 // A queue another destination left (it can never run here) is forgotten first, its hidden rows before the file.
-                restart(app) { job(app).begin(opened.session, items, allowMetered, phone) }
+                restart(app) { job(app).beginIn(opened.session, items, allowMetered, phone) }
             } catch (e: IOException) {
                 Log.w(TAG, "begin: the queue could not be saved, ${e.javaClass.simpleName}")
             } finally {

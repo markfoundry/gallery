@@ -73,11 +73,12 @@ class RestoreWorkerTest {
         assertTrue(work.indexOf("RestoreScheduler.stopsCount()") < gate)
         val restore = body("restore")
         // The engine is the job's (RestoreJob.run): the session, then its queue, then the gates, then the run.
-        val steps = listOf("RestoreWiring.open(", "job.queued(session)", "RestoreScheduler.inside.awaitIdle(", "RestoreScheduler.enter(generation)", "job.run(")
+        val steps = listOf("RestoreWiring.open(", "job.queueOf(session)", "RestoreScheduler.inside.awaitIdle(", "RestoreScheduler.enter(generation)", "job.runIn(")
         assertEquals("each step once", steps.map { 1 }, steps.map { restore.split(it).size - 1 })
         assertTrue("the engine runs only after the session, its queue and the gates", steps.map { restore.indexOf(it) }.zipWithNext().all { (a, b) -> a < b })
-        // Never while a backup runs: the job's own default (BackupRunning.global), never a flag of the worker's.
+        // Never while a backup runs: the job's own flag (BackupRunning.global), never one of the worker's; the run gets its session, stop and progress.
         assertEquals(0, restore.split("running").size - 1)
+        assertEquals(listOf("session", "stop", "onState"), SourceScan.args(restore, restore.indexOf("job.runIn(") + "job.runIn".length).map { it.substringBefore(" =").trim() })
     }
 
     @Test
@@ -132,7 +133,7 @@ class RestoreWorkerTest {
     @Test
     fun onlyATapMakesAQueueGoAgain() {
         // continueNow, retryFailed and begin are the taps' own; the card's look and every end of a run only ever pause or stop.
-        for (call in listOf(".continueNow()", ".retryFailed()", ".begin(opened.session, items, allowMetered, phone)")) assertEquals(call, 1, worker.split(call).size - 1)
+        for (call in listOf(".continueNow()", ".retryFailed()", ".beginIn(opened.session, items, allowMetered, phone)")) assertEquals(call, 1, worker.split(call).size - 1)
         assertEquals(1, body("continueNow").split("tap(app) { job(app).continueNow() }").size - 1)
         assertEquals(1, body("retryFailed").split("tap(app) { job(app).retryFailed() }").size - 1)
         assertTrue(worker.substring(worker.indexOf("fun begin(context"), worker.indexOf("fun continueNow(")).contains("restart(app) {"))
@@ -360,6 +361,12 @@ class RestoreWorkerTest {
             assertEquals(needle, 1, job.split(needle).size - 1)
         }
         assertTrue(body("openBucket").contains("job(context, link).open(scope)"))
+        // The sheet asks the job with the backup's work and the restore's own, each where it is asked.
+        val sheet = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/restore/PhoneRestoreQueue.kt" }.second)
+        for (needle in listOf(
+            "backupActive = { BackupScheduler.anyActive(WorkManager.getInstance(app).getWorkInfosByTag(BackupScheduler.TAG).get().map { it.state }) }",
+            "restoreWorkActive = { RestoreScheduler.active(app) }",
+        )) assertEquals(needle, 1, sheet.split(needle).size - 1)
         // The scheduler's queue edits and the worker's run name the queue only through it: never the file or its class.
         val scheduler = worker.substring(worker.indexOf("object RestoreScheduler"), worker.indexOf("internal class StopWait"))
         assertEquals("the scheduler's nine queue edits", 9, Regex("""(?<![.\w])job\(app\)""").findAll(scheduler).count())

@@ -59,6 +59,7 @@ class RestoreJobRunTest {
     private val phone = FakeRestorePhone()
     private val ledger = MemoryLedger()
     @Volatile private var allowed = true
+    @Volatile private var link = Link.UNMETERED
     @Volatile private var consentThrows = false
     private val consent = BucketConsent { _, _ -> if (consentThrows) throw IllegalStateException("the host's consent failed") else allowed }
     private val place by lazy { Destination("127.0.0.1", rig.server.bucket, rig.prefix, rig.server.region) }
@@ -73,7 +74,7 @@ class RestoreJobRunTest {
     private val doors = BucketDoors { to, access -> BucketGateway(LoopbackNet.bucketPolicy(to.host, to.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }
 
     private fun job() = CoreKit.watchedRepository(Host(keep, tmp.newFolder(), wrap, doors, consent, log), { place }, loads)
-        .restore(LibraryHost({ Link.UNMETERED }, { phone }, ledger, { "" }))
+        .restore(LibraryHost({ link }, { phone }, ledger, { "" }))
 
     private fun save() {
         val access = rig.server.credentials
@@ -108,7 +109,7 @@ class RestoreJobRunTest {
     }
 
     @Test
-    fun aRunRestoresWhatTheBucketsOwnListNamesAndClosesItsSessionBeforeItReturns() {
+    fun aRunRestoresWhatTheBucketsOwnListNames() {
         save()
         fill(2)
         val job = job()
@@ -149,6 +150,16 @@ class RestoreJobRunTest {
         }
         awaitWiped("paused")
         assertEquals("the queue waits for Continue", RestoreStatus.PAUSED_BACKUP, job.state()!!.status)
+        // The steps the app runs take the same flag: the run over a session it opened is held off too.
+        job.continueNow()
+        val session = (job.open(scope) as RestoreOpen.Ready).session
+        assertTrue(BackupRunning.global.tryEnter())
+        try {
+            assertEquals(RestoreStatus.PAUSED_BACKUP, job.runIn(session, { null }).status)
+            assertTrue(phone.publishes.isEmpty())
+        } finally {
+            BackupRunning.global.exit()
+        }
         job.continueNow()
         assertEquals(RestoreStatus.DONE, (job.run(scope, { null }) as RestoreJob.Run.Ended).state.status)
     }
@@ -165,6 +176,14 @@ class RestoreJobRunTest {
         assertEquals(CloudWhy.NOT_ALLOWED, (job.run(scope, { null }) as RestoreJob.Run.Cannot).why)
         assertFalse(job.begin(listOf(OriginalKit.id(1) to 3001L), allowMetered = false) { phone })
         awaitWiped("not allowed")
+        // A queue going when the destination cannot be read any more waits for Continue with the reason, as the app's run leaves it.
+        allowed = true
+        assertTrue(job.begin(listOf(OriginalKit.id(1) to 3001L), allowMetered = false) { phone })
+        allowed = false
+        assertEquals(CloudWhy.NOT_ALLOWED, (job.run(scope, { null }) as RestoreJob.Run.Cannot).why)
+        val settled = job.state()!!
+        assertEquals(RestoreStatus.REFUSED to CloudWhy.NOT_ALLOWED, settled.status to settled.refused)
+        File(keep, "cloud-restore.json").delete()
         allowed = true
         // A queue another destination left: no queue of this one, and the run leaves it as it is.
         val foreign = RestoreQueueFile(File(keep, "cloud-restore.json"), "f".repeat(32))
@@ -174,6 +193,23 @@ class RestoreJobRunTest {
         assertEquals(RestoreJob.Run.NoQueue, job.run(scope, { null }))
         assertEquals(before, File(keep, "cloud-restore.json").readText())
         awaitWiped("no queue")
+    }
+
+    @Test
+    fun onMobileDataARunReadsTheListAndTheFilesOnlyWhenItsQueueAllowedIt() {
+        save()
+        fill(2)
+        val job = job()
+        link = Link.METERED
+        assertTrue(job.begin(listOf(OriginalKit.id(1) to 3001L), allowMetered = true) { phone })
+        val allowed = (job.run(scope, { null }) as RestoreJob.Run.Ended).state
+        assertEquals(RestoreStatus.DONE to 1, allowed.status to allowed.restored)
+        // Not allowed for this restore: it waits for the network, and nothing of the file is asked for.
+        assertTrue(job.begin(listOf(OriginalKit.id(2) to 3002L), allowMetered = false) { phone })
+        val gets = rig.server.requests("GET", "o/").size
+        assertEquals(RestoreStatus.PAUSED_NETWORK, (job.run(scope, { null }) as RestoreJob.Run.Ended).state.status)
+        assertEquals(gets, rig.server.requests("GET", "o/").size)
+        assertEquals(1, phone.publishes.size)
     }
 
     @Test
