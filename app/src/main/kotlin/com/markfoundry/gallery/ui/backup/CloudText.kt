@@ -143,6 +143,19 @@ object CloudText {
 
     const val CHARGING_TITLE = "Only while charging"
     const val CHARGING_SUMMARY = "Cloud backups wait for an unmetered network (usually Wi-Fi) and for the charger. Turn this off to back up on battery as well."
+
+    /** docs/DEDUP.md section 5: on by default, and only exact copies are skipped. */
+    const val DUPLICATES_TITLE = "Skip files already backed up"
+    const val DUPLICATES_SUMMARY = "Only identical files are skipped: one whose exact bytes are in the bucket already is not sent again."
+
+    /**
+     * Without Photo locations a backup sends, and so compares, the copy with the location blanked: a photo with no place still matches, one whose copy
+     * in the bucket has its place (stored while the permission was given, on any phone) does not. The page has no button for it, so none is named.
+     */
+    const val DUPLICATES_NO_LOCATIONS = "Without Photo locations, photos are compared with their place left out, so a photo whose copy in the bucket keeps its place is uploaded again."
+
+    /** The switch's line, with a second one while it is on and the Photo locations permission is missing. */
+    fun duplicatesSummary(on: Boolean, placesHidden: Boolean): String = if (on && placesHidden) "$DUPLICATES_SUMMARY\n$DUPLICATES_NO_LOCATIONS" else DUPLICATES_SUMMARY
     const val SHOW_CODE_ROW = "Show the recovery code"
     const val SHOW_CODE_SUMMARY = "Asks for your screen lock first"
     const val FORGET_TITLE = "Stop using this bucket"

@@ -502,7 +502,8 @@ class ParallelUploadsTest {
                 withdrawn = true
             }
         })
-        val r = engine(rig.target(s3 = client(live(), consent = consent), uploads = 3)).run(sources, control)
+        // Counts the requests its own consent let through: the list that "Skip files already backed up" reads asks the rig's, so it is off here.
+        val r = engine(rig.target(s3 = client(live(), consent = consent), uploads = 3, contents = null)).run(sources, control)
         assertEquals(BackupEnd.Cloud(CloudWhy.NOT_ALLOWED), r.end)
         assertTrue("withdrawn mid-run", allowedBefore > 0)
         assertEquals("no request asked after the withdrawal was let through", allowedBefore, allowed)

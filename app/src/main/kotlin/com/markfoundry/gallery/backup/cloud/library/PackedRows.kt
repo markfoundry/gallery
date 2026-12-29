@@ -92,6 +92,10 @@ class PackedRows internal constructor(
         return null
     }
 
+    /** Where the entry of every id of these rows can be read: each row's, then each older copy's. */
+    internal fun everyWhere(): List<Where> =
+        (0 until size).map { Where(id(it), segs[it], hashSegs[it]) } + olderOwner.indices.map { Where(hex(olderIds, it * ID), olderSegs[it], olderHashSegs[it]) }
+
     /** The older copies of the file of row [row], newest first. */
     internal fun olderWhere(row: Int): List<Where> {
         var lo = 0

@@ -424,7 +424,7 @@ private fun BackupPage(
                 }
                 item(key = "where") { GroupLabel("Where", Modifier.padding(top = Spacing.sm)) }
                 if (isCloud) {
-                    // The bucket is the destination: its name, its library, the switch that allows sending, the charger rule, the code and forgetting it.
+                    // The bucket is the destination: its name, its library, the switch that allows sending, the charger rule, skipping duplicates, the code and forgetting it.
                     val cloudRows = cloudRowCount(libraryRow)
                     val below = if (libraryRow) LIBRARY_ROWS else 0
                     item(key = "cloud-destination") {
@@ -490,11 +490,22 @@ private fun BackupPage(
                             RowContent(title = CloudText.CHARGING_TITLE, supporting = CloudText.CHARGING_SUMMARY) { SettingSwitch(cloud.chargingOnly, enabled = true, onChange = null) }
                         }
                     }
+                    item(key = "cloud-duplicates") {
+                        // Read by the next run: one that is going keeps what it started with.
+                        RowSurface(
+                            segmentShape(3 + below, cloudRows),
+                            onClick = { cloudState?.update { it.copy(skipDuplicates = !it.skipDuplicates) } },
+                            role = Role.Switch,
+                            semantics = { toggleableState = ToggleableState(cloud.skipDuplicates) },
+                        ) {
+                            RowContent(title = CloudText.DUPLICATES_TITLE, supporting = CloudText.duplicatesSummary(cloud.skipDuplicates, placesHidden)) { SettingSwitch(cloud.skipDuplicates, enabled = true, onChange = null) }
+                        }
+                    }
                     item(key = "cloud-code") {
                         NavRow(
                             title = CloudText.SHOW_CODE_ROW,
                             summary = CloudText.SHOW_CODE_SUMMARY,
-                            shape = segmentShape(3 + below, cloudRows),
+                            shape = segmentShape(4 + below, cloudRows),
                             onClick = {
                                 val km = context.getSystemService(KeyguardManager::class.java)
                                 val intent = km?.takeIf { it.isDeviceSecure }?.createConfirmDeviceCredentialIntent(CloudText.LOCK_PROMPT_TITLE, CloudText.LOCK_PROMPT_TEXT)
@@ -507,7 +518,7 @@ private fun BackupPage(
                         NavRow(
                             title = CloudText.FORGET_TITLE,
                             summary = CloudText.FORGET_SUMMARY,
-                            shape = segmentShape(4 + below, cloudRows),
+                            shape = segmentShape(5 + below, cloudRows),
                             onClick = {
                                 scope.launch {
                                     forgetLinks = ShareLinksText.stopUsingLine(withContext(Dispatchers.IO) { ShareStores.liveLinks(context) })
@@ -742,12 +753,12 @@ private fun BackupPage(
     }
 }
 
-private const val CLOUD_ROWS = 6
+private const val CLOUD_ROWS = 7
 
 /** The Cloud library's rows under the Destination when it is shown: the library, its Saved copies and Share links. */
 private const val LIBRARY_ROWS = 3
 
-/** The rows of the bucket's group: the six, and the Cloud library's under the Destination when it is shown. */
+/** The rows of the bucket's group: the seven, and the Cloud library's under the Destination when it is shown. */
 private fun cloudRowCount(libraryRow: Boolean) = if (libraryRow) CLOUD_ROWS + LIBRARY_ROWS else CLOUD_ROWS
 
 /** The recovery code again, after the screen lock was confirmed: with the details a new phone needs. It is read from the sealed file only now and not kept. */

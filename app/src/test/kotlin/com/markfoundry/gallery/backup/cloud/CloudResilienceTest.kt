@@ -361,6 +361,8 @@ class CloudResilienceTest {
 
     @Test
     fun theCheckIsMadeEveryFewDaysAndNotEveryRunAndAnOfflineCheckDoesNotEndTheRun() {
+        // Counts the listings of the run's own session: the list that "Skip files already backed up" reads lists `x/` once more (13.14), so it is off.
+        fun engine() = engine(rig.target(contents = null))
         val a = phone.add(1, size = 300)
         engine().run(listOf(a))
         fun lists() = rig.server.requests("GET").count { it.has("list-type") }
@@ -461,8 +463,9 @@ class CloudResilienceTest {
 
     @Test
     fun theRepositoryIsLookedAtOnceARunEvenWhenTheIndexCheckAndTheUploadsBothNeedIt() {
-        // A first run reads the index (due) and then uploads: both need the repository to be this phone's, and it is asked once.
-        val r = engine().run(listOf(phone.add(1, size = 400)))
+        // A first run reads the index (due) and then uploads: both need the repository to be this phone's, and it is asked once. The list that
+        // "Skip files already backed up" reads has a session of its own, which asks once more (13.14), so it is off here.
+        val r = engine(rig.target(contents = null)).run(listOf(phone.add(1, size = 400)))
         assertEquals(1, r.copied)
         assertEquals(1, rig.server.requests("GET", "repo.json").size)
         assertEquals(1, rig.server.requests("GET", "k").size)
@@ -932,7 +935,9 @@ class CloudResilienceTest {
     fun aPhoneClockAnHourOffIsCorrectedFromTheBucketsOwnTimeAndTheRunGoesOn() {
         rig.server.maxSkewMs = 15 * 60_000L
         rig.clockOffsetMs = -3_600_000L
-        val r = engine().run(listOf(phone.add(1, size = 300)))
+        // Counts the run's own session: the list that "Skip files already backed up" reads has a session of its own, whose first request is
+        // corrected the same way (13.14), so it is off here.
+        val r = engine(rig.target(contents = null)).run(listOf(phone.add(1, size = 300)))
         assertEquals(BackupEnd.Complete, r.end)
         assertEquals(1, r.copied)
         val format = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")

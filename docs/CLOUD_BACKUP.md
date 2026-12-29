@@ -626,7 +626,8 @@ confirm.
 
 ### 13.1 What was built
 
-- **A read-only session** (`library/CloudReader.kt`, made by `CloudSession.reader`, the one place that builds a `BucketGateway`): the saved choices,
+- **A read-only session** (`library/CloudReader.kt`, made by `CloudSession.reader` for the screens and by `CloudSession`'s `contentsFor` for a backup
+  run's list of what the bucket holds (13.14), both through `CloudSession.client`, the one place that builds a `BucketGateway`): the saved choices,
   secrets and the v1 reasons not to start, the consent read again before every request, **two tries per request** (`INTERACTIVE_TRIES`: one wait of
   a second or the bucket's `Retry-After`), the repository check once a session (`repo.json` newer than 1 refuses; `k` must open to this phone's
   master key; a missing `k` is a note, never a write), and a close that ends every request and wipes the keys when the screen's (or the run's)
@@ -1372,6 +1373,7 @@ row on the page could not be seen on a phone or an emulator in this round. Eithe
 | At once, one thread per upload | One at a time, on the run's own thread |
 |---|---|
 | The look for a file already in the bucket (`alreadyHas`: `HEAD`, the ranged read of its block) | The plan, the preflight, the check of the index against the bucket, the listing of `o/` |
+| With "Skip files already backed up", the file's hash and the look for an object with its bytes (13.14) | The read of the bucket's list for that (once a run), and a file that waits for its twin |
 | The thumbnail, the encryption and the hashes, the parts, Complete or the single `PUT`, the `HEAD` (threads named `backup-upload`, made for the run and ended with it) | Every ledger write (a row, a file left alone for its size) |
 | The journal entry and the segment every 200 files (both behind the index's own lock: one writer at a time) | The counts, the progress, the pacer between files, the words at the end |
 | | The segment at the end of the run (after every upload has ended) |
@@ -1671,3 +1673,169 @@ registrar, which the Stop has just stopped, so that cancel is never sent (harmle
 its instance, not its file: a make that finishes while the links page saves a change can lose one of the two (one lock per path would end it).
 For the owner: tier 1 is signed with the phone's own clock, not the gateway's corrected one (the creator's doc says otherwise); `BucketGateway`
 and `ModelGateway` still name the app in their user agents with a fixed word (the share gateway now uses `AppInfo.NAME`).
+
+### 13.14 Duplicates by content hash
+
+The design is `docs/DEDUP.md`; this is what was built, how it was checked, and what was not seen. A file whose exact bytes the bucket holds
+already (the same photo copied to a new phone, or in two folders of one phone) has another id (section 3), so until now it was uploaded again. A
+run to a bucket now **hashes each file before it is uploaded and, when the bucket's list names an object with those bytes, records the file as
+held by that object and sends nothing of it**. Nothing of the format changes: no new object kind, no new field, the ids, the container and the
+index rules are those of sections 3 to 5. A drive is not touched.
+
+**The switch.** "Skip files already backed up" on the cloud destination page, under "Only while charging": **on by default** (`CloudConfig.skipDuplicates`, `true` when the saved settings have no such key), with one line, "Only identical files are
+skipped: one whose exact bytes are in the bucket already is not sent again." While it is on and the app does not have the Photo locations
+permission, a second line says "Without Photo locations, photos are compared with their place left out, so a photo whose copy in the bucket keeps its place is uploaded again."
+(`CloudText.duplicatesSummary`). "Change" keeps it with the other rules a new setup keeps. Off, a run reads no list and hashes nothing: every
+file goes as before.
+
+**The list of what the bucket holds.** Read once a run, after the preflight and the check of section 5, only when the switch is on and there is
+something to upload. It is the cloud library's own reader (13.1): `LibraryIndex` over the
+saved segments in `no_backup/cloud-library`, which the screens share, so only segments it has not seen are fetched (a `ListObjectsV2` of `x/`
+and the new ones), over a read-only session of its own (`CloudReader`, two tries a request, its own copy of the keys, wiped when it is closed),
+closed once the list is read and again when the run ends. From the merged entries (`CloudEntry.merge`: the latest wins, so a hash written later
+is kept) it keeps, packed and sorted, each object's hash, id and size (`ContentIds`, 72 bytes an object: about 7 MB for 100,000). **A list that
+is not read whole now** (offline, on mobile data, a bucket that does not answer or refuses, a segment that cannot be fetched, a Stop) gives no
+map, and the run uploads every file as before: it is read before the first upload starts, so the run waits for that read alone (two tries a
+request, ended by a Stop), never for a list it cannot get, and never fails for it. An entry with no hash (rebuilt from an object's
+own block, section 5) is never added, so it never matches.
+
+**Where the hashing runs.** On the upload's own thread, in its slot (13.11), after the look for the file by its id (`alreadyHas`) and before
+anything of it is made or sent (no thumbnail, no part, no `PUT`): a duplicate costs one read of the file and, when the run has no listing, a
+`HEAD` of the object that holds its bytes, besides the look for its own id that every file has. SHA-256 is
+streamed through a 1 MiB buffer of that slot's (made when it is first needed and kept for the run, so **at most N MiB more**: 3 MiB at three
+uploads, the worst case of 13.11 becomes about N x 11.3 MiB). Stop, the system's time limit and the Vault hold are looked at before each 1 MiB
+read: the file is closed and nothing of it is kept or recorded, and the run ends as for a stop during an upload. The pacer is asked after each
+file, a duplicate included, as for any other file. A file that is uploaded is read twice (once for its hash, once for the upload); how long the
+hash takes on a phone was not measured.
+
+**When a hash is trusted.** Only for the file as the plan has it: the bytes read must be exactly the plan's size, and the library
+(`SourceReader.stat`: MediaStore's size, `DATE_MODIFIED` and `GENERATION_MODIFIED`) must give the plan's size and time once the bytes are read,
+**with the generation it gave before the read**, which moves on once MediaStore sees a write: a file touched after the plan was made, or written over in
+place with the same size and time while it is read, is not trusted, and goes as before. **A hash is kept for the run only**, by the file's key (the keys of one run are its own), so a file that
+waits for its twin is not read again, and it is used again only while the library still gives that size, time and generation. **The ledger keeps
+no hash.** A first build kept one between runs (by key, size and time); the review found three ways it could answer for other bytes (a file
+written over in place after an upload cut short, a file queued again after its object was lost, a key another file of the same name takes
+over), and the rules that make a kept hash safe (none from an upload that did not finish, none for a file queued again) leave no case where one
+would be read. So the table and the schema change were removed: a file pending again is read again. A file the library cannot say the size,
+time and generation of, or that cannot be read, goes as before. **What is hashed is what the upload sends**: with the Photo locations permission
+the file's own bytes, without it the copy with the location blanked (the owner's decision). An index `h256` is always the hash of what was sent,
+so a match still means the bucket holds exactly what the upload would store: copies on this phone and in one run are skipped either way, and an
+photo whose copy in the bucket keeps its place (stored while the permission was given, on any phone) is not matched by a run without it; a photo
+with no place gives the same bytes either way and still matches (the switch's second line).
+
+**A match.** The hash's objects (the smallest id first) are taken only if the size is the file's, the object is not one the check of section 5
+found lost, and **it is seen whole now**: the length the `o/` listing gives when the run has one (a first use, the weekly check), else a `HEAD`
+of the exact length, as an upload's own row waits for its `HEAD` (section 7). A `HEAD` that fails or is refused means no match and the file is
+uploaded; a bucket that cannot be used at all ends the run as an upload's request would. The file's ledger row is then
+`BackupRecord(key, size, modified, "o/<that id>")`: **the shape the restore already writes for a photo it found on the phone by its bytes**
+(13.4), so no new ledger state. Every reader of the ledger takes it as backed up by that object: the next run's plan (`isThere`), the photo
+marks and counts (`BackupStatus`), "already on this phone" (`LocalMatch` by the row's object), the copies on this phone of a photo. No index
+entry is written for it (the bucket's list names the first copy only, so the library shows that copy's name, folder and dates). **A file whose
+own object the check found lost is uploaded under its own id** even when another object holds its bytes, which puts the loss right. **An
+object this run started to write is never taken on the list's word**: the list was read before the run, and a file written over in place keeps
+its id, so its object may now hold other bytes than the list says (a twin of the old bytes was recorded as held by it, for good, until this
+was fixed after the second review); only this run's own uploads, by the hash of what they sent, answer for it.
+
+**A moved file** (another folder, the same bytes) has a new key and so a new id: it is skipped as a duplicate of its old object, nothing is
+uploaded, and its new row names that object. The old row stays in the ledger (only Free up space forgets rows), which misleads no reader: the
+plan, the marks and the copies on this phone go by the files the library has. The bucket's entry keeps the old folder, so the cloud library shows
+the file there and **a restore puts it back in its old folder**. A move into a blurred folder leaves that entry unblurred (on main the old entry
+stays unblurred too, beside a new blurred one).
+
+**Two identical files in one run.** The first to be hashed claims the hash and is uploaded. A second one, hashed while the first is in flight,
+**gives its slot back** and waits on the run's thread, so twins never hold the slots; when the first ends, whatever became of it, its waiters
+go back into the plan in their place and are asked again (their hash is kept: no second read). If it was uploaded they find it: this run's
+uploads are looked up by **the SHA-256 of the bytes that were sent** (taken by the commit, never the hash read before), so a file edited between
+its hash and its upload never vouches for a twin. If it failed, the next one claims the hash and goes itself.
+
+**When the object goes.** A duplicate row counts as backed up only while its object does: the check of section 5 that finds an object missing
+or the wrong length marks it lost, and every row that names it (the file's own and every duplicate's) is queued again by the next run's plan
+(`isThere` refuses a row whose object is lost). A queued duplicate does not take the lost object again: it finds another whole copy, or is
+uploaded under its own id. The photo marks show such files as not backed up as soon as the check has run.
+
+**Free up space.** It deletes only for a drive: for a bucket it refuses (`FreeUpRefusal.CLOUD_DESTINATION`) before it reads a ledger row, and it
+reads only rows of a drive (`saf:`). So **no file is ever deleted on the strength of a duplicate row**, and a test fails if a bucket is ever
+let through. A cloud Free up space, if one is built, must verify each row's object (a `HEAD` of the exact length) whatever made the row; that is
+the owner's decision.
+
+**The words.** The closing words gain one sentence: "1 file was already in the bucket and was skipped (3.0 KB)." or "N files were already in
+the bucket and were skipped (X GB).", after the rest (a clean ending whose words would otherwise say nothing says "Backed up" with it). The
+count and the bytes are kept with the ending (`BackupOutcome`: `dups`, `dupBytes`; an ending from before reads 0), so the card says it after a
+restart. A duplicate counts as a file done in the progress, and not as one still to do. The worker's log line adds the count, never a name.
+
+**Privacy.** Nothing new is sent and nothing new is stored in the bucket or on the phone: the list is the one the library already reads, and a
+`HEAD` asks the user's own bucket. When the run has no listing, that `HEAD` of the matched object, with nothing uploaded after it, lets the
+provider tell that a new file of this phone is a copy of that object (PRIVACY.md says so).
+
+**What the JVM tests check** (`DuplicatesTest`, the real engine, target, client and library index against the signature-checking fake bucket, at
+three uploads unless said; `LibraryContentsTest`, `ContentIdsTest`, `DuplicateOnThisPhoneTest`; one test each in `BackupStatusTest`,
+`FreeUpRulesTest`, `CloudSessionWiringTest`, `CloudTextTest`, `CloudConfigTest`, `BackupOutcomeTest`, and the words in `BackupMessagesTest`):
+
+- a duplicate across runs: no object, no thumbnail, one `HEAD` of the object it names, one read for its hash, no index entry, the words, and a
+  next run that reads nothing; a new phone with the same files uploads none, and one listing answers for all of them (no `HEAD`);
+- three identical files at three uploads: the first one's `PUT` is held until another file is in, which only happens if the two that wait gave
+  their slots back; one object and one thumbnail for the three; a twin whose first copy fails is uploaded itself;
+- an object the weekly check finds lost: its duplicate is queued again, read again for its hash and uploaded under its own id; still queued
+  in a later run that has no listing, with no `HEAD` of the lost object; one written over in place before the loss is not taken for a copy of
+  its old bytes that another phone keeps; a file whose own object is lost is uploaded under its own id though another copy is there;
+- a missing or cut object found by its `HEAD` at the match: the file is uploaded;
+- a file touched after the plan was made; a file written over while it is hashed (in place with the same size and time, and a minute newer), while it waits for its twin (in place,
+  and bigger and newer), between its hash and its upload (the uploading twin, in place: its twin is uploaded under its own id), after a failed
+  upload, and after it was recorded as a duplicate: never taken for the old bytes, hashed again;
+- a key another file takes over (the same folder, name, size and time, after the first file's upload failed and another phone stored its
+  bytes): the new file is read for itself;
+- without Photo locations: two copies on the phone make one object holding the blanked copy, a third is skipped the next run, and an original
+  stored by a phone with the permission is not matched; the switch's line with and without the permission, word for word;
+- a lost ledger: read and hashed again, the same duplicates found, no new object and no new `PUT`;
+- a Stop while a file is hashed: one open, one close, one read of 1 MiB, nothing recorded, nothing sent;
+- a list that cannot be read now (offline, and a new segment that fails), with an older list saved: every file uploaded as before, none
+  hashed;
+- an entry without a hash never matches; the switch off reads no list and hashes nothing; a file whose size and time the library cannot say
+  is uploaded as before; the switch's line with and without the permission;
+- the library's map equals what `CloudIndex` reads (replaced segments, rebuilt entries, a later hash, older copies), a second read fetches
+  only new segments, and each read closes its session;
+- two rows naming one object both become "not backed up" when it is lost; a duplicate on a restored phone is "already on this phone" from the
+  ledger alone; Free up space refuses a bucket.
+
+**Mutations.** Each made once on a copy and put back. First build: eighteen; fifteen were caught at once and three (a lost row believed and a
+lost object taken, in the runs after the check, and a saved list used when the new one cannot be read) once their tests were added. After the
+review, eighteen on the build as it is: no generation compare after the read, no size and time compare after it, a hash of this run trusted
+without its generation, a twin's waiters recorded as its duplicates once it is copied (the review's F2), no Photo locations line, no lost-own-id
+check, no lost-object check, no "whole" check, no `HEAD` without a listing, no Stop in the hash loop, no claim, waiters never put back, no in-run
+map, a duplicate row naming its own id, a lost row believed, the switch ignored, a list not read now used, Free up space letting a bucket
+through. All eighteen are caught; the size and time compare only once the test of a file touched after the plan was added. Two more stand for
+what was removed or never built: a hash kept across runs and trusted on size and time (the first build's rule), run against each of the four
+tests of a file read again (after a loss, after a failed upload and a rewrite, a key another file takes over, the weekly loss), fails each one
+alone; and this run's uploads looked up by the hash asked about rather than the one sent (the review's other F2 refactor) fails the test of the
+uploading twin written over. After the second review, on the merged build, twenty-eight runs in one sweep, all caught: the twenty above (the cross-run
+cache once against each of its four tests) and five for guards that had no test before: an id this run writes taken on the list's word (the reviewer's probe, kept as a test), a listing's length
+taken as presence, a failed `HEAD` of the holder taken as a match, the Vault hold ignored during a hash, and this run's map filled before the
+commit's length check. The guard that puts a waiter back when its twin ended first is still not mutated (no test can set the order). Checks that could
+never change an outcome were removed: the hasher's originals check and the engine's (the same bytes are hashed either way now), a lost object
+among this run's uploads (whole by their commit's `HEAD`), and a plan check before the read (the one after it decides).
+
+**The cloud suite with the switch on.** `CloudRig.target` reads the list by default, as a phone does, so every cloud test runs with "Skip files
+already backed up" on at three uploads: 938 tests (`backup.cloud` and `ui.cloudlib`), all green; when it was first turned on, the only
+failures were counts. Four count
+the run's own requests and keep the switch off, each with a comment: the phone-clock test (the list's session has a first request of its own,
+corrected the same way), the weekly-check test (one more `ListObjectsV2` of `x/`), the repository test (the list's session reads `repo.json`
+and `k` once more) and the consent-withdrawn test (the list's session asks the rig's consent, not the test's). So a run with the switch on costs,
+besides the list's new segments, one `repo.json`, one `k` and one listing of `x/` more than before.
+
+**Left as they are (review, low priority).** A new file is read twice even when no entry of its size exists (hashing only a file whose exact
+size is in the map, or that two pending files share, would save that read). A twin whose look comes just before the first one's commit fills
+this run's map, and claims after the first one let go, uploads a second copy (no loss). A waiter left when the run's loop ends would end the run
+as Complete; it cannot happen today. The list is decrypted and parsed twice (once to merge, once for the map), without the run's Stop, and stays
+referenced by the target for the run. One object backs many files: a delete in the provider's console takes away every file recorded as held by
+it, on every phone, until its weekly check (DEDUP.md section 4). A duplicate row is not checked against its object's content again: if the
+first phone writes that object again with other bytes, another phone's row still names it (DEDUP.md section 4, for the owner). The run keeps the
+hash of every file it read, though only a file that waits for its twin needs it (about 17 MB at 100,000 files). The guard that puts a waiter back
+when its twin ended first has no test: the order of the two endings cannot be set from a test without a hook into the run's thread.
+
+**What was not seen.** No phone, no emulator, no real bucket: the switch row and its second line were not seen on a screen, and no run against
+real files was made. The ledger is as on main (schema 2), so no upgrade is needed. The tests prove the generation rule with a fake that moves
+the generation at every write; that MediaStore's `GENERATION_MODIFIED` moves when a file is written over in place keeping its size and time is a
+device check (write such a file, read the column before and after). A write MediaStore has not seen yet when the hash is checked is the same
+window main has, which uploads then and records the same size and time.
+**No saving is claimed**: how many of the owner's files match (DEDUP.md section 7), how long hashing takes on a phone and how long a new phone's
+first read of a big list takes are known only after a real run.

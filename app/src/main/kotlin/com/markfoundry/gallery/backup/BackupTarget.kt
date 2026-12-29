@@ -170,6 +170,19 @@ interface KeyedTarget : BackupTarget {
     val uploadMemoryBudget: Long get() = Long.MAX_VALUE
 
     /**
+     * Asked once a run, after the preflight and before the first upload (docs/DEDUP.md): the destination reads what it holds by content. False when it
+     * cannot now or is not to ("Skip files already backed up" off): no file is hashed, and every file is uploaded as before. Must not throw.
+     */
+    fun readContents(): Boolean = false
+
+    /**
+     * The ledger path of an object of the destination that holds exactly [source]'s bytes, whose SHA-256 is [sha256], and that is seen whole now (the
+     * length a listing or a `HEAD` gives is the one those bytes make), or null: then [source] is uploaded. Asked from the uploads' threads. Throws as
+     * [alreadyHas] does.
+     */
+    fun holderOf(source: BackupSource, sha256: String): String? = null
+
+    /**
      * The engine ended the run while uploads were in flight (the pacer, the Vault hold, a run-ending answer to another upload): with [on] true every
      * request in flight ends as a Stop would; false once every upload has ended, so the end of the run ([finishRun]) still reaches the destination.
      */
@@ -179,7 +192,16 @@ interface KeyedTarget : BackupTarget {
 /** Reads a file of this phone. Null when it cannot be read now. Backup only ever reads. */
 fun interface SourceReader {
     fun open(source: BackupSource): InputStream?
+
+    /** What the library says of [source]'s file now, or null when it cannot say: a file is hashed only when it can. */
+    fun stat(source: BackupSource): FileStat? = null
 }
+
+/**
+ * What the library says of a file now: its size, its modified time (in milliseconds, as [BackupSource.modifiedMs]) and MediaStore's
+ * `GENERATION_MODIFIED`, which moves on once MediaStore sees a write, so a file written over with the same size and time is told apart.
+ */
+data class FileStat(val sizeBytes: Long, val modifiedMs: Long, val generation: Long)
 
 /** What the ledger keeps between runs, per destination. SQLite on the phone, memory in tests. */
 interface BackupLedger {

@@ -88,6 +88,9 @@ data class BackupResult(
     val lost: Int = 0,
     /** Index segments of a bucket that cannot be read, or whose numbers no segment carries: the list of what is in the bucket is incomplete (the files are not necessarily gone). */
     val damaged: Int = 0,
+    /** Files a bucket held the bytes of already, recorded as held by that object and not uploaded (docs/DEDUP.md), and their size. */
+    val duplicates: Int = 0,
+    val duplicateBytes: Long = 0,
 )
 
 /**
@@ -148,7 +151,7 @@ class BackupEngine(
         var tooBigFrom = Long.MAX_VALUE
 
         fun result(end: BackupEnd): BackupResult {
-            val remaining = (jobs.size - t.copied - t.already - t.failed - t.skipped).coerceAtLeast(0)
+            val remaining = (jobs.size - t.copied - t.already - t.failed - t.skipped - t.duplicates).coerceAtLeast(0)
             if (t.copied > 0 || end == BackupEnd.Complete) {
                 try {
                     ledger.setLastRun(target.id, BackupRun(now(), t.copied, t.bytes, t.failed, complete = end == BackupEnd.Complete))
@@ -156,7 +159,7 @@ class BackupEngine(
                     // The run's own ending is what counts; the line "Last backup" waits for room.
                 }
             }
-            return BackupResult(end, t.copied, t.already, t.failed, t.bytes, remaining, t.skipped, keyed?.lostCount() ?: 0, keyed?.damagedCount() ?: 0)
+            return BackupResult(end, t.copied, t.already, t.failed, t.bytes, remaining, t.skipped, keyed?.lostCount() ?: 0, keyed?.damagedCount() ?: 0, t.duplicates, t.duplicateBytes)
         }
 
         try {
@@ -194,8 +197,9 @@ class BackupEngine(
             // and turns out to be another picture needs room too, which the first check could not count.
             var stillNeeded = needed
 
+            // A file skipped as a duplicate moves the bar as far as one copied.
             fun report(current: String, partial: Long = 0) =
-                control.progress(BackupProgress(t.done, jobs.size, t.bytes + partial, needed, current))
+                control.progress(BackupProgress(t.done, jobs.size, t.bytes + t.duplicateBytes + partial, needed, current))
 
             fun leaveAlone(s: BackupSource) {
                 ledger.skip(target.id, BackupSkip(s.key, s.sizeBytes, s.modifiedMs, BackupSkip.TOO_BIG, now()))
@@ -203,13 +207,17 @@ class BackupEngine(
             }
 
             if (keyed != null) {
-                // A bucket: several files at once, each recorded by this thread once it is in the bucket (docs/CLOUD_BACKUP.md 13.11).
+                // A bucket: several files at once, each recorded by this thread once it is in the bucket (docs/CLOUD_BACKUP.md 13.11), and a file
+                // whose bytes it holds already recorded as held by that object, with nothing uploaded (13.14).
+                val hasher = if (toCopy.isNotEmpty() && keyed.readContents()) ContentHasher(reader) else null
                 val uploads = KeyedUploads(
                     keyed, control, t, ::report,
                     copy = { s, shared, buf, partial -> copyFile(Job(s, Dir(emptyList()), s.name, check = false), shared, buf, partial) },
                     record = { s -> ledger.record(target.id, BackupRecord(s.key, s.sizeBytes, s.modifiedMs, keyed.pathFor(s), now())) },
                     leaveAlone = ::leaveAlone,
                     chunk = CHUNK,
+                    hasher = hasher,
+                    recordDuplicate = { s, path -> ledger.record(target.id, BackupRecord(s.key, s.sizeBytes, s.modifiedMs, path, now())) },
                 )
                 return result(uploads.run(jobs.map { it.source }))
             }

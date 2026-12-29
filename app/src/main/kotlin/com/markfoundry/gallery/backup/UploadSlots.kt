@@ -26,6 +26,17 @@ internal class UploadSlots(private val slots: Int, private val memoryBudget: Lon
         (if (w.small) small else big).addLast(w)
     }
 
+    /**
+     * The file at plan position [index] waits again, in the plan's order among the files of its kind: it gave its slot back to wait for an identical file
+     * in flight (docs/CLOUD_BACKUP.md 13.14), which has ended.
+     */
+    fun putBack(index: Int, size: Long, memory: Long) {
+        val w = Waiting(index, size < smallBelow, memory)
+        val lane = if (w.small) small else big
+        val at = lane.indexOfFirst { it.index > index }
+        if (at < 0) lane.addLast(w) else lane.add(at, w)
+    }
+
     /** The plan position of the file to start now (counted as running from now), or null when none may start. */
     fun take(): Int? {
         if (running.size >= slots) return null

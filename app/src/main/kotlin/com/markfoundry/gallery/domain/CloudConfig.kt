@@ -42,6 +42,8 @@ data class CloudConfig(
     val chargingOnly: Boolean = true,
     /** At most how much the cloud library's saved copies take on this phone (1, 2, 5 or 10 GB); 0, or anything else: the default, 2 GB (`CachePolicy.capOrDefault`). */
     val savedCapBytes: Long = 0,
+    /** "Skip files already backed up" (on by default): a file whose exact bytes the bucket holds is not uploaded again (docs/DEDUP.md). */
+    val skipDuplicates: Boolean = true,
 ) {
     val configured: Boolean get() = host.isNotEmpty() && bucket.isNotEmpty() && region.isNotEmpty()
 
@@ -66,6 +68,7 @@ data class CloudConfig(
         .put("consentBucket", consentBucket)
         .put("chargingOnly", chargingOnly)
         .put("savedCapBytes", savedCapBytes)
+        .put("skipDuplicates", skipDuplicates)
         .toString()
 
     companion object {
@@ -83,6 +86,7 @@ data class CloudConfig(
                 consentBucket = o.optString("consentBucket"),
                 chargingOnly = o.optBoolean("chargingOnly", true),
                 savedCapBytes = o.optLong("savedCapBytes", 0),
+                skipDuplicates = o.optBoolean("skipDuplicates", true),
             )
         }
     }

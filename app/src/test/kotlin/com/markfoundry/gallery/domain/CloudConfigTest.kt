@@ -13,7 +13,7 @@ class CloudConfigTest {
     fun aConfigRoundTripsAndKeepsNoSecret() {
         val json = config.withConsent(true).toJson()
         assertEquals(config.withConsent(true), CloudConfig.fromJsonObject(JSONObject(json)))
-        assertEquals(setOf("version", "provider", "host", "region", "bucket", "prefix", "consentHost", "consentBucket", "chargingOnly", "savedCapBytes"), JSONObject(json).keys().asSequence().toSet())
+        assertEquals(setOf("version", "provider", "host", "region", "bucket", "prefix", "consentHost", "consentBucket", "chargingOnly", "savedCapBytes", "skipDuplicates"), JSONObject(json).keys().asSequence().toSet())
         assertEquals(CloudConfig(), CloudConfig.fromJsonObject(null))
         assertTrue("charging only is on unless it was turned off", CloudConfig.fromJsonObject(JSONObject("{}")).chargingOnly)
     }
@@ -24,6 +24,15 @@ class CloudConfigTest {
         assertEquals(five, CloudConfig.fromJsonObject(JSONObject(five.toJson())))
         assertEquals(0L, CloudConfig.fromJsonObject(JSONObject("{}")).savedCapBytes)
         assertEquals(0L, CloudConfig.fromJsonObject(JSONObject("""{"savedCapBytes":"many"}""")).savedCapBytes)
+    }
+
+    @Test
+    fun skippingFilesAlreadyBackedUpIsOnUnlessItWasTurnedOffAndRoundTrips() {
+        assertTrue(CloudConfig().skipDuplicates)
+        assertTrue("a file from before the switch has it on", CloudConfig.fromJsonObject(JSONObject("{}")).skipDuplicates)
+        val off = config.copy(skipDuplicates = false)
+        assertEquals(off, CloudConfig.fromJsonObject(JSONObject(off.toJson())))
+        assertFalse(CloudConfig.fromJsonObject(JSONObject(off.toJson())).skipDuplicates)
     }
 
     @Test
