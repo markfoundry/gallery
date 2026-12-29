@@ -1,5 +1,5 @@
 {
-  "about": "What a format 2 writer writes for one id (docs/CLOUD_DELETE.md section 3.7): action delete, eraseNow, putBack or upload over the view of segments, at the phone's and the bucket's clocks (the writer clock is the bucket's); hold in days for a delete; seen is the winning tombstone the user saw (Erase now, put back); wrote is the tombstone a delete row recorded before a kill; kept says this phone's purge kept the due id. expect is write (the line's fields) or skip (a reason). Integers are decimal strings. Written by hand.",
+  "about": "What a format 2 writer writes for one id (docs/CLOUD_DELETE.md section 3.7): action delete, eraseNow, putBack or upload over the view of segments, at the phone's and the bucket's clocks (the writer clock is the bucket's); hold in days for a delete; seen is the winning tombstone the user saw (Erase now, put back); wrote is the tombstone a delete row recorded before a kill; kept says this phone's purge kept the due id for that tombstone (a put back or an Erase now of an id due for a whole day needs it). expect is write (the line's fields) or skip (a reason). Integers are decimal strings. Written by hand.",
   "cases": [
     {
       "name": "delete: the bucket clock, not a phone that is ahead",
@@ -369,6 +369,26 @@
       "expect": {"skip":"alreadyDue"}
     },
     {
+      "name": "Erase now: a due id this phone's purge kept gets a later tombstone",
+      "action": "eraseNow",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":2500}"
+        ]
+      ],
+      "phone": "86402500",
+      "bucket": "86402500",
+      "seen": {"at":"2000","pa":"2500"},
+      "kept": true,
+      "expect": {"write":{"kind":"tombstone","at":"86402500","pa":"86402500"}}
+    },
+    {
       "name": "Erase now: it would be one below the largest 64-bit integer",
       "action": "eraseNow",
       "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -514,7 +534,7 @@
       "expect": {"skip":"changed"}
     },
     {
-      "name": "put back: a due id this phone's purge did not keep",
+      "name": "put back: due for less than a day (the purge's day of grace): written",
       "action": "putBack",
       "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "segments": [
@@ -527,13 +547,51 @@
           "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":2500}"
         ]
       ],
-      "phone": "3000",
-      "bucket": "3000",
+      "phone": "86402499",
+      "bucket": "86402499",
+      "seen": {"at":"2000","pa":"2500"},
+      "expect": {"write":{"kind":"entry","at":"86402499","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111","rb":false}}
+    },
+    {
+      "name": "put back: the day of grace is judged by the bucket clock, not a phone that is ahead",
+      "action": "putBack",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":2500}"
+        ]
+      ],
+      "phone": "900000000",
+      "bucket": "86402499",
+      "seen": {"at":"2000","pa":"2500"},
+      "expect": {"write":{"kind":"entry","at":"86402499","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111","rb":false}}
+    },
+    {
+      "name": "put back: due for a whole day and not kept by this phone's purge",
+      "action": "putBack",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":2500}"
+        ]
+      ],
+      "phone": "86402500",
+      "bucket": "86402500",
       "seen": {"at":"2000","pa":"2500"},
       "expect": {"skip":"notHeld"}
     },
     {
-      "name": "put back: a due id this phone's purge kept",
+      "name": "put back: due for a whole day and kept by this phone's purge",
       "action": "putBack",
       "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "segments": [
@@ -546,11 +604,11 @@
           "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":2500}"
         ]
       ],
-      "phone": "3000",
-      "bucket": "3000",
+      "phone": "86402500",
+      "bucket": "86402500",
       "seen": {"at":"2000","pa":"2500"},
       "kept": true,
-      "expect": {"write":{"kind":"entry","at":"3000","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111","rb":false}}
+      "expect": {"write":{"kind":"entry","at":"86402500","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111","rb":false}}
     },
     {
       "name": "put back: no entry to write",
@@ -620,6 +678,24 @@
         ]
       ],
       "phone": "1000",
+      "bucket": "1000",
+      "expect": {"write":{"kind":"entry","at":"2001"}}
+    },
+    {
+      "name": "an upload for an id with a tombstone takes the bucket clock, not a phone that is ahead",
+      "action": "upload",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":2000}"
+        ]
+      ],
+      "phone": "9000",
       "bucket": "1000",
       "expect": {"write":{"kind":"entry","at":"2001"}}
     },

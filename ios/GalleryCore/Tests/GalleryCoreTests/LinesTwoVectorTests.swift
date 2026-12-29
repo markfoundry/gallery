@@ -163,11 +163,13 @@ final class LinesTwoVectorTests: XCTestCase {
             let phone = try XCTUnwrap(Int64(c.phone), c.name)
             let w = try XCTUnwrap(Int64(c.bucket), c.name)
             let tomb = { (s: Seen?) in s.map { Tombstone(id: c.id, atMs: Int64($0.at)!, purgeAfterMs: Int64($0.pa)!) } }
+            // A case's `kept` is the purge's record under the tombstone the user saw.
+            let kept = c.kept == true ? tomb(c.seen) : nil
             let got: FormatTwoWriter.Write
             switch c.action {
             case "delete": got = FormatTwoWriter.delete(c.id, in: read, writerClock: w, holdDays: c.hold ?? 0, wrote: tomb(c.wrote))
-            case "eraseNow": got = FormatTwoWriter.eraseNow(c.id, in: read, writerClock: w, seen: try XCTUnwrap(tomb(c.seen), c.name))
-            case "putBack": got = FormatTwoWriter.putBack(c.id, in: read, writerClock: w, seen: try XCTUnwrap(tomb(c.seen), c.name), kept: c.kept ?? false)
+            case "eraseNow": got = FormatTwoWriter.eraseNow(c.id, in: read, writerClock: w, seen: try XCTUnwrap(tomb(c.seen), c.name), kept: kept)
+            case "putBack": got = FormatTwoWriter.putBack(c.id, in: read, writerClock: w, seen: try XCTUnwrap(tomb(c.seen), c.name), kept: kept)
             case "upload":
                 let at = FormatTwoWriter.entryAt(c.id, in: read, writerClock: w, phone: phone)
                 XCTAssertEqual(at.map(String.init), c.expect.write?.at, c.name)
