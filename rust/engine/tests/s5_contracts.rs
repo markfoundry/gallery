@@ -67,3 +67,11 @@ fn the_kept_folder_replaces_whole_and_a_delete_of_nothing_is_fine() {
     keep.delete("f".to_owned()).unwrap();
     assert_eq!(keep.read("f".to_owned()).unwrap(), None);
 }
+
+#[test]
+fn a_header_printed_for_debugging_shows_its_name_never_its_value() {
+    let value: String = std::iter::repeat_n('q', 9).collect();
+    let shown = format!("{:?}", gcb_engine::ports::Header::new("x-owner", &value));
+    assert!(shown.contains("x-owner") && shown.contains("value_bytes: 9"), "{shown}");
+    assert!(!shown.contains(&value), "the value is never printed");
+}
