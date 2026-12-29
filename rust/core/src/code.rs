@@ -35,7 +35,8 @@ pub fn normalize(input: &str) -> Zeroizing<String> {
     )
 }
 
-/// The secret of a typed code. A correct Vault code is told apart ([`Error::VaultCode`]); checksums are compared in constant time.
+/// The secret of a typed code. A correct Vault code without a `\r` is told apart ([`Error::VaultCode`]); checksums are compared in
+/// constant time.
 pub fn parse(input: &str) -> Result<CodeBytes> {
     let clean = normalize(input);
     if let Some(bad) = clean.chars().find(|c| !c.is_ascii() || value_of(*c as u8).is_none()) {
@@ -62,7 +63,9 @@ pub fn parse(input: &str) -> Result<CodeBytes> {
     raw.copy_from_slice(head);
     if same(check, &checksum(b"gcb1/recovery-check", &raw)) {
         Ok(raw)
-    } else if same(check, &checksum(b"pv1/recovery-check", &raw)) {
+    } else if !input.contains('\r') && same(check, &checksum(b"pv1/recovery-check", &raw)) {
+        // As the app tells a Vault code apart: only when the Vault's own reading takes the input, and that reading drops no `\r` (Kotlin's
+        // RecoveryCode.normalize), so a Vault code pasted with Windows line ends is a wrong checksum, not a Vault code.
         Err(Error::VaultCode)
     } else {
         Err(Error::CodeChecksum)

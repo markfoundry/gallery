@@ -314,8 +314,9 @@ pub fn seal_key_object(code_secret: &[u8; 16], master: &[u8; 32]) -> Result<Vec<
     seal(code_secret, KIND_KEY, &NO_ID, &plain, None)
 }
 
-/// M from `k`. A plaintext that is not 33 bytes starting 0x01 is refused, and so is a key of zeros (section 7).
-pub fn open_key_object(code_secret: &[u8; 16], bytes: &[u8]) -> Result<Key> {
+/// M from `k` as the app's CloudRepo.unwrapMaster reads it: a plaintext that is not 33 bytes starting 0x01 is refused, a key of zeros is
+/// returned as it is (the app's callers refuse it as an empty key: a setup an older build cut short).
+pub fn unwrap_master(code_secret: &[u8; 16], bytes: &[u8]) -> Result<Key> {
     let plain = Zeroizing::new(open_small(code_secret, KIND_KEY, &NO_ID, bytes)?);
     let damaged = Error::Damaged("not a key object of this version");
     let (version, m) = plain.split_first().ok_or(damaged)?;
@@ -324,6 +325,12 @@ pub fn open_key_object(code_secret: &[u8; 16], bytes: &[u8]) -> Result<Key> {
         return Err(damaged);
     }
     key.copy_from_slice(m);
+    Ok(key)
+}
+
+/// M from `k`. A plaintext that is not 33 bytes starting 0x01 is refused, and so is a key of zeros (section 7).
+pub fn open_key_object(code_secret: &[u8; 16], bytes: &[u8]) -> Result<Key> {
+    let key = unwrap_master(code_secret, bytes)?;
     if key.iter().all(|b| *b == 0) {
         return Err(Error::Damaged("a key of zeros"));
     }

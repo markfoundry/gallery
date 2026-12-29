@@ -65,6 +65,10 @@ fn kind4_the_key_object_opens_and_reseals_byte_for_byte() {
     let mut wrong = secret();
     wrong[0] ^= 1;
     assert_eq!(container::open_key_object(&wrong, &k), Err(Error::Tag));
+    // A key of zeros: the core's own reader refuses it; unwrap_master, the app's reading behind the bindings, returns it.
+    let zeros = container::seal_key_object(&secret(), &[0u8; 32]).unwrap();
+    assert_eq!(container::open_key_object(&secret(), &zeros), Err(Error::Damaged("a key of zeros")));
+    assert_eq!(*container::unwrap_master(&secret(), &zeros).unwrap(), [0u8; 32]);
 }
 
 #[test]

@@ -16,11 +16,11 @@ pub fn seal_key_object(code_raw: Vec<u8>, master: Vec<u8>) -> Result<Vec<u8>, Ff
     Ok(container::seal_key_object(&*code_raw_of(code_raw)?, &master)?)
 }
 
-/// M from `k` (a copy the caller wipes). A wrong code is [`FfiError::Tag`]; a plaintext that is not a version 1 key, or a
-/// key of zeros, is [`FfiError::Damaged`].
+/// M from `k` (a copy the caller wipes), as Kotlin's CloudRepo.unwrapMaster. A wrong code is [`FfiError::Tag`]; a plaintext that
+/// is not a version 1 key is [`FfiError::Damaged`]; a key of zeros is returned as it is, and the caller refuses it (CloudRepo.usable).
 #[cfg_attr(feature = "uniffi", uniffi::export)]
 pub fn open_key_object(code_raw: Vec<u8>, sealed: Vec<u8>) -> Result<Vec<u8>, FfiError> {
-    Ok(container::open_key_object(&*code_raw_of(code_raw)?, &sealed)?.to_vec())
+    Ok(container::unwrap_master(&*code_raw_of(code_raw)?, &sealed)?.to_vec())
 }
 
 /// repo.json's `check` for this code, base64url.

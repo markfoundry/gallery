@@ -77,6 +77,10 @@ fn every_recovery_code_vector_reads_as_the_app_reads_it() {
         assert_eq!(code::format(&raw).as_str(), s(c, &["text"]));
         assert_eq!(*code::parse(s(c, &["text"])).unwrap(), raw);
         assert_eq!(code::parse(s(c, &["vault"])), Err(Error::VaultCode));
+        // As the app reads it (the oracle's C1): the Vault's reading keeps a `\r`, so with Windows line ends it is a wrong checksum.
+        let bare = s(c, &["vault"]).to_lowercase().replace('-', "");
+        assert_eq!(code::parse(&format!(" \n{bare}\n")), Err(Error::VaultCode));
+        assert_eq!(code::parse(&format!(" \r\n{bare}\r\n")), Err(Error::CodeChecksum));
     }
     for c in list(&v, "typed") {
         assert_eq!(*code::parse(s(c, &["text"])).unwrap(), hex_array::<16>(s(c, &["raw"])).unwrap(), "{}", s(c, &["text"]));
