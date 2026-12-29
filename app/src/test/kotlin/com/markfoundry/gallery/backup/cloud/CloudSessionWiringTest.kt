@@ -53,6 +53,13 @@ class CloudSessionWiringTest {
     }
 
     @Test
+    fun aSetupKeepsTheSecretsInTheFolderARunReadsSealedWithTheSameKey() {
+        // A setup that wrote the secrets in one folder or under one key and a run that read another would be a key that is gone, with no word of why.
+        val setup = body(session, "setup")
+        assertEquals(1, count(setup, "BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog))"))
+    }
+
+    @Test
     fun theAppsNamesForTheDestinationsFilesAreThePackages() {
         // A setup that wrote one name and a run that read another would be a key that is gone, with no word of why.
         val names = CoreKit.localNames
