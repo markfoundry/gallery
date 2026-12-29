@@ -6,6 +6,8 @@
 	<array>
 		<string>processing</string>
 	</array>
+	<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+	<true/>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.markfoundry.gallery.backup</string>
