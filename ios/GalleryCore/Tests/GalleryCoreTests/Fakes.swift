@@ -55,6 +55,8 @@ final class FakeBucket: Bucket {
     var fail: ((String) -> Error?)?
     /// Objects whose ranged answers say a total one byte longer than the object.
     var lieTotal: Set<String> = []
+    /// Objects whose `HEAD` answers a length one byte short, as a store that kept less than it was sent.
+    var shortHead: Set<String> = []
     var initiated: [String: Int64] = [:]
     private var next = 0
 
@@ -74,7 +76,7 @@ final class FakeBucket: Bucket {
 
     func head(_ key: String) throws -> Int64? {
         try step("HEAD \(key)")
-        return objects[key].map { Int64($0.count) }
+        return objects[key].map { Int64($0.count) - (shortHead.contains(key) ? 1 : 0) }
     }
 
     func rangedGet(_ key: String, from: Int64, to: Int64) throws -> RangedAnswer? {

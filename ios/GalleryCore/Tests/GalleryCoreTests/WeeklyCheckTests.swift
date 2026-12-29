@@ -49,6 +49,31 @@ final class WeeklyCheckTests: XCTestCase {
         XCTAssertEqual(try engine().run().adopted, 0, "the check is not due again for a week")
     }
 
+    /// Adopted, then found again in the same run by the lost-ledger look: its full entry is still written (a rebuilt one does not make it indexed).
+    func testAFileAdoptedAndFoundAgainInOneRunGetsItsFullEntry() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        wipeIndex()
+        store.files["ledger.jsonl"] = nil
+        clock.now += week
+        let r = try engine().run()
+        XCTAssertEqual(r.adopted, 1)
+        XCTAssertEqual(r.alreadyThere, 1)
+        XCTAssertTrue(try read().entries.contains { $0.id == id(a) && !$0.rebuilt && $0.name == a.name })
+    }
+
+    /// An object whose own block opens but which is not the length that block's size implies is not adopted (it is cut or has bytes added).
+    func testAnObjectNotTheLengthItsBlockStatesIsNotAdopted() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        wipeIndex()
+        bucket.objects["o/" + id(a)]!.append(0)
+        clock.now += week
+        let r = try engine().run()
+        XCTAssertEqual(r.adopted, 0)
+        XCTAssertEqual(r.uploaded, 1, "the listing does not back the row, so the file is sent again")
+    }
+
     func testAtMostSoManyAreAdoptedEachRunAndTheNextRunGoesOnAfterTheLastOneLookedAt() throws {
         for n in 1...3 { source.add("iPhone/IMG_\(n).jpg#\(n)", size: 1000 + n) }
         _ = try engine().run()
@@ -149,13 +174,15 @@ final class WeeklyCheckTests: XCTestCase {
         bucket.initiated["old"] = clock.now - 25 * 3600 * 1000
         bucket.uploads["new"] = ("o/" + String(repeating: "b", count: 64), [:])
         bucket.initiated["new"] = clock.now - 3600 * 1000
+        // No start time in the listing: its age is unknown, so it is never taken for an old one.
+        bucket.uploads["undated"] = ("o/" + String(repeating: "c", count: 64), [:])
         try CloudState(store: store, stamp: stamp).addUpload("o/mine", "u9")
         bucket.fail = { $0 == "ABORT o/mine" ? S3Error(status: 503, code: nil) : nil }
         for n in 1...5 {
             _ = try engine().run()
             XCTAssertEqual(try CloudState(store: store, stamp: stamp).openUploads.isEmpty, n == 5, "after \(n) tries")
         }
-        XCTAssertEqual(Set(bucket.uploads.keys), ["new"], "an upload begun an hour ago may be another phone's, going on")
+        XCTAssertEqual(Set(bucket.uploads.keys), ["new", "undated"], "an upload begun an hour ago, or at an unknown time, may be another phone's, going on")
     }
 
     func testADestinationThatFailsEndsTheRunWithItsCountsAndTheJournalPutUp() throws {
@@ -186,7 +213,7 @@ final class WeeklyCheckTests: XCTestCase {
                    privateFolder: false, sha256: nil, thumbnail: false, atMs: 1)
     }
 
-    func testTwoPhonesTakingTurnsNeverWriteOneNumberTwice() throws {
+    func testTwoIPhonesTakingTurnsNeverWriteOneNumberTwice() throws {
         let phoneA = try writer(MemoryStore(world))
         let phoneB = try writer(MemoryStore(world))
         for n in 1...4 {

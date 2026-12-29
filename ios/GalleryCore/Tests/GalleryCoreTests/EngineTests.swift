@@ -235,6 +235,20 @@ final class EngineTests: XCTestCase {
         }
     }
 
+    /// An entry is written only once its object has the right length: a store that kept less gets no entry and no row, and the next run sends it again.
+    func testAnObjectStoredAtAnotherLengthGetsNoEntryAndNoRow() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        bucket.shortHead = ["o/" + id(a)]
+        let r = try engine().run()
+        XCTAssertEqual(r.failed, 1)
+        XCTAssertEqual(r.uploaded, 0)
+        XCTAssertTrue(try indexed().isEmpty)
+        XCTAssertTrue(try Ledger(store: store).rows(CloudKeys.targetId(host: "s3.example.invalid", bucket: "b", prefix: "phone/")).isEmpty)
+        bucket.shortHead = []
+        XCTAssertEqual(try engine().run().alreadyThere, 1, "the next run finds the object by its own block and records it")
+        try assertEntriesHaveTheirObjects()
+    }
+
     // MARK: a missing object
 
     func testAMissingOrCutObjectIsQueuedAgainWhenTheCheckIsDueAndTheLedgerIsBelievedOtherwise() throws {
