@@ -545,7 +545,8 @@ those fixtures out of the app's main code and allows `LoopbackNet` in debug code
 
 The share links' code (every file of `backup/cloud/share/`: the creator and its header reads, the manifest and its seal, the link, the
 list, the site and the share service's registrar) is built in `cloudcore/` too, with `ShareLinks` over them; the app's `ShareStores` (a
-`Context`, the Keystore and the gateway) is its doors and its links over the phone's repository. Its tests run in `cloudcore/`, and in `cloudcore-jdk/` where they need the fake bucket or the fake share service. What they read of
+`Context` and the gateway) is its doors and its links over the phone's repository. The share code's tests run in `cloudcore/`, and in
+`cloudcore-jdk/` where they need the fake bucket or the fake share service. What they read of
 its internals goes through `ShareCoreKit` (core fixtures); `ShareKit` (jdk fixtures) puts sealed items in the fake bucket and opens a
 share as the viewer does. The same two guards keep both out of the app's main code.
 
@@ -578,7 +579,7 @@ implements `BucketDoor.send` itself and signs with `SigV4.sign`.
 **Share links for a second host.** `Repository.links(doors)` gives a `ShareLinks` (`backup/cloud/ShareLinks.kt`): the list of links this
 device made and the share site, both in `keep` under fixed names (`cloud-shares.json`, sealed with a key made from the master key and
 stamped for the destination; `share-site.bin`, sealed by `wrap`). It holds no key. `list(block)` makes the list's keys from the saved
-secrets for one call and wipes them, and what it loaded, after the block, a throw from it too; it is null when there is no destination or
+secrets for one call and wipes them after the block, a throw from it too (what it loaded is wiped before the block runs); it is null when there is no destination or
 its key cannot be opened here (none, another place's, a master key of zeros). The bucket's consent is not asked: the list is on the
 device, and cancelling a link needs only the share service. `liveCount(nowMs)` is Stop using's count (0 without a list, null when it is
 there and cannot be read); `site()` and `saveSite(site)` read and write the site of the destination now; `forget()` removes both files and
@@ -1735,7 +1736,7 @@ followed, the answer cap and an endless answer, only the four calls, the policy'
 `ServiceRegistrarTest` (6: the exact body and a 409 not retried, the exact retry answer,
 every status, a dropped connection and a `PUT` not sent twice, logs with the call and the status only, tier 2 end to end with the creator and the
 fallback's cancel), `ShareSiteTest` (5), `ShareSheetModelTest` (17), `ShareWordsTest` (7), `ShareMakerTest` (1), `ShareLinksTextTest` (12),
-`ShareLinksModelTest` (10), `ShareSiteModelTest` (8), `ShareStoresTest` (5: the list with the switch off, Stop using's count, consent and token
+`ShareLinksModelTest` (10), `ShareSiteModelTest` (9, the phone's parts give the site and the service of the destination asked only), `ShareStoresTest` (5: the list with the switch off, Stop using's count, consent and token
 read per request by the very lambdas the door is opened with, the user agent, the app's doors), `ShareLinksTest` (7: the package's links), the forget test in `CloudStoresForgetTest`, the one-place test in `NetworkOnlyInNetTest`, the
 progress test in `ShareCreatorTest`, and the words in `PrivacyClaimsTest` (the clause on every line that makes the promise, the paragraph on
 every statement, the files, the delete row, the stale wordings of 29 Dec), `PrivacyReportTest`, `CloudTextTest`, `PrivacyLinksTest` and
