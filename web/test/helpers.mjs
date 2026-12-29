@@ -13,6 +13,16 @@ export const vector = (path) => JSON.parse(readFileSync(`${vectors}${path}`, 'ut
 /** What the Kotlin code says the fixtures hold. */
 export const expected = JSON.parse(readFileSync(`${root}expected.json`, 'utf8'));
 
+/**
+ * The fixtures' bad lines as a reader of format 2 counts them. The version 1 reader that made vectors/repo skips the line
+ * `{"v":2,"id":"later",...}` of segment 1 as a newer format's; format 2 reads a `v` 2 line with no `k` as damage (docs/CLOUD_DELETE.md
+ * section 3.2, rule 5), so segment 1 and the totals count one more. The vector is unchanged: this is the one place that says so.
+ */
+export const format2 = {
+  stats: { ...expected.stats, badLines: expected.stats.badLines + 1 },
+  badLines: (segment) => segment.badLines + (segment.seq === 1 ? 1 : 0),
+};
+
 /** The fixture repository as a bucket: key (relative to its folder) to bytes. */
 export function loadBucket() {
   const out = new Map();

@@ -11,7 +11,7 @@ const e = (n, o = {}) => ({
   id: id(n), name: `IMG_${n}.jpg`, folder: 'DCIM/', mime: 'image/jpeg', size: 1000 + n, modifiedMs: 10, takenMs: 100 + n, width: 0, height: 0,
   privateFolder: false, sha256: `h${n}`, thumbnail: true, atMs: 1, rebuilt: false, ...o,
 });
-const seg = (seq, entries, replaces = [], malformed = 0) => ({ seq, replaces, entries, malformed });
+const seg = (seq, entries, replaces = [], malformed = 0) => ({ seq, replaces, entries, tombstones: [], malformed });
 const ids = (rows) => rows.map((r) => r.id);
 
 test('rows are newest first, with no date last, and the id breaks a tie', () => {

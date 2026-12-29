@@ -1,5 +1,6 @@
 // Reading the bucket's index (docs/CLOUD_BACKUP.md section 5, the app's LibraryIndex): list `x/`, fetch the segments, open each
-// with its own name bound in, merge. Bounded whatever the bucket sends; nothing is skipped without being counted.
+// with its own name bound in, merge (tombstones too: docs/CLOUD_DELETE.md section 3). Bounded whatever the bucket sends; nothing is
+// skipped without being counted.
 
 import { KIND, openSmall, plainLength } from './container.js';
 import { parseSegment } from './entry.js';
@@ -72,8 +73,11 @@ async function plainOf(client, ikm, name, size) {
   }
 }
 
-/** The whole index: `{ entries, stats, cut }` as `mergeSegments` gives them, segments fetched four at a time and merged in listed order. */
-export async function readIndex(client, ikm) {
+/**
+ * The whole index at the clock `now`: `{ entries, held, due, stats, cut }` as `mergeSegments` gives them, segments fetched four at a time
+ * and merged in listed order.
+ */
+export async function readIndex(client, ikm, now) {
   const { names, strays, cut } = await listSegments(client);
   const sizes = new Map(names.map((n) => [n.name, n.size]));
   const queue = [...sizes.keys()];
@@ -92,6 +96,6 @@ export async function readIndex(client, ikm) {
   }
   await Promise.all(Array.from({ length: LANES }, lane));
   if (failed !== null) throw failed;
-  const merged = mergeSegments(names.map((n) => parsed.get(n.name)), strays);
+  const merged = mergeSegments(names.map((n) => parsed.get(n.name)), strays, now);
   return { ...merged, cut };
 }

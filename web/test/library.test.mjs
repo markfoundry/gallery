@@ -10,7 +10,7 @@ import { importIkm } from '../viewer/lib/hkdf.js';
 import { openKeyObject } from '../viewer/lib/repo.js';
 import { openLibrary } from '../viewer/lib/library.js';
 import { FakeS3 } from './fake-s3.mjs';
-import { expected, loadBucket, refusal, sha256 } from './helpers.mjs';
+import { expected, format2, loadBucket, refusal, sha256 } from './helpers.mjs';
 import { seal } from './seal.mjs';
 
 // Fake key values, made at run time.
@@ -35,7 +35,7 @@ test('the code typed loosely opens k, the index is listed and merged as the app 
   const code = ` ${expected.code.toLowerCase().replaceAll('-', ' ')} `;
   const lib = await open(s3, { code });
   assert.deepEqual(lib.entries, expected.entries);
-  assert.deepEqual(lib.damage, { ...expected.stats, cut: false, marker: 'ok' });
+  assert.deepEqual(lib.damage, { ...format2.stats, cut: false, marker: 'ok' });
   const segs = expected.segments.map((s) => `x/${s.name}`);
   assert.deepEqual(asked(s3).slice(0, 4), ['repo.json', 'k', 'list phone/x/', 'list phone/x/ +']);
   assert.deepEqual(asked(s3).slice(4).sort(), segs.sort());
