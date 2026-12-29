@@ -1,0 +1,40 @@
+{
+  "about": "What repo.json is to a format 2 reader (docs/CLOUD_DELETE.md section 4): accepted (version, and r, the raise time, null when missing or not an integer of 0 or more), newer (refused, never written over) or damaged (says: the version 1 or 2 its text says, or null). repairs: the version a repair writes from what the marker says, the format saved on this phone and whether the index holds a line whose v is an integer of 2 or more. Written by hand.",
+  "cases": [
+    {"name":"version 1","text":"{\"gcb\":1,\"check\":\"x\"}","verdict":"accepted","version":1,"r":null},
+    {"name":"version 2 with its raise time","text":"{\"gcb\":2,\"check\":\"x\",\"r\":1767000000000}","verdict":"accepted","version":2,"r":"1767000000000"},
+    {"name":"version 2 with no check","text":"{\"gcb\":2}","verdict":"accepted","version":2,"r":null},
+    {"name":"version 2 with a raise time of the wrong type: just raised","text":"{\"gcb\":2,\"check\":\"x\",\"r\":\"1767000000000\"}","verdict":"accepted","version":2,"r":null},
+    {"name":"version 2 with a negative raise time: just raised","text":"{\"gcb\":2,\"r\":-5}","verdict":"accepted","version":2,"r":null},
+    {"name":"version 2 with fields this reader does not know","text":"{\"check\":\"x\",\"gcb\":2,\"later\":[1,2]}","verdict":"accepted","version":2,"r":null},
+    {"name":"version 3","text":"{\"gcb\":3,\"check\":\"x\"}","verdict":"newer"},
+    {"name":"one past the largest 32-bit integer","text":"{\"gcb\":2147483648}","verdict":"newer"},
+    {"name":"past the largest 64-bit integer","text":"{\"gcb\":9223372036854775808}","verdict":"newer"},
+    {"name":"version 3 as a string","text":"{\"gcb\":\"3\"}","verdict":"newer"},
+    {"name":"version 3 after a byte order mark","text":"\ufeff{\"gcb\":3}","verdict":"newer"},
+    {"name":"version 3 in single quotes","text":"{'gcb':3}","verdict":"newer"},
+    {"name":"version 3 with a fraction","text":"{\"gcb\":3.5}","verdict":"newer"},
+    {"name":"version 3 with a plus sign","text":"{\"gcb\":+3}","verdict":"newer"},
+    {"name":"version 2 as a string","text":"{\"gcb\":\"2\"}","verdict":"damaged","says":2},
+    {"name":"version 2 after a byte order mark","text":"\ufeff{\"gcb\":2,\"check\":\"x\"}","verdict":"damaged","says":2},
+    {"name":"version 2 with a fraction","text":"{\"gcb\":2.5}","verdict":"damaged","says":2},
+    {"name":"version 2 written 2.0","text":"{\"gcb\":2.0}","verdict":"damaged","says":2},
+    {"name":"version 2 given twice","text":"{\"gcb\":2,\"gcb\":2}","verdict":"damaged","says":2},
+    {"name":"version 1 as a string","text":"{\"gcb\":\"1\"}","verdict":"damaged","says":1},
+    {"name":"version 0","text":"{\"gcb\":0}","verdict":"damaged","says":null},
+    {"name":"a negative version","text":"{\"gcb\":-1}","verdict":"damaged","says":null},
+    {"name":"version null","text":"{\"gcb\":null}","verdict":"damaged","says":null},
+    {"name":"no version","text":"{\"check\":\"x\"}","verdict":"damaged","says":null},
+    {"name":"not JSON","text":"hello","verdict":"damaged","says":null},
+    {"name":"empty","text":"","verdict":"damaged","says":null}
+  ],
+  "repairs": [
+    {"name":"missing, nothing saved, no version 2 line: 1","says":null,"saved":null,"raises":false,"write":1},
+    {"name":"missing, nothing saved, a version 2 line in the index: 2","says":null,"saved":null,"raises":true,"write":2},
+    {"name":"missing, 2 saved on this phone: 2","says":null,"saved":2,"raises":false,"write":2},
+    {"name":"damaged and says 2: 2","says":2,"saved":null,"raises":false,"write":2},
+    {"name":"damaged and says 1, a version 3 line in the index: 2","says":1,"saved":null,"raises":true,"write":2},
+    {"name":"damaged and says 1, 2 saved: 2 (never lowered)","says":1,"saved":2,"raises":false,"write":2},
+    {"name":"damaged and says nothing, 1 saved: 1","says":null,"saved":1,"raises":false,"write":1}
+  ]
+}
