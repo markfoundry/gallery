@@ -407,12 +407,12 @@ fun AppRoot(
     // may not hold the item yet, and the effect waits for them.
     val confirmed by vm.confirmedItems.collectAsStateWithLifecycle()
     // The viewer on top shows only its own session (ViewerOwner): with another viewer's live (a tab's saved stack came back
-    // over a newer viewer, or a quick second Back) it has none, and leaves like one whose session ended.
-    // (Only for an entry still on the stack: a destroyed one's view models cannot be read.)
+    // over a newer viewer, also after the process was killed, or a quick second Back) it has none, and leaves like one whose
+    // session ended. (Only for an entry still on the stack: a destroyed one's view models cannot be read.)
     val top = backStack?.takeIf { route == Route.VIEWER && it.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED) }?.let { viewerOwner(it, vm) }
     LaunchedEffect(session, backStack?.id, route, items, confirmed) {
         val saved = if (route == Route.VIEWER) runCatching { backStack?.savedStateHandle?.get<Long>(ViewerRestore.KEY) }.getOrNull() else null
-        when (val step = ViewerRestore.step(route == Route.VIEWER, ViewerPop.shows(top?.held, session), vm.viewerOpened, saved, items, confirmed)) {
+        when (val step = ViewerRestore.step(route == Route.VIEWER, ViewerPop.shows(top?.held, session, vm.pendingOpening), vm.viewerOpened, saved, items, confirmed)) {
             is ViewerRestore.Step.Open -> {
                 val library = items ?: return@LaunchedEffect
                 val key = TimelineKey(settings)
@@ -709,12 +709,13 @@ private fun Routes(
                 screen(Route.VIEWER) { entry ->
                     val live by vm.viewer.collectAsStateWithLifecycle()
                     // Scoped to this route: it outlives a rotation, and when the route is popped by any way out (the arrow, a drag
-                    // down, a system Back) it ends the route's session, so a viewer under this one never shows its photos.
+                    // down, a system Back) it ends the route's session, so a viewer under this one never shows its photos. It takes
+                    // only the session opened for it.
                     val owner = viewerOwner(entry, vm)
                     SideEffect { owner.claim(live) }
                     ViewerScreen(
                         vm, settings, onSettings, actions,
-                        session = ViewerPop.shows(owner.held, live),
+                        session = ViewerPop.shows(owner.held, live, vm.pendingOpening),
                         onShown = { entry.savedStateHandle[ViewerRestore.KEY] = it },
                         onClose = {
                             vm.closeViewer()

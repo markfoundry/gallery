@@ -13,16 +13,18 @@ import com.markfoundry.gallery.data.ViewerSession
  * Scoped to the route's back stack entry: [onCleared] runs when the route is really popped (the arrow, a drag down, a system
  * Back, a pop to the tab's root) and ends the session if it is still the route's. A rotation or a recreated activity keeps
  * the entry's view models, so it ends nothing (the entry's ON_DESTROY would, and the viewer coming back would find no session).
- * A viewer whose session has gone leaves for the grid (ViewerRestore.step).
+ * A route takes only the session opened for it (LibraryViewModel.pendingOpening): one drawn first later, such as a viewer of a
+ * tab's saved stack after the process was killed, finds nothing waiting, holds nothing and draws nothing. A viewer whose
+ * session has gone, or was never its own, leaves for the grid (ViewerRestore.step).
  */
-internal class ViewerOwner(private val end: (Long) -> Unit) : ViewModel() {
+internal class ViewerOwner(private val take: (Long) -> Boolean, private val end: (Long) -> Unit) : ViewModel() {
     /** The opening of this route's session, once it has been drawn with one. */
     var held: Long? = null
         private set
 
-    /** After a composition: the first session the route is drawn with is its own (the one it opened with, or a restored one). */
+    /** After a composition: the route holds the session opened for it (or restored for it) the first time it is drawn with it. */
     fun claim(now: ViewerSession?) {
-        held = ViewerPop.held(held, now)
+        if (held == null) held = now?.opening?.takeIf(take)
     }
 
     override fun onCleared() {
@@ -32,12 +34,12 @@ internal class ViewerOwner(private val end: (Long) -> Unit) : ViewModel() {
 
 /** The owner of the viewer route [entry]: the route and the shell's restore effect get the same one. */
 @Composable
-internal fun viewerOwner(entry: NavBackStackEntry, vm: LibraryViewModel): ViewerOwner = viewModel(entry) { ViewerOwner(vm::endViewer) }
+internal fun viewerOwner(entry: NavBackStackEntry, vm: LibraryViewModel): ViewerOwner = viewModel(entry) { ViewerOwner(vm::takeOpening, vm::endViewer) }
 
 internal object ViewerPop {
-    /** What a route holds after it is drawn with [now]: what it held, else the opening of its first session. */
-    fun held(held: Long?, now: ViewerSession?): Long? = held ?: now?.opening
-
-    /** What a route that holds [held] draws of [now]: its own session, never another viewer's (null: it has gone, the route leaves). */
-    fun shows(held: Long?, now: ViewerSession?): ViewerSession? = now?.takeIf { it.opening == held(held, it) }
+    /**
+     * What a route that holds [held] draws of [now]: its own session, never another viewer's (null: it has gone, the route
+     * leaves). Until it holds one, only the session opened for it, the [pending] opening.
+     */
+    fun shows(held: Long?, now: ViewerSession?, pending: Long?): ViewerSession? = now?.takeIf { it.opening == (held ?: pending) }
 }

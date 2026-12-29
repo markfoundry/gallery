@@ -62,11 +62,23 @@ class ViewerSessions {
     /** The number of the last opening (ViewerSession.opening). */
     private var openings = 0L
 
+    /**
+     * The opening no viewer route holds yet: [open] sets it, the restored open as well, and the first route drawn with that
+     * session takes it ([take]). A viewer route drawn first after that finds nothing waiting for it (ViewerOwner).
+     */
+    var pending: Long? = null
+        private set
+
     fun open(items: List<MediaItem>, index: Int, restored: Boolean = false) {
         if (items.isEmpty()) return
         opened = true
-        _session.value = ViewerSession(items, index.coerceIn(0, items.lastIndex), restored, opening = ++openings)
+        val opening = ++openings
+        pending = opening
+        _session.value = ViewerSession(items, index.coerceIn(0, items.lastIndex), restored, opening = opening)
     }
+
+    /** True for the route that takes [opening] while it waits; no route can take it after that. */
+    fun take(opening: Long): Boolean = (opening == pending).also { if (it) pending = null }
 
     /**
      * Another list for the viewer that is open (Undo, a converted copy): it keeps what the open one is, a restored one included.
@@ -454,6 +466,12 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
 
     /** [ViewerSessions.end]. */
     fun endViewer(opening: Long) = sessions.end(opening)
+
+    /** [ViewerSessions.pending]. */
+    val pendingOpening: Long? get() = sessions.pending
+
+    /** [ViewerSessions.take]. */
+    fun takeOpening(opening: Long) = sessions.take(opening)
 
     override fun onCleared() {
         app.contentResolver.unregisterContentObserver(observer)
