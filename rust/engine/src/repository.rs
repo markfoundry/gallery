@@ -1,23 +1,51 @@
-//! Kotlin `Repository`, `Host` and `BucketDoors`: the package's front door (docs/PACKAGE_API.md). One `Repository` per
-//! destination; it hands out the facade objects (setup, backup target, library visit, restore job, share links), each a
-//! plain `Arc` object, `Send + Sync`, with interior state, so the ffi crate exports them as they are. Owned by S2: the
-//! backup methods only delegate to S3's `backup::engine`, the others construct S4's and S5's objects, so no other stream
-//! edits this file.
-#![allow(unused_variables, dead_code)]
+//! Kotlin `Repository`, `Host`, `BucketDoors` and `RepoFiles`: the package's front door (docs/PACKAGE_API.md). One
+//! `Repository` per destination; it **holds no key**: each call that needs the keys loads the secrets, copies what it needs
+//! and the rest is wiped on drop. The destination is read at each call. It hands out the facade objects (setup, backup
+//! target, library visit, restore job, share links), each a plain `Arc` object, `Send + Sync`. Owned by S2: the backup
+//! methods only delegate to S3's `backup::engine`, the others construct S4's and S5's objects.
 
 use crate::backup::engine::BackupResult;
 use crate::backup::target::BucketBackupTarget;
+use crate::bucket::client::S3Client;
 use crate::bucket::gateway::AccessKeys;
 use crate::cancel::Cancel;
 use crate::destination::Destination;
+use crate::entry::repo;
 use crate::error::CloudWhy;
-use crate::library::visit::{LibraryHost, LibraryVisit};
 use crate::library::reader::CloudReader;
-use crate::ports::{Clock, Consent, Door, LinkSource, Log, PhoneSide, Places, Rng, SecretWrap, ShareDoors, Store, ThumbnailMaker};
+use crate::library::visit::{LibraryHost, LibraryVisit};
+use crate::ports::{
+    BackupSource, Clock, Consent, Door, Ledger, LinkSource, Log, PhoneSide, Places, Rng, SecretWrap, ShareDoors, SourceReader, Store, ThumbnailMaker,
+};
 use crate::restore::job::RestoreJob;
 use crate::setup::caches::SavedCopies;
+use crate::setup::secrets::{CloudSecrets, Saved};
 use crate::share::links::ShareLinks;
 use std::sync::Arc;
+
+const TAG: &str = "Repository";
+
+/// The names of what one destination keeps on the device (Kotlin `RepoFiles`). A phone that holds them finds them again
+/// by name only: a renamed one is a key that is gone, a journal never uploaded or a queue lost. Pinned by tests.
+pub mod files {
+    // In Host.keep.
+    pub const SECRETS: &str = "cloud-secrets.bin";
+    pub const JOURNAL: &str = "cloud-index.journal";
+    pub const STATE: &str = "cloud-state.json";
+    pub const LIBRARY: &str = "cloud-library";
+    pub const RESTORE_QUEUE: &str = "cloud-restore.json";
+    pub const SHARES: &str = "cloud-shares.json";
+    pub const SHARE_SITE: &str = "share-site.bin";
+    // In Host.cache.
+    pub const THUMBS: &str = "cloud-thumbs";
+    pub const OPEN: &str = "cloud-open";
+    pub const MEDIA: &str = "cloud-media";
+    /// The alias of the phone's device key behind `Host.wrap`, which sealed `SECRETS` and `SHARE_SITE`.
+    pub const DEVICE_KEY: &str = "photos_cloud_device";
+}
+
+/// What the repository puts first in its folder (Kotlin `CloudFormat.TOP_NAMES`).
+const TOP_NAMES: [&str; 6] = ["o", "t", "x", "k", "s", "repo.json"];
 
 /// One new door per client, so a cancel closes only that client's calls; `None`: not a destination the host may reach.
 /// Engine side, as it returns a `Door`: `bucket::gateway::GatewayDoors` (over the host's `Transport`) ships, `testkit::MemDoors`
@@ -34,13 +62,14 @@ pub struct Host {
     pub cache: Arc<dyn Store>,
     pub wrap: Arc<dyn SecretWrap>,
     pub doors: Arc<dyn BucketDoors>,
+    /// Read when a run is made (`CloudWhy::NotAllowed`); a host's door asks it again before every request.
     pub consent: Arc<dyn Consent>,
     pub clock: Arc<dyn Clock>,
     pub rng: Arc<dyn Rng>,
     pub log: Arc<dyn Log>,
 }
 
-/// Kotlin `BackupOptions`.
+/// Kotlin `BackupOptions`: `uploads` files at once; `skip_duplicates`: a file whose bytes the bucket holds is not sent again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackupOptions {
     pub uploads: u32,
@@ -53,9 +82,17 @@ impl Default for BackupOptions {
     }
 }
 
-/// Kotlin `BackupParts`.
+/// What a run needs of the device besides the bucket (Kotlin `BackupParts`, plus what the worker's one call reads).
 pub struct BackupParts {
     pub thumbnails: Arc<dyn ThumbnailMaker>,
+    pub ledger: Arc<dyn Ledger>,
+    pub reader: Arc<dyn SourceReader>,
+    /// The phone's library for this run.
+    pub sources: Vec<BackupSource>,
+    /// Kotlin `isPrivate`: relative paths whose files are private.
+    pub private_folders: Vec<String>,
+    /// The network now, for the run's read of the list (Kotlin `link`).
+    pub link: Arc<dyn LinkSource>,
 }
 
 pub struct Repository {
@@ -73,14 +110,32 @@ impl Repository {
         self.places.destination()
     }
 
-    /// Why a run cannot start now, without a request (consent, secrets, folder).
-    pub fn cannot_start(&self) -> Option<CloudWhy> {
-        todo!("S2: Repository.cannotStart")
+    /// The secrets file of this host.
+    pub fn secrets(&self) -> CloudSecrets {
+        CloudSecrets::new(self.host.keep.clone(), self.host.wrap.clone())
     }
 
-    /// The destination's stamp (the id caches and queues are tied to).
+    /// Why nothing can start from what is saved, or `None` (`why_not`). No request is made.
+    pub fn cannot_start(&self) -> Option<CloudWhy> {
+        why_not(self.destination().as_ref(), &*self.host.consent, self.secrets().load().as_ref())
+    }
+
+    /// The stamp the device's records of this key and place carry, or `None` when nothing could start.
     pub fn stamp(&self) -> Option<String> {
-        todo!("S2: Repository.stamp")
+        self.ready().ok().map(|r| r.stamp)
+    }
+
+    /// The destination, the secrets and the stamp when a session can start (Kotlin's shared head of `stamp`,
+    /// `backupTarget` and `reader`); the loaded keys are wiped on drop either way.
+    pub fn ready(&self) -> Result<Ready, CloudWhy> {
+        let to = self.destination();
+        let saved = self.secrets().load();
+        if let Some(why) = why_not(to.as_ref(), &*self.host.consent, saved.as_ref()) {
+            return Err(why);
+        }
+        let (Some(to), Some(saved)) = (to, saved) else { return Err(CloudWhy::NoSecrets) };
+        let stamp = gcb_core::keys::CloudKeys::new(&saved.master).stamp(&to.target_id());
+        Ok(Ready { to, saved, stamp })
     }
 
     pub fn setup(&self) -> Arc<crate::setup::bucket_setup::BucketSetup> {
@@ -97,6 +152,14 @@ impl Repository {
         crate::backup::engine::back_up(self, parts, options, cancel)
     }
 
+    /// A client of `to` over a new door of its own, so a cancel closes only its calls; `None` when the host may not reach
+    /// `to`. The door is watched by `cancel`.
+    pub fn client(&self, to: &Destination, access: &AccessKeys, cancel: Arc<Cancel>, tries: u32) -> Option<S3Client> {
+        let door = self.host.doors.open(to.clone(), access.clone())?;
+        cancel.watch(door.clone());
+        Some(S3Client::new(door, &to.prefix, self.host.clock.clone(), self.host.log.clone(), cancel).with_tries(tries))
+    }
+
     pub fn library(self: &Arc<Self>, parts: LibraryHost) -> Arc<LibraryVisit> {
         LibraryVisit::new(self.clone(), parts)
     }
@@ -109,34 +172,98 @@ impl Repository {
         Arc::new(ShareLinks { repo: self.clone(), doors })
     }
 
-    /// A reader of the backup for one session, closed with `cancel` (Kotlin `reader(scope, link)`).
-    pub fn reader(&self, link: Arc<dyn LinkSource>, cancel: Arc<Cancel>) -> Result<Arc<CloudReader>, CloudWhy> {
-        todo!("S2: Repository.reader")
+    /// A read-only session of the destination for a screen or the restore (Kotlin `reader`), closed with `cancel`.
+    pub fn reader(&self, _link: Arc<dyn LinkSource>, _cancel: Arc<Cancel>) -> Result<Arc<CloudReader>, CloudWhy> {
+        todo!("S2: builds S4's CloudReader::new(ReaderParts) once feat/rust-s4 builds with S1 and S2")
     }
 
     pub fn sweep_open(&self, cap: u64) {
-        todo!("S2: Repository.sweepOpen")
+        crate::setup::caches::LibraryCaches::new(self.host.clone()).sweep_open(cap);
     }
 
-    /// Forgets what this phone keeps of the destination (journal, state, queue, caches) and the restore rows it tracks.
-    pub fn forget_local(&self, phone: Arc<dyn PhoneSide>) {
-        todo!("S2: Repository.forgetLocal")
-    }
-
-    pub fn saved_copies(&self) -> SavedCopies {
-        todo!("S2: Repository.savedCopies")
+    /// What the saved copies of the destination in use hold now; copies kept under another key or place go now.
+    pub fn saved_copies(&self, cap: u64) -> SavedCopies {
+        match self.stamp() {
+            Some(stamp) => crate::setup::caches::LibraryCaches::new(self.host.clone()).saved_of(&stamp, cap),
+            None => SavedCopies::default(),
+        }
     }
 
     pub fn sweep_saved(&self, cap: u64) {
-        todo!("S2: Repository.sweepSaved")
+        crate::setup::caches::LibraryCaches::new(self.host.clone()).sweep_saved(cap);
     }
 
     pub fn clear_saved_copies(&self) {
-        todo!("S2: Repository.clearSavedCopies")
+        crate::setup::caches::LibraryCaches::new(self.host.clone()).clear_saved();
     }
 
-    /// Forgets the keys on this phone (the bucket keeps the backup).
+    /// The key, the code and the master key this device keeps go; the device key behind `Host.wrap` stays.
     pub fn forget_keys(&self) {
-        todo!("S2: Repository.forgetKeys")
+        self.secrets().clear();
     }
+
+    /// What the device keeps for the destination besides its keys, in this order: the library's saved list; the restore's
+    /// queue (first the hidden rows it names, through `phone`, then the file); the caches; the links and the share site;
+    /// then the index journal and the state. No key is read. Call with no restore running.
+    pub fn forget_local(&self, phone: Arc<dyn PhoneSide>) {
+        let keep = &*self.host.keep;
+        delete_tree(keep, files::LIBRARY);
+        // The queue's hidden rows go first through `phone` once S5's forget_queue lands; until then only the file goes.
+        let _ = &phone;
+        if keep.delete(files::RESTORE_QUEUE.to_owned()).is_err() {
+            self.host.log.w(TAG.to_owned(), "forgetLocal: the restore queue could not be removed".to_owned());
+        }
+        crate::setup::caches::LibraryCaches::new(self.host.clone()).forget();
+        for name in [files::SHARES, files::SHARE_SITE] {
+            let _ = keep.delete(name.to_owned());
+            let _ = keep.delete(format!("{name}.tmp"));
+        }
+        let _ = keep.delete(files::JOURNAL.to_owned());
+        let _ = keep.delete(files::STATE.to_owned());
+        let _ = keep.delete(format!("{}.tmp", files::STATE));
+    }
+}
+
+/// What a session starts from: the place, the loaded secrets (wiped on drop) and the stamp of this key and place.
+pub struct Ready {
+    pub to: Destination,
+    pub saved: Saved,
+    pub stamp: String,
+}
+
+/// Why nothing can start from `to`, `consent` and the loaded `saved`, or `None`, in this order: no destination, no
+/// consent, a folder with one of the backup's own names in it, then secrets that are missing, kept for another place or
+/// a master key of zeros. Secrets that do not open are their own reason: no request was made.
+pub fn why_not(to: Option<&Destination>, consent: &dyn Consent, saved: Option<&Saved>) -> Option<CloudWhy> {
+    let Some(to) = to else { return Some(CloudWhy::WrongEndpoint) };
+    if !consent.allows(to.host.clone(), to.bucket.clone()) {
+        return Some(CloudWhy::NotAllowed);
+    }
+    // A folder name an older build let through (the form refuses it now): checked again before anything is sent.
+    if prefix_clashes(&to.prefix) {
+        return Some(CloudWhy::BadFolder);
+    }
+    match saved {
+        None => Some(CloudWhy::NoSecrets),
+        // Kept for another destination (a process death between the keep and the choices, or an older file).
+        Some(s) if s.target_id != to.target_id() => Some(CloudWhy::NoSecrets),
+        // A master key of zeros (a setup an older build left half made) protects nothing.
+        Some(s) if !repo::usable(&s.master[..]) => Some(CloudWhy::NoSecrets),
+        Some(_) => None,
+    }
+}
+
+/// Kotlin `CloudFormat.prefixClashes`: a folder with one of the repository's own names as any of its parts.
+pub fn prefix_clashes(prefix: &str) -> bool {
+    prefix.split('/').any(|part| TOP_NAMES.contains(&part))
+}
+
+/// Every name under `dir` (`dir/...`) and `dir` itself (Kotlin `deleteRecursively` over a store).
+pub(crate) fn delete_tree(store: &dyn Store, dir: &str) {
+    if let Ok(names) = store.list(format!("{dir}/")) {
+        for n in names {
+            let _ = store.delete(n.name);
+        }
+    }
+    let _ = store.delete(dir.to_owned());
 }
