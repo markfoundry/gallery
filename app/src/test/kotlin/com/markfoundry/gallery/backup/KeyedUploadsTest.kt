@@ -1,0 +1,192 @@
+package com.markfoundry.gallery.backup
+
+import com.markfoundry.gallery.backup.cloud.CloudFull
+import com.markfoundry.gallery.backup.cloud.CloudUnavailable
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.domain.BackupSource
+import java.io.InputStream
+import java.io.InterruptedIOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+/** How the run's thread decides the end of a run whose uploads run at once (docs/CLOUD_BACKUP.md 13.11), with a scripted destination and copy. */
+class KeyedUploadsTest {
+    private val phone = Phone()
+
+    /** A destination that only answers what the coordinator asks of it; each test scripts [there] and the copy. */
+    private class Scripted(override val uploadsAtOnce: Int, var there: (BackupSource) -> Boolean = { false }) : KeyedTarget {
+        val halts = CopyOnWriteArrayList<Boolean>()
+        val halted = CountDownLatch(1)
+        override val id = "scripted"
+        override val keepsModifiedTime = false
+
+        override fun freeBytes(): Long? = null
+
+        override fun list(dir: List<String>) = emptyList<TargetEntry>()
+
+        override fun open(dir: List<String>, entry: TargetEntry): InputStream? = null
+
+        override fun startFile(dir: List<String>, tempName: String): TargetFile = error("files go by their source")
+
+        override fun startFile(source: BackupSource): TargetFile = error("the test copies")
+
+        override fun delete(dir: List<String>, name: String) = false
+
+        override fun alreadyHas(source: BackupSource) = there(source)
+
+        override fun pathFor(source: BackupSource) = "o/${source.mediaId}"
+
+        override fun halt(on: Boolean) {
+            halts += on
+            if (on) halted.countDown()
+        }
+    }
+
+    private val recorded = CopyOnWriteArrayList<Long>()
+    private val left = CopyOnWriteArrayList<Long>()
+    private val tally = Tally()
+
+    private fun uploads(target: KeyedTarget, control: BackupControl = BackupControl(), copy: (BackupSource, BackupControl) -> Attempt) =
+        KeyedUploads(target, control, tally, { _, _ -> }, { s, shared, _, _ -> copy(s, shared) }, { recorded += it.mediaId }, { left += it.mediaId }, chunk = 16, pollMs = 20)
+
+    private fun await(latch: CountDownLatch) = assertTrue(latch.await(10, TimeUnit.SECONDS))
+
+    @Test
+    fun theFirstEndDecidesAndWhatHaltingTheOthersMadeOfThemDoesNot() {
+        val target = Scripted(2)
+        val both = CountDownLatch(2)
+        target.there = { s ->
+            both.countDown()
+            // The second file is being looked for when the first one ends the run: the halt cuts its request short.
+            if (s.mediaId == 2L) {
+                await(target.halted)
+                throw InterruptedIOException("stopped")
+            }
+            false
+        }
+        try {
+            uploads(target) { _, _ ->
+                await(both)
+                throw CloudUnavailable(CloudWhy.NOT_ALLOWED)
+            }.run(listOf(phone.add(1), phone.add(2)))
+            fail("the run should have ended")
+        } catch (e: CloudUnavailable) {
+            assertEquals("a withdrawn consent, not a stop", CloudWhy.NOT_ALLOWED, e.why)
+        }
+        assertEquals(listOf(true, false), target.halts)
+    }
+
+    @Test
+    fun aFaultThatIsNoEndOfARunIsPassedOnEvenAfterAStop() {
+        val target = Scripted(2)
+        val both = CountDownLatch(2)
+        try {
+            uploads(target) { s, _ ->
+                both.countDown()
+                await(both)
+                if (s.mediaId == 1L) return@uploads Attempt.Stopped
+                await(target.halted)
+                throw IllegalStateException("a bug")
+            }.run(listOf(phone.add(1), phone.add(2)))
+            fail("the bug should have been passed on")
+        } catch (e: IllegalStateException) {
+            assertEquals("a bug", e.message)
+        }
+    }
+
+    @Test
+    fun aFileThatFinishesAfterTheEndIsStillCountedAndRecorded() {
+        val target = Scripted(2)
+        val both = CountDownLatch(2)
+        try {
+            uploads(target) { s, _ ->
+                both.countDown()
+                await(both)
+                if (s.mediaId == 1L) throw CloudFull()
+                // Its commit was done when the bucket said it was full: the file is there.
+                await(target.halted)
+                Attempt.Copied(100)
+            }.run(listOf(phone.add(1), phone.add(2)))
+            fail("a full bucket ends the run")
+        } catch (_: CloudFull) {
+        }
+        assertEquals(1, tally.copied)
+        assertEquals(100L, tally.bytes)
+        assertEquals(listOf(2L), recorded)
+    }
+
+    @Test
+    fun runReturnsOnlyOnceEveryUploadHasEndedAndLiftsTheHaltAfterThem() {
+        val target = Scripted(3)
+        val going = AtomicInteger()
+        val all = CountDownLatch(3)
+        val end = uploads(target) { s, shared ->
+            going.incrementAndGet()
+            all.countDown()
+            await(all)
+            if (s.mediaId != 1L) {
+                await(target.halted)
+                // An upload that is halted ends at its next chunk.
+                assertTrue(shared.stop())
+                assertEquals("not lifted while an upload runs", listOf(true), target.halts.toList())
+            }
+            going.decrementAndGet()
+            Attempt.Stopped
+        }.run((1L..5L).map { phone.add(it) })
+        assertEquals(BackupEnd.Stopped, end)
+        assertEquals(0, going.get())
+        assertEquals(listOf(true, false), target.halts)
+        assertEquals("the files in flight are not counted, the others never started", 0, tally.done)
+    }
+
+    @Test
+    fun thePacerIsAskedAfterEveryFileButTheLast() {
+        var asked = 0
+        val end = uploads(Scripted(2), BackupControl(between = { asked++ < 10 })) { _, _ -> Attempt.Copied(10) }.run((1L..4L).map { phone.add(it) })
+        assertEquals(BackupEnd.Complete, end)
+        assertEquals(3, asked)
+        assertEquals(4, tally.copied)
+    }
+
+    @Test
+    fun aPacerThatSaysToLeaveThePhoneAloneEndsTheRunAtThatFile() {
+        val target = Scripted(1)
+        val end = uploads(target, BackupControl(between = { false })) { _, _ -> Attempt.Copied(10) }.run((1L..4L).map { phone.add(it) })
+        assertEquals(BackupEnd.Stopped, end)
+        assertEquals(1, tally.done)
+        assertEquals(listOf(true, false), target.halts)
+    }
+
+    @Test
+    fun aFileFoundInTheBucketIsRecordedAndNotCopied() {
+        val copies = AtomicInteger()
+        val end = uploads(Scripted(2) { it.mediaId == 2L }) { _, _ ->
+            copies.incrementAndGet()
+            Attempt.Copied(10)
+        }.run((1L..3L).map { phone.add(it) })
+        assertEquals(BackupEnd.Complete, end)
+        assertEquals(2, copies.get())
+        assertEquals(1, tally.already)
+        assertEquals(2, tally.copied)
+        assertEquals(setOf(1L, 2L, 3L), recorded.toSet())
+    }
+
+    @Test
+    fun oneAtATimeAFileAsBigAsOneThatWasTooBigIsLeftAloneWithoutATry() {
+        val tried = CopyOnWriteArrayList<Long>()
+        val sources = listOf(phone.add(1, size = 500), phone.add(2, size = 700), phone.add(3, size = 100))
+        uploads(Scripted(1)) { s, _ ->
+            tried += s.mediaId
+            if (s.sizeBytes >= 500) Attempt.TooBig else Attempt.Copied(s.sizeBytes)
+        }.run(sources)
+        assertEquals(listOf(1L, 3L), tried)
+        assertEquals(listOf(1L, 2L), left)
+        assertEquals(1, tally.copied)
+    }
+}
