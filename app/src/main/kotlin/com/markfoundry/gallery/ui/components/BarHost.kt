@@ -135,7 +135,7 @@ val LocalBarHost = staticCompositionLocalOf<BarHostState> { error("no BarHost: o
 /**
  * Bottom padding that lets content scroll clear of the slot: 104 dp + the system bar for anything floating, the docked
  * bar's height + the system bar for a docked bar, the system bar alone when the slot is empty. The shell provides it
- * from [clearanceFor] in the same pass as the screen it is for; 0 until then.
+ * from [clearanceFor] for each screen's own route; 0 outside the shell.
  */
 val LocalBarClearance = compositionLocalOf { 0.dp }
 
@@ -165,8 +165,9 @@ private val DOCKED_BAR_HEIGHT = BarSizes.docked
 
 /**
  * [LocalBarClearance] for what the slot shows: a [toolbar] (always floating), else the [navBar] ([docked] or
- * floating), else nothing. The shell provides it before it composes the screens: published after [BarHost]'s own pass,
- * a screen coming back (Back to Photos) read the pushed screen's value for a frame and its grid lost its far end.
+ * floating), else nothing. The shell provides it to each screen for that screen's own route, so a tab root leaving
+ * for a pushed screen, or coming back, keeps its padding (published once for the route on top, Photos at its far end
+ * scrolled back to fill the room as it left, and came back 104 dp short).
  */
 internal fun clearanceFor(toolbar: Boolean, navBar: Boolean, docked: Boolean, inset: Dp): Dp = when {
     toolbar || navBar && !docked -> Spacing.barClearance + inset

@@ -11,8 +11,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The bottom slot's clearance is worked out by the shell before the screens compose (review tabs-a P2-1): published
- * after BarHost's own pass, Photos came back from a pushed screen with that screen's value and its far end sat under the bar.
+ * The bottom slot's clearance, given to each screen for its own route (review tabs-a P2-1): published once for the route
+ * on top, Photos at its far end was padded for an album as it left, scrolled back to fill the room and came back short.
  */
 class BarClearanceTest {
     private val inset = 24.dp
@@ -30,15 +30,20 @@ class BarClearanceTest {
     }
 
     @Test
-    fun theShellProvidesItBeforeTheScreensForTheBarItShows() {
+    fun eachScreenGetsTheClearanceOfItsOwnRoute() {
         val root = code("ui/AppRoot.kt")
-        val provided = root.indexOf("LocalBarClearance provides clearanceFor(barHost.toolbarKey != null, Route.isTab(route) && !rail, docked, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())")
-        assertTrue("provided from clearanceFor", provided >= 0)
-        assertTrue("before the screens compose", provided < root.indexOf("Routes(\n"))
-        // The same rule as the bar BarHost is given.
+        // Every route's wrapper provides it for the entry's own route, not the one on top: Photos keeps its padding while it
+        // leaves for an album and while it comes back.
+        val wrapper = root.substring(root.indexOf("private fun NavGraphBuilder.screen("), root.indexOf("private fun shellClearance("))
+        assertTrue(wrapper, wrapper.contains("LocalBarClearance provides shellClearance(entry.destination.route, LocalBarHost.current.toolbarKey != null)"))
+        // The shell's own padding is for the route on top, provided before the screens compose.
+        val shell = root.indexOf("LocalBarClearance provides shellClearance(route, barHost.toolbarKey != null)")
+        assertTrue(shell >= 0 && shell < root.indexOf("Routes(\n"))
+        // The same bar rule as the one BarHost is given (a navigation bar on a tab root, never next to the rail).
+        assertTrue(root.contains("navBar = Route.isTab(route) && LocalWidthClass.current == WidthClass.COMPACT,"))
         assertTrue(root.contains("navBar = if (onTab && !rail) {"))
-        assertTrue(root.contains("val onTab = Route.isTab(route)"))
-        assertTrue(root.contains("docked = docked,"))
+        assertTrue(root.contains("val rail = LocalWidthClass.current != WidthClass.COMPACT"))
+        assertTrue(root.contains("docked = LocalLookTokens.current.navBarStyle == NavBarStyle.DOCKED,"))
         // BarHost publishes nothing after its pass, and every reader reads the local.
         val host = code("ui/components/BarHost.kt")
         assertFalse(host.contains("clearance ="))

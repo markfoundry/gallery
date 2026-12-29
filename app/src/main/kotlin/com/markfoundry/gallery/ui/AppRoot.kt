@@ -51,6 +51,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -488,8 +489,8 @@ fun AppRoot(
                 items == null -> LibraryLoading()
                 else -> CompositionLocalProvider(
                     LocalBarHost provides barHost,
-                    // Worked out before the screens compose, so a screen coming back (Back to Photos) has its own in its first frame.
-                    LocalBarClearance provides clearanceFor(barHost.toolbarKey != null, Route.isTab(route) && !rail, docked, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+                    // The shell's own padding below; each screen gets the one for its own route (`screen`).
+                    LocalBarClearance provides shellClearance(route, barHost.toolbarKey != null),
                     LocalHaptics provides rememberHaptics(settings.haptics),
                     LocalTabReselects provides reselects,
                     LocalOpenSettings provides if (rail) null else openSettings,
@@ -847,8 +848,22 @@ private fun NavGraphBuilder.screen(
     arguments: List<NamedNavArgument> = emptyList(),
     content: @Composable (NavBackStackEntry) -> Unit,
 ) = composable(route, arguments) { entry ->
-    CompositionLocalProvider(LocalNavAnimatedVisibilityScope provides this) { content(entry) }
+    // A screen pads for the bar of its own route, also while it leaves or comes back under another: padded for a pushed
+    // screen as it left, Photos at its end scrolled back to fill the room and came back 104 dp short (review tabs-a P2-1).
+    CompositionLocalProvider(
+        LocalNavAnimatedVisibilityScope provides this,
+        LocalBarClearance provides shellClearance(entry.destination.route, LocalBarHost.current.toolbarKey != null),
+    ) { content(entry) }
 }
+
+/** [clearanceFor] the slot as the shell fills it on [route]: the navigation bar on a tab root (not next to the rail), any [toolbar]. */
+@Composable
+private fun shellClearance(route: String?, toolbar: Boolean): Dp = clearanceFor(
+    toolbar = toolbar,
+    navBar = Route.isTab(route) && LocalWidthClass.current == WidthClass.COMPACT,
+    docked = LocalLookTokens.current.navBarStyle == NavBarStyle.DOCKED,
+    inset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+)
 
 /** Dot swaps pushed screens behind the shutter instead of fading them. */
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.shutters(dot: Boolean): Boolean =
