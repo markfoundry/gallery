@@ -65,6 +65,38 @@ class MergeTargetsTest {
     }
 
     @Test
+    fun aFolderGoneBetweenThePickerAndTheConfirmMovesNothingAndIsNamed() {
+        val source = folder("DCIM/Camera/")
+        val target = folder("Pictures/Trips/")
+        val noTarget = MergeTargets.folderMove(source, target, folders.filterNot { it.key == target.key })
+        assertEquals(target, noTarget.gone)
+        assertTrue(noTarget.items.isEmpty())
+        val noSource = MergeTargets.folderMove(source, target, folders.filterNot { it.key == source.key })
+        assertEquals(source, noSource.gone)
+        assertTrue(noSource.items.isEmpty())
+    }
+
+    @Test
+    fun aConfirmedFolderMergeMovesTheSourcesFilesAsTheyAreNow() {
+        val picked = folder("DCIM/Camera/")
+        val later = item(10, path = "DCIM/Camera/", bucket = "Camera")
+        val now = Albums.from(listOf(later, camera, shot, trip))
+        val move = MergeTargets.folderMove(picked, folder("Pictures/Trips/"), now)
+        assertEquals(null, move.gone)
+        assertEquals("a photo taken since the picker goes too", listOf(10L, 1L), move.items.map { it.id })
+        assertEquals("Pictures/Trips/", move.path)
+    }
+
+    @Test
+    fun anAlbumOfYourOwnGoneSinceThePickerIsNamedTargetFirst() {
+        val stillThere = own.delete(VirtualAlbums.keyOf("family")).first
+        assertEquals(mine("family"), MergeTargets.gone(mine("goa"), mine("family")) { stillThere.byKey(it) != null })
+        val noSource = own.delete(VirtualAlbums.keyOf("goa")).first
+        assertEquals(mine("goa"), MergeTargets.gone(mine("goa"), mine("family")) { noSource.byKey(it) != null })
+        assertEquals(null, MergeTargets.gone(mine("goa"), mine("family")) { own.byKey(it) != null })
+    }
+
+    @Test
     fun thePickerRowsGiveTheCountTheFoldersPathAndSayWhenAnAlbumIsHidden() {
         assertEquals("2 items", AlbumText.mergeRow(mine("goa"), hidden = false))
         assertEquals("Hidden, 1 item", AlbumText.mergeRow(mine("family"), hidden = true))

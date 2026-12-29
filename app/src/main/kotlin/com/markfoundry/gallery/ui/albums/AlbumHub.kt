@@ -186,22 +186,23 @@ class AlbumHub internal constructor(
             val merged = merge(source.key, target.key)
             if (merged == null) {
                 Log.i(TAG, "merge: refused, an album of the user's own is gone")
-                notify(AlbumText.mergeGone(if (store.flow.value.byKey(target.key) == null) into else from))
+                val gone = MergeTargets.gone(source, target) { store.flow.value.byKey(it) != null } ?: source
+                notify(AlbumText.mergeGone(names.nameOf(gone)))
             } else {
                 Log.i(TAG, "merge: ${merged.change.source.members.size} members, ${merged.change.added.size} new to the target")
                 notify(AlbumText.merged(from, into), UNDO) { unmerge(merged) }
             }
             return
         }
-        val now = folders.firstOrNull { it.key == source.key }
-        val there = folders.firstOrNull { it.key == target.key }
-        if (now == null || there == null) {
+        val move = MergeTargets.folderMove(source, target, folders)
+        val gone = move.gone
+        if (gone != null) {
             Log.i(TAG, "merge: refused, a folder is gone")
-            notify(AlbumText.mergeGone(if (there == null) into else from))
+            notify(AlbumText.mergeGone(names.nameOf(gone)))
             return
         }
-        Log.i(TAG, "merge: ${now.items.size} files to move")
-        transfer(now.items, there.path, into, move = true)
+        Log.i(TAG, "merge: ${move.items.size} files to move")
+        transfer(move.items, move.path, into, move = true)
     }
 
     /** Runs [op] on the store inside its lock and hands back what it said. */

@@ -71,7 +71,27 @@ object MergeTargets {
 
     /** The options sheet offers the merge only when there is somewhere to merge into. */
     fun offered(source: Album, albums: List<Album>): Boolean = choices(source, albums).isNotEmpty()
+
+    /** The album of a confirmed merge that left since it was picked ([present] says which keys exist now), the target first; null when both are there. */
+    fun gone(source: Album, target: Album, present: (String) -> Boolean): Album? = when {
+        !present(target.key) -> target
+        !present(source.key) -> source
+        else -> null
+    }
+
+    /**
+     * A confirmed folder merge against [folders] (the device folders now): the source's files as they are now and the
+     * target's path, or [FolderMove.gone], the folder that left since the picker (all its files went), and nothing moves.
+     */
+    fun folderMove(source: Album, target: Album, folders: List<Album>): FolderMove {
+        val now = folders.associateBy { it.key }
+        val gone = gone(source, target) { it in now }
+        return if (gone != null) FolderMove(emptyList(), "", gone) else FolderMove(now.getValue(source.key).items, now.getValue(target.key).path)
+    }
 }
+
+/** What a confirmed folder merge moves ([items] into [path]), or the folder that is [gone]. */
+data class FolderMove(val items: List<MediaItem>, val path: String, val gone: Album? = null)
 
 /**
  * What the merge confirm has to say (b46): the kind ([own]: albums of the user's own), both names as shown, which of
