@@ -62,6 +62,13 @@ Test library: the owner's S24, 15,312 items (78.5 GB), 6,306 with no date taken.
 - Later: object eraser (large inpainting model), semantic "dog on beach" search (only if a licence-clean, small model is verified), RAW develop, depth/portrait edits, JPEG XL, offline map.
 - Never: cloud, accounts, ads, analytics, shared albums (use the system share sheet), face-based age/gender/emotion.
 
+**Merge albums (owner request 29 Dec 2026).** Album options > "Merge into another album", after Move to Vault, shown only when an album of the same kind exists (`MergeTargets`, `VirtualAlbums.merge`, `AlbumHub.confirmMerge`).
+- Kinds never mix. An album of your own merges only into another of yours; a device folder only into another folder a move can go to (never Download, Documents or the top of storage). Hidden albums are offered too. Built-in collections (Favourites, Videos, Screenshots, Recently added, Trash, Memories) and the Vault are not albums, so they are never a source or a target.
+- Own into own: every member of the source joins the target once, a photo in both keeping the earlier time it was added, in the order they were added; members in Trash or missing come along, so a photo restored later shows in the target. The source goes with its pin, row card, hiding and look; the target keeps its name, cover, look, pin and hiding. Photos never move. Undo (snackbar) puts both albums back exactly; a change made to the target since survives it.
+- Folder into folder: the source folder's files move into the target by the same path as Move to folder: one system request for all (groups of 500 only when one request cannot be made), then file by file with progress and Cancel, the same words, and MediaStore's own handling of a name already taken. A move has no Undo, and the confirm says so. Files of the source folder in Trash stay behind and are counted. The emptied folder leaves the Library as any empty folder does.
+- The confirm counts photos and videos ("Merge 24 photos and 3 videos from Goa into Trips?") and says what happens in one line, then gives a line each to photos of a hidden album that will show in a visible one, a hidden target, photos of a blurred folder that will not be blurred, and files left in Trash. Hidden albums have no options sheet today, so a hidden source cannot be picked yet; its line is in place for when one can.
+- An album gone between the picker and the confirm: nothing changes, and a snackbar says so.
+
 ## 4. Architecture
 
 ```
