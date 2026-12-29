@@ -1,6 +1,6 @@
 # Vectors
 
-Known answers for the bucket format (docs/CLOUD_BACKUP.md), web sharing (docs/WEB_SHARING.md section 9) and SigV4. The app's Kotlin
+Known answers for the bucket format (docs/CLOUD_BACKUP.md), web sharing (docs/WEB_SHARING.md section 9) and SigV4. The cloud package's Kotlin
 tests make every file, so Kotlin is the source of truth; every port reads the same bytes. All keys here are test-only.
 
 - `repo/`: a small repository as the bucket holds it (`bucket/`: `repo.json`, `k`, an original `o/<id>` of three chunks with its
