@@ -11,6 +11,9 @@ public final class CloudState {
     private var reconciled: Int64 = 0
     private var seq: Int32 = 1
     private var seqKnown = false
+    private var lost: [String] = []
+    private var damaged = 0
+    private var adoptFrom = ""
 
     public init(store: FileStore, name: String = "cloud-state.json", stamp: String) throws {
         self.store = store
@@ -23,12 +26,16 @@ public final class CloudState {
             seq = s
             seqKnown = true
         }
+        if case .array(let a)? = o["lost"] { lost = a.compactMap { if case .string(let s) = $0 { return s } else { return nil } } }
+        if case .integer(let d)? = o["damaged"], let n = Int(exactly: d), n >= 0 { damaged = n }
+        if case .string(let f)? = o["adoptFrom"] { adoptFrom = f }
     }
 
     private func save() throws {
         // The number is written only once it is known: a file that says 1 for a number nobody worked out would be believed after a restart.
         var f: [(String, String)] = [("stamp", JsonWriter.string(stamp)), ("uploads", "[" + uploads.map(JsonWriter.string).joined(separator: ",") + "]"), ("reconciledAt", "\(reconciled)")]
         if seqKnown { f.append(("nextSeq", "\(seq)")) }
+        f += [("lost", "[" + lost.map(JsonWriter.string).joined(separator: ",") + "]"), ("damaged", "\(damaged)"), ("adoptFrom", JsonWriter.string(adoptFrom))]
         try store.replace(name, Bytes.utf8(JsonWriter.object(f)))
     }
 
@@ -50,17 +57,56 @@ public final class CloudState {
         try save()
     }
 
-    public func setReconciled(_ atMs: Int64) throws {
-        reconciled = atMs
+    /**
+     * Records a check of the index against the bucket's objects: the next segment number it learned, what it found lost and damaged. A check that left objects
+     * to adopt is **not marked done** and keeps the last object it looked at, so the next one goes on from there.
+     */
+    public func setReconciled(_ atMs: Int64, nextSeq: Int32? = nil, lost newLost: [String]? = nil, damaged newDamaged: Int? = nil, done: Bool = true, adoptedUpTo: String = "") throws {
+        if done { reconciled = atMs }
+        adoptFrom = done ? "" : adoptedUpTo
+        if let nextSeq {
+            seq = max(seq, nextSeq)
+            seqKnown = true
+        }
+        if let newLost { lost = newLost }
+        if let newDamaged { damaged = newDamaged }
         try save()
     }
 
-    /// The uploads this phone began and has not finished, as object name and upload id.
+    /// What the last check found missing and not put right since (ids), kept until a later check or a new copy says otherwise.
+    public var lostIds: [String] { lost }
+    /// Index segments the last check could not read, numbers no segment carries, and damaged lines.
+    public var damagedSegments: Int { damaged }
+    /// The object the last unfinished check stopped at; empty: from the start.
+    public var adoptedUpTo: String { adoptFrom }
+
+    public func setLoss(_ ids: [String], damaged d: Int) throws {
+        guard ids != lost || d != damaged else { return }
+        lost = ids
+        damaged = d
+        try save()
+    }
+
+    /// The uploads this phone began and has not finished, as object name and upload id. An entry is `name id`, and `name id tries` after a failed abort.
     public var openUploads: [(key: String, uploadId: String)] {
         uploads.compactMap { u in
-            let p = u.split(separator: " ", maxSplits: 1)
-            return p.count == 2 ? (String(p[0]), String(p[1])) : nil
+            let p = u.split(separator: " ")
+            return p.count >= 2 ? (String(p[0]), String(p[1])) : nil
         }
+    }
+
+    private func isUpload(_ entry: String, _ key: String, _ uploadId: String) -> Bool {
+        let p = entry.split(separator: " ")
+        return p.count >= 2 && p[0] == key && p[1] == uploadId
+    }
+
+    /// An abort of this upload failed in a way that may pass: counts it and answers how many have failed, so a caller can give up on one nothing will abort.
+    public func abortFailed(_ key: String, _ uploadId: String) throws -> Int {
+        guard let i = uploads.firstIndex(where: { isUpload($0, key, uploadId) }) else { return 0 }
+        let tries = (uploads[i].split(separator: " ").dropFirst(2).first.flatMap { Int($0) } ?? 0) + 1
+        uploads[i] = "\(key) \(uploadId) \(tries)"
+        try save()
+        return tries
     }
 
     public func addUpload(_ key: String, _ uploadId: String) throws {
@@ -70,7 +116,7 @@ public final class CloudState {
 
     public func removeUpload(_ key: String, _ uploadId: String) throws {
         let before = uploads.count
-        uploads.removeAll { $0 == "\(key) \(uploadId)" }
+        uploads.removeAll { isUpload($0, key, uploadId) }
         if uploads.count != before { try save() }
     }
 }
