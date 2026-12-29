@@ -17,6 +17,7 @@ import com.markfoundry.gallery.backup.UploadSlots
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.BucketRequest
@@ -80,9 +81,9 @@ class ParallelUploadsTest {
     private fun sha(bytes: ByteArray) = CloudKeys.hex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
     /** A client of [rig] over [transport], whose waits only count time: each thread's clock moves by its own waits, as it would if it slept. */
-    private fun client(transport: BucketTransport, sleep: (Long) -> Unit = {}): S3Client {
+    private fun client(transport: BucketTransport, consent: BucketConsent = BucketConsent { _, _ -> true }, sleep: (Long) -> Unit = {}): S3Client {
         val slept = ThreadLocal.withInitial { 0L }
-        val gateway = BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), transport, { _, _ -> true }, { rig.server.credentials }, rig.server.region)
+        val gateway = BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), transport, consent, { rig.server.credentials }, rig.server.region)
         return S3Client(gateway, "", stop = { rig.stopped }, sleep = { ms -> slept.set(slept.get() + ms); sleep(ms) }, now = { System.currentTimeMillis() + slept.get() })
     }
 
@@ -483,6 +484,60 @@ class ParallelUploadsTest {
         assertTrue("its upload was aborted", rig.server.uploads.isEmpty())
         assertEquals(r.copied, ledger.records(rig.targetId).size)
         assertEquals(0, uploadThreads())
+    }
+
+    // The tests BucketBackupEngineTest and CloudResilienceTest pin to one upload, at three: only what does not depend on how uploads met.
+
+    @Test
+    fun consentWithdrawnMidRunEndsItAsNotAllowedAndNoRequestIsSentAfterIt() {
+        val sources = (1L..8L).map { phone.add(it, size = 800) }
+        val lock = Any()
+        var withdrawn = false
+        var allowed = 0
+        var allowedBefore = -1
+        val consent = BucketConsent { _, _ -> synchronized(lock) { !withdrawn && ++allowed > 0 } }
+        val control = BackupControl(progress = { p ->
+            if (p.done == 2) synchronized(lock) {
+                if (!withdrawn) allowedBefore = allowed
+                withdrawn = true
+            }
+        })
+        val r = engine(rig.target(s3 = client(live(), consent = consent), uploads = 3)).run(sources, control)
+        assertEquals(BackupEnd.Cloud(CloudWhy.NOT_ALLOWED), r.end)
+        assertTrue("withdrawn mid-run", allowedBefore > 0)
+        assertEquals("no request asked after the withdrawal was let through", allowedBefore, allowed)
+        assertEquals("and the bucket saw only those", allowedBefore, rig.server.requests.size)
+        assertTrue("the files in flight may finish, no other: ${r.copied}", r.copied in 2..4)
+        assertEquals(r.copied, ledger.records(rig.targetId).size)
+    }
+
+    @Test
+    fun aBucketThatFillsMidRunEndsItAsFull() {
+        val sources = (1L..6L).map { phone.add(it, size = 500) }
+        rig.server.inject(times = 100, fault = Fault.Status(403, "AccessDenied", "Cannot upload files, storage cap exceeded")) { it.method == "PUT" && it.key.startsWith("t/") && it.key.length > 5 && rig.server.requests("PUT", "t/").size >= 2 }
+        val r = engine(rig.target(uploads = 3)).run(sources)
+        assertEquals(BackupEnd.Cloud(CloudWhy.FULL), r.end)
+        assertEquals(r.copied, ledger.records(rig.targetId).size)
+        assertEquals(0, uploadThreads())
+    }
+
+    @Test
+    fun aWipedFolderNumbersItsNewIndexFromOneWithUploadsAtOnce() {
+        val files = (1L..3L).map { phone.add(it, size = 300) }
+        engine(rig.target(flushEvery = 1, uploads = 3)).run(files)
+        rig.server.objects.clear()
+        val d = phone.add(4, size = 300)
+        assertEquals(4, engine(rig.target(flushEvery = 1, uploads = 3)).run(files + d).copied)
+        val read = rig.index().read()
+        assertEquals("the new segments are numbered from 1", 1, (1..read.maxSeq).first { it !in read.gaps })
+        assertTrue("no number is missing: ${read.gaps}", read.gaps.isEmpty())
+        assertEquals(0, read.duplicateSeqs)
+        assertEquals((files + d).map { rig.idOf(it) }.toSet(), read.entries.map { it.id }.toSet())
+        // The weekly check on a later day says nothing is wrong with the list.
+        rig.nowMs += 8 * 24 * 3_600_000L
+        val later = rig.target(uploads = 3)
+        engine(later).run(emptyList())
+        assertEquals(0, later.damagedCount())
     }
 
     @Test
