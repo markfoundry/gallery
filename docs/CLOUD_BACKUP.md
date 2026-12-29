@@ -68,10 +68,10 @@ in the encrypted metadata, because it says what the file is.
   || kind || id)`, 32 bytes, with `kind` one byte and `id` the 32 raw bytes. So `o/<id>` and `t/<id>` (same id) never
   share a key, an edited file and its older copy never share one, and a counter nonce can never repeat under a key.
   **The salt is drawn fresh every time an object is written, even for the same id** (a file uploaded again after a lost
-  ledger gets a new salt, hence a new key): header and key are made together by one function (`CloudFormat.fresh`), and
-  nothing else builds them (a fixed salt exists for tests only). This is what keeps a key and a counter from ever being
-  used twice: the JCA does **not** refuse a repeated key and nonce (a new `Cipher` is made for every chunk), so the library
-  is no safety net here.
+  ledger gets a new salt, hence a new key): header and key are made together, inside the Rust format layer, when a sealer
+  is made (`SealingOutputStream.fresh`, `CloudSeal.seal`), and nothing else builds them (the shipped library cannot take a
+  salt; a fixed salt exists for tests only, in the oracle module and the test fixtures). This is what keeps a key and a
+  counter from ever being used twice: AES-GCM does **not** refuse a repeated key and nonce, so the cipher is no safety net here.
 - The metadata block of an original has its own key: the same HKDF with info `"gcb1/meta" || kind || id` (the same header
   salt), and its own authenticated data, `"gcb1/meta" || "gcb1" || header (24 bytes) || id (32 bytes)` (section 4).
 - **What the `id` field is for kinds 3, 4 and 5.** An original's and a thumbnail's `id` is the object's id (32 bytes). **A
@@ -158,8 +158,10 @@ chunks: n = max(1, ceil(P / C)) chunks of AES-256-GCM, every one C plaintext byt
 - **A stream that is closed before it is finished is poisoned** (a `use { }` that ends early, an error path): it can never
   produce a last chunk, and finishing it checks that exactly the promised number of plaintext bytes went in. A short or
   long object therefore never comes out valid and authenticated.
-- AES-GCM from the JCA (`AES/GCM/NoPadding`), HMAC from the JCA (`HmacSHA256`), HKDF written by hand (RFC 5869, as the
-  vault does). No new dependency; Tink (already in the app for the vault) is not used.
+- Every object, key, id, tag and stamp of this section is made by the Rust format layer (`rust/core`, through `:cloudcore-rust`:
+  RustCrypto AES-GCM, HMAC and HKDF), behind the same Kotlin classes; it loads at the first use and checks itself once against a
+  committed object before anything is sealed. The old JCA code is kept only as the test oracle (`:cloudcore-oracle`). The
+  phone's own files (journal, share list) and the vault still use the JCA (`CloudCrypto`).
 
 ## 5. The metadata and the index
 
@@ -1584,7 +1586,7 @@ while it is made).
    segment upload holds the same lock, so an entry that arrives meanwhile waits and is never lost by the journal being put in place. The ledger is
    written by the run's thread alone. A segment may hold up to N - 1 entries more than 200 (the uploads that finished while it was asked for):
    at most 203, under the 256 a segment holds.
-3. **A key and a counter never serve two uploads.** Each upload makes its own header and key (`CloudFormat.fresh`, a fresh 16-byte salt), its
+3. **A key and a counter never serve two uploads.** Each upload makes its own header and key (`SealingOutputStream.fresh`, a fresh 16-byte salt), its
    own sealing stream and its own part buffer; nothing of them is shared.
 4. **A throttle slows every upload.** A `429` or a `503` that is to be tried again pushes one shared "not before" time (its `Retry-After`, else 1,
    2, 4 ... 64 s by that request's tries) and **every request waits for it** (in slices that look for Stop) before it is sent, the told one
