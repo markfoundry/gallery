@@ -131,7 +131,10 @@ Pages keep their own back stack; the view, the page and the selected dot survive
 
 A tap on the location row of the viewer's details sheet opens the Map on that photo's place (route `map/at/{lat}/{lon}`,
 `MapEntry(focus = ...)`; the viewer stays under it, so Back returns to the photo, and a long press on the row still
-copies). The first view is centred on the place at 100 dp per degree (`MapSizes.focusScalePerDegree`, a city and what is
+copies). A photo opened from the Map takes the viewer's one session: Back from it returns to the Map, and Back from the
+Map goes to the grid, not to the first photo, whichever way the photo is left (the arrow, a drag down or a system Back;
+`ViewerOwner`). The first view is centred on the place at 100 dp per degree (`MapSizes.focusScalePerDegree`, a city
+and what is
 round it, with the land dots still at full strength) and counts as the person's own move, so places read later do not pull
 the map away. The dot of the cell that holds the photo's place is ringed at every zoom (`ClusterLevel.indexAt`, the same
 cell rule as the grouping) with a dashed ring, so it reads apart from the solid ring of the selected dot; a video, whose
