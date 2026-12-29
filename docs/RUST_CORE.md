@@ -460,7 +460,10 @@ tests, so a backup written by one is read by the other in both directions.
 ## 11. As integrated (feat/rust-s2)
 
 `feat/rust-s2` merges every stream: S1 (bucket client), S2 (setup, keys, entry codec, caches, facade), S3 (backup), S4
-(library reader), S5 (restore, share). Nothing outside the seams was changed by the merge.
+(library reader), S5 (restore, share). The merges took every stream's files as they were. As integrator S2 also edited two
+test files of other streams: `tests/s3_repository.rs` and `tests/s5_restore_backup.rs` run one test at a time (they share
+the run flag below), and the repro of `tests/s5_restore_backup.rs` gives each phone its own random draws and is no longer
+ignored.
 
 What the facade gives a host, all over `Repository::new(Arc<Host>, Arc<dyn Places>)`:
 
@@ -475,7 +478,9 @@ What the facade gives a host, all over `Repository::new(Arc<Host>, Arc<dyn Place
 - One run at a time: `back_up` and `RestoreJob::run` take the process's one flag (`restore::engine::process_running()`, Kotlin
   `BackupRunning.global`). A backup that finds a run going sends nothing, writes no ending and answers `Held` (Kotlin's worker
   returns with nothing done); a restore that finds one pauses as `PausedBackup`. Tests that back up through `Repository` run
-  one at a time in their file.
+  one at a time in their file. The host asks `Repository::run_idle(timeout_ms)` where the app asks
+  `BackupRunning.global.awaitIdle` (Free up space, the albums, the worker's stop): a run of the engine enters only the
+  engine's flag, never Kotlin's.
 
 `tests/integration_roundtrip.rs` drives the whole path through the facade: setup with new keys over an empty folder, a backup
 of a three-chunk file and a small one, the visit's list, a restore of the big one onto a new phone (byte for byte) and a
