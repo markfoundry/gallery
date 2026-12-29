@@ -1,0 +1,215 @@
+{
+ "thumbnail": {
+  "size": 3000,
+  "sha256": "4344c84b0943dff51f9bf262d62da3a4542013ab15603b76d2f8b63cfb739661",
+  "id": "f9b53e2926bec58005f248b57343d51b33f1b83acf324ffee7a318ea6cd088aa"
+ },
+ "entries": [
+  {
+   "takenMs": 1735100000000,
+   "thumbnail": true,
+   "sha256": "ac4f5d7f5ca1f7b2a9e8107ca793b5ead43a1d04afdafabc9488e93b5d738b41",
+   "mime": "image/jpeg",
+   "rebuilt": false,
+   "privateFolder": false,
+   "folder": "DCIM/Camera/",
+   "size": 2002,
+   "atMs": 1735300000500,
+   "modifiedMs": 1735000000002,
+   "name": "IMG_0002.jpg",
+   "width": 4000,
+   "older": [],
+   "id": "5f287aa3839d2ebbee0f8383e4534f1bd5d4012c3976bb14b03585696332daa5",
+   "height": 3000
+  },
+  {
+   "takenMs": 1734999000000,
+   "thumbnail": true,
+   "sha256": "58650db03611b05ee1bf1b76cff8664ffe1175033f52200b5be882fea9e5ba9a",
+   "mime": "video/mp4",
+   "rebuilt": false,
+   "privateFolder": false,
+   "folder": "DCIM/Camera/",
+   "size": 2411724,
+   "atMs": 1735400000000,
+   "modifiedMs": 1735000000000,
+   "name": "VID_0001.mp4",
+   "width": 1920,
+   "older": [],
+   "id": "f9b53e2926bec58005f248b57343d51b33f1b83acf324ffee7a318ea6cd088aa",
+   "height": 1080
+  },
+  {
+   "takenMs": 1734000000000,
+   "thumbnail": true,
+   "sha256": "c4ca2e438d8809f0e4459bde1f948de8fe6289f1c179d506da8720fb79859be6",
+   "mime": "image/jpeg",
+   "rebuilt": false,
+   "privateFolder": false,
+   "folder": "DCIM/Camera/",
+   "size": 2003,
+   "atMs": 1735300001000,
+   "modifiedMs": 1735000000003,
+   "name": "IMG_0003.jpg",
+   "width": 4000,
+   "older": [],
+   "id": "ba7716fdae93d694dc776d0a6089b8ccfa4d9ab297be96e28f79d3898f00e310",
+   "height": 3000
+  },
+  {
+   "takenMs": 1733000000000,
+   "thumbnail": true,
+   "sha256": null,
+   "mime": "image/jpeg",
+   "rebuilt": true,
+   "privateFolder": false,
+   "folder": "DCIM/Camera/",
+   "size": 2004,
+   "atMs": 1735300002000,
+   "modifiedMs": 1735000000004,
+   "name": "IMG_0004.jpg",
+   "width": 4000,
+   "older": [],
+   "id": "4104d531bba81ffbb37ebfa1cfddbf1376ef423eee3b7fea403b711db82f1006",
+   "height": 3000
+  },
+  {
+   "takenMs": 1732000000000,
+   "thumbnail": true,
+   "sha256": "a151baa1b5e23f83056dcb8214519ac1c06a62beec75f9fa33280e093b89ebcb",
+   "mime": "image/jpeg",
+   "rebuilt": false,
+   "privateFolder": false,
+   "folder": "Pictures/Edits/",
+   "size": 2006,
+   "atMs": 1735300004000,
+   "modifiedMs": 1700000100000,
+   "name": "IMG_0005.jpg",
+   "width": 4000,
+   "older": [{
+    "takenMs": 1732000000000,
+    "thumbnail": true,
+    "sha256": "e8a62daf763746d4e96e04e9ee3a16aeaee35060e69f41714662d643d12c4422",
+    "mime": "image/jpeg",
+    "rebuilt": false,
+    "privateFolder": false,
+    "folder": "Pictures/Edits/",
+    "size": 2005,
+    "atMs": 1735300003000,
+    "modifiedMs": 1700000000000,
+    "name": "IMG_0005.jpg",
+    "width": 4000,
+    "id": "a69e1673eaef4691422dfae4ed474b85fce5c799ed9585a5dfa876a3dd943b7a",
+    "height": 3000
+   }],
+   "id": "711d5bbee2c3a3f4cdc071460346196559f8f5e8c73460f0e511948565112d82",
+   "height": 3000
+  },
+  {
+   "takenMs": 0,
+   "thumbnail": false,
+   "sha256": "dcc41de433a3e3dc9a0b2a0bd0d60069cc91614be222d0c29a2aecd5a16dc5ee",
+   "mime": "image/png",
+   "rebuilt": false,
+   "privateFolder": true,
+   "folder": "Private/",
+   "size": 2007,
+   "atMs": 1735300005000,
+   "modifiedMs": 1735000000007,
+   "name": "Screenshot.png",
+   "width": 4000,
+   "older": [],
+   "id": "f6ab24c6ad45435b253efdeeb6777a79e1a036ff9267e68da111c179df37d938",
+   "height": 3000
+  }
+ ],
+ "code": "EFQJ-Y2EA-03HZ-ZQEV-8WQN-HQ54-3K7E-W3MP",
+ "original": {
+  "objectLength": 2413860,
+  "size": 2411724,
+  "sha256": "58650db03611b05ee1bf1b76cff8664ffe1175033f52200b5be882fea9e5ba9a",
+  "ranges": [
+   {
+    "sha256": "298e1a4621475883c1b47d60e702f86753ec36c2526907a0ca1696eb2ba62bfd",
+    "from": 0,
+    "to": 99
+   },
+   {
+    "sha256": "2d7d220829d689af2497b4c9ff96f98339cd907a3b8db20c2001b62cf208e551",
+    "from": 1048000,
+    "to": 1049000
+   },
+   {
+    "sha256": "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce",
+    "from": 1048576,
+    "to": 1048576
+   },
+   {
+    "sha256": "b8d2b13520f29bba2792faf76467167db2af07ff49160c970532d0915820b6ff",
+    "from": 2000000,
+    "to": 2411723
+   },
+   {
+    "sha256": "58650db03611b05ee1bf1b76cff8664ffe1175033f52200b5be882fea9e5ba9a",
+    "from": 0,
+    "to": 2411723
+   }
+  ],
+  "block": {
+   "takenMs": 1734999000000,
+   "thumbnail": true,
+   "sha256": null,
+   "mime": "video/mp4",
+   "rebuilt": false,
+   "privateFolder": false,
+   "folder": "DCIM/Camera/",
+   "size": 2411724,
+   "atMs": 1735300000000,
+   "modifiedMs": 1735000000000,
+   "name": "VID_0001.mp4",
+   "width": 1920,
+   "id": "f9b53e2926bec58005f248b57343d51b33f1b83acf324ffee7a318ea6cd088aa",
+   "height": 1080
+  },
+  "id": "f9b53e2926bec58005f248b57343d51b33f1b83acf324ffee7a318ea6cd088aa"
+ },
+ "stats": {
+  "unreadable": 0,
+  "maxSeq": 3,
+  "duplicateSeqs": 0,
+  "gaps": 1,
+  "badLines": 3,
+  "segments": 2,
+  "strays": 0
+ },
+ "vaultCode": "6Z9X-FTEB-6NAT-DW5T-2V46-R5EG-XNNT-SXAY",
+ "check": "iyCe4DNbccQBnKQ5j_hYW5R6EGQ_hkK8qk_fzMmQkm4",
+ "listing": [
+  "k",
+  "o/f9b53e2926bec58005f248b57343d51b33f1b83acf324ffee7a318ea6cd088aa",
+  "repo.json",
+  "t/f9b53e2926bec58005f248b57343d51b33f1b83acf324ffee7a318ea6cd088aa",
+  "x/05de2f91e33eb5f7f3a4045a820b0d0d",
+  "x/5196efa3d24237b1cc8c05405df0beee"
+ ],
+ "idCheck": {
+  "size": 2411724,
+  "modifiedMs": 1735000000000,
+  "source": "DCIM/Camera/VID_0001.mp4",
+  "id": "f9b53e2926bec58005f248b57343d51b33f1b83acf324ffee7a318ea6cd088aa"
+ },
+ "segments": [
+  {
+   "entries": 5,
+   "name": "05de2f91e33eb5f7f3a4045a820b0d0d",
+   "seq": 1,
+   "badLines": 3
+  },
+  {
+   "entries": 5,
+   "name": "5196efa3d24237b1cc8c05405df0beee",
+   "seq": 3,
+   "badLines": 0
+  }
+ ]
+}

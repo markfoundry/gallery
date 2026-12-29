@@ -8,6 +8,6 @@ let package = Package(
     products: [.library(name: "GalleryCore", targets: ["GalleryCore"])],
     targets: [
         .target(name: "GalleryCore"),
-        .testTarget(name: "GalleryCoreTests", dependencies: ["GalleryCore"]),
+        .testTarget(name: "GalleryCoreTests", dependencies: ["GalleryCore"], resources: [.copy("Fixtures")]),
     ]
 )
