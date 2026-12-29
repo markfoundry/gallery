@@ -81,7 +81,7 @@ class ShareSheetModelTest {
 
     private val registrars = CopyOnWriteArrayList<ServiceRegistrar>()
 
-    private fun model(maker: Maker, site: SiteNow? = SiteNow(viewer, serviceReady = false), private: Set<String> = emptySet(), ids: List<String> = maker.found.orEmpty().map { it.id }, backoff: Long = 10) =
+    private fun model(maker: Maker, site: SiteNow? = SiteNow(viewer, serviceReady = false), private: Set<String> = emptySet(), ids: List<String> = maker.found.orEmpty().map { it.id }, backoff: Long = 10, io: kotlin.coroutines.CoroutineContext = Dispatchers.Unconfined) =
         ShareSheetModel(
             ShareSheetParts(
                 maker, { site },
@@ -91,7 +91,7 @@ class ShareSheetModelTest {
                 },
                 { it.id in private },
             ),
-            ids, scope, { now }, Dispatchers.Unconfined, backoff,
+            ids, scope, { now }, io, backoff,
         ).also { it.start() }
 
     private fun entries(n: Int, videos: Int = 0) = (1..n).map { LibraryKit.entry(it, mime = if (it <= videos) "video/mp4" else "image/jpeg") }
@@ -225,6 +225,25 @@ class ShareSheetModelTest {
         assertEquals(ShareWords.failed(ShareFailed(OpenWhy.CLOSED)), (m.step.value as SheetStep.Failed).message)
         assertTrue("the run's own registrar was stopped too", registrars.size >= 2)
         assertTrue("cancelled through a registrar of its own", cut.hex in service.revoked)
+    }
+
+    @Test
+    fun closingTheSheetOnARegistrationItCutOffStillCancelsIt() {
+        val maker = Maker(entries(1))
+        val cut = ShareId.random { ByteArray(it) { 6 } }
+        lateinit var m: ShareSheetModel
+        maker.answer = { _, _ ->
+            m.close()
+            throw ShareRegistrationFailed(cut, ServiceFailed(ServiceWhy.STOPPED))
+        }
+        // On a real IO thread, as on the phone: the cancelled job's withContext would drop the failure on its way back.
+        m = model(maker, SiteNow(viewer, serviceReady = true), io = Dispatchers.IO)
+        val until = System.nanoTime() + 5_000_000_000L
+        while (m.step.value !is SheetStep.Choose && System.nanoTime() < until) Thread.sleep(20)
+        m.create()
+        assertTrue("the run started", m.step.value is SheetStep.Working)
+        while (cut.hex !in service.revoked && System.nanoTime() < until) Thread.sleep(20)
+        assertTrue("cancelled through a registrar of its own, though the sheet's job was cancelled", cut.hex in service.revoked)
     }
 
     @Test

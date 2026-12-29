@@ -217,7 +217,14 @@ class ShareSheetModel(
                     }
                     // A lane that finishes its read after the run ended must not put the sheet back on "Reading the items".
                     val progress = { done: Int, total: Int -> _step.update { if (running === run && !run.stopped.get() && it is SheetStep.Working) SheetStep.Working(done, total) else it } }
-                    val made = makeRetrying(request, service, failed, progress, run)
+                    val made = try {
+                        makeRetrying(request, service, failed, progress, run)
+                    } catch (e: ShareRegistrationFailed) {
+                        // A registration that a stop cut off may have been made: cancelled again, through a registrar of its own, here on the IO
+                        // thread, since closing the sheet cancels the job and its failure never comes back from this block.
+                        if (cut(e, run)) cancelQuietly(e)
+                        throw e
+                    }
                     SheetStep.Made(made.created.link.text, made.created.endMs, made.created.link.tier, made.listed)
                 }
             } catch (e: CancellationException) {
@@ -225,9 +232,7 @@ class ShareSheetModel(
                 throw e
             } catch (e: ShareRegistrationFailed) {
                 val why = (e.cause as? ServiceFailed)?.why ?: ServiceWhy.SERVICE_ERROR
-                if (run.stopped.get() || why == ServiceWhy.STOPPED) {
-                    // A registration that a stop cut off may have been made: cancelled again, through a registrar of its own.
-                    withContext(io) { cancelQuietly(e) }
+                if (cut(e, run)) {
                     SheetStep.Failed(ShareWords.failed(ShareFailed(OpenWhy.CLOSED)))
                 } else {
                     failedRegistration = e
@@ -266,6 +271,8 @@ class ShareSheetModel(
             }
         }
     }
+
+    private fun cut(e: ShareRegistrationFailed, run: Run): Boolean = run.stopped.get() || (e.cause as? ServiceFailed)?.why == ServiceWhy.STOPPED
 
     private fun cancelQuietly(e: ShareRegistrationFailed) {
         try {
