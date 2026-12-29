@@ -93,6 +93,15 @@ class SigV4PresignTest {
     }
 
     @Test
+    fun onlyAGetIsPresigned() {
+        try {
+            SigV4.presignPath(credentials, "r1", "h.example", "/b/k", "20261229T103000Z", 60, "PUT")
+            fail("a PUT was presigned")
+        } catch (_: IllegalArgumentException) {
+        }
+    }
+
+    @Test
     fun aBadDateIsRefused() {
         for (bad in listOf("2026-12-29T10:30:00Z", "20261229T103000", "20261229 103000Z")) {
             try {
