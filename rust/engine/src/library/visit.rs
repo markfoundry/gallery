@@ -239,9 +239,18 @@ pub struct LibraryVisit {
     inner: Mutex<Inner>,
     metered_allowed: AtomicBool,
     reading: Mutex<Option<JoinHandle<()>>>,
+    /// Held while a session opens (outside `inner`).
+    opening: Mutex<()>,
     /// Sizes of entries the rows on screen do not name (a viewer that came back before the list did).
     sizes: Mutex<HashMap<String, u64>>,
     me: Weak<LibraryVisit>,
+}
+
+/// What `session` finds: the session in use, none and none may open, or none yet.
+enum Have {
+    Live(Arc<Session>),
+    No,
+    Open,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -264,6 +273,7 @@ impl LibraryVisit {
             inner: Mutex::default(),
             metered_allowed: AtomicBool::new(false),
             reading: Mutex::new(None),
+            opening: Mutex::new(()),
             sizes: Mutex::default(),
             me: me.clone(),
         })
@@ -322,17 +332,27 @@ impl LibraryVisit {
     /// The visit's session, opened when there is none. `None` when the bucket cannot be read now, the visit is over, or no
     /// screen of it is on: nothing opens a session behind a screen that went off.
     fn session(&self) -> Option<Arc<Session>> {
+        if let Have::Live(s) = self.have() {
+            return Some(s);
+        }
+        // One opener at a time, and the state's lock is not held while the session reads saved files: `state()` and the
+        // screens' calls never wait for an open.
+        let _opening = lock(&self.opening);
+        match self.have() {
+            Have::Live(s) => return Some(s),
+            Have::No => return None,
+            Have::Open => {}
+        }
+        let opened = self.parts.open();
         let mut i = lock(&self.inner);
-        if i.ended {
+        if i.ended || i.screens == 0 {
+            // The visit ended or its last screen went while it opened.
+            if let LibraryOpen::Ready(r) = opened {
+                r.close();
+            }
             return None;
         }
-        if let Some(s) = i.session.as_ref().filter(|s| !s.reader.closed()) {
-            return Some(s.clone());
-        }
-        if i.screens == 0 {
-            return None;
-        }
-        match self.parts.open() {
+        match opened {
             LibraryOpen::Cannot(why) => {
                 i.cannot = Some(why);
                 self.log.i(TAG.to_owned(), format!("session: cannot, why={why:?}"));
@@ -367,6 +387,18 @@ impl LibraryVisit {
                 Some(s)
             }
         }
+    }
+
+    /// The session in use; else whether one may open now.
+    fn have(&self) -> Have {
+        let i = lock(&self.inner);
+        if i.ended {
+            return Have::No;
+        }
+        if let Some(s) = i.session.as_ref().filter(|s| !s.reader.closed()) {
+            return Have::Live(s.clone());
+        }
+        if i.screens == 0 { Have::No } else { Have::Open }
     }
 
     /// A share link of `request` over the visit's session (Kotlin `make`): `failed` is a tier 2 registration that failed, for

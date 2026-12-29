@@ -29,6 +29,8 @@ struct Seen {
     looks: AtomicUsize,
     /// The phone's look panics (a host callback that threw through the bindings).
     panics: std::sync::atomic::AtomicBool,
+    /// How long opening a session takes (it reads saved files and unwraps the keys).
+    open_ms: std::sync::atomic::AtomicU64,
 }
 
 struct Parts {
@@ -102,6 +104,7 @@ impl PhoneMarks for Here {
 
 impl LibraryParts for Parts {
     fn open(&self) -> LibraryOpen {
+        std::thread::sleep(Duration::from_millis(self.seen.open_ms.load(Ordering::SeqCst)));
         if let Some(why) = *self.refuse.lock().unwrap() {
             return LibraryOpen::Cannot(why);
         }
@@ -583,4 +586,22 @@ fn clear_saved_copies_during_a_long_read_does_not_wait_for_it() {
     let at = Instant::now();
     library.clear_saved();
     assert!(at.elapsed() < Duration::from_millis(1500), "Clear waited {:?}", at.elapsed());
+}
+
+/// Review L9: the screen's `state()` never waits while a session opens (Kotlin's `StateFlow` read never blocks).
+#[test]
+fn the_state_is_read_at_once_while_a_session_opens() {
+    let t = T::new();
+    t.fill(3);
+    let parts = t.plain_parts();
+    parts.seen.open_ms.store(1500, Ordering::SeqCst);
+    let library = t.visit(&parts);
+    library.refresh(false);
+    std::thread::sleep(Duration::from_millis(100));
+    let at = Instant::now();
+    let _ = library.state();
+    assert!(at.elapsed() < Duration::from_millis(500), "state() waited {:?}", at.elapsed());
+    parts.seen.open_ms.store(0, Ordering::SeqCst);
+    ready(settled(&library));
+    assert_eq!(1, parts.seen.readers.lock().unwrap().len(), "one session");
 }
