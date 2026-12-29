@@ -9,6 +9,7 @@ import com.markfoundry.gallery.settings.LookPresets
 import com.markfoundry.gallery.settings.SortKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,10 +31,14 @@ class AlbumScreenLogicTest {
 
     @Test
     fun albumLookChangesTheGridButKeepsTheAppSort() {
-        val s = albumGridSettings(app, AlbumView(look = Look.MAGAZINE))
-        val magazine = LookPresets.apply(app, Look.MAGAZINE)
-        assertEquals(magazine.columnsPortrait, s.columnsPortrait)
-        assertEquals(magazine.grouping, s.grouping)
+        // The app groups by month and shows 4 columns; Compact shows 5 and groups by day, so the album's look is what shows.
+        val monthly = app.copy(grouping = Granularity.MONTH)
+        val s = albumGridSettings(monthly, AlbumView(look = Look.COMPACT))
+        val compact = LookPresets.apply(monthly, Look.COMPACT)
+        assertEquals(compact.columnsPortrait, s.columnsPortrait)
+        assertNotEquals(monthly.columnsPortrait, s.columnsPortrait)
+        assertEquals(compact.grouping, s.grouping)
+        assertEquals(Granularity.DAY, s.grouping)
         assertEquals(SortKey.MODIFIED, s.sortKey)
     }
 

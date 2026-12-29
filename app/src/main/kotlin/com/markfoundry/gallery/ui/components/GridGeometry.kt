@@ -14,8 +14,8 @@ data class ScrollTarget(val row: Int, val offset: Int)
  * item indices ([Row.Top] included), so there is one index space everywhere.
  *
  * `GridCells.Fixed(columns)`: a tile takes one cell, its height the cell width / [aspect] (TALL is 0.75). Headers and
- * [Row.Top] take a whole line of their own height; with [lead] the first tile after each header takes a whole line at
- * 3:2 (Magazine). Offsets exclude the grid's content padding; [widthPx] is the width between the grid edges.
+ * [Row.Top] take a whole line of their own height. Offsets exclude the grid's content padding; [widthPx] is the width
+ * between the grid edges.
  */
 class GridGeometry private constructor(
     val columns: Int,
@@ -48,9 +48,6 @@ class GridGeometry private constructor(
 
     /** A header or the top content: anything that is not a tile. */
     fun isHeader(row: Int): Boolean = itemOfRow[row] < 0
-
-    /** A tile that spans the whole line (the Magazine lead photo). */
-    fun isLead(row: Int): Boolean = itemOfRow[row] >= 0 && spans[row] == columns && columns > 1
 
     /** Top of [row]'s line, from the top of the content. */
     fun topOf(row: Int): Int = lineTop[lineOfRow[row]]
@@ -178,9 +175,6 @@ class GridGeometry private constructor(
     }
 
     companion object {
-        /** Width over height of a lead photo. */
-        private const val LEAD_ASPECT = 1.5f
-
         val EMPTY = build(emptyList(), 4, 1, 0, 1)
 
         /** Width of one cell when [columns] cells and the gaps between them share [widthPx]. */
@@ -198,7 +192,6 @@ class GridGeometry private constructor(
             headerPx: Int,
             topPx: Int = 0,
             aspect: Float = 1f,
-            lead: Boolean = false,
         ): GridGeometry {
             val n = rows.size
             val cols = columns.coerceAtLeast(1)
@@ -216,7 +209,6 @@ class GridGeometry private constructor(
 
             val cell = cellPx(width, cols, gapPx)
             val tile = (cell / aspect.coerceIn(0.25f, 4f)).roundToInt().coerceAtLeast(1)
-            val leadHeight = (width / LEAD_ASPECT).roundToInt().coerceAtLeast(1)
 
             fun wholeLine(row: Int, height: Int) {
                 spans[row] = cols
@@ -240,13 +232,8 @@ class GridGeometry private constructor(
                 // A run of tiles up to the next header.
                 var end = r
                 while (end < n && rows[end] is Row.Tile) end++
-                var start = r
-                if (lead && cols > 1 && r > 0 && rows[r - 1] is Row.Header) {
-                    wholeLine(r, leadHeight)
-                    start = r + 1
-                }
-                for (k in 0 until end - start) {
-                    val row = start + k
+                for (k in 0 until end - r) {
+                    val row = r + k
                     if (k % cols == 0) {
                         lineFirst.add(row)
                         lineHeight.add(tile)

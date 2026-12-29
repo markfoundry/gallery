@@ -26,7 +26,7 @@ object SettingsIndex {
             // Its own group: the look picker draws its group alone (DESIGN-DOT 5, "Style: Standard / Dot" under it).
             g(null, r.uiStyle),
             g("Tiles", r.columnsPortrait, r.columnsLandscape, r.spacing, r.tileCorner, r.gridEdge, r.tileShape),
-            g("Headers", r.headerStyle, r.headerSerif, r.stickyHeaders, r.sectionLead),
+            g("Headers", r.headerStyle, r.headerSerif, r.stickyHeaders),
             g("Badges", r.videoBadge, r.favoriteBadge, r.badgeStyle),
             g("Bar and layout", r.density, r.navBarStyle, r.navLabels, r.hideBarsOnScroll, r.memoriesStrip),
         ),

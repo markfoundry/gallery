@@ -24,7 +24,7 @@ class SettingsBackupTest {
 
     @Test
     fun exportThenImportGivesTheSameSettings() {
-        val mine = LookPresets.apply(defaults, Look.MAGAZINE).copy(themeMode = ThemeMode.DARK, accent = 6, videoLoop = true)
+        val mine = LookPresets.apply(defaults, Look.COMPACT).copy(themeMode = ThemeMode.DARK, accent = 6, videoLoop = true)
         val r = ok(SettingsBackup.parse(SettingsBackup.export(mine), defaults))
         assertEquals(mine, r.settings)
         assertTrue(r.notes.isEmpty())
@@ -187,11 +187,48 @@ class SettingsBackupTest {
 
     @Test
     fun aPreSchema3BackupOnANamedLookGetsAllOfThatLook() {
-        val text = """{"format":"photos-settings","formatVersion":1,"settings":{"schemaVersion":2,"look":"MAGAZINE",
-            "columnsPortrait":2,"columnsLandscape":4,"spacingDp":8,"tileCornerDp":20,"tileShape":"ORIGINAL","grouping":"DAY",
-            "showVideoBadge":true,"showFavoriteBadge":true,"amoled":true}}"""
+        val text = """{"format":"photos-settings","formatVersion":1,"settings":{"schemaVersion":2,"look":"MINIMAL",
+            "columnsPortrait":3,"columnsLandscape":5,"spacingDp":6,"tileCornerDp":16,"tileShape":"SQUARE","grouping":"YEAR",
+            "showVideoBadge":false,"showFavoriteBadge":false,"amoled":true}}"""
         val r = ok(SettingsBackup.parse(text, defaults))
-        assertEquals(LookPresets.apply(defaults, Look.MAGAZINE).copy(amoled = true), r.settings)
+        assertEquals(LookPresets.apply(defaults, Look.MINIMAL).copy(amoled = true), r.settings)
+    }
+
+    /** A Magazine backup as schema 5 wrote it: every key of a phone on Magazine that also chose dark and accent 3. */
+    private fun magazineBackup(version: Int): String {
+        val o = JSONObject(defaults.copy(themeMode = ThemeMode.DARK, accent = 3).toJson()).put("schemaVersion", version)
+        o.put("look", "MAGAZINE").put("lookBase", "MAGAZINE")
+        o.put("columnsPortrait", 3).put("columnsLandscape", 5).put("spacingDp", 6).put("tileCornerDp", 20).put("gridEdgeDp", 12)
+        o.put("tileShape", "TALL").put("grouping", "MONTH").put("headerStyle", "LARGE").put("headerSerif", true).put("stickyHeaders", false)
+        o.put("sectionLead", true)
+        return JSONObject().put("format", "photos-settings").put("formatVersion", 1).put("settings", o).toString()
+    }
+
+    @Test
+    fun aMagazineBackupRestoresAsClassicAndSaysSoWhateverLookThePhoneIsOn() {
+        val onCompact = LookPresets.apply(defaults, Look.COMPACT)
+        val r = ok(SettingsBackup.parse(magazineBackup(5), onCompact))
+        assertEquals(defaults.copy(themeMode = ThemeMode.DARK, accent = 3), r.settings)
+        assertEquals(Look.CLASSIC, r.settings.look)
+        assertEquals(listOf("Look: Magazine is no longer one of the looks, used Classic."), r.notes.filter { "Magazine" in it })
+        // Nothing says the value was unknown or kept, and the Lead photo key every old backup holds is not reported as skipped.
+        assertTrue(r.notes.none { "not a value" in it })
+        assertTrue(r.notes.none { "Skipped" in it || "sectionLead" in it })
+    }
+
+    @Test
+    fun aRetiredKeyIsSilentButAnUnknownOneIsStillReportedAsSkipped() {
+        val r = ok(SettingsBackup.parse("""{"settings":{"amoled":true,"sectionLead":true,"futureThing":1}}""", defaults))
+        assertEquals(listOf("Skipped 1 setting this version does not have: futureThing."), r.notes)
+        assertTrue(r.settings.amoled)
+    }
+
+    @Test
+    fun aMagazineNameInAFileAtTheCurrentSchemaIsRefusedLikeAnyUnknownValue() {
+        val onCompact = LookPresets.apply(defaults, Look.COMPACT)
+        val r = ok(SettingsBackup.parse(magazineBackup(AppSettings.SCHEMA_VERSION), onCompact))
+        assertTrue(r.notes.any { it.startsWith("Look: \"MAGAZINE\" is not a value") && it.endsWith("kept Compact.") })
+        assertTrue(r.notes.none { "no longer one of the looks" in it })
     }
 
     /** What a v2 export of an untouched install held. */
@@ -251,7 +288,7 @@ class SettingsBackupTest {
         for (wallpaper in listOf(true, false)) {
             val export = SettingsBackup.export(defaults.copy(dynamicColor = wallpaper))
             val settings = JSONObject(export).getJSONObject("settings")
-            assertEquals(5, settings.getInt("schemaVersion"))
+            assertEquals(6, settings.getInt("schemaVersion"))
             assertEquals(wallpaper, settings.getBoolean("dynamicColor"))
             // Onto a phone that has the other choice, and onto one that has the same.
             assertEquals(wallpaper, ok(SettingsBackup.parse(export, defaults.copy(dynamicColor = !wallpaper))).settings.dynamicColor)
@@ -278,13 +315,13 @@ class SettingsBackupTest {
 
     @Test
     fun theRestorePreviewListsEachChangeAsWords() {
-        val incoming = LookPresets.apply(defaults, Look.MAGAZINE).copy(themeMode = ThemeMode.DARK)
+        val incoming = LookPresets.apply(defaults, Look.COMPACT).copy(themeMode = ThemeMode.DARK)
         val changes = SettingsBackup.changes(defaults, incoming)
         val byKey = changes.associateBy { it.key }
-        assertEquals(SettingsBackup.Change("look", "Look", "Classic", "Magazine"), byKey["look"])
-        assertEquals(SettingsBackup.Change("columnsPortrait", "Columns", "4 columns", "3 columns"), byKey["columnsPortrait"])
+        assertEquals(SettingsBackup.Change("look", "Look", "Classic", "Compact"), byKey["look"])
+        assertEquals(SettingsBackup.Change("columnsPortrait", "Columns", "4 columns", "5 columns"), byKey["columnsPortrait"])
         assertEquals(SettingsBackup.Change("themeMode", "Theme", "System", "Dark"), byKey["themeMode"])
-        assertEquals("6 dp", byKey.getValue("spacingDp").to)
+        assertEquals("1 dp", byKey.getValue("spacingDp").to)
         // In screen order, one line per changed setting, nothing for unchanged ones.
         assertEquals(SettingsRegistry.settings.count { it.get(defaults) != it.get(incoming) }, changes.size)
         assertEquals(changes.map { it.key }, SettingsRegistry.settings.map { it.key }.filter { it in byKey })

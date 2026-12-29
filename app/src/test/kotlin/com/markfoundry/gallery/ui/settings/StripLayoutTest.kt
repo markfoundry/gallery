@@ -41,14 +41,14 @@ class StripLayoutTest {
 
     @Test
     fun lookPreviewsKeepTheirEqualSharesWhileTheLongestNameFits() {
-        // 5 previews, 8 px apart, on 1000 px: 193 px each (whole pixels). "Magazine" at 150 px fits.
+        // 5 previews, 8 px apart, on 1000 px: 193 px each (whole pixels). "Minimal" at 150 px fits.
         assertNull(StripLayout.lookTileWidth(availablePx = 1000, gapPx = 8, count = 5, widestLabelPx = 150))
         assertNull(StripLayout.lookTileWidth(1000, 8, 5, 193))
     }
 
     @Test
     fun lookPreviewsGrowToTheLongestNameAndScrollWhenItDoesNotFit() {
-        // Large text: "Magazine" needs 230 px, more than the 193 px share, so every preview is 230 px wide.
+        // Large text: "Minimal" needs 230 px, more than the 193 px share, so every preview is 230 px wide.
         assertEquals(230, StripLayout.lookTileWidth(1000, 8, 5, 230))
         assertEquals(194, StripLayout.lookTileWidth(1000, 8, 5, 194))
     }

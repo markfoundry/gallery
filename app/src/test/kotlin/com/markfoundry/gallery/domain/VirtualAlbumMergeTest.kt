@@ -148,7 +148,7 @@ class VirtualAlbumMergeTest {
     fun theSourcesPinRowHidingNameAndLookGoAndTheTargetsStay() {
         val prefs = AlbumPrefs()
             .pin(trips).pin(goa).showInRow(goa).hide(other)
-            .withView(goa, AlbumView(look = Look.MAGAZINE)).withView(trips, AlbumView(look = Look.COMPACT))
+            .withView(goa, AlbumView(look = Look.MINIMAL)).withView(trips, AlbumView(look = Look.COMPACT))
         val after = prefs.forget(goa)
         assertEquals(listOf(trips), after.pinned)
         assertTrue(after.inRow.isEmpty())

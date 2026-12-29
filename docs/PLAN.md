@@ -47,7 +47,7 @@ Test library: the owner's S24, 15,312 items (78.5 GB), 6,306 with no date taken.
 - Editor: crop/rotate/straighten, auto, light and colour, Looks with intensity, sharpen/vignette/markup; non-destructive stack with Revert; Save asks Save as copy (first) or Replace original, keeps EXIF.
 - Private vault (see section 5), uninstall warning, encrypted export.
 - Duplicates and similar (hash + dHash/pHash), blur and screenshot/receipt classification, storage cleanup.
-- Customization: 30 settings, Simple/Advanced, Looks presets (Classic, Compact, Magazine, Minimal), per-folder looks, gesture map, settings backup/restore.
+- Customization: 30 settings, Simple/Advanced, Looks presets (Classic, Compact, Minimal), per-folder looks, gesture map, settings backup/restore.
 - Motion Photo playback, Ultra HDR display (API 34+), animated GIF/WebP, HEIC/AVIF display.
 - Offline places (GeoNames cities, CC BY 4.0), Trips and "On this day".
 

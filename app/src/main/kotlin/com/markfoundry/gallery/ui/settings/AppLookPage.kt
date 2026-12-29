@@ -102,9 +102,6 @@ import java.time.ZoneId
 /** One thumbnail size for every preview, so the home card and App look share Coil's memory cache. */
 private const val PREVIEW_THUMB_PX = 160
 
-/** The lead photo spans the full 220 dp preview, so it asks for a bigger thumbnail than the tiles. */
-private const val PREVIEW_LEAD_PX = 640
-
 /** The previews draw the newest dozen photos (design 5.39). */
 internal const val PREVIEW_ITEMS = 12
 
@@ -112,7 +109,7 @@ internal const val PREVIEW_ITEMS = 12
 private fun AppSettings.previewTokens(): LookTokens = toLookTokens(landscape = false, width = WidthClass.COMPACT)
 
 /**
- * A small, non-interactive grid drawn with [tokens] (columns, gap, corners, edge, tile shape, lead photo, badges) from
+ * A small, non-interactive grid drawn with [tokens] (columns, gap, corners, edge, tile shape, badges) from
  * [items]; tonal stand-ins when the library has fewer than [PREVIEW_ITEMS]. [count] tiles are drawn, repeating the
  * photos when there are fewer, so a dense Look still fills its box. [scale] shrinks gap, corner and edge with the
  * tiles. [header] draws one date header in the Look's header style.
@@ -152,13 +149,6 @@ fun LookPreviewTiles(
             }
             var index = 0
             fun item(i: Int) = if (real) items[i % items.size] else null
-            if (tokens.sectionLead) {
-                PreviewTile(
-                    item(0), standIns[0], tokens, RoundedCornerShape(corner), Modifier.fillMaxWidth().aspectRatio(1.5f),
-                    px = if (scale >= 1f) PREVIEW_LEAD_PX else PREVIEW_THUMB_PX,
-                )
-                index = 1
-            }
             while (index < count) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     for (col in 0 until cols) {
@@ -178,11 +168,11 @@ fun LookPreviewTiles(
 }
 
 @Composable
-private fun PreviewTile(item: MediaItem?, standIn: Color, tokens: LookTokens, shape: Shape, modifier: Modifier, px: Int = PREVIEW_THUMB_PX) {
+private fun PreviewTile(item: MediaItem?, standIn: Color, tokens: LookTokens, shape: Shape, modifier: Modifier) {
     Box(modifier.clip(shape).background(if (item == null) standIn else MaterialTheme.colorScheme.surfaceContainer)) {
         if (item != null) {
             AsyncImage(
-                model = MediaThumb.of(item, px),
+                model = MediaThumb.of(item, PREVIEW_THUMB_PX),
                 contentDescription = null,
                 contentScale = if (tokens.tileFit) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
@@ -370,7 +360,7 @@ fun HomeLookCard(s: AppSettings, items: List<MediaItem>, onApply: (Look) -> Unit
 }
 
 /**
- * The parts of a Look that cannot tween (columns, tile shape, headers, lead photo, badges): when one changes the
+ * The parts of a Look that cannot tween (columns, tile shape, headers, badges): when one changes the
  * preview cross-fades. Gap, corners and edge already animate in the theme, so they are left out of the key.
  */
 internal fun LookTokens.structure(): LookTokens = copy(gap = 0.dp, tileCorner = 0.dp, gridEdge = 0.dp, albumCorner = 0.dp)

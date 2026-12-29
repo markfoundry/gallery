@@ -42,7 +42,7 @@ data class LookTokens(
     /** ORIGINAL: the photo fits inside its cell on `surfaceContainer` instead of filling it. */
     val tileFit: Boolean,
     val headerStyle: HeaderStyle, val headerSerif: Boolean,
-    val stickyHeaders: Boolean, val sectionLead: Boolean,
+    val stickyHeaders: Boolean,
     val showVideoBadge: Boolean, val showFavoriteBadge: Boolean, val badgeStyle: BadgeStyle,
     val density: UiDensity,
     val listItemMinHeight: Dp, val topBarHeight: Dp, val chipHeight: Dp,
@@ -96,7 +96,6 @@ fun AppSettings.toLookTokens(landscape: Boolean, width: WidthClass): LookTokens 
         headerStyle = headerStyle,
         headerSerif = headerSerif,
         stickyHeaders = stickyHeaders,
-        sectionLead = sectionLead,
         showVideoBadge = showVideoBadge,
         showFavoriteBadge = showFavoriteBadge,
         badgeStyle = badgeStyle,

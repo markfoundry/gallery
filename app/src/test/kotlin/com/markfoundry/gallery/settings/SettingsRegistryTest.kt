@@ -25,6 +25,12 @@ class SettingsRegistryTest {
     }
 
     @Test
+    fun aRetiredKeyIsNeitherASettingNorWritten() {
+        assertEquals(setOf("sectionLead"), SettingsRegistry.retiredKeys)
+        assertTrue(SettingsRegistry.retiredKeys.none { it in SettingsRegistry.jsonSettingKeys() || it in SettingsRegistry.settings.map { s -> s.key } })
+    }
+
+    @Test
     fun eachEntryWritesItsOwnKeyAndNothingElse() {
         val base = json(defaults)
         for (s in SettingsRegistry.settings) {
@@ -209,8 +215,10 @@ class SettingsRegistryTest {
         assertEquals("previewStrip", keys("filmstrip").first())
         // The legacy switches are never found.
         assertTrue(keys("autoplay").none { it in SettingsRegistry.legacyKeys })
-        // Option names count: "magazine" finds the look picker.
-        assertTrue("look" in keys("magazine"))
+        // Option names count: "minimal" finds the look picker, and "magazine" (removed) does not.
+        assertTrue("look" in keys("minimal"))
+        assertTrue(keys("magazine").isEmpty())
+        assertTrue(keys("lead photo").isEmpty())
         // Cards are searchable too.
         assertTrue("internetUse" in keys("internet"))
         assertTrue("internetUse" in keys("offline"))

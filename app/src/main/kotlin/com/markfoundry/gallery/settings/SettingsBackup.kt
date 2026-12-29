@@ -117,7 +117,7 @@ object SettingsBackup {
 
         val notes = mutableListOf<String>()
         val version = o.optInt("schemaVersion", AppSettings.SCHEMA_VERSION)
-        val skipped = present.filter { it !in known && it !in SettingsRegistry.internalKeys }
+        val skipped = present.filter { it !in known && it !in SettingsRegistry.internalKeys && it !in SettingsRegistry.retiredKeys }
         val newer = version > AppSettings.SCHEMA_VERSION
         if (skipped.isNotEmpty()) {
             val names = skipped.take(3).joinToString(", ") + if (skipped.size > 3) " and ${skipped.size - 3} more" else ""
@@ -139,7 +139,11 @@ object SettingsBackup {
             if (key in NOT_BACKED_UP) continue
             val setting = known.getValue(key)
             val raw = o.opt(key)
-            if (!setting.accepts(raw)) {
+            // Magazine is gone: a file from before schema 6 that names it restores as Classic (the migration put its values there).
+            val retiredLook = version < 6 && setting === SettingsRegistry.look && raw == SettingsMigration.RETIRED_LOOK
+            if (retiredLook) {
+                notes += "${setting.title}: Magazine is no longer one of the looks, used ${setting.label(parsed)}."
+            } else if (!setting.accepts(raw)) {
                 notes += "${setting.title}: \"${shorten(raw)}\" is not a value ${AppInfo.NAME} knows, kept ${setting.label(current)}."
                 continue
             }

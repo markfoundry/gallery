@@ -104,20 +104,22 @@ class GridGeometryTest {
     }
 
     @Test
-    fun aLeadPhotoTakesTheFirstLineOfEverySectionAtThreeToTwo() {
-        val g = GridGeometry.build(rows, 4, 400, 0, header, lead = true)
-        // Lines: header, lead, 4 tiles, header, lead, 1 tile.
-        assertEquals(listOf(0, 1, 2, 2, 2, 2, 3, 4, 5), (0 until g.rowCount).map { g.line(it) })
-        assertTrue(g.isLead(1))
-        assertTrue(g.isLead(7))
-        assertTrue(!g.isLead(2))
-        assertEquals(4, g.span(1))
-        assertEquals(267, g.height(1))
-        // Item indices are unchanged by the layout.
-        assertEquals(listOf(-1, 0, 1, 2, 3, 4, -1, 5, 6), (0 until g.rowCount).map { g.itemIndex(it) })
-        // Without headers there is no lead.
-        val plain = GridGeometry.build(rows.filterIsInstance<Row.Tile>(), 4, 400, 0, header, lead = true)
-        assertTrue((0 until plain.rowCount).none { plain.isLead(it) })
+    fun theFirstTileAfterAHeaderIsAnOrdinaryCellAtAnyColumnCount() {
+        // Only headers (and the top content) take a whole line: every tile is one cell wide and one cell high, right after a header too.
+        for (columns in 2..6) {
+            val g = GridGeometry.build(rows, columns, 600, 0, header)
+            val cell = 600 / columns
+            for (row in 0 until g.rowCount) {
+                if (g.isHeader(row)) {
+                    assertEquals("header $row at $columns columns", columns, g.span(row))
+                } else {
+                    assertEquals("tile $row at $columns columns", 1, g.span(row))
+                    assertEquals("tile $row at $columns columns", cell, g.height(row))
+                }
+            }
+            // The first tile of the second section starts that section's own line, directly under its header.
+            assertEquals(g.topOf(6) + header, g.topOf(7))
+        }
     }
 
     @Test
@@ -209,10 +211,8 @@ class GridGeometryTest {
     fun fiftyThousandItemsBuildFast() {
         val lib = syntheticLibrary(50_000)
         val r = Grouping.rows(lib, Granularity.DAY, ZoneId.of("UTC"), Locale.ENGLISH, 0)
-        for (lead in listOf(false, true)) {
-            val best = bestTimeMs { GridGeometry.build(r, 4, 1080, 4, 140, aspect = 0.75f, lead = lead) }
-            assertTrue("lead=$lead took $best ms", best < 300)
-        }
+        val best = bestTimeMs { GridGeometry.build(r, 4, 1080, 4, 140, aspect = 0.75f) }
+        assertTrue("build took $best ms", best < 300)
         val g = GridGeometry.build(r, 4, 1080, 4, 140)
         val lookups = bestTimeMs {
             for (i in 0..10_000) {

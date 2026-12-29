@@ -13,7 +13,7 @@ Photos is for people who want to look through, sort and edit their pictures with
 - **No account, no ads, no analytics.** Nothing to sign up for. Nothing counts what you do.
 - **Quick to open and scroll.** It keeps a small index of your library on the phone, so it opens straight to your photos. Full images load only when you open one.
 - **Careful with originals.** Deleting moves things to Trash first. Edits save as a copy unless you choose otherwise.
-- **Yours to shape.** Five looks, seven accent colours, light, dark and pure black, and a setting for most details.
+- **Yours to shape.** Four looks, seven accent colours, light, dark and pure black, and a setting for most details.
 
 ## Contents
 
@@ -55,13 +55,12 @@ Everything that is not the timeline lives in the Library tab.
 
 You can also move or copy photos to another folder.
 
-### Five looks
+### Four looks
 
 Settings > App look changes the whole app in one tap.
 
 - **Classic:** rounded tiles and a floating bar. The default.
 - **Compact:** more photos per screen, square tiles, a docked bar.
-- **Magazine:** large serif headers and a lead photo for each month.
 - **Minimal:** almost no chrome.
 - **Dot:** black, white and one red, with dot-matrix dates and counters the app draws itself.
 

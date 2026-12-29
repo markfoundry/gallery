@@ -18,8 +18,8 @@ private fun style(size: Int, line: Int, weight: Int, tracking: Double, family: F
 )
 
 /**
- * The type scale of design 2.4, in the system font. [serifHeaders] (Magazine) switches displaySmall and
- * headlineMedium to serif; [density] COMPACT tightens titleLarge, titleMedium and bodyLarge.
+ * The type scale of design 2.4, in the system font. [serifHeaders] (Settings > App look > Serif headers) switches
+ * displaySmall and headlineMedium to serif; [density] COMPACT tightens titleLarge, titleMedium and bodyLarge.
  * Sizes are not multiplied by the text-size setting here: [GalleryTheme] scales the font scale once for every sp.
  */
 fun galleryTypography(density: UiDensity = UiDensity.COMFORTABLE, serifHeaders: Boolean = false): Typography {

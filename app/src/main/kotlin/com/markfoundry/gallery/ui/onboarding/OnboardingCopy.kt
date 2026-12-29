@@ -14,7 +14,7 @@ object OnboardingCopy {
     val FACTS = listOf(
         WelcomeFact("Nothing of yours is sent unless you ask", "${AppInfo.NAME} goes online to download model files you agree to, and to back up to a bucket you set up yourself, encrypted first. Nothing else."),
         WelcomeFact("Trash first", "Deleted items wait 30 days before they go."),
-        WelcomeFact("Yours to shape", "Five Looks and a setting for every detail."),
+        WelcomeFact("Yours to shape", "Four Looks and a setting for every detail."),
     )
 
     fun button(action: WelcomeAction): String = when (action) {

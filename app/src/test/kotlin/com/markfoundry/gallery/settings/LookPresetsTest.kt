@@ -17,6 +17,15 @@ class LookPresetsTest {
     }
 
     @Test
+    fun theLooksAreClassicCompactMinimalAndDotInThatOrder() {
+        assertEquals(listOf(Look.CLASSIC, Look.COMPACT, Look.MINIMAL, Look.DOT), LookPresets.all.map { it.look })
+        assertEquals(listOf("Classic", "Compact", "Minimal", "Dot"), LookPresets.all.map { it.title })
+        // Magazine is gone for good: no look, no preset, and the picker's search text does not name it.
+        assertEquals(listOf("CLASSIC", "COMPACT", "MINIMAL", "DOT", "CUSTOM"), Look.entries.map { it.name })
+        assertFalse(SettingsRegistry.look.extraSearchText.any { it.equals("Magazine", ignoreCase = true) })
+    }
+
+    @Test
     fun everyLookHasAPresetAndTheyPinTheSameKeys() {
         assertEquals(Look.entries.toSet() - Look.CUSTOM, LookPresets.all.map { it.look }.toSet())
         val keys = LookPresets.all.first().keys
@@ -25,7 +34,7 @@ class LookPresetsTest {
         assertEquals(
             setOf(
                 "columnsPortrait", "columnsLandscape", "spacingDp", "tileCornerDp", "gridEdgeDp", "tileShape", "grouping",
-                "headerStyle", "headerSerif", "stickyHeaders", "sectionLead", "showVideoBadge", "showFavoriteBadge",
+                "headerStyle", "headerSerif", "stickyHeaders", "showVideoBadge", "showFavoriteBadge",
                 "badgeStyle", "density", "navBarStyle", "navLabels", "hideBarsOnScroll", "showMemoriesStrip", "uiStyle",
             ),
             keys,
@@ -40,33 +49,28 @@ class LookPresetsTest {
         fun row(look: Look) = LookPresets.patch(look)(defaults.copy(look = Look.CUSTOM)).let {
             listOf(
                 it.columnsPortrait, it.columnsLandscape, it.spacingDp, it.tileCornerDp, it.gridEdgeDp, it.tileShape, it.grouping,
-                it.headerStyle, it.headerSerif, it.stickyHeaders, it.sectionLead, it.showVideoBadge, it.showFavoriteBadge,
+                it.headerStyle, it.headerSerif, it.stickyHeaders, it.showVideoBadge, it.showFavoriteBadge,
                 it.badgeStyle, it.density, it.navBarStyle, it.navLabels, it.hideBarsOnScroll, it.showMemoriesStrip, it.uiStyle,
             )
         }
         assertEquals(
-            listOf(4, 7, 3, 12, 4, TileShape.SQUARE, Granularity.DAY, HeaderStyle.STANDARD, false, true, false, true, true,
+            listOf(4, 7, 3, 12, 4, TileShape.SQUARE, Granularity.DAY, HeaderStyle.STANDARD, false, true, true, true,
                 BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.SELECTED, false, true, UiStyle.STANDARD),
             row(Look.CLASSIC),
         )
         assertEquals(
-            listOf(5, 8, 1, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.COMPACT, false, true, false, true, true,
+            listOf(5, 8, 1, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.COMPACT, false, true, true, true,
                 BadgeStyle.PLAIN, UiDensity.COMPACT, NavBarStyle.DOCKED, NavLabels.ALWAYS, false, false, UiStyle.STANDARD),
             row(Look.COMPACT),
         )
         assertEquals(
-            listOf(3, 5, 6, 20, 12, TileShape.TALL, Granularity.MONTH, HeaderStyle.LARGE, true, false, true, true, true,
-                BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.SELECTED, false, true, UiStyle.STANDARD),
-            row(Look.MAGAZINE),
-        )
-        assertEquals(
-            listOf(4, 7, 2, 2, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.OVERLINE, false, false, false, false, false,
+            listOf(4, 7, 2, 2, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.OVERLINE, false, false, false, false,
                 BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.NEVER, true, false, UiStyle.STANDARD),
             row(Look.MINIMAL),
         )
         // DESIGN-DOT 2.4.
         assertEquals(
-            listOf(4, 7, 2, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.DOT, false, true, false, true, true,
+            listOf(4, 7, 2, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.DOT, false, true, true, true,
                 BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.SELECTED, false, false, UiStyle.DOT),
             row(Look.DOT),
         )
@@ -97,18 +101,18 @@ class LookPresetsTest {
 
     @Test
     fun editingAPinnedValueAfterwardsReadsCustom() {
-        val magazine = LookPresets.apply(defaults, Look.MAGAZINE)
-        val edited = LookPresets.normalize(magazine.copy(spacingDp = 4))
+        val compact = LookPresets.apply(defaults, Look.COMPACT)
+        val edited = LookPresets.normalize(compact.copy(spacingDp = 4))
         assertEquals(Look.CUSTOM, edited.look)
-        assertEquals(Look.MAGAZINE, edited.lookBase)
+        assertEquals(Look.COMPACT, edited.lookBase)
         // Putting it back finds the look again.
-        assertEquals(Look.MAGAZINE, LookPresets.normalize(edited.copy(spacingDp = 6)).look)
+        assertEquals(Look.COMPACT, LookPresets.normalize(edited.copy(spacingDp = 1)).look)
     }
 
     @Test
     fun pinchingColumnsKeepsTheLook() {
-        val magazine = LookPresets.apply(defaults, Look.MAGAZINE)
-        assertEquals(Look.MAGAZINE, LookPresets.normalize(magazine.copy(columnsPortrait = 6, columnsLandscape = 9)).look)
+        val compact = LookPresets.apply(defaults, Look.COMPACT)
+        assertEquals(Look.COMPACT, LookPresets.normalize(compact.copy(columnsPortrait = 6, columnsLandscape = 9)).look)
         assertEquals(Look.CLASSIC, LookPresets.normalize(defaults.copy(columnsPortrait = 2)).look)
     }
 
@@ -157,7 +161,7 @@ class LookPresetsTest {
     @Test
     fun undoToALookRestoresThatLook() {
         val classic = defaults
-        val undone = LookPresets.undo(LookPresets.apply(classic, Look.MAGAZINE), classic, Look.MAGAZINE)
+        val undone = LookPresets.undo(LookPresets.apply(classic, Look.COMPACT), classic, Look.COMPACT)
         assertEquals(classic, undone)
     }
 
@@ -169,8 +173,8 @@ class LookPresetsTest {
 
     @Test
     fun valueOfReadsThePinOrFallsBack() {
-        val magazine = LookPresets.of(Look.MAGAZINE)!!
-        assertEquals(TileShape.TALL, magazine.valueOf(SettingsRegistry.tileShape, defaults))
-        assertEquals(ThemeMode.DARK, magazine.valueOf(SettingsRegistry.themeMode, defaults.copy(themeMode = ThemeMode.DARK)))
+        val compact = LookPresets.of(Look.COMPACT)!!
+        assertEquals(5, compact.valueOf(SettingsRegistry.columnsPortrait, defaults))
+        assertEquals(ThemeMode.DARK, compact.valueOf(SettingsRegistry.themeMode, defaults.copy(themeMode = ThemeMode.DARK)))
     }
 }
