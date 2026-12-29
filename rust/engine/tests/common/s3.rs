@@ -286,6 +286,12 @@ impl Cloud {
     pub fn phone_id(s: &BackupSource) -> i64 {
         id_of(s)
     }
+
+    /// Kotlin `rig.nowMs += ms`: the phone's clock and the bucket's move on together.
+    pub fn later(&self, ms: i64) {
+        self.clock.advance(ms);
+        self.bucket.set_now_ms(self.bucket.now_ms() + ms);
+    }
 }
 
 /// What the bucket's index holds by content, read fresh each run (the role Kotlin's `LibraryContents` plays).

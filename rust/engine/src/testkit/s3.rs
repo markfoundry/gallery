@@ -170,6 +170,21 @@ impl MemoryPhone {
         }
     }
 
+    /// Kotlin `MemoryPhone.edit` with a time: the file written over and its time moved to `modified_ms`.
+    pub fn edit(&self, id: i64, bytes: Vec<u8>, modified_ms: i64) {
+        self.put(id, bytes);
+        if let Some(f) = lock(&self.files).get_mut(&id) {
+            f.modified = modified_ms;
+        }
+    }
+
+    /// The bytes of `id` with the first one changed (a write in place: same size and time).
+    pub fn flip_first(&self, id: i64) {
+        let mut b = self.content(id);
+        b[0] = b[0].wrapping_add(1);
+        self.put(id, b);
+    }
+
     pub fn content(&self, id: i64) -> Vec<u8> {
         lock(&self.files).get(&id).map(|f| f.bytes.clone()).unwrap_or_default()
     }
