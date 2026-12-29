@@ -402,7 +402,7 @@ fn a_changed_presigned_address_is_refused() {
 fn a_header_signature_and_a_query_signature_together_are_refused() {
     let net = presign_net();
     let url = presigned(&net, "phone/o/abc", 3600, &key_id(), &signing(), "us-west-004");
-    let r = net.wire.send(HttpRequest { method: Method::Get, url, headers: vec![Header::new("Authorization", "AWS4-HMAC-SHA256 Credential=x")], body: None }).unwrap();
+    let r = net.wire.send(HttpRequest { method: Method::Get, url, headers: vec![Header::new("Authorization", "AWS4-HMAC-SHA256 Credential=x")], body: None, max_body: None }).unwrap();
     assert_eq!(r.status, 403);
     assert_eq!(net.wire.seen().last().unwrap().problem.as_deref(), Some("only one way of signing is allowed"));
 }

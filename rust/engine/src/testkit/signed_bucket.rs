@@ -23,6 +23,8 @@ pub struct Wire {
     /// Names in lower case, `host` from the address.
     pub headers: Vec<(String, String)>,
     pub body_len: usize,
+    /// The cap on the answer's body the request set (`HttpRequest::max_body`).
+    pub max_body: Option<u64>,
     /// `None` when the signature checks out; otherwise what is wrong.
     pub problem: Option<String>,
 }
@@ -77,7 +79,7 @@ impl SignedBucket {
     /// A plain GET of a presigned address (the web viewer's way), with an optional `Range`.
     pub fn get_presigned(&self, url: &str, range: Option<&str>) -> Result<Response, NetError> {
         let headers = range.map(|r| vec![Header::new("Range", r)]).unwrap_or_default();
-        self.send(HttpRequest { method: Method::Get, url: url.to_owned(), headers, body: None })
+        self.send(HttpRequest { method: Method::Get, url: url.to_owned(), headers, body: None, max_body: None })
     }
 
     fn answer_error(&self, status: u16, code: &str) -> Response {
@@ -304,6 +306,7 @@ impl Transport for SignedBucket {
             query: query.to_owned(),
             headers: headers.clone(),
             body_len: body.len(),
+            max_body: request.max_body,
             problem: problem.clone(),
         });
         let limit = *self.max_skew_ms.lock().unwrap_or_else(PoisonError::into_inner);
@@ -340,6 +343,13 @@ impl Transport for SignedBucket {
         match self.door.send(call) {
             // A real transport hands a redirect back as it came; the gateway refuses it.
             Err(NetError::HttpStatus { code }) if (300..400).contains(&code) => Ok(Response { status: code, ..Response::default() }),
+            // As the host's transport does: no more of a body than the request's cap is read.
+            Ok(mut r) => {
+                if let Some(n) = request.max_body {
+                    r.body.truncate(usize::try_from(n).unwrap_or(usize::MAX));
+                }
+                Ok(r)
+            }
             other => other,
         }
     }

@@ -300,6 +300,9 @@ which ends a call in flight (`Gateway` calls `Transport::cancel_all`). Host call
 `Cancel` back so they return early. No host callback is ever asked to cancel the engine. `Cancel::chain(other)` (S5, 04:05)
 cancels another `Cancel` with this one, so a run's stop also ends a client that has a `Cancel` of its own (`CloudReader::new_reads`).
 
+`HttpRequest::max_body` and `Call::max_body` (S2, review A P2-3, 05:10): a ranged or capped GET tells the host to read at most one
+byte past what it takes; the `Transport` stops reading there, and the gateway refuses a longer body (`NetError::BadAnswer`).
+
 ## 4. Errors (`error.rs`, shared, owned by the skeleton)
 
 `CloudWhy` (13 variants, Kotlin `CloudWhy`), `CloudError` (what a bucket call ends in: `Unavailable(CloudWhy)`, `Transient`,
