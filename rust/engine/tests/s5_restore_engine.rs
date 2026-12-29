@@ -889,3 +889,31 @@ fn orphans_a_failure_left_go_at_the_next_run_and_one_that_will_not_go_is_kept() 
     assert!(env.queue().load().unwrap().orphans.is_empty());
     assert!(!env.phone.with(|p| p.pending.contains_key(&row)));
 }
+
+#[test]
+fn a_resume_keeps_the_reserve_for_what_is_left_of_the_file_and_goes_on_once_there_is_room() {
+    let mut env = Env::new();
+    let a = env.put(1, plain(3 * C, 1));
+    env.begin(&[&a], false);
+    env.bucket.with(|b| {
+        b.fails = Some(ReadFailure { why: OpenWhy::Unreachable, refused: None });
+        b.windows_before = Some(1);
+    });
+    assert_eq!(env.run().status, RestoreStatus::PausedNetwork);
+    assert_eq!(env.phone.with(|p| p.pending.values().next().unwrap().synced) as u64, C, "one chunk kept");
+    env.bucket.with(|b| b.fails = None);
+    // What is left (two chunks) and the reserve, one byte short: the resume writes nothing more and keeps the hidden row.
+    env.phone.with(|p| p.free = 2 * C + RESERVE_BYTES - 1);
+    let writes = env.phone.with(|p| p.events.iter().filter(|e| *e == "write").count());
+    let no_room = env.again();
+    assert_eq!(no_room.status, RestoreStatus::NoRoom);
+    assert_eq!(no_room.need_bytes, 1);
+    assert!(no_room.failed.is_empty(), "not failed");
+    assert_eq!(env.phone.with(|p| p.events.iter().filter(|e| *e == "write").count()), writes, "nothing more was written");
+    assert_eq!(env.phone.with(|p| p.pending.values().next().unwrap().synced) as u64, C, "the kept part stays");
+    // Exactly what is left and the reserve is room enough: the file goes on from the kept part.
+    env.phone.with(|p| p.free = 2 * C + RESERVE_BYTES);
+    assert_eq!(env.again().status, RestoreStatus::Done);
+    assert_eq!(env.bucket.window_starts(&a.id).iter().filter(|f| **f == 0).count(), 1, "chunk 0 was not fetched again");
+    assert!(env.shown_only(&[&a]));
+}
