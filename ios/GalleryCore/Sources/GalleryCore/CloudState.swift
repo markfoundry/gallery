@@ -1,7 +1,7 @@
 /**
  * What a bucket destination keeps on the phone besides the ledger (`cloud-state.json`, `CloudState.kt`; nothing in it is secret): the multipart uploads this
- * phone began and has not finished, when the index was last checked against the objects, and the number the next index segment gets. A file written for another
- * place or key (another stamp), or a damaged one, is a fresh one.
+ * phone began and has not finished, when the index was last checked against the objects, the number the next index segment gets, and the highest marker
+ * version seen. A file written for another place or key (another stamp), or a damaged one, is a fresh one.
  */
 public final class CloudState {
     private let store: FileStore
@@ -14,6 +14,7 @@ public final class CloudState {
     private var lost: [String] = []
     private var damaged = 0
     private var adoptFrom = ""
+    private var seenFormat = Int32(CloudFormat.version)
 
     public init(store: FileStore, name: String = "cloud-state.json", stamp: String) throws {
         self.store = store
@@ -29,6 +30,7 @@ public final class CloudState {
         if case .array(let a)? = o["lost"] { lost = a.compactMap { if case .string(let s) = $0 { return s } else { return nil } } }
         if case .integer(let d)? = o["damaged"], let n = Int(exactly: d), n >= 0 { damaged = n }
         if case .string(let f)? = o["adoptFrom"] { adoptFrom = f }
+        if case .integer(let f)? = o["format"], let v = Int32(exactly: f), v > seenFormat { seenFormat = v }
     }
 
     private func save() throws {
@@ -36,7 +38,19 @@ public final class CloudState {
         var f: [(String, String)] = [("stamp", JsonWriter.string(stamp)), ("uploads", "[" + uploads.map(JsonWriter.string).joined(separator: ",") + "]"), ("reconciledAt", "\(reconciled)")]
         if seqKnown { f.append(("nextSeq", "\(seq)")) }
         f += [("lost", "[" + lost.map(JsonWriter.string).joined(separator: ",") + "]"), ("damaged", "\(damaged)"), ("adoptFrom", JsonWriter.string(adoptFrom))]
+        // Written only above 1, so a version 1 repository's file keeps its bytes.
+        if seenFormat > Int32(CloudFormat.version) { f.append(("format", "\(seenFormat)")) }
         try store.replace(name, Bytes.utf8(JsonWriter.object(f)))
+    }
+
+    /// The highest marker version this device has seen for the repository (docs/CLOUD_DELETE.md section 4): what a repair of the marker writes at least.
+    public var format: Int32 { seenFormat }
+
+    /// Raises [format] to [version]; never lowers it.
+    public func sawFormat(_ version: Int32) throws {
+        guard version > seenFormat else { return }
+        seenFormat = version
+        try save()
     }
 
     public var nextSeq: Int32 { seq }

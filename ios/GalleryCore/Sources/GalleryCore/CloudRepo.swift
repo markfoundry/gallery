@@ -12,8 +12,9 @@ public enum CloudRepo {
         return Bytes.base64url(Crypto.hmac(key, Bytes.utf8("gcb1 key check")))
     }
 
-    public static func repoJson(_ code: CloudCode) -> [UInt8] {
-        Bytes.utf8(JsonWriter.object([("gcb", "\(CloudFormat.version)"), ("check", JsonWriter.string(check(code)))]))
+    /// The marker for [code]. A new repository is still made with version 1; 2 is written only by the rules of docs/CLOUD_DELETE.md section 4.
+    public static func repoJson(_ code: CloudCode, version: Int32 = Int32(CloudFormat.version)) -> [UInt8] {
+        Bytes.utf8(JsonWriter.object([("gcb", "\(version)"), ("check", JsonWriter.string(check(code)))]))
     }
 
     /// What `repo.json` says: its version (a number past 32 bits is the largest version, never damage) and its check when it has one.
@@ -21,7 +22,9 @@ public enum CloudRepo {
         public let version: Int32
         public let check: String?
 
-        public func isFor(_ code: CloudCode) -> Bool { version == Int32(CloudFormat.version) && check == CloudRepo.check(code) }
+        /// "This is our repository": a version from 1 to [max] and [code]'s check. The default is the version 1 rule; a reader of format 2 passes
+        /// `CloudFormat.markerMax` (docs/CLOUD_DELETE.md section 4).
+        public func isFor(_ code: CloudCode, upTo max: Int32 = Int32(CloudFormat.version)) -> Bool { version >= 1 && version <= max && check == CloudRepo.check(code) }
     }
 
     /// Nil when it is not strict JSON (strict UTF-8, no byte order mark) holding an object with an integer `gcb`: damage, not a newer format.
@@ -82,8 +85,22 @@ public enum CloudRepo {
         return digits.isEmpty ? nil : digits
     }
 
-    /// A marker that says a version above 1, however it is spelled, is never written over.
-    public static func isNewer(_ bytes: [UInt8]) -> Bool { (markerVersion(bytes) ?? 0) > Int32(CloudFormat.version) }
+    /// A marker that says a version above [max], however it is spelled, is refused and never written over. The default is the version 1 rule; a reader of
+    /// format 2 passes `CloudFormat.markerMax`, so it accepts 2 and refuses 3 and above.
+    public static func isNewer(_ bytes: [UInt8], than max: Int32 = Int32(CloudFormat.version)) -> Bool { (markerVersion(bytes) ?? 0) > max }
+
+    /**
+     * What a writer of format 2 puts in place of [marker] before a run, nil when it leaves it as it is (docs/CLOUD_DELETE.md section 4). A marker above 2 is
+     * refused and never written over. **A marker is never lowered**: one that is missing, damaged, of another check or below [seen] (the highest version this
+     * device has seen for the repository: its saved format, and 2 once the index held a `v` 2 line) is written again at the highest of [seen], the version its
+     * text says and 1.
+     */
+    public static func markerToWrite(_ marker: [UInt8]?, code: CloudCode, seen: Int32) -> [UInt8]? {
+        if let marker, isNewer(marker, than: CloudFormat.markerMax) { return nil }
+        let version = min(CloudFormat.markerMax, max(Int32(CloudFormat.version), seen, marker.flatMap(markerVersion) ?? 0))
+        if let repo = marker.flatMap(parseRepo), repo.isFor(code, upTo: CloudFormat.markerMax), repo.version >= version { return nil }
+        return repoJson(code, version: version)
+    }
 
     /// The key object: [master] wrapped by a key made from [code], plaintext `0x01 || M`.
     public static func wrapMaster(_ code: CloudCode, _ master: [UInt8]) throws -> [UInt8] {
