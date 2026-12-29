@@ -1476,10 +1476,13 @@ section records what was built, what the JVM tests check and what was not seen.
   the owner token are read from the sealed site file **for every request**, so turning the service off, removing the token or changing the host
   stops the next one. The token goes only in `X-Gallery-Owner` and must have the service's shape (`[A-Za-z0-9_-]{43}`). Fixed headers (a user
   agent of its own, `Accept: application/json`, a type only with a body), no redirect followed (a 3xx is a failure), answers capped at 4 KiB,
-  bodies at 256 KiB, the transport's timeouts. `backup/cloud/ShareStores` is the one place that builds a `ShareGateway` (`NetworkOnlyInNetTest`).
+  bodies at 256 KiB, the transport's timeouts and a 30 s deadline for the whole request (an answer that comes after it is refused: the JDK may
+  send a GET again on a new connection). `backup/cloud/ShareStores` is the one place that builds a `ShareGateway` (`NetworkOnlyInNetTest`).
 - **`ServiceRegistrar`** (the `ShareRegistrar` of the core): exact statuses (ping 200 with exactly `{"ok":true,"v":2}`, register 201, cancel
   204), every other answer a plain `ServiceWhy` (not allowed, no token, unreachable, not a share service, token refused, id exists, invalid,
-  service error, stopped). **Nothing is tried again**: a lost answer to a `PUT` would come back as "exists". Logs say the call and the status only.
+  service error, stopped, retry). **The registrar tries nothing again**: a lost answer to a `PUT` would come back as "exists". Only the exact
+  `503 {"error":"retry"}` (the service's clock at or behind the last Cancel all) is "retry", and the sheet then makes the link again with a
+  **new** id and `S`, at most twice, after 0.7 s and 1.4 s, before it offers tier 1. Logs say the call and the status only.
 - **The share site** (`ShareSite`, `ShareSiteStore`, `no_backup/share-site.bin`): the viewer's origin, the optional owner token, the host the user
   allowed and the destination's id, in one file sealed by the bucket key's Keystore key with its own authenticated data. A site of another
   destination reads as none; Stop using deletes it with the list of links (`cloud-shares.json`), and both are rows of Settings > Privacy.
@@ -1488,38 +1491,64 @@ section records what was built, what the JVM tests check and what was not seen.
   phone's time zone, the section 7 sentence on what the recipient gets, an optional title, private folders asked first with a count, more than
   500 items said plainly, progress of the header reads with Stop, then the link with Copy (marked sensitive on the clipboard, the compat extra
   before Android 13) and Share (`ACTION_SEND`). A failed registration **offers** a tier 1 link of at most 7 days that says it cannot be cancelled
-  early, with a new id and `S`; the failed one is wiped and cancelled once, best effort. The sheet is a secure window.
+  early and what its addresses show, with a new id and `S`; the failed one is wiped and cancelled once, best effort, on the creator's own
+  thread, through a registrar that neither the run's end, a Stop nor closing the sheet stops. A registration that a Stop or closing the sheet cut
+  off is cancelled through a registrar of its own, on the IO thread. The title holds at most `ShareManifest.MAX_TITLE` (200) characters, with a
+  count, never half a character; Custom says its range (1 hour to 7 or 365 days). Try again leaves out the items the bucket no longer has or that
+  failed their check. Progress after the run ended never puts the sheet back on Working. The sheet is a secure window.
 - **Share links** (`ShareLinksModel`, `ShareLinksPage`, Back up photos > Share links, beside Saved copies): newest first, each with its kinds of
   items, state, when it was made and ends; Copy link (the stored text), Cancel link only for a live tier 2 link of the service allowed now at its
   own host (marked cancelled only after the 204), "Cannot be cancelled early, ends on ..." for tier 1, Remove from list (it says the link keeps
-  working), Cancel all links with a question that says how many still work. Stop using this bucket first says how many links still work (read
-  off the main thread before its question opens) and that it does not end them.
+  working), Cancel all links with a question that says how many still work. A cancel says the link stops working for anyone who opens it from
+  now on and that a page already open may keep working for a few minutes (the service's URLs live 10 minutes). Stop, and leaving the page,
+  end a call that waits; a cancel the service took but the list could not save says so; every failure ends in words, never a busy page. A
+  list that cannot be read says so and offers Start a new list, after a question (earlier links are no longer listed and keep working until
+  they end). Stop using this bucket first says how many links still work (read off the main thread before its question opens; not known for a
+  list that cannot be read), that it does not end them, and that afterwards only Cancel all links, once the share site is set up again, ends
+  those of the service. The list opens with the bucket switch off (it needs only the destination's own usable key).
 - **The share site page** (`ShareSiteModel`, `ShareSitePage`): the address and the token (Show and Hide, never in saved state, a secure window);
   a token saved for a host not allowed yet opens the consent sheet, which names the exact host and says what is sent, and Test connection comes
   after it (and asks first when the service is off). The switch turns the service off at once.
-- **Privacy words**: the owner's sentence is kept word for word, with a clause next to it, as the key ID is: a share link puts one more encrypted
-  file in the bucket and goes only where the user sends it, and only with a share service of the user's own, its ids, its end and the owner token
-  go to that service. One paragraph (`PrivacyReport.SHARE_PARAGRAPH`) says what a link gives and to whom, what the provider and the service
-  learn and that a tier 1 link cannot be cancelled early, on the Privacy page and in `PRIVACY.md`, the README, both policies and
-  `DATA-SAFETY.md`. About's Network row (and the model download sheets) name the share service as a connection. The bucket's consent sheet says
-  the same switch lets the phone write a share link's file.
+- **Privacy words**: the owner's sentence is kept word for word, with a clause next to it, as the key ID is: each share link puts one more
+  encrypted file in the bucket and goes only where the user sends it, and only with a share service of the user's own, the link's id, its items'
+  ids and its end go to that service, never a file name, a decryption key or a photo, each request with the owner token. One paragraph
+  (`PrivacyReport.SHARE_PARAGRAPH`) says what a link gives and to whom, what the provider and the service
+  learn (the service's read-only key, which reads every encrypted file under the folder and decrypts none, and whose ID a tier 2 link shows),
+  that a photo or a video may hold the place it was taken, and that a tier 1 link cannot be cancelled early, on the Privacy page and in
+  `PRIVACY.md`, the README, both policies and `DATA-SAFETY.md`. The statements say three reasons for the internet, one file for each link,
+  `S` in the link and the phone's sealed list, a cancel from now on, and what Stop using leaves to Cancel all links. About's Network row (and
+  the model download sheets) name the share service as a connection, and the row says "No web links". The bucket's consent sheet says the same
+  switch lets the phone write a share link's file.
 
 **Core changes (additive).** `ShareCreator.create` and `fallBack` take a `progress(done, total)` before `stop`, fed by `ShareHeaders.read`'s
 count; `ShareTools` (the session's manifest writer and signing) is made by `CloudSession.reader` from the same secrets, so a link never reads
-the key again.
+the key again. `feat/share-core` (13.12's review round) is merged in: its `ShareCreator` and `ShareHeaders` whole, `ShareList.liveCount` null
+for a list that cannot be read, `add` refusing one, `startOver`, and the creator checking every argument first.
 
-**What the JVM tests check.** `ShareGatewayTest` (9: every header exactly, consent and token per request, no socket without either, redirects not
-followed, the answer cap, only the four calls, the policy's refusals, a stop), `ServiceRegistrarTest` (5: the exact body and a 409 not retried,
+**What the JVM tests check.** `ShareGatewayTest` (11: every header exactly, consent and token per request, no socket without either, redirects not
+followed, the answer cap and an endless answer, only the four calls, the policy's refusals, a stop, the deadline for a slow or dripping service),
+`ServiceRegistrarTest` (6: the exact body and a 409 not retried, the exact retry answer,
 every status, a dropped connection and a `PUT` not sent twice, logs with the call and the status only, tier 2 end to end with the creator and the
-fallback's cancel), `ShareSiteTest` (5), `ShareSheetModelTest` (11), `ShareWordsTest` (6), `ShareMakerTest` (1), `ShareLinksTextTest` (11),
-`ShareLinksModelTest` (6), `ShareSiteModelTest` (8), the forget test in `CloudStoresForgetTest`, the one-place test in `NetworkOnlyInNetTest`, the
+fallback's cancel), `ShareSiteTest` (5), `ShareSheetModelTest` (17), `ShareWordsTest` (7), `ShareMakerTest` (1), `ShareLinksTextTest` (12),
+`ShareLinksModelTest` (10), `ShareSiteModelTest` (8), `ShareStoresTest` (3: the list with the switch off, Stop using's count, consent and token
+read per request by the very lambdas the registrar is built with), the forget test in `CloudStoresForgetTest`, the one-place test in `NetworkOnlyInNetTest`, the
 progress test in `ShareCreatorTest`, and the words in `PrivacyClaimsTest` (the clause on every line that makes the promise, the paragraph on
 every statement, the files, the delete row, the stale wordings of 29 Dec), `PrivacyReportTest`, `CloudTextTest`, `PrivacyLinksTest` and
 `ModelsTextTest`. The fake service (`FakeShareService`) is a `ServerSocket` on the loopback that checks every header of every request. Mutation-
 checked: 15 mutants (consent skipped, the token's shape, another host, 409 read as an error, Cancel link with the service off, marked before the
 204, Cancel all for another host, consent kept for another host or given to one the sheet did not name, a silent fallback, Stop using keeping
-the files or dropping its count, the clause and the paragraph gone); all killed.
+the files or dropping its count, the clause and the paragraph gone), and 7 in the review round (consent always yes, the list needing the
+switch, the deadline never firing, a cancel the list could not save said as done, a retry answer never retried, Start a new list for a list
+that reads, the quiet cancel left where a closed sheet skips it); all killed.
 
 **Not seen.** No screen was run on an emulator or a phone in this round: the sheet in light and dark, the links page and the share site page at
-font scale 1.3, TalkBack's order and the 48 dp targets are checked only by reading the source (the wiring tests). Nothing was sent to a real
+font scale 1.3, TalkBack's order and the 48 dp targets are checked only by reading the source: the source tests are **wiring pins** (they say a
+call is made where it must be, not that a screen looks or behaves right). Nothing was sent to a real
 share service or bucket. What only a real AWS account, bucket and browser can confirm is section 11 of `WEB_SHARING.md`.
+
+**Left open after the review round.** For the core: a Stop that lands after the service's 201 makes the creator cancel through the run's own
+registrar, which the Stop has just stopped, so that cancel is never sent (harmless, `S` is wiped; the fix is to throw
+`ShareRegistrationFailed(id, ServiceFailed(STOPPED))` there, which the sheet already cancels through a registrar of its own). `ShareList` locks
+its instance, not its file: a make that finishes while the links page saves a change can lose one of the two (one lock per path would end it).
+For the owner: tier 1 is signed with the phone's own clock, not the gateway's corrected one (the creator's doc says otherwise); `BucketGateway`
+and `ModelGateway` still name the app in their user agents with a fixed word (the share gateway now uses `AppInfo.NAME`).
