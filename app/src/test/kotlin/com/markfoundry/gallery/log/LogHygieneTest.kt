@@ -42,6 +42,7 @@ class LogHygieneTest {
         "convert/ConvertEngine.kt" to mapOf(".name" to "reason.name is the enum of why a photo stays (a fixed list)"),
         "ml/smart/SmartRuntime.kt" to mapOf(".name" to "pin.name is the model file's own fixed name from the catalogue"),
         "convert/MediaIdRemap.kt" to mapOf(".name" to "store.name is the name of one of the app's own stores (tags, albums, ...)"),
+        "settings/SettingsStore.kt" to mapOf(".name" to "movedAside.name is the settings file kept aside, always settings.json.bak (DurableJson.backupOf)"),
     )
 
     private fun lines(file: File): String = SourceScan.code(file)
@@ -72,7 +73,11 @@ class LogHygieneTest {
                 // `log(` must be a call of a logger callback, not the tail of another name (catalog(, dialog(): checked by the char before it.
                 val at = text.lines()[line - 1]
                 Regex("""(?<![\w.])${Regex.escape(name)}\(""").containsMatchIn(at) || name.startsWith("Log.")
-            }.map { (line, args) -> Triple(rel, line, args.filterIndexed { i, _ -> if (name.contains('.')) i == 1 else i == 0 }.joinToString(" ")) }
+            }.map { (line, args) ->
+                // The split is by brackets only, so a comma inside the message string splits it too: everything after the tag is read,
+                // not only the text before the message's first comma.
+                Triple(rel, line, args.drop(if (name.contains('.')) 1 else 0).joinToString(", "))
+            }
         }
     }.filter { it.third.isNotBlank() }
 
