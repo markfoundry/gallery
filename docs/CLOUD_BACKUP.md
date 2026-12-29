@@ -1918,7 +1918,7 @@ a throwable in release); all killed.
 **Not seen.** No emulator or phone was used: the row and its two buttons on the Privacy page, the share sheet with the log, `adb pull` of the real
 folder, and a night's run are untested by sight; nothing about how long a real 76 GB run writes is measured.
 
-### 13.11 The browser reader core
+### 13.16 The browser reader core
 
 A second reader of this format, in the browser (`web/viewer/`, plain ES modules, no dependency, no build step; its README has the module map).
 It is the core only: the recovery code, `repo.json` and `k`, the listing and merge of `x/`, thumbnails and ranged reads of originals, Signature V4
