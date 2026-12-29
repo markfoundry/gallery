@@ -740,3 +740,302 @@ fn restarting_the_sequence_forgets_the_number_the_damage_and_the_cursor_but_not_
     d.state().add(&format!("o/{}", "a".repeat(64)), "upload-id").unwrap();
     assert!(!d.state().seq_known());
 }
+
+// ------------------------------------------------------------------------------------------- what the bucket holds now
+
+#[test]
+fn a_key_object_that_was_only_deleted_keeps_the_numbering_of_the_segments_that_are_still_there() {
+    let c = Cloud::new();
+    let files: Vec<BackupSource> = (1..=3).map(|i| c.phone.add(i, 300)).collect();
+    c.run(&c.target_with(Opts { flush_every: 1, ..c.opts() }), &files);
+    let before = c.index().read().unwrap().max_seq;
+    c.bucket.remove("k");
+    let mut all = files.clone();
+    all.push(c.phone.add(4, 300));
+    c.run(&c.target_with(Opts { flush_every: 1, ..c.opts() }), &all);
+    let read = c.index().read().unwrap();
+    assert_eq!(read.max_seq, before + 1, "the new segment goes after the last one that is there");
+    assert!(read.gaps.is_empty());
+    assert_eq!(read.duplicate_seqs, 0);
+}
+
+#[test]
+fn a_check_that_left_alien_objects_alone_goes_on_after_them_and_is_done_instead_of_reading_them_again_for_ever() {
+    let c = Cloud::new();
+    let a = c.phone.add(1, 300);
+    c.run(&c.target(), std::slice::from_ref(&a));
+    // Three objects of someone else's under o/ (they sort before ours), and no segment names ours any more.
+    for k in c.segments() {
+        c.bucket.remove(&k);
+    }
+    use gcb_engine::ports::Store;
+    let _ = c.keep.delete(gcb_engine::backup::journal::FILE.to_owned());
+    let aliens: Vec<String> = (1..=3).map(|n| format!("o/{}0{n}", "0".repeat(62))).collect();
+    for k in &aliens {
+        c.bucket.put(k, &vec![0u8; 100_000]);
+    }
+    let checked_before = c.state().reconciled_at_ms();
+    c.later(8 * DAY);
+    let at_most_two = || c.target_with(Opts { adopt_at_most: 2, ..c.opts() });
+    c.run(&at_most_two(), &[]);
+    assert!(c.index_entries().is_empty(), "two objects were looked at and none was ours");
+    assert_eq!(c.state().reconciled_at_ms(), checked_before, "the check is not done: an object it did not reach is left");
+    c.run(&at_most_two(), &[]);
+    assert_eq!(c.index_entries().iter().map(|e| e.id.clone()).collect::<Vec<_>>(), vec![c.id_of(&a)], "the next check goes on after the two it left alone");
+    assert_eq!(c.state().reconciled_at_ms(), c.clock.now_ms(), "and it is done now, though the alien objects are still there");
+    for k in &aliens[..2] {
+        assert_eq!(c.bucket.requests().iter().filter(|s| s.method == Method::Get && &s.key == k).count(), 1, "an object left alone is not read again");
+    }
+    let reads = c.bucket.requests().iter().filter(|s| s.method == Method::Get).count();
+    c.later(DAY);
+    c.run(&at_most_two(), &[]);
+    assert_eq!(c.bucket.requests().iter().filter(|s| s.method == Method::Get).count(), reads, "a check that is done is not made again the next day");
+}
+
+#[test]
+fn a_wiped_folder_makes_the_check_due_even_when_the_run_is_cut_before_its_plan() {
+    use gcb_engine::backup::target::KeyedTarget;
+    let c = Cloud::new();
+    c.state().set_reconciled(c.clock.now_ms(), 1, &[], 0, true, "").unwrap();
+    c.bucket.remove("k");
+    let target = c.target();
+    target.preflight().unwrap();
+    assert!(target.needs_replan(), "the engine is told to plan again");
+    assert_eq!(c.state().reconciled_at_ms(), 0, "due now: a run killed here leaves the next one to check");
+    target.prepare(5).unwrap();
+    assert!(!target.needs_replan(), "planned from the bucket's own list now");
+    assert_eq!(c.state().reconciled_at_ms(), c.clock.now_ms());
+}
+
+#[test]
+fn a_folder_that_keeps_its_key_object_is_not_replanned_and_an_empty_run_makes_no_request() {
+    use gcb_engine::backup::target::KeyedTarget;
+    let c = Cloud::new();
+    c.state().set_reconciled(c.clock.now_ms(), 1, &[], 0, true, "").unwrap();
+    let target = c.target();
+    target.preflight().unwrap();
+    assert!(!target.needs_replan());
+    assert_eq!(c.state().reconciled_at_ms(), c.clock.now_ms());
+    let before = c.bucket.requests().len();
+    c.run(&c.target(), &[]);
+    assert_eq!(c.bucket.requests().len(), before, "nothing to copy and nothing due: no request at all");
+}
+
+#[test]
+fn a_file_found_again_on_the_phone_gets_a_full_entry_over_the_one_made_from_its_block() {
+    let c = Cloud::new();
+    let a = c.phone.add_as(1, "IMG_55.jpg", "DCIM/Camera/", 300, 1_700_000_001_000);
+    assert_eq!(c.run(&c.target(), std::slice::from_ref(&a)).copied, 1);
+    let full = c.index_entries().remove(0);
+    for k in c.segments() {
+        c.bucket.remove(&k);
+    }
+    use gcb_engine::ports::Store;
+    let _ = c.keep.delete(gcb_engine::backup::journal::FILE.to_owned());
+    let index = c.index();
+    index.add(gcb_engine::entry::CloudEntry { name: "IMG_".to_owned(), folder: String::new(), rebuilt: true, sha256: None, ..full.clone() }).unwrap();
+    index.flush().unwrap();
+    assert_eq!(c.index_entries()[0].name, "IMG_");
+    c.later(8 * DAY);
+    let fresh = Arc::new(MemoryLedger::new());
+    let engine = BackupEngine { ledger: fresh, reader: c.phone.clone(), clock: c.clock.clone() };
+    let r = engine.run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel());
+    assert_eq!(r.already_there, 1);
+    let merged = c.index_entries();
+    assert_eq!(merged.len(), 1);
+    assert_eq!((merged[0].name.as_str(), merged[0].rebuilt, merged[0].id.clone()), ("IMG_55.jpg", false, full.id));
+}
+
+#[test]
+fn an_object_too_short_to_hold_a_header_and_a_block_is_left_alone_without_a_read() {
+    let c = Cloud::new();
+    c.bucket.put(&format!("o/{}", "ab".repeat(32)), &[]);
+    c.bucket.put(&format!("o/{}", "cd".repeat(32)), &[0u8; 300]);
+    let r = c.run(&c.target(), &[]);
+    assert_eq!(r.end, BackupEnd::Complete);
+    assert!(c.bucket.requests().iter().all(|s| !(s.method == Method::Get && s.key.starts_with("o/"))), "no ranged read of an object shorter than a header and a block");
+    assert!(c.index_entries().is_empty());
+}
+
+#[test]
+fn a_key_object_that_went_missing_is_written_again_from_the_phones_own_key_and_read_back() {
+    let c = Cloud::new();
+    c.bucket.remove("k");
+    let r = c.run(&c.target(), &[c.phone.add(1, 100)]);
+    assert_eq!((r.end, r.copied), (BackupEnd::Complete, 1));
+    assert_eq!(*gcb_engine::entry::repo::unwrap_master(&c.code, &c.object("k")).unwrap(), c.master);
+    let req = c.bucket.requests();
+    let k = req.iter().position(|s| s.method == Method::Put && s.key == "k").unwrap();
+    let o = req.iter().position(|s| s.method == Method::Put && s.key.starts_with("o/")).unwrap();
+    assert!(k < o, "it was written before the first upload");
+}
+
+#[test]
+fn a_repo_json_whose_check_does_not_match_never_blocks_a_backup_whose_key_object_opens() {
+    let c = Cloud::new();
+    for (i, text) in [r#"{"gcb":1,"check":"tampered"}"#, r#"{"gcb":1}"#, "not json at all"].into_iter().enumerate() {
+        c.bucket.put("repo.json", text.as_bytes());
+        let r = c.run(&c.target(), &[c.phone.add(i as i64 + 1, 200)]);
+        assert_eq!((r.end, r.copied), (BackupEnd::Complete, 1), "{text}");
+    }
+    // The key object is what decides: another one ends the run, whatever repo.json says.
+    c.bucket.put("repo.json", &gcb_engine::entry::repo::repo_json(&c.code));
+    c.bucket.put("k", &gcb_engine::entry::repo::wrap_master(&c.code, &master_of(57)).unwrap());
+    assert_eq!(c.run(&c.target(), &[c.phone.add(99, 200)]).end, BackupEnd::Cloud(CloudWhy::WrongCode));
+}
+
+#[test]
+fn a_repo_json_that_is_missing_hidden_or_damaged_is_written_again_once_the_key_object_opens_and_read_back() {
+    let c = Cloud::new();
+    let check = gcb_engine::entry::repo::check(&c.code);
+    let zero = format!(r#"{{"gcb":0,"check":"{check}"}}"#);
+    let damaged: [Option<&str>; 7] = [None, Some("not json at all"), Some(r#"{"gcb":1}"#), Some(r#"{"gcb":"1","check":"x"}"#), Some(r#"{"gcb":1,"check":"tampered"}"#), Some("[]"), Some(&zero)];
+    for (i, text) in damaged.iter().enumerate() {
+        match text {
+            None => c.bucket.remove("repo.json"),
+            Some(t) => c.bucket.put("repo.json", t.as_bytes()),
+        }
+        let before = c.bucket.requests().len();
+        let r = c.run(&c.target(), &[c.phone.add(10 + i as i64, 200)]);
+        assert_eq!(r.end, BackupEnd::Complete, "{text:?}");
+        let mine = c.bucket.requests()[before..].to_vec();
+        let put = mine.iter().position(|s| s.method == Method::Put && s.key == "repo.json").unwrap_or_else(|| panic!("{text:?}: repo.json was written"));
+        let read = mine.iter().rposition(|s| s.method == Method::Get && s.key == "repo.json").unwrap();
+        assert!(read > put, "{text:?}: and read back after the write");
+        assert!(mine.iter().all(|s| !(s.method == Method::Put && s.key == "k")), "{text:?}: the key object was not touched");
+        assert_eq!(gcb_engine::entry::repo::parse_repo(&c.object("repo.json")).unwrap().check.as_deref(), Some(check.as_str()));
+    }
+    // A good one is left alone: no write.
+    let before = c.bucket.requests().len();
+    c.run(&c.target(), &[c.phone.add(99, 200)]);
+    assert!(c.bucket.requests()[before..].iter().all(|s| !(s.key == "repo.json" && s.method == Method::Put)));
+}
+
+#[test]
+fn a_marker_that_reads_back_as_the_old_text_is_not_a_reason_to_stop_the_backup() {
+    let c = Cloud::new();
+    let stale = b"not json at all".to_vec();
+    c.bucket.put("repo.json", &stale);
+    // A caching proxy: once the marker was written, a read answers the text it had before.
+    let written = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (w, bucket, old) = (written.clone(), c.bucket.clone(), stale.clone());
+    c.bucket.on_request(move |s| {
+        if s.method == Method::Put && s.key == "repo.json" {
+            w.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        if s.method == Method::Get && s.key == "repo.json" && w.load(std::sync::atomic::Ordering::SeqCst) {
+            bucket.put("repo.json", &old);
+        }
+    });
+    let r = c.run(&c.target(), &[c.phone.add(1, 300)]);
+    assert_eq!((r.end, r.copied), (BackupEnd::Complete, 1), "the marker is informational, never a gate");
+    assert!(written.load(std::sync::atomic::Ordering::SeqCst), "it was written");
+}
+
+#[test]
+fn a_marker_that_says_it_is_newer_is_never_written_over_however_it_is_spelled() {
+    let mut not_utf8 = vec![b'{', b'"', b'n', b'"', b':', b'"', 0xFF, b'"', b','];
+    not_utf8.extend_from_slice(br#""gcb":2}"#);
+    let nested = format!(r#"{{"gcb":2,"x":{}{}}}"#, "[".repeat(20), "]".repeat(20));
+    let markers: Vec<(&str, Vec<u8>)> = vec![
+        ("a byte-order mark", "\u{FEFF}{\"gcb\":2}".as_bytes().to_vec()),
+        ("a key twice", br#"{"gcb":2,"gcb":2,"check":"x"}"#.to_vec()),
+        ("nested too deep", nested.into_bytes()),
+        ("past Int", br#"{"gcb":3000000000}"#.to_vec()),
+        ("the largest Long", br#"{"gcb":9223372036854775807}"#.to_vec()),
+        ("past Long", br#"{"gcb":99999999999999999999}"#.to_vec()),
+        ("a text for the number", br#"{"gcb":"2"}"#.to_vec()),
+        ("a comment", br#"{"gcb":2} // newer"#.to_vec()),
+        ("single quotes", br#"{'gcb':2}"#.to_vec()),
+        ("an equals sign", br#"{"gcb"=2}"#.to_vec()),
+        ("an arrow", br#"{"gcb"=>2}"#.to_vec()),
+        ("a plus sign", br#"{"gcb":+2}"#.to_vec()),
+        ("bytes that are not UTF-8", not_utf8),
+    ];
+    let c = Cloud::new();
+    for (what, bytes) in markers {
+        c.bucket.put("repo.json", &bytes);
+        let before = c.bucket.requests().len();
+        let r = c.run(&c.target(), &[c.phone.add(500 + what.len() as i64, 200)]);
+        assert_eq!(r.end, BackupEnd::Cloud(CloudWhy::NewerFormat), "{what}");
+        assert_eq!(c.object("repo.json"), bytes, "{what}: the marker is as it was");
+        assert!(c.bucket.requests()[before..].iter().all(|s| !matches!(s.method, Method::Put | Method::Delete | Method::Post)), "{what}: nothing was written");
+    }
+}
+
+#[test]
+fn a_marker_that_says_nothing_newer_is_still_repaired_once_the_key_object_opens() {
+    let c = Cloud::new();
+    for text in [r#"{"gcb":1,"gcb":1,"check":"x"}"#, r#"{"gcb":"1"}"#, "\u{FEFF}{\"gcb\":1}", "garbage", "", r#"{"gcb":0}"#] {
+        c.bucket.put("repo.json", text.as_bytes());
+        let r = c.run(&c.target(), &[c.phone.add(600 + text.len() as i64, 200)]);
+        assert_eq!(r.end, BackupEnd::Complete, "[{text}]");
+        assert!(gcb_engine::entry::repo::parse_repo(&c.object("repo.json")).is_some_and(|m| m.is_for(&c.code)), "[{text}] was written again");
+    }
+}
+
+#[test]
+fn a_repo_json_of_a_newer_version_is_refused_whatever_else_it_holds_or_lacks_and_one_with_unknown_fields_is_ours() {
+    let c = Cloud::new();
+    let check = gcb_engine::entry::repo::check(&c.code);
+    for text in [r#"{"gcb":2}"#.to_owned(), r#"{"gcb":9,"check":5}"#.to_owned(), format!(r#"{{"gcb":2,"check":"{check}"}}"#)] {
+        c.bucket.put("repo.json", text.as_bytes());
+        let r = c.run(&c.target(), &[c.phone.add(text.len() as i64, 200)]);
+        assert_eq!(r.end, BackupEnd::Cloud(CloudWhy::NewerFormat), "{text}");
+    }
+    assert!(writes(&c).is_empty(), "nothing was written to it");
+    c.bucket.put("repo.json", format!(r#"{{"gcb":1,"check":"{check}","note":"x","list":[1,2]}}"#).as_bytes());
+    assert_eq!(c.run(&c.target(), &[c.phone.add(1, 100)]).end, BackupEnd::Complete);
+}
+
+// ------------------------------------------------------------------------------------------------ is it really ours
+
+#[test]
+fn an_object_of_the_right_length_that_is_not_this_files_or_holds_garbage_is_not_taken_for_it_and_is_replaced() {
+    let c = Cloud::new();
+    let (a, b) = (c.phone.add(1, 400), c.phone.add(2, 400));
+    c.run(&c.target(), std::slice::from_ref(&a));
+    // b's name holds a's whole object: the same length, a valid object, but its metadata block belongs to another id.
+    c.bucket.put(&format!("o/{}", c.id_of(&b)), &c.object(&format!("o/{}", c.id_of(&a))));
+    let engine = BackupEngine { ledger: Arc::new(MemoryLedger::new()), reader: c.phone.clone(), clock: c.clock.clone() };
+    let r = engine.run(&c.target(), std::slice::from_ref(&b), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel());
+    assert_eq!((r.copied, r.already_there), (1, 0));
+    assert_eq!(c.open_original(&c.id_of(&b)), c.phone.content(2));
+    let g = c.phone.add(3, 400);
+    c.bucket.put(&format!("o/{}", c.id_of(&g)), &vec![0u8; Cloud::object_length(400) as usize]);
+    let r = c.run(&c.target(), std::slice::from_ref(&g));
+    assert_eq!(r.copied, 1);
+    assert_eq!(c.open_original(&c.id_of(&g)), c.phone.content(3));
+}
+
+#[test]
+fn the_same_file_uploaded_twice_never_shares_a_header_or_a_key() {
+    let c = Cloud::new();
+    let a = c.phone.add(1, 400);
+    c.run(&c.target(), std::slice::from_ref(&a));
+    let key = format!("o/{}", c.id_of(&a));
+    let first = c.object(&key)[..gcb_core::format::HEADER].to_vec();
+    c.bucket.remove(&key);
+    let engine = BackupEngine { ledger: Arc::new(MemoryLedger::new()), reader: c.phone.clone(), clock: c.clock.clone() };
+    let r = engine.run(&c.target(), std::slice::from_ref(&a), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel());
+    assert_eq!(r.copied, 1);
+    let second = c.object(&key)[..gcb_core::format::HEADER].to_vec();
+    assert_ne!(first, second, "the header holds the random salt: a repeated header means a repeated key with the same counters");
+    assert_eq!(c.open_original(&c.id_of(&a)), c.phone.content(1));
+}
+
+// ----------------------------------------------------------------------------------------------- clock and provider
+
+#[test]
+fn a_phone_clock_an_hour_off_is_corrected_from_the_buckets_own_time_and_the_run_goes_on() {
+    for code in [None, Some("SignatureDoesNotMatch"), Some("RequestExpired"), Some("AccessDenied")] {
+        let c = Cloud::new();
+        c.bucket.quirks(|q| {
+            q.max_skew_ms = Some(15 * 60_000);
+            q.skew_code = code.map(str::to_owned);
+        });
+        c.bucket.set_phone_skew_ms(-3_600_000);
+        let r = c.run(&c.target(), &[c.phone.add(1, 300)]);
+        assert_eq!((r.end, r.copied), (BackupEnd::Complete, 1), "{code:?}");
+    }
+}
