@@ -29,7 +29,7 @@ public struct RemovedRow: Equatable, Sendable {
  * last line (a kill mid-append) is ignored, and the next append starts on a line of its own. [compact] puts the current rows in place whole.
  *
  * **Removed rows** (docs/CLOUD_DELETE.md section 5.4, the `removed` table) are lines of their own, `{"t","k","rm":<id>,"s","v","at"}`, and an undo is
- * `{"t","un":<id>}`: neither has the `k` and `id` a copied row needs, so a version 1 reader passes over both and nothing already in the file is rewritten.
+ * `{"t","un":<id>}`: neither has the `id` a copied row needs, so a version 1 reader passes over both and nothing already in the file is rewritten.
  * Moving a row is one line, so a kill leaves it copied or removed, never both or neither.
  */
 public final class Ledger {
@@ -98,10 +98,10 @@ public final class Ledger {
         return keys.count
     }
 
-    /// Moves every copied row of [target] whose object is one of [ids] into the removed rows, in one append. Answers how many moved.
+    /// Moves every copied row of [target] whose object is a key of [deletedAt] into the removed rows, with its time, in one append. Answers how many moved.
     @discardableResult
-    public func markRemoved(_ target: String, ids: Set<String>, atMs: Int64) throws -> Int {
-        let moved = (rows[target] ?? [:]).values.filter { ids.contains($0.id) }.sorted { $0.key < $1.key }.map { RemovedRow(row: $0, atMs: atMs) }
+    public func markRemoved(_ target: String, deletedAt: [String: Int64]) throws -> Int {
+        let moved = (rows[target] ?? [:]).values.compactMap { r in deletedAt[r.id].map { RemovedRow(row: r, atMs: $0) } }.sorted { $0.row.key < $1.row.key }
         guard !moved.isEmpty else { return 0 }
         try append(moved.map { Self.line(target, $0) })
         for r in moved { move(target, r) }

@@ -15,6 +15,9 @@ public struct RunResult: Equatable, Sendable {
     public var failed = 0
     /// Ledger rows the bucket's listing did not back (an object gone or cut): queued again.
     public var missing = 0
+    /// Left out because they were deleted from the backup (docs/CLOUD_DELETE.md section 5.4): a removed row of their version, a row whose object a tombstone
+    /// decides (moved to the removed rows), or a file whose own id one decides.
+    public var removed = 0
     public var stopped = false
     /// Why the destination ended the run, nil when it did not.
     public var ended: CloudWhy?
@@ -46,6 +49,10 @@ public enum CloudParts {
  * are aborted and its journal is uploaded. Plan: a ledger row with the item's version is believed (when the `o/` listing was read, only if the listing has its object
  * at the right length); items added before the date rule are skipped. Each file: export, the lost-ledger look, then **thumbnail, object, `HEAD` of its length,
  * journal entry, ledger row**, in that order, so a kill leaves at worst an object no entry names.
+ *
+ * Deleted from the backup (docs/CLOUD_DELETE.md sections 3.6 and 5.3 to 5.4): whenever the run has read the index, a file whose row or own id a tombstone
+ * decides is left out (its row moved to the removed rows), and so is one with a removed row of its version. In a repository of format 2 a run with something to
+ * upload **reads the index first**, and one that cannot ends as "could not reach the bucket" with nothing uploaded.
  */
 public final class BackupEngine {
     public static let reconcileEveryMs: Int64 = 7 * 24 * 3600 * 1000
@@ -63,12 +70,14 @@ public final class BackupEngine {
     private let ledger: Ledger
     private let state: CloudState
     private let index: IndexWriter
+    private let marker: Int32
     var partSize: (Int64) -> Int64? = CloudParts.partSize
     var adoptAtMost = WeeklyCheck.adoptAtMost
 
+    /// [marker] is the version of `repo.json` the caller read and accepted before the run (1 or 2), kept as the format this device has seen.
     public init(
         keys: CloudKeys, bucket: Bucket, source: PhotoSource, store: FileStore, clock: Clock, stop: StopSignal, host: String, bucketName: String, prefix: String,
-        dateRuleMs: Int64? = nil
+        dateRuleMs: Int64? = nil, marker: Int32 = Int32(CloudFormat.version)
     ) throws {
         self.keys = keys
         self.bucket = bucket
@@ -76,6 +85,7 @@ public final class BackupEngine {
         self.clock = clock
         self.stop = stop
         self.dateRuleMs = dateRuleMs
+        self.marker = marker
         target = CloudKeys.targetId(host: host, bucket: bucketName, prefix: prefix)
         let stamp = keys.stamp(targetId: target)
         ledger = try Ledger(store: store)
@@ -113,6 +123,7 @@ public final class BackupEngine {
 
     private func steps(_ result: inout RunResult) throws {
         let now = clock.nowMs()
+        try state.sawFormat(marker)
         try startOfRun {
             // Without flight records (W4) an upload a kill left cannot be finished: it is aborted, and the file starts again.
             for u in state.openUploads {
@@ -134,10 +145,12 @@ public final class BackupEngine {
         }
         let rows = ledger.rows(target)
         var listing: [String: Int64]?
+        var view: IndexRead?
         if state.reconciledAtMs == 0 || now - state.reconciledAtMs >= Self.reconcileEveryMs {
             do {
                 let found = try WeeklyCheck(bucket: bucket, keys: keys, index: index, state: state, clock: clock, adoptAtMost: adoptAtMost).run()
                 listing = found.objects
+                view = found.read
                 lost = found.lost
                 damaged = found.damaged
                 result.adopted = found.adopted
@@ -149,33 +162,34 @@ public final class BackupEngine {
         }
         // A new phone (no rows) asks one listing instead of one HEAD per file.
         if listing == nil, rows.isEmpty { listing = try startOfRun { Dictionary(try bucket.list("o/").map { (String($0.key.dropFirst(2)), $0.size) }) { a, _ in a } } }
-        var queue: [PhotoItem] = []
-        for item in try source.items() {
-            if let rule = dateRuleMs, item.addedMs < rule {
-                result.skippedByDate += 1
-                continue
-            }
-            if let row = rows[item.key], row.version == item.version {
-                if lost.contains(row.id) || (listing.map { $0[row.id] != CloudFormat.objectLength(CloudFormat.kindOriginal, row.size) } ?? false) {
-                    result.missing += 1
-                } else {
-                    result.unchanged += 1
-                    continue
-                }
-            }
-            queue.append(item)
+        let items = try source.items()
+        var plan = plan(items, rows: rows, listing: listing, view: view)
+        // Uploading blind could put a deleted photo back: a weekly check that could not ask the bucket does not count as a read.
+        if view == nil, state.format >= 2, !plan.queue.isEmpty {
+            view = try startOfRun { try index.read() }
+            plan = self.plan(items, rows: rows, listing: listing, view: view)
         }
+        if let view {
+            lost.subtract(view.deleted.keys)
+            if view.version2Lines > 0 { try state.sawFormat(2) }
+        }
+        result.skippedByDate = plan.skippedByDate
+        result.unchanged = plan.unchanged
+        result.missing = plan.missing
+        result.removed = plan.removed
+        try ledger.markRemoved(target, deletedAt: plan.settle)
         var done = 0
-        files: for item in queue {
+        files: for item in plan.queue {
             if stop.requested {
                 result.stopped = true
                 break files
             }
             do {
-                switch try backUp(item, listing: listing) {
+                switch try backUp(item, listing: listing, view: view) {
                 case .uploaded: result.uploaded += 1
                 case .alreadyThere: result.alreadyThere += 1
                 case .tooBig: result.tooBig += 1
+                case .removed: result.removed += 1
                 }
             } catch PhotoSourceError.notOnThisPhone {
                 result.notOnThisPhone += 1
@@ -200,13 +214,60 @@ public final class BackupEngine {
         try ledger.compactIfLong()
     }
 
-    private enum Outcome { case uploaded, alreadyThere, tooBig }
+    private struct Plan {
+        var queue: [PhotoItem] = []
+        var skippedByDate = 0
+        var unchanged = 0
+        var missing = 0
+        var removed = 0
+        /// Copied rows whose object a tombstone decides, by id, with the tombstone's time: moved to the removed rows.
+        var settle: [String: Int64] = [:]
+    }
 
-    private func backUp(_ item: PhotoItem, listing: [String: Int64]?) throws -> Outcome {
+    /**
+     * Which files go: a removed row of the item's version, or a row whose object a tombstone decides in [view], leaves it out **before** the row's object is
+     * looked for (an erased object is no loss); a row with the item's version is believed unless the object is lost or the listing does not back it. Swift's
+     * change test is the version, where Android's is the size and modified time.
+     */
+    private func plan(_ items: [PhotoItem], rows: [String: LedgerRow], listing: [String: Int64]?, view: IndexRead?) -> Plan {
+        let removed = ledger.removed(target)
+        var p = Plan()
+        for item in items {
+            if let rule = dateRuleMs, item.addedMs < rule {
+                p.skippedByDate += 1
+                continue
+            }
+            if removed[item.key]?.row.version == item.version {
+                p.removed += 1
+                continue
+            }
+            if let row = rows[item.key], row.version == item.version {
+                if let t = view?.deleted[row.id] {
+                    p.removed += 1
+                    p.settle[row.id] = t.atMs
+                    continue
+                }
+                if lost.contains(row.id) || (listing.map { $0[row.id] != CloudFormat.objectLength(CloudFormat.kindOriginal, row.size) } ?? false) {
+                    p.missing += 1
+                } else {
+                    p.unchanged += 1
+                    continue
+                }
+            }
+            p.queue.append(item)
+        }
+        return p
+    }
+
+    private enum Outcome { case uploaded, alreadyThere, tooBig, removed }
+
+    private func backUp(_ item: PhotoItem, listing: [String: Int64]?, view: IndexRead?) throws -> Outcome {
         let file = try source.export(item)
         defer { file.close() }
         let id = keys.id(sourceKey: item.key, size: file.size, modifiedMs: item.modifiedMs)
         let hexId = Bytes.hex(id)
+        // A file whose own id a tombstone decides (no row: a new phone, a lost ledger) is never sent again, nor found again by the look below.
+        if view?.deleted[hexId] != nil { return .removed }
         var entry = CloudEntry(
             id: hexId, name: item.name, folder: "iPhone/", mime: item.mime, size: file.size, modifiedMs: item.modifiedMs, takenMs: item.takenMs, width: item.width,
             height: item.height, privateFolder: item.privateFolder, sha256: nil, thumbnail: false, atMs: clock.nowMs()

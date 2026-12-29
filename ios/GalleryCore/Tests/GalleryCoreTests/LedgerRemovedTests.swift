@@ -26,33 +26,33 @@ final class LedgerRemovedTests: XCTestCase {
         for r in [row("a", "a"), row("b", "b"), row("c", "c")] { try l.record(target, r) }
         try l.record("cloud:other/", row("a", "a"))
         world.log.removeAll()
-        XCTAssertEqual(try l.markRemoved(target, ids: [id("a"), id("c"), id("f")], atMs: 77), 2)
+        XCTAssertEqual(try l.markRemoved(target, deletedAt: [id("a"): 77, id("c"): 77, id("f"): 77]), 2)
         XCTAssertEqual(world.log, ["APPEND ledger.jsonl"], "one append for the move")
         for ledger in [l, try Ledger(store: store)] {
             XCTAssertEqual(ledger.rows(target), ["b": row("b", "b")])
             XCTAssertEqual(ledger.removed(target), ["a": RemovedRow(row: row("a", "a"), atMs: 77), "c": RemovedRow(row: row("c", "c"), atMs: 77)])
             XCTAssertEqual(ledger.rows("cloud:other/").count, 1, "another destination is not touched")
         }
-        XCTAssertEqual(try l.markRemoved(target, ids: [id("a")], atMs: 99), 0, "a second time moves nothing")
+        XCTAssertEqual(try l.markRemoved(target, deletedAt: [id("a"): 99]), 0, "a second time moves nothing")
         XCTAssertEqual(try Ledger(store: store).removed(target)["a"]?.atMs, 77)
     }
 
     func testAMoveKilledMidAppendLeavesTheRowCopied() throws {
         try Ledger(store: store).record(target, row("a", "a"))
         world.killAt = world.ops + 1
-        XCTAssertThrowsError(try Ledger(store: store).markRemoved(target, ids: [id("a")], atMs: 5))
+        XCTAssertThrowsError(try Ledger(store: store).markRemoved(target, deletedAt: [id("a"): 5]))
         world.killAt = nil
         let back = try Ledger(store: store)
         XCTAssertEqual(back.rows(target), ["a": row("a", "a")])
         XCTAssertTrue(back.removed(target).isEmpty)
-        XCTAssertEqual(try back.markRemoved(target, ids: [id("a")], atMs: 6), 1, "run again, it moves")
+        XCTAssertEqual(try back.markRemoved(target, deletedAt: [id("a"): 6]), 1, "run again, it moves")
         XCTAssertEqual(try Ledger(store: store).removed(target)["a"]?.atMs, 6)
     }
 
     func testUnremoveForgetsTheRemovedRowsOfAnObjectAndALaterCopyOfTheKeyStays() throws {
         let l = try Ledger(store: store)
         try l.record(target, row("a", "a"))
-        try l.markRemoved(target, ids: [id("a")], atMs: 5)
+        try l.markRemoved(target, deletedAt: [id("a"): 5])
         // An edited file under the same key has a new id: its copy is recorded and stays beside the removed row.
         try l.record(target, row("a", "e", v: "2"))
         XCTAssertEqual(try Ledger(store: store).rows(target), ["a": row("a", "e", v: "2")])
@@ -68,7 +68,7 @@ final class LedgerRemovedTests: XCTestCase {
         let l = try Ledger(store: store)
         for n in 0..<150 { try l.record(target, row("k\(n % 3)", "b", v: "\(n)")) }
         try l.record(target, row("gone", "a"))
-        try l.markRemoved(target, ids: [id("a")], atMs: 5)
+        try l.markRemoved(target, deletedAt: [id("a"): 5])
         try l.record(target, row("gone", "a"))
         try l.compactIfLong()
         XCTAssertEqual(String(decoding: store.files["ledger.jsonl"]!, as: UTF8.self).split(separator: "\n").count, 5)
@@ -88,7 +88,7 @@ final class LedgerRemovedTests: XCTestCase {
         try l.record(target, row("b", "b"))
         let shipped = store.files["ledger.jsonl"]!
         XCTAssertEqual(try Ledger(store: store).rows(target), ["a": row("a", "a"), "b": row("b", "b")])
-        try l.markRemoved(target, ids: [id("a")], atMs: 5)
+        try l.markRemoved(target, deletedAt: [id("a"): 5])
         try l.unremove(target, id: id("a"))
         let now = store.files["ledger.jsonl"]!
         XCTAssertEqual(Array(now.prefix(shipped.count)), shipped, "nothing already there is rewritten")

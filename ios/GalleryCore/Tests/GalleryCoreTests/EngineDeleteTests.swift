@@ -1,0 +1,225 @@
+import XCTest
+@testable import GalleryCore
+
+/// The engine on a bucket with tombstones (docs/CLOUD_DELETE.md sections 3.6, 4 and 5.3 to 5.4): a held or due id is not planned, not lost, not adopted and
+/// not found again; its row moves to the removed rows; an edited file is backed up; a format 2 run reads the index before it uploads, or uploads nothing.
+final class EngineDeleteTests: XCTestCase {
+    private let master: [UInt8] = (0..<32).map { UInt8(truncatingIfNeeded: $0 * 7 + 1) }
+    private let world = World()
+    private lazy var store = MemoryStore(world)
+    private lazy var bucket = FakeBucket(world)
+    private let source = FakeSource()
+    private let clock = FakeClock()
+    private let day: Int64 = 24 * 3600 * 1000
+    private var week: Int64 { 8 * day }
+    private let target = CloudKeys.targetId(host: "s3.example.invalid", bucket: "b", prefix: "phone/")
+    private var stamp: String { CloudKeys(master: master).stamp(targetId: target) }
+
+    private func engine(marker: Int32 = 1) throws -> BackupEngine {
+        let e = try BackupEngine(keys: CloudKeys(master: master), bucket: bucket, source: source, store: store, clock: clock, stop: StopSignal(), host: "s3.example.invalid",
+                                 bucketName: "b", prefix: "phone/", marker: marker)
+        e.partSize = { _ in 1 << 20 }
+        return e
+    }
+
+    private func id(_ item: PhotoItem) -> String {
+        Bytes.hex(CloudKeys(master: master).id(sourceKey: item.key, size: Int64(source.data[item.key]!.count), modifiedMs: item.modifiedMs))
+    }
+
+    /// Another phone's segment numbered [seq], holding [lines].
+    private func putSegment(seq: Int, _ lines: [String]) throws {
+        let name = [UInt8](repeating: 0xEE, count: 15) + [UInt8(seq)]
+        let plain = Bytes.utf8((["{\"seg\":1,\"seq\":\(seq),\"replaces\":[]}"] + lines).joined(separator: "\n"))
+        bucket.objects["x/" + Bytes.hex(name)] = try CloudSeal.seal(master, kind: CloudFormat.kindIndex, id: IndexRead.segmentId(name), plain: plain)
+    }
+
+    private func tombstone(_ id: String, at: Int64, pa: Int64) -> String { "{\"v\":2,\"k\":\"del\",\"id\":\"\(id)\",\"at\":\(at),\"pa\":\(pa)}" }
+
+    /// Deleted after the run that uploaded it, held for 30 days.
+    private func hold(_ item: PhotoItem, seq: Int = 2) throws -> Int64 {
+        let at = clock.now + 1000
+        try putSegment(seq: seq, [tombstone(id(item), at: at, pa: at + 30 * day)])
+        return at
+    }
+
+    private func read() throws -> IndexRead {
+        try IndexRead.read(bucket.objects.keys.filter { $0.hasPrefix("x/") }.sorted().map { k in IndexRead.Listed(name: String(k.dropFirst(2))) { self.bucket.objects[k] } }, master: master)
+    }
+
+    private func ledger() throws -> Ledger { try Ledger(store: store) }
+
+    private func sent() -> [String] { world.log.filter { $0.hasPrefix("PUT o/") || $0.hasPrefix("PUT t/") || $0.hasPrefix("CREATE") } }
+
+    private func at(_ line: String) -> Int? { world.log.firstIndex(of: line) }
+
+    // MARK: the plan
+
+    func testAnotherPhonesTombstoneMovesTheRowToTheRemovedRowsAndNothingIsSentAgain() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        let b = source.add("iPhone/IMG_2.jpg#bb", size: 6000)
+        _ = try engine().run()
+        let deletedAt = try hold(a)
+        clock.now += week
+        world.log.removeAll()
+        let r = try engine().run()
+        XCTAssertEqual([r.removed, r.unchanged, r.uploaded, r.missing, r.alreadyThere], [1, 1, 0, 0, 0])
+        XCTAssertTrue(sent().isEmpty)
+        XCTAssertEqual(Set(try ledger().rows(target).keys), [b.key])
+        XCTAssertEqual(try ledger().removed(target)[a.key], RemovedRow(row: LedgerRow(key: a.key, id: id(a), size: 5000, version: "1"), atMs: deletedAt))
+        // Without the index read again, the removed row keeps it out.
+        world.log.removeAll()
+        let next = try engine().run()
+        XCTAssertEqual([next.removed, next.unchanged, next.uploaded], [1, 1, 0])
+        XCTAssertTrue(sent().isEmpty)
+    }
+
+    func testAnErasedObjectOfADueIdIsNoLossAndIsNotSentAgain() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        let at = clock.now + 1000
+        try putSegment(seq: 2, [tombstone(id(a), at: at, pa: at)])
+        bucket.objects["o/" + id(a)] = nil
+        bucket.objects["t/" + id(a)] = nil
+        clock.now += week
+        world.log.removeAll()
+        let r = try engine().run()
+        XCTAssertEqual([r.missing, r.lost, r.uploaded, r.removed], [0, 0, 0, 1])
+        XCTAssertTrue(sent().isEmpty)
+        XCTAssertEqual(try CloudState(store: store, stamp: stamp).lostIds, [])
+    }
+
+    func testALossTheLastCheckFoundIsNoLossOnceATombstoneDecidesIt() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        bucket.objects["o/" + id(a)] = nil
+        source.list.removeAll()
+        clock.now += week
+        XCTAssertEqual(try engine().run().lost, 1, "gone from the bucket and from the phone")
+        _ = try hold(a)
+        source.add("iPhone/IMG_2.jpg#bb", size: 6000)
+        let r = try engine(marker: 2).run()
+        XCTAssertEqual(r.lost, 0)
+        XCTAssertEqual(try CloudState(store: store, stamp: stamp).lostIds, [])
+    }
+
+    /// A new phone (no ledger, no state) holding a held item's file, whose object and block are still in the bucket: it is not found again, not recorded and
+    /// gets no entry.
+    func testAFileWhoseOwnIdIsHeldIsNeitherFoundAgainNorSentAndGetsNoEntry() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        _ = try hold(a)
+        store.files = [:]
+        world.log.removeAll()
+        let r = try engine().run()
+        XCTAssertEqual([r.removed, r.alreadyThere, r.uploaded, r.adopted], [1, 0, 0, 0])
+        XCTAssertTrue(sent().isEmpty)
+        XCTAssertNil(world.log.first { $0.hasPrefix("PUT x/") }, "no entry written for it")
+        XCTAssertTrue(try ledger().rows(target).isEmpty)
+        XCTAssertEqual(try read().held(at: clock.now).map(\.id), [id(a)], "still held")
+    }
+
+    func testARemovedRowOfTheFilesVersionKeepsItOutAndAnEditedFileIsBackedUp() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        _ = try hold(a)
+        clock.now += week
+        XCTAssertEqual(try engine().run().removed, 1)
+        let edited = PhotoItem(key: a.key, name: a.name, mime: a.mime, takenMs: a.takenMs, addedMs: a.addedMs, modifiedMs: 1_700_000_500_000, width: 1, height: 1, version: "2")
+        source.list[0] = edited
+        world.log.removeAll()
+        let r = try engine().run()
+        XCTAssertEqual([r.uploaded, r.removed], [1, 0])
+        XCTAssertNotEqual(id(edited), id(a))
+        XCTAssertNotNil(at("PUT o/" + id(edited)))
+        XCTAssertEqual(try ledger().rows(target)[a.key]?.id, id(edited))
+    }
+
+    /// An object only a tombstone names (its entries' segment is gone) is not adopted, and its file gone from the phone is no loss.
+    func testAnIdOnlyATombstoneNamesIsNeverAdopted() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        bucket.objects = bucket.objects.filter { !$0.key.hasPrefix("x/") }
+        let at = clock.now + 1000
+        try putSegment(seq: 1, [tombstone(id(a), at: at, pa: at + 30 * day)])
+        source.list.removeAll()
+        clock.now += week
+        let r = try engine().run()
+        XCTAssertEqual([r.adopted, r.lost], [0, 0])
+        XCTAssertEqual(r.strays, Strays())
+        XCTAssertTrue(try read().entries.isEmpty, "no entry rebuilt for it")
+    }
+
+    // MARK: the mandatory read
+
+    func testAFormat2RunReadsTheIndexBeforeItUploadsAndOneThatCannotUploadsNothing() throws {
+        source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine(marker: 2).run()
+        let b = source.add("iPhone/IMG_2.jpg#bb", size: 6000)
+        bucket.fail = { $0 == "LIST x/" ? S3Error(status: 500, code: "InternalError") : nil }
+        world.log.removeAll()
+        let r = try engine(marker: 2).run()
+        XCTAssertEqual(r.ended, .noConnection)
+        XCTAssertEqual(r.uploaded, 0)
+        XCTAssertTrue(sent().isEmpty)
+        bucket.fail = nil
+        world.log.removeAll()
+        XCTAssertEqual(try engine(marker: 2).run().uploaded, 1)
+        XCTAssertLessThan(try XCTUnwrap(at("LIST x/")), try XCTUnwrap(at("PUT t/" + id(b))))
+    }
+
+    func testAWeeklyCheckThatCouldNotAskTheBucketIsNoReadOfTheIndex() throws {
+        source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine(marker: 2).run()
+        let b = source.add("iPhone/IMG_2.jpg#bb", size: 6000)
+        clock.now += week
+        bucket.fail = { $0 == "LIST o/" ? S3Error(status: 500, code: nil) : nil }
+        world.log.removeAll()
+        XCTAssertEqual(try engine(marker: 2).run().uploaded, 1)
+        XCTAssertLessThan(try XCTUnwrap(at("LIST x/")), try XCTUnwrap(at("PUT t/" + id(b))), "read before the upload")
+        bucket.fail = { $0 == "LIST o/" || $0 == "LIST x/" ? S3Error(status: 500, code: nil) : nil }
+        source.add("iPhone/IMG_3.jpg#cc", size: 7000)
+        world.log.removeAll()
+        let r = try engine(marker: 2).run()
+        XCTAssertEqual(r.ended, .noConnection)
+        XCTAssertTrue(sent().isEmpty)
+    }
+
+    func testAVersion1RunReadsNoIndexFirstAndAFormat2RunWithNothingToSendReadsNone() throws {
+        source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        let b = source.add("iPhone/IMG_2.jpg#bb", size: 6000)
+        world.log.removeAll()
+        XCTAssertEqual(try engine().run().uploaded, 1)
+        XCTAssertLessThan(try XCTUnwrap(at("PUT o/" + id(b))), try XCTUnwrap(at("LIST x/")), "version 1: the index is listed only to number the segment")
+        world.log.removeAll()
+        XCTAssertEqual(try engine(marker: 2).run().unchanged, 2)
+        XCTAssertNil(at("LIST x/"))
+    }
+
+    // MARK: the format seen
+
+    func testTheMarkerAndAVersion2LineAreKeptAsTheFormatSeenAndAFormat2RunThenReadsFirst() throws {
+        source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        XCTAssertEqual(try CloudState(store: store, stamp: stamp).format, 1)
+        try putSegment(seq: 2, ["{\"v\":2,\"k\":\"move\"}"])
+        clock.now += week
+        _ = try engine().run()
+        XCTAssertEqual(try CloudState(store: store, stamp: stamp).format, 2, "a v 2 line under a marker of 1")
+        let code = CloudCode(raw: Fixtures.fixed("engine delete code", 16))
+        XCTAssertEqual(CloudRepo.markerToWrite(CloudRepo.repoJson(code), code: code, seen: try CloudState(store: store, stamp: stamp).format), CloudRepo.repoJson(code, version: 2))
+        source.add("iPhone/IMG_2.jpg#bb", size: 6000)
+        bucket.fail = { $0 == "LIST x/" ? S3Error(status: 500, code: nil) : nil }
+        world.log.removeAll()
+        let r = try engine().run()
+        XCTAssertEqual(r.ended, .noConnection, "the format seen, not only the marker passed, makes the read mandatory")
+        XCTAssertTrue(sent().isEmpty)
+    }
+
+    func testTheMarkerPassedIsKeptAsTheFormatSeen() throws {
+        source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine(marker: 2).run()
+        _ = try engine(marker: 1).run()
+        XCTAssertEqual(try CloudState(store: store, stamp: stamp).format, 2, "never lowered")
+    }
+}
