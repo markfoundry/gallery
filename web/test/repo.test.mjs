@@ -23,6 +23,8 @@ test('repo.json: a whole gcb, a check when it is a string, unknown fields ignore
     assert.deepEqual(readMarker(utf8(bad)), { verdict: 'damaged', says }, bad);
   }
   assert.deepEqual(readMarker(new Uint8Array([0x7b, 0xff, 0x7d])), { verdict: 'damaged', says: null });
+  // A strict gcb of 0 or less is damaged whatever else the text holds: what a string inside it says is never looked for.
+  assert.deepEqual(readMarker(utf8(`{"x":"'gcb':3","gcb":-99999999999}`)), { verdict: 'damaged', says: null });
 });
 
 test('a marker that says a version above 2 is newer in any spelling; a strict 1 or 2 is accepted; anything else is damaged and says what it can', () => {

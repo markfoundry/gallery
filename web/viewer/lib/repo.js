@@ -28,14 +28,14 @@ function strictObject(bytes) {
 }
 
 /**
- * `{ version, check }` of a strict marker object (`check` null when it is not a string), or null when its `gcb` is not a whole number or
- * is below the 32-bit range: damage, not a newer format. A version past the 32-bit range is a newer one, never damage.
+ * `{ version, check }` of a strict marker object (`check` null when it is not a string), or null when its `gcb` is not a whole number.
+ * A version past the 32-bit range is a newer one, and one below it is damage like 0: neither is looked for in the text.
  */
 function repoOf(o) {
   const gcb = o?.get('gcb');
-  if (typeof gcb !== 'bigint' || gcb < INT_MIN) return null;
+  if (typeof gcb !== 'bigint') return null;
   const check = o.get('check');
-  return { version: gcb > INT_MAX ? Number(INT_MAX) : Number(gcb), check: typeof check === 'string' ? check : null };
+  return { version: Number(gcb > INT_MAX ? INT_MAX : gcb < INT_MIN ? INT_MIN : gcb), check: typeof check === 'string' ? check : null };
 }
 
 // What a marker this reader cannot parse says of its version, in any spelling a lenient writer may have used (quotes, `=`, `=>`, `+`).
