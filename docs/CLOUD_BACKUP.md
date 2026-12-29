@@ -1684,7 +1684,7 @@ index rules are those of sections 3 to 5. A drive is not touched.
 
 **The switch.** "Skip files already backed up" on the cloud destination page, under "Only while charging": **on by default** (`CloudConfig.skipDuplicates`, `true` when the saved settings have no such key), with one line, "Only identical files are
 skipped: one whose exact bytes are in the bucket already is not sent again." While it is on and the app does not have the Photo locations
-permission, a second line says "Copies from your other phone will not be matched until you allow Photo locations in the app's settings."
+permission, a second line says "Without Photo locations, photos are compared with their place left out, so a photo whose copy in the bucket keeps its place is uploaded again."
 (`CloudText.duplicatesSummary`). "Change" keeps it with the other rules a new setup keeps. Off, a run reads no list and hashes nothing: every
 file goes as before.
 
@@ -1710,7 +1710,7 @@ hash takes on a phone was not measured.
 
 **When a hash is trusted.** Only for the file as the plan has it: the bytes read must be exactly the plan's size, and the library
 (`SourceReader.stat`: MediaStore's size, `DATE_MODIFIED` and `GENERATION_MODIFIED`) must give the plan's size and time once the bytes are read,
-**with the generation it gave before the read**, which moves on with every write: a file touched after the plan was made, or written over in
+**with the generation it gave before the read**, which moves on once MediaStore sees a write: a file touched after the plan was made, or written over in
 place with the same size and time while it is read, is not trusted, and goes as before. **A hash is kept for the run only**, by the file's key (the keys of one run are its own), so a file that
 waits for its twin is not read again, and it is used again only while the library still gives that size, time and generation. **The ledger keeps
 no hash.** A first build kept one between runs (by key, size and time); the review found three ways it could answer for other bytes (a file
@@ -1720,7 +1720,8 @@ would be read. So the table and the schema change were removed: a file pending a
 time and generation of, or that cannot be read, goes as before. **What is hashed is what the upload sends**: with the Photo locations permission
 the file's own bytes, without it the copy with the location blanked (the owner's decision). An index `h256` is always the hash of what was sent,
 so a match still means the bucket holds exactly what the upload would store: copies on this phone and in one run are skipped either way, and an
-original stored by a phone with the permission is not matched by one without it (the switch's second line).
+photo whose copy in the bucket keeps its place (stored while the permission was given, on any phone) is not matched by a run without it; a photo
+with no place gives the same bytes either way and still matches (the switch's second line).
 
 **A match.** The hash's objects (the smallest id first) are taken only if the size is the file's, the object is not one the check of section 5
 found lost, and **it is seen whole now**: the length the `o/` listing gives when the run has one (a first use, the weekly check), else a `HEAD`
@@ -1730,7 +1731,16 @@ uploaded; a bucket that cannot be used at all ends the run as an upload's reques
 (13.4), so no new ledger state. Every reader of the ledger takes it as backed up by that object: the next run's plan (`isThere`), the photo
 marks and counts (`BackupStatus`), "already on this phone" (`LocalMatch` by the row's object), the copies on this phone of a photo. No index
 entry is written for it (the bucket's list names the first copy only, so the library shows that copy's name, folder and dates). **A file whose
-own object the check found lost is uploaded under its own id** even when another object holds its bytes, which puts the loss right.
+own object the check found lost is uploaded under its own id** even when another object holds its bytes, which puts the loss right. **An
+object this run started to write is never taken on the list's word**: the list was read before the run, and a file written over in place keeps
+its id, so its object may now hold other bytes than the list says (a twin of the old bytes was recorded as held by it, for good, until this
+was fixed after the second review); only this run's own uploads, by the hash of what they sent, answer for it.
+
+**A moved file** (another folder, the same bytes) has a new key and so a new id: it is skipped as a duplicate of its old object, nothing is
+uploaded, and its new row names that object. The old row stays in the ledger (only Free up space forgets rows), which misleads no reader: the
+plan, the marks and the copies on this phone go by the files the library has. The bucket's entry keeps the old folder, so the cloud library shows
+the file there and **a restore puts it back in its old folder**. A move into a blurred folder leaves that entry unblurred (on main the old entry
+stays unblurred too, beside a new blurred one).
 
 **Two identical files in one run.** The first to be hashed claims the hash and is uploaded. A second one, hashed while the first is in flight,
 **gives its slot back** and waits on the run's thread, so twins never hold the slots; when the first ends, whatever became of it, its waiters
@@ -1775,7 +1785,7 @@ three uploads unless said; `LibraryContentsTest`, `ContentIdsTest`, `DuplicateOn
 - a key another file takes over (the same folder, name, size and time, after the first file's upload failed and another phone stored its
   bytes): the new file is read for itself;
 - without Photo locations: two copies on the phone make one object holding the blanked copy, a third is skipped the next run, and an original
-  stored by a phone with the permission is not matched;
+  stored by a phone with the permission is not matched; the switch's line with and without the permission, word for word;
 - a lost ledger: read and hashed again, the same duplicates found, no new object and no new `PUT`;
 - a Stop while a file is hashed: one open, one close, one read of 1 MiB, nothing recorded, nothing sent;
 - a list that cannot be read now (offline, and a new segment that fails), with an older list saved: every file uploaded as before, none
@@ -1814,9 +1824,15 @@ size is in the map, or that two pending files share, would save that read). A tw
 this run's map, and claims after the first one let go, uploads a second copy (no loss). A waiter left when the run's loop ends would end the run
 as Complete; it cannot happen today. The list is decrypted and parsed twice (once to merge, once for the map), without the run's Stop, and stays
 referenced by the target for the run. One object backs many files: a delete in the provider's console takes away every file recorded as held by
-it, on every phone, until its weekly check (DEDUP.md section 4).
+it, on every phone, until its weekly check (DEDUP.md section 4). A duplicate row is not checked against its object's content again: if the
+first phone writes that object again with other bytes, another phone's row still names it (DEDUP.md section 4, for the owner). The run keeps the
+hash of every file it read, though only a file that waits for its twin needs it (about 17 MB at 100,000 files). The guard that puts a waiter back
+when its twin ended first has no test: the order of the two endings cannot be set from a test without a hook into the run's thread.
 
 **What was not seen.** No phone, no emulator, no real bucket: the switch row and its second line were not seen on a screen, and no run against
-real files was made. The ledger is as on main (schema 2), so no upgrade is needed.
+real files was made. The ledger is as on main (schema 2), so no upgrade is needed. The tests prove the generation rule with a fake that moves
+the generation at every write; that MediaStore's `GENERATION_MODIFIED` moves when a file is written over in place keeping its size and time is a
+device check (write such a file, read the column before and after). A write MediaStore has not seen yet when the hash is checked is the same
+window main has, which uploads then and records the same size and time.
 **No saving is claimed**: how many of the owner's files match (DEDUP.md section 7), how long hashing takes on a phone and how long a new phone's
 first read of a big list takes are known only after a real run.

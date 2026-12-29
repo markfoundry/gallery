@@ -42,6 +42,9 @@ drop a photo from the backup.
    photo it found on the phone by its bytes, so every reader of the ledger takes it as backed up by that object. A lost ledger costs one pass of reading and hashing every file,
    and finds the same duplicates again.
 5. **The first copy decides the name.** The library shows the entry of the file that was uploaded first (its name, folder and dates); the duplicate's own name is not stored.
+   **A moved file** (another folder, the same bytes) has a new key and id, so it is skipped as a duplicate of its old object: nothing is uploaded and its new row names that
+   object. The old row stays in the ledger (harmless: every reader goes by the files the library has). The bucket keeps the old folder, so the library shows the file there
+   and **a restore puts it back in its old folder**.
 6. **Matching a restored phone** (`LocalMatch`) already recognises a local file by `h256`, so a duplicate on the phone is shown as "already on this phone". Checked: it is so,
    from the ledger row alone (`DuplicateOnThisPhoneTest`).
 
@@ -58,16 +61,23 @@ drop a photo from the backup.
   and each phone learns it only at its own weekly check. It is the same rule as for an uploaded row, with a wider reach; no destructive path reads a bucket's rows. Very
   unlikely: an id written twice with other bytes, whose second entry was lost, leaves the old `h256` naming an object that now holds other bytes; the length check
   catches it only when the sizes differ.
+- **An object the run writes is answered only by what it sent.** The list is read before the run, and a file written over in place keeps its id; a twin is never taken
+  as held by such an object on the list's word.
+- **A duplicate row is not checked against its object's content again** (a limit, for the owner). If the first phone's file is written over in place and that phone
+  writes the object again with other bytes (after a loss, or a lost ledger), another phone's row still names it and its weekly check passes, since the length and the
+  entry agree: that file shows as backed up by bytes it does not have. Keeping the matched `h256` in the row and queuing again a row whose object's entry now has
+  another one would close it.
 - A file that changes between hashing and upload (size or modified time differ, or MediaStore's generation moved on: written over in place) is hashed again, never trusted.
   The bytes the upload sends vouch for a twin, never the hash read before them.
 - A hash is computed over the bytes the upload would send, never over another copy. **Decided by the owner:** without the Photo locations permission that is the copy
   with the location blanked (the upload sends that copy, and an index `h256` is always the hash of what was sent), so a match still means the bucket holds exactly what
-  the upload would store. Copies on this phone and in one run are still skipped; an original from another phone is not matched, and the switch says so in one line.
+  the upload would store. Copies on this phone and in one run are still skipped, and so is any photo with no place; a photo whose copy in the bucket keeps its place (stored while the permission
+  was given, on any phone) is not matched, and the switch says so in one line.
 - Hashing is cancellable (Stop, the system's time limit) and never holds a file open after Stop.
 
 ## 5. The settings and words
 
-A line in the run's closing words: "N files were already in the bucket and were skipped (X GB)." ("1 file was already in the bucket and was skipped (X).") The destination page gains one switch, "Skip files already backed up", **on by default**, with one line saying only identical files are skipped: "Only identical files are skipped: one whose exact bytes are in the bucket already is not sent again." While it is on without the Photo locations permission, a second line: "Copies from your other phone will not be matched until you allow Photo locations in the app's settings."
+A line in the run's closing words: "N files were already in the bucket and were skipped (X GB)." ("1 file was already in the bucket and was skipped (X).") The destination page gains one switch, "Skip files already backed up", **on by default**, with one line saying only identical files are skipped: "Only identical files are skipped: one whose exact bytes are in the bucket already is not sent again." While it is on without the Photo locations permission, a second line: "Without Photo locations, photos are compared with their place left out, so a photo whose copy in the bucket keeps its place is uploaded again."
 UK spelling, no em dashes.
 
 ## 6. Order and size

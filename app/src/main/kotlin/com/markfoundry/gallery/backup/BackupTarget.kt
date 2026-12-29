@@ -199,7 +199,7 @@ fun interface SourceReader {
 
 /**
  * What the library says of a file now: its size, its modified time (in milliseconds, as [BackupSource.modifiedMs]) and MediaStore's
- * `GENERATION_MODIFIED`, which moves on with every write, so a file written over with the same size and time is told apart.
+ * `GENERATION_MODIFIED`, which moves on once MediaStore sees a write, so a file written over with the same size and time is told apart.
  */
 data class FileStat(val sizeBytes: Long, val modifiedMs: Long, val generation: Long)
 
