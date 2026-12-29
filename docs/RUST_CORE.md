@@ -250,9 +250,13 @@ tests, so a backup written by one is read by the other in both directions.
   per door). It checks the body against `payload_sha256` but not signatures (that is the gateway's own test).
 - More quirks of FakeS3Server already in: `range_shift`, `content_range_total_shift`, `random_etags`, `encryption_headers` (a
   non-MD5 ETag), `wrong_etags`, `flips_bit`, `stores_wrong`, `ignores_range`, `list_page_size`, `list_goes_round`, `refuses_key`,
-  `no_bucket`, `max_skew_ms`. **Not yet, S1's first fixture commit:** `listEmptyForever`, `listTokenPadding`, `listedSize`,
-  `contentRangeTotal` (a total no `u64` holds), `listPartsFromStart`, `onRequest` (a hook in the middle of a call) and presigned
-  URL expiry (that one belongs to the gateway's `Transport` fake). Other streams ask S1 rather than edit `testkit/`.
+  `no_bucket`, `max_skew_ms`, `list_empty_forever`, `list_token_padding`, `listed_sizes` and `content_range_totals` (per key,
+  a total no `u64` holds included), `list_parts_from_start`, and `MemBucket::on_request` (a hook in the middle of a call, run
+  with no lock held). `flips_bit` flips another bit on each write and ListParts names the ETag of what is held, as FakeS3Server
+  does; a 2xx fault carries its text as the body (a 200 with an `<Error>` in it). Other streams ask S1 rather than edit `testkit/`.
+- `SignedBucket`: a `Transport` in front of a `MemBucket` that checks SigV4 on its own (its own HMAC and canonical request, from
+  the raw path and query as sent) and presigned GETs with their expiry on `presign_clock_ms`, as FakeS3Server does; the
+  gateway's tests and any test that wants signed or presigned calls use it (`wire` holds what it received).
 - `MemStore`, `ManualClock`, `SeqRng`, `VecLog`, `Allow`.
 - `Rig` (CloudRig and CoreKit): `Rig::new(&bucket)` wires a `Host` of `MemStore`s, `MemWrap` (binds its data, can lose its key),
   `MemDoors` (one door per client, can refuse), `Allow`, `ManualClock`, `SeqRng` and `VecLog`, and a `Spot` (`Places`) pointed at
