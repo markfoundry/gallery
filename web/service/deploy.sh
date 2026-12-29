@@ -21,7 +21,6 @@ ico:image/x-icon
 woff2:font/woff2
 txt:text/plain; charset=utf-8
 wasm:application/wasm'
-
 NL='
 '
 
@@ -63,18 +62,23 @@ B2_BUCKET=$REPLY_VALUE
 matches "$B2_BUCKET" '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' || die "that is not a bucket name"
 ask "Folder prefix the phone uses in the bucket (empty, or ending in a slash)"
 KEY_PREFIX=$REPLY_VALUE
-matches "$KEY_PREFIX" '^([^/\\][^\\]{0,99}/)?$' || die "the prefix must be empty or end in a slash, with no backslash"
+matches "$KEY_PREFIX" '^([^/\\"[:cntrl:]][^\\"[:cntrl:]]{0,99}/)?$' || die "the prefix must be empty or end in a slash, with no backslash, no quote and no leading slash"
 ask "Hosts the viewer may load photos from" "*.backblazeb2.com"
 BUCKET_HOST=$REPLY_VALUE
 matches "$BUCKET_HOST" '^(\*\.)?[A-Za-z0-9.-]+$' || die "that is not a host pattern"
 ask "Email for a USD 5 a month budget warning (empty for none)"
 ALARM_EMAIL=$REPLY_VALUE
-matches "$ALARM_EMAIL" '^([^@ ]+@[^@ ]+)?$' || die "that is not an email address"
+matches "$ALARM_EMAIL" '^([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)?$' || die "that is not an email address"
+ask "Reserved concurrency for the public function (empty for none; a new AWS account may refuse any)"
+RESERVED=$REPLY_VALUE
+matches "$RESERVED" '^([1-9][0-9]{0,3})?$' || die "that is not a number"
+
+make_work_dir
 
 say ""
-say "Step 2 of 6: the B2 key (a READ-ONLY key limited to this one bucket)"
-say "In the Backblaze website: App Keys > Add a New Application Key. Allow access to the ONE bucket,"
-say "type of access Read Only, and copy both values at once (the key is shown only once)."
+say "Step 2 of 6: the B2 key (a READ-ONLY key limited to this one bucket AND this folder)"
+say "In the Backblaze website: App Keys > Add a New Application Key. Allow access to the ONE bucket, type of access"
+say "Read Only, and set the file name prefix to the folder prefix above. Copy both values at once (shown only once)."
 if param_exists b2-app-key && ! yes_no "A B2 key is already stored. Replace it?"; then
   say "Keeping the stored B2 key."
 else
@@ -104,12 +108,6 @@ else
   ask "Press Enter once you have copied it"
 fi
 
-# Only the number of the version goes into the template; CloudFront reads the value itself.
-if ! param_exists origin-secret || [ "${GALLERY_ROTATE_ORIGIN:-}" = 1 ]; then
-  put_param "$SSM_PREFIX/origin-secret" String "$(new_secret)"
-fi
-ORIGIN_VERSION=$(awsx ssm get-parameter --name "$SSM_PREFIX/origin-secret" --query Parameter.Version --output text)
-
 say ""
 say "Step 4 of 6: packaging and deploying the stack (CloudFront takes about 5 to 15 minutes)"
 ARTIFACTS=$ARTIFACT_BUCKET_PREFIX-$ACCOUNT_ID-$REGION
@@ -118,22 +116,40 @@ if ! awsx s3api head-bucket --bucket "$ARTIFACTS" >/dev/null 2>&1; then
   awsx s3api put-public-access-block --bucket "$ARTIFACTS" --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
   awsx s3api put-bucket-encryption --bucket "$ARTIFACTS" --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
 fi
-WORK=$(mktemp -d "${TMPDIR:-.}/gallery-share.XXXXXX")
-trap 'rm -rf "$WORK"' EXIT
 awsx cloudformation package --template-file "$HERE/template.yaml" --s3-bucket "$ARTIFACTS" --s3-prefix "$STACK" --use-json --output-template-file "$WORK/packaged.json" >/dev/null
+
+# The origin secret is made on the first deploy (or when rotating) and goes to CloudFormation in a 600 file, never a command line.
+# On later deploys it is left out, and CloudFormation keeps the stack's own value.
+STATUS=$(awsx cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)
+[ "$STATUS" != ROLLBACK_COMPLETE ] || die "the first deploy of $STACK failed and left a stack that cannot be updated: run teardown.sh, then deploy again"
+{
+  printf '[{"ParameterKey":"BucketHost","ParameterValue":"%s"},{"ParameterKey":"B2Endpoint","ParameterValue":"%s"},' "$BUCKET_HOST" "$B2_ENDPOINT"
+  printf '{"ParameterKey":"B2Region","ParameterValue":"%s"},{"ParameterKey":"B2Bucket","ParameterValue":"%s"},' "$B2_REGION" "$B2_BUCKET"
+  printf '{"ParameterKey":"KeyPrefix","ParameterValue":"%s"},{"ParameterKey":"AlarmEmail","ParameterValue":"%s"},' "$KEY_PREFIX" "$ALARM_EMAIL"
+  printf '{"ParameterKey":"ReservedConcurrency","ParameterValue":"%s"}' "$RESERVED"
+  if [ -z "$STATUS" ] || [ "${GALLERY_ROTATE_ORIGIN:-}" = 1 ]; then
+    printf ',{"ParameterKey":"OriginSecret","ParameterValue":"%s"}' "$(new_secret)"
+  fi
+  printf ']'
+} > "$WORK/params.json"
 awsx cloudformation deploy --template-file "$WORK/packaged.json" --stack-name "$STACK" --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
-  --parameter-overrides "BucketHost=$BUCKET_HOST" "B2Endpoint=$B2_ENDPOINT" "B2Region=$B2_REGION" "B2Bucket=$B2_BUCKET" "KeyPrefix=$KEY_PREFIX" "AlarmEmail=$ALARM_EMAIL" "OriginSecretVersion=$ORIGIN_VERSION"
+  --parameter-overrides "file://$WORK/params.json"
+rm -f "$WORK/params.json"
 
 say ""
 say "Step 5 of 6: uploading the viewer files"
 VIEWER_BUCKET=$(stack_resource ViewerBucket)
 DISTRIBUTION=$(stack_resource Distribution)
-sync_tree "$VIEWER_DIR" "s3://$VIEWER_BUCKET/" "no-cache" --exclude 'assets/*' --exclude '*.md' --exclude '.*'
+# The viewer pins itself to this bucket: a link for any other host, bucket or folder is refused.
+printf '{"host":"%s","bucket":"%s","prefix":"%s"}\n' "$B2_ENDPOINT" "$B2_BUCKET" "$KEY_PREFIX" > "$WORK/viewer-config.json"
+# Everything is no-cache (there is no build step, so no hashed names) except assets/.
+sync_tree "$VIEWER_DIR" "s3://$VIEWER_BUCKET/" "no-cache" --exclude 'assets/*' --exclude 'viewer-config.json' --exclude '*.md' --exclude '.*'
 if [ -d "$VIEWER_DIR/assets" ]; then
   sync_tree "$VIEWER_DIR/assets" "s3://$VIEWER_BUCKET/assets/" "public, max-age=31536000, immutable"
 else
   awsx s3 rm "s3://$VIEWER_BUCKET/assets/" --recursive --only-show-errors
 fi
+awsx s3 cp "$WORK/viewer-config.json" "s3://$VIEWER_BUCKET/viewer-config.json" --only-show-errors --content-type "application/json; charset=utf-8" --cache-control "no-cache"
 
 say ""
 say "Step 6 of 6: clearing the CloudFront cache"
@@ -144,5 +160,5 @@ say ""
 say "Done. Viewer URL: $URL"
 say ""
 say "Next:"
-say "  1. Set the CORS rule on the B2 bucket so the viewer may read photos (command in README.md, with $URL as the origin)."
+say "  1. Set the CORS rule on the B2 bucket so the viewer may read photos (the XML is in README.md, with $URL as the origin)."
 say "  2. In the app, enter the viewer URL and the owner token, then use Test connection."

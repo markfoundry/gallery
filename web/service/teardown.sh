@@ -19,8 +19,8 @@ awsx cloudformation delete-stack --stack-name "$STACK"
 say "Waiting for the stack to go (CloudFront can take 15 minutes or more)..."
 awsx cloudformation wait stack-delete-complete --stack-name "$STACK"
 
-if yes_no "Delete the stored B2 key, the owner token hash and the origin secret from SSM?"; then
-  awsx ssm delete-parameters --names "$SSM_PREFIX/b2-key-id" "$SSM_PREFIX/b2-app-key" "$SSM_PREFIX/owner-token-sha256" "$SSM_PREFIX/origin-secret" >/dev/null
+if yes_no "Delete the stored B2 key and the owner token hash from SSM?"; then
+  awsx ssm delete-parameters --names "$SSM_PREFIX/b2-key-id" "$SSM_PREFIX/b2-app-key" "$SSM_PREFIX/owner-token-sha256" >/dev/null
   say "SSM parameters deleted."
 fi
 

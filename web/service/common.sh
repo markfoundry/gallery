@@ -39,11 +39,26 @@ sha256_hex() { openssl dgst -sha256 | awk '{print $NF}'; }
 # 32 random bytes as 43 base64url characters (used for the owner token and the origin secret).
 new_secret() { openssl rand -base64 32 | tr -d '\n' | tr '+/' '-_' | tr -d '='; }
 
-# put_param NAME TYPE VALUE. The value reaches the AWS CLI through a pipe (a file descriptor), so it is never in the
-# argument list that `ps` shows and never in a file. Only characters that need no JSON escaping are allowed.
+# A private work folder under this folder (it is gitignored): mode 700, files 600, removed when the script ends, however it ends.
+# Secrets only ever touch it as a short-lived file for the AWS CLI to read, never a command line (the process table is logged on
+# some machines). Needs HERE to be set by the caller.
+make_work_dir() {
+  umask 077
+  WORK=$(mktemp -d "$HERE/.work.XXXXXX") || die "could not make a work folder"
+  chmod 700 "$WORK"
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'rm -rf "$WORK"' EXIT
+}
+
+# put_param NAME TYPE VALUE. The value goes to a 600 file in the work folder (written with the shell's own printf, so it is
+# not in any argument list), the CLI reads it with file://, and the file is removed at once.
 put_param() {
   matches "$3" '^[A-Za-z0-9+/=_.-]+$' || die "a value has characters this script does not pass on"
-  awsx ssm put-parameter --overwrite --cli-input-json file://<(printf '{"Name":"%s","Type":"%s","Value":"%s"}' "$1" "$2" "$3") >/dev/null
+  printf '{"Name":"%s","Type":"%s","Value":"%s"}' "$1" "$2" "$3" > "$WORK/param.json"
+  awsx ssm put-parameter --overwrite --cli-input-json "file://$WORK/param.json" >/dev/null
+  rm -f "$WORK/param.json"
 }
 
 param_exists() { awsx ssm get-parameter --name "$SSM_PREFIX/$1" --query Parameter.Name --output text >/dev/null 2>&1; }
