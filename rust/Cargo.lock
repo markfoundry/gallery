@@ -392,6 +392,7 @@ dependencies = [
 name = "gcb-engine"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "gcb-core",
  "gcb-engine",
  "zeroize",

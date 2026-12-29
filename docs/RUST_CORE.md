@@ -14,6 +14,8 @@ who owns which file.
 | `ffi` (`rust/ffi`) | The UniFFI layer: mirrors each engine port as a `with_foreign` trait and each facade as an exported object, adapting 1:1. Stays thin. | `gcb-core`, later `gcb-engine` |
 | `host`, `wasm`, `bindgen` | As before (interop binary, web reader, UniFFI generator). | `gcb-core` |
 
+Engine dependency note (S3): `gcb-engine` also takes `aes-gcm` (workspace version, already in the lock through `gcb-core`) for the phone-only journal records, which are Kotlin `Gcm` (`nonce || ciphertext || tag`) and not a container `gcb-core` exports.
+
 Why a second crate: `gcb-core` stays the small, audited format layer the wasm reader ships, with no threads and no ports; the
 engine has threads, state and ports. The engine's test fixtures live in `gcb-engine` behind the `testkit` feature (the crate's own
 dev-dependency turns it on, as `gcb-core` does with `fixed-salt`), so unit tests and integration tests see one copy of `Door`.
