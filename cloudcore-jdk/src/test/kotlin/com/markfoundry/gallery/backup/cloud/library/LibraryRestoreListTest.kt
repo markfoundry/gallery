@@ -20,7 +20,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * The restore's list (`RestoreWiring.list`) over the library's index, and the index's names on demand: a run is told "missing" only by a list read
+ * The restore's list (`Repository.restore` makes it with each run's session) over the library's index, and the index's names on demand: a run is told "missing" only by a list read
  * whole now; anything less pauses it. A selection's look-ups open each segment once.
  */
 class LibraryRestoreListTest {

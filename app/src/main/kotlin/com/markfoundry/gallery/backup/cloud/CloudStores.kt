@@ -103,7 +103,7 @@ object CloudStores {
         RestoreScheduler.refresh(app)
         CloudCaches.forget(app)
         // The links this phone made and the share site are this destination's (docs/WEB_SHARING.md section 7): the links themselves keep working.
-        ShareStores.forget(app)
+        ShareStores.links(app).forget()
         journal(app).delete()
         File(journal(app).parentFile, STATE_FILE).delete()
         File(journal(app).parentFile, "$STATE_FILE.tmp").delete()
@@ -241,6 +241,15 @@ object CloudSession {
             is Repository.Target.Ready -> Made.Ready(made.target)
             is Repository.Target.Cannot -> Made.Cannot(made.why)
         }
+    }
+
+    /**
+     * The setup of a destination (docs/CLOUD_BACKUP.md section 6): the app's doors with [consent], which the setup gives for exactly the host and bucket of
+     * its form, and the secrets file a run reads (`no_backup/`, sealed by the device key).
+     */
+    fun setup(context: Context, consent: BucketConsent): BucketSetup {
+        val app = context.applicationContext
+        return BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog))
     }
 
     sealed interface ReaderMade {

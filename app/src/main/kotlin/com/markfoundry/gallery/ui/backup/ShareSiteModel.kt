@@ -1,6 +1,9 @@
 package com.markfoundry.gallery.ui.backup
 
 import android.content.Context
+import com.markfoundry.gallery.backup.cloud.CloudSession
+import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.ShareLinks
 import com.markfoundry.gallery.backup.cloud.ShareStores
 import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
 import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
@@ -32,14 +35,31 @@ interface SiteParts {
     fun registrar(targetId: String): ServiceRegistrar?
 }
 
+/** The phone's share site over [ShareStores.links], for the destination its saved choices name now. */
 fun phoneSiteParts(context: Context): SiteParts {
     val app = context.applicationContext
-    return object : SiteParts {
-        override fun targetId(): String? = ShareStores.targetId(app)
-        override fun load(targetId: String): ShareSite? = ShareStores.site(app).load(targetId)
-        override fun save(site: ShareSite) = ShareStores.site(app).save(site)
-        override fun registrar(targetId: String): ServiceRegistrar? = ShareStores.registrar(app, targetId)
+    // Made at the first call, off the main thread: the page builds its parts while composing.
+    val links by lazy { ShareStores.links(app) }
+    return siteParts({ links }) { CloudSession.destinationOf(CloudStores.config(app).flow.value)?.targetId }
+}
+
+/**
+ * [SiteParts] over [links] for the destination [current] names: the site and the service of the [targetId] asked only, so a destination set up
+ * between two calls of one operation reads as none, as the store reads another destination's.
+ */
+internal fun siteParts(links: () -> ShareLinks, current: () -> String?): SiteParts = object : SiteParts {
+    override fun targetId(): String? = current()
+
+    override fun load(targetId: String): ShareSite? {
+        val site = links().site() ?: return null
+        if (site.targetId == targetId) return site
+        site.wipe()
+        return null
     }
+
+    override fun save(site: ShareSite) = links().saveSite(site)
+
+    override fun registrar(targetId: String): ServiceRegistrar? = if (current() == targetId) links().service() else null
 }
 
 /** What the page typed, checked: the viewer's origin and a token (null to keep the saved one), or what is wrong with each field. */

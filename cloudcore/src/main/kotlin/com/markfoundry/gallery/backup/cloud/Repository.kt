@@ -5,10 +5,17 @@ import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.LibraryContents
 import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
 import com.markfoundry.gallery.backup.cloud.library.LibraryParts
+import com.markfoundry.gallery.backup.cloud.library.LibraryRestoreList
 import com.markfoundry.gallery.backup.cloud.library.LibraryVisit
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.SavedCopies
 import com.markfoundry.gallery.backup.cloud.library.SegmentCache
+import com.markfoundry.gallery.backup.cloud.restore.ChunkBucket
+import com.markfoundry.gallery.backup.cloud.restore.RestoreJob
+import com.markfoundry.gallery.backup.cloud.restore.RestoreList
+import com.markfoundry.gallery.backup.cloud.restore.RestoreOpen
+import com.markfoundry.gallery.backup.cloud.restore.RestoreQueueFile
+import com.markfoundry.gallery.backup.cloud.restore.RestoreSession
 import com.markfoundry.gallery.backup.cloud.share.ShareSigning
 import com.markfoundry.gallery.backup.cloud.share.ShareTools
 import com.markfoundry.gallery.domain.BackupSource
@@ -53,6 +60,10 @@ class Repository internal constructor(
         }
     }
 
+    // ---- the links this device made and the share site
+    /** The list of links and the share site of the destination, with [doors] to the share service. Holds no key, as this does not. */
+    fun links(doors: ShareDoors): ShareLinks = ShareLinks(host, destination, load, doors)
+
     /** The stamp the device's records of this key and place carry, or null when nothing could start from what is saved. */
     fun stamp(): String? {
         val to = destination()
@@ -71,6 +82,32 @@ class Repository internal constructor(
         } finally {
             saved.wipe()
         }
+    }
+
+    // ---- stage D: the restore to the phone
+
+    /**
+     * The restore of this destination ([RestoreJob]): its queue in [Host.keep], and runs over [reader] sessions whose list is the library's index (its
+     * saved list shared with the screens), read on mobile data only when the queue allowed it. The ports of [parts] are asked when a run needs them.
+     */
+    fun restore(parts: LibraryHost): RestoreJob {
+        val file = File(host.keep, RepoFiles.RESTORE_QUEUE)
+        return RestoreJob(file, parts.phone, parts.ledger, host.log) { scope ->
+            when (val made = reader(scope, parts.link)) {
+                is Reader.Cannot -> RestoreOpen.Cannot(made.why)
+                is Reader.Ready -> {
+                    val reader = made.reader
+                    val bucket = ChunkBucket(reader)
+                    RestoreOpen.Ready(RestoreSession(reader.stamp, reader.targetId, bucket, { restoreList(reader, file) }, bucket::idOf))
+                }
+            }
+        }
+    }
+
+    private fun restoreList(reader: CloudReader, queue: File): RestoreList {
+        val allowMetered = RestoreQueueFile(queue, reader.stamp).load()?.allowMetered == true
+        val segments = SegmentCache(File(host.keep, RepoFiles.LIBRARY), reader.stamp, host.log) { host.keep.usableSpace }
+        return LibraryRestoreList(LibraryIndex(reader, segments, log = host.log), allowMetered)
     }
 
     /**

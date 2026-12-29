@@ -275,8 +275,11 @@ class NetworkOnlyInNetTest {
         assertEquals(listOf("backup/cloud/ShareStores.kt"), made.map { it.first })
         assertTrue(made.single().second, "JdkTransport()" in made.single().second)
         val file = code(appSources().first { it.first == made.single().first }.second.readText()).joinToString("\n") { it.second }
-        assertTrue("the policy must be SharePolicy.forSite, on the line that builds it", "SharePolicy::forSite" in made.single().second)
+        assertTrue("the policy must be SharePolicy.forSite, on the line that builds it", "SharePolicy.forSite(" in made.single().second)
         assertTrue("and the app's own User-Agent", "USER_AGENT)" in made.single().second)
+        // The consent and the token the package hands the door are the ones the gateway is given: a door with its own would pass every behaviour
+        // case that stays off the network.
+        assertEquals(1, Regex(Regex.escape("ShareGateway(it, JdkTransport(), consent, token, USER_AGENT)")).findAll(file).count())
         assertFalse("a share request may never take another gateway's policy or a test hook", "HostPolicy" in file || "BucketPolicy" in file || "forLocal" in file)
     }
 

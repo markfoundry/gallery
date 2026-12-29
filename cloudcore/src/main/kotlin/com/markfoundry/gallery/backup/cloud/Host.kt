@@ -28,7 +28,7 @@ class Host(
     /** Seals the secrets file and the share site. */
     val wrap: SecretWrap,
     val doors: BucketDoors,
-    /** Read when a run is made ([CloudWhy.NOT_ALLOWED]). A host's door must ask it again before every request (`BucketGateway` does): the package cannot make it. */
+    /** Read when a run is made ([CloudWhy.NOT_ALLOWED]). A host's door must ask it again before every request (`BucketGateway` does): the package cannot make it (a setup's attempt asks it itself, [BucketSetup]). */
     val consent: BucketConsent,
     val log: CoreLog = CoreLog.None,
 )
