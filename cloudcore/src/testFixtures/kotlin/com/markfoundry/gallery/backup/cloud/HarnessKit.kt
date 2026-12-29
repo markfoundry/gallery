@@ -8,7 +8,7 @@ import javax.crypto.Cipher
  * which a host app cannot opt in to. Test fixtures, so only a debug build holds them, never a release, and the debug code names no marker.
  */
 object HarnessKit {
-    /** A new random recovery code, for a harness that seeds a bucket of its own (a host gets one only through [SetupAttempt.newKeys]). */
+    /** A new random recovery code, for a harness that seeds a bucket of its own (a host is to get one through [SetupAttempt.newKeys]). */
     fun newCode(): CloudCode = CloudCode.generate()
 
     /** The key of one object from the master key and the salt of its header ([CloudFormat.objectKey]). The caller wipes it. */
