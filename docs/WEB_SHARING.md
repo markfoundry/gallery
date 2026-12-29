@@ -173,7 +173,7 @@ is stored, compared in constant time); the `Authorization` header is not used, b
 | Call | Who | Result |
 |---|---|---|
 | `GET /api/owner/ping` | owner | `200 {"ok":true,"v":2}`; the app's "Test connection" |
-| `PUT /api/owner/shares/{id}` body `{"exp":ms or 0,"keys":[...]}` | owner | `201`; `409` if the id exists; `400` otherwise. `keys`: 1 to 1001 of `s/<32 hex>`, `o/<64 hex>`, `t/<64 hex>` (relative to the folder prefix), including `s/<id>`; `exp` 0 or at least now + 60 s and at most now + 10 years |
+| `PUT /api/owner/shares/{id}` body `{"exp":ms or 0,"keys":[...]}` | owner | `201`; `409` if the id exists; `503 {"error":"retry"}` when the owner function's clock is at or behind the last cancel-all (the app retries with a **new** id and `S`); `400` otherwise. `keys`: 1 to 1001 of `s/<32 hex>`, `o/<64 hex>`, `t/<64 hex>` (relative to the folder prefix), including `s/<id>`; `exp` 0 or at least now + 60 s and at most now + 10 years |
 | `DELETE /api/owner/shares/{id}` | owner | `204`, idempotent, revokes at once |
 | `DELETE /api/owner/shares` | owner | `204`: cancels **every** share made before now (the table keeps one `revokedBefore` time, no scan); the way out after a lost phone or a reset |
 | `GET /api/shares/{id}` | public | `200 {"exp":ms,"manifest":"<presigned url of s/id>"}` while live; otherwise `404 {"error":"gone"}`: **the same answer for unknown, revoked and expired** |
