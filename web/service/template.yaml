@@ -10,8 +10,8 @@
     },
     "B2Endpoint": {
       "Type": "String",
-      "AllowedPattern": "^[A-Za-z0-9.-]+$",
-      "Description": "S3 endpoint host of the bucket, e.g. s3.us-west-004.backblazeb2.com (no https://)."
+      "AllowedPattern": "^[a-z0-9.-]+$",
+      "Description": "S3 endpoint host of the bucket in lower case, e.g. s3.us-west-004.backblazeb2.com (no https://)."
     },
     "B2Region": {
       "Type": "String",
@@ -26,8 +26,8 @@
     "KeyPrefix": {
       "Type": "String",
       "Default": "",
-      "AllowedPattern": "^(|[^/\\\\][^\\\\]{0,99}/)$",
-      "Description": "The folder prefix the phone uses in the bucket: empty, or ending in a slash."
+      "AllowedPattern": "^(?:(?=.{1,101}$)(?!\\s)(?:(?!(?:o|t|x|k|s|repo\\.json|\\.|\\.\\.)/)[^/\\\\\"\\x00-\\x1f\\x7f]+/)+)?$",
+      "Description": "The folder prefix the phone uses in the bucket: empty, or parts each ending in a slash. The viewer's rule: at most 100 characters, no backslash, quote or control character, no empty, . or .. part, and no part named o, t, x, k, s or repo.json."
     },
     "AlarmEmail": {
       "Type": "String",
@@ -40,6 +40,12 @@
       "Default": "",
       "AllowedPattern": "^([1-9][0-9]{0,3})?$",
       "Description": "Optional. Reserved concurrency for the PUBLIC function (a cap against floods). Empty means none: AWS keeps 100 unreserved, and a new account's quota can be too small for any reservation."
+    },
+    "OwnerReservedConcurrency": {
+      "Type": "String",
+      "Default": "",
+      "AllowedPattern": "^([1-9][0-9]{0,3})?$",
+      "Description": "Optional. Reserved concurrency for the OWNER function. This is what keeps Cancel working in a flood: both functions otherwise share the account's unreserved pool. Empty means none; a new account's quota can be too small for any reservation (AWS keeps 100 unreserved)."
     },
     "OriginSecret": {
       "Type": "String",
@@ -67,6 +73,18 @@
           "Fn::Equals": [
             {
               "Ref": "ReservedConcurrency"
+            },
+            ""
+          ]
+        }
+      ]
+    },
+    "HasOwnerReservedConcurrency": {
+      "Fn::Not": [
+        {
+          "Fn::Equals": [
+            {
+              "Ref": "OwnerReservedConcurrency"
             },
             ""
           ]
@@ -501,6 +519,17 @@
               "Ref": "OriginSecret"
             }
           }
+        },
+        "ReservedConcurrentExecutions": {
+          "Fn::If": [
+            "HasOwnerReservedConcurrency",
+            {
+              "Ref": "OwnerReservedConcurrency"
+            },
+            {
+              "Ref": "AWS::NoValue"
+            }
+          ]
         }
       }
     },

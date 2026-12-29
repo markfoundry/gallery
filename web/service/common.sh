@@ -34,6 +34,26 @@ yes_no() {
 # matches VALUE EXTENDED-REGEX (the newline gives an empty value one empty line to match)
 matches() { printf '%s\n' "$1" | grep -Eq "$2"; }
 
+# valid_prefix VALUE: the viewer's folder rule (the same as config.mjs and the template's KeyPrefix pattern): empty, or parts that
+# each end in one slash; at most 100 characters before the last slash, no control character, backslash or quote, no empty, . or ..
+# part, no part named o, t, x, k, s or repo.json, nothing that trim() would take off the front.
+valid_prefix() {
+  _p=$1
+  [ -n "$_p" ] || return 0
+  [ "${#_p}" -le 101 ] || return 1
+  case $_p in */) ;; *) return 1 ;; esac
+  case $_p in *'
+'*) return 1 ;; esac
+  matches "$_p" '^[^[:space:]/]' || return 1
+  matches "$_p" '[[:cntrl:]\\"]' && return 1
+  while [ -n "$_p" ]; do
+    _part=${_p%%/*}
+    _p=${_p#*/}
+    case $_part in ''|.|..|o|t|x|k|s|repo.json) return 1 ;; esac
+  done
+  return 0
+}
+
 sha256_hex() { openssl dgst -sha256 | awk '{print $NF}'; }
 
 # 32 random bytes as 43 base64url characters (used for the owner token and the origin secret).

@@ -3,7 +3,13 @@ const need = (value, test) => {
   return value;
 };
 
-const prefixOk = (p) => p === '' || (p.endsWith('/') && p.length <= 101 && !p.startsWith('/') && !p.includes('//') && !p.includes('\\'));
+// The viewer's folder rule (lib/prefix.js), already normalised: empty, or parts that each end in one slash; at most 100 characters
+// before the last slash, no control character, backslash or quote, no empty, `.` or `..` part, no part the repository or sharing reserves.
+const RESERVED = ['o', 't', 'x', 'k', 's', 'repo.json'];
+const prefixOk = (p) => p === '' || (
+  p.length <= 101 && p.endsWith('/') && !/^\s/.test(p) && !/[\u0000-\u001f\u007f\\"]/.test(p)
+  && p.slice(0, -1).split('/').every((part) => part !== '' && part !== '.' && part !== '..' && !RESERVED.includes(part))
+);
 
 function common(env) {
   const stack = need(env.STACK_NAME, (v) => /^[A-Za-z][A-Za-z0-9-]{0,127}$/.test(v));
@@ -19,7 +25,7 @@ function common(env) {
 export function parsePublicConfig(env) {
   return {
     ...common(env),
-    endpoint: need(env.B2_ENDPOINT, (v) => /^[A-Za-z0-9.-]+(:\d{1,5})?$/.test(v)),
+    endpoint: need(env.B2_ENDPOINT, (v) => /^[a-z0-9.-]+(:\d{1,5})?$/.test(v)), // lower case: browsers send the host in lower case, and it is signed
     region: need(env.B2_REGION, (v) => /^[a-z0-9-]+$/.test(v)),
     bucket: need(env.B2_BUCKET, (v) => /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(v)),
     prefix: need(env.KEY_PREFIX ?? '', prefixOk),

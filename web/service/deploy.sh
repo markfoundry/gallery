@@ -52,8 +52,8 @@ confirm_account
 say ""
 say "Step 1 of 6: settings (none of these is secret)"
 ask "B2 S3 endpoint host, for example s3.us-west-004.backblazeb2.com"
-B2_ENDPOINT=$REPLY_VALUE
-matches "$B2_ENDPOINT" '^[A-Za-z0-9.-]+$' || die "that is not a host name"
+B2_ENDPOINT=$(printf '%s' "$REPLY_VALUE" | tr 'A-Z' 'a-z') # browsers send the host in lower case, and it is signed
+matches "$B2_ENDPOINT" '^[a-z0-9.-]+$' || die "that is not a host name"
 ask "B2 region" "$(printf '%s' "$B2_ENDPOINT" | sed -n 's/^s3\.\([a-z0-9-]*\)\.backblazeb2\.com$/\1/p')"
 B2_REGION=$REPLY_VALUE
 matches "$B2_REGION" '^[a-z0-9-]+$' || die "that is not a region"
@@ -62,7 +62,7 @@ B2_BUCKET=$REPLY_VALUE
 matches "$B2_BUCKET" '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' || die "that is not a bucket name"
 ask "Folder prefix the phone uses in the bucket (empty, or ending in a slash)"
 KEY_PREFIX=$REPLY_VALUE
-matches "$KEY_PREFIX" '^([^/\\"[:cntrl:]][^\\"[:cntrl:]]{0,99}/)?$' || die "the prefix must be empty or end in a slash, with no backslash, no quote and no leading slash"
+valid_prefix "$KEY_PREFIX" || die "the prefix must be empty, or parts that end in a slash: no leading slash, backslash, quote or control character, no empty, . or .. part, no part named o, t, x, k, s or repo.json, at most 100 characters"
 ask "Hosts the viewer may load photos from" "*.backblazeb2.com"
 BUCKET_HOST=$REPLY_VALUE
 matches "$BUCKET_HOST" '^(\*\.)?[A-Za-z0-9.-]+$' || die "that is not a host pattern"

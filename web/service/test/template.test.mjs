@@ -23,9 +23,10 @@ const one = (type) => { const l = ofType(type); assert.equal(l.length, 1, type);
 const resolve = (node) => node['Fn::Sub'].replace(/\$\{([^}]+)\}/g, (m, name) => DEFAULTS[name] ?? m);
 
 test('the parameters are the promised ones, and the only secret is the NoEcho origin secret', () => {
-  assert.deepEqual(Object.keys(tpl.Parameters), ['BucketHost', 'B2Endpoint', 'B2Region', 'B2Bucket', 'KeyPrefix', 'AlarmEmail', 'ReservedConcurrency', 'OriginSecret']);
+  assert.deepEqual(Object.keys(tpl.Parameters), ['BucketHost', 'B2Endpoint', 'B2Region', 'B2Bucket', 'KeyPrefix', 'AlarmEmail', 'ReservedConcurrency', 'OwnerReservedConcurrency', 'OriginSecret']);
   assert.equal(DEFAULTS.BucketHost, '*.backblazeb2.com');
   assert.equal(DEFAULTS.ReservedConcurrency, '', 'no reservation unless asked: a new account may be unable to make one');
+  assert.equal(DEFAULTS.OwnerReservedConcurrency, '');
   assert.equal(DEFAULTS.KeyPrefix, '');
   assert.equal('Default' in tpl.Parameters.OriginSecret, false, 'no default for the secret');
   for (const [name, p] of Object.entries(tpl.Parameters)) assert.equal(p.NoEcho === true, name === 'OriginSecret', name);
@@ -106,13 +107,17 @@ test('two Lambdas, each with its own URL, role and log group: Node 24, 128 MB, 1
   assert.deepEqual(urls.map(([, u]) => u.Properties.TargetFunctionArn['Fn::GetAtt'][0]).sort(), ['OwnerFunction', 'PublicFunction']);
 });
 
-test('reserved concurrency is a parameter of the public function only, and empty means none', () => {
-  assert.deepEqual(props('PublicFunction').ReservedConcurrentExecutions, { 'Fn::If': ['HasReservedConcurrency', { Ref: 'ReservedConcurrency' }, { Ref: 'AWS::NoValue' }] });
-  assert.deepEqual(tpl.Conditions.HasReservedConcurrency, { 'Fn::Not': [{ 'Fn::Equals': [{ Ref: 'ReservedConcurrency' }, ''] }] });
-  assert.equal('ReservedConcurrentExecutions' in props('OwnerFunction'), false);
-  assert.match('', new RegExp(tpl.Parameters.ReservedConcurrency.AllowedPattern));
-  assert.match('5', new RegExp(tpl.Parameters.ReservedConcurrency.AllowedPattern));
-  assert.doesNotMatch('0', new RegExp(tpl.Parameters.ReservedConcurrency.AllowedPattern));
+test('reserved concurrency is a parameter of each function, empty means none, and only the owner one protects Cancel', () => {
+  for (const [fn, param, condition] of [['PublicFunction', 'ReservedConcurrency', 'HasReservedConcurrency'], ['OwnerFunction', 'OwnerReservedConcurrency', 'HasOwnerReservedConcurrency']]) {
+    assert.deepEqual(props(fn).ReservedConcurrentExecutions, { 'Fn::If': [condition, { Ref: param }, { Ref: 'AWS::NoValue' }] }, fn);
+    assert.deepEqual(tpl.Conditions[condition], { 'Fn::Not': [{ 'Fn::Equals': [{ Ref: param }, ''] }] });
+    const allowed = new RegExp(tpl.Parameters[param].AllowedPattern);
+    assert.match('', allowed);
+    assert.match('5', allowed);
+    assert.doesNotMatch('0', allowed);
+    assert.doesNotMatch('5x', allowed);
+  }
+  assert.match(tpl.Parameters.OwnerReservedConcurrency.Description, /Cancel/);
 });
 
 /** The statements of a role's policy, by Sid. */
@@ -173,6 +178,7 @@ test('the security headers: the exact CSP and the rest', () => {
   assert.equal(c.SecurityHeadersConfig.ContentTypeOptions.Override, true);
   assert.ok(c.SecurityHeadersConfig.StrictTransportSecurity.AccessControlMaxAgeSec >= 31536000);
   const custom = Object.fromEntries(c.CustomHeadersConfig.Items.map((i) => [i.Header, i.Value]));
+  assert.ok(!Object.keys(custom).some((h) => h.toLowerCase() === 'cache-control'), 'Cache-Control comes from the upload (no-cache for every viewer file)');
   assert.deepEqual(custom, { 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'X-Robots-Tag': 'noindex', 'Cross-Origin-Opener-Policy': 'same-origin' });
 });
 
