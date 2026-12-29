@@ -162,6 +162,33 @@ test('share mode: a thumbnail that fails its check shows that tile as a placehol
   assert.equal(all(doc.body, 'lb-note')[0]?.textContent ?? '', '');
 });
 
+for (const tier of [1, 2]) {
+  test(`share mode, tier ${tier}: an item erased from the bucket (deleted from the backup) is not shown, only said to be gone; the rest of the link works`, async () => {
+    // docs/CLOUD_DELETE.md section 8: a link cannot be cancelled by a delete; once the hold is over the item's objects answer 404.
+    const world = makeWorld({ tier, items: sample() });
+    for (const kind of ['o', 't']) world.s3.objects.delete(`${world.prefix}${kind}/${world.made[1].id}`);
+    globalThis.fetch = routed(world);
+    const root = fresh();
+    await startShare(root, page(world, world.fragment));
+    await settle();
+    const tiles = all(root, 'tile');
+    assert.equal(tiles.length, 3, 'every tile of the link is there');
+    assert.deepEqual(tiles.map((t) => t.find((e) => e.tagName === 'IMG').length), [1, 0, 0], 'the erased item has no picture; the others have theirs');
+    assert.equal(tiles[1].find((e) => e.classList.contains('skeleton')).length, 0, 'and it is not left shimmering');
+    all(root, 'share-tile-open-btn')[0].click();
+    await settle();
+    const box = doc.body.children[0];
+    assert.equal(all(box, 'lb-img')[0].classList.contains('lb-thumb'), false, 'an item that is not deleted opens in full');
+    doc.dispatch('keydown', { key: 'ArrowRight' });
+    await settle();
+    assert.equal(all(box, 'lb-title')[0].textContent, 'clip.mov');
+    assert.deepEqual([all(box, 'lb-video').length, all(box, 'lb-img').length], [0, 0], 'nothing of the erased item is shown');
+    assert.equal(all(box, 'lb-note')[0].textContent, 'This file is no longer in the storage.');
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.deepEqual([world.s3.badSignatures, world.s3.problems], [0, []]);
+  });
+}
+
 test('share mode: a link that ended says one sentence; any other trouble says it in plain words; nothing technical is shown', async () => {
   const world = makeWorld({ tier: 2, items: sample() });
   world.service.live = false;
