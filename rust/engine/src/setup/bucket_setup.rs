@@ -105,6 +105,13 @@ impl SetupKeys {
         let k = self.lock();
         (k.code.copy(), k.master.clone())
     }
+
+    /// As `take`, but only for keys that can protect something, looked at under the same lock: a `discard` from another
+    /// thread can never come between the look and the copy.
+    fn take_usable(&self) -> Option<(CloudCode, Zeroizing<[u8; 32]>)> {
+        let k = self.lock();
+        (!k.discarded && repo::usable(&k.master[..])).then(|| (k.code.copy(), k.master.clone()))
+    }
 }
 
 /// Tries per request, as a run's client has (Kotlin `SetupAttempt.TRIES`).
@@ -206,10 +213,10 @@ impl SetupAttempt {
         Ok(SetupKeys::new(code, master))
     }
 
-    /// Makes the repository with `keys`: `live` (and this attempt's cancel) is asked before each write.
+    /// Makes the repository with `keys`: `live`, then this attempt's cancel (the last thing looked at), is asked before each write.
     pub fn create(&self, keys: &SetupKeys, live: &dyn Fn() -> bool) -> Created {
         let (code, master) = keys.take();
-        cloud_setup::create(&self.s3, &code, &master, &|| self.live() && live())
+        cloud_setup::create(&self.s3, &code, &master, &|| live() && self.live())
     }
 
     /// Opens the key object with a typed and parsed `code`; the keys of `Ok` hold a copy of it.
@@ -224,7 +231,7 @@ impl SetupAttempt {
     /// Writes only `repo.json` for keys `open` gave: `live` is asked before the write.
     pub fn write_marker(&self, keys: &SetupKeys, live: &dyn Fn() -> bool) -> Created {
         let (code, master) = keys.take();
-        cloud_setup::write_marker(&self.s3, &code, &master, &|| self.live() && live())
+        cloud_setup::write_marker(&self.s3, &code, &master, &|| live() && self.live())
     }
 
     /// What this phone holds now against `keys`: another key's records belong to another repository, the same key's at
@@ -241,10 +248,9 @@ impl SetupAttempt {
     /// Keeps the key id, the application key, `keys` and the place in the secrets file, over what was there. Keys that
     /// cannot protect anything (discarded ones) are never written over the saved key.
     pub fn keep(&self, keys: &SetupKeys) -> Result<(), PortError> {
-        if !keys.usable() {
+        let Some((code, master)) = keys.take_usable() else {
             return Err(PortError::Failed { what: "empty keys".to_owned() });
-        }
-        let (code, master) = keys.take();
+        };
         self.secrets.save(&self.access, &code, &master, &self.to.target_id())
     }
 }

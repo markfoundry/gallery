@@ -281,6 +281,27 @@ fn cancelling_one_attempt_leaves_another_of_the_same_setup_answering() {
 }
 
 #[test]
+fn an_attempt_cancelled_after_its_reads_writes_nothing_and_says_cancelled() {
+    let kit = Kit::new();
+    let attempt = kit.setup().attempt(kit.place(), Kit::access()).unwrap();
+    let keys = attempt.new_keys().unwrap();
+    // The page's own check still says yes; the attempt was cancelled meanwhile (Back pressed during the reads).
+    let cancel_then_yes = || {
+        attempt.cancel();
+        true
+    };
+    assert_eq!(attempt.create(&keys, &cancel_then_yes), Created::Cancelled, "the attempt's own stop is asked before each write");
+    assert!(kit.writes().is_empty());
+    let marker_only = kit.setup().attempt(kit.place(), Kit::access()).unwrap();
+    let cancel_then_yes = || {
+        marker_only.cancel();
+        true
+    };
+    assert_eq!(marker_only.write_marker(&keys, &cancel_then_yes), Created::Cancelled);
+    assert!(kit.writes().is_empty());
+}
+
+#[test]
 fn every_request_of_an_attempt_asks_the_hosts_consent_for_exactly_its_place() {
     let kit = Kit::new();
     let a = kit.attempt();
