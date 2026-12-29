@@ -13,6 +13,7 @@ import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketDoor
 import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.LoopbackNet
 import java.io.File
 import java.time.ZoneId
@@ -171,6 +172,28 @@ class RepositoryTest {
         assertNotEquals("the cancelled one is done with", BackupEnd.Complete, engine(one).run(listOf(phone.add(2))).end)
         one.release()
         two.release()
+    }
+
+    @Test
+    fun theHostsLogIsTheOneEveryPieceOfARunWritesTo() {
+        save()
+        val log = RecordingLog()
+        fun made(link: Link) = ready(Repository(Host(keep, tmp.newFolder(), wrap, doors(), consent, log)) { place }.backupTarget(BackupParts(parts.thumbnails, parts.isPrivate) { link }) { false })
+        // An object under o/ that the format never names (the target's check counts it) and a thumbnail the bucket refuses for good (the run's client says so).
+        rig.server.objects[rig.prefix + "o/stray"] = FakeS3Server.Stored(ByteArray(1), emptyMap())
+        rig.server.inject(fault = FakeS3Server.Fault.Status(400, "InvalidRequest")) { it.method == "PUT" && it.key.startsWith(rig.prefix + "t/") }
+        val run = made(Link.UNMETERED)
+        engine(run).run(listOf(phone.add(1)))
+        run.release()
+        // On mobile data the list is not read for a run.
+        val later = made(Link.METERED)
+        engine(later).run(listOf(phone.add(2)))
+        later.release()
+        val from = mapOf(
+            "reconcile: " to "the target", "exec: PUT failed for good" to "its client", "check: " to "the list's session", "visit: " to "the list's index",
+            "prepare: " to "the list's saved segments", "read: no list now" to "the list",
+        )
+        for ((start, who) in from) assertTrue("$who: ${log.lines}", log.lines.any { it.startsWith(start) })
     }
 
     @Test
