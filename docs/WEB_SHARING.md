@@ -84,7 +84,7 @@ A share therefore reveals exactly the keys of the items chosen, with no re-encry
   in the phone's reader and in the viewer's, so the two never read one text two ways. The writer never writes a `null`.
 - **The reserved name.** `s` joins `o`, `t`, `x`, `k`, `repo.json` as a name a folder prefix may not contain at any depth (a repository in `phone/s/` would put
   its shares where the one of `phone/` lists them). `CLOUD_BACKUP.md` section 1 and the prefix rule are updated with the code; a saved folder that has one is
-  refused when loaded, as for the others (no real bucket exists yet, so no saved name is hit). `s/` objects are never listed by a reader of version 1 and
+  refused when loaded, as for the others ("Set up this bucket again"). The phone of release 16 has a cloud library on a real bucket, so **its saved folder must be checked for a part named exactly `s` before release 17** (for example `phone/s/`); none is known. `s/` objects are never listed by a reader of version 1 and
   are not strays of `o/`, `t/` or `x/`.
 - **Manifests are never deleted by the app** (version 1 never deletes from a bucket, and B2 keeps versions anyway). Each is a few kilobytes. The README of the
   service says how to set a bucket lifecycle rule on `s/` if the owner wants them gone.

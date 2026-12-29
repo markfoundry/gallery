@@ -1435,7 +1435,8 @@ killed.
   failure lets go of a read in flight at once (a read that hung held the sheet for the transport's timeouts before). A failure that clears up by
   itself (`CloudErrors.isTransient`: a 503, a dropped connection) is read again, 250 and 500 ms later, three reads in all, each of the client's two
   tries; a refusal is asked once. A read that fails as the stop lands is the stop. A thumbnail shorter than a header, or of a length no thumbnail
-  has, goes without its key. **Not closed**: a thumbnail cut inside its one chunk keeps a length a thumbnail can have (every length from 40 to
+  has, goes without its key; one whose `Content-Range` total is too long for a number is an answer that cannot be used (the share fails in those
+  words, never with a crash). **Not closed**: a thumbnail cut inside its one chunk keeps a length a thumbnail can have (every length from 40 to
   65,576 bytes is one), so its `K_t` is still given; the viewer's tag check finds it, and the viewer should then show no thumbnail rather than fail.
 - **The fallback** sends the cancel of the failed id on a thread of its own while the tier 1 link is made, checks the stop before any request, and
   waits at most `ShareCreator.CANCEL_WAIT_MS` (2 s, a stop ends it) once the link is made; the cancel's answer never changes the outcome. A failed
@@ -1455,7 +1456,8 @@ killed.
 New tests: the refusals before any request (viewer, title, prefix), progress, a stop while a read hangs (headers and creator, which also counts
 the reads asked), the client let go, the retries and the refusal asked once, the stop as a read fails, short thumbnails, the fallback (bounded,
 stop, salts reused or not), the tier 2 minimum, the manifest's wipe, the list's key worked out by hand and its exact fields, the unreadable list,
-nulls, the path from the key and the new vector. Counts now: `ShareSealTest` 11, `ShareManifestTest` 13, `ShareHeadersTest` 8, `ShareListTest` 7,
-`ShareCreatorTest` 14, `SigV4PresignTest` 6, `FakeS3ServerPresignTest` 6; the rest as above. Mutation-checked: 25 mutants of these fixes, 24 killed.
+nulls, the path from the key and the new vector, a total that is no number. The timing bounds leave room for a loaded machine (5 s for a stop,
+7 s for the fallback); the mutants they catch take 20 s. Counts now: `ShareSealTest` 11, `ShareManifestTest` 13, `ShareHeadersTest` 8, `ShareListTest` 7,
+`ShareCreatorTest` 14, `SigV4PresignTest` 6, `FakeS3ServerPresignTest` 6; the rest as above. Mutation-checked: 26 mutants of these fixes, 25 killed.
 The one left removes the creator's stop check after the header reads: the check before the `PUT` catches the same stop, so nothing differs but
 the work done.
