@@ -92,8 +92,8 @@ internal class OwnAlbumOptions(
 )
 
 /**
- * Album options (design 5.18): a sheet with the cover, name, count and size, then Pin to top, Show in Collections
- * row, Hide album, Rename (a name inside the app only; the folder keeps its own), App look for this album (Advanced
+ * Album options (design 5.18): a sheet that opens half way up ([OPTIONS_SHEET_STOPS]) and pulls up to full height,
+ * with the cover, name, count and size, then Pin to top, Show in Collections row, Hide album, Rename (a name inside the app only; the folder keeps its own), App look for this album (Advanced
  * settings only), Move to Vault ([onMoveToVault], after a confirm with the counts; the Vault opens to finish it),
  * Folder details, and Move album to Trash (every item goes to Trash, with Undo; nothing is deleted for good from here).
  * [onHidden] gets the prefs from before the hide so the caller can offer Undo; [onTrashAll] null leaves that action out.
@@ -117,7 +117,7 @@ internal fun AlbumOptionsSheet(
     own: OwnAlbumOptions? = null,
     onMerge: (() -> Unit)? = null,
 ) {
-    val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
+    val state = rememberBottomSheetState(SheetValue.Hidden, OPTIONS_SHEET_STOPS)
     val scope = rememberCoroutineScope()
     var dialog by remember { mutableStateOf<OptionsDialog?>(null) }
     val name = prefs.nameOf(album)
@@ -260,6 +260,14 @@ internal fun AlbumOptionsSheet(
         null -> Unit
     }
 }
+
+/**
+ * Where the options sheet can rest: closed, half the screen (Material adds that stop only when the rows are taller than
+ * half the window, so a short sheet opens at its own height) and full height, which a drag up or a scroll of the rows
+ * reaches.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+internal val OPTIONS_SHEET_STOPS = setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded)
 
 private enum class OptionsDialog { DETAILS, RENAME, LOOK, TRASH, DELETE }
 
