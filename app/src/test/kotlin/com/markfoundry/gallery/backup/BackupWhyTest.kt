@@ -24,10 +24,10 @@ class BackupWhyTest {
     fun aPauseForMemoryCarriesTheNumbersAndNoOtherPauseAsksForThem() {
         var asked = 0
         val numbers = { asked++; "availMb=900 thresholdMb=500 lineMb=1000 swapUsedPct=93 systemLow=no" }
-        assertEquals("why=memory detail=low_memory availMb=900 thresholdMb=500 lineMb=1000 swapUsedPct=93 systemLow=no", BackupWhy.pauseText(Reason.LOW_MEMORY, false, numbers))
+        assertEquals("why=memory detail=low_memory availMb=900 thresholdMb=500 lineMb=1000 swapUsedPct=93 systemLow=no", BackupWhy.pauseText(Reason.LOW_MEMORY, false, memory = numbers))
         assertEquals(1, asked)
-        assertEquals("why=heat detail=thermal", BackupWhy.pauseText(Reason.THERMAL, false, numbers))
-        assertEquals("why=battery detail=low_battery", BackupWhy.pauseText(Reason.LOW_BATTERY, false, numbers))
+        assertEquals("why=heat detail=thermal", BackupWhy.pauseText(Reason.THERMAL, false, memory = numbers))
+        assertEquals("why=battery detail=low_battery", BackupWhy.pauseText(Reason.LOW_BATTERY, false, memory = numbers))
         assertEquals("a memory line that has no reading yet is just the reason", "why=memory detail=low_memory", BackupWhy.pauseText(Reason.LOW_MEMORY, false) { null })
         assertEquals(1, asked)
     }
@@ -49,6 +49,11 @@ class BackupWhyTest {
         // A pause for the phone's state, whatever else is true of the stop.
         assertEquals("battery", why(BackupEnd.Stopped, pause = Reason.NOT_CHARGING, byUser = true))
         assertEquals("heat", why(BackupEnd.Stopped, pause = Reason.THERMAL))
+        // ... and over what WorkManager says (the phone was already saying leave it alone), which is over a Stop.
+        assertEquals("battery", why(BackupEnd.Stopped, pause = Reason.LOW_BATTERY, stopCode = WorkInfo.STOP_REASON_TIMEOUT))
+        assertEquals("heat", why(BackupEnd.Stopped, pause = Reason.THERMAL, stopCode = WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY, byUser = true))
+        assertEquals("other", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_TIMEOUT, byUser = true))
+        assertEquals("network_lost", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY, byUser = true))
         assertEquals("memory", why(BackupEnd.Stopped, pause = Reason.LOW_MEMORY))
         // No pacer reason: what WorkManager says, then the user, then "other".
         assertEquals("stop", why(BackupEnd.Stopped, stopCode = WorkInfo.STOP_REASON_CANCELLED_BY_APP))

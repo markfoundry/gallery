@@ -36,11 +36,12 @@ internal object BackupPass {
 
     /**
      * True when the phone says to leave it alone: nothing was touched, the line says why, and so does the log (docs/CLOUD_BACKUP.md 13.14: the
-     * reason, and for memory the numbers it was decided on). Blocking, off the main thread.
+     * reason, and for memory the numbers it was decided on), under [tag] (Free up space asks it too, and its line is not a backup's).
+     * Blocking, off the main thread.
      */
-    fun deferred(runner: ScanRunner, job: ScanJob, shouldStop: () -> Boolean): Boolean = runner.paced(job, shouldStop) {
+    fun deferred(runner: ScanRunner, job: ScanJob, shouldStop: () -> Boolean, tag: String = TAG): Boolean = runner.paced(job, shouldStop) {
         val deferred = !it.mayStart()
-        if (deferred) Log.i(TAG, "deferred: nothing was started, ${BackupWhy.pauseText(it.deferredFor, held = false, memory = Perf::memoryNumbers)}")
+        if (deferred) Log.i(tag, "deferred: nothing was started, ${BackupWhy.pauseText(it.deferredFor, held = false, memory = Perf::memoryNumbers)}")
         deferred
     }
 

@@ -48,6 +48,8 @@ internal class BackupRunLog(
     private val network: String = "unknown",
     private val charging: Boolean? = null,
     private val auto: Boolean = false,
+    /** WorkManager's stop reason while it has stopped the work, else null: a pause it caused is told as such, like the closing line. */
+    private val systemStop: () -> Int? = { null },
 ) : BackupRunNotes {
     private val startedAt = clock()
     private var beatAt = startedAt
@@ -62,6 +64,9 @@ internal class BackupRunLog(
 
     override fun planned(files: Int, bytes: Long, uploads: Int) {
         totalBytes = bytes
+        // Planning (a bucket's index can take minutes to read) is not copying: the first speed counts from here.
+        beatAt = clock()
+        beatBytes = 0
         log("run: start files=$files mb=${mb(bytes)} uploads=$uploads network=$network charging=${yesNo(charging)} auto=${yesNo(auto)}")
     }
 
@@ -85,7 +90,7 @@ internal class BackupRunLog(
 
     override fun paused(reason: Reason?, held: Boolean) {
         lastPause = reason
-        log("pause: ${BackupWhy.pauseText(reason, held, memory)}")
+        log("pause: ${BackupWhy.pauseText(reason, held, systemStop(), memory)}")
     }
 
     /** The closing numbers for the run's last line: how long, how many bytes it copied and the average speed over the whole run. */
@@ -105,7 +110,7 @@ internal class BackupRunLog(
         null -> "unknown"
     }
 
-    private companion object {
+    internal companion object {
         const val BEAT_MS = 60_000L
         const val SLOW_SECONDS = 30L
     }

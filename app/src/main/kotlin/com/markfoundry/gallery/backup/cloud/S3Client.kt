@@ -183,8 +183,24 @@ class S3Client(
         null
     }
 
-    /** `error=Unreachable cause=SocketTimeoutException`: the class of what broke and of what it was caused by, never its text (that can name the host). */
-    private fun classOf(e: NetError): String = "error=${e.javaClass.simpleName}" + (e.cause?.let { " cause=${it.javaClass.simpleName}" } ?: "")
+    /**
+     * `error=Unreachable cause=SocketTimeoutException`: what broke and the class of what caused it, never its text (that can name the host). The first is
+     * a fixed word, not the class's name: a release build renames the app's classes.
+     */
+    private fun classOf(e: NetError): String = "error=${kindOf(e)}" + (e.cause?.let { " cause=${it.javaClass.simpleName}" } ?: "")
+
+    private fun kindOf(e: NetError): String = when (e) {
+        is NetError.ConsentRequired -> "ConsentRequired"
+        is NetError.BadUrl -> "BadUrl"
+        is NetError.InsecureUrl -> "InsecureUrl"
+        is NetError.HostNotAllowed -> "HostNotAllowed"
+        is NetError.TooManyRedirects -> "TooManyRedirects"
+        is NetError.HttpStatus -> "HttpStatus"
+        is NetError.BadRequestHeader -> "BadRequestHeader"
+        is NetError.BadAnswer -> "BadAnswer"
+        is NetError.Unreachable -> "Unreachable"
+        is NetError.CertificateDates -> "CertificateDates"
+    }
 
     private fun retryAfterMs(r: HttpResponse): Long? = r.header("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it in 0..MAX_WAIT_S }?.let { it * 1000 }
 

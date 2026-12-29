@@ -230,6 +230,6 @@ class BackupNotesTest {
     @Test
     fun aRunTheBudgetDefersBeforeItStartsSaysWhyToo() {
         val pass = source("BackupPass.kt")
-        assertTrue(pass.contains("if (deferred) Log.i(TAG, \"deferred: nothing was started, ${'$'}{BackupWhy.pauseText(it.deferredFor, held = false, memory = Perf::memoryNumbers)}\")"))
+        assertTrue(pass.contains("if (deferred) Log.i(tag, \"deferred: nothing was started, ${'$'}{BackupWhy.pauseText(it.deferredFor, held = false, memory = Perf::memoryNumbers)}\")"))
     }
 }

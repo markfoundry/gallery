@@ -74,7 +74,7 @@ class FreeUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val dest = service.destination().first ?: return@withContext Result.success(FreeUpScheduler.ended(CheckEnd.REFUSED, FreeUpRefusal.NO_DESTINATION))
         val stop = { isStopped || service.destination().first?.target != dest.target }
         val job = ScanJob(JOB, JobPriority.MANUAL, unattended = true)
-        if (BackupPass.deferred(Perf.runner, job, stop)) return@withContext if (stop()) Result.success() else Result.retry()
+        if (BackupPass.deferred(Perf.runner, job, stop, TAG)) return@withContext if (stop()) Result.success() else Result.retry()
         val choice = service.choice(options) ?: return@withContext Result.retry()
         val notifier = FreeUpNotifier(app, id)
         val foreground = goForeground(notifier)

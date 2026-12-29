@@ -456,4 +456,11 @@ class S3ClientTest {
     fun anAbortOfAnUploadThatIsGoneIsFine() {
         s3.abort("o/x", "no-such-upload")
     }
+
+    @Test
+    fun theRetryLinesNameWhatBrokeWithAFixedWordNotAClassNameThatAReleaseBuildRenames() {
+        val source = File("src/main/kotlin/com/markfoundry/gallery/backup/cloud/S3Client.kt").readText()
+        assertTrue(source.contains("""is NetError.Unreachable -> "Unreachable""""))
+        assertFalse("the app's own classes are renamed in a release build", source.contains("error=${'$'}{e.javaClass"))
+    }
 }

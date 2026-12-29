@@ -30,10 +30,14 @@ internal object BackupWhy {
 
     /**
      * The words of a pause: `why=` and one of the words above, the pacer's own name for a pause for the phone's state, and for a pause for memory the
-     * numbers it was decided on ([memory], read only then). [held]: the Vault hold ended the run, when the phone said nothing.
+     * numbers it was decided on ([memory], read only then). [held]: the Vault hold ended the run, when the phone said nothing; else [systemStop] is
+     * WorkManager's stop reason when it was the one that stopped the work.
      */
-    fun pauseText(reason: Reason?, held: Boolean, memory: () -> String?): String = when {
-        reason == null -> "why=${if (held) VAULT_HOLD else STOP}"
+    fun pauseText(reason: Reason?, held: Boolean, systemStop: Int? = null, memory: () -> String?): String = when {
+        reason == null && held -> "why=$VAULT_HOLD"
+        // A stop that WorkManager asked for (its time limit, a constraint that no longer holds) says so, the way the closing line will.
+        reason == null && systemStop != null -> "why=${ofStop(systemStop)} systemStop=${stopReasonName(systemStop)}"
+        reason == null -> "why=$STOP"
         reason == Reason.LOW_MEMORY -> "why=${of(reason)} detail=${detail(reason)}${memory()?.let { " $it" }.orEmpty()}"
         else -> "why=${of(reason)} detail=${detail(reason)}"
     }
@@ -59,7 +63,7 @@ internal object BackupWhy {
     }
 
     /** What WorkManager's stop reason says about a run it stopped. */
-    private fun ofStop(code: Int): String = when (code) {
+    internal fun ofStop(code: Int): String = when (code) {
         WorkInfo.STOP_REASON_CANCELLED_BY_APP, WorkInfo.STOP_REASON_USER -> STOP
         WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> NETWORK_LOST
         WorkInfo.STOP_REASON_CONSTRAINT_CHARGING, WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> BATTERY

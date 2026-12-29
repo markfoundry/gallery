@@ -176,6 +176,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             network = DeviceConditions.connection(app).name.lowercase(Locale.ROOT),
             charging = if (Perf.isReady) Perf.deviceState().charging else null,
             auto = auto,
+            systemStop = { if (isStopped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else null },
         )
         // The pacer's stop test is the run's own and the Vault hold: photos moved into the Vault while it sleeps are not copied.
         val result = BackupPass.run(Perf.runner, job, { stop() || vaultOpen() }) { pacing ->

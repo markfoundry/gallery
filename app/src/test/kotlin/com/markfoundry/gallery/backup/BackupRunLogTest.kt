@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup
 
+import androidx.work.WorkInfo
 import com.markfoundry.gallery.perf.Reason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -11,8 +12,8 @@ class BackupRunLogTest {
     private var now = 1_000_000L
     private val bigSize = UploadSlots.SMALL_BELOW
 
-    private fun run(network: String = "wifi", charging: Boolean? = true, auto: Boolean = false, memory: String? = null) =
-        BackupRunLog({ lines += it }, { now }, { memory }, network, charging, auto)
+    private fun run(network: String = "wifi", charging: Boolean? = true, auto: Boolean = false, memory: String? = null, systemStop: Int? = null) =
+        BackupRunLog({ lines += it }, { now }, { memory }, network, charging, auto, { systemStop })
 
     @Test
     fun theStartSaysWhatIsPlannedAndWhatThePhoneIsDoing() {
@@ -153,5 +154,48 @@ class BackupRunLogTest {
         log.heartbeat(1, 3, 1_000_000, 1)
         lines += "ended: " + log.closing(1_000_000)
         for (line in lines) assertTrue(line, Regex("""[a-z]+: [A-Za-z0-9_=/.:, ]+""").matches(line))
+    }
+
+    @Test
+    fun aFileOfThirtySecondsGetsALineAndOneOfTwentyNineDoesNot() {
+        val log = run()
+        log.fileEnded(1, 5_000_000, BackupRunLog.SLOW_SECONDS - 1, BackupRunNotes.FILE_COPIED)
+        assertEquals("a small file that took 29 s is only counted", emptyList<String>(), lines)
+        log.fileEnded(2, 5_000_000, BackupRunLog.SLOW_SECONDS, BackupRunNotes.FILE_COPIED)
+        assertEquals(listOf("file: id=2 size=small mb=5 seconds=30 outcome=copied"), lines)
+    }
+
+    @Test
+    fun theTimeSpentPlanningIsNotInTheFirstSpeed() {
+        val log = run()
+        // The bucket's index took twenty minutes to read before the plan was made.
+        now += 20 * 60_000L
+        log.planned(100, 10_000_000_000, 3)
+        lines.clear()
+        now += 60_000
+        log.heartbeat(done = 7, total = 100, bytesDone = 600_000_000, inFlight = 3)
+        assertEquals(listOf("heartbeat: done=7/100 mb=600/10000 avg=10.0MB/s inflight=3 small=0 big=0"), lines)
+        // The run's own elapsed time still counts from when it began.
+        assertTrue(log.closing(600_000_000), log.closing(600_000_000).startsWith("elapsed=1260s"))
+    }
+
+    @Test
+    fun aPauseTheSystemAskedForSaysSoAndAnyOtherStopStaysAStop() {
+        run(systemStop = WorkInfo.STOP_REASON_TIMEOUT).paused(null, held = false)
+        run(systemStop = WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY).paused(null, held = false)
+        // The Vault hold and the phone's own reasons come first, whatever the system says.
+        run(systemStop = WorkInfo.STOP_REASON_TIMEOUT).paused(null, held = true)
+        run(systemStop = WorkInfo.STOP_REASON_TIMEOUT).paused(Reason.THERMAL, held = false)
+        run(systemStop = null).paused(null, held = false)
+        assertEquals(
+            listOf(
+                "pause: why=other systemStop=timeout",
+                "pause: why=network_lost systemStop=connectivity",
+                "pause: why=vault_hold",
+                "pause: why=heat detail=thermal",
+                "pause: why=stop",
+            ),
+            lines,
+        )
     }
 }
