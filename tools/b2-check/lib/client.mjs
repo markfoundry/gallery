@@ -61,7 +61,6 @@ export function makeClient({ env, prefix, transport, now = Date.now, signal = nu
     const path = key === null ? `/${env.bucket}` : `/${env.bucket}/${key}`;
     const qs = canonicalQuery(query);
     const url = `https://${env.endpoint}${uriEncode(path, true)}${qs ? `?${qs}` : ''}`;
-    if (new URL(url).pathname !== uriEncode(path, true)) throw new GuardError('refused: a name the address would change');
     const base = { host: env.endpoint, ...headers };
     const signed = auth === 'none' ? base : signHeaders({ keyId: env.keyId, secret: env.secret, region: env.region, method, path, query, headers: base, payloadHash: payloadHash ?? sha256Hex(body ?? ''), date: amzDate(now()) }).headers;
     return send({ method, url, headers: { ...signed, ...unsigned }, body });

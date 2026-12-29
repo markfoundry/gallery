@@ -14,12 +14,15 @@ const cases = [
   ['4 range', ['wrong-total'], 'FAIL', /Content-Range bytes 10-99\/3073, not bytes 10-99\/3072/],
   ['5 presign', ['accept-expired'], 'FAIL', /2-second link still answered 4 s later/],
   ['5 presign', ['ignore-range'], 'FAIL', /unsigned Range answered 200/],
+  ['5 presign', ['wrong-total'], 'FAIL', /unsigned Range answered 206 with Content-Range bytes 10-99\/3073/],
   ['6 cors', ['cors-no-expose'], 'FAIL', /a page could not read Content-Range/],
   ['7 multipart', ['lose-part'], 'FAIL', /joined object is 5242880 length, not 5345280/],
   ['7 multipart', ['ignore-range'], 'FAIL', /read across the part boundary answered 200/],
   ['7 multipart', ['foreign-upload'], 'FAIL', /showed 2 uploads/, 'FAIL'],
   ['8 misc', ['wrong-type'], 'FAIL', /came back as binary\/octet-stream/],
   ['9 versions', ['hide-is-delete'], 'FAIL', /has 0 versions of the name, not 1: a DELETE by name removed it for good/],
+  ['9 versions', ['delete-noop'], 'FAIL', /the listing still shows the name after a DELETE by name/],
+  ['3 payload-hash', ['put-403'], 'UNCONFIRMED', /a PUT with the right hash answered 403 AccessDenied/],
 ];
 
 // The last field is the cleanup's verdict when it is not PASS: a listing that is refused cannot prove the prefix empty, and an

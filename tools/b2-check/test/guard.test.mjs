@@ -95,7 +95,7 @@ test('the cleanup leaves alone a listed name outside the prefix (or one that cli
 
 test('the cleanup reads every page of versions', async () => {
   const { fake, c } = client();
-  fake.versionPage = 2;
+  fake.versionPage = 1;
   for (let i = 0; i < 5; i++) await c.request({ method: 'PUT', key: `${PREFIX}k${i}`, body: Buffer.from('x') });
   const r = await cleanup(c);
   assert.equal(r.verdict, 'PASS', r.line);

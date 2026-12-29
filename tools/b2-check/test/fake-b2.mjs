@@ -128,6 +128,7 @@ export class FakeB2 {
     if (upload !== null) return this.multipart(method, key, upload, q, body);
     const versions = this.names.get(key) ?? [];
     if (method === 'PUT') {
+      if (this.faults.has('put-403')) return fail(403, 'AccessDenied');
       if (h.get('if-none-match') === '*' && versions.length && !versions.at(-1).marker && !this.faults.has('ignore-if-none-match')) return fail(412, 'PreconditionFailed');
       const meta = Object.fromEntries([...h].filter(([n]) => n.startsWith('x-amz-meta-')));
       return this.store(key, { body, type: h.get('content-type') ?? 'binary/octet-stream', meta, etag: md5(body) });
@@ -148,6 +149,7 @@ export class FakeB2 {
   remove(key, versionId, who) {
     const all = this.names.get(key) ?? [];
     if (versionId === null) {
+      if (this.faults.has('delete-noop')) return ok(204);
       if (this.faults.has('hide-is-delete')) this.names.delete(key);
       else if (all.length) all.push({ id: `4_m${randomBytes(10).toString('hex')}`, marker: true });
       return ok(204);

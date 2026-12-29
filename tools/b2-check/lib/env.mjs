@@ -31,7 +31,6 @@ export function readSecretFile(path, what, uid = process.getuid()) {
 export function endpointHost(value) {
   const v = String(value ?? '').trim();
   const bare = v.startsWith('https://') ? v.slice(8).replace(/\/$/, '') : v;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(bare)) throw new Refusal('B2_ENDPOINT: https only, and no port');
   if (!HOST_RULE.test(bare)) throw new Refusal('B2_ENDPOINT: not an s3.<region>.backblazeb2.com host (https only, no port, no path)');
   return bare;
 }

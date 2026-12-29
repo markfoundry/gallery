@@ -19,6 +19,7 @@ const hostile = (k) => {
       `key ${k.id} secret ${k.secret} encoded ${encodeURIComponent(k.secret)}`,
       `the link was ${p.url} and more`,
       `X-Amz-Signature=${p.signature}&X-Amz-Credential=${k.id}%2F20261229`,
+      `a cut signature X-Amz-Signature=${p.signature.slice(0, 20)}`,
       `Authorization: AWS4-HMAC-SHA256 Credential=${k.id}/20261229/us-west-004/s3/aws4_request, SignedHeaders=host, Signature=${p.signature}`,
       `authorization=${k.id}`,
       `account ${k.id.slice(3, 15)} inside an error`,
@@ -43,9 +44,10 @@ test('with no secrets known yet, signatures, credentials and addresses are still
   const k = fakeKey();
   const { sig, lines } = hostile(k);
   const clean = redactor();
-  for (const line of lines.slice(1, 4)) {
+  for (const line of lines.slice(1, 5)) {
     const s = clean(line);
-    assert.ok(!s.includes(sig));
+    assert.ok(!s.includes(sig.slice(0, 20)));
+    assert.ok(!s.includes(k.id), s);
     assert.doesNotMatch(s, /https?:\/\/\S*\?/);
   }
 });

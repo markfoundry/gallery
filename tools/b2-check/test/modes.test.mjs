@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { mock, test } from 'node:test';
 
 import { range } from '../lib/checks/objects.mjs';
+import { writeNewFile } from '../lib/report.mjs';
 import { assertClean, fakeKey, lineOf, run, setup, verdictOf, writeEnv } from './harness.mjs';
 
 const prefixOf = (out) => /prefix (check-[0-9a-f]{12}\/)/.exec(out)[1];
@@ -52,6 +53,11 @@ test('--save-link saves a working link of the second key to a new 0600 file, nev
 
     const live = await run(t, ['--probe-link', file]);
     assert.match(live.stdout, /the saved link answers 200: it still works/);
+    t.fake.throwWhen = () => `refused for ${key2.id} with ${url.split('X-Amz-Signature=')[1]}`;
+    const echoed = await run(t, ['--probe-link', file]);
+    assert.match(echoed.stderr, /stopped: refused for \*\*\* with \*\*\*/);
+    assertClean(echoed.stdout + echoed.stderr, [t.key, key2], t.fake);
+    t.fake.throwWhen = null;
     key2.deleted = true;
     const dead = await run(t, ['--probe-link', file]);
     assert.match(dead.stdout, /the saved link answers 401 InvalidAccessKeyId: it no longer works/);
@@ -115,6 +121,20 @@ test('the cleanup runs after a check that threw, and the later checks still run'
   }
 });
 
+test('an upload left open by a multipart check that broke off is aborted by the cleanup', async () => {
+  const t = setup();
+  try {
+    t.fake.throwWhen = (q) => (q.url.searchParams.get('partNumber') === '2' ? 'connection reset' : null);
+    const r = await run(t, ['--env', t.env, '--only', 'multipart']);
+    assert.equal(verdictOf(r.stdout, '7 multipart'), 'UNCONFIRMED');
+    assert.equal(verdictOf(r.stdout, 'cleanup'), 'PASS', r.stdout);
+    assert.equal(t.fake.uploads.size, 0);
+    assert.ok(t.fake.requests.some((q) => q.method === 'DELETE' && q.url.searchParams.has('uploadId')));
+  } finally {
+    t.done();
+  }
+});
+
 test('a guard that stops the run fails that check, skips the rest, and the cleanup still runs', async () => {
   const t = setup();
   const original = range.run;
@@ -167,6 +187,18 @@ test('a second Ctrl-C stops the cleanup and says which prefix to clean', async (
     assert.equal(verdictOf(r.stdout, 'cleanup'), 'FAIL');
     assert.match(lineOf(r.stdout, 'cleanup'), new RegExp(`run --cleanup ${prefix}`));
     assert.match(r.stderr, new RegExp(`Ctrl-C again: the cleanup stops; finish it with --cleanup ${prefix}`));
+  } finally {
+    t.done();
+  }
+});
+
+test('a new file is never written over an existing one, even when it appears after the first look', () => {
+  const t = setup();
+  try {
+    const file = join(t.dir, 'late.md');
+    writeFileSync(file, 'mine');
+    assert.throws(() => writeNewFile(file, 'report'), /EEXIST/);
+    assert.equal(readFileSync(file, 'utf8'), 'mine');
   } finally {
     t.done();
   }
