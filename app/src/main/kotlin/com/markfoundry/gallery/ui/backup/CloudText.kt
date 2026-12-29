@@ -142,10 +142,11 @@ object CloudText {
     const val SHOW_CODE_ROW = "Show the recovery code"
     const val SHOW_CODE_SUMMARY = "Asks for your screen lock first"
     const val FORGET_TITLE = "Stop using this bucket"
-    const val FORGET_SUMMARY = "${AppInfo.NAME} forgets the bucket, its key, the code and its list of copies on this phone. What is in the bucket stays there."
+    const val FORGET_SUMMARY = "${AppInfo.NAME} forgets the bucket, its key, the code, its list of copies and its share links on this phone. What is in the bucket stays there."
 
     fun forgetDialog(name: String): String =
         "${AppInfo.NAME} forgets $name on this phone: its key, the recovery code and the master key, the notes of what was copied, what was waiting to be added to the bucket's index, " +
-            "and the Cloud library's saved list, thumbnails and copies of the photos and videos you opened. A restore that has not finished stops there: what it put back stays, and the hidden files it " +
+            "the Cloud library's saved list, thumbnails and copies of the photos and videos you opened, and the list of share links you made with your share site and its owner token. " +
+            "A restore that has not finished stops there: what it put back stays, and the hidden files it " +
             "had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the bucket. Without your written copy of the code the backup cannot be opened again."
 }

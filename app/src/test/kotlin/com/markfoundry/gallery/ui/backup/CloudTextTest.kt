@@ -117,6 +117,9 @@ class CloudTextTest {
             assertTrue("$word: $text", word in text)
         }
         assertTrue(text.indexOf("copies of the photos and videos you opened") < text.indexOf("Nothing else is deleted"))
+        // Share links (docs/WEB_SHARING.md section 7): the list of links and the share site go too, named before "Nothing else is deleted".
+        assertTrue(text, text.indexOf("the list of share links you made with your share site and its owner token") in 0 until text.indexOf("Nothing else is deleted"))
+        assertTrue(CloudText.FORGET_SUMMARY, "its share links" in CloudText.FORGET_SUMMARY)
         // The row that opens the dialog already says what stays in the bucket.
         assertTrue(CloudText.FORGET_SUMMARY, "What is in the bucket stays there" in CloudText.FORGET_SUMMARY)
     }
