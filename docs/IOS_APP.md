@@ -344,7 +344,7 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
   "Allow xcodebuild to communicate with the Apple Developer website ... Requires a developer account to have been added in Xcode's Accounts preference pane"), and
   installs with `xcrun devicectl device install app --device <udid> <Gallery.app>` (the `devicectl` arguments are unconfirmed: it was not run here). With no mode
   flag it prints its usage and does nothing. **`ios/tools/com.markfoundry.gallery.refresh.plist`** is a `launchd` template that runs it daily at 21:00 while the Mac
-  is awake; the owner fills in two paths and the iPhone's id and loads it himself. Only `bash -n`, the dry run and `plutil -lint` were run here.
+  is awake (it does nothing when the iPhone is not reachable); the owner fills in the script's and the log's paths and the iPhone's id and loads it himself. Only `bash -n`, the dry run and `plutil -lint` were run here.
 
 ## 7. Settings and words
 
