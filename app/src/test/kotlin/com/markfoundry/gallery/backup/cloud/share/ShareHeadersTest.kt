@@ -4,12 +4,19 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.OpeningInputStream
+import com.markfoundry.gallery.backup.cloud.S3Error
+import com.markfoundry.gallery.net.FakeS3Server
+import com.markfoundry.gallery.net.FakeS3Server.Stored
 import com.markfoundry.gallery.vault.hkdfSha256
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.io.InterruptedIOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -72,5 +79,77 @@ class ShareHeadersTest {
         }
         val asked = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
         assertTrue("$asked header reads: only the items already started are read", asked <= 2 * ShareHeaders.LANES)
+    }
+
+    @Test
+    fun aStopEndsAReadThatHangsAtOnce() {
+        val items = (1..3).map { ShareKit.put(rig, it) }
+        val held = CountDownLatch(1)
+        rig.server.onRequest = { if (it.key.startsWith("o/")) held.await(20, TimeUnit.SECONDS) }
+        val started = System.nanoTime()
+        val stopAt = started + 300_000_000
+        try {
+            rig.reader().use { r -> ShareHeaders.read(r.newReads(), items.map { it.entry }) { System.nanoTime() > stopAt } }
+            fail("the reads went on after the stop")
+        } catch (_: InterruptedIOException) {
+        } finally {
+            held.countDown()
+        }
+        val ms = (System.nanoTime() - started) / 1_000_000
+        assertTrue("$ms ms: the stop did not wait for the bucket", ms < 1_500)
+    }
+
+    @Test
+    fun theReadsClientIsLetGoWhenTheyEnd() {
+        val item = ShareKit.put(rig, 1)
+        rig.reader().use { r ->
+            val reads = r.newReads()
+            ShareHeaders.read(reads, listOf(item.entry)) { false }
+            val before = rig.server.requests.size
+            try {
+                reads.getRanged("o/${item.entry.id}", 0, 23)
+                fail("the client still reads")
+            } catch (_: IOException) {
+            }
+            assertEquals("nothing more was asked", before, rig.server.requests.size)
+        }
+    }
+
+    @Test
+    fun aFailureThatClearsUpIsTriedAgainAndARefusalIsNot() {
+        val a = ShareKit.put(rig, 1, thumb = false)
+        fun asked() = rig.server.requests.count { it.key == "o/${a.entry.id}" }
+        // The client tries twice; a 503 on both tries of the first two reads, then an answer: the third read of three.
+        rig.server.inject(4, FakeS3Server.Fault.Status(503, "SlowDown")) { it.key == "o/${a.entry.id}" }
+        val got = rig.reader().use { r -> ShareHeaders.read(r.newReads(), listOf(a.entry)) { false } }
+        assertTrue(got.getValue(a.entry.id) is ItemHeaders.Salts)
+        assertEquals(5, asked())
+        rig.server.inject(6, FakeS3Server.Fault.Status(503, "SlowDown")) { it.key == "o/${a.entry.id}" }
+        try {
+            rig.reader().use { r -> ShareHeaders.read(r.newReads(), listOf(a.entry)) { false } }
+            fail("three failed reads made a link")
+        } catch (e: S3Error) {
+            assertEquals(503, e.status)
+        }
+        assertEquals("three reads of two tries each", 11, asked())
+        rig.server.inject(1, FakeS3Server.Fault.Status(403, "AccessDenied")) { it.key == "o/${a.entry.id}" }
+        try {
+            rig.reader().use { r -> ShareHeaders.read(r.newReads(), listOf(a.entry)) { false } }
+            fail("a refused key made a link")
+        } catch (_: IOException) {
+        }
+        assertEquals("a refusal is asked once", 12, asked())
+    }
+
+    @Test
+    fun aThumbnailShorterThanAHeaderOrOfALengthNoThumbnailHasIsLeftOut() {
+        val items = (1..4).map { ShareKit.put(rig, it) }
+        val t = items.map { "t/${it.entry.id}" }
+        rig.server.objects[t[0]] = Stored(rig.objectBytes(t[0]).copyOf(10), emptyMap())
+        rig.server.objects[t[1]] = Stored(ByteArray(0), emptyMap())
+        rig.server.objects[t[2]] = Stored(rig.objectBytes(t[2]).copyOf(CloudFormat.HEADER + 10), emptyMap())
+        val got = rig.reader().use { r -> ShareHeaders.read(r.newReads(), items.map { it.entry }) { false } }
+        for (i in 0..2) assertNull("thumbnail $i", (got.getValue(items[i].entry.id) as ItemHeaders.Salts).thumb)
+        assertArrayEquals("a whole one is kept", rig.objectBytes(t[3]).copyOfRange(8, 24), (got.getValue(items[3].entry.id) as ItemHeaders.Salts).thumb)
     }
 }

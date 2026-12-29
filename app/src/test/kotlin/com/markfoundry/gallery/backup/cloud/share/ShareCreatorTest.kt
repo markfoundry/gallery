@@ -260,6 +260,25 @@ class ShareCreatorTest {
     }
 
     @Test
+    fun aStopWhileAHeaderReadHangsEndsTheCreatorAtOnceAndAsksNoMore() {
+        val items = (1..30).map { ShareKit.put(rig, it) }
+        val held = java.util.concurrent.CountDownLatch(1)
+        rig.server.onRequest = { if (it.key.contains("/o/")) held.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+        val started = System.nanoTime()
+        try {
+            failed(OpenWhy.CLOSED) { creator().create(request(items, tier = ShareTier.SERVICE)) { System.nanoTime() - started > 300_000_000 } }
+        } finally {
+            held.countDown()
+        }
+        val ms = (System.nanoTime() - started) / 1_000_000
+        assertTrue("$ms ms: the stop waited for the bucket", ms < 1_500)
+        val asked = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
+        assertTrue("$asked header reads: only the items already started", asked <= 2 * ShareHeaders.LANES)
+        assertTrue(writes().isEmpty())
+        assertTrue(registrar.made.isEmpty())
+    }
+
+    @Test
     fun aRegistrationThatFailsWipesItsSAndTheFallbackIsANewTierOneLinkAfterACancel() {
         val a = ShareKit.put(rig, 1)
         registrar.fail = IOException("the service is down")

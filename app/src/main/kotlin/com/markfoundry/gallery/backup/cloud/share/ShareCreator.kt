@@ -77,13 +77,10 @@ class ShareCreator(
         val stopped = { stop() || reader.closed }
         reader.gate(request.allowMetered)?.let { throw ShareFailed(it) }
         reader.checkRefusal()?.let { (why, refused) -> throw ShareFailed(why, refused) }
-        val reads = reader.newReads(stopped)
         val salts = try {
-            ShareHeaders.read(reads, items, done = { progress(it, items.size) }, stop = stopped)
+            ShareHeaders.read(reader.newReads(stopped), items, done = { progress(it, items.size) }, stop = stopped)
         } catch (e: IOException) {
             throw failure(e)
-        } finally {
-            reads.cancel()
         }
         val missing = items.filter { salts[it.id] === ItemHeaders.Missing }.map { it.id }
         val damaged = items.filter { salts[it.id] === ItemHeaders.Damaged }.map { it.id }
