@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { createOwnerEntry, createPublicEntry } from '../src/entry.mjs';
+import { createOwnerEntry, createPublicEntry, OWNER_MAY, PUBLIC_MAY } from '../src/entry.mjs';
 import { parseOwnerConfig, parsePublicConfig } from '../src/config.mjs';
 import { fromEvent, toResult } from '../src/lambda.mjs';
 import { fakeDynamo, fakeSsm } from './fakes.mjs';
@@ -108,6 +108,13 @@ test('the public entry knows no owner route and the owner entry no public route,
     assert.equal((await w.own(w.event(method, path, { headers: hdr, body: '{"keys":["s/x"]}' }))).statusCode, 404, `owner ${method} ${path}`);
   }
   assert.equal((await w.pub(w.event('GET', `/api/shares/${id}`))).statusCode, 200);
+});
+
+test('what each function may send in code is inside what its role grants (and the public one has no write)', () => {
+  for (const [may, role] of [[PUBLIC_MAY, 'PublicRole'], [OWNER_MAY, 'OwnerRole']]) {
+    for (const c of [...may.dynamo, ...may.ssm]) assert.ok(granted(role).has(c), `${role}: ${c}`);
+  }
+  assert.deepEqual(PUBLIC_MAY, { dynamo: ['GetItem'], ssm: ['GetParameters'] });
 });
 
 test('a setup failure answers 500 with no detail, and the next request tries setup again', async () => {

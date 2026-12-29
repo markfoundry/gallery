@@ -11,8 +11,8 @@ import { ownerRoutes } from './owner-routes.mjs';
 const FAILED = { statusCode: 500, headers: { 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8' }, body: '{"error":"server"}' };
 
 // What each function may do: the same commands its IAM role grants (template.yaml, checked by a test).
-const PUBLIC_MAY = { dynamo: ['GetItem'], ssm: ['GetParameters'] };
-const OWNER_MAY = { dynamo: ['PutItem', 'UpdateItem'], ssm: ['GetParameters'] };
+export const PUBLIC_MAY = { dynamo: ['GetItem'], ssm: ['GetParameters'] };
+export const OWNER_MAY = { dynamo: ['PutItem', 'UpdateItem'], ssm: ['GetParameters'] };
 
 const buildPublic = (config, aws, now, log) => createApp({
   routes: publicRoutes({ store: createReadStore({ table: config.table, send: aws.dynamoSend }), presign: createPresigner(config) }),
