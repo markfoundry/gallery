@@ -359,6 +359,10 @@ impl LibraryIndex {
         let names: Vec<String> = m.names.iter().map(|(n, _)| n.clone()).collect();
         let memory = Arc::default();
         let built = self.build(&names, &memory, &sizes, m.strays).ok()?;
+        // A close during a segment's open made it "unreadable": that list is short, not the saved one.
+        if self.reader.closed() {
+            return None;
+        }
         *lock(&self.current) = Some(Snapshot::new(built.rows.clone(), memory));
         Some(Saved { health: health(&built, false, m.cut), rows: built.rows, saved_at_ms: m.saved_at_ms })
     }
