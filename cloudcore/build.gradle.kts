@@ -37,6 +37,8 @@ dependencies {
     // Compile only, like the main code: a debug build that takes the fixtures uses the platform's org.json, and tests add the jar.
     testFixturesCompileOnly("org.json:json:20240303")
 
+    // The old JCA format code, test-only: the fixed-salt cases and the differential tests judge the Rust-backed classes against it.
+    testImplementation(project(":cloudcore-oracle"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
