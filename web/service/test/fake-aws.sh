@@ -3,7 +3,7 @@
 # It logs every call (one argument per line, then a line with --) and answers just enough. For a file:// argument it also
 # copies the file's contents and the modes of the file and its folder into files/ (so a test can see what the CLI would have read).
 # FAKE_AWS_DIR holds: calls.log, puts.log, params.log, files.log, state/ (one empty file per stored SSM parameter, and `stack`).
-# FAKE_AWS_FAIL=deploy makes the CloudFormation deploy fail.
+# FAKE_AWS_FAIL=deploy makes the CloudFormation deploy fail. FAKE_AWS_STATUS sets the stack status that describe-stacks reports.
 set -u
 state=$FAKE_AWS_DIR/state
 mkdir -p "$state"
@@ -46,7 +46,7 @@ case "$1 $2" in
   "cloudformation describe-stack-resource") echo "physical-$(arg_after --logical-resource-id "$@")" ;;
   "cloudformation describe-stacks")
     [ -f "$state/stack" ] || exit 254
-    case "$all" in *StackStatus*) echo CREATE_COMPLETE ;; *) echo "https://d111111abcdef8.example.net" ;; esac ;;
+    case "$all" in *StackStatus*) echo "${FAKE_AWS_STATUS:-CREATE_COMPLETE}" ;; *) echo "https://d111111abcdef8.example.net" ;; esac ;;
   "s3 cp") case "$3" in *viewer-config.json) cp "$3" "$FAKE_AWS_DIR/viewer-config.uploaded" ;; esac ;;
 esac
 exit 0

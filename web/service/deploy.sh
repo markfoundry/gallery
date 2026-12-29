@@ -119,15 +119,18 @@ fi
 awsx cloudformation package --template-file "$HERE/template.yaml" --s3-bucket "$ARTIFACTS" --s3-prefix "$STACK" --use-json --output-template-file "$WORK/packaged.json" >/dev/null
 
 # The origin secret is made on the first deploy (or when rotating) and goes to CloudFormation in a 600 file, never a command line.
-# On later deploys it is left out, and CloudFormation keeps the stack's own value.
+# On later deploys it is left out, and CloudFormation keeps the stack's own value. A stack that only has a failed first changeset
+# (REVIEW_IN_PROGRESS) has no value to keep, so it counts as new.
 STATUS=$(awsx cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)
-[ "$STATUS" != ROLLBACK_COMPLETE ] || die "the first deploy of $STACK failed and left a stack that cannot be updated: run teardown.sh, then deploy again"
+case $STATUS in
+  ROLLBACK_COMPLETE|ROLLBACK_FAILED|CREATE_FAILED|DELETE_FAILED|DELETE_IN_PROGRESS) die "stack $STACK is in state $STATUS and cannot be updated: run teardown.sh, then deploy again" ;;
+esac
 {
   printf '[{"ParameterKey":"BucketHost","ParameterValue":"%s"},{"ParameterKey":"B2Endpoint","ParameterValue":"%s"},' "$BUCKET_HOST" "$B2_ENDPOINT"
   printf '{"ParameterKey":"B2Region","ParameterValue":"%s"},{"ParameterKey":"B2Bucket","ParameterValue":"%s"},' "$B2_REGION" "$B2_BUCKET"
   printf '{"ParameterKey":"KeyPrefix","ParameterValue":"%s"},{"ParameterKey":"AlarmEmail","ParameterValue":"%s"},' "$KEY_PREFIX" "$ALARM_EMAIL"
   printf '{"ParameterKey":"ReservedConcurrency","ParameterValue":"%s"}' "$RESERVED"
-  if [ -z "$STATUS" ] || [ "${GALLERY_ROTATE_ORIGIN:-}" = 1 ]; then
+  if [ -z "$STATUS" ] || [ "$STATUS" = REVIEW_IN_PROGRESS ] || [ "${GALLERY_ROTATE_ORIGIN:-}" = 1 ]; then
     printf ',{"ParameterKey":"OriginSecret","ParameterValue":"%s"}' "$(new_secret)"
   fi
   printf ']'

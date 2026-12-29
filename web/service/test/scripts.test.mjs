@@ -254,9 +254,16 @@ test('a second deploy that keeps the stored key and token stores and prints noth
     assert.equal('OriginSecret' in two, false, 'the stack keeps its own origin secret');
     assert.deepEqual([two.KeyPrefix, two.AlarmEmail, two.ReservedConcurrency], ['', '', '3'], 'empty answers are passed on as empty');
     assert.equal(r.read('viewer-config.uploaded'), '{"host":"s3.us-west-004.backblazeb2.com","bucket":"my-bucket","prefix":""}\n');
+    const stuck = again({ FAKE_AWS_STATUS: 'REVIEW_IN_PROGRESS' });
+    assert.equal(stuck.code, 0, stuck.out);
+    assert.match(deployedParams(r)[2].OriginSecret, /^[A-Za-z0-9_-]{43}$/, 'a stack with only a failed first changeset has no secret to keep');
+    const broken = again({ FAKE_AWS_STATUS: 'ROLLBACK_COMPLETE' });
+    assert.notEqual(broken.code, 0);
+    assert.match(broken.out, /run teardown\.sh/);
+    assert.equal(deployedParams(r).length, 3, 'nothing was deployed');
     const third = again({ GALLERY_ROTATE_ORIGIN: '1' });
     assert.equal(third.code, 0, third.out);
-    const rotated = deployedParams(r)[2].OriginSecret;
+    const rotated = deployedParams(r)[3].OriginSecret;
     assert.match(rotated, /^[A-Za-z0-9_-]{43}$/);
     assert.notEqual(rotated, one.OriginSecret, 'rotating makes a new secret');
     assert.deepEqual(r.workDirs(), []);
