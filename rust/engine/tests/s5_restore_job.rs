@@ -39,7 +39,7 @@ fn world() -> World {
     let rig = Rig::new(&MemBucket::new("s3.example.test", "photos-test"));
     let phone = Arc::new(FakePhone::new());
     let repo = Repository::new(rig.host.clone(), rig.spot.clone());
-    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: Arc::new(MemLedger::default()), saved_cap: 0 });
+    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: Arc::new(MemLedger::default()), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
     World { rig, phone, job }
 }
 
@@ -219,7 +219,7 @@ fn a_run_over_a_session_restores_its_stamps_queue_and_records_in_its_destination
     let mut env = Env::new();
     let ledger = env.ledger.clone();
     let repo = Repository::new(rig.host.clone(), rig.spot.clone());
-    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: env.phone.clone(), ledger, saved_cap: 0 });
+    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: env.phone.clone(), ledger, saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
     let a = env.put(1, plain(2 * common::s5::C + 3, 1));
     let s = session(OURS, &env);
     assert_eq!(job.run_over(Ok(session(OURS, &env)), env.running.clone(), env.stop.clone(), None), RestoreRun::NoQueue);
@@ -241,7 +241,7 @@ fn ready_world(files: &[(u32, Vec<u8>)]) -> (World, Arc<MemLedger>, LibRig) {
     let phone = Arc::new(FakePhone::new());
     let ledger = Arc::new(MemLedger::default());
     let repo = Repository::new(rig.host.clone(), rig.spot.clone());
-    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: ledger.clone(), saved_cap: 0 });
+    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: ledger.clone(), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
     let fresh = LibRig::new();
     let lib = LibRig { bucket: rig.bucket.clone(), master: fresh.master, code: fresh.code, prefix: String::new(), link: fresh.link.clone(), log: fresh.log.clone() };
     lib.write_repo();
@@ -302,7 +302,7 @@ fn the_workers_run_restores_the_original_a_kotlin_backup_wrote_byte_for_byte() {
     let phone = Arc::new(FakePhone::new());
     let ledger = Arc::new(MemLedger::default());
     let repo = Repository::new(rig.host.clone(), rig.spot.clone());
-    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: ledger.clone(), saved_cap: 0 });
+    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: ledger.clone(), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
     let to = rig.spot.0.lock().unwrap().clone().unwrap();
     let access = AccessKeys { key_id: "KEYID-0001".to_owned(), sk: "k".repeat(12).into() };
     CloudSecrets::new(rig.keep.clone(), rig.wrap.clone()).save(&access, &CloudCode::of_secret(&raw), &master, &to.target_id()).unwrap();

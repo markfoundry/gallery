@@ -185,6 +185,8 @@ pub struct LibraryRows {
     cols: Arc<Columns>,
     /// One byte a row: the flags (`withOnPhone` copies only these).
     flags: Arc<Vec<u8>>,
+    /// The phone was asked (see `marks_known`).
+    marks_known: bool,
 }
 
 impl core::fmt::Debug for LibraryRows {
@@ -207,7 +209,7 @@ pub(crate) fn parse_id(text: &str) -> Option<[u8; ID]> {
 
 impl LibraryRows {
     pub(crate) fn new(cols: Columns, flags: Vec<u8>) -> LibraryRows {
-        LibraryRows { cols: Arc::new(cols), flags: Arc::new(flags) }
+        LibraryRows { cols: Arc::new(cols), flags: Arc::new(flags), marks_known: false }
     }
 
     /// No rows (Kotlin `LibraryRows.EMPTY`).
@@ -289,6 +291,18 @@ impl LibraryRows {
         self.has(i, PHONE)
     }
 
+    /// Whether the phone was asked for these rows (Kotlin: the rows are not `MarksPending`). False while the look at the
+    /// phone has not come back, or when the phone could not be asked: then no row is marked, and "Not on this phone" is not
+    /// known (a filter lists none, a tile asks the phone first).
+    pub fn marks_known(&self) -> bool {
+        self.marks_known
+    }
+
+    /// These rows with nothing known of the phone yet (Kotlin `MarksPending`).
+    pub fn marks_pending(&self) -> LibraryRows {
+        LibraryRows { cols: self.cols.clone(), flags: Arc::new(self.flags.iter().map(|f| f & !PHONE).collect()), marks_known: false }
+    }
+
     /// The last backup check found the object missing.
     pub fn lost(&self, i: u32) -> bool {
         self.has(i, LOST)
@@ -319,7 +333,7 @@ impl LibraryRows {
                 next[row as usize] |= PHONE;
             }
         }
-        LibraryRows { cols: self.cols.clone(), flags: Arc::new(next) }
+        LibraryRows { cols: self.cols.clone(), flags: Arc::new(next), marks_known: true }
     }
 
     /// Where the entry of `id` can be read (a row, or an older copy), or `None` when this list does not hold it.
