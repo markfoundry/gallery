@@ -6,6 +6,7 @@ import com.markfoundry.gallery.backup.cloud.CloudErrors
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.S3Error
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.contentRangeStarts
 import com.markfoundry.gallery.backup.cloud.library.BucketReads
 import com.markfoundry.gallery.backup.cloud.library.ChunkRefused
@@ -23,6 +24,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 /** What the headers of one chosen item said (docs/WEB_SHARING.md section 3). */
+@SealedBucketInternal
 sealed interface ItemHeaders {
     /** The salts of `o/<id>` and of `t/<id>`; [thumb] null: the item is shared without a thumbnail. */
     class Salts(val original: ByteArray, val thumb: ByteArray?) : ItemHeaders
@@ -35,6 +37,7 @@ sealed interface ItemHeaders {
 }
 
 /** `K_o` and `K_t` of one item, 32 bytes each: what a link gives for it, and nothing else made from the master key. */
+@SealedBucketInternal
 class ItemKeys internal constructor(val original: ByteArray, val thumb: ByteArray?) {
     fun wipe() {
         original.fill(0)

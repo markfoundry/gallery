@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1380 declarations a host may call (1353 in `cloudcore`, 27 in `cloudcore-jdk`); 280 held back.
+1346 declarations a host may call (1319 in `cloudcore`, 27 in `cloudcore-jdk`); 312 held back.
 
 ## What a host may call
 
@@ -973,8 +973,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ServiceRegistrar.kt` | `ServiceFailed` | class | `class ServiceFailed(...) : IOException("...")` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ServiceRegistrar.kt` | `ServiceFailed()` | constructor | `ServiceFailed(val why: ServiceWhy)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ServiceRegistrar.kt` | `ServiceFailed.why` | val | `ServiceWhy` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ServiceRegistrar.kt` | `ServiceRegistrar` | class | `class ServiceRegistrar(...) : ShareRegistrar` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ServiceRegistrar.kt` | `ServiceRegistrar()` | constructor | `ServiceRegistrar(private val gateway: ShareDoor, private val log: CoreLog = CoreLog.None)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ServiceRegistrar.kt` | `ServiceRegistrar` | class | `class ServiceRegistrar @SealedBucketInternal constructor(...) : ShareRegistrar` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ServiceRegistrar.kt` | `ServiceRegistrar.stop` | fun | `fun stop()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ServiceRegistrar.kt` | `ServiceRegistrar.ping` | fun | `fun ping()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ServiceRegistrar.kt` | `ServiceRegistrar.failure` | fun | `fun failure(code: Int): ServiceWhy` |
@@ -987,19 +986,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareRequest.viewer` | val | `String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareRequest.title` | val | `String?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareRequest.allowMetered` | val | `Boolean` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning` | class | `class ShareSigning(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning()` | constructor | `ShareSigning(val credentials: BucketCredentials, val region: String, val host: String, val bucket: String, val prefix: String)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning.credentials` | val | `BucketCredentials` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning.region` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning.host` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning.bucket` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning.prefix` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareTools` | class | `class ShareTools(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareTools()` | constructor | `ShareTools(val writer: ShareWriter, val signing: ShareSigning)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareTools.writer` | val | `ShareWriter` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareTools.signing` | val | `ShareSigning` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareWriter` | fun interface | `interface ShareWriter` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareWriter.put` | fun | `fun put(name: String, bytes: ByteArray)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareFailed` | class | `class ShareFailed(...) : IOException("...")` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareFailed()` | constructor | `ShareFailed(val why: OpenWhy, val refused: CloudWhy? = null, val missing: List<String> = emptyList(), val damaged: List<String> = emptyList())` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareFailed.why` | val | `OpenWhy` |
@@ -1013,11 +999,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreated.link` | val | `ShareLink` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreated.record` | val | `ShareRecord` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreated.endMs` | val | `Long` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreator` | class | `class ShareCreator(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreator()` | constructor | `ShareCreator(private val reader: CloudReader, private val writer: ShareWriter, private val signing: ShareSigning, private val registrar: ShareRegistrar?, pri...` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreator.create` | fun | `fun create(request: ShareRequest, progress: (done: Int, total: Int) -> Unit = { _, _ -> }, stop: () -> Boolean = { false }): ShareCreated` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreator.fallBack` | fun | `fun fallBack(failed: ShareRegistrationFailed, request: ShareRequest, progress: (done: Int, total: Int) -> Unit = { _, _ -> }, stop: () -> Boolean = { false }...` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreator.CANCEL_WAIT_MS` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareExpiry.kt` | `ShareExpiry` | sealed interface | `interface ShareExpiry` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareExpiry.kt` | `ShareExpiry.durationMs` | val | `Long?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareExpiry.kt` | `ShareExpiry.allows` | fun | `fun allows(tier: ShareTier): Boolean` |
@@ -1030,17 +1011,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareExpiry.kt` | `ShareExpiry.minMinutes` | fun | `fun minMinutes(tier: ShareTier): Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareExpiry.kt` | `ShareExpiry.maxMinutes` | fun | `fun maxMinutes(tier: ShareTier): Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareExpiry.kt` | `ShareExpiry.custom` | fun | `fun custom(minutes: Long, tier: ShareTier): Custom?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders` | sealed interface | `interface ItemHeaders` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Salts` | class | `class Salts(...) : ItemHeaders` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Salts()` | constructor | `Salts(val original: ByteArray, val thumb: ByteArray?)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Salts.original` | val | `ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Salts.thumb` | val | `ByteArray?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Missing` | data object | `object Missing : ItemHeaders` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Damaged` | data object | `object Damaged : ItemHeaders` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemKeys` | class | `class ItemKeys internal constructor(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemKeys.original` | val | `ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemKeys.thumb` | val | `ByteArray?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemKeys.wipe` | fun | `fun wipe()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareId.kt` | `ShareId` | class | `class ShareId private constructor(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareId.kt` | `ShareId.hex` | val | `String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareId.kt` | `ShareId.objectName` | val | `String` |
@@ -1058,14 +1028,10 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareLink.kt` | `ShareLink.presigned` | fun | `fun presigned(viewer: String, s: ByteArray, id: ShareId, manifestUrl: String): ShareLink` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareLink.kt` | `ShareLink.service` | fun | `fun service(viewer: String, s: ByteArray, id: ShareId): ShareLink` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareLink.kt` | `ShareLink.parse` | fun | `fun parse(text: String): ShareLink?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareListUnreadable` | class | `class ShareListUnreadable : IOException("...")` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareListUnreadable()` | constructor | `ShareListUnreadable()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList` | class | `class ShareList(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList()` | constructor | `ShareList(private val file: File, private val keys: CloudKeys, stamp: String, private val sync: (FileOutputStream) -> Unit = { it.fd.sync() })` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList` | class | `class ShareList @SealedBucketInternal constructor(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList.unreadable` | fun | `fun unreadable(): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList.all` | fun | `fun all(): List<ShareRecord>` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList.liveCount` | fun | `fun liveCount(nowMs: Long): Int?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList.add` | fun | `fun add(record: ShareRecord)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList.startOver` | fun | `fun startOver()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList.markCancelled` | fun | `fun markCancelled(id: ShareId): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList.remove` | fun | `fun remove(id: ShareId): Boolean` |
@@ -1682,3 +1648,35 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `ChunkBucket.idOf` | fun | `fun idOf(source: BackupSource): String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreList.kt` | `RestoreList` | fun interface | `interface RestoreList` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreList.kt` | `RestoreList.entry` | fun | `fun entry(id: String): CloudEntry?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ServiceRegistrar.kt` | `ServiceRegistrar()` | constructor | `ServiceRegistrar(private val gateway: ShareDoor, private val log: CoreLog = CoreLog.None)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning` | class | `class ShareSigning(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning()` | constructor | `ShareSigning(val credentials: BucketCredentials, val region: String, val host: String, val bucket: String, val prefix: String)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning.credentials` | val | `BucketCredentials` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning.region` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning.host` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning.bucket` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareSigning.prefix` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareTools` | class | `class ShareTools(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareTools()` | constructor | `ShareTools(val writer: ShareWriter, val signing: ShareSigning)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareTools.writer` | val | `ShareWriter` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareTools.signing` | val | `ShareSigning` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareWriter` | fun interface | `interface ShareWriter` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareWriter.put` | fun | `fun put(name: String, bytes: ByteArray)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreator` | class | `class ShareCreator(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreator()` | constructor | `ShareCreator(private val reader: CloudReader, private val writer: ShareWriter, private val signing: ShareSigning, private val registrar: ShareRegistrar?, pri...` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreator.create` | fun | `fun create(request: ShareRequest, progress: (done: Int, total: Int) -> Unit = { _, _ -> }, stop: () -> Boolean = { false }): ShareCreated` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreator.fallBack` | fun | `fun fallBack(failed: ShareRegistrationFailed, request: ShareRequest, progress: (done: Int, total: Int) -> Unit = { _, _ -> }, stop: () -> Boolean = { false }...` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareCreator.kt` | `ShareCreator.CANCEL_WAIT_MS` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders` | sealed interface | `interface ItemHeaders` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Salts` | class | `class Salts(...) : ItemHeaders` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Salts()` | constructor | `Salts(val original: ByteArray, val thumb: ByteArray?)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Salts.original` | val | `ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Salts.thumb` | val | `ByteArray?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Missing` | data object | `object Missing : ItemHeaders` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemHeaders.Damaged` | data object | `object Damaged : ItemHeaders` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemKeys` | class | `class ItemKeys internal constructor(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemKeys.original` | val | `ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemKeys.thumb` | val | `ByteArray?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareHeaders.kt` | `ItemKeys.wipe` | fun | `fun wipe()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList()` | constructor | `ShareList(private val file: File, private val keys: CloudKeys, stamp: String, private val sync: (FileOutputStream) -> Unit = { it.fd.sync() })` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/share/ShareList.kt` | `ShareList.add` | fun | `fun add(record: ShareRecord)` |
