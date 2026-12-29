@@ -13,6 +13,10 @@ node tools/b2-check/check.mjs --env ~/markLab/gallery/tmp/b2.env --dry-run
 node tools/b2-check/check.mjs --env ~/markLab/gallery/tmp/b2.env --report ~/markLab/gallery/tmp/b2-report.md
 ```
 
+The key must be for the whole bucket, not restricted to one name prefix (the check writes under `check-<12 hex>/` at the
+bucket's root), with `listFiles`, `readFiles`, `writeFiles` and `deleteFiles`. Without `deleteFiles` the checks still run,
+but the cleanup cannot remove the versions it made.
+
 The env file holds five lines (blank lines, `#` comments, `export` and quotes are allowed):
 
 ```
@@ -51,8 +55,11 @@ Exit codes: 0 when nothing failed (UNCONFIRMED does not fail), 1 a FAIL, 2 refus
   (only when a code is a plain word), a few named headers, the ETag form (never the ETag), timings and verdicts.
 - The cleanup runs after every run: after a check that threw, after a guard that stopped the run, and after Ctrl-C (a second
   Ctrl-C stops the cleanup and prints the `--cleanup` command). It aborts every open multipart upload and deletes every
-  version and delete marker under the prefix. Then it shows from ListObjectVersions, ListMultipartUploads and ListObjectsV2
-  that the prefix is empty.
+  version and delete marker under the prefix: those the listings show and those the run noted itself (the
+  `x-amz-version-id` of each write and delete marker, the id of each upload begun), so a refused ListObjectVersions does not
+  leave them. Then it shows from ListObjectVersions, ListMultipartUploads and ListObjectsV2 that the prefix is empty. A
+  listing that is refused makes the cleanup UNCONFIRMED and names that listing.
+- A 500 or 503 (B2's `503 SlowDown`) is sent once more after its `Retry-After` (at most 5 s), and the line says so.
 
 ## The checks
 
@@ -65,20 +72,21 @@ Assertions set the verdict. Records are only reported.
 | 3 | payload-hash | after a PUT with the right hash works, a PUT with a wrong `x-amz-content-sha256` is refused | its status and error code |
 | 4 | range | `bytes=10-99` and `bytes=100-` give 206, the exact Content-Range and the right bytes; no Range gives 200 | a range past the end |
 | 5 | presign | a 1-hour link gives 200; the same link plus an unsigned Range gives 206 and the exact Content-Range; a 7-day link (604800) works; a 2-second link works at once and is refused 4 s later | 604801 and 2592000 (B2's real maximum), B2's clock |
-| 6 | cors | (informational) the presigned ranged GET is 206, a missing object 404, a bad signature 403, the listing 200 | every `access-control-*` header on the preflight, the presigned GET, both errors and the listing; whether a page can read Content-Range |
+| 6 | cors | (informational) when CORS headers come back, a page can read Content-Range of a presigned ranged GET and the preflight allows the library's headers | the status and every `access-control-*` header of the preflight, the presigned ranged GET, a missing object, a bad signature and the listing |
 | 7 | multipart | parts of 5 MiB and 100 KiB: ListParts sizes, the joined length (5 MiB + 100 KiB), a read across the boundary (206, exact); a second upload is listed alone under the prefix, then aborted (204) and gone | the ETag form (`-2 suffix` or not) |
 | 8 | misc | Content-Type comes back as `application/octet-stream` | `If-None-Match: *` over an existing name (the app does not use it); the `Date` skew |
 | 9 | versions | a DELETE by name hides: ListObjectsV2 no longer shows the name, ListObjectVersions still has its version | the delete markers |
 | - | cleanup | the prefix is empty afterwards | what was removed |
 
 UNCONFIRMED means the check could not tell. For example, its own test object could not be uploaded, a 2-second link was
-refused at once, the server clock is 2 s or more behind so a link may not have ended yet, or check 6 got no CORS headers at
-all. No CORS headers is the expected result while the bucket has no CORS rule. Check 6 fails only when CORS headers come
+refused at once, the server clock is 2 s or more behind so a link may not have ended yet, a listing was refused, or check 6
+got no CORS headers at all (or no 206 for its ranged GET). No CORS headers is the expected result while the bucket has no CORS rule. Check 6 fails only when CORS headers come
 back but a page still could not use them: Content-Range not exposed, or the preflight not allowing `range`,
 `authorization`, `x-amz-date` and `x-amz-content-sha256`.
 
-If the key has no `deleteFiles`, the cleanup fails with plain words. It says how many versions remain and which prefix to
-remove (in the Backblaze website, or with `--cleanup` and a key that has `deleteFiles`).
+If a DELETE of a version is refused with 403 (the key has no `deleteFiles`, or the bucket has object lock), the cleanup
+fails with plain words. It says how many versions remain and which prefix to remove (in the Backblaze website, or with
+`--cleanup` and a key that has `deleteFiles`).
 
 ## Does deleting a key end its links?
 
@@ -110,4 +118,5 @@ The tests make no network connection: every socket, name lookup and `fetch` is r
 `test/fake-b2.mjs`, an in-process B2 reached through its own transport. It checks SigV4 from what arrived (its header-form
 check is copied from `web/test/fake-s3.mjs` and taught payload hashes, and its presigned check is that fake's own). It keeps
 versions and delete markers, does multipart and CORS, and has fault switches for each way B2 might misbehave. The fake keys
-are made at runtime.
+are made at runtime. One test runs the whole check through the real `node:https` transport, with `https.request` handing
+each request to the fake.

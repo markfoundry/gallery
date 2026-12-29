@@ -15,7 +15,7 @@ export const auth = {
   async run(ctx, f) {
     const own = await list(ctx, [['prefix', ctx.prefix]]);
     f.note(`ListObjectsV2 of the check prefix, max-keys 1: ${desc(own)}${own.status === 200 ? `, ${blocks(own.body, 'Contents').length} keys` : ''}`);
-    f.expect(own.status === 200, `listing the check prefix answered ${desc(own)}, not 200: the key cannot list (or sign) here`);
+    f.expect(own.status === 200, `listing the check prefix answered ${desc(own)}, not 200: the key cannot list (or sign) here; it must be a key for the whole bucket (not one name prefix) with listFiles, readFiles, writeFiles and deleteFiles`);
     const root = await list(ctx);
     const can = root.status === 200;
     f.note(`ListObjectsV2 of the bucket root, max-keys 1: ${desc(root)} (names are not shown)`);

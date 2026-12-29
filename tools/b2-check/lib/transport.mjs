@@ -41,7 +41,7 @@ export function httpsTransport({ timeoutMs = 60_000 } = {}) {
           else chunks.push(c);
         });
         res.on('end', () => resolve({ status: res.statusCode, headers: { ...res.headers }, body: Buffer.concat(chunks) }));
-        res.on('error', (e) => reject(new Error(`the answer broke off (${e.code ?? 'error'})`)));
+        res.on('error', (e) => reject(signal?.aborted ? new Stopped('stopped') : new Error(`the answer broke off (${e.code ?? 'error'})`)));
       });
       req.on('timeout', () => req.destroy(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })));
       req.on('error', (e) => reject(signal?.aborted ? new Stopped('stopped') : new Error(`the request failed (${e.code ?? 'network error'})`)));

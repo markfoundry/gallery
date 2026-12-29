@@ -48,7 +48,8 @@ export const presign = {
       const late = await fetchLink(short);
       f.note(`the same 2-second link 4 s later: ${desc(late)}`);
       ending = late.status === 200 ? 'still answered' : `refused ${late.status} ${codeOf(late)}`;
-      if (late.status === 200 && (skew === null || Math.abs(skew) >= 2)) f.unsure(`a 2-second link still answered 4 s later, but B2's clock is ${skew ?? 'an unknown number of'} s off, so it may not have ended yet`);
+      // Only a server clock that is behind can make a link that ended look alive.
+      if (late.status === 200 && (skew === null || skew <= -2)) f.unsure(`a 2-second link still answered 4 s later, but B2's clock is ${skew === null ? 'unknown' : `${-skew} s behind`}, so it may not have ended yet`);
       else f.expect(late.status !== 200, 'a 2-second link still answered 4 s later: B2 does not end presigned links on time');
     }
     return `1 hour and 7 days work, an unsigned Range gives 206; 604801: ${lives[604801]}; 2592000: ${lives[2592000]}; an ended link: ${ending}`;
@@ -57,7 +58,10 @@ export const presign = {
 
 const ASKED = ['range', 'authorization', 'x-amz-date', 'x-amz-content-sha256'];
 
-/** 6 (informational): which access-control headers come back on a preflight, a presigned ranged GET, two errors and a listing. */
+/**
+ * 6 (informational): which access-control headers come back on a preflight, a presigned ranged GET, two errors and a listing.
+ * The statuses are records; only headers that come back and still leave a page unable to read Content-Range fail it.
+ */
 export const cors = {
   id: 6,
   name: 'cors',
@@ -75,10 +79,6 @@ export const cors = {
     const listing = await ctx.client.request({ method: 'GET', query: [['list-type', '2'], ['prefix', ctx.prefix], ['max-keys', '1']], unsigned: origin });
     const answers = { 'preflight OPTIONS': pre, 'presigned GET with Range': get, 'GET of a missing object': missing, 'presigned GET with a bad signature': bad, 'ListObjectsV2': listing };
     for (const [what, r] of Object.entries(answers)) f.note(`${what}: ${desc(r)}; ${corsWords(r)}`);
-    f.expect(get.status === 206, `the presigned ranged GET answered ${get.status}, not 206`);
-    f.expect(missing.status === 404, `the GET of a missing object answered ${missing.status}, not 404`);
-    f.expect(bad.status === 403, `the GET with a bad signature answered ${bad.status}, not 403`);
-    f.expect(listing.status === 200, `the listing answered ${listing.status}, not 200`);
     const any = Object.values(answers).some((r) => corsWords(r) !== 'no CORS headers');
     const exposed = words(get.headers['access-control-expose-headers']);
     const readable = allowsOrigin(get, ctx.origin) && (exposed.includes('content-range') || exposed.includes('*'));
@@ -88,6 +88,7 @@ export const cors = {
     const facts = `preflight ${preflightOk ? 'allows' : 'does not allow'} the library's headers; error answers ${errorsCarry ? 'carry' : 'do not carry'} CORS headers; the listing is ${allowsOrigin(listing, ctx.origin) ? '' : 'not '}readable by a page`;
     f.note(`a browser on ${ctx.origin} could ${readable ? '' : 'not '}read Content-Range of the presigned ranged GET`);
     if (!any) f.unsure(`no CORS headers came back (expected with no CORS rule on the bucket): a page on ${ctx.origin} could read none of these answers`);
+    else if (get.status !== 206) f.unsure(`the presigned ranged GET answered ${get.status}, not 206, so whether a page could read its Content-Range cannot be told`);
     else f.expect(readable && preflightOk, `CORS headers came back, but ${readable ? 'the preflight does not allow the library headers' : 'a page could not read Content-Range of a presigned ranged GET'}; ${facts}`);
     return `a page on ${ctx.origin} can read Content-Range of a presigned ranged GET; ${facts}`;
   },
