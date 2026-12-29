@@ -1,0 +1,33 @@
+package com.markfoundry.gallery.backup.cloud.share
+
+import com.markfoundry.gallery.backup.cloud.CloudCryptoException
+import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.CloudSeal
+
+/**
+ * Kind 5, the share manifest (docs/WEB_SHARING.md section 3): the container of a segment (chunks of 64 KiB, a fresh salt every write), named by its
+ * [ShareId], and sealed with a link's own 32 random bytes `S`, **never with the master key**: `K_s = HKDF(S, salt, "gcb1/obj" || 0x05 || id32)`.
+ */
+internal object ShareSeal {
+    /** The most a manifest's plaintext may be. */
+    const val MAX_PLAIN = 8 * 1024 * 1024
+    const val S_BYTES = 32
+
+    /** The length of a manifest of [MAX_PLAIN] bytes. */
+    val MAX_OBJECT: Long = CloudFormat.objectLength(CloudFormat.KIND_SHARE, MAX_PLAIN.toLong())
+
+    fun seal(s: ByteArray, id: ShareId, plain: ByteArray): ByteArray {
+        require(s.size == S_BYTES && plain.size <= MAX_PLAIN)
+        return CloudSeal.seal(s, CloudFormat.KIND_SHARE, id.id32(), plain)
+    }
+
+    /**
+     * The plaintext of the manifest [id] opened with [s]. [CloudCryptoException] for anything else: another kind or exponent, another name or `S`, a cut,
+     * reordered or changed chunk, a wrong flag, or an object longer than the biggest manifest (refused before anything is opened).
+     */
+    fun open(s: ByteArray, id: ShareId, bytes: ByteArray): ByteArray {
+        if (s.size != S_BYTES) throw CloudCryptoException("not a link's key")
+        if (bytes.size > MAX_OBJECT) throw CloudCryptoException("longer than a share manifest can be")
+        return CloudSeal.open(s, CloudFormat.KIND_SHARE, id.id32(), bytes)
+    }
+}

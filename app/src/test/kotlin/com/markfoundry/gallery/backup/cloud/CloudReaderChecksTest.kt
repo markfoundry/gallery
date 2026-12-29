@@ -86,6 +86,24 @@ class CloudReaderChecksTest {
     }
 
     @Test
+    fun shareManifestsUnderSAreNeitherListedNorReadNorStrays() {
+        val a = phone.add(1, size = 300)
+        engine().run(listOf(a))
+        // Manifests of links (docs/WEB_SHARING.md section 3) sit beside o/, t/ and x/; a version 1 reader never lists that folder.
+        for (n in 1..3) rig.server.objects["s/" + "%032x".format(n)] = rig.server.objects.getValue("o/" + rig.idOf(a))
+        rig.server.objects["s/readme"] = Stored(ByteArray(3), emptyMap())
+        rig.nowMs += 8 * day
+        rig.server.requests.clear()
+        val target = rig.target()
+        engine(target).run(emptyList())
+        assertTrue("the weekly check ran", rig.server.requests.any { it.param("prefix") == "o%2F" })
+        assertEquals(BucketBackupTarget.Strays(segments = 0, objects = 0, thumbnails = 0), target.strays)
+        assertTrue("s/ is never listed or read: ${rig.server.requests}", rig.server.requests.none { it.key.startsWith("s/") || it.param("prefix")?.startsWith("s") == true })
+        assertEquals(listOf(rig.idOf(a)), rig.indexEntries().map { it.id })
+        assertEquals(0, target.damagedCount())
+    }
+
+    @Test
     fun aHeadReadThatSaysAnotherTotalThanTheObjectsOwnLengthIsNotReadAsTheObject() {
         val a = phone.add(1, size = 300)
         engine().run(listOf(a))

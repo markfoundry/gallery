@@ -1,0 +1,191 @@
+package com.markfoundry.gallery.backup.cloud.share
+
+import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudErrors
+import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.library.ChunkRefused
+import com.markfoundry.gallery.backup.cloud.library.CloudReader
+import com.markfoundry.gallery.backup.cloud.library.OpenWhy
+import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.net.BucketCredentials
+import com.markfoundry.gallery.net.SigV4
+import java.io.IOException
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+
+/** What a link is made of: the chosen items (index entries, in the order chosen), how long it works, its tier, the viewer's origin ([com.markfoundry.gallery.net.ShareAddress.viewer]) and an optional title. */
+class ShareRequest(
+    val items: List<CloudEntry>,
+    val expiry: ShareExpiry,
+    val tier: ShareTier,
+    val viewer: String,
+    val title: String? = null,
+    /** The owner's tap for mobile data (as the library asks it); without it, a link is not made on mobile data. */
+    val allowMetered: Boolean = false,
+)
+
+/**
+ * What tier 1 presigns with: the destination's signing key, region and address as the gateway sends a request (`host` is
+ * [com.markfoundry.gallery.net.BucketPolicy.hostHeader], [prefix] the folder prefix). [toString] says nothing.
+ */
+class ShareSigning(val credentials: BucketCredentials, val region: String, val host: String, val bucket: String, val prefix: String) {
+    override fun toString(): String = "ShareSigning(hidden)"
+}
+
+/** The one write a link makes: the manifest's `PUT` (the app gives the destination's own client, `S3Client.put`). */
+fun interface ShareWriter {
+    @Throws(IOException::class)
+    fun put(name: String, bytes: ByteArray)
+}
+
+/**
+ * Why a link was not made, in the library's words ([OpenWhy]): the bucket refused ([refused]), could not be reached, answered ranged reads wrongly, the
+ * phone is offline or on mobile data without the tap, a stop ([OpenWhy.CLOSED]), or some items cannot be shared: [missing] (not in the bucket) and [damaged]
+ * (not an original of ours, or not the length the list says), by id.
+ */
+class ShareFailed(val why: OpenWhy, val refused: CloudWhy? = null, val missing: List<String> = emptyList(), val damaged: List<String> = emptyList()) : IOException("the link was not made: $why")
+
+/** The share service did not take a tier 2 link ([id]; its `S` is wiped). Offer a tier 1 link instead ([ShareCreator.fallBack]), never silently. */
+class ShareRegistrationFailed internal constructor(val id: ShareId, cause: Throwable) : IOException("the share service did not take the link", cause)
+
+/** A link that was made: its [link], the [record] for the list, and the exact moment it stops working ([endMs], 0: never) for the sheet's line. */
+class ShareCreated(val link: ShareLink, val record: ShareRecord, val endMs: Long)
+
+/**
+ * Makes a link (docs/WEB_SHARING.md sections 3, 4 and 7): checks the repository once a session, reads the items' header salts ([ShareHeaders], six at a
+ * time), derives `K_o` and `K_t`, (tier 1) presigns `s/<shareId>`, `o/<id>` and `t/<id>` for the one same moment, builds and seals the manifest with a fresh
+ * `S`, `PUT`s `s/<shareId>`, and (tier 2) registers the share. Blocking: off the main thread. A [stop] (or a closed session) ends it cleanly at the next
+ * step, as [ShareFailed] of [OpenWhy.CLOSED]: before the `PUT` nothing is written; after it, at worst a stray `s/` object that no link names; a stop after
+ * the registration cancels it again (best effort). A tier 1 link makes no request to anyone but the bucket.
+ */
+class ShareCreator(
+    private val reader: CloudReader,
+    private val writer: ShareWriter,
+    private val signing: ShareSigning,
+    /** The share service, for tier 2 (null: only tier 1). */
+    private val registrar: ShareRegistrar?,
+    /** The clock links are signed and dated with (the gateway's, which a bucket's own time corrects). */
+    private val now: () -> Long,
+    private val rng: (Int) -> ByteArray,
+) {
+    fun create(request: ShareRequest, stop: () -> Boolean = { false }): ShareCreated {
+        val items = request.items.distinctBy { it.id }
+        require(items.size in 1..ShareManifest.MAX_ITEMS) { "1 to 500 items" }
+        require(request.expiry.allows(request.tier)) { "that time is not for this tier" }
+        require(request.tier == ShareTier.PRESIGNED || registrar != null) { "no share service" }
+        val stopped = { stop() || reader.closed }
+        reader.gate(request.allowMetered)?.let { throw ShareFailed(it) }
+        reader.checkRefusal()?.let { (why, refused) -> throw ShareFailed(why, refused) }
+        val reads = reader.newReads(stopped)
+        val salts = try {
+            ShareHeaders.read(reads, items, stopped)
+        } catch (e: IOException) {
+            throw failure(e)
+        } finally {
+            reads.cancel()
+        }
+        val missing = items.filter { salts[it.id] === ItemHeaders.Missing }.map { it.id }
+        val damaged = items.filter { salts[it.id] === ItemHeaders.Damaged }.map { it.id }
+        if (missing.isNotEmpty() || damaged.isNotEmpty()) throw ShareFailed(if (missing.isNotEmpty()) OpenWhy.MISSING else OpenWhy.DAMAGED, missing = missing, damaged = damaged)
+        if (stopped()) throw ShareFailed(OpenWhy.CLOSED)
+        val id = ShareId.random(rng)
+        // Wiped when this ends, made or not: the link and the record keep their own copies.
+        val s = rng(ShareSeal.S_BYTES).also { require(it.size == ShareSeal.S_BYTES) }
+        try {
+            return make(request, items, salts, id, s, stopped)
+        } catch (e: ShareRegistrationFailed) {
+            throw e
+        } catch (e: IOException) {
+            // A session closed under the keys, a PUT that failed: in the library's words.
+            throw failure(e)
+        } finally {
+            s.fill(0)
+        }
+    }
+
+    /**
+     * The tier 1 link offered after [failed] (docs/WEB_SHARING.md section 7): a **new** share id and `S` (the failed `S` was wiped), and a best-effort cancel
+     * of the failed id, since a registration whose answer was lost may have been made. [request] must be tier 1.
+     */
+    fun fallBack(failed: ShareRegistrationFailed, request: ShareRequest, stop: () -> Boolean = { false }): ShareCreated {
+        require(request.tier == ShareTier.PRESIGNED)
+        try {
+            registrar?.cancel(failed.id)
+        } catch (e: IOException) {
+            Log.w(TAG, "fallBack: the failed share could not be cancelled, ${e.javaClass.simpleName}")
+        }
+        return create(request, stop)
+    }
+
+    private fun make(request: ShareRequest, items: List<CloudEntry>, salts: Map<String, ItemHeaders>, id: ShareId, s: ByteArray, stopped: () -> Boolean): ShareCreated {
+        // One moment for every address and for the manifest's own times, to the second (a signature's date has no milliseconds).
+        val at = ShareExpiry.second(now())
+        val endMs = request.expiry.endMs(at)
+        val life = (request.expiry.durationMs ?: 0L) / 1000
+        val amzDate = STAMP.format(Instant.ofEpochMilli(at))
+        fun url(name: String) = SigV4.presign(signing.credentials, signing.region, signing.host, signing.bucket, signing.prefix + name, amzDate, life).url
+        val presigned = request.tier == ShareTier.PRESIGNED
+        val manifest = reader.withKeys { keys -> manifest(items, salts, keys, at, endMs, request.title, if (presigned) ::url else null) }
+        val sealed = try {
+            ShareSeal.seal(s, id, manifest.toBytes())
+        } finally {
+            manifest.wipe()
+        }
+        if (stopped()) throw ShareFailed(OpenWhy.CLOSED)
+        writer.put(id.objectName, sealed)
+        // From here a stop leaves a stray s/ object: never read, never named by a link that was shown.
+        if (stopped()) throw ShareFailed(OpenWhy.CLOSED)
+        val link = if (presigned) ShareLink.presigned(request.viewer, s, id, url(id.objectName)) else register(request.viewer, s, id, endMs, items, salts, stopped)
+        val photos = items.count { !it.mime.startsWith("video/") }
+        val record = ShareRecord(id, s, request.tier, at, endMs, photos, items.size - photos, link.text, registrar?.host?.takeIf { !presigned })
+        Log.i(TAG, "create: tier ${request.tier.number}, ${items.size} items")
+        return ShareCreated(link, record, endMs)
+    }
+
+    private fun register(viewer: String, s: ByteArray, id: ShareId, endMs: Long, items: List<CloudEntry>, salts: Map<String, ItemHeaders>, stopped: () -> Boolean): ShareLink {
+        val service = registrar!!
+        val keys = listOf(id.objectName) + items.flatMap { e -> listOfNotNull("o/${e.id}", "t/${e.id}".takeIf { (salts[e.id] as ItemHeaders.Salts).thumb != null }) }
+        try {
+            service.register(id, endMs, keys)
+        } catch (e: IOException) {
+            s.fill(0)
+            throw ShareRegistrationFailed(id, e)
+        }
+        if (stopped()) {
+            try {
+                service.cancel(id)
+            } catch (e: IOException) {
+                Log.w(TAG, "register: a share made under a stop could not be cancelled, ${e.javaClass.simpleName}")
+            }
+            throw ShareFailed(OpenWhy.CLOSED)
+        }
+        return ShareLink.service(viewer, s, id)
+    }
+
+    /** The manifest of [items]: what the viewer shows of each (never its folder) and its keys, made inside the session's key lock and wiped once sealed. */
+    private fun manifest(items: List<CloudEntry>, salts: Map<String, ItemHeaders>, keys: CloudKeys, at: Long, endMs: Long, title: String?, url: ((String) -> String)?): ShareManifest {
+        val list = items.map { e ->
+            val salt = salts[e.id] as ItemHeaders.Salts
+            val k = ShareHeaders.keys(keys, CloudKeys.fromHex(e.id)!!, salt)
+            ShareManifest.Item(
+                e.id, e.name, e.mime, e.size, e.width, e.height, e.takenMs, k.original, k.thumb,
+                url?.let { ShareManifest.Urls(it("o/${e.id}"), k.thumb?.let { _ -> it("t/${e.id}") }) },
+            )
+        }
+        return ShareManifest(at, endMs, title, list)
+    }
+
+    private fun failure(e: IOException): ShareFailed = when (e) {
+        is ShareFailed -> e
+        is ChunkRefused -> ShareFailed(e.why, e.refused)
+        // The writer's errors come straight from its client: classified as a reader's are (a refused key, the consent, the clock).
+        else -> CloudReader.reasonOf(CloudErrors.classify(e), reader.closed).let { (why, refused) -> ShareFailed(why, refused) }
+    }
+
+    private companion object {
+        const val TAG = "ShareCreator"
+        val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
+    }
+}

@@ -55,20 +55,62 @@ object SigV4 {
             append(signedHeaders).append('\n')
             append(payloadSha256)
         }
-        val day = amzDate.substring(0, 8)
-        val scope = "$day/$region/$service/aws4_request"
-        val stringToSign = "$ALGORITHM\n$amzDate\n$scope\n${sha256Hex(canonical.toByteArray(StandardCharsets.UTF_8))}"
-        var key = hmac(("AWS4" + credentials.secret).toByteArray(StandardCharsets.UTF_8), day)
-        key = hmac(key, region)
-        key = hmac(key, service)
-        key = hmac(key, "aws4_request")
-        val signature = hex(hmac(key, stringToSign))
-        key.fill(0)
+        val scope = scope(amzDate, region, service)
+        val signature = signature(credentials, amzDate, region, service, canonical)
         val out = LinkedHashMap<String, String>()
         out["x-amz-date"] = amzDate
         out["x-amz-content-sha256"] = payloadSha256
         out["Authorization"] = "$ALGORITHM Credential=${credentials.keyId}/$scope, SignedHeaders=$signedHeaders, Signature=$signature"
         return Signed(out, signedHeaders, signature)
+    }
+
+    /** A presigned address and its signature (kept for the tests). */
+    class Presigned(val url: String, val signature: String)
+
+    /** The longest a presigned address may live: seven days, the S3 limit. */
+    const val MAX_EXPIRES_S = 604_800L
+
+    /**
+     * Query-string signing for S3, a presigned address (docs/WEB_SHARING.md section 4): **path style** (`https://<host>/<bucket>/<key>`), the one signed header
+     * `host`, the payload `UNSIGNED-PAYLOAD`, valid for [expiresSeconds] (1 to [MAX_EXPIRES_S]; anything else is refused) from [amzDate]. Pure: nothing is sent.
+     * `Range` is not signed, so the address answers ranged reads. [host] is the `Host` value ([BucketPolicy.hostHeader]); [key] is the raw object key.
+     */
+    fun presign(credentials: BucketCredentials, region: String, host: String, bucket: String, key: String, amzDate: String, expiresSeconds: Long): Presigned =
+        presignPath(credentials, region, host, "/$bucket/$key", amzDate, expiresSeconds)
+
+    /** [presign] for any raw [path] starting with `/`: the documentation's own example is of the virtual-host form. */
+    internal fun presignPath(credentials: BucketCredentials, region: String, host: String, path: String, amzDate: String, expiresSeconds: Long, method: String = "GET"): Presigned {
+        require(expiresSeconds in 1..MAX_EXPIRES_S) { "a presigned address lives 1 second to 7 days" }
+        require(path.startsWith("/")) { "a path starts with /" }
+        val query = listOf(
+            "X-Amz-Algorithm" to ALGORITHM,
+            "X-Amz-Credential" to "${credentials.keyId}/${scope(amzDate, region, "s3")}",
+            "X-Amz-Date" to amzDate,
+            "X-Amz-Expires" to expiresSeconds.toString(),
+            "X-Amz-SignedHeaders" to "host",
+        )
+        val signed = canonicalQuery(query)
+        val canonical = "$method\n${encodePath(path)}\n$signed\nhost:${host.trim()}\n\nhost\n$UNSIGNED_PAYLOAD"
+        val signature = signature(credentials, amzDate, region, "s3", canonical)
+        // The query as it was signed, then the signature: the address carries exactly the encoded text that went into the canonical request.
+        return Presigned("https://$host${encodePath(path)}?$signed&X-Amz-Signature=$signature", signature)
+    }
+
+    const val UNSIGNED_PAYLOAD = "UNSIGNED-PAYLOAD"
+
+    private fun scope(amzDate: String, region: String, service: String): String {
+        require(amzDate.length == 16 && amzDate[8] == 'T' && amzDate.endsWith("Z")) { "bad date" }
+        return "${amzDate.substring(0, 8)}/$region/$service/aws4_request"
+    }
+
+    /** The hex signature of [canonical] (a canonical request) for [amzDate] in [region] and [service]; the signing key is wiped after. */
+    private fun signature(credentials: BucketCredentials, amzDate: String, region: String, service: String, canonical: String): String {
+        val day = amzDate.substring(0, 8)
+        val stringToSign = "$ALGORITHM\n$amzDate\n${scope(amzDate, region, service)}\n${sha256Hex(canonical.toByteArray(StandardCharsets.UTF_8))}"
+        val seed = ("AWS4" + credentials.secret).toByteArray(StandardCharsets.UTF_8)
+        var key = hmac(seed, day).also { seed.fill(0) }
+        for (part in listOf(region, service, "aws4_request")) key = hmac(key, part).also { key.fill(0) }
+        return hex(hmac(key, stringToSign)).also { key.fill(0) }
     }
 
     /** The path as it is sent and signed: every byte but `A-Za-z0-9-._~` and `/` is `%XX`. */
