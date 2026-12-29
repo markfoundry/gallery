@@ -96,6 +96,45 @@ Port order: `plan.rs`, `slots.rs`, `state.rs`, `journal.rs`, `content_ids.rs`, `
 
 Port order: `segments.rs`, `index.rs`, `merge.rs`, `rows.rs`, `thumbs.rs`, `chunks.rs`, `originals.rs`, `reader.rs`, `visit.rs`.
 
+As landed (feat/rust-s4):
+
+- `library::chunks::ChunkError` is a flat enum (`Damaged`, `Missing`, `NoRoom { need_bytes }`, `Offline`, `NeedsMetered`,
+  `Unreachable`, `BadAnswers`, `Refused(CloudWhy)`, `Closed`); `error.rs` is unchanged. A 416 from S1's client is `Damaged`, as
+  in Kotlin.
+- Every bucket read goes through `library::reader::ObjectReads` (`list_page`, `get_limited`, `get_ranged`: Kotlin's
+  `BucketReads`), implemented by S1's `S3Client`. `MakeReads` makes a client on a door of its own for each part that needs one (a
+  video, a thumbnail strip), cancelled with that client's `Cancel`.
+- `CloudReader::new(ReaderParts { make, master, code, stamp, target_id, link, lost_ids, log })`, built by S2's
+  `Repository::reader`. `check()` reads `repo.json` (4,096 bytes at most; a marker newer than format 1 is `NewerFormat`), then `k`;
+  a missing `k` is `Ok { key_object_missing: true }`. The code is wiped once the answer is final, and `close()` never waits for a
+  key in use.
+- `LibraryIndex::visit(allow_metered, progress, partial) -> Visit` keeps Kotlin's listing guards (1,000 a page, 10,000 segments,
+  20,000 listed, 1,000 pages, a 1,024-byte token, a token seen before ends the listing), 4 fetch lanes, and up to 64 MB of
+  segments in memory when the phone is too full to keep them.
+- `LibraryRows` is packed (Kotlin `PackedRows`): columns behind one `Arc` and a flags column, read by row number (`id(i)`,
+  `size_bytes(i)`, `is_video(i)`, `on_phone(i)`) and `index_of(id) -> i64` (-1 when absent). It holds no `Vec<LibraryRow>`.
+- The saved list keeps Kotlin's names and bytes under `Host.keep`: `cloud-library/x/<name>`, `cloud-library/list.json` (Android's
+  field order), and `cloud-library/stamp`. A phone that updates keeps its saved list.
+- `LibraryVisit::with_parts(parts, clock, log)` takes the `LibraryParts` trait (Kotlin's internal `libraryParts`), so its tests
+  run over fakes. `LibraryVisit::new(repo, host)` builds the package's parts over `Repository`, `ThumbStore` and `CloudOriginals`.
+- Test reads: `testkit::s4::mem_reads` is S1's client on a MemBucket door with `TRIES` (2) tries. A fault meant to fail one read
+  is injected `TRIES` times.
+
+Not ported (S4):
+
+- Phone marks: `PhoneMarks` (`is_here_cheaply`, `place`) waits for S5's `LocalMatch`. Until then, the package's parts return
+  none, so no row says it is on this phone.
+- `LazyVideo` (a video that outlives its session) and the share half of `LibraryVisit` (`ShareMaker`, which is S5's share).
+- Reads through S2's `SealedStore`: saved copies, kept heads, `headAgain` and `HeadMayBeOld`. Also `onPhone` for thumbnails
+  and originals.
+- Interrupting the player's thread: Rust threads cannot be interrupted, so the host closes the handle instead.
+- The 4 GiB synthetic-object tests: no out-of-order chunk sealer is in the test crate. Two swapped chunks and the window
+  arithmetic past 2^32 stand in.
+- The MemBucket quirks `listEmptyForever` and `onRequest`: the tests that used them use an injected 404 or an `ObjectReads`
+  wrapper instead.
+- The package's parts (`LibraryVisit::new`) have no test of their own: they need `PhoneSide` and `Ledger` fakes, and S5 is
+  changing `PhoneSide`.
+
 ### S5, restore and share
 
 | Kotlin | Lines | Rust |
@@ -289,6 +328,7 @@ tests, so a backup written by one is read by the other in both directions.
 
 ## 10. Known rough edges for the streams
 
-- `library::chunks::ChunkError` is a struct; UniFFI errors are enums, so S4 turns it into one before the ffi step.
-- `Cancel` keeps the doors it watches until it is cancelled or dropped; a long library visit may want `Weak` doors (S4's call).
+- `library::chunks::ChunkError` is a flat enum (S4, section 2), ready for UniFFI.
+- `Cancel` keeps the doors it watches until it is cancelled or dropped. S4 kept strong doors: each client of a library session
+  has a `Cancel` of its own, and the session lets go of a cancelled one at its next `new_reads`.
 - The UniFFI fit of the ports is checked by inspection, not yet compiled through `uniffi` (the ffi step).
