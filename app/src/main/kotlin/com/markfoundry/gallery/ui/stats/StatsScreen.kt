@@ -142,7 +142,7 @@ private fun TotalsCard(s: LibraryStats, onSlice: (StatsSlice) -> Unit, onLargeFi
             onClick = if (t.videos > 0) ({ onSlice(StatsSlice.Videos) }) else null,
         )
         ValueRow(
-            "Size", SizeFormat.bytes(t.bytes), "They take ${CleanupFormat.spokenSize(t.bytes)}" + if (t.bytes > 0) ". Opens large files" else "",
+            "Size", SizeFormat.bytes(t.bytes), "They take ${CleanupFormat.spokenSize(t.bytes)}",
             supporting = "Photos ${SizeFormat.bytes(t.photoBytes)}, videos ${SizeFormat.bytes(t.videoBytes)}",
             onClick = if (t.bytes > 0) onLargeFiles else null,
             onClickLabel = "Open large files",

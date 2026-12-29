@@ -88,7 +88,7 @@ fun StatsEntry(
                     calendarYear = calendarYear,
                     onCalendarYear = { calendarYear = it },
                     onSlice = ::push,
-                    onLargeFiles = { onOpenRoute(Route.cleanup(CleanupKind.LARGE)) },
+                    onLargeFiles = { onOpenRoute(largeFilesRoute()) },
                     onRetry = { retry++ },
                     onBack = ::pop,
                 )
@@ -110,3 +110,6 @@ private fun AnimatedContentTransitionScope<String>.stackTransition(forward: Bool
 
 private const val PUSH_SCALE = 0.96f
 private const val POP_SCALE = 0.9f
+
+/** Where the Size row goes: Cleanup's large files (the route [CleanupKind.fromRoute] reads back). */
+internal fun largeFilesRoute(): String = Route.cleanup(CleanupKind.LARGE)
