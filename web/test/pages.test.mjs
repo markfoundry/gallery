@@ -4,13 +4,15 @@
 
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 
 import { Element, all, installDom, settle } from './dom-shim.mjs';
 import { FakeS3 } from './fake-s3.mjs';
 import { expected, loadBucket } from './helpers.mjs';
 import { makeWorld } from './share-kit.mjs';
 
+// The page lets go of a saved file's address after a minute: a timer the test must not wait for.
+mock.timers.enable({ apis: ['setTimeout'] });
 const { observers, doc } = installDom();
 const { start: startShare } = await import('../viewer/app/share.js');
 const { start: startLibrary } = await import('../viewer/app/library.js');

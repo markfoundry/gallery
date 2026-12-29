@@ -82,6 +82,20 @@ year without a hashed name, so a changed stylesheet needs a new name (or `no-cac
 script writes), not `folder`; the page's own security policy is repeated as a `<meta>` with `connect-src 'self' https:`, which the
 CloudFront header narrows to the bucket host (a `<meta>` cannot name a host the deploy chooses).
 
+## Looking at it in a browser
+
+```
+node web/viewer/dev/serve.mjs            # then open the links it prints
+node web/viewer/dev/serve.mjs --media ~/Pictures/a.jpg ~/Movies/b.mp4 --ttl 90 --hours 2 --count 3000
+```
+
+It serves this folder on `127.0.0.1:8787` and a fake bucket on `8788` (another origin, so CORS, the `range` preflight and ranged reads are really
+exercised), plus a fake share service at `/api/shares`, and prints a tier 1 link, a tier 2 link and a library sign-in of fake credentials made
+at that moment. `/dev/cancel` and `/dev/restore` end and bring back the tier 2 share; `--ttl 90` makes tier 2 addresses short enough to watch
+them being renewed; `--media` adds files of your own to the links (a real `.mp4` is the way to try seeking). The pictures are generated
+(numbered, so the order and the virtual list can be seen) and a 16 second test video is made with `ffmpeg` when it is installed. It binds to
+`127.0.0.1` only and talks to nothing else. `dev/` is for this machine: a deploy must leave it out (it holds `.mjs` files).
+
 ## Seams for later
 
 - **A Reader** is `{ size, readRange(offset, length) }`. `container.js` reads originals through it only: `s3.js` makes the signed
