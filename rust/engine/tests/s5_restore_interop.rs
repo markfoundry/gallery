@@ -9,7 +9,9 @@ use common::s5::{entry, plain, Env, C, TARGET};
 use gcb_engine::entry::CloudEntry;
 use gcb_engine::error::{RestoreStatus, RestoreWhy};
 use gcb_engine::library::chunks::HEAD;
-use gcb_engine::restore::bucket::session_of;
+use gcb_engine::error::OpenWhy;
+use gcb_engine::restore::bucket::{session_of, ChunkBucket};
+use gcb_engine::restore::engine::{BucketReader, WindowError};
 use gcb_engine::library::index::LibraryIndex;
 use gcb_engine::library::rows::{LibraryRestoreList, Marks};
 use gcb_engine::library::segments::SegmentCache;
@@ -307,4 +309,24 @@ fn the_saved_list_cleared_while_a_restore_runs_pauses_it_and_keeps_the_hidden_ro
     assert_eq!((end.status, end.restored), (RestoreStatus::Done, 2));
     assert_eq!(t.env.phone.with(|p| p.copies_of(&t.env.plains[&b.id])).len(), 1);
     assert!(t.env.shown_only(&[&a, &b]));
+}
+
+#[test]
+fn only_the_file_in_hand_keeps_its_head_so_a_long_run_holds_one_never_all() {
+    let mut t = Interop::new();
+    let a = t.put(1, plain(500, 1));
+    let b = t.put(2, plain(500, 2));
+    let bucket = ChunkBucket::new(t.rig.reader());
+    let oa = bucket.head(&a.id, a.size).unwrap();
+    let ob = bucket.head(&b.id, b.size).unwrap();
+    let mut got = Vec::new();
+    bucket.window(&ob, 0, 1, &mut |_, p| Ok(got.extend_from_slice(p))).unwrap();
+    assert_eq!(got, t.env.plains[&b.id]);
+    // a's head went when b's came (review B R8): a window of a now asks for its head first, as the engine does per file.
+    let gone = bucket.window(&oa, 0, 1, &mut |_, _| Ok(()));
+    assert!(matches!(gone, Err(WindowError::Bucket(ref f)) if f.why == OpenWhy::Damaged), "{gone:?}");
+    let oa = bucket.head(&a.id, a.size).unwrap();
+    got.clear();
+    bucket.window(&oa, 0, 1, &mut |_, p| Ok(got.extend_from_slice(p))).unwrap();
+    assert_eq!(got, t.env.plains[&a.id]);
 }

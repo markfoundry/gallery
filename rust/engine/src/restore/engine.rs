@@ -534,11 +534,14 @@ impl Pass<'_> {
         phone.cut(uri.to_owned(), from).map_err(|e| Ok(on_phone(e)))?;
         let mut at = 0;
         while at < from {
-            let part = phone.read_at(uri.to_owned(), at, BUFFER.min(from - at)).map_err(|e| Ok(on_phone(e)))?;
+            let asked = BUFFER.min(from - at);
+            let mut part = phone.read_at(uri.to_owned(), at, asked).map_err(|e| Ok(on_phone(e)))?;
             if part.is_empty() {
                 // The kept part is shorter than it was.
                 return Err(Ok(Fail::NotWritten));
             }
+            // A host that answers more than was asked: only the asked bytes are the file's.
+            part.truncate(asked as usize);
             hasher.push(&part);
             at += part.len() as u64;
         }

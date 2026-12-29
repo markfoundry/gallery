@@ -106,6 +106,8 @@ pub struct PhoneState {
     pub write_fails_at: Option<u64>,
     pub look_fails: bool,
     pub delete_fails: bool,
+    /// A read of a pending file answers this many bytes more than it was asked for (a broken host).
+    pub reads_past: usize,
     /// DATE_MODIFIED a publish gives when no file time was set.
     pub now_ms: i64,
     uris: u32,
@@ -141,6 +143,7 @@ impl Default for PhoneState {
             write_fails_at: None,
             look_fails: false,
             delete_fails: false,
+            reads_past: 0,
             now_ms: 1_800_000_000_000,
             uris: 1,
         }
@@ -382,7 +385,9 @@ impl PhoneSide for FakePhone {
             let p = s.pending.get(&uri).ok_or(PortError::Gone)?;
             let from = (offset as usize).min(p.bytes.len());
             let to = (from + len as usize).min(p.bytes.len());
-            Ok(p.bytes[from..to].to_vec())
+            let mut part = p.bytes[from..to].to_vec();
+            part.extend(std::iter::repeat_n(0xA5, s.reads_past));
+            Ok(part)
         })
     }
 

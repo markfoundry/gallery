@@ -933,3 +933,22 @@ fn a_queue_the_kept_folder_cannot_read_now_pauses_the_run_and_is_not_taken_for_n
     flaky.fail.store(false, Ordering::SeqCst);
     assert_eq!(engine.run().status, RestoreStatus::Done, "the queue was there all along");
 }
+
+#[test]
+fn a_host_that_reads_back_more_than_asked_is_taken_for_the_asked_bytes_only_and_the_resume_ends_whole() {
+    let mut env = Env::new();
+    let a = env.put(1, plain(3 * C, 1));
+    env.begin(&[&a], false);
+    env.bucket.with(|b| {
+        b.fails = Some(ReadFailure { why: OpenWhy::Unreachable, refused: None });
+        b.windows_before = Some(1);
+    });
+    assert_eq!(env.run().status, RestoreStatus::PausedNetwork);
+    env.bucket.with(|b| b.fails = None);
+    // The resume hashes the kept part again as the phone reads it back; this host answers past what was asked.
+    env.phone.with(|p| p.reads_past = 7);
+    let end = env.again();
+    assert!(end.failed.is_empty(), "never Damaged by the host's extra bytes (review B R8): {:?}", end.failed);
+    assert_eq!((end.status, end.restored), (RestoreStatus::Done, 1));
+    assert_eq!(env.phone.with(|p| p.publishes.clone()), vec![env.plains[&a.id].clone()], "shown whole, byte for byte");
+}
