@@ -4,6 +4,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CoreKit
+import com.markfoundry.gallery.backup.cloud.JcaKit
 import com.markfoundry.gallery.backup.cloud.RangedAnswer
 import com.markfoundry.gallery.backup.cloud.S3Error
 import com.markfoundry.gallery.backup.cloud.library.OriginalKit.entry
@@ -47,9 +48,9 @@ class CloudChunksTest {
             val fresh = CoreKit.withSalt(master, CloudFormat.KIND_ORIGINAL, id, ByteArray(CloudFormat.SALT) { 3 })
             val out = ByteArrayOutputStream()
             out.write(fresh.header)
-            out.write(CloudFormat.sealMeta(master, id, fresh.header, entry(idHex, size).blockJson()))
-            val aad = CloudFormat.aad(fresh.header, id)
-            for ((i, chunk) in chunks.withIndex()) out.write(CloudFormat.gcm(Cipher.ENCRYPT_MODE, fresh.key, CloudFormat.nonce(counter(i), last(i)), aad).doFinal(chunk))
+            out.write(JcaKit.sealMeta(master, id, fresh.header, entry(idHex, size).blockJson()))
+            val aad = JcaKit.aad(fresh.header, id)
+            for ((i, chunk) in chunks.withIndex()) out.write(JcaKit.gcm(Cipher.ENCRYPT_MODE, fresh.key, JcaKit.nonce(counter(i), last(i)), aad).doFinal(chunk))
             return out.toByteArray()
         }
     }
@@ -138,8 +139,8 @@ class CloudChunksTest {
         refused(OpenWhy.DAMAGED) { CloudChunks.head(reader, id(4), p.size.toLong(), fetch(4)) }
         // A block that opens for this id but whose entry names another (a writer's bug): not this object.
         val raw5 = CloudKeys.fromHex(id(5))!!
-        val fresh = CloudFormat.fresh(rig.master, CloudFormat.KIND_ORIGINAL, raw5)
-        put(5, fresh.header + CloudFormat.sealMeta(rig.master, raw5, fresh.header, entry(id(6), p.size.toLong()).blockJson()) + sealed.copyOfRange(CloudChunks.HEAD, sealed.size))
+        val header = CloudFormat.header(CloudFormat.KIND_ORIGINAL, com.markfoundry.gallery.backup.cloud.CloudRepo.newMaster().copyOf(CloudFormat.SALT))
+        put(5, header + JcaKit.sealMeta(rig.master, raw5, header, entry(id(6), p.size.toLong()).blockJson()) + sealed.copyOfRange(CloudChunks.HEAD, sealed.size))
         refused(OpenWhy.DAMAGED) { CloudChunks.head(reader, id(5), p.size.toLong(), fetch(5)) }
     }
 

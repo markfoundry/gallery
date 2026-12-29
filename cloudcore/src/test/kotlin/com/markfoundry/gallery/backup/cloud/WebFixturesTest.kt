@@ -1,8 +1,9 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.backup.cloud.library.IndexMerge
+import com.markfoundry.gallery.oracle.diff.Oracle
+import com.markfoundry.gallery.oracle.diff.SealCase
 import com.markfoundry.gallery.vault.RecoveryCode
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -15,7 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The repository vectors (`vectors/repo`, read by the viewer's node tests, the iPhone core and the interop check), made by this app's own format code: a
+ * The repository vectors (`vectors/repo`, read by the viewer's node tests, the iPhone core and the interop check), sealed by the oracle and keyed by the app: a
  * small repository with a fixed master key, recovery code, salts and ids. **It fails when the committed files are not what the code makes now**, so a
  * change to the format cannot drift from the other ports silently. To make them again after a deliberate change:
  * `WRITE_VECTORS=1 ./gradlew :cloudcore:test --tests '*WebFixturesTest*' --rerun`, then run the other ports' tests.
@@ -112,26 +113,18 @@ class WebFixturesTest {
 
         fun sealedSegment(name: String) = sealSmall(master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, segments.first { it.first == name }.second, "x/$name")
 
-        /** What CloudSeal.seal makes, with a fixed salt (the format's test hook) instead of a fresh one. */
+        /**
+         * What CloudSeal.seal makes, with a fixed salt instead of a fresh one: sealed by the oracle (the JCA code the vectors were first made with), since
+         * the Rust layer draws every salt itself. The app's own readers open each object (theFixturesOpenWithTheAppsOwnReaders).
+         */
         private fun sealSmall(ikm: ByteArray, kind: Int, id: ByteArray, content: ByteArray, label: String): ByteArray {
-            val fresh = CoreKit.withSalt(ikm, kind, id, fixed("salt $label", CloudFormat.SALT))
-            val out = ByteArrayOutputStream()
-            SealingOutputStream(out, fresh.key, fresh.header, id, null, CloudFormat.chunkSize(kind), content.size.toLong()).apply {
-                write(content)
-                finishStream()
-            }
-            return out.toByteArray()
+            val salt = fixed("salt $label", CloudFormat.SALT)
+            return Oracle.seal(SealCase(kind, ikm, id, content, null, salt, intArrayOf(content.size), label), salt)
         }
 
         private fun sealOriginal(): ByteArray {
-            val fresh = CoreKit.withSalt(master, CloudFormat.KIND_ORIGINAL, originalId, fixed("salt o", CloudFormat.SALT))
-            val block = CloudFormat.sealMeta(master, originalId, fresh.header, e1.blockJson())
-            val out = ByteArrayOutputStream()
-            SealingOutputStream(out, fresh.key, fresh.header, originalId, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), plain.size.toLong()).apply {
-                write(plain)
-                finishStream()
-            }
-            return out.toByteArray()
+            val salt = fixed("salt o", CloudFormat.SALT)
+            return Oracle.seal(SealCase(CloudFormat.KIND_ORIGINAL, master, originalId, plain, e1.blockJson(), salt, intArrayOf(plain.size), "o"), salt)
         }
 
         fun honest() = { from: Long, to: Long -> RangedAnswer(206, "bytes $from-$to/${original.size}", original.copyOfRange(from.toInt(), to.toInt() + 1)) }

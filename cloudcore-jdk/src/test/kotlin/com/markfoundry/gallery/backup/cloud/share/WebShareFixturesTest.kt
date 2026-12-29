@@ -1,3 +1,5 @@
+@file:OptIn(com.markfoundry.gallery.oracle.backup.cloud.SealedBucketInternal::class)
+
 package com.markfoundry.gallery.backup.cloud.share
 
 import com.markfoundry.gallery.backup.cloud.CloudEntry
@@ -6,13 +8,13 @@ import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CoreKit
-import com.markfoundry.gallery.backup.cloud.OpeningInputStream
-import com.markfoundry.gallery.backup.cloud.SealingOutputStream
 import com.markfoundry.gallery.backup.cloud.VectorJson
 import com.markfoundry.gallery.backup.cloud.hkdfSha256
 import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Stored
+import com.markfoundry.gallery.oracle.diff.Oracle
+import com.markfoundry.gallery.oracle.diff.SealCase
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -27,6 +29,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import com.markfoundry.gallery.oracle.backup.cloud.OpeningInputStream as OracleOpening
 
 /**
  * The share vectors (`vectors/share/`, docs/WEB_SHARING.md section 9): made by the **real** creator against the fake bucket, from a fixed master key,
@@ -87,10 +90,10 @@ class WebShareFixturesTest {
             val m = (ShareManifest.read(plain, tier) as ShareManifest.Read.Ok).manifest.items.single()
             val o = files.getValue("bucket/${prefix}o/${m.id}")
             val start = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)
-            val original = OpeningInputStream(ByteArrayInputStream(o, start, o.size - start), m.original, o.copyOf(24), CloudKeys.fromHex(m.id)!!, 1 shl 20).readBytes()
+            val original = OracleOpening(ByteArrayInputStream(o, start, o.size - start), m.original, o.copyOf(24), CloudKeys.fromHex(m.id)!!, 1 shl 20).readBytes()
             assertEquals(item.getString("sha256"), sha(original))
             val th = files.getValue("bucket/${prefix}t/${m.id}")
-            assertEquals(item.getString("thumbSha256"), sha(OpeningInputStream(ByteArrayInputStream(th, 24, th.size - 24), m.thumb!!, th.copyOf(24), CloudKeys.fromHex(m.id)!!, 1 shl 16).readBytes()))
+            assertEquals(item.getString("thumbSha256"), sha(OracleOpening(ByteArrayInputStream(th, 24, th.size - 24), m.thumb!!, th.copyOf(24), CloudKeys.fromHex(m.id)!!, 1 shl 16).readBytes()))
             assertEquals(item.getString("ko"), b64(m.original))
         }
         assertTrue("an original of one chunk, about 2.5 KiB", item.getLong("size") in 2000..3000)
@@ -103,7 +106,7 @@ class WebShareFixturesTest {
         val id = MessageDigest.getInstance("SHA-256").digest("fixture original".toByteArray())
         val idHex = CloudKeys.hex(id)
         val entry = CloudEntry(idHex, "fixture.png", "DCIM/Fixture/", "image/png", png.size.toLong(), 1_781_000_000_000, 1_781_519_230_000, 28, 28, false, sha(png), true, 1_781_600_000_000)
-        val original = seal(master, CloudFormat.KIND_ORIGINAL, id, salt(1), png, CloudFormat.sealMeta(master, id, CloudFormat.header(CloudFormat.KIND_ORIGINAL, salt(1)), entry.blockJson()))
+        val original = seal(master, CloudFormat.KIND_ORIGINAL, id, salt(1), png, entry.blockJson())
         val thumb = seal(master, CloudFormat.KIND_THUMB, id, salt(2), thumbPng, null)
 
         val rig = CloudRig(tmp.newFolder(), FakeS3Server(), prefix)
@@ -154,16 +157,12 @@ class WebShareFixturesTest {
         return files
     }
 
-    /** A whole object of [kind] sealed with a fixed [salt] (fixtures only: the app always draws one fresh). */
-    private fun seal(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray, plain: ByteArray, meta: ByteArray?): ByteArray {
-        val fresh = CoreKit.withSalt(ikm, kind, id, salt)
-        val out = ByteArrayOutputStream()
-        SealingOutputStream(out, fresh.key, fresh.header, id, meta, CloudFormat.chunkSize(kind), plain.size.toLong()).apply {
-            write(plain)
-            finishStream()
-        }
-        return out.toByteArray()
-    }
+    /**
+     * A whole object of [kind] sealed with a fixed [salt] and, for an original, its metadata line [metaJson] (fixtures only: the app always draws one
+     * fresh), by the oracle, since the Rust layer draws every salt itself. The app's own readers open them in the test above.
+     */
+    private fun seal(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray, plain: ByteArray, metaJson: ByteArray?): ByteArray =
+        Oracle.seal(SealCase(kind, ikm, id, plain, metaJson, salt, intArrayOf(plain.size), "fixture"), salt)
 
     /** A PNG of [w] by [h] in shades of Persimmon, with stored (uncompressed) deflate blocks: the same bytes from every JDK. */
     private fun png(w: Int, h: Int): ByteArray {

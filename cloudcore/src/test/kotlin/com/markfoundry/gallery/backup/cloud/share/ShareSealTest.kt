@@ -3,6 +3,7 @@ package com.markfoundry.gallery.backup.cloud.share
 import com.markfoundry.gallery.backup.cloud.CloudCryptoException
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudSeal
+import com.markfoundry.gallery.backup.cloud.JcaKit
 import com.markfoundry.gallery.backup.cloud.hkdfSha256
 import java.io.ByteArrayOutputStream
 import java.util.Random
@@ -44,7 +45,7 @@ class ShareSealTest {
         val out = ByteArrayOutputStream().also { it.write(header) }
         for (i in 0 until n) {
             val part = plain.copyOfRange(i * chunk, minOf(plain.size, (i + 1) * chunk))
-            out.write(CloudFormat.gcm(Cipher.ENCRYPT_MODE, key, CloudFormat.nonce(i.toLong(), lastFlags(i, n)), aad).doFinal(part))
+            out.write(JcaKit.gcm(Cipher.ENCRYPT_MODE, key, JcaKit.nonce(i.toLong(), lastFlags(i, n)), aad).doFinal(part))
         }
         return out.toByteArray()
     }

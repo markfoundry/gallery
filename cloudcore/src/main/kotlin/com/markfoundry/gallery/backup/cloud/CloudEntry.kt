@@ -1,8 +1,6 @@
 package com.markfoundry.gallery.backup.cloud
 
-import java.util.Base64
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
+import com.markfoundry.gallery.backup.cloud.rust.RustFormat
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -237,8 +235,6 @@ data class CloudEntry(
 /** The repository's own objects: `repo.json`, the key object `k` and the code-derived check (docs/CLOUD_BACKUP.md sections 2 and 6). */
 @SealedBucketInternal
 object CloudRepo {
-    private val b64 = Base64.getUrlEncoder().withoutPadding()
-
     fun newMaster(): ByteArray = Rng.bytes(32)
 
     /**
@@ -248,16 +244,7 @@ object CloudRepo {
     fun usable(master: ByteArray): Boolean = master.size == 32 && master.any { it != 0.toByte() }
 
     /** `HMAC(HKDF(code, "gcb1", "gcb1/check"), "gcb1 key check")`, base64url: proves a typed code is the right one. */
-    fun check(code: CloudCode): String {
-        val key = hkdfSha256(code.secret, "gcb1".toByteArray(), "gcb1/check".toByteArray(), 32)
-        try {
-            val mac = Mac.getInstance("HmacSHA256")
-            mac.init(SecretKeySpec(key, "HmacSHA256"))
-            return b64.encodeToString(mac.doFinal("gcb1 key check".toByteArray()))
-        } finally {
-            key.fill(0)
-        }
-    }
+    fun check(code: CloudCode): String = making { RustFormat.repoCheck(code.secret) }
 
     fun repoJson(code: CloudCode): ByteArray = JSONObject().put("gcb", CloudFormat.VERSION).put("check", check(code)).toString().toByteArray()
 
@@ -315,17 +302,8 @@ object CloudRepo {
     fun isNewer(bytes: ByteArray): Boolean = (markerVersion(bytes) ?: 0) > CloudFormat.VERSION
 
     /** The key object: [master] wrapped by a key made from [code]. */
-    fun wrapMaster(code: CloudCode, master: ByteArray): ByteArray =
-        CloudSeal.seal(code.secret, CloudFormat.KIND_KEY, CloudFormat.NO_ID, byteArrayOf(CloudFormat.VERSION.toByte()) + master)
+    fun wrapMaster(code: CloudCode, master: ByteArray): ByteArray = making { RustFormat.sealKeyObject(code.secret, master) }
 
-    /** The master key, or [CloudCryptoException] for a wrong code or a changed object. */
-    fun unwrapMaster(code: CloudCode, keyObject: ByteArray): ByteArray {
-        val plain = CloudSeal.open(code.secret, CloudFormat.KIND_KEY, CloudFormat.NO_ID, keyObject)
-        try {
-            if (plain.size != 33 || plain[0].toInt() != CloudFormat.VERSION) throw CloudCryptoException("the key object is not one of ours")
-            return plain.copyOfRange(1, 33)
-        } finally {
-            plain.fill(0)
-        }
-    }
+    /** The master key, or [CloudCryptoException] for a wrong code or a changed object. A key of zeros comes back as it is: callers refuse it ([usable]). */
+    fun unwrapMaster(code: CloudCode, keyObject: ByteArray): ByteArray = opening("the key object does not open") { RustFormat.openKeyObject(code.secret, keyObject) }
 }

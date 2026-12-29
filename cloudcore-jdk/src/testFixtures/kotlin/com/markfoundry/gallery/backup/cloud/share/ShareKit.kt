@@ -5,7 +5,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudSeal
-import com.markfoundry.gallery.backup.cloud.OpeningInputStream
+import com.markfoundry.gallery.backup.cloud.JcaKit
 import com.markfoundry.gallery.backup.cloud.SealingOutputStream
 import com.markfoundry.gallery.backup.cloud.library.LibraryKit
 import com.markfoundry.gallery.net.FakeS3Server.Stored
@@ -26,9 +26,8 @@ object ShareKit {
         val small = if (thumb) ByteArray(700 + n).also(rnd::nextBytes) else null
         val entry = LibraryKit.entry(n, size = size.toLong(), mime = mime, thumbnail = thumb, name = "IMG_$n.jpg", folder = "DCIM/Camera/")
         val id = CloudKeys.fromHex(entry.id)!!
-        val fresh = CloudFormat.fresh(rig.master, CloudFormat.KIND_ORIGINAL, id)
         val out = ByteArrayOutputStream()
-        SealingOutputStream(out, fresh.key, fresh.header, id, CloudFormat.sealMeta(rig.master, id, fresh.header, entry.blockJson()), CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), size.toLong()).apply {
+        SealingOutputStream.fresh(out, rig.master, CloudFormat.KIND_ORIGINAL, id, entry.blockJson(), size.toLong()).apply {
             write(plain)
             finishStream()
         }
@@ -78,13 +77,13 @@ object ShareKit {
         check(a.code == 206 && a.contentRange == "bytes 0-${length - 1}/$length") { "not the range: ${a.code} ${a.contentRange}" }
         val id = CloudKeys.fromHex(item.id)!!
         val start = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)
-        return OpeningInputStream(ByteArrayInputStream(a.body, start, a.body.size - start), item.original, a.body.copyOf(CloudFormat.HEADER), id, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)).readBytes()
+        return JcaKit.Opening(ByteArrayInputStream(a.body, start, a.body.size - start), item.original, a.body.copyOf(CloudFormat.HEADER), id, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)).readBytes()
     }
 
     /** The thumbnail's bytes, read from [url] whole and opened with `K_t` alone. */
     fun openThumb(url: String, item: ShareManifest.Item): ByteArray {
         val a = PlainGet.get(url)
         check(a.code == 200) { "not read: ${a.code}" }
-        return OpeningInputStream(ByteArrayInputStream(a.body, CloudFormat.HEADER, a.body.size - CloudFormat.HEADER), item.thumb!!, a.body.copyOf(CloudFormat.HEADER), CloudKeys.fromHex(item.id)!!, CloudFormat.chunkSize(CloudFormat.KIND_THUMB)).readBytes()
+        return JcaKit.Opening(ByteArrayInputStream(a.body, CloudFormat.HEADER, a.body.size - CloudFormat.HEADER), item.thumb!!, a.body.copyOf(CloudFormat.HEADER), CloudKeys.fromHex(item.id)!!, CloudFormat.chunkSize(CloudFormat.KIND_THUMB)).readBytes()
     }
 }

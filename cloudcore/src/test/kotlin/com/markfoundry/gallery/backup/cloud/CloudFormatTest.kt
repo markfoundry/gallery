@@ -1,8 +1,15 @@
+@file:OptIn(com.markfoundry.gallery.oracle.backup.cloud.SealedBucketInternal::class)
+
 package com.markfoundry.gallery.backup.cloud
 
+import com.markfoundry.gallery.oracle.diff.Oracle
+import com.markfoundry.gallery.oracle.diff.SealCase
 import java.io.ByteArrayOutputStream
 import java.util.Random
 import javax.crypto.Cipher
+import com.markfoundry.gallery.oracle.backup.cloud.CloudFormat as OracleFormat
+import com.markfoundry.gallery.oracle.backup.cloud.CloudKeys as OracleKeys
+import com.markfoundry.gallery.oracle.backup.cloud.OpeningInputStream as OracleOpening
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +20,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 
+/**
+ * The format through the package's classes, which seal and open with the Rust layer. Objects that need a salt of the test's choosing are sealed by
+ * the oracle (the old JCA code, `:cloudcore-oracle`) and opened here by the Rust-backed classes; what the Rust classes seal, the oracle opens.
+ */
 class CloudFormatTest {
     private val master = ByteArray(32) { (it * 7 + 1).toByte() }
     private val keys = CloudKeys(master)
@@ -22,16 +33,9 @@ class CloudFormatTest {
 
     private fun entry() = CloudEntry(CloudKeys.hex(id), "IMG_1.jpg", "DCIM/Camera/", "image/jpeg", 1234, 1_700_000_000_000, 1_699_999_999_000, 4000, 3000, false, null, true, 1_735_300_000_000)
 
-    /** A whole original: header, metadata block, chunks. */
-    private fun sealOriginal(data: ByteArray, meta: CloudEntry = entry().copy(size = data.size.toLong()), salt: ByteArray = ByteArray(16) { 9 }): ByteArray {
-        val fresh = CoreKit.withSalt(master, CloudFormat.KIND_ORIGINAL, id, salt)
-        val block = CloudFormat.sealMeta(master, id, fresh.header, meta.blockJson())
-        val out = ByteArrayOutputStream()
-        val stream = SealingOutputStream(out, fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), data.size.toLong())
-        stream.write(data)
-        stream.finishStream()
-        return out.toByteArray()
-    }
+    /** A whole original as the oracle seals it with [salt]: header, metadata block, chunks. */
+    private fun sealOriginal(data: ByteArray, meta: CloudEntry = entry().copy(size = data.size.toLong()), salt: ByteArray = ByteArray(16) { 9 }): ByteArray =
+        Oracle.seal(SealCase(CloudFormat.KIND_ORIGINAL, master, id, data, meta.blockJson(), salt, intArrayOf(data.size), "original"), salt)
 
     /** The answer a bucket that honours `Range` gives for bytes [from, to] of [sealed]. */
     private fun honest(sealed: ByteArray) = { from: Long, to: Long ->
@@ -41,12 +45,22 @@ class CloudFormatTest {
     private fun read(sealed: ByteArray, a: Long, b: Long, fetch: (Long, Long) -> RangedAnswer = honest(sealed)) =
         CoreKit.readRanged(keys, id, sealed.copyOf(CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)), a, b, fetch)
 
+    /** An original's content opened by the package (Rust, chunk by chunk) with [withKeys]' master key. */
     private fun openOriginal(bytes: ByteArray, forId: ByteArray = id, withKeys: CloudKeys = keys): ByteArray {
-        val header = bytes.copyOf(CloudFormat.HEADER)
-        val salt = CloudFormat.parseHeader(header, CloudFormat.KIND_ORIGINAL)
-        val key = withKeys.objectKey(CloudFormat.KIND_ORIGINAL, forId, salt)
-        val start = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)
-        return OpeningInputStream(bytes.inputStream(start, bytes.size - start), key, header, forId, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL)).readBytes()
+        val m = withKeys.master()
+        try {
+            return CloudSeal.open(m, CloudFormat.KIND_ORIGINAL, forId, bytes)
+        } finally {
+            m.fill(0)
+        }
+    }
+
+    /** An object the package sealed, opened by the oracle with the key of its own header's salt. */
+    private fun oracleOpens(kind: Int, sealed: ByteArray, forId: ByteArray = id): ByteArray {
+        val header = sealed.copyOf(CloudFormat.HEADER)
+        val key = OracleKeys(master).objectKey(kind, forId, OracleFormat.parseHeader(header, kind))
+        val start = CloudFormat.dataStart(kind)
+        return OracleOpening(sealed.inputStream(start, sealed.size - start), key, header, forId, CloudFormat.chunkSize(kind)).readBytes()
     }
 
     private fun ByteArray.inputStream(from: Int, length: Int) = java.io.ByteArrayInputStream(this, from, length)
@@ -198,10 +212,9 @@ class CloudFormatTest {
 
     @Test
     fun aSealingStreamThatWasClosedOrCutShortNeverComesOutAsAValidObject() {
-        val fresh = CloudFormat.fresh(master, CloudFormat.KIND_THUMB, id)
         // closed without finishing: poisoned, so finishing it later (or writing) throws and nothing valid was produced
         val out = ByteArrayOutputStream()
-        val closed = SealingOutputStream(out, fresh.key, fresh.header, id, null, CloudFormat.chunkSize(CloudFormat.KIND_THUMB))
+        val closed = SealingOutputStream.fresh(out, master, CloudFormat.KIND_THUMB, id, null, null)
         closed.write(plain(100))
         closed.close()
         try {
@@ -211,7 +224,7 @@ class CloudFormatTest {
         }
         assertTrue("no last chunk was ever written", out.size() <= CloudFormat.HEADER)
         // another length than promised
-        val short = SealingOutputStream(ByteArrayOutputStream(), fresh.key, fresh.header, id, null, CloudFormat.chunkSize(CloudFormat.KIND_THUMB), 200)
+        val short = SealingOutputStream.fresh(ByteArrayOutputStream(), master, CloudFormat.KIND_THUMB, id, null, 200)
         short.write(plain(100))
         try {
             short.finishStream()
@@ -223,6 +236,17 @@ class CloudFormatTest {
             fail("wrote after a refusal")
         } catch (_: java.io.IOException) {
         }
+        // A finished stream closed after (a `use { }`, a finally) stays finished: no throw, the same count, a second finish does nothing.
+        val done = ByteArrayOutputStream()
+        val finished = SealingOutputStream.fresh(done, master, CloudFormat.KIND_THUMB, id, null, 100)
+        finished.write(plain(100))
+        finished.finishStream()
+        val made = done.toByteArray()
+        finished.close()
+        finished.finishStream()
+        assertEquals(100L, finished.plainBytes)
+        assertArrayEquals(made, done.toByteArray())
+        assertArrayEquals(plain(100), CloudSeal.open(master, CloudFormat.KIND_THUMB, id, made))
     }
 
     @Test
@@ -289,27 +313,42 @@ class CloudFormatTest {
 
     @Test
     fun theNonceIsAnElevenByteCounterAndTheLastChunkFlag() {
-        assertEquals("000000000000000000000000", CloudKeys.hex(CloudFormat.nonce(0, false)))
-        assertEquals("000000000000000000000001", CloudKeys.hex(CloudFormat.nonce(0, true)))
-        assertEquals("000000000000000000000500", CloudKeys.hex(CloudFormat.nonce(5, false)))
-        assertNotEquals(CloudKeys.hex(CloudFormat.nonce(1, false)), CloudKeys.hex(CloudFormat.nonce(1, true)))
-        assertNotEquals(CloudKeys.hex(CloudFormat.nonce(1, false)), CloudKeys.hex(CloudFormat.nonce(2, false)))
-        // JCA does NOT refuse a repeated key and nonce here: gcm() makes a new Cipher for every chunk. What keeps a key and a counter
-        // from ever being used twice is the fresh random salt of every object (the test below), not the library.
-        val a = CloudFormat.gcm(Cipher.ENCRYPT_MODE, ByteArray(32), CloudFormat.nonce(0, false), ByteArray(0)).doFinal(ByteArray(5))
-        val b = CloudFormat.gcm(Cipher.ENCRYPT_MODE, ByteArray(32), CloudFormat.nonce(0, false), ByteArray(0)).doFinal(ByteArray(5))
+        assertEquals("000000000000000000000000", CloudKeys.hex(OracleFormat.nonce(0, false)))
+        assertEquals("000000000000000000000001", CloudKeys.hex(OracleFormat.nonce(0, true)))
+        assertEquals("000000000000000000000500", CloudKeys.hex(OracleFormat.nonce(5, false)))
+        assertNotEquals(CloudKeys.hex(OracleFormat.nonce(1, false)), CloudKeys.hex(OracleFormat.nonce(1, true)))
+        assertNotEquals(CloudKeys.hex(OracleFormat.nonce(1, false)), CloudKeys.hex(OracleFormat.nonce(2, false)))
+        // A cipher does NOT refuse a repeated key and nonce: what keeps a key and a counter from ever being used twice is the fresh random salt of
+        // every object (the test below), not the library.
+        val a = OracleFormat.gcm(Cipher.ENCRYPT_MODE, ByteArray(32), OracleFormat.nonce(0, false), ByteArray(0)).doFinal(ByteArray(5))
+        val b = OracleFormat.gcm(Cipher.ENCRYPT_MODE, ByteArray(32), OracleFormat.nonce(0, false), ByteArray(0)).doFinal(ByteArray(5))
         assertArrayEquals("the same key and nonce gave the same bytes: nothing stops a reuse but the salt", a, b)
+        // The package's reader takes the oracle's counters and flags: every chunk of a three-chunk thumbnail, the last one flagged.
+        val small = CloudFormat.chunkSize(CloudFormat.KIND_THUMB)
+        val content = plain(2 * small + 7, 3)
+        val salt = ByteArray(16) { 6 }
+        val sealed = Oracle.seal(SealCase(CloudFormat.KIND_THUMB, master, id, content, null, salt, intArrayOf(content.size), "thumb"), salt)
+        assertArrayEquals(content, CloudSeal.open(master, CloudFormat.KIND_THUMB, id, sealed))
     }
 
     @Test
     fun everyObjectGetsAFreshSaltSoTwoSealsOfTheSameIdNeverShareAKeyOrAHeader() {
-        val a = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
-        val b = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
-        assertNotEquals(a.header.toList(), b.header.toList())
-        assertNotEquals(a.key.toList(), b.key.toList())
-        // The key is the one that header's salt gives: header and key are made together.
-        val salt = CloudFormat.parseHeader(a.header, CloudFormat.KIND_ORIGINAL)
-        assertArrayEquals(keys.objectKey(CloudFormat.KIND_ORIGINAL, id, salt), a.key)
+        fun stream(): ByteArray {
+            val out = ByteArrayOutputStream()
+            SealingOutputStream.fresh(out, master, CloudFormat.KIND_ORIGINAL, id, entry().copy(size = 300).blockJson(), 300).apply {
+                write(plain(300))
+                finishStream()
+            }
+            return out.toByteArray()
+        }
+        val a = stream()
+        val b = stream()
+        assertNotEquals(a.copyOf(CloudFormat.HEADER).toList(), b.copyOf(CloudFormat.HEADER).toList())
+        assertNotEquals(a.copyOfRange(CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL), a.size).toList(), b.copyOfRange(CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL), b.size).toList())
+        // The key is the one each header's salt gives (the oracle opens each with it): header and key are made together.
+        assertArrayEquals(plain(300), oracleOpens(CloudFormat.KIND_ORIGINAL, a))
+        assertArrayEquals(plain(300), oracleOpens(CloudFormat.KIND_ORIGINAL, b))
+        assertArrayEquals(entry().copy(size = 300).blockJson(), OracleFormat.openMeta(master, id, a))
         // A whole object sealed twice (a thumbnail, an index segment, the key object) differs in its header too.
         assertNotEquals(CloudSeal.seal(master, CloudFormat.KIND_THUMB, id, plain(10)).copyOf(24).toList(), CloudSeal.seal(master, CloudFormat.KIND_THUMB, id, plain(10)).copyOf(24).toList())
     }
@@ -322,7 +361,7 @@ class CloudFormatTest {
         assertArrayEquals(plain(50), CloudSeal.open(master, CloudFormat.KIND_INDEX, name, sealed))
         assertRejected("a segment opened under an object's id") { CloudSeal.open(master, CloudFormat.KIND_INDEX, id, sealed) }
         val header = sealed.copyOf(CloudFormat.HEADER)
-        assertArrayEquals("gcb1".toByteArray() + header + ByteArray(32), CloudFormat.aad(header, CloudFormat.NO_ID))
+        assertArrayEquals("gcb1".toByteArray() + header + ByteArray(32), OracleFormat.aad(header, CloudFormat.NO_ID))
     }
 
     @Test
@@ -473,17 +512,19 @@ class CloudFormatTest {
     }
 
     @Test
-    fun anObjectsKeyIsZeroedWhenItsStreamIsFinishedOrClosedEarly() {
-        val finished = CloudFormat.fresh(master, CloudFormat.KIND_THUMB, id)
-        SealingOutputStream(ByteArrayOutputStream(), finished.key, finished.header, id, null, CloudFormat.chunkSize(CloudFormat.KIND_THUMB)).also {
+    fun anObjectsHeldContentIsZeroedWhenItsStreamIsFinishedOrClosedEarly() {
+        // The key lives in Rust and is wiped there with the sealer; what the stream holds here is the content not yet crossed.
+        fun held(s: SealingOutputStream) = SealingOutputStream::class.java.getDeclaredField("batch").apply { isAccessible = true }.get(s) as ByteArray
+        val finished = SealingOutputStream.fresh(ByteArrayOutputStream(), master, CloudFormat.KIND_THUMB, id, null, null).also {
             it.write(plain(10))
-            assertTrue("held while the stream is open", finished.key.any { b -> b.toInt() != 0 })
+            assertTrue("held while the stream is open", held(it).any { b -> b.toInt() != 0 })
             it.finishStream()
         }
-        assertTrue("zeroed once finished", finished.key.all { it.toInt() == 0 })
-        val cut = CloudFormat.fresh(master, CloudFormat.KIND_THUMB, id)
-        SealingOutputStream(ByteArrayOutputStream(), cut.key, cut.header, id, null, CloudFormat.chunkSize(CloudFormat.KIND_THUMB)).close()
-        assertTrue("zeroed when closed unfinished", cut.key.all { it.toInt() == 0 })
+        assertTrue("zeroed once finished", held(finished).all { it.toInt() == 0 })
+        val cut = SealingOutputStream.fresh(ByteArrayOutputStream(), master, CloudFormat.KIND_THUMB, id, null, null)
+        cut.write(plain(10))
+        cut.close()
+        assertTrue("zeroed when closed unfinished", held(cut).all { it.toInt() == 0 })
     }
 
     @Test

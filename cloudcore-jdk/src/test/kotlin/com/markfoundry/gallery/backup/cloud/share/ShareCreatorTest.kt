@@ -6,6 +6,7 @@ import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.JcaKit
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
@@ -114,7 +115,7 @@ class ShareCreatorTest {
         val part = PlainGet.get(video.urls!!.original, range = "bytes=$from-${length - 1}")
         assertEquals(206, part.code)
         val header = PlainGet.get(video.urls!!.original, range = "bytes=0-23").body
-        val opened = CloudFormat.gcm(Cipher.DECRYPT_MODE, video.original, CloudFormat.nonce(1, true), CloudFormat.aad(header, CloudKeys.fromHex(video.id)!!)).doFinal(part.body)
+        val opened = JcaKit.gcm(Cipher.DECRYPT_MODE, video.original, JcaKit.nonce(1, true), JcaKit.aad(header, CloudKeys.fromHex(video.id)!!)).doFinal(part.body)
         assertArrayEquals(b.plain.copyOfRange(1 shl 20, b.plain.size), opened)
         assertTrue("every presigned request passed the fake's own check", rig.server.requests.filter { it.has("X-Amz-Signature") }.all { it.signatureOk })
         assertFalse("the manifest names no folder", String(ShareCoreKit.openManifest(link.s(), link.id, got.body)).contains("DCIM"))

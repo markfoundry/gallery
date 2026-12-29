@@ -50,14 +50,14 @@ object CoreKit {
         "THUMBS" to RepoFiles.THUMBS, "OPEN" to RepoFiles.OPEN, "MEDIA" to RepoFiles.MEDIA, "DEVICE_KEY" to RepoFiles.DEVICE_KEY,
     )
 
-    /** [CloudFormat.withSalt]: a header and its key from a salt the test chooses. */
-    fun withSalt(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): CloudFormat.Fresh = CloudFormat.withSalt(ikm, kind, id, salt)
+    /** A header and its key from a salt the test chooses ([JcaKit.withSalt]: the Rust layer draws its own salt, always). */
+    fun withSalt(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): JcaKit.Fresh = JcaKit.withSalt(ikm, kind, id, salt)
 
-    /** [CloudFormat.objectKey]: the key of one object's content. */
-    fun objectKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray = CloudFormat.objectKey(ikm, kind, id, salt)
+    /** The key of one object's content ([JcaKit.objectKey]). */
+    fun objectKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray = JcaKit.objectKey(ikm, kind, id, salt)
 
-    /** [CloudFormat.metaKey]: the key of one object's metadata block. */
-    fun metaKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray = CloudFormat.metaKey(ikm, kind, id, salt)
+    /** The key of one object's metadata block ([JcaKit.metaKey]). */
+    fun metaKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray = JcaKit.metaKey(ikm, kind, id, salt)
 
     /** [CloudRanged.read]: bytes [start] to [endInclusive] of an original, read through [fetch]. */
     fun readRanged(keys: CloudKeys, id: ByteArray, headAndMeta: ByteArray, start: Long, endInclusive: Long, fetch: (Long, Long) -> RangedAnswer): ByteArray =
