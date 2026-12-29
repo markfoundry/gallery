@@ -116,4 +116,25 @@ class PhotosEndTest {
             assertTrue(path, !code.contains("Hidden albums ("))
         }
     }
+
+    @Test
+    fun theEndContentIsWiredToItsRules() {
+        // Review tabs-a P3-7: each promise above fails a test if the screen stops using its rule.
+        fun code(path: String) = SourceScan.code(File(SourceScan.main, path))
+        val end = code("ui/library/PhotosEndContent.kt")
+        assertEquals("only visible albums show", 1, Regex("""PhotosEnd\.rowAlbums\(arranged\.visible\)""").findAll(end).count())
+        assertEquals(1, Regex("""PhotosEnd\.albums\(loading = [^\n]*visible = arranged\.visible\.size, hidden = arranged\.hidden\.size\)""").findAll(end).count())
+        assertEquals(1, Regex("""for \(part in PhotosEnd\.parts\(shows, cards\.size, bottomUp\)\)""").findAll(end).count())
+        assertEquals(1, Regex("""PhotosEnd\.utilities\(vaultSetUp, trashed\.size\)""").findAll(end).count())
+        // Lazy: the grid composes the end content only as its Row.End line.
+        val grid = code("ui/components/MediaGrid.kt")
+        assertEquals(1, Regex("""endContent\?\.invoke\(\)""").findAll(grid).count())
+        assertEquals(1, Regex("""Row\.End -> Box\([^\n]*\{ endContent\?\.invoke\(\) \}""").findAll(grid).count())
+        assertEquals(1, Regex("""keepsFarEnd = hasEnd,""").findAll(grid).count())
+        // The button follows reduced motion; the scroller stays when let go at the far end.
+        val tab = code("ui/library/PhotosTab.kt")
+        assertEquals(1, Regex("""jumpToAlbums\(grid, scrollBehavior, direction, motion\.reduced\)""").findAll(tab).count())
+        assertEquals(1, Regex("""PhotosEnd\.jump\(target, [^\n]*, reduced\)""").findAll(tab).count())
+        assertEquals(1, Regex("""!GridOrder\.staysAtFarEnd\(dragFraction, latestDirection, latestKeepsFarEnd\)""").findAll(code("ui/components/FastScroller.kt")).count())
+    }
 }
