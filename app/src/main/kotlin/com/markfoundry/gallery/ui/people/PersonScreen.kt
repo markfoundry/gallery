@@ -142,14 +142,16 @@ fun PersonScreen(
 ) {
     val motion = LocalMotion.current
     val version by controller.version.collectAsStateWithLifecycle()
-    var everLoaded by remember { mutableStateOf(false) }
-    val detail by produceState<PersonDetail?>(null, personId, version) { value = controller.person(personId) }
+    var answered by remember(personId) { mutableStateOf(false) }
+    val detail by produceState<PersonDetail?>(null, personId, version) {
+        value = controller.person(personId)
+        answered = true
+    }
     val loaded = detail
-    // After the last photo is removed from them the person is gone: leave, and say why (design 5.25).
-    LaunchedEffect(loaded, version) {
-        if (loaded != null) {
-            everLoaded = true
-        } else if (everLoaded && controller.person(personId) == null) {
+    // After the last photo is removed from them, or a chip opened a person who was merged away since: the person is gone,
+    // so leave and say why (design 5.25), rather than stay on an empty page.
+    LaunchedEffect(loaded, answered, version) {
+        if (PeopleText.pageLeaves(answered, loaded != null) && controller.person(personId) == null) {
             controller.notify("No photos left for this person")
             onBack()
         }

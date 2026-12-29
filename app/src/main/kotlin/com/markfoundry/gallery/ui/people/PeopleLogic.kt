@@ -56,6 +56,9 @@ object PeopleText {
 
     fun displayName(name: String?): String = name ?: "Unnamed person"
 
+    /** A person's page closes once it has asked for the person and nobody is there (before the first answer it only waits). */
+    fun pageLeaves(answered: Boolean, found: Boolean): Boolean = answered && !found
+
     /** What a double tap on a person chip in Details does (TalkBack reads the name first); says nothing about how the group was made. */
     const val OPEN_PHOTOS = "Open photos"
 

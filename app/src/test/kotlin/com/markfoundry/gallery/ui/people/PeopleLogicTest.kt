@@ -46,6 +46,14 @@ class PeopleLogicTest {
     }
 
     @Test
+    fun aPersonPageLeavesWhenTheAnswerIsNobody() {
+        // A chip opened a person merged away since (never loaded) must close, not show an empty "Unnamed person" page.
+        assertTrue(PeopleText.pageLeaves(answered = true, found = false))
+        assertFalse(PeopleText.pageLeaves(answered = false, found = false))
+        assertFalse(PeopleText.pageLeaves(answered = true, found = true))
+    }
+
+    @Test
     fun copyFollowsTheDesign() {
         assertEquals("Asha, 1,204 photos", PeopleText.cell(p(1, "Asha", 1204), us))
         assertEquals("Unnamed person, 122 photos, add name", PeopleText.cell(p(2, null, 122), us))

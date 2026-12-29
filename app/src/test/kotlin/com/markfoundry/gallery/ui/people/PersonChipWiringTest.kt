@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.people
 import com.markfoundry.gallery.SourceScan
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -19,5 +20,14 @@ class PersonChipWiringTest {
         val click = SourceScan.calls(chip, "clickable").first().second
         assertEquals(listOf("role = Role.Button", "onClickLabel = PeopleText.OPEN_PHOTOS", "onClick = onOpen"), click)
         assertTrue(chip.contains("contentDescription = PeopleText.displayName(p.name)"))
+    }
+
+    @Test
+    fun thePersonPageClosesThroughTheHelperEvenOnItsFirstAnswer() {
+        val screen = SourceScan.code(File(SourceScan.main, "ui/people/PersonScreen.kt"))
+        assertTrue(screen.contains("PeopleText.pageLeaves(answered, loaded != null)"))
+        assertTrue(screen.contains("answered = true"))
+        // The old rule waited for a first successful load, so a stale id stayed on an empty page.
+        assertFalse(screen.contains("everLoaded"))
     }
 }
