@@ -178,16 +178,19 @@ pub trait Consent: Send + Sync {
     fn allows(&self, host: String, bucket: String) -> bool;
 }
 
-/// The owner's share service (docs/WEB_SHARING.md section 6, Kotlin `ShareDoor`): JSON in, status and body out.
+/// The owner's share service (docs/WEB_SHARING.md section 6, Kotlin `ShareDoor`): JSON in, status and body out. Implemented by
+/// the engine's `share::gateway::ShareGateway` over a `ShareDoors` transport (and fakes in tests); a host never implements it.
 pub trait ShareDoor: Send + Sync {
     fn host(&self) -> String;
     fn send(&self, method: Method, path: String, body: Option<Vec<u8>>) -> Result<ShareAnswer, NetError>;
     fn cancel(&self);
 }
 
-/// One new share door per use (Kotlin `ShareDoors`); `None`: not a service the host may reach.
+/// One new connection to the share service per operation (Kotlin `ShareDoors`), the host's socket only: the engine's
+/// `share::gateway::ShareGateway` puts the consent, the owner calls and the owner claim in front of it, as `Door` over `Transport`.
+/// `None`: not a service the host may reach.
 pub trait ShareDoors: Send + Sync {
-    fn open(&self, host: String) -> Option<Arc<dyn ShareDoor>>;
+    fn open(&self, host: String) -> Option<Arc<dyn Transport>>;
 }
 
 /// Where the backup lives now, read each time it is needed (Kotlin `Repository(host, destination: () -> Destination?)`).

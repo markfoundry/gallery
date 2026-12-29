@@ -122,11 +122,11 @@ traits need: the `ffi` crate declares a mirror trait per port with `#[uniffi::ex
 | Port | Kotlin | Methods (all sync callbacks into the host) |
 |---|---|---|
 | `Places` | `Repository(host, destination: () -> Destination?)` | `destination()`, read each time. |
-| `ShareDoors` | ShareDoors | `open(host) -> Option<ShareDoor>`. |
+| `ShareDoors` | ShareDoors | `open(host) -> Option<Transport>`: the host's socket to the share service, one per operation (S5, 03:15: the engine's `ShareGateway` adds the consent, the four owner calls and the claim header, as `Door` does over `Transport`). |
 | `Door` | BucketDoor | `host`, `bucket`, `send(Call) -> Result<Response, NetError>`, `now_ms`, `adjust_clock`, `cancel`. Implemented by the engine's `bucket::gateway::Gateway` (shipped) and `testkit::MemDoor` (tests); a host never implements it. |
 | `Transport` | BucketTransport, JdkTransport | `send(HttpRequest)`, `cancel_all`. The only port that opens a socket: on Android the app's `net/` code. |
 | `Consent` | BucketConsent | `allows(host, bucket)`, asked before every call. |
-| `ShareDoor` | ShareDoor | `host`, `send(method, path, body)`, `cancel`. |
+| `ShareDoor` | ShareDoor | `host`, `send(method, path, body)`, `cancel`. Implemented by the engine's `share::gateway::ShareGateway` (shipped) and fakes; a host never implements it. |
 | `Clock` | (System.currentTimeMillis, Thread.sleep) | `now_ms`, `sleep_ms(ms, Arc<Cancel>)`. Waiting is a port so a back-off costs a test nothing. |
 | `Rng` | SecureRandom | `bytes(len) -> Vec<u8>`. The engine's only source of randomness; tests use `SeqRng`. |
 | `Log` | CoreLog | `d`, `i`, `w` with a tag and a message: ids, counts and kinds, never a key, a path or a name. |
