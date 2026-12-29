@@ -17,6 +17,9 @@ data class UtilityRow(val kind: Kind, val status: String?) {
 /** How the album button gets to the Albums: straight there, or an animated scroll when they are close. */
 enum class JumpStep { JUMP, ANIMATE }
 
+/** What the album button does: go to the Albums after the last photo, or open All albums when there is no grid. */
+enum class AlbumButton { JUMP, ALL_ALBUMS }
+
 /**
  * The decisions of the Photos tab's end content (layout A, docs/PLAN.md section 11): after the last photo an end
  * marker, then Albums, Collections and a short Utilities part (Vault, Trash). A part is left out only where the old
@@ -53,6 +56,17 @@ object PhotosEnd {
             add(EndPart.UTILITIES)
         }
         return if (bottomUp) sections + EndPart.MARKER else listOf(EndPart.MARKER) + sections
+    }
+
+    /**
+     * The album button: with photos on screen ([grid]) it goes to the Albums after the last one; with none ([empty]: no
+     * photos yet, or every album hidden) it opens All albums, the one way left to Hidden albums and New album. While
+     * the library loads or cannot be read there is no button.
+     */
+    fun albumButton(grid: Boolean, empty: Boolean): AlbumButton? = when {
+        grid -> AlbumButton.JUMP
+        empty -> AlbumButton.ALL_ALBUMS
+        else -> null
     }
 
     /** The first [ROW_ALBUMS] of the albums as All albums lists them (pinned first, then the chosen sort). */

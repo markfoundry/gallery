@@ -189,7 +189,7 @@ Three tabs: Photos | Utilities | Search. The labels come from `TabNames`; the ro
   - **Collections**: Memories, Favourites, Videos, Screenshots, Recently added and pinned albums;
   - a short **Utilities** part with two rows. Vault shows only its lock state, never a count or a thumbnail. Trash shows its item count.
 
-  In a bottom-up grid the block is at the top, with the marker at its foot, next to the photos. Sections with nothing in them are left out, as the Library tab left them out. The top bar's album button (grid only, 48 dp, "Albums") goes to the block. It jumps with `scrollToItem` when the block is more than two screens away or motion is reduced, and animates when it is near. Let go at the far end, the fast scroller stays on the block.
+  In a bottom-up grid the block is at the top, with the marker at its foot, next to the photos. Sections with nothing in them are left out, as the Library tab left them out. The top bar's album button (48 dp, "Albums") goes to the block. With no photos on screen (none yet, or every album hidden) there is no block, so it opens All albums, the way to Hidden albums and New album. It jumps with `scrollToItem` when the block is more than two screens away or motion is reduced, and animates when it is near. Let go at the far end, the fast scroller stays on the block.
 - **Utilities.** The old Library tab without its albums: every tool card in the same order (People, Vault, Cleanup, Trash, Tags, Stats, Drives, Back up), the blurred-folders row, Map and Audio, with Settings in the top bar. Vault and Trash are on both tabs on purpose.
 - **Search.** Unchanged.
 

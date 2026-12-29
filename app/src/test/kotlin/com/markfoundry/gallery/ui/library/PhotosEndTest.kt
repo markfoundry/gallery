@@ -82,11 +82,22 @@ class PhotosEndTest {
     }
 
     @Test
-    fun theEndContentAndTheAlbumButtonComeOnlyWithTheGrid() {
+    fun theAlbumButtonJumpsWithPhotosOnScreenAndOpensAllAlbumsWithNone() {
+        assertEquals(AlbumButton.JUMP, PhotosEnd.albumButton(grid = true, empty = false))
+        // Every album hidden (or no photos yet): no grid, so no end content; All albums still leads to Hidden albums.
+        assertEquals(AlbumButton.ALL_ALBUMS, PhotosEnd.albumButton(grid = false, empty = true))
+        // Loading, or the library could not be read.
+        assertNull(PhotosEnd.albumButton(grid = false, empty = false))
+    }
+
+    @Test
+    fun theEndContentComesOnlyWithTheGridAndTheButtonFollowsTheState() {
         val code = SourceScan.code(File(SourceScan.main, "ui/library/PhotosTab.kt"))
-        // The button is inside the one check for photos on screen, and the grid is the one place the end content goes.
-        val gated = Regex("""if \(content == Content\.GRID\) \{\s*ToolbarIconButton\(ToolbarAction\(ALBUMS_BUTTON,""").findAll(code).count()
-        assertEquals(1, gated)
+        // One button, its action from the state; the grid is the one place the end content goes.
+        val state = """when \(PhotosEnd\.albumButton\(grid = content == Content\.GRID, empty = content == Content\.EMPTY\)\) \{"""
+        assertEquals(1, Regex(state).findAll(code).count())
+        assertEquals(1, Regex("""AlbumButton\.JUMP -> ToolbarIconButton\(ToolbarAction\(ALBUMS_BUTTON, [^\n]*jumpToAlbums\(""").findAll(code).count())
+        assertEquals(1, Regex("""AlbumButton\.ALL_ALBUMS -> ToolbarIconButton\(ToolbarAction\(ALBUMS_BUTTON, [^\n]*onOpenRoute\(Route\.ALL_ALBUMS\)""").findAll(code).count())
         assertEquals(1, Regex("""endContent = endContent""").findAll(code).count())
         assertEquals(1, Regex("""Content\.GRID -> MediaGrid\(""").findAll(code).count())
         assertEquals("Albums", ALBUMS_BUTTON)

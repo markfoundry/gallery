@@ -279,9 +279,10 @@ fun PhotosTab(
                 LargeTopAppBar(
                     title = { TabTitle("Photos") },
                     actions = {
-                        // Only with photos on screen: the Albums follow the last one.
-                        if (content == Content.GRID) {
-                            ToolbarIconButton(ToolbarAction(ALBUMS_BUTTON, Icons.Outlined.PhotoAlbum, { scope.launch { jumpToAlbums(grid, scrollBehavior, direction, motion.reduced) } }))
+                        when (PhotosEnd.albumButton(grid = content == Content.GRID, empty = content == Content.EMPTY)) {
+                            AlbumButton.JUMP -> ToolbarIconButton(ToolbarAction(ALBUMS_BUTTON, Icons.Outlined.PhotoAlbum, { scope.launch { jumpToAlbums(grid, scrollBehavior, direction, motion.reduced) } }))
+                            AlbumButton.ALL_ALBUMS -> ToolbarIconButton(ToolbarAction(ALBUMS_BUTTON, Icons.Outlined.PhotoAlbum, { onOpenRoute(Route.ALL_ALBUMS) }))
+                            null -> Unit
                         }
                         SettingsButton()
                     },
