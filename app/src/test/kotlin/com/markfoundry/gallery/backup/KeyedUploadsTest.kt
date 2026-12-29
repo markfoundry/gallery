@@ -122,6 +122,34 @@ class KeyedUploadsTest {
     }
 
     @Test
+    fun aFaultOnTheRunsOwnThreadStillWaitsForEveryUploadAndRecordsWhatFinished() {
+        val target = Scripted(2)
+        val both = CountDownLatch(2)
+        var reports = 0
+        val uploads = KeyedUploads(
+            target, BackupControl(), tally,
+            report = { _, _ -> if (reports++ == 0) throw IllegalStateException("the page went away") },
+            copy = { s, _, _, _ ->
+                both.countDown()
+                await(both)
+                // The second file is still uploading when the run's own thread fails; it finishes once halted.
+                if (s.mediaId == 2L) await(target.halted)
+                Attempt.Copied(10)
+            },
+            record = { recorded += it.mediaId }, leaveAlone = { left += it.mediaId }, chunk = 16, pollMs = 20,
+        )
+        try {
+            uploads.run(listOf(phone.add(1), phone.add(2)))
+            fail("the fault should have been passed on")
+        } catch (e: IllegalStateException) {
+            assertEquals("the page went away", e.message)
+        }
+        assertEquals("the file that finished after the fault is recorded too", listOf(1L, 2L), recorded)
+        assertEquals(2, tally.copied)
+        assertEquals(listOf(true, false), target.halts)
+    }
+
+    @Test
     fun runReturnsOnlyOnceEveryUploadHasEndedAndLiftsTheHaltAfterThem() {
         val target = Scripted(3)
         val going = AtomicInteger()
