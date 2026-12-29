@@ -167,10 +167,10 @@ class NetworkOnlyInNetTest {
 
     @Test
     fun theTestOnlyHooksAreNotUsedByTheApp() {
-        // HostPolicy.forTests, BucketPolicy.forLocalTests and JdkTransport(allowCleartext) exist for the unit tests and the debug harness. They are found by
-        // their marker, not by name, so a rename cannot hide them; the app builds HostPolicy.production() and JdkTransport().
+        // HostPolicy.forTests, BucketPolicy.forLocalTests, SharePolicy.forLocalService and JdkTransport(allowCleartext) exist for the unit tests and the debug
+        // harness. They are found by their marker, not by name, so a rename cannot hide them; the app builds HostPolicy.production() and JdkTransport().
         val found = hooks()
-        assertEquals("the three hooks are marked: $found", setOf("net/BucketPolicy.kt", "net/HostPolicy.kt", "net/JdkTransport.kt"), found.map { it.file }.toSet())
+        assertEquals("the four hooks are marked: $found", setOf("net/BucketPolicy.kt", "net/HostPolicy.kt", "net/JdkTransport.kt", "net/SharePolicy.kt"), found.map { it.file }.toSet())
         val bad = found.flatMap { hook ->
             appSources().filterNot { it.first == hook.file }.filter { (_, f) ->
                 code(f.readText()).any { (_, l) -> hook.names.any { name -> usesHook(l, name) } }

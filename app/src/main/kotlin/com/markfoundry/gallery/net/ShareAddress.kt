@@ -14,6 +14,9 @@ object ShareAddress {
     /** The viewer's origin, `https://<host>`, from what the owner typed (`https://` optional, one `/` at the end allowed), or null. */
     fun viewer(typed: String): String? = (BucketEndpoint.host(typed) as? BucketEndpoint.Host.Ok)?.let { "$SCHEME://${it.host}" }
 
+    /** The host of a viewer [origin] as [viewer] makes it (the share service answers on the same host), or null. */
+    fun host(origin: String): String? = origin.takeIf { viewer(it) == it }?.removePrefix("$SCHEME://")
+
     /** The link: [origin] (as [viewer] makes it), `/#`, then [fragment]. */
     fun link(origin: String, fragment: String): String {
         require(viewer(origin) == origin) { "not a viewer origin" }
