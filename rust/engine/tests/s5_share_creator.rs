@@ -244,6 +244,7 @@ fn entry(id: &str, name: &str, mime: &str, size: u64, thumbnail: bool) -> CloudE
         sha256: None,
         thumbnail,
         at_ms: 1_781_600_000_000,
+        rebuilt: false,
     }
 }
 

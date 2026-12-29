@@ -159,8 +159,9 @@ pub fn reason_of(e: &CloudError, closed: bool) -> (OpenWhy, Option<CloudWhy>) {
         CloudError::Unavailable(why) => (OpenWhy::Refused, Some(*why)),
         CloudError::Format(_) => (OpenWhy::Damaged, None),
         CloudError::Missing => (OpenWhy::Missing, None),
-        CloudError::BadAnswer(_) => (OpenWhy::BadAnswers, None),
-        CloudError::Transient(_) => (OpenWhy::Unreachable, None),
+        CloudError::BadAnswer(_) | CloudError::TooLarge => (OpenWhy::BadAnswers, None),
+        // A dropped connection, a 5xx after the tries, or an answer of no known kind: Try again.
+        CloudError::Transient(_) | CloudError::Refused { .. } => (OpenWhy::Unreachable, None),
     }
 }
 
@@ -329,8 +330,7 @@ impl ShareCreator {
             let raw: [u8; 32] = gcb_core::hex_array(&e.id).map_err(|_| CreateError::Refused("an item without an object id"))?;
             let (original, thumb) = gcb_core::share::item_keys(&master, &raw, &h.original, h.thumb.as_ref().map(|t| &t[..])).map_err(|_| ShareFailed::of(OpenWhy::Damaged))?;
             let urls = if presigned { Some(Urls { original: url(&format!("o/{}", e.id))?, thumb: if thumb.is_some() { Some(url(&format!("t/{}", e.id))?) } else { None } }) } else { None };
-            let (width, height) = (i32::try_from(e.width).unwrap_or(0), i32::try_from(e.height).unwrap_or(0));
-            list.push(Item { id: e.id.clone(), name: e.name.clone(), mime: e.mime.clone(), size: e.size, width, height, taken_ms: e.taken_ms, original, thumb, urls });
+            list.push(Item { id: e.id.clone(), name: e.name.clone(), mime: e.mime.clone(), size: e.size, width: e.width, height: e.height, taken_ms: e.taken_ms, original, thumb, urls });
         }
         drop(master);
         let manifest = Manifest { created_ms: at, end_ms, title: request.title.clone(), items: list };
@@ -478,6 +478,9 @@ impl ShareCreator {
         let answer = match self.bucket.get_range(name, 0, last, cancel) {
             Ok(a) => a,
             Err(CloudError::Missing) => return Ok(Read::Missing),
+            // Nothing of the range is there: an object shorter than the list says. A body longer than asked is refused unread.
+            Err(CloudError::Refused { status: 416, .. }) => return Ok(Read::Damaged),
+            Err(CloudError::TooLarge) => return Err(Refusal::Why(OpenWhy::BadAnswers)),
             Err(e) => return Err(Refusal::Cloud(e)),
         };
         if answer.status == 416 {

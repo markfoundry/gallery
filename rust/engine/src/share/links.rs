@@ -125,8 +125,8 @@ impl ShareLinks {
     /// The master key saved for the destination now, or `None`: none saved, one kept for another place.
     fn master(&self, target_id: &str) -> Option<Zeroizing<[u8; 32]>> {
         let secrets = crate::setup::secrets::CloudSecrets { keep: self.repo.host.keep.clone(), wrap: self.repo.host.wrap.clone() };
-        let saved = secrets.load().ok()??;
-        (saved.to.target_id() == target_id).then(|| saved.master.clone())
+        let saved = secrets.load()?;
+        (saved.target_id == target_id).then(|| saved.master.clone())
     }
 
     pub fn site(&self) -> Option<ShareSite> {
