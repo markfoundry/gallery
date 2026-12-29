@@ -6,8 +6,8 @@ import android.os.PersistableBundle
 import com.markfoundry.gallery.ui.cloudlib.ShareClip
 
 /**
- * What a details row copies: a place, a path, a file name. Marked sensitive so Android's copy preview and the keyboard's
- * clipboard history do not show it, and a tap that copies by mistake leaves nothing readable behind.
+ * What a details row copies: a place, a path, a file name. Marked sensitive, so Android 13 and later and keyboards that
+ * honour the flag do not show it in their copy preview or clipboard history. The clip itself still holds the plain text.
  */
 internal fun detailsClip(label: String, value: String): ClipData =
     ClipData.newPlainText(label, value).apply {

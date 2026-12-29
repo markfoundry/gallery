@@ -99,7 +99,7 @@ internal class OwnAlbumOptions(
 )
 
 /**
- * Album options (design 5.18): a sheet that opens half way up ([OPTIONS_SHEET_STOPS]) and pulls up to full height,
+ * Album options (design 5.18): a sheet that opens half way up ([optionsSheetStops]) and pulls up to full height,
  * with the cover, name, count and size, then Pin to top, Show in Collections row, Hide album, Rename (a name inside the app only; the folder keeps its own), App look for this album (Advanced
  * settings only), Move to Vault ([onMoveToVault], after a confirm with the counts; the Vault opens to finish it),
  * Folder details, and Move album to Trash (every item goes to Trash, with Undo; nothing is deleted for good from here).
