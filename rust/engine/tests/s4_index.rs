@@ -862,3 +862,114 @@ fn the_kotlin_bucket_is_read_through_a_whole_visit() {
 
 mod common;
 use common::s4::{int as common_int, kotlin_master, kotlin_repo};
+
+/// Review L12: a saved copy counts only with the size the list says (another copy of that name is not the listed object),
+/// and a close while the saved list is read gives no list rather than a short one.
+#[test]
+fn a_saved_copy_of_another_size_is_not_read_and_a_close_while_reading_the_saved_list_gives_none() {
+    let t = T::new();
+    t.fill(2, 1);
+    done(visit(&t.index()));
+    let other: Vec<_> = (20..24).map(entry).collect();
+    let sealed = t.rig.sealed_segment(&name(2), &plain(2, &other, &[], &[]));
+    t.keep.replace(format!("cloud-library/x/{}", name(2)), sealed).unwrap();
+    t.rig.link.set(Link::Offline);
+    let Visit::Offline(Some(saved)) = visit(&t.index()) else { panic!("no saved list") };
+    assert_eq!(3, saved.rows.size(), "only the copy of the listed size");
+    assert_eq!(1, saved.health.unreadable);
+    assert_eq!(-1, saved.rows.index_of(&id(20)));
+    t.rig.link.set(Link::Unmetered);
+    // The session closes while the last saved segment is read: what came before it is not the saved list.
+    let reader = t.rig.reader();
+    let closing = Arc::new(ClosingStore { inner: t.keep.clone(), at: format!("cloud-library/x/{}", name(2)), reader: reader.clone(), lists: AtomicUsize::new(0) });
+    let idx = LibraryIndex::new(reader.clone(), Arc::new(SegmentCache::new(closing, &reader.stamp, Arc::new(NoLog))), Marks::None, t.clock.clone(), Arc::new(NoLog));
+    assert!(idx.saved().is_none(), "a close while the saved list is read gives none, not a short list");
+    assert!(reader.closed());
+}
+
+/// `inner`, but reading `at` closes `reader` first (a close that lands while a saved segment opens); listings counted.
+struct ClosingStore {
+    inner: Arc<MemStore>,
+    at: String,
+    reader: Arc<CloudReader>,
+    lists: AtomicUsize,
+}
+
+impl Store for ClosingStore {
+    fn read(&self, name: String) -> Result<Option<Vec<u8>>, gcb_engine::ports::PortError> {
+        if name == self.at {
+            self.reader.close();
+        }
+        self.inner.read(name)
+    }
+    fn read_range(&self, name: String, offset: u64, len: u64) -> Result<Option<Vec<u8>>, gcb_engine::ports::PortError> {
+        if name == self.at {
+            self.reader.close();
+        }
+        self.inner.read_range(name, offset, len)
+    }
+    fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), gcb_engine::ports::PortError> {
+        self.inner.replace(name, bytes)
+    }
+    fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), gcb_engine::ports::PortError> {
+        self.inner.append(name, bytes)
+    }
+    fn delete(&self, name: String) -> Result<(), gcb_engine::ports::PortError> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: String) -> Result<Vec<gcb_engine::ports::StoreEntry>, gcb_engine::ports::PortError> {
+        self.lists.fetch_add(1, Ordering::SeqCst);
+        self.inner.list(prefix)
+    }
+    fn touch(&self, name: String) -> Result<(), gcb_engine::ports::PortError> {
+        self.inner.touch(name)
+    }
+    fn free_bytes(&self) -> u64 {
+        self.inner.free_bytes()
+    }
+    fn locate(&self, name: String) -> Option<String> {
+        self.inner.locate(name)
+    }
+}
+
+/// Review L10: a visit lists the saved copies' folder a few times, not once a segment (a host that lists a whole folder
+/// would pay for every name).
+#[test]
+fn a_visit_lists_the_saved_copies_once_not_once_a_segment() {
+    let t = T::new();
+    t.fill(40, 1);
+    let counting = Arc::new(ClosingStore { inner: t.keep.clone(), at: String::new(), reader: t.reader.clone(), lists: AtomicUsize::new(0) });
+    let idx = || LibraryIndex::new(t.reader.clone(), Arc::new(SegmentCache::new(counting.clone(), &t.reader.stamp, Arc::new(NoLog))), Marks::None, t.clock.clone(), Arc::new(NoLog));
+    assert_eq!(120, done(visit(&idx())).0.size());
+    let first = counting.lists.swap(0, Ordering::SeqCst);
+    assert!(first <= 6, "a first visit listed the folder {first} times");
+    assert_eq!(120, done(visit(&idx())).0.size());
+    let second = counting.lists.load(Ordering::SeqCst);
+    assert!(second <= 6, "a second visit listed the folder {second} times");
+}
+
+/// Review L7 (Kotlin `cancelAndJoin`): a stopped visit ends at its next look, with what it fetched saved; the next one
+/// reads on from there.
+#[test]
+fn a_stopped_visit_ends_at_its_next_look_and_the_next_one_reads_on() {
+    let t = T::new();
+    t.fill(40, 1);
+    t.rig.bucket.inject(40, Fault::Slow { ms: 300 }, |s| s.method == Method::Get && s.key.starts_with("x/"));
+    let idx = t.index();
+    let (v, took, asked) = std::thread::scope(|sc| {
+        let h = sc.spawn(|| visit(&idx));
+        let end = Instant::now() + Duration::from_secs(10);
+        while t.rig.segment_gets() == 0 {
+            assert!(Instant::now() < end, "no segment was asked for");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let at = Instant::now();
+        idx.stop_read();
+        let v = h.join().unwrap();
+        (v, at.elapsed(), t.rig.segment_gets())
+    });
+    assert!(matches!(v, Visit::Closed), "{v:?}");
+    assert!(took < Duration::from_millis(1500), "it ended at its next look, not after every segment: {took:?}");
+    assert!(asked < 40, "{asked} segments asked");
+    assert_eq!(120, done(visit(&idx)).0.size(), "the next visit reads on");
+}

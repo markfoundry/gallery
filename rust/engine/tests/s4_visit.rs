@@ -6,7 +6,7 @@ use gcb_engine::error::{CloudWhy, OpenWhy};
 use gcb_engine::library::index::LibraryIndex;
 use gcb_engine::library::originals::OpenResult;
 use gcb_engine::library::reader::CloudReader;
-use gcb_engine::library::rows::{LibraryState, Marks, PhonePlace};
+use gcb_engine::library::rows::{LibraryRows, LibraryState, Marks, PhonePlace};
 use gcb_engine::library::segments::SegmentCache;
 use gcb_engine::library::thumbs::ThumbResult;
 use gcb_engine::library::visit::{LibraryOpen, LibraryParts, LibraryVisit, OriginalOpener, PhoneMarks, SizeOf, TakenOf, ThumbSource, RECHECK_MS, WARM_ID};
@@ -27,6 +27,10 @@ struct Seen {
     forgot: AtomicUsize,
     /// How many times the phone was looked at.
     looks: AtomicUsize,
+    /// The phone's look panics (a host callback that threw through the bindings).
+    panics: std::sync::atomic::AtomicBool,
+    /// How long opening a session takes (it reads saved files and unwraps the keys).
+    open_ms: std::sync::atomic::AtomicU64,
 }
 
 struct Parts {
@@ -56,6 +60,8 @@ impl ThumbSource for Thumbs {
     }
 
     fn on_phone(&self, id: &str) -> Option<String> {
+        // The first look (the warm-up) reads the phone's library: that is what panics.
+        assert!(!(self.seen.panics.load(Ordering::SeqCst) && id == WARM_ID), "the phone's library could not be read");
         self.seen.asked.lock().unwrap().push(id.to_owned());
         self.copies.get(id).cloned()
     }
@@ -98,6 +104,7 @@ impl PhoneMarks for Here {
 
 impl LibraryParts for Parts {
     fn open(&self) -> LibraryOpen {
+        std::thread::sleep(Duration::from_millis(self.seen.open_ms.load(Ordering::SeqCst)));
         if let Some(why) = *self.refuse.lock().unwrap() {
             return LibraryOpen::Cannot(why);
         }
@@ -122,6 +129,7 @@ impl LibraryParts for Parts {
 
     fn phone_marks(&self, _reader: &Arc<CloudReader>) -> Option<Arc<dyn PhoneMarks>> {
         self.seen.looks.fetch_add(1, Ordering::SeqCst);
+        assert!(!self.seen.panics.load(Ordering::SeqCst), "the phone's library could not be read");
         self.here.lock().unwrap().clone().map(|h| Arc::new(Here(h)) as Arc<dyn PhoneMarks>)
     }
 
@@ -514,4 +522,86 @@ fn names_are_read_when_asked_and_info_says_where_a_file_is() {
     assert_eq!(PhonePlace::Here { folder: "DCIM/Camera/".into() }, library.phone_place(&id(6)));
     assert_eq!(PhonePlace::NotFound, library.phone_place(&id(7)));
     assert_eq!(PhonePlace::NotChecked, library.phone_place(&id(99)));
+}
+
+/// Kotlin `MarksPending`: until the look at the phone came back, and when the phone could not be asked, the rows say the
+/// marks are not known, so "Not on this phone" lists none rather than everything.
+#[test]
+fn rows_say_the_marks_are_not_known_when_the_phone_could_not_be_asked() {
+    let t = T::new();
+    t.fill(3);
+    let library = t.visit(&t.parts(None, HashMap::new()));
+    library.refresh(false);
+    let (rows, ..) = ready(settled(&library));
+    assert!(!rows.marks_known(), "a phone that could not be asked: not known");
+    let asked = t.visit(&t.parts(Some(HashSet::from([id(2)])), HashMap::new()));
+    asked.refresh(false);
+    let (rows, ..) = ready(settled(&asked));
+    assert!(rows.marks_known());
+    assert!(rows.on_phone(rows.index_of(&id(2)) as u32));
+    assert!(!LibraryRows::empty().marks_pending().marks_known());
+}
+
+/// Kotlin `aFirstLookThatThrowsAnythingDoesNotEndTheSession`: a look at the phone that panics (a host callback that threw)
+/// leaves no one waiting: the list is ready, the marks are not known, and a tile's "on this phone" answers.
+#[test]
+fn a_first_look_that_panics_does_not_end_the_session_or_leave_anyone_waiting() {
+    let t = T::new();
+    t.fill(3);
+    let parts = t.plain_parts();
+    parts.seen.panics.store(true, Ordering::SeqCst);
+    let library = t.visit(&parts);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let l = library.clone();
+    std::thread::spawn(move || {
+        l.refresh(false);
+        l.settle();
+        let on_phone = l.thumbnail_on_phone(&id(1));
+        let original = l.original_on_phone(&id(1));
+        tx.send((l.state(), on_phone, original)).unwrap();
+    });
+    let (state, on_phone, original) = rx.recv_timeout(Duration::from_secs(10)).expect("a panicked look left a waiter blocked");
+    let (rows, ..) = ready(state);
+    assert_eq!(9, rows.size());
+    assert!(!rows.marks_known());
+    assert_eq!((None, None), (on_phone, original));
+    assert_eq!(1, parts.seen.readers.lock().unwrap().len(), "one session");
+    assert!(!parts.seen.readers.lock().unwrap()[0].closed(), "still open");
+    assert!(library.details(&id(1)).is_some());
+}
+
+/// Review L7: Clear saved copies during a long first read stops it rather than waiting it out.
+#[test]
+fn clear_saved_copies_during_a_long_read_does_not_wait_for_it() {
+    let t = T::new();
+    t.rig.fill(40, 3, 1);
+    t.rig.bucket.inject(40, Fault::Slow { ms: 300 }, |s| s.method == Method::Get && s.key.starts_with("x/"));
+    let library = t.visit(&t.plain_parts());
+    library.refresh(false);
+    let end = Instant::now() + Duration::from_secs(10);
+    while t.rig.segment_gets() == 0 {
+        assert!(Instant::now() < end, "no segment was asked for");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let at = Instant::now();
+    library.clear_saved();
+    assert!(at.elapsed() < Duration::from_millis(1500), "Clear waited {:?}", at.elapsed());
+}
+
+/// Review L9: the screen's `state()` never waits while a session opens (Kotlin's `StateFlow` read never blocks).
+#[test]
+fn the_state_is_read_at_once_while_a_session_opens() {
+    let t = T::new();
+    t.fill(3);
+    let parts = t.plain_parts();
+    parts.seen.open_ms.store(1500, Ordering::SeqCst);
+    let library = t.visit(&parts);
+    library.refresh(false);
+    std::thread::sleep(Duration::from_millis(100));
+    let at = Instant::now();
+    let _ = library.state();
+    assert!(at.elapsed() < Duration::from_millis(500), "state() waited {:?}", at.elapsed());
+    parts.seen.open_ms.store(0, Ordering::SeqCst);
+    ready(settled(&library));
+    assert_eq!(1, parts.seen.readers.lock().unwrap().len(), "one session");
 }

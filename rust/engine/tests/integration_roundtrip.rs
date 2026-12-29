@@ -104,7 +104,7 @@ impl Device {
     }
 
     fn host(&self) -> LibraryHost {
-        LibraryHost { link: Arc::new(Wifi), phone: self.new_phone.clone(), ledger: Arc::new(MemLedger::default()), saved_cap: 0 }
+        LibraryHost { link: Arc::new(Wifi), phone: self.new_phone.clone(), ledger: Arc::new(MemLedger::default()), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None }
     }
 
     /// A library visit with its screen on, its list read.

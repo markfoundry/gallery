@@ -126,7 +126,7 @@ impl World {
         let access = AccessKeys { key_id: text(&x, &["signing", "id"]).to_owned(), sk: text(&x, &["signing", "value"]).to_owned().into() };
         CloudSecrets::new(rig.keep.clone(), rig.wrap.clone()).save(&access, &CloudCode::of_secret(&raw), &master, &to.target_id()).unwrap();
         let repo = Repository::new(host, rig.spot.clone());
-        let visit = repo.library(LibraryHost { link: Arc::new(Wifi), phone: Arc::new(FakePhone::new()), ledger: Arc::new(MemLedger::default()), saved_cap: 0 });
+        let visit = repo.library(LibraryHost { link: Arc::new(Wifi), phone: Arc::new(FakePhone::new()), ledger: Arc::new(MemLedger::default()), saved_cap: 0, private_folder: gcb_engine::library::rows::Marks::None });
         visit.screen_started();
         World { x, dir, bucket, rng, repo, visit }
     }
