@@ -24,8 +24,8 @@ mkdir -p tmp
 work=$(mktemp -d "$root/tmp/vectors-check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-echo "kotlin: building the app's classes"
-if ! nice -n 15 ./gradlew --offline -q --max-workers=2 :app:compileDebugKotlin > "$work/gradle.log" 2>&1; then
+echo "kotlin: building the app's classes and the Rust library the core calls through JNA"
+if ! nice -n 15 ./gradlew --offline -q --max-workers=2 :app:compileDebugKotlin :cloudcore-rust:hostLib :cloudcore-rust:jnaFromStudio > "$work/gradle.log" 2>&1; then
   grep -v "FSEvents" "$work/gradle.log" | tail -20
   echo "kotlin: the build failed"
   exit 1
@@ -38,7 +38,13 @@ orgjson=$(find "$m2/org.json/json/$jv" -name "json-$jv.jar" -print -quit 2>/dev/
 [ -n "$stdlib" ] && [ -n "$orgjson" ] || { echo "kotlin: kotlin-stdlib $kv or org.json $jv is not in the Gradle cache"; exit 1; }
 classes="app/build/tmp/kotlin-classes/debug"
 for d in $(find . -maxdepth 5 -type d -path '*/build/classes/kotlin/main' -not -path './buildSrc/*'); do classes="$classes:$d"; done
-cp="$classes:$stdlib:$orgjson"
+# The core seals and opens through libgcb_ffi (UniFFI over JNA): JNA's classes, and the host build of the library on JNA's path. Until the
+# Maven resolve of JNA is allowed these come from Android Studio's copy, as gradle/rust-tests.gradle.kts does for the unit tests.
+studio="${ANDROID_STUDIO_HOME:-/Applications/Android Studio.app/Contents}"
+rustlib="$root/cloudcore-rust/build"
+cp="$classes:$stdlib:$orgjson:$rustlib/jna-studio"
+# Quoted: Android Studio's folder has a space, and JAVA_TOOL_OPTIONS splits on spaces.
+jna_opts="-Djna.nosys=true -Djna.boot.library.path='$studio/lib/jna/aarch64' -Djna.library.path='$rustlib/host'"
 mkdir -p "$work/java"
 nice -n 15 "$JAVA_HOME/bin/javac" -nowarn -cp "$cp" -d "$work/java" tools/vectors/KotlinDriver.java
 
@@ -56,7 +62,7 @@ if [ -d "$rust_dir" ]; then
   echo "rust: building the host binary in $rust_dir"
   export PATH="$HOME/.cargo/bin:$PATH"
   read -r -a cargo_args <<< "${VECTORS_RUST_CARGO_ARGS:---features fixed-salt --bin gcb}"
-  if ! (cd "$rust_dir" && CARGO_TARGET_DIR="$work/rust-target" nice -n 15 cargo build --offline --release -j 2 -q "${cargo_args[@]}") > "$work/cargo.log" 2>&1; then
+  if ! (cd "$rust_dir" && CARGO_TARGET_DIR="$work/rust-target" ${CARGO_WRAP:-} nice -n 15 cargo build --offline --release -j 2 -q "${cargo_args[@]}") > "$work/cargo.log" 2>&1; then
     grep -E "^error" "$work/cargo.log" | head -10
     echo "rust: rust/ is here but its host binary gcb does not build (see the header of this script)"
     exit 1
@@ -65,7 +71,7 @@ if [ -d "$rust_dir" ]; then
 fi
 
 status=0
-VECTORS_WORK="$work" JAVA="$JAVA_HOME/bin/java" KOTLIN_CP="$work/java:$cp" SWIFT_DRIVER="$work/swift-driver" RUST_HOST="$rust_host" \
+VECTORS_WORK="$work" JAVA="$JAVA_HOME/bin/java" KOTLIN_CP="$work/java:$cp" JAVA_TOOL_OPTIONS="$jna_opts" SWIFT_DRIVER="$work/swift-driver" RUST_HOST="$rust_host" \
   nice -n 15 node tools/vectors/matrix.mjs || status=$?
 echo "check.sh: ${SECONDS} s"
 exit "$status"
