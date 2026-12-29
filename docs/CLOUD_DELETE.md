@@ -244,7 +244,7 @@ in Kotlin, and the same limit in Swift and the viewer), takes it as damaged and 
 - **A marker is never lowered.** A repair writes the highest version this device has seen for the repository: the `format` saved in its `cloud-state.json`, what the
   marker's text says, and 2 when the index holds **any line whose `v` is an integer of 2 or more** (a tombstone, a damaged one, an unknown kind, a `v` 3 line). Because of
   that last part, **a format 2 repair waits for the index read in the same run** (a setup's partial path lists `x/` and reads the segments first) and writes the marker in that
-  run before any other write. A repair that writes 2 writes `r` by the writer clock. Writing 2 over 2 is a no-op, unless the marker's `r` is missing or not valid (above). In a backup run
+  run before any other write. A repair that writes 2 writes `r` by the writer clock (none when the bucket has given no valid `Date` yet, section 2.1). Writing 2 over 2 is a no-op, unless the marker's `r` is missing or not valid (above). In a backup run
   neither write is gated; in a removal run the write of a missing `r` is.
 - **The code that writes it.** Version 1 writes the marker with `CloudFormat.VERSION` and compares it with that value in `isFor`: Kotlin `CloudRepo.repoJson` and
   `CloudRepo.Repo.isFor` (`CloudEntry.kt`), Swift `CloudRepo.swift`, and `CloudRepo.isNewer` in both, which must refuse above 2 only; they are called by the run's repair (`BucketBackupTarget`, Swift `SetupFlow` `beforeRun`), by the setup's
@@ -643,6 +643,8 @@ Each line here fails if the behaviour is removed, and each layer is mutated once
 - **The marker's day assumes a version 1 run lasts less than a day** (section 4). A longer one, and a format 2 run whose view went stale while an item was erased, can upload
   an erased item again: it comes back, nothing is lost. A format 2 run reads the new segments again before each segment it uploads and drops an entry whose id has gained a tombstone (section 5.3), so its case
   is left only within one segment's upload.
+- **The kept record is per phone** (section 6.1): an iPhone (no purge yet, D7), or an Android phone whose own purge did not keep an id, shows that id as "Being erased"
+  with no put back after its first day, though another phone's purge keeps it. Working "kept" out from a listing when the held list opens is not done.
 - **A bucket `Date` that is behind real time** (a stale cache or a proxy) shortens the hold on every device by as much. Measuring the hold from the tombstone segment's
   last-modified time would close this; it is not done.
 - An entry for an id with no tombstone keeps version 1's phone time (section 3.7), so a phone whose clock is far ahead gives that id a far-future `at`; a later delete of it
