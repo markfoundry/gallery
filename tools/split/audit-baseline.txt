@@ -1,0 +1,7 @@
+# Test counts the final audit compares with (tools/split/final-audit.sh): trunk split/integ 44c47874 (package API stages A to E),
+# one full --rerun-tasks run, 0 failures. A later run must have at least as many classes and tests in total; tests move between
+# modules (app to cloudcore-jdk), so a module's own numbers are shown as a difference only.
+# module classes tests skipped
+app 550 5729 11
+cloudcore 46 432 0
+cloudcore-jdk 43 565 0
