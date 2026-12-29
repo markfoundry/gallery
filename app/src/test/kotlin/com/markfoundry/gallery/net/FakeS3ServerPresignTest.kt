@@ -42,6 +42,18 @@ class FakeS3ServerPresignTest {
     }
 
     @Test
+    fun thePathIsCheckedFromTheKeyAsS3ChecksIt() {
+        val key = "phone/Fotos \u00e9t\u00e9/a+b~c d/o/abc"
+        server.objects[key] = FakeS3Server.Stored(body, emptyMap())
+        val url = presign(key)
+        assertTrue(url, "/Fotos%20%C3%A9t%C3%A9/a%2Bb~c%20d/o/abc?" in url)
+        assertEquals(206, get(url).code)
+        // The same key spelled another way on the wire: S3 signs the key's own encoding, so the signature still holds.
+        assertEquals(206, get(url.replace("b~c", "b%7Ec")).code)
+        assertEquals("another key", 403, get(url.replace("a%2Bb", "a%2Cb")).code)
+    }
+
+    @Test
     fun itIsRefusedOnceItsLifeHasPassedAndNotBefore() {
         val url = presign(life = 60)
         server.presignClockMs = { signedAtMs + 60_000 }

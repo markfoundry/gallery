@@ -296,8 +296,8 @@ class FakeS3Server(
     }
 
     /**
-     * A presigned request, checked from what came over the wire: the fields of the query (each decoded, then encoded again with this server's own encoder, so a
-     * signer whose encoding differs from S3's fails), the signed headers as received, `UNSIGNED-PAYLOAD`, and the life: 1 to 604,800 seconds, and not past
+     * A presigned request, checked from what came over the wire: the path and the fields of the query (each decoded, then encoded again with this server's own
+     * encoder, so a signer whose encoding differs from S3's fails), the signed headers as received, `UNSIGNED-PAYLOAD`, and the life: 1 to 604,800 seconds, and not past
      * `X-Amz-Date` + `X-Amz-Expires` on [presignClockMs].
      */
     private fun verifyPresigned(method: String, path: String, query: String, headers: Map<String, String>): String? {
@@ -319,7 +319,9 @@ class FakeS3Server(
         names.firstOrNull { it !in headers }?.let { return "signed header $it missing" }
         val canonicalHeaders = names.joinToString("") { n -> "$n:${headers.getValue(n).trim().replace(Regex(" +"), " ")}\n" }
         val canonicalQuery = fields.filter { it.first != "X-Amz-Signature" }.map { awsEncode(it.first) to awsEncode(it.second) }.sortedWith(compareBy({ it.first }, { it.second })).joinToString("&") { "${it.first}=${it.second}" }
-        val canonical = "$method\n$path\n$canonicalQuery\n$canonicalHeaders\n${names.joinToString(";")}\nUNSIGNED-PAYLOAD"
+        // The path as S3 signs it: each part decoded to the key's own letters and encoded again (a signer that spells a letter its own way fails).
+        val canonicalPath = path.split('/').joinToString("/") { awsEncode(decode(it)) }
+        val canonical = "$method\n$canonicalPath\n$canonicalQuery\n$canonicalHeaders\n${names.joinToString(";")}\nUNSIGNED-PAYLOAD"
         val sts = "AWS4-HMAC-SHA256\n$amzDate\n$day/$reg/s3/aws4_request\n${hex(MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray()))}"
         var key = mac(("AWS4$secret").toByteArray(), day)
         key = mac(key, reg)

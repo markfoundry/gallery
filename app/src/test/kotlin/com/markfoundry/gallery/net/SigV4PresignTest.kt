@@ -46,6 +46,14 @@ class SigV4PresignTest {
     }
 
     @Test
+    fun aKeyWithAPlusATildeSpacesAndOtherLettersMatchesAnIndependentComputation() {
+        // Python's hmac and its own RFC 3986 encoder gave this signature for the same request.
+        val p = SigV4.presign(credentials, "us-west-004", "s3.us-west-004.backblazeb2.com", "my.bucket", "Fotos \u00e9t\u00e9/a+b~c d/s/0123456789abcdef0123456789abcdef", "20261229T103000Z", 3600)
+        assertEquals("ebeff814ed23c7be81265483bc71a3039e6d0551f31aaa5b57e10f4b73324628", p.signature)
+        assertEquals("https://s3.us-west-004.backblazeb2.com/my.bucket/Fotos%20%C3%A9t%C3%A9/a%2Bb~c%20d/s/0123456789abcdef0123456789abcdef", p.url.substringBefore('?'))
+    }
+
+    @Test
     fun aLifeOfOneSecondToSevenDaysIsAcceptedAndNothingElse() {
         for (ok in listOf(1L, 60L, 604_800L)) SigV4.presign(credentials, "r1", "h.example", "b", "k", "20261229T103000Z", ok)
         for (bad in listOf(0L, -1L, 604_801L, Long.MAX_VALUE)) {
