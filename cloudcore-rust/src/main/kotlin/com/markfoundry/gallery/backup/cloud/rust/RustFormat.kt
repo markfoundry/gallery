@@ -47,6 +47,17 @@ class FormatRefusal(val why: Why, message: String) : Exception(message) {
  */
 class FormatUnavailable(message: String, cause: Throwable? = null) : IOException(message, cause)
 
+/** Runs [check] once, at the first [pass]; a failure is kept, and every pass after it is [FormatUnavailable] (the library is not tried again). */
+internal class Gate(private val check: () -> Unit) {
+    @Volatile
+    private var outcome: Result<Unit>? = null
+
+    fun pass() {
+        val done = outcome ?: synchronized(this) { outcome ?: runCatching(check).also { outcome = it } }
+        done.exceptionOrNull()?.let { throw FormatUnavailable("the format layer is not usable", it) }
+    }
+}
+
 /**
  * The one door from the package into the Rust format layer: the generated bindings stay behind it (the core takes this module with
  * `implementation`, so a host app never sees them). Nothing here loads the library until the first call; that call runs [selfTest] once for the
@@ -54,18 +65,11 @@ class FormatUnavailable(message: String, cause: Throwable? = null) : IOException
  * repository first needs a key or an object: off the main thread, as every repository call is.
  */
 object RustFormat {
-    /** Null until the first call; then the outcome of the self-test, kept for the life of the process. */
-    @Volatile
-    private var checked: Result<Unit>? = null
-
-    private fun ready() {
-        val done = checked ?: synchronized(this) { checked ?: runCatching { selfTest() }.also { checked = it } }
-        done.exceptionOrNull()?.let { throw FormatUnavailable("the format layer is not usable", it) }
-    }
+    private val gate = Gate { selfTest() }
 
     /** [block] on a checked library, the bindings' failures in this module's terms. */
     internal fun <T> call(block: () -> T): T {
-        ready()
+        gate.pass()
         return mapped(block)
     }
 
