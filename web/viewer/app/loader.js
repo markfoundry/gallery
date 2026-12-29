@@ -15,7 +15,6 @@ export function makeLoader(limit = 6) {
   function next() {
     while (running < limit && queue.length > 0) {
       const job = queue.shift();
-      if (job.cancelled) continue;
       running++;
       job.task().then(job.resolve, job.reject).finally(() => {
         running--;

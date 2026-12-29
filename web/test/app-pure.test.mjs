@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
 import { CANCELLED, makeLoader } from '../viewer/app/loader.js';
+import { makeThumbs } from '../viewer/app/thumbs.js';
 import { BLOB_LIMIT, planAfterFailure, planDownload, planView } from '../viewer/app/plan.js';
 import { layout, tiles, visible } from '../viewer/app/vlist.js';
 import { countWords, describeEnd, formatSize, GONE, KNOWN, monthLabel, say } from '../viewer/app/words.js';
@@ -152,4 +153,35 @@ test('twenty thousand items lay out at once and a screen of them is found in a b
   assert.ok(l.rows[b - 1].top < 5800 && (b === l.rows.length || l.rows[b].top >= 5800));
   assert.deepEqual(visible(l.rows, l.height + 5000, 800, 0), [l.rows.length, l.rows.length]);
   assert.deepEqual(visible([], 0, 800), [0, 0]);
+});
+
+test('thumbnails are fetched six at a time by default, kept as object URLs up to a number, and let go (revoked) when evicted or cleared', async () => {
+  const gates = [];
+  let running = 0;
+  let most = 0;
+  const read = (id) => new Promise((resolve) => {
+    running++;
+    most = Math.max(most, running);
+    gates.push(() => { running--; resolve(id === 'none' ? null : Buffer.from(id)); });
+  });
+  const thumbs = makeThumbs(read, { keep: 3 });
+  const jobs = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => thumbs.load(id));
+  await wait();
+  assert.equal(gates.length, 6, 'six at a time with no number given');
+  while (gates.length > 0) {
+    gates.splice(0).forEach((open) => open());
+    await wait();
+  }
+  assert.equal(most, 6);
+  const urls = await Promise.all(jobs.map((j) => j.done));
+  assert.ok(urls.every((u) => u.startsWith('blob:')));
+  assert.equal(thumbs.peek('a'), undefined, 'evicted: only the last three are kept');
+  assert.equal(thumbs.peek('h'), urls[7]);
+  assert.equal(await thumbs.load('h').done, urls[7], 'one held is not read again');
+  const none = thumbs.load('none');
+  await wait();
+  gates.splice(0).forEach((open) => open());
+  assert.equal(await none.done, null, 'an item with no thumbnail is null, not an error');
+  thumbs.clear();
+  assert.equal(thumbs.peek('h'), undefined);
 });
