@@ -528,7 +528,12 @@ of AES-GCM, HKDF and random bytes, `Fingerprint`, `SecretWrap`, `CoreLog`, in `b
 Its test fixtures (`CoreKit`, `HarnessKit`, `RecordingLog`) reach debug builds and tests only, never a release: `CoreFixturesGuardTest`
 keeps them out of the app's main code. That module opens no socket: `NoNetworkInCoreTest` fails if its sources or fixtures name a class
 `NetworkOnlyInNetTest` forbids, and the app's guards that read every source (network, brand, privacy claims, log, spelling) read it too.
-Only the transport opens a connection.
+Only the transport opens a connection: `JdkTransport`, `BucketPolicy`, `BucketGateway`, `SharePolicy`, `ShareGateway` and the
+`@TestOnlyNetworkHook` marker are built in the second package module `cloudcore-jdk/` (same Kotlin package,
+`cloudcore-jdk/src/main/kotlin/com/markfoundry/gallery/net/`), with their tests; `NetworkOnlyInNetTest` fails if anything but its
+`JdkTransport` opens a connection. The plain-http hooks for a local test server stay `internal` to that module: tests and the model download
+harness reach them only through `LoopbackNet` in its test fixtures (with the fake bucket and share service), and `NetworkOnlyInNetTest` keeps
+those fixtures out of the app's main code and allows `LoopbackNet` in debug code only in `ml/ModelDownloadHarnessActivity.kt`.
 
 ## 11. Limits of version 1, and what is phase 2
 
