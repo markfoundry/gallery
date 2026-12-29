@@ -20,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -55,8 +56,12 @@ class ShareLinksModelTest {
     }
 
     private inner class Parts(var facts: SiteFacts? = site, var keysThere: Boolean = true) : LinksParts {
+        var failEdit: Exception? = null
         override fun load(): LinksNow? = if (!keysThere) null else list().let { LinksNow(it.all(), it.unreadable(), facts) }
-        override fun <T> edit(block: (ShareList) -> T): T? = if (!keysThere) null else block(list())
+        override fun <T> edit(block: (ShareList) -> T): T? {
+            failEdit?.let { throw it }
+            return if (!keysThere) null else block(list())
+        }
         override fun registrar(): ServiceRegistrar =
             ServiceRegistrar(ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { true }, { owner }), log = {})
     }
@@ -135,5 +140,45 @@ class ShareLinksModelTest {
         assertEquals(listOf(b.id), list().all().map { it.id })
         assertEquals(listOf(b.id), ready(m).records.map { it.id })
         assertEquals(emptyList<Any>(), service.requests.toList())
+    }
+
+    @Test
+    fun aCancelTheServiceTookIsSaidSoEvenWhenTheListCannotBeSaved() {
+        val r = record(ShareTier.SERVICE, now - 1_000)
+        val parts = Parts()
+        val m = model(parts)
+        parts.failEdit = java.io.IOException("no room")
+        m.cancel(r.id)
+        assertTrue(r.id.hex in service.revoked)
+        assertEquals(ShareLinksText.LIST_NOT_UPDATED, ready(m).message)
+        assertFalse(ready(m).busy)
+    }
+
+    @Test
+    fun aFailureOfAnyKindIsSaidAndNeverLeavesThePageBusy() {
+        val r = record(ShareTier.PRESIGNED, now - 1_000, now + 60_000)
+        val parts = Parts()
+        val m = model(parts)
+        parts.failEdit = IllegalStateException("a key that fails")
+        m.remove(r.id)
+        assertEquals(ShareLinksText.NOT_DONE, ready(m).message)
+        assertFalse(ready(m).busy)
+        assertEquals(listOf(r.id), list().all().map { it.id })
+    }
+
+    @Test
+    fun stopEndsACallThatWaitsForTheServiceAndChangesNothing() {
+        val r = record(ShareTier.SERVICE, now - 1_000)
+        val m = model()
+        service.fault = FakeShareService.Fault.Slow(10_000)
+        val started = System.nanoTime()
+        Thread {
+            Thread.sleep(300)
+            m.stop()
+        }.start()
+        m.cancel(r.id)
+        assertTrue("ended by Stop, not by the service", System.nanoTime() - started < 5_000_000_000L)
+        assertEquals(ShareLinksText.STOPPED, ready(m).message)
+        assertEquals(ShareState.LIVE, stateOf(r.id))
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,8 @@ internal fun ShareLinksPage(onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val model = remember(context) { ShareLinksModel(phoneLinksParts(context), scope) }
     LaunchedEffect(model) { model.reload() }
+    // Leaving the page ends a call to the service that is waiting.
+    DisposableEffect(model) { onDispose { model.stop() } }
     BackHandler(onBack = onClose)
     val state by model.state.collectAsStateWithLifecycle()
     var removing by remember { mutableStateOf<ShareRecord?>(null) }
@@ -126,7 +129,14 @@ internal fun ShareLinksPage(onClose: () -> Unit) {
                                 onRemove = { removing = r },
                             )
                         }
-                        if (s.busy) item(key = "busy") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = Spacing.s)) }
+                        if (s.busy) {
+                            item(key = "busy") {
+                                Column(Modifier.fillMaxWidth().padding(top = Spacing.s)) {
+                                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                                    TextButton(onClick = model::stop, modifier = Modifier.heightIn(min = Spacing.touchTarget)) { Text(dotCase(ShareLinksText.STOP)) }
+                                }
+                            }
+                        }
                         s.message?.let { m -> item(key = "message") { Note(m, live = true) } }
                         if (s.site?.serviceReady == true) {
                             item(key = "cancel-all") {
@@ -137,7 +147,7 @@ internal fun ShareLinksPage(onClose: () -> Unit) {
                                 ) { Text(dotCase(ShareLinksText.CANCEL_ALL)) }
                             }
                         }
-                        item(key = "forward") { Note(ShareWords.FORWARD) }
+                        item(key = "forward") { Note(ShareLinksText.FORWARD) }
                     }
                 }
             }
@@ -196,10 +206,12 @@ private fun LinkRow(
                 why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s)) {
-                val tall = Modifier.heightIn(min = Spacing.touchTarget)
-                if (live) TextButton(onClick = onCopy, modifier = tall) { Text(dotCase(ShareLinksText.COPY)) }
-                if (ShareLinksText.canCancel(r, site, now)) TextButton(onClick = onCancel, enabled = !busy, modifier = tall) { Text(dotCase(ShareLinksText.CANCEL_LINK)) }
-                TextButton(onClick = onRemove, enabled = !busy, modifier = tall) { Text(dotCase(ShareLinksText.REMOVE)) }
+                // Each button names its row, so moving by controls says which link it acts on.
+                val which = ShareLinksText.buttonOf(r, now, zone, locale)
+                fun tall(label: String) = Modifier.heightIn(min = Spacing.touchTarget).semantics { contentDescription = "$label, $which" }
+                if (live) TextButton(onClick = onCopy, modifier = tall(ShareLinksText.COPY)) { Text(dotCase(ShareLinksText.COPY)) }
+                if (ShareLinksText.canCancel(r, site, now)) TextButton(onClick = onCancel, enabled = !busy, modifier = tall(ShareLinksText.CANCEL_LINK)) { Text(dotCase(ShareLinksText.CANCEL_LINK)) }
+                TextButton(onClick = onRemove, enabled = !busy, modifier = tall(ShareLinksText.REMOVE)) { Text(dotCase(ShareLinksText.REMOVE)) }
             }
         }
     }

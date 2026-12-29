@@ -78,7 +78,12 @@ class ShareLinksTextTest {
         assertEquals(2, ShareLinksModel.liveThrough(records, "viewer.example", now))
         val q = ShareLinksText.cancelAllQuestion(2)
         assertTrue(q, q.startsWith("2 links on this list through your share service still work."))
-        assertTrue(q, "Every link your share service made before now stops working at once" in q)
+        assertTrue(q, "Every link your share service made before now stops working for anyone who opens it from now on" in q)
+        // The service refuses new opens at once, but a URL it handed out works until its ten minutes end: no word promises more.
+        for (w in listOf(q, ShareLinksText.CANCEL_ONE_BODY, ShareLinksText.CANCELLED)) {
+            assertTrue(w, "a page that is already open may keep working for a few minutes" in w.replaceFirstChar { it.lowercase() } || "A page that is already open may keep working for a few minutes" in w)
+            assertFalse(w, Regex("""(?i)at once|stops working now""").containsMatchIn(w))
+        }
         assertTrue(ShareLinksText.cancelAllQuestion(1).startsWith("1 link on this list"))
     }
 
@@ -88,6 +93,12 @@ class ShareLinksTextTest {
         assertTrue(ShareLinksText.stopUsingLine(1).startsWith("1 link you made still works. Stop using does not end it"))
         assertTrue(ShareLinksText.stopUsingLine(4).startsWith("4 links you made still work. Stop using does not end them"))
         assertTrue(ShareLinksText.stopUsingLine(null).contains("cannot be read"))
+        // A tier 2 link can still be ended after Stop using: by Cancel all, once the share site is set up again; never "cannot be cancelled any more".
+        for (n in listOf(1, 4, null)) {
+            val line = ShareLinksText.stopUsingLine(n)
+            assertTrue(line, "can no longer cancel links made with your share service one by one; Cancel all links still ends them once your share site is set up again" in line)
+            assertFalse(line, "cannot be cancelled any more" in line)
+        }
         // Each line runs into the dialog's own words with one space.
         for (n in listOf(1, 4, null)) assertTrue(ShareLinksText.stopUsingLine(n).endsWith(". "))
     }
@@ -121,7 +132,10 @@ class ShareLinksTextTest {
             ShareLinksText.CANCEL_ONE_BODY, ShareLinksText.consentBody("h.example"), ShareLinksText.cancelAllQuestion(3), ShareLinksText.stopUsingLine(2),
             ShareLinksText.stopUsingLine(null), ShareLinksText.siteSummary(ready), ShareLinksText.siteSummary(ready.copy(serviceReady = false)), ShareLinksText.siteSummary(null),
             ShareLinksText.serviceRowSummary(true), ShareLinksText.serviceRowSummary(false),
+            ShareLinksText.CANCELLED, ShareLinksText.CANCELLED_ALL, ShareLinksText.LIST_NOT_UPDATED, ShareLinksText.STOPPED, ShareLinksText.NOT_DONE, ShareLinksText.FORWARD, ShareLinksText.AFTER_STOP,
         ) + ServiceWhy.entries.map(ShareLinksText::tested)
+        // The empty list is one calm sentence.
+        assertEquals(1, Regex("""\. |\.$""").findAll(ShareLinksText.EMPTY).count())
         val american = Regex("""(?i)\b(canceled|canceling|color|recognize|organize|license)\b""")
         val people = Regex("""(?i)\b(face|faces|recogni[sz]e|recogni[sz]ing|person)\b""")
         for (w in words) {

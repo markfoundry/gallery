@@ -12,7 +12,7 @@ import com.markfoundry.gallery.backup.cloud.share.ShareSite
 import com.markfoundry.gallery.backup.cloud.share.ShareState
 import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.log.Log
-import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -81,6 +81,14 @@ class ShareLinksModel(
         }
     }
 
+    // The registrar of the call that is waiting: Stop and leaving the page end it.
+    @Volatile private var running: ServiceRegistrar? = null
+
+    /** Stop, or the page left: a request to the service that is waiting ends at once. */
+    fun stop() {
+        running?.stop()
+    }
+
     private fun busy(work: suspend (LinksState.Ready) -> String?) {
         val ready = _state.value as? LinksState.Ready ?: return
         if (ready.busy) return
@@ -88,34 +96,51 @@ class ShareLinksModel(
         scope.launch {
             val said = try {
                 work(ready)
-            } catch (e: IOException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ServiceFailed) {
+                Log.w(TAG, "busy: not done, ${e.why}")
+                if (e.why == ServiceWhy.STOPPED) ShareLinksText.STOPPED else ShareLinksText.cancelFailed(e.why)
+            } catch (e: Exception) {
+                // A list that cannot be saved, a key that fails: said in words, and the page is never left busy.
                 Log.w(TAG, "busy: not done, ${e.javaClass.simpleName}")
-                ShareLinksText.cancelFailed((e as? ServiceFailed)?.why ?: ServiceWhy.SERVICE_ERROR)
+                ShareLinksText.NOT_DONE
+            } finally {
+                running = null
             }
             reload(said)
         }
     }
 
+    /** The service took the call: [mark] the list, and if it cannot be saved, say the service did it all the same. */
+    private inline fun afterService(said: String, mark: () -> Unit): String = try {
+        mark()
+        said
+    } catch (e: Exception) {
+        Log.w(TAG, "afterService: list not changed, ${e.javaClass.simpleName}")
+        ShareLinksText.LIST_NOT_UPDATED
+    }
+
+    private fun service(): ServiceRegistrar = (parts.registrar() ?: throw ServiceFailed(ServiceWhy.NO_TOKEN)).also { running = it }
+
     /** Cancel link: the service first, then the list (a cancel the service did not take changes nothing here). */
     fun cancel(id: ShareId) = busy { ready ->
         val r = ready.records.firstOrNull { it.id == id }?.takeIf { ShareLinksText.canCancel(it, ready.site, now()) } ?: return@busy null
         withContext(io) {
-            val service = parts.registrar() ?: throw ServiceFailed(ServiceWhy.NO_TOKEN)
-            service.cancel(r.id)
-            parts.edit { it.markCancelled(r.id) }
+            service().cancel(r.id)
+            afterService(ShareLinksText.CANCELLED) { parts.edit { it.markCancelled(r.id) } }
         }
-        ShareLinksText.CANCELLED
     }
 
     /** Cancel all links: the service ends every link it made before now; this list's links of that service are marked cancelled. */
     fun cancelAll() = busy { ready ->
         val site = ready.site?.takeIf { it.serviceReady } ?: return@busy null
         withContext(io) {
-            val service = parts.registrar() ?: throw ServiceFailed(ServiceWhy.NO_TOKEN)
-            service.cancelAll()
-            parts.edit { list -> list.all().filter { it.tier == ShareTier.SERVICE && it.serviceHost == site.host && !it.cancelled }.forEach { list.markCancelled(it.id) } }
+            service().cancelAll()
+            afterService(ShareLinksText.CANCELLED_ALL) {
+                parts.edit { list -> list.all().filter { it.tier == ShareTier.SERVICE && it.serviceHost == site.host && !it.cancelled }.forEach { list.markCancelled(it.id) } }
+            }
         }
-        null
     }
 
     fun remove(id: ShareId) = busy {

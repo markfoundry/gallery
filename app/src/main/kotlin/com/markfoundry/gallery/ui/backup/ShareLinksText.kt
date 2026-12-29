@@ -19,7 +19,10 @@ data class SiteFacts(val viewer: String, val host: String, val hasToken: Boolean
 object ShareLinksText {
     const val TITLE = "Share links"
     const val ROW_SUMMARY = "Links you made from the Cloud library, and your share site"
-    const val EMPTY = "No links yet. Links you make in the Cloud library are listed here."
+    const val EMPTY = "Links you make in the Cloud library are listed here."
+
+    /** The links page's note: no items are on screen, so it speaks of a link's own. */
+    const val FORWARD = "Anyone who has a whole link can open its items and send the link on."
     const val UNREADABLE = "The list of links on this phone cannot be read. Links you made still work until they end."
     const val NO_KEYS = "The bucket's key cannot be opened on this phone, so its links cannot be listed."
     const val SITE_ROW = "Share site"
@@ -31,10 +34,16 @@ object ShareLinksText {
     const val CANCEL_ALL = "Cancel all links"
     const val KEEP = "Keep"
     const val CANCEL = "Cancel"
-    const val CANCELLED = "Cancelled. The link stops working now."
+    const val CANCELLED = "Cancelled. The link no longer opens; a page that is already open may keep working for a few minutes."
+    const val CANCELLED_ALL = "Cancelled. The links of your share service no longer open; a page that is already open may keep working for a few minutes."
+    const val LIST_NOT_UPDATED = "Your share service cancelled it, but the list on this phone could not be updated, so it may still show as live."
+    const val STOPPED = "Stopped before your share service answered, so it may not be cancelled. Try again to be sure."
+    const val NOT_DONE = "Not done: the list of links on this phone could not be changed. Try again."
+    const val STOP = "Stop"
     const val REMOVE_TITLE = "Remove from list?"
     const val CANCEL_ONE_TITLE = "Cancel this link?"
-    const val CANCEL_ONE_BODY = "It stops working at once for everyone who has it. This cannot be undone."
+    /** The service refuses every new open at once; a URL it handed out a moment ago works until its ten minutes end (docs/WEB_SHARING.md section 4). */
+    const val CANCEL_ONE_BODY = "It stops working for anyone who opens it from now on. A page that is already open may keep working for a few minutes. This cannot be undone."
 
     fun siteSummary(site: SiteFacts?): String = when {
         site == null -> SITE_NONE
@@ -61,6 +70,10 @@ object ShareLinksText {
     /** One line for TalkBack and the row: its kinds of items, its state, when it was made and when it ends. */
     fun row(r: ShareRecord, nowMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
         "${ShareWords.kinds(r.photos, r.videos)}. ${state(r.state(nowMs))}. ${made(r, nowMs, zone, locale)}. ${ends(r, nowMs, zone, locale)}."
+
+    /** What a row's button adds to its label for TalkBack: the link it acts on. */
+    fun buttonOf(r: ShareRecord, nowMs: Long, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String =
+        "${ShareWords.kinds(r.photos, r.videos)}, ${made(r, nowMs, zone, locale).replaceFirstChar { it.lowercase() }}"
 
     /** Cancel link is offered for a live tier 2 link registered with the share service of the site saved now, which the owner allowed. */
     fun canCancel(r: ShareRecord, site: SiteFacts?, nowMs: Long): Boolean =
@@ -89,7 +102,8 @@ object ShareLinksText {
             1 -> "1 link on this list through your share service still works."
             else -> "$live links on this list through your share service still work."
         }
-        return "$count Every link your share service made before now stops working at once, also those made on another phone or no longer listed. Links made without the service keep working until they end."
+        return "$count Every link your share service made before now stops working for anyone who opens it from now on, also those made on another phone or no longer listed; " +
+            "a page that is already open may keep working for a few minutes. Links made without the service keep working until they end."
     }
 
     const val CANCEL_ALL_TITLE = "Cancel all links?"
@@ -106,6 +120,7 @@ object ShareLinksText {
         ServiceWhy.ID_EXISTS, ServiceWhy.INVALID -> "did not accept the request"
         ServiceWhy.SERVICE_ERROR -> "had a problem"
         ServiceWhy.STOPPED -> "was stopped"
+        ServiceWhy.RETRY -> "asked to try again in a moment"
     }
 
     // ------------------------------------------------------------------------------------------------------------- the share site
@@ -156,15 +171,22 @@ object ShareLinksText {
         ServiceWhy.TOKEN_REFUSED -> "Your share service refused the owner token. Check it."
         ServiceWhy.ID_EXISTS, ServiceWhy.INVALID, ServiceWhy.SERVICE_ERROR -> "Your share service had a problem. Try again later."
         ServiceWhy.STOPPED -> "Stopped."
+        ServiceWhy.RETRY -> "Your share service asked to try again in a moment."
     }
 
     // ------------------------------------------------------------------------------------------------------------- Stop using
 
-    /** What Stop using says first about the links this phone made (section 7): how many still work, and that it does not end them. */
+    /**
+     * What Stop using says first about the links this phone made (section 7): how many still work, that it does not end them, and that the links made
+     * with the share service can no longer be cancelled one by one from this phone; Cancel all still ends them once the share site is set up again.
+     */
     fun stopUsingLine(live: Int?): String = when (live) {
-        null -> "The list of links you made cannot be read, so how many still work is not known. Stop using does not end them."
+        null -> "The list of links you made cannot be read, so how many still work is not known. Stop using does not end them. $AFTER_STOP "
         0 -> ""
-        1 -> "1 link you made still works. Stop using does not end it: it works until it ends, and from this phone it cannot be cancelled any more. "
-        else -> "$live links you made still work. Stop using does not end them: they work until they end, and from this phone they cannot be cancelled any more. "
-    }.let { if (it.isNotEmpty() && !it.endsWith(" ")) "$it " else it }
+        1 -> "1 link you made still works. Stop using does not end it. $AFTER_STOP "
+        else -> "$live links you made still work. Stop using does not end them. $AFTER_STOP "
+    }
+
+    const val AFTER_STOP = "After Stop using, this phone can no longer cancel links made with your share service one by one; Cancel all links still ends them " +
+        "once your share site is set up again. Until then they work until they end."
 }
