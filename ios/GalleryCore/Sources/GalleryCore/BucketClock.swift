@@ -15,9 +15,10 @@ public final class BucketClock: @unchecked Sendable {
         self.elapsedMs = elapsedMs
     }
 
-    /// A response's `Date` header, nil when it had none.
+    /// A response's `Date` header, nil when it had none. Any of the three HTTP-date forms of RFC 9110 is valid.
     public func saw(date: String?) {
-        guard let ms = date.flatMap({ HTTPDates.rfc1123($0.trimmingCharacters(in: .whitespaces)) }) else { return }
+        let year = Int64(Calendar(identifier: .gregorian).component(.year, from: Date()))
+        guard let ms = date.flatMap({ HTTPDates.httpDate($0.trimmingCharacters(in: .whitespaces), nowYear: year) }) else { return }
         let at = elapsedMs()
         lock.withLock { seen = (ms, at) }
     }

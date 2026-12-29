@@ -56,10 +56,17 @@ final class MarkerTwoTests: XCTestCase {
         XCTAssertEqual(toWrite(marker(1, other)), marker(1))
     }
 
-    func testWithNoBucketClockYetA2IsNotWrittenAndA1Is() {
-        XCTAssertNil(Marker.toWrite(marker(1), code: code, saved: 1, raises: true, writerClockMs: nil), "no valid Date: nothing written by the bucket clock")
-        XCTAssertNil(Marker.toWrite(marker(2), code: code, saved: 2, raises: false, writerClockMs: nil))
+    func testWithNoBucketClockYetA2IsWrittenWithoutItsRaiseTime() {
+        XCTAssertEqual(Marker.toWrite(marker(1), code: code, saved: 1, raises: true, writerClockMs: nil), marker(2), "a repair over tombstones: {gcb 2, check}, no r")
+        XCTAssertNil(Marker.toWrite(marker(2), code: code, saved: 2, raises: false, writerClockMs: nil), "its r waits for a valid Date")
         XCTAssertEqual(Marker.toWrite(nil, code: code, saved: 1, raises: false, writerClockMs: nil), marker(1), "a 1 carries no time")
+        XCTAssertEqual(String(decoding: marker(2), as: UTF8.self), "{\"gcb\":2,\"check\":\"\(CloudRepo.check(code))\"}")
+    }
+
+    /// Version 1 reads a `repo.json` over 4 KiB as empty and writes `{"gcb":1}` over it (docs/CLOUD_DELETE.md section 4).
+    func testTheLargestMarkerAWriterMakesStaysUnder4KiB() {
+        XCTAssertLessThan(CloudRepo.repoJson(code, version: CloudFormat.markerMax, raisedAt: .max).count, 4096)
+        XCTAssertLessThan(CloudRepo.repoJson(code, version: CloudFormat.markerMax, raisedAt: .min).count, 4096)
     }
 
     private struct MarkerCase: Decodable {
