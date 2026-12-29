@@ -320,13 +320,33 @@ pub fn open_target(
     crate::backup::target::open(repo, parts, options, cancel)
 }
 
-/// `Repository::back_up`: one whole run (target, plan, uploads, the ending in the ledger). Needs the ledger, the reader and
-/// the library from `BackupParts` (asked of S2); until then a run that cannot be made ends `Cloud(why)` with nothing copied.
+/// `Repository::back_up`: one whole run as Kotlin's worker makes it over a bucket (target, plan, uploads, then the ending
+/// in the ledger). A target that cannot be made ends `Cloud(why)` with nothing copied, and that is the finish. A run
+/// stopped while it ended without the bucket is not one more that could not reach it.
 pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::BackupParts, options: crate::repository::BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
-    match open_target(repo, parts, options, cancel) {
-        Ok(_) => BackupResult { end: BackupEnd::Stopped, ..BackupResult::default() },
-        Err(why) => BackupResult { end: BackupEnd::Cloud(why), ..BackupResult::default() },
-    }
+    let (ledger, reader, sources) = (parts.ledger.clone(), parts.reader.clone(), parts.sources.clone());
+    let clock = repo.host.clock.clone();
+    let target = match open_target(repo, parts, options, cancel.clone()) {
+        Ok(t) => t,
+        Err(why) => {
+            let result = BackupResult { end: BackupEnd::Cloud(why), ..BackupResult::default() };
+            if let Some(to) = repo.destination() {
+                let id = to.target_id();
+                ledger.set_finish(id.clone(), endings::encode(&finish_of(&result, clock.now_ms(), &id)));
+            }
+            return result;
+        }
+    };
+    let engine = BackupEngine { ledger: ledger.clone(), reader, clock: clock.clone() };
+    let result = engine.run(&target, &sources, &NoControl, &NoNotes, &cancel);
+    let counted = if cancel.is_cancelled() && result.end == BackupEnd::Cloud(crate::error::CloudWhy::NoConnection) {
+        BackupResult { end: BackupEnd::Stopped, ..result.clone() }
+    } else {
+        result.clone()
+    };
+    target.note_end(&counted);
+    ledger.set_finish(target.id(), endings::encode(&finish_of(&result, clock.now_ms(), &target.id())));
+    result
 }
 
 /// The count `note_end` keeps, then the finish: what a worker writes once its run ended.
