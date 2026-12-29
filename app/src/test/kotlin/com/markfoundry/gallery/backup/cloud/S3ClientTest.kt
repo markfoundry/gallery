@@ -1,8 +1,8 @@
 package com.markfoundry.gallery.backup.cloud
 
+import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Fault
-import java.io.File
 import java.io.InterruptedIOException
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -449,7 +449,7 @@ class S3ClientTest {
 
     @Test
     fun theRetryLinesNameWhatBrokeWithAFixedWordNotAClassNameThatAReleaseBuildRenames() {
-        val source = File("src/main/kotlin/com/markfoundry/gallery/backup/cloud/S3Client.kt").readText()
+        val source = SourceScan.files().first { it.first == "backup/cloud/S3Client.kt" }.second.readText()
         assertTrue(source.contains("""is NetError.Unreachable -> "Unreachable""""))
         assertFalse("the app's own classes are renamed in a release build", source.contains("error=${'$'}{e.javaClass"))
     }
