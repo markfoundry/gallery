@@ -56,9 +56,9 @@ gate; swiftc_check -target arm64-apple-ios17.0-simulator -sdk "$(xcrun --sdk iph
 echo "swift, linked for the simulator: $(file -b "$T/check-sim" | cut -c1-32)"
 swiftc_check -L target/release -lgcb_ffi -o "$T/check-mac"
 "$T/check-mac" "$VECTORS"
-# JNA 5.6.0 from the Gradle cache to compile; Android Studio's own JNA 5.17 (it has the arm64 macOS library) to run.
-JNA=$(find "$HOME/.gradle/caches/modules-2/files-2.1/net.java.dev.jna/jna" -name 'jna-*.jar' -print -quit)
-gate; JAVA_HOME="$AS/jbr/Contents/Home" nice -n 15 "$AS/plugins/Kotlin/kotlinc/bin/kotlinc" -nowarn -cp "$JNA" -d "$T/kt" "$T/bindings/kotlin/uniffi/gcb_ffi/gcb_ffi.kt" "$C/Main.kt" 2>&1 | grep error || true
+# Android Studio's own JNA 5.17 to compile and run: the bindings' objects need JNA's Cleaner (5.12 and up, so not the cached
+# 5.6.0), and it has the arm64 macOS library.
+gate; JAVA_HOME="$AS/jbr/Contents/Home" nice -n 15 "$AS/plugins/Kotlin/kotlinc/bin/kotlinc" -nowarn -cp "$AS/lib/util-8.jar" -d "$T/kt" "$T/bindings/kotlin/com/markfoundry/sealedbucket/ffi/gcb_ffi.kt" "$C/Main.kt" 2>&1 | grep error || true
 "$AS/jbr/Contents/Home/bin/java" -Djna.nosys=true -Djna.boot.library.path="$AS/lib/jna/aarch64" -Djna.library.path=target/release \
   -cp "$T/kt:$AS/plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar:$AS/lib/util-8.jar" MainKt "$VECTORS" 2>&1 | grep -v WARNING
 

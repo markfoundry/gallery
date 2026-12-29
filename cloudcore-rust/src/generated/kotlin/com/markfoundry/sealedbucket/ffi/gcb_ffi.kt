@@ -30,6 +30,7 @@ import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 // This is a helper for safely working with byte buffers returned from the Rust code.
 // A rust-owned buffer is represented by its capacity, its current length, and a
@@ -740,6 +741,68 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_gcb_ffi_checksum_func_sign_request(
     ): Int
+    external fun uniffi_gcb_ffi_checksum_func_decrypt_range(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_open_chunk(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_plan_range(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_code_format(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_code_normalize(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_code_parse(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_code_random(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_open_key_object(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_repo_check(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_repo_check_matches(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_seal_key_object(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_presign_url(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_func_sign_request_at(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_id(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_item_keys(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_journal_key(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_object_key(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_open(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_open_chunk(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_open_meta(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_seal(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_sealer(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_shares_key(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_stamp(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_tag(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_keys_wipe(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_sealer_finish(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_sealer_plain_bytes(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_method_sealer_push(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_constructor_keys_new(
+    ): Int
+    external fun uniffi_gcb_ffi_checksum_constructor_sealer_new(
+    ): Int
     external fun ffi_gcb_ffi_uniffi_contract_version(
     ): Int
 
@@ -747,6 +810,11 @@ internal object IntegrityCheckingUniffiLib {
 }
 
 internal object UniffiLib {
+    
+    // The Cleaner for the whole library
+    internal val CLEANER: UniffiCleaner by lazy {
+        UniffiCleaner.create()
+    }
     
 
     init {
@@ -756,6 +824,50 @@ internal object UniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_gcb_ffi_fn_clone_keys(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_gcb_ffi_fn_free_keys(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_gcb_ffi_fn_constructor_keys_new(`master`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_gcb_ffi_fn_method_keys_id(`ptr`: Long,`sourceKey`: RustBuffer.ByValue,`size`: Long,`modifiedMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_keys_item_keys(`ptr`: Long,`id`: RustBuffer.ByValue,`originalHeader`: RustBuffer.ByValue,`thumbHeader`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_keys_journal_key(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_keys_object_key(`ptr`: Long,`kind`: Byte,`id`: RustBuffer.ByValue,`header`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_keys_open(`ptr`: Long,`kind`: Byte,`id`: RustBuffer.ByValue,`sealed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_keys_open_chunk(`ptr`: Long,`kind`: Byte,`id`: RustBuffer.ByValue,`header`: RustBuffer.ByValue,`plain`: Long,`index`: Long,`sealed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_keys_open_meta(`ptr`: Long,`id`: RustBuffer.ByValue,`headAndMeta`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_keys_seal(`ptr`: Long,`kind`: Byte,`id`: RustBuffer.ByValue,`plain`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_keys_sealer(`ptr`: Long,`kind`: Byte,`id`: RustBuffer.ByValue,`metaJson`: RustBuffer.ByValue,`expected`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_gcb_ffi_fn_method_keys_shares_key(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_keys_stamp(`ptr`: Long,`targetId`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_keys_tag(`ptr`: Long,`id`: RustBuffer.ByValue,`size`: Long,`modifiedMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_keys_wipe(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_gcb_ffi_fn_clone_sealer(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_gcb_ffi_fn_free_sealer(`handle`: Long,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_gcb_ffi_fn_constructor_sealer_new(`ikm`: RustBuffer.ByValue,`kind`: Byte,`id`: RustBuffer.ByValue,`metaJson`: RustBuffer.ByValue,`expected`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_gcb_ffi_fn_method_sealer_finish(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_method_sealer_plain_bytes(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_gcb_ffi_fn_method_sealer_push(`ptr`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_func_derive_key(`ikm`: RustBuffer.ByValue,`kind`: Byte,`id`: RustBuffer.ByValue,`header`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_func_open_object(`ikm`: RustBuffer.ByValue,`kind`: Byte,`id`: RustBuffer.ByValue,`sealed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -763,6 +875,32 @@ internal object UniffiLib {
     external fun uniffi_gcb_ffi_fn_func_seal_object(`ikm`: RustBuffer.ByValue,`kind`: Byte,`id`: RustBuffer.ByValue,`plain`: RustBuffer.ByValue,`metaJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_func_sign_request(`keyId`: RustBuffer.ByValue,`applicationKey`: RustBuffer.ByValue,`region`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,`unixMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_decrypt_range(`key`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`header`: RustBuffer.ByValue,`size`: Long,`first`: Long,`last`: Long,`sealed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_open_chunk(`key`: RustBuffer.ByValue,`kind`: Byte,`id`: RustBuffer.ByValue,`header`: RustBuffer.ByValue,`plain`: Long,`index`: Long,`sealed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_plan_range(`size`: Long,`first`: Long,`last`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_code_format(`raw`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_code_normalize(`input`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_code_parse(`input`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_code_random(uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_open_key_object(`codeRaw`: RustBuffer.ByValue,`sealed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_repo_check(`codeRaw`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_repo_check_matches(`codeRaw`: RustBuffer.ByValue,`check`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_gcb_ffi_fn_func_seal_key_object(`codeRaw`: RustBuffer.ByValue,`master`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_presign_url(`keyId`: RustBuffer.ByValue,`applicationKey`: RustBuffer.ByValue,`region`: RustBuffer.ByValue,`host`: RustBuffer.ByValue,`path`: RustBuffer.ByValue,`amzDate`: RustBuffer.ByValue,`expiresS`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_sign_request_at(`keyId`: RustBuffer.ByValue,`applicationKey`: RustBuffer.ByValue,`region`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,`amzDate`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_gcb_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -886,13 +1024,106 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_func_derive_key() and 0xFFFF) != 17152) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_func_open_object() and 0xFFFF) != 13680) {
+    if ((lib.uniffi_gcb_ffi_checksum_func_open_object() and 0xFFFF) != 61797) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_func_seal_object() and 0xFFFF) != 55373) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_func_sign_request() and 0xFFFF) != 12842) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_decrypt_range() and 0xFFFF) != 63320) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_open_chunk() and 0xFFFF) != 3036) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_plan_range() and 0xFFFF) != 19694) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_code_format() and 0xFFFF) != 62867) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_code_normalize() and 0xFFFF) != 19519) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_code_parse() and 0xFFFF) != 60364) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_code_random() and 0xFFFF) != 54375) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_open_key_object() and 0xFFFF) != 2831) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_repo_check() and 0xFFFF) != 42272) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_repo_check_matches() and 0xFFFF) != 47541) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_seal_key_object() and 0xFFFF) != 42459) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_presign_url() and 0xFFFF) != 9601) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_sign_request_at() and 0xFFFF) != 51009) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_id() and 0xFFFF) != 58355) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_item_keys() and 0xFFFF) != 20237) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_journal_key() and 0xFFFF) != 51446) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_object_key() and 0xFFFF) != 24138) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_open() and 0xFFFF) != 13224) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_open_chunk() and 0xFFFF) != 43429) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_open_meta() and 0xFFFF) != 47445) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_seal() and 0xFFFF) != 62724) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_sealer() and 0xFFFF) != 40915) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_shares_key() and 0xFFFF) != 45474) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_stamp() and 0xFFFF) != 26361) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_tag() and 0xFFFF) != 47905) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_keys_wipe() and 0xFFFF) != 45639) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_sealer_finish() and 0xFFFF) != 64113) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_sealer_plain_bytes() and 0xFFFF) != 50664) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_method_sealer_push() and 0xFFFF) != 12990) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_constructor_keys_new() and 0xFFFF) != 3285) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_constructor_sealer_new() and 0xFFFF) != 31803) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -987,6 +1218,70 @@ object UniffiWithHandle
  * @suppress
  * */
 object NoHandle
+/**
+ * The cleaner interface for Object finalization code to run.
+ * This is the entry point to any implementation that we're using.
+ *
+ * The cleaner registers objects and returns cleanables, so now we are
+ * defining a `UniffiCleaner` with a `UniffiClenaer.Cleanable` to abstract the
+ * different implmentations available at compile time.
+ *
+ * @suppress
+ */
+interface UniffiCleaner {
+    interface Cleanable {
+        fun clean()
+    }
+
+    fun register(value: Any, cleanUpTask: Runnable): UniffiCleaner.Cleanable
+
+    companion object
+}
+
+// The fallback Jna cleaner, which is available for both Android, and the JVM.
+private class UniffiJnaCleaner : UniffiCleaner {
+    private val cleaner = com.sun.jna.internal.Cleaner.getCleaner()
+
+    override fun register(value: Any, cleanUpTask: Runnable): UniffiCleaner.Cleanable =
+        UniffiJnaCleanable(cleaner.register(value, cleanUpTask))
+}
+
+private class UniffiJnaCleanable(
+    private val cleanable: com.sun.jna.internal.Cleaner.Cleanable,
+) : UniffiCleaner.Cleanable {
+    override fun clean() = cleanable.clean()
+}
+
+
+// We decide at uniffi binding generation time whether we were
+// using Android or not.
+// There are further runtime checks to chose the correct implementation
+// of the cleaner.
+private fun UniffiCleaner.Companion.create(): UniffiCleaner =
+    try {
+        // For safety's sake: if the library hasn't been run in android_cleaner = true
+        // mode, but is being run on Android, then we still need to think about
+        // Android API versions.
+        // So we check if java.lang.ref.Cleaner is there, and use that…
+        java.lang.Class.forName("java.lang.ref.Cleaner")
+        JavaLangRefCleaner()
+    } catch (e: ClassNotFoundException) {
+        // … otherwise, fallback to the JNA cleaner.
+        UniffiJnaCleaner()
+    }
+
+private class JavaLangRefCleaner : UniffiCleaner {
+    val cleaner = java.lang.ref.Cleaner.create()
+
+    override fun register(value: Any, cleanUpTask: Runnable): UniffiCleaner.Cleanable =
+        JavaLangRefCleanable(cleaner.register(value, cleanUpTask))
+}
+
+private class JavaLangRefCleanable(
+    val cleanable: java.lang.ref.Cleaner.Cleanable
+) : UniffiCleaner.Cleanable {
+    override fun clean() = cleanable.clean()
+}
 
 /**
  * @suppress
@@ -1018,6 +1313,29 @@ public object FfiConverterUByte: FfiConverter<UByte, Byte> {
 /**
  * @suppress
  */
+public object FfiConverterUInt: FfiConverter<UInt, Int> {
+    override fun lift(value: Int): UInt {
+        return value.toUInt()
+    }
+
+    override fun read(buf: ByteBuffer): UInt {
+        return lift(buf.getInt())
+    }
+
+    override fun lower(value: UInt): Int {
+        return value.toInt()
+    }
+
+    override fun allocationSize(value: UInt) = 4UL
+
+    override fun write(value: UInt, buf: ByteBuffer) {
+        buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterLong: FfiConverter<Long, Long> {
     override fun lift(value: Long): Long {
         return value
@@ -1035,6 +1353,29 @@ public object FfiConverterLong: FfiConverter<Long, Long> {
 
     override fun write(value: Long, buf: ByteBuffer) {
         buf.putLong(value)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
+    override fun lift(value: Byte): Boolean {
+        return value.toInt() != 0
+    }
+
+    override fun read(buf: ByteBuffer): Boolean {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: Boolean): Byte {
+        return if (value) 1.toByte() else 0.toByte()
+    }
+
+    override fun allocationSize(value: Boolean) = 1UL
+
+    override fun write(value: Boolean, buf: ByteBuffer) {
+        buf.put(lower(value))
     }
 }
 
@@ -1111,6 +1452,927 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
     override fun write(value: ByteArray, buf: ByteBuffer) {
         buf.putInt(value.size)
         buf.put(value)
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * M and its keys. Readers run side by side (parallel uploads); [`Keys::wipe`] or dropping the object wipes them all, and a
+ * wiped `Keys` refuses every call.
+ */
+public interface KeysInterface {
+    
+    /**
+     * A file's id from its source key as the UTF-8 the host encoded, its size and its modified time. `size` is read as the
+     * unsigned 64 bits Kotlin writes for a `Long`.
+     */
+    fun `id`(`sourceKey`: kotlin.ByteArray, `size`: kotlin.Long, `modifiedMs`: kotlin.Long): kotlin.ByteArray
+    
+    /**
+     * A share item's keys from the headers of `o/<id>` and `t/<id>`.
+     */
+    fun `itemKeys`(`id`: kotlin.ByteArray, `originalHeader`: kotlin.ByteArray, `thumbHeader`: kotlin.ByteArray?): ItemKeys
+    
+    /**
+     * A copy of the journal key: the caller wipes it.
+     */
+    fun `journalKey`(): kotlin.ByteArray
+    
+    /**
+     * A copy of one object's key, the salt read from its checked 24-byte header: the caller wipes it.
+     */
+    fun `objectKey`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `header`: kotlin.ByteArray): kotlin.ByteArray
+    
+    /**
+     * A whole small object (kinds 2 to 5) opened under M. An original is opened a chunk at a time ([`Keys::open_chunk`]).
+     */
+    fun `open`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `sealed`: kotlin.ByteArray): kotlin.ByteArray
+    
+    /**
+     * Chunk `index` of an object of `plain` content bytes, its key made here (it never crosses).
+     */
+    fun `openChunk`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `header`: kotlin.ByteArray, `plain`: kotlin.Long, `index`: kotlin.Long, `sealed`: kotlin.ByteArray): kotlin.ByteArray
+    
+    /**
+     * The JSON of an original's metadata block, from its first 2,088 bytes.
+     */
+    fun `openMeta`(`id`: kotlin.ByteArray, `headAndMeta`: kotlin.ByteArray): kotlin.ByteArray
+    
+    /**
+     * A whole small object (kinds 2 to 5) sealed under M with a fresh salt. An original goes through [`Keys::sealer`].
+     */
+    fun `seal`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `plain`: kotlin.ByteArray): kotlin.ByteArray
+    
+    /**
+     * A streamed seal under M (an original with its metadata line, or any kind): see [`Sealer`].
+     */
+    fun `sealer`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `metaJson`: kotlin.ByteArray?, `expected`: kotlin.Long?): Sealer
+    
+    /**
+     * A copy of the key of the phone's list of share links: the caller wipes it.
+     */
+    fun `sharesKey`(): kotlin.ByteArray
+    
+    /**
+     * The stamp of one destination, from its target id as the UTF-8 the host encoded.
+     */
+    fun `stamp`(`targetId`: kotlin.ByteArray): kotlin.String
+    
+    /**
+     * `x-amz-meta-gcb-m` for an id, a size and a modified time.
+     */
+    fun `tag`(`id`: kotlin.ByteArray, `size`: kotlin.Long, `modifiedMs`: kotlin.Long): kotlin.String
+    
+    /**
+     * Wipes M and every key made from it; every later call is refused.
+     */
+    fun `wipe`()
+    
+    companion object
+}
+
+/**
+ * M and its keys. Readers run side by side (parallel uploads); [`Keys::wipe`] or dropping the object wipes them all, and a
+ * wiped `Keys` refuses every call.
+ */
+open class Keys: Disposable, AutoCloseable, KeysInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+    /**
+     * From M, 32 bytes (the argument's transit copy is wiped here).
+     */
+    constructor(`master`: kotlin.ByteArray) :
+        this(UniffiWithHandle, 
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_constructor_keys_new(
+    
+        
+        FfiConverterByteArray.lower(`master`),_status)
+}
+    )
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_gcb_ffi_fn_free_keys(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_gcb_ffi_fn_clone_keys(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * A file's id from its source key as the UTF-8 the host encoded, its size and its modified time. `size` is read as the
+     * unsigned 64 bits Kotlin writes for a `Long`.
+     */
+    @Throws(FfiException::class)override fun `id`(`sourceKey`: kotlin.ByteArray, `size`: kotlin.Long, `modifiedMs`: kotlin.Long): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_id(
+        it,
+        
+        FfiConverterByteArray.lower(`sourceKey`),
+        FfiConverterLong.lower(`size`),
+        FfiConverterLong.lower(`modifiedMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * A share item's keys from the headers of `o/<id>` and `t/<id>`.
+     */
+    @Throws(FfiException::class)override fun `itemKeys`(`id`: kotlin.ByteArray, `originalHeader`: kotlin.ByteArray, `thumbHeader`: kotlin.ByteArray?): ItemKeys {
+            return FfiConverterTypeItemKeys.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_item_keys(
+        it,
+        
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterByteArray.lower(`originalHeader`),
+        FfiConverterOptionalByteArray.lower(`thumbHeader`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * A copy of the journal key: the caller wipes it.
+     */
+    @Throws(FfiException::class)override fun `journalKey`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_journal_key(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * A copy of one object's key, the salt read from its checked 24-byte header: the caller wipes it.
+     */
+    @Throws(FfiException::class)override fun `objectKey`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `header`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_object_key(
+        it,
+        
+        FfiConverterUByte.lower(`kind`),
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterByteArray.lower(`header`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * A whole small object (kinds 2 to 5) opened under M. An original is opened a chunk at a time ([`Keys::open_chunk`]).
+     */
+    @Throws(FfiException::class)override fun `open`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `sealed`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_open(
+        it,
+        
+        FfiConverterUByte.lower(`kind`),
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterByteArray.lower(`sealed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Chunk `index` of an object of `plain` content bytes, its key made here (it never crosses).
+     */
+    @Throws(FfiException::class)override fun `openChunk`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `header`: kotlin.ByteArray, `plain`: kotlin.Long, `index`: kotlin.Long, `sealed`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_open_chunk(
+        it,
+        
+        FfiConverterUByte.lower(`kind`),
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterByteArray.lower(`header`),
+        FfiConverterLong.lower(`plain`),
+        FfiConverterLong.lower(`index`),
+        FfiConverterByteArray.lower(`sealed`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The JSON of an original's metadata block, from its first 2,088 bytes.
+     */
+    @Throws(FfiException::class)override fun `openMeta`(`id`: kotlin.ByteArray, `headAndMeta`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_open_meta(
+        it,
+        
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterByteArray.lower(`headAndMeta`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * A whole small object (kinds 2 to 5) sealed under M with a fresh salt. An original goes through [`Keys::sealer`].
+     */
+    @Throws(FfiException::class)override fun `seal`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `plain`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_seal(
+        it,
+        
+        FfiConverterUByte.lower(`kind`),
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterByteArray.lower(`plain`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * A streamed seal under M (an original with its metadata line, or any kind): see [`Sealer`].
+     */
+    @Throws(FfiException::class)override fun `sealer`(`kind`: kotlin.UByte, `id`: kotlin.ByteArray, `metaJson`: kotlin.ByteArray?, `expected`: kotlin.Long?): Sealer {
+            return FfiConverterTypeSealer.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_sealer(
+        it,
+        
+        FfiConverterUByte.lower(`kind`),
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterOptionalByteArray.lower(`metaJson`),
+        FfiConverterOptionalLong.lower(`expected`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * A copy of the key of the phone's list of share links: the caller wipes it.
+     */
+    @Throws(FfiException::class)override fun `sharesKey`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_shares_key(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The stamp of one destination, from its target id as the UTF-8 the host encoded.
+     */
+    @Throws(FfiException::class)override fun `stamp`(`targetId`: kotlin.ByteArray): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_stamp(
+        it,
+        
+        FfiConverterByteArray.lower(`targetId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * `x-amz-meta-gcb-m` for an id, a size and a modified time.
+     */
+    @Throws(FfiException::class)override fun `tag`(`id`: kotlin.ByteArray, `size`: kotlin.Long, `modifiedMs`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_tag(
+        it,
+        
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterLong.lower(`size`),
+        FfiConverterLong.lower(`modifiedMs`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Wipes M and every key made from it; every later call is refused.
+     */override fun `wipe`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_keys_wipe(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeKeys: FfiConverter<Keys, Long> {
+    override fun lower(value: Keys): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): Keys {
+        return Keys(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): Keys {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: Keys) = 8UL
+
+    override fun write(value: Keys, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * One object being sealed, used by one upload. After [`Sealer::finish`], after a refused push, or once destroyed without
+ * finishing, it is gone (its key wiped) and every call is refused: a cut stream can never come out as a valid short object.
+ */
+public interface SealerInterface {
+    
+    /**
+     * The rest: the held chunk sealed as the last. A stream of another length than promised is refused and ends here.
+     */
+    fun `finish`(): kotlin.ByteArray
+    
+    /**
+     * The content bytes pushed so far.
+     */
+    fun `plainBytes`(): kotlin.Long
+    
+    /**
+     * The sealed bytes that are ready after `data` (the header and metadata block come with the first push). A chunk is held
+     * back until more follows, so a push may return nothing.
+     */
+    fun `push`(`data`: kotlin.ByteArray): kotlin.ByteArray
+    
+    companion object
+}
+
+/**
+ * One object being sealed, used by one upload. After [`Sealer::finish`], after a refused push, or once destroyed without
+ * finishing, it is gone (its key wiped) and every call is refused: a cut stream can never come out as a valid short object.
+ */
+open class Sealer: Disposable, AutoCloseable, SealerInterface
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+    /**
+     * A fresh salt under `ikm` (M, or a code's secret or a link's S). `meta_json` is required for kind 1 and refused for the
+     * others; `expected` is the promised content length, checked at [`Sealer::finish`].
+     */
+    constructor(`ikm`: kotlin.ByteArray, `kind`: kotlin.UByte, `id`: kotlin.ByteArray, `metaJson`: kotlin.ByteArray?, `expected`: kotlin.Long?) :
+        this(UniffiWithHandle, 
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_constructor_sealer_new(
+    
+        
+        FfiConverterByteArray.lower(`ikm`),
+        FfiConverterUByte.lower(`kind`),
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterOptionalByteArray.lower(`metaJson`),
+        FfiConverterOptionalLong.lower(`expected`),_status)
+}
+    )
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_gcb_ffi_fn_free_sealer(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_gcb_ffi_fn_clone_sealer(handle, status).also {
+                // Use a reachability fence to ensure this object isn't finalized while `handle` is
+                // "in-flight" to the Rust side of things.  Otherwise, it's possible that the GC could
+                // finalize this object and free the handle before Rust can clone it.
+                java.lang.ref.Reference.reachabilityFence(this)
+            }
+        }
+    }
+
+    
+    /**
+     * The rest: the held chunk sealed as the last. A stream of another length than promised is refused and ends here.
+     */
+    @Throws(FfiException::class)override fun `finish`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_sealer_finish(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The content bytes pushed so far.
+     */
+    @Throws(FfiException::class)override fun `plainBytes`(): kotlin.Long {
+            return FfiConverterLong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_sealer_plain_bytes(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * The sealed bytes that are ready after `data` (the header and metadata block come with the first push). A chunk is held
+     * back until more follows, so a push may return nothing.
+     */
+    @Throws(FfiException::class)override fun `push`(`data`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    callWithHandle {
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_method_sealer_push(
+        it,
+        
+        FfiConverterByteArray.lower(`data`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSealer: FfiConverter<Sealer, Long> {
+    override fun lower(value: Sealer): Long {
+        return value.uniffiCloneHandle()
+    }
+
+    override fun lift(value: Long): Sealer {
+        return Sealer(UniffiWithHandle, value)
+    }
+
+    override fun read(buf: ByteBuffer): Sealer {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: Sealer) = 8UL
+
+    override fun write(value: Sealer, buf: ByteBuffer) {
+        buf.putLong(lower(value))
     }
 }
 
@@ -1213,62 +2475,366 @@ public object FfiConverterTypeHttpRequest: FfiConverterRustBuffer<HttpRequest> {
 
 
 
+/**
+ * A share item's `K_o` and, with a thumbnail, `K_t`. Copies: the caller wipes them.
+ */
+data class ItemKeys (
+    var `original`: kotlin.ByteArray
+    , 
+    var `thumb`: kotlin.ByteArray?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeItemKeys: FfiConverterRustBuffer<ItemKeys> {
+    override fun read(buf: ByteBuffer): ItemKeys {
+        return ItemKeys(
+            FfiConverterByteArray.read(buf),
+            FfiConverterOptionalByteArray.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ItemKeys) = (
+            FfiConverterByteArray.allocationSize(value.`original`) +
+            FfiConverterOptionalByteArray.allocationSize(value.`thumb`)
+    )
+
+    override fun write(value: ItemKeys, buf: ByteBuffer) {
+            FfiConverterByteArray.write(value.`original`, buf)
+            FfiConverterOptionalByteArray.write(value.`thumb`, buf)
+    }
+}
+
 
 
 /**
- * Why a call was refused. Never carries a key, a name or a byte of content.
+ * A presigned address and its signature.
  */
-sealed class FfiException: kotlin.Exception() {
+data class Presigned (
+    var `url`: kotlin.String
+    , 
+    var `signature`: kotlin.String
     
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePresigned: FfiConverterRustBuffer<Presigned> {
+    override fun read(buf: ByteBuffer): Presigned {
+        return Presigned(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: Presigned) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterString.allocationSize(value.`signature`)
+    )
+
+    override fun write(value: Presigned, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterString.write(value.`signature`, buf)
+    }
+}
+
+
+
+/**
+ * The one request for content bytes `first..=last`: `Range: bytes=from-to_inclusive` of the object.
+ */
+data class RangePlan (
+    var `from`: kotlin.Long
+    , 
+    var `toInclusive`: kotlin.Long
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRangePlan: FfiConverterRustBuffer<RangePlan> {
+    override fun read(buf: ByteBuffer): RangePlan {
+        return RangePlan(
+            FfiConverterLong.read(buf),
+            FfiConverterLong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RangePlan) = (
+            FfiConverterLong.allocationSize(value.`from`) +
+            FfiConverterLong.allocationSize(value.`toInclusive`)
+    )
+
+    override fun write(value: RangePlan, buf: ByteBuffer) {
+            FfiConverterLong.write(value.`from`, buf)
+            FfiConverterLong.write(value.`toInclusive`, buf)
+    }
+}
+
+
+
+/**
+ * The header form's answer: the three fields to add, the signed header names and the signature.
+ */
+data class Signed (
+    var `headers`: List<Field>
+    , 
+    var `signedHeaders`: kotlin.String
+    , 
+    var `signature`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSigned: FfiConverterRustBuffer<Signed> {
+    override fun read(buf: ByteBuffer): Signed {
+        return Signed(
+            FfiConverterSequenceTypeField.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: Signed) = (
+            FfiConverterSequenceTypeField.allocationSize(value.`headers`) +
+            FfiConverterString.allocationSize(value.`signedHeaders`) +
+            FfiConverterString.allocationSize(value.`signature`)
+    )
+
+    override fun write(value: Signed, buf: ByteBuffer) {
+            FfiConverterSequenceTypeField.write(value.`headers`, buf)
+            FfiConverterString.write(value.`signedHeaders`, buf)
+            FfiConverterString.write(value.`signature`, buf)
+    }
+}
+
+
+
+/**
+ * What a typed code reads as. Lengths count Unicode scalar values once the code is tidied; Kotlin counts UTF-16 units, so a
+ * host that compares the two must count the same way.
+ */
+sealed class CodeRead {
+    
+    /**
+     * The code's 16 raw bytes, the secret it stands for (a copy the caller wipes).
+     */
+    data class Ok(
+        val `raw`: kotlin.ByteArray) : CodeRead()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * Not 32 characters once tidied.
+     */
+    data class WrongLength(
+        val `characters`: kotlin.UInt) : CodeRead()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The first character outside the alphabet, as text.
+     */
+    data class BadCharacter(
+        val `character`: kotlin.String) : CodeRead()
+        
+    {
+        
+
+        companion object
+    }
+    
+    /**
+     * The checksum does not match.
+     */
+    object BadChecksum : CodeRead()
+    
+    
+    /**
+     * A correct Vault code, typed where the cloud backup's code is asked for.
+     */
+    object VaultCode : CodeRead()
+    
+    
+
+    
+
+    
+    
+
+
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCodeRead : FfiConverterRustBuffer<CodeRead>{
+    override fun read(buf: ByteBuffer): CodeRead {
+        return when(buf.getInt()) {
+            1 -> CodeRead.Ok(
+                FfiConverterByteArray.read(buf),
+                )
+            2 -> CodeRead.WrongLength(
+                FfiConverterUInt.read(buf),
+                )
+            3 -> CodeRead.BadCharacter(
+                FfiConverterString.read(buf),
+                )
+            4 -> CodeRead.BadChecksum
+            5 -> CodeRead.VaultCode
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: CodeRead): ULong = when(value) {
+        is CodeRead.Ok -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterByteArray.allocationSize(value.`raw`)
+            )
+        }
+        is CodeRead.WrongLength -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterUInt.allocationSize(value.`characters`)
+            )
+        }
+        is CodeRead.BadCharacter -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`character`)
+            )
+        }
+        is CodeRead.BadChecksum -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+        is CodeRead.VaultCode -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
+    }
+
+    override fun write(value: CodeRead, buf: ByteBuffer) {
+        when(value) {
+            is CodeRead.Ok -> {
+                buf.putInt(1)
+                FfiConverterByteArray.write(value.`raw`, buf)
+                Unit
+            }
+            is CodeRead.WrongLength -> {
+                buf.putInt(2)
+                FfiConverterUInt.write(value.`characters`, buf)
+                Unit
+            }
+            is CodeRead.BadCharacter -> {
+                buf.putInt(3)
+                FfiConverterString.write(value.`character`, buf)
+                Unit
+            }
+            is CodeRead.BadChecksum -> {
+                buf.putInt(4)
+                Unit
+            }
+            is CodeRead.VaultCode -> {
+                buf.putInt(5)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
+
+
+
+
+
+/**
+ * Why a call was refused. Flat: the foreign side gets one exception class a variant and a message, never a key, a name or
+ * a byte of content.
+ */
+sealed class FfiException(message: String): kotlin.Exception(message) {
+        
     /**
      * Bytes no writer of this version makes.
      */
-    class Damaged(
+        class Damaged(message: String) : FfiException(message)
         
-        val `why`: kotlin.String
-        ) : FfiException() {
-        override val message
-            get() = "why=${ `why` }"
-    }
-    
     /**
      * An authentication tag that does not verify: a wrong key, a changed byte, a chunk out of place or cut.
      */
-    class Tag(
-        ) : FfiException() {
-        override val message
-            get() = ""
-    }
-    
+        class Tag(message: String) : FfiException(message)
+        
     /**
      * Made by a newer version of the format.
      */
-    class Newer(
-        ) : FfiException() {
-        override val message
-            get() = ""
-    }
-    
-    /**
-     * A caller's mistake: an argument out of range or of the wrong length.
-     */
-    class Refused(
+        class Newer(message: String) : FfiException(message)
         
-        val `why`: kotlin.String
-        ) : FfiException() {
-        override val message
-            get() = "why=${ `why` }"
-    }
-    
-
-    
-
+    /**
+     * A caller's mistake: an argument out of range or of the wrong length, a sealer used after it ended.
+     */
+        class Refused(message: String) : FfiException(message)
+        
+    /**
+     * The operating system gave no random bytes: nothing was sealed.
+     */
+        class NoRandom(message: String) : FfiException(message)
+        
 
     companion object ErrorHandler : UniffiRustCallStatusErrorHandler<FfiException> {
         override fun lift(error_buf: RustBuffer.ByValue): FfiException = FfiConverterTypeFfiError.lift(error_buf)
     }
-
-    
 }
 
 /**
@@ -1277,48 +2843,25 @@ sealed class FfiException: kotlin.Exception() {
 public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
     override fun read(buf: ByteBuffer): FfiException {
         
-
-        return when(buf.getInt()) {
-            1 -> FfiException.Damaged(
-                FfiConverterString.read(buf),
-                )
-            2 -> FfiException.Tag()
-            3 -> FfiException.Newer()
-            4 -> FfiException.Refused(
-                FfiConverterString.read(buf),
-                )
+            return when(buf.getInt()) {
+            1 -> FfiException.Damaged(FfiConverterString.read(buf))
+            2 -> FfiException.Tag(FfiConverterString.read(buf))
+            3 -> FfiException.Newer(FfiConverterString.read(buf))
+            4 -> FfiException.Refused(FfiConverterString.read(buf))
+            5 -> FfiException.NoRandom(FfiConverterString.read(buf))
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
+        
     }
 
     override fun allocationSize(value: FfiException): ULong {
-        return when(value) {
-            is FfiException.Damaged -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-                + FfiConverterString.allocationSize(value.`why`)
-            )
-            is FfiException.Tag -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-            )
-            is FfiException.Newer -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-            )
-            is FfiException.Refused -> (
-                // Add the size for the Int that specifies the variant plus the size needed for all fields
-                4UL
-                + FfiConverterString.allocationSize(value.`why`)
-            )
-        }
+        return 4UL
     }
 
     override fun write(value: FfiException, buf: ByteBuffer) {
         when(value) {
             is FfiException.Damaged -> {
                 buf.putInt(1)
-                FfiConverterString.write(value.`why`, buf)
                 Unit
             }
             is FfiException.Tag -> {
@@ -1331,12 +2874,47 @@ public object FfiConverterTypeFfiError : FfiConverterRustBuffer<FfiException> {
             }
             is FfiException.Refused -> {
                 buf.putInt(4)
-                FfiConverterString.write(value.`why`, buf)
+                Unit
+            }
+            is FfiException.NoRandom -> {
+                buf.putInt(5)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
     }
 
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalLong: FfiConverterRustBuffer<kotlin.Long?> {
+    override fun read(buf: ByteBuffer): kotlin.Long? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterLong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Long?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterLong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Long?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterLong.write(value, buf)
+        }
+    }
 }
 
 
@@ -1421,6 +2999,7 @@ public object FfiConverterSequenceTypeField: FfiConverterRustBuffer<List<Field>>
          * The plaintext of a whole object of `kind`. `ikm` is M (the code's 16 bytes for `k`, a link's S for kind 5); `id` the
          * 32-byte id field (an object's id, a segment's or manifest's name then 16 zero bytes, or 32 zero bytes for `k`). An
          * original (kind 1) is opened through its metadata block, which must be an entry for this id; its content is returned.
+         * For an original this is for tests only: a phone opens one chunk window at a time ([`open_chunk`]).
          */
     @Throws(FfiException::class) fun `openObject`(`ikm`: kotlin.ByteArray, `kind`: kotlin.UByte, `id`: kotlin.ByteArray, `sealed`: kotlin.ByteArray): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
@@ -1471,6 +3050,229 @@ public object FfiConverterSequenceTypeField: FfiConverterRustBuffer<List<Field>>
         FfiConverterString.lower(`region`),
         FfiConverterTypeHttpRequest.lower(`request`),
         FfiConverterLong.lower(`unixMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Content bytes `first..=last` from the answer to [`plan_range`]'s request (planned again here, never trusted from the
+         * caller). The host has checked the 206 and its `Content-Range`.
+         */
+    @Throws(FfiException::class) fun `decryptRange`(`key`: kotlin.ByteArray, `id`: kotlin.ByteArray, `header`: kotlin.ByteArray, `size`: kotlin.Long, `first`: kotlin.Long, `last`: kotlin.Long, `sealed`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_decrypt_range(
+    
+        
+        FfiConverterByteArray.lower(`key`),
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterByteArray.lower(`header`),
+        FfiConverterLong.lower(`size`),
+        FfiConverterLong.lower(`first`),
+        FfiConverterLong.lower(`last`),
+        FfiConverterByteArray.lower(`sealed`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Chunk `index` of an object of `kind` whose content is `plain` bytes: the counter and the last flag come from these, and
+         * `sealed` must be exactly that chunk's length.
+         */
+    @Throws(FfiException::class) fun `openChunk`(`key`: kotlin.ByteArray, `kind`: kotlin.UByte, `id`: kotlin.ByteArray, `header`: kotlin.ByteArray, `plain`: kotlin.Long, `index`: kotlin.Long, `sealed`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_open_chunk(
+    
+        
+        FfiConverterByteArray.lower(`key`),
+        FfiConverterUByte.lower(`kind`),
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterByteArray.lower(`header`),
+        FfiConverterLong.lower(`plain`),
+        FfiConverterLong.lower(`index`),
+        FfiConverterByteArray.lower(`sealed`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Where content bytes `first..=last` of an original of `size` bytes are: whole chunks only.
+         */
+    @Throws(FfiException::class) fun `planRange`(`size`: kotlin.Long, `first`: kotlin.Long, `last`: kotlin.Long): RangePlan {
+            return FfiConverterTypeRangePlan.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_plan_range(
+    
+        
+        FfiConverterLong.lower(`size`),
+        FfiConverterLong.lower(`first`),
+        FfiConverterLong.lower(`last`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The code of its 16 raw bytes as the app shows it: 8 groups of 4.
+         */
+    @Throws(FfiException::class) fun `codeFormat`(`raw`: kotlin.ByteArray): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_code_format(
+    
+        
+        FfiConverterByteArray.lower(`raw`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * ASCII letters upper-cased, separators dropped, O as 0, I and L as 1.
+         */ fun `codeNormalize`(`input`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_code_normalize(
+    
+        
+        FfiConverterString.lower(`input`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The verdict on a typed code (tidied as [`code_normalize`] does).
+         */ fun `codeParse`(`input`: kotlin.String): CodeRead {
+            return FfiConverterTypeCodeRead.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_code_parse(
+    
+        
+        FfiConverterString.lower(`input`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A fresh code's 16 raw bytes from the operating system.
+         */
+    @Throws(FfiException::class) fun `codeRandom`(): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_code_random(
+    
+        _status)
+}
+    )
+    }
+    
+
+        /**
+         * M from `k` (a copy the caller wipes). A wrong code is [`FfiError::Tag`]; a plaintext that is not a version 1 key, or a
+         * key of zeros, is [`FfiError::Damaged`].
+         */
+    @Throws(FfiException::class) fun `openKeyObject`(`codeRaw`: kotlin.ByteArray, `sealed`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_open_key_object(
+    
+        
+        FfiConverterByteArray.lower(`codeRaw`),
+        FfiConverterByteArray.lower(`sealed`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * repo.json's `check` for this code, base64url.
+         */
+    @Throws(FfiException::class) fun `repoCheck`(`codeRaw`: kotlin.ByteArray): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_repo_check(
+    
+        
+        FfiConverterByteArray.lower(`codeRaw`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Whether repo.json's `check` is this code's, compared in constant time.
+         */
+    @Throws(FfiException::class) fun `repoCheckMatches`(`codeRaw`: kotlin.ByteArray, `check`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_repo_check_matches(
+    
+        
+        FfiConverterByteArray.lower(`codeRaw`),
+        FfiConverterString.lower(`check`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * `k`: M wrapped under a key from the code's secret, with a fresh salt.
+         */
+    @Throws(FfiException::class) fun `sealKeyObject`(`codeRaw`: kotlin.ByteArray, `master`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_seal_key_object(
+    
+        
+        FfiConverterByteArray.lower(`codeRaw`),
+        FfiConverterByteArray.lower(`master`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * A GET address for the raw `path` (starting with `/`, path style: `/<bucket>/<key>`) at `host`, living `expires_s` seconds
+         * (1 to 7 days) from `amz_date`. Only `host` is signed, so the address answers ranged reads.
+         */
+    @Throws(FfiException::class) fun `presignUrl`(`keyId`: kotlin.String, `applicationKey`: kotlin.String, `region`: kotlin.String, `host`: kotlin.String, `path`: kotlin.String, `amzDate`: kotlin.String, `expiresS`: kotlin.Long): Presigned {
+            return FfiConverterTypePresigned.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_presign_url(
+    
+        
+        FfiConverterString.lower(`keyId`),
+        FfiConverterString.lower(`applicationKey`),
+        FfiConverterString.lower(`region`),
+        FfiConverterString.lower(`host`),
+        FfiConverterString.lower(`path`),
+        FfiConverterString.lower(`amzDate`),
+        FfiConverterLong.lower(`expiresS`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The header form at `amz_date`: names signed in lower case, `host` required.
+         */
+    @Throws(FfiException::class) fun `signRequestAt`(`keyId`: kotlin.String, `applicationKey`: kotlin.String, `region`: kotlin.String, `request`: HttpRequest, `amzDate`: kotlin.String): Signed {
+            return FfiConverterTypeSigned.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_sign_request_at(
+    
+        
+        FfiConverterString.lower(`keyId`),
+        FfiConverterString.lower(`applicationKey`),
+        FfiConverterString.lower(`region`),
+        FfiConverterTypeHttpRequest.lower(`request`),
+        FfiConverterString.lower(`amzDate`),_status)
 }
     )
     }

@@ -1,6 +1,6 @@
 [package]
 name = "gcb-ffi"
-description = "Four calls of the format crate for Kotlin and Swift, through UniFFI when the uniffi feature is on"
+description = "The format crate for Kotlin and Swift (objects, streamed seal, chunks, codes, SigV4), through UniFFI when the uniffi feature is on"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
