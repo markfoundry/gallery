@@ -8,6 +8,7 @@
 //! resumes where it was: a resumed file is cut to what was synced and its kept part hashed again from the phone. Never
 //! while a backup runs (`Running`). Read-only on the bucket. Logs counts and enum names only.
 
+use crate::backup::engine::BackupRunning;
 use crate::entry::CloudEntry;
 use crate::error::{CloudWhy, OpenWhy, RestoreStatus, RestoreWhy};
 use crate::ports::{BackupRecord, BackupSource, Ledger, Log, PhoneSide, PortError, PublishedRow, RowState};
@@ -157,10 +158,21 @@ impl Running for RunFlag {
     }
 }
 
-/// The process's one backup flag (Kotlin `BackupRunning.global`): a restore run enters it, and the backup engine must enter
-/// the same one for the length of a run, so the two never go together (owner decision 8).
-pub fn process_running() -> Arc<RunFlag> {
-    static ONE: std::sync::OnceLock<Arc<RunFlag>> = std::sync::OnceLock::new();
+/// S3's flag is the one a restore asks.
+impl Running for BackupRunning {
+    fn try_enter(&self) -> bool {
+        BackupRunning::try_enter(self)
+    }
+
+    fn exit(&self) {
+        BackupRunning::exit(self)
+    }
+}
+
+/// The process's one backup flag (Kotlin `BackupRunning.global`): a restore run enters it, and a backup run must enter the
+/// same one for its length, so the two never go together (owner decision 8).
+pub fn process_running() -> Arc<BackupRunning> {
+    static ONE: std::sync::OnceLock<Arc<BackupRunning>> = std::sync::OnceLock::new();
     ONE.get_or_init(Default::default).clone()
 }
 

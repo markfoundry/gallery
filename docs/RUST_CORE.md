@@ -179,6 +179,41 @@ Not ported (S4):
 Port order: `restore/queue.rs`, `restore/local_match.rs`, `restore/engine.rs`, `restore/job.rs`, then `share/list.rs`,
 `share/creator.rs`, `share/registrar.rs`, `share/links.rs`.
 
+As landed (feat/rust-s5):
+
+- Restore engine and its adapters:
+  - `RestoreEngine` takes S5's own traits (`BucketReader`, `RestoreList`, `LedgerSide`, `Running`), so it is tested over plain
+    fakes.
+  - `restore/bucket.rs` adapts S4's reader: `ChunkBucket` (over `chunks::head` and `chunks::window`), `RestoreList` for
+    `LibraryRestoreList`, and `session_of`.
+  - `RestoreJob::open` and `run` open their own session through `Repository::reader`.
+- The queue file:
+  - `cloud-restore.json` is written as Android's org.json writes it (`share/org_json.rs`: insertion order, `/` as `\/`, no
+    U+2028/U+2029 escape) and is read in any key order.
+  - One lock per file (`Store::locate`) is shared by every queue object.
+- The backup flag:
+  - `restore::engine::process_running()` is S3's `BackupRunning`, one per process.
+  - A backup run must enter it for its length.
+  - In the tests a kill is a caught panic, and the engine leaves the flag on drop.
+- Differences from Kotlin:
+  - A ledger write error other than `Full` ends the run as `PausedSystem`; Kotlin threw.
+  - `RestoreJob::check` takes plain bools.
+- Share:
+  - The creator reads through `share::creator::ShareBucket`.
+  - `ShareDoors::open(host)` gives the host's `Transport`, and `share::gateway::ShareGateway` adds the consent, the claim and
+    the policy.
+  - The owner token is named "claim" everywhere.
+
+Not ported (S5):
+
+- The `ShareBucket` adapter, and so link making end to end:
+  - Kotlin makes links in `LibraryVisit.make` with `ShareTools` from `Repository.reader`; neither exists in Rust yet (S4, S2).
+  - The creator's per-run `Cancel` must end a reads client of its own, and `Cancel::watch` takes only Doors.
+- `RestoreThenBackupTest` and `DuplicateOnThisPhoneTest`: they need S3's backup over the same fake phone.
+- `LibraryRestoreListTest`: S4's list.
+- The ledger-read failure cases of `PhoneCopiesTest`: `Ledger::records` cannot fail.
+- The gateway's 30 s deadline and the JDK socket tests: the socket is the host's.
+
 ## 3. Ports (`ports.rs`)
 
 Every port is a trait that is object safe, `Send + Sync`, synchronous, without generics or lifetimes in its methods, takes owned
