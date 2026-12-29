@@ -79,3 +79,238 @@ pub fn plain(seq: u32, entries: &[Entry], replaces: &[u32], extra: &[&str]) -> V
     }
     s.into_bytes()
 }
+
+// ------------------------------------------------------------------------------------------------------------ the bucket
+
+use crate::bucket::client::Listed;
+use crate::cancel::Cancel;
+use crate::error::{CloudError, CloudWhy};
+use crate::library::reader::{MakeReads, ObjectReads, Page, RangedAnswer, TOO_LARGE};
+use crate::ports::{Call, Door, Header, Method, NetError, Response};
+use crate::testkit::{MemBucket, MemDoor};
+use std::sync::Arc;
+
+/// The library's reads over a `MemDoor`, one try each, with the error map a screen needs (S1's `S3Client` replaces it once it
+/// lands): so MemBucket's request counts, faults and quirks apply as they will to the real client.
+pub struct MemReads {
+    pub door: Arc<MemDoor>,
+    pub prefix: String,
+}
+
+impl MemReads {
+    pub fn new(bucket: &MemBucket, prefix: &str, cancel: &Cancel) -> MemReads {
+        let door = bucket.door();
+        cancel.watch(door.clone());
+        MemReads { door, prefix: prefix.to_owned() }
+    }
+
+    fn send(&self, call: Call) -> Result<Response, CloudError> {
+        match self.door.send(call) {
+            Ok(r) => Ok(r),
+            Err(NetError::Stopped) => Err(CloudError::Stopped),
+            Err(NetError::ConsentRequired) => Err(CloudError::Unavailable(CloudWhy::NotAllowed)),
+            Err(e) => Err(CloudError::Transient(e)),
+        }
+    }
+
+    fn get(&self, key: &str, range: Option<(u64, u64)>) -> Result<Response, CloudError> {
+        let mut call = Call::new(Method::Get, Some(&format!("{}{key}", self.prefix)));
+        if let Some((a, b)) = range {
+            call.headers.push(Header::new("Range", &format!("bytes={a}-{b}")));
+        }
+        self.send(call)
+    }
+}
+
+/// What an error answer is (a small part of S1's error map).
+fn failure(r: &Response) -> CloudError {
+    let text = String::from_utf8_lossy(&r.error_body);
+    match r.status {
+        404 if text.contains("NoSuchBucket") => CloudError::Unavailable(CloudWhy::NoBucket),
+        404 => CloudError::Missing,
+        403 if text.contains("RequestTimeTooSkewed") => CloudError::Unavailable(CloudWhy::Clock),
+        401 | 403 => CloudError::Unavailable(CloudWhy::WrongKey),
+        code => CloudError::Transient(NetError::HttpStatus { code }),
+    }
+}
+
+fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    let open = format!("<{name}>");
+    let at = xml.find(&open)? + open.len();
+    xml[at..].find(&format!("</{name}>")).map(|end| &xml[at..at + end])
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+}
+
+impl ObjectReads for MemReads {
+    fn list_page(&self, prefix: &str, max_keys: u32, token: Option<&str>) -> Result<Page, CloudError> {
+        let mut call = Call::new(Method::Get, None);
+        call.query = vec![("list-type".to_owned(), "2".to_owned()), ("max-keys".to_owned(), max_keys.to_string()), ("prefix".to_owned(), format!("{}{prefix}", self.prefix))];
+        if let Some(t) = token {
+            call.query.push(("continuation-token".to_owned(), t.to_owned()));
+        }
+        let r = self.send(call)?;
+        if r.status != 200 {
+            return Err(failure(&r));
+        }
+        let xml = String::from_utf8_lossy(&r.body).into_owned();
+        let mut objects = Vec::new();
+        for part in xml.split("<Contents>").skip(1) {
+            let key = unescape(tag(part, "Key").unwrap_or_default());
+            let size = tag(part, "Size").and_then(|s| s.parse().ok()).ok_or(CloudError::BadAnswer("a listing without a size"))?;
+            objects.push(Listed { key: key.strip_prefix(&self.prefix).unwrap_or(&key).to_owned(), size });
+        }
+        let next = tag(&xml, "NextContinuationToken").map(unescape);
+        Ok(Page { objects, next })
+    }
+
+    fn get_limited(&self, key: &str, limit: u64) -> Result<Option<Vec<u8>>, CloudError> {
+        let r = self.get(key, None)?;
+        match r.status {
+            200 if r.body.len() as u64 > limit => Err(CloudError::BadAnswer(TOO_LARGE)),
+            200 => Ok(Some(r.body)),
+            _ => match failure(&r) {
+                CloudError::Missing => Ok(None),
+                e => Err(e),
+            },
+        }
+    }
+
+    fn get_ranged(&self, key: &str, from: u64, to_inclusive: u64) -> Result<RangedAnswer, CloudError> {
+        let r = self.get(key, Some((from, to_inclusive)))?;
+        match r.status {
+            200 | 206 => Ok(RangedAnswer {
+                status: r.status,
+                content_range: r.header("Content-Range").map(str::to_owned),
+                bytes: if r.status == 206 { r.body } else { Vec::new() },
+            }),
+            416 => Ok(RangedAnswer { status: 416, content_range: r.header("Content-Range").map(str::to_owned), bytes: Vec::new() }),
+            _ => Err(failure(&r)),
+        }
+    }
+}
+
+/// A `MakeReads` over `bucket`: a new door per client, cancelled with the client's `Cancel`.
+pub fn mem_reads(bucket: &MemBucket, prefix: &str) -> MakeReads {
+    let (bucket, prefix) = (bucket.clone(), prefix.to_owned());
+    Arc::new(move |cancel: Arc<Cancel>| Arc::new(MemReads::new(&bucket, &prefix, &cancel)) as Arc<dyn ObjectReads>)
+}
+
+// ------------------------------------------------------------------------------------------------------------ the rig
+
+use crate::library::reader::{CloudReader, ReaderParts};
+use crate::ports::{Link, LinkSource};
+use crate::testkit::VecLog;
+use std::collections::HashSet;
+use std::sync::Mutex;
+use zeroize::Zeroizing;
+
+/// The phone's network, set by a test.
+pub struct SetLink(pub Mutex<Link>);
+
+impl SetLink {
+    pub fn set(&self, link: Link) {
+        *self.0.lock().unwrap() = link;
+    }
+}
+
+impl LinkSource for SetLink {
+    fn link(&self) -> Link {
+        *self.0.lock().unwrap()
+    }
+}
+
+/// A bucket of this phone's backup (Kotlin `CloudRig` with `writeRepo`, and `LibraryBucket`): `repo.json` and `k` for a test
+/// master key and code, made at run time; segments, thumbnails and originals sealed by `gcb_core` and put in straight.
+pub struct LibRig {
+    pub bucket: MemBucket,
+    pub master: [u8; 32],
+    pub code: [u8; 16],
+    pub prefix: String,
+    pub link: Arc<SetLink>,
+    pub log: Arc<VecLog>,
+}
+
+impl Default for LibRig {
+    fn default() -> LibRig {
+        LibRig::new()
+    }
+}
+
+impl LibRig {
+    pub fn new() -> LibRig {
+        let master: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(7).wrapping_add(3));
+        let code: [u8; 16] = core::array::from_fn(|i| (i as u8).wrapping_mul(13).wrapping_add(1));
+        let rig = LibRig {
+            bucket: MemBucket::new("s3.test.example", "library"),
+            master,
+            code,
+            prefix: String::new(),
+            link: Arc::new(SetLink(Mutex::new(Link::Unmetered))),
+            log: Arc::new(VecLog::default()),
+        };
+        rig.write_repo();
+        rig
+    }
+
+    pub fn write_repo(&self) {
+        let marker = format!("{{\"gcb\":1,\"check\":\"{}\"}}", gcb_core::keys::repo_check(&self.code));
+        self.bucket.put(&format!("{}repo.json", self.prefix), marker.as_bytes());
+        self.bucket.put(&format!("{}k", self.prefix), &gcb_core::container::seal_key_object(&self.code, &self.master).unwrap());
+    }
+
+    pub fn reader_with(&self, lost: HashSet<String>) -> Arc<CloudReader> {
+        CloudReader::new(ReaderParts {
+            make: mem_reads(&self.bucket, &self.prefix),
+            master: Zeroizing::new(self.master),
+            code: Zeroizing::new(self.code),
+            stamp: "stamp-1".to_owned(),
+            target_id: "cloud:test".to_owned(),
+            link: self.link.clone(),
+            lost_ids: lost,
+            log: self.log.clone(),
+        })
+    }
+
+    pub fn reader(&self) -> Arc<CloudReader> {
+        self.reader_with(HashSet::new())
+    }
+
+    /// `plain` sealed as the writer seals the segment `name`.
+    pub fn sealed_segment(&self, name: &str, plain: &[u8]) -> Vec<u8> {
+        let id = gcb_core::format::name_id(name).unwrap();
+        gcb_core::container::seal(&self.master, gcb_core::format::KIND_INDEX, &id, plain, None).unwrap()
+    }
+
+    /// Puts the segment `name` in the bucket (not a request); its sealed bytes.
+    pub fn put_segment(&self, name: &str, plain: &[u8]) -> Vec<u8> {
+        let sealed = self.sealed_segment(name, plain);
+        self.bucket.put(&format!("{}x/{name}", self.prefix), &sealed);
+        sealed
+    }
+
+    pub fn put(&self, key: &str, bytes: &[u8]) {
+        self.bucket.put(&format!("{}{key}", self.prefix), bytes);
+    }
+
+    pub fn remove(&self, key: &str) {
+        self.bucket.remove(&format!("{}{key}", self.prefix));
+    }
+
+    /// The requests that wrote, hid or deleted anything.
+    pub fn writes(&self) -> usize {
+        self.bucket.requests().iter().filter(|s| matches!(s.method, Method::Put | Method::Post | Method::Delete)).count()
+    }
+
+    /// The listing requests.
+    pub fn lists(&self) -> usize {
+        self.bucket.requests().iter().filter(|s| s.method == Method::Get && s.key.is_empty() && s.has("list-type")).count()
+    }
+
+    /// The reads of a segment.
+    pub fn segment_gets(&self) -> usize {
+        self.bucket.count(Method::Get, &format!("{}x/", self.prefix))
+    }
+}
