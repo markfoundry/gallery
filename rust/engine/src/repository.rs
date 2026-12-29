@@ -97,6 +97,10 @@ pub struct BackupParts {
     pub private_folders: Vec<String>,
     /// The network now, for the run's read of the list (Kotlin `link`).
     pub link: Arc<dyn LinkSource>,
+    /// The worker's hold, pacer and progress (`backup::engine::NoControl` when the host has none).
+    pub control: Arc<dyn crate::backup::engine::Control>,
+    /// The run's log notes (`backup::engine::NoNotes` when the host keeps none).
+    pub notes: Arc<dyn crate::backup::engine::RunNotes>,
 }
 
 pub struct Repository {
