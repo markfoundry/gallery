@@ -62,30 +62,35 @@ object FolderTargets {
 /** Which albums "Merge into another album" offers (b46). */
 object MergeTargets {
     /**
-     * An album a merge may take from or put into, the same rule on both sides: any album of the user's own; a device
-     * folder only where a move can go ([MediaFolders.takes]: never the top of storage, Download/ or Documents/) and
-     * never under Android/ (other apps' folders, such as WhatsApp's): the app has no way to move files back there.
+     * An album a merge may take from or put into, one rule for both sides: any album of the user's own; a device folder
+     * only where a move of its own files could go back ([canTake]). A folder nothing could be moved into (Music/, an old
+     * WhatsApp/ at the top of storage, Movies/ holding a photo) is never emptied by a merge either (review 2, P1).
      */
-    fun mergeable(album: Album): Boolean =
-        album.virtual || (MediaFolders.takes(album.path, move = true) && !album.path.trim('/').substringBefore('/').equals(ANDROID, ignoreCase = true))
+    fun mergeable(album: Album): Boolean = album.virtual || canTake(album.path, album.items)
+
+    /**
+     * True when a move can put [items] into the folder at [path]: [MediaFolders.takes] (never the top of storage,
+     * Download/ or Documents/), never under Android/ (other apps' folders), and only where Android takes every type:
+     * photos in DCIM/ and Pictures/, videos there and in Movies/.
+     */
+    private fun canTake(path: String, items: List<MediaItem>): Boolean {
+        val top = path.trim('/').substringBefore('/').lowercase()
+        return MediaFolders.takes(path, move = true) && top != ANDROID &&
+            (items.all { it.isVideo } || top in PHOTO_DIRS) && (items.none { it.isVideo } || top in VIDEO_DIRS)
+    }
 
     /**
      * In [albums] order, never [source] itself and never an album of the other kind; nothing when [source] is not
-     * [mergeable]. For a device folder, only folders that take every type in [source]: Android refuses a photo outside
-     * DCIM/ and Pictures/, and a video outside those and Movies/. Hidden ones are offered too (the confirm says so).
-     * Built-in collections, the Vault and Trash are never albums, so they are never a source or a target.
+     * [mergeable]. A target is [mergeable] itself and, for a device folder, takes every type in [source]. Hidden ones
+     * are offered too (the confirm says so). Built-in collections, the Vault and Trash are never albums, so they are
+     * never a source or a target.
      */
     fun choices(source: Album, albums: List<Album>): List<Album> {
         if (!mergeable(source)) return emptyList()
-        return albums.filter { it.key != source.key && it.virtual == source.virtual && mergeable(it) && (it.virtual || takesTypes(it.path, source.items)) }
+        return albums.filter { it.key != source.key && it.virtual == source.virtual && mergeable(it) && (it.virtual || canTake(it.path, source.items)) }
     }
 
-    private fun takesTypes(path: String, items: List<MediaItem>): Boolean {
-        val top = path.trim('/').substringBefore('/').lowercase()
-        return (items.all { it.isVideo } || top in PHOTO_DIRS) && (items.none { it.isVideo } || top in VIDEO_DIRS)
-    }
-
-    private const val ANDROID = "Android"
+    private const val ANDROID = "android"
     private val PHOTO_DIRS = setOf("dcim", "pictures")
     private val VIDEO_DIRS = PHOTO_DIRS + "movies"
 

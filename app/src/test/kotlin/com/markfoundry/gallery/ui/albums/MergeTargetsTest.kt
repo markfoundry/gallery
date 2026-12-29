@@ -62,6 +62,44 @@ class MergeTargetsTest {
         assertTrue(MergeTargets.mergeable(mine("goa")))
     }
 
+    private val neverTargets = listOf(
+        item(20, path = "Music/Covers/", bucket = "Covers"),
+        item(21, path = "Telegram/Telegram Images/", bucket = "Telegram Images"),
+        item(22, path = "WhatsApp/Media/WhatsApp Images/", bucket = "WhatsApp Images"),
+        item(23, path = "Movies/Stills/", bucket = "Stills"),
+    )
+
+    @Test
+    fun aFolderThatIsNeverATargetIsNeverASource() {
+        // Review 2, P1 (the reviewer's probe): nothing could move the files back into these.
+        val all = Albums.from(listOf(camera, shot, trip) + neverTargets)
+        val everTarget = all.flatMap { s -> MergeTargets.choices(s, all).map { it.key } }.toSet()
+        val bad = neverTargets.map { it.relativePath }.filter { k -> k !in everTarget && MergeTargets.offered(all.first { it.key == k }, all) }
+        assertEquals(emptyList<String>(), bad)
+    }
+
+    @Test
+    fun anAudioFolderAnOldAppFolderAtTheTopAndAPhotoInMoviesAreNeitherSourceNorTarget() {
+        val all = Albums.from(listOf(camera, shot, trip) + neverTargets)
+        for (k in neverTargets.map { it.relativePath }) {
+            val folder = all.first { it.key == k }
+            assertFalse(k, MergeTargets.mergeable(folder))
+            assertFalse("no merge entry for $k", MergeTargets.offered(folder, all))
+            assertTrue("never a target: $k", all.none { s -> k in MergeTargets.choices(s, all).map { it.key } })
+        }
+    }
+
+    @Test
+    fun aMoviesFolderHoldingAPhotoTakesNoVideosEither() {
+        // The same rule on both sides: a folder that could not take its own files back is no target for anything.
+        val mixed = listOf(item(24, path = "Movies/Mixed/", bucket = "Mixed"), item(25, path = "Movies/Mixed/", bucket = "Mixed", video = true))
+        val clips = item(26, path = "Movies/Clips/", bucket = "Clips", video = true)
+        val all = Albums.from(listOf(camera, shot, trip, clips) + mixed)
+        assertEquals(listOf("Movies/Clips/"), MergeTargets.choices(folder("Pictures/Trips/"), all).map { it.key }.filter { it.startsWith("Movies/") })
+        assertFalse(MergeTargets.offered(all.first { it.key == "Movies/Mixed/" }, all))
+        assertTrue("a Movies folder of videos is a source", MergeTargets.offered(all.first { it.key == "Movies/Clips/" }, all))
+    }
+
     @Test
     fun aFolderIsOfferedOnlyWhereAndroidTakesEveryTypeInTheSource() {
         val movie = item(12, path = "Movies/Clips/", bucket = "Clips", video = true)
