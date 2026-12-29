@@ -14,6 +14,8 @@
 # Prints each library's size and SHA-256.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH" CARGO_PROFILE_RELEASE_PANIC=unwind
+# The library ships in the app, and a plain build keeps the build machine's home folder (a person's name) in its panic locations.
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build"
 NDK_VERSION=28.2.13676358
 fail() { echo "build-libs.sh: $*" >&2; exit 1; }
 
@@ -44,6 +46,7 @@ case "$what" in
     net=$("$BIN/llvm-nm" -D --undefined-only "$SO" | awk '{print $NF}' | sed 's/@.*//' \
       | grep -E -x 'socket|connect|getaddrinfo|gethostbyname|send|sendto|recv|recvfrom|bind|listen|accept' | tr '\n' ' ' || true)
     [ -z "$net" ] || fail "the library imports socket calls: $net"
+    ! grep -aqF "$HOME" "$SO" || fail "the library holds this machine's home folder"
     mkdir -p "$OUT/arm64-v8a"
     cp "$SO" "$OUT/arm64-v8a/libgcb_ffi.so"
     report "android arm64-v8a (LOAD align 0x4000, no socket imports)" "$OUT/arm64-v8a/libgcb_ffi.so"
