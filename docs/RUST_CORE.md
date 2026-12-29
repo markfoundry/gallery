@@ -180,20 +180,42 @@ As landed (feat/rust-s4):
 - Test reads: `testkit::s4::mem_reads` is S1's client on a MemBucket door with `TRIES` (2) tries. A fault meant to fail one read
   is injected `TRIES` times.
 
+After the area B review (L1 to L12, feat/rust-s4):
+
+- `LibraryHost.private_folder: Marks` is Kotlin's `privateFolder`, asked at each look. A folder marked private after its backup
+  is blurred at the next draw. `Marks::None` counts only the backup's own `p` flag.
+- Phone marks: the package's parts keep one S5 `SessionPhone` per session. The marks use `LocalMatch::is_here_cheaply`, Info uses
+  `LocalMatch::place(entry, true)`, and the phone's own copy of a tile or an original uses `SessionPhone::uri_of`.
+  `LibraryRows::marks_known()` is Kotlin's `MarksPending` signal. It is false while the look is out, and false when the phone
+  could not be asked.
+- Video: `LibraryVisit::video(id, allow_metered) -> Arc<LibraryVideo>` is Kotlin's `LazyVideo`, a `ChunkSource` under its own
+  `cloudvid://` address.
+  - Its session is had at the player's first read.
+  - A session that closed under it is replaced at the next read.
+  - `OriginalOpener::video` gives the session's video.
+- Cancel:
+  - `thumbnail_until(id, allow, &Cancel)`: a tile that scrolled away while it waited for a lane asks for nothing.
+  - `photo_until(id, allow, &Cancel, progress)`: a dismissed photo asks for no further window.
+  - `thumbnail` and `photo` are the same calls with no cancel.
+- A big photo's file is named by `ChunkCache::new_folder` (so the start sweep leaves it), and is handed out only when its length
+  is the photo's.
+- A panic in a phone look (a host callback) still answers the visit's waiters: the session goes on and the marks are not known.
+- A new read or Clear stops the read in flight at its next look (`LibraryIndex::stop_read`), and a session opens outside the
+  state lock, so `state()` never waits.
+- A visit lists the saved segments once. The saved copies count only what their index names with its data and map, and orphan
+  files go.
+
 Not ported (S4):
 
-- Phone marks: `PhoneMarks` (`is_here_cheaply`, `place`) waits for S5's `LocalMatch`. Until then, the package's parts return
-  none, so no row says it is on this phone.
-- `LazyVideo` (a video that outlives its session) and the share half of `LibraryVisit` (`ShareMaker`, which is S5's share).
-- Reads through S2's `SealedStore`: saved copies, kept heads, `headAgain` and `HeadMayBeOld`. Also `onPhone` for thumbnails
-  and originals.
+- Reads through S2's `SealedStore`: saved copies, kept heads, `headAgain` and `HeadMayBeOld`, and the leases of objects open
+  in the same process.
+- `ThumbStore` keeps a thumbnail after one listing of its name (`Store` has no stat). Each write costs one listing.
 - Interrupting the player's thread: Rust threads cannot be interrupted, so the host closes the handle instead.
 - The 4 GiB synthetic-object tests: no out-of-order chunk sealer is in the test crate. Two swapped chunks and the window
   arithmetic past 2^32 stand in.
 - The MemBucket quirks `listEmptyForever` and `onRequest`: the tests that used them use an injected 404 or an `ObjectReads`
   wrapper instead.
-- The package's parts (`LibraryVisit::new`) have no test of their own: they need `PhoneSide` and `Ledger` fakes, and S5 is
-  changing `PhoneSide`.
+- The share half of `LibraryVisit` is S5's (`make`, through `share::session`).
 
 ### S5, restore and share
 
@@ -494,9 +516,8 @@ Not ported, across the engine:
 
 - The drive half of the backup (S3): `FileBackupTarget`, `BackupLayout`'s drive names, `DrivePresence`; no drive port.
 - `SealedStore`'s per-object reads and writes (S2) and what reads through it (S4): saved copies, kept heads, `headAgain`,
-  `HeadMayBeOld`, `onPhone` for thumbnails and originals. `Store` has no write at an offset.
-- The library's "already on this phone" marks: `RepoParts::phone_marks` answers `None` (S4, S5).
-- `LazyVideo` (a video that outlives its session); interrupting the player's thread (the host closes the handle).
+  `HeadMayBeOld`. `Store` has no write at an offset.
+- Interrupting the player's thread (the host closes the handle).
 - `vault/RecoveryCode.kt` (Vault only); `jdk/JdkTransport.kt` (the host's `Transport`).
 - A Kotlin read of a Rust-written bucket: needs gradle; only Rust reading Kotlin's buckets is tested here.
 
