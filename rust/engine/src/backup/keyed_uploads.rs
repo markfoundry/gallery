@@ -252,11 +252,12 @@ impl KeyedUploads<'_> {
         let (end_tx, end_rx) = mpsc::channel::<Ended>();
         let mut run = Run { end: None, failure: None, panicked: false, paused: false, halted: &halted };
 
-        std::thread::scope(|scope| {
+        let bug = std::thread::scope(|scope| {
+            let mut workers = Vec::with_capacity(n);
             for _ in 0..n {
                 let end_tx = end_tx.clone();
                 let (job_rx, shared, partial, claims, too_big_from) = (&job_rx, &shared, &partial, &claims, &too_big_from);
-                scope.spawn(move || {
+                workers.push(scope.spawn(move || {
                     loop {
                         let job = job_rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
                         let Ok((index, slot)) = job else { return };
@@ -265,7 +266,7 @@ impl KeyedUploads<'_> {
                         guard.armed = false;
                         let _ = end_tx.send(Ended { index, slot, outcome, claimed });
                     }
-                });
+                }));
             }
             drop(end_tx);
 
@@ -437,10 +438,21 @@ impl KeyedUploads<'_> {
                 handle(e, &mut run, &mut slots, &mut free, &mut waiting, &mut started_at, tally, sink, &mut current);
             }
             drop(job_tx);
+            // Every worker is joined here, so a bug of one comes out as itself, after the halt is lifted.
+            let mut bug = None;
+            for w in workers {
+                if let Err(payload) = w.join() {
+                    bug.get_or_insert(payload);
+                }
+            }
+            bug
         });
         // The end of the run (the last segment of the index) still reaches the destination.
         if halted.load(Ordering::SeqCst) {
             self.target.halt(false);
+        }
+        if let Some(payload) = bug {
+            std::panic::resume_unwind(payload);
         }
         if run.panicked {
             panic!("an upload thread panicked");

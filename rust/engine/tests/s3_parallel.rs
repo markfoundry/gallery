@@ -423,3 +423,249 @@ fn the_journal_loses_and_repeats_nothing_when_entries_come_from_several_threads_
     assert_eq!(total, 40);
     assert_eq!(c.journal_count(), 0);
 }
+
+/// Files of a declared size whose bytes are made as they are read (Kotlin's `Made`), for ids up to `upto`; the rest from the phone.
+struct Made {
+    phone: Arc<gcb_engine::testkit::s3::MemoryPhone>,
+    upto: i64,
+}
+
+impl gcb_engine::ports::SourceReader for Made {
+    fn read(&self, s: BackupSource, offset: u64, len: u64) -> Result<Option<Vec<u8>>, gcb_engine::ports::PortError> {
+        if s.media_id > self.upto {
+            return self.phone.read(s, offset, len);
+        }
+        let end = (offset + len).min(s.size_bytes);
+        Ok(Some((offset..end).map(|i| (i as i64 * 7 + s.media_id) as u8).collect()))
+    }
+    fn stat(&self, s: BackupSource) -> Option<gcb_engine::ports::FileStat> {
+        if s.media_id > self.upto {
+            return self.phone.stat(s);
+        }
+        Some(gcb_engine::ports::FileStat { size_bytes: s.size_bytes, modified_ms: s.modified_ms, generation: 1 })
+    }
+}
+
+#[test]
+fn long_videos_leave_the_last_slot_to_the_photos_behind_them() {
+    let c = Cloud::new();
+    let videos: Vec<BackupSource> = (1..=3).map(|i| BackupSource { size_bytes: gcb_engine::backup::slots::SMALL_BELOW + 1, ..video(&c, i, 1) }).collect();
+    let photos: Vec<BackupSource> = (4..=9).map(|i| c.phone.add(i, 2000 + i as usize)).collect();
+    let (release, two_videos_up, photos_in) = (Arc::new(Latch::new(1)), Arc::new(Latch::new(2)), Arc::new(Latch::new(photos.len())));
+    let photo_objects: HashSet<String> = photos.iter().map(|p| format!("o/{}", c.id_of(p))).collect();
+    let photo_thumbs: HashSet<String> = photos.iter().map(|p| format!("t/{}", c.id_of(p))).collect();
+    let videos_while_photos = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (rl, tv, pi, vw, bucket) = (release.clone(), two_videos_up.clone(), photos_in.clone(), videos_while_photos.clone(), c.bucket.clone());
+    // Every video's first part is held at the bucket until each photo is in: the photos go only once two videos are uploading.
+    c.bucket.on_request(move |s| {
+        if s.method == Method::Post && s.has("uploads") {
+            tv.count_down();
+        }
+        if s.method == Method::Put && s.has("uploadId") {
+            rl.wait(30);
+        }
+        if s.method == Method::Put && photo_thumbs.contains(&s.key) {
+            tv.wait(10);
+        }
+        if s.method == Method::Head && photo_objects.contains(&s.key) {
+            let begun = bucket.requests().iter().filter(|q| q.method == Method::Post && q.has("uploads")).count();
+            vw.lock().unwrap().push(begun);
+            pi.count_down();
+        }
+    });
+    let stopped = Arc::new(AtomicBool::new(false));
+    let mut all = videos.clone();
+    all.extend(photos.iter().cloned());
+    let target = c.target();
+    let engine = gcb_engine::backup::engine::BackupEngine { ledger: c.ledger.clone(), reader: Arc::new(Made { phone: c.phone.clone(), upto: 3 }), clock: c.clock.clone() };
+    let control = StopFlag(stopped.clone());
+    let (r, all_in) = std::thread::scope(|scope| {
+        let run = scope.spawn(|| engine.run(&target, &all, &control, &gcb_engine::backup::engine::NoNotes, &c.cancel()));
+        let all_in = photos_in.wait(30);
+        stopped.store(true, Ordering::SeqCst);
+        release.count_down();
+        (run.join().unwrap(), all_in)
+    });
+    assert!(all_in, "every photo was copied while the videos were held");
+    assert_eq!(*videos_while_photos.lock().unwrap(), vec![2; photos.len()], "two videos upload at once, the third waits for a slot that is not the photos'");
+    assert_eq!((r.end, r.copied), (BackupEnd::Stopped, 6));
+    for p in &photos {
+        assert_eq!(c.open_original(&c.id_of(p)), c.phone.content(Cloud::phone_id(p)));
+    }
+}
+
+fn segment_entries(c: &Cloud) -> Vec<(u32, Vec<String>)> {
+    c.segments()
+        .iter()
+        .map(|k| {
+            let id = gcb_engine::backup::journal::segment_id_hex(k.strip_prefix("x/").unwrap()).unwrap();
+            let plain = gcb_core::container::open_small(&c.master, gcb_core::format::KIND_INDEX, &id, &c.object(k)).unwrap();
+            let seg = gcb_engine::entry::parse_segment(&plain).unwrap();
+            (seg.seq, seg.entries.into_iter().map(|e| e.id).collect())
+        })
+        .collect()
+}
+
+#[test]
+fn the_index_is_written_by_one_writer_at_a_time_every_few_files_and_at_the_end() {
+    let c = Cloud::new();
+    let sources: Vec<BackupSource> = (1..=41).map(|i| c.phone.add(i, 300 + i as usize)).collect();
+    let r = c.run(&c.target_with(Opts { uploads: 4, flush_every: 5, ..c.opts() }), &sources);
+    assert_eq!(r.copied, 41);
+    let segments = segment_entries(&c);
+    let sizes: Vec<usize> = segments.iter().map(|(_, ids)| ids.len()).collect();
+    assert!(sizes.iter().all(|n| (1..=8).contains(n)), "a segment is asked for at 5 entries and takes those that came meanwhile: {sizes:?}");
+    assert!(sizes.len() >= 41 / 8, "{sizes:?}");
+    let mut written: Vec<String> = segments.into_iter().flat_map(|(_, ids)| ids).collect();
+    written.sort();
+    let mut all: Vec<String> = sources.iter().map(|s| c.id_of(s)).collect();
+    all.sort();
+    assert_eq!(written, all, "no entry lost and none twice");
+    assert_eq!(c.journal_count(), 0);
+}
+
+struct WithdrawAt2 {
+    bucket: gcb_engine::testkit::MemBucket,
+    at: AtomicUsize,
+}
+
+impl Control for WithdrawAt2 {
+    fn progress(&self, p: Progress) {
+        if p.done >= 2 && self.at.load(Ordering::SeqCst) == 0 {
+            self.bucket.set_allowed(false);
+            self.at.store(self.bucket.requests().len(), Ordering::SeqCst);
+        }
+    }
+}
+
+#[test]
+fn consent_withdrawn_mid_run_ends_it_as_not_allowed_and_no_stream_of_requests_follows() {
+    let c = Cloud::new();
+    let sources: Vec<BackupSource> = (1..=8).map(|i| c.phone.add(i, 800)).collect();
+    let w = WithdrawAt2 { bucket: c.bucket.clone(), at: AtomicUsize::new(0) };
+    let r = c.run_with(&c.target_with(Opts { uploads: 3, ..c.opts() }), &sources, &w);
+    assert_eq!(r.end, BackupEnd::Cloud(CloudWhy::NotAllowed));
+    let at = w.at.load(Ordering::SeqCst);
+    assert!(at > 0, "withdrawn mid-run");
+    // A request let through just before the withdrawal may still arrive; nothing asked after it does.
+    assert!(c.bucket.requests().len() <= at + 3, "{} requests after the withdrawal", c.bucket.requests().len() - at);
+    assert!((2..=4).contains(&r.copied), "the files in flight may finish, no other: {}", r.copied);
+    assert_eq!(c.ledger.records(c.target_id.clone()).len(), r.copied as usize);
+}
+
+struct ImportAt2(AtomicBool);
+
+impl Control for ImportAt2 {
+    fn progress(&self, p: Progress) {
+        if p.done >= 2 {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    fn hold(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+#[test]
+fn a_vault_import_that_starts_mid_run_ends_it_as_such_and_every_upload_ends() {
+    let c = Cloud::new();
+    let sources: Vec<BackupSource> = (1..=8).map(|i| c.phone.add(i, 600 + i as usize)).collect();
+    let r = c.run_with(&c.target_with(Opts { uploads: 3, ..c.opts() }), &sources, &ImportAt2(AtomicBool::new(false)));
+    assert_eq!(r.end, BackupEnd::Held);
+    assert!((2..=4).contains(&r.copied), "the files in flight when it began may finish, nothing new starts: {}", r.copied);
+    assert_eq!(c.ledger.records(c.target_id.clone()).len(), r.copied as usize);
+    assert_eq!(c.index_entries().len(), r.copied as usize);
+    assert_eq!(c.bucket.open_uploads(), 0);
+}
+
+#[test]
+fn a_cut_at_any_point_leaves_no_entry_without_its_object_and_the_next_run_finishes_the_job() {
+    let sources_of = |c: &Cloud| -> Vec<BackupSource> {
+        let mut s = vec![video(c, 1, 9 * MIB), video(c, 2, 12 * MIB)];
+        s.extend((3..=12).map(|i| c.phone.add(i, 1500 * i as usize)));
+        s
+    };
+    let total = {
+        let clean = Cloud::new();
+        let s = sources_of(&clean);
+        clean.run(&clean.target(), &s);
+        clean.bucket.requests().len()
+    };
+    let mut seed: u64 = 7;
+    for round in 0..4 {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        let c = Cloud::new();
+        let sources = sources_of(&c);
+        // The phone loses the bucket at one request (any thread's), or the ledger fills at one write; after it, nothing more of
+        // that run reaches either.
+        let cut_at = 1 + (seed >> 33) as usize % total;
+        let (on, dead, sent) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+        let (o, d, n) = (on.clone(), dead.clone(), sent.clone());
+        c.bucket.inject(usize::MAX, Fault::Drop, move |_| {
+            if !o.load(Ordering::SeqCst) {
+                return false;
+            }
+            if n.fetch_add(1, Ordering::SeqCst) + 1 >= cut_at {
+                d.store(true, Ordering::SeqCst);
+            }
+            d.load(Ordering::SeqCst)
+        });
+        if (seed >> 20) % 3 == 0 {
+            *c.ledger.full_after_records.lock().unwrap() = Some(1 + (seed >> 40) as usize % sources.len());
+        }
+        c.run(&c.target(), &sources);
+        on.store(false, Ordering::SeqCst);
+        // Every entry it left, in the journal or in a segment, names an object of its file that opens to the file.
+        let by_id: std::collections::HashMap<String, &BackupSource> = sources.iter().map(|s| (c.id_of(s), s)).collect();
+        let segments: Vec<String> = segment_entries_raw(&c);
+        let journal: Vec<String> = c.index().pending().into_iter().map(|e| e.id).collect();
+        for id in segments.iter().chain(journal.iter()) {
+            let s = by_id[id];
+            assert_eq!(c.open_original(id), c.phone.content(Cloud::phone_id(s)), "round {round}: {}", s.name);
+        }
+        // The next run finishes the job.
+        *c.ledger.full_after_records.lock().unwrap() = None;
+        let r = c.run(&c.target(), &sources);
+        assert_eq!(r.failed, 0, "round {round}");
+        for s in &sources {
+            assert_eq!(c.open_original(&c.id_of(s)).len() as u64, s.size_bytes, "round {round}: {}", s.name);
+        }
+        let ids: HashSet<String> = c.index_entries().into_iter().map(|e| e.id).collect();
+        assert_eq!(ids, by_id.keys().cloned().collect(), "round {round}: every file in the list");
+    }
+}
+
+fn segment_entries_raw(c: &Cloud) -> Vec<String> {
+    c.bucket
+        .dump()
+        .into_iter()
+        .filter(|(k, _)| k.starts_with("x/"))
+        .flat_map(|(k, bytes)| {
+            let id = gcb_engine::backup::journal::segment_id_hex(k.strip_prefix("x/").unwrap()).unwrap();
+            let plain = gcb_core::container::open_small(&c.master, gcb_core::format::KIND_INDEX, &id, &bytes).unwrap();
+            gcb_engine::entry::parse_segment(&plain).unwrap().entries.into_iter().map(|e| e.id)
+        })
+        .collect()
+}
+
+#[test]
+fn a_phone_that_lost_its_state_numbers_the_segments_of_its_uploads_at_once_from_the_buckets_own() {
+    use gcb_engine::ports::Store;
+    let c = Cloud::new();
+    let sources: Vec<BackupSource> = (1..=3).map(|i| c.phone.add(i, 300)).collect();
+    c.run(&c.target_with(Opts { flush_every: 1, uploads: 3, ..c.opts() }), &sources);
+    let _ = c.keep.delete(gcb_engine::repository::files::STATE.to_owned());
+    let _ = c.keep.delete(gcb_engine::backup::journal::FILE.to_owned());
+    // The listing of the objects fails, so the check is skipped: the segments are still read before one is written.
+    c.bucket.inject(1000, Fault::Drop, |s| s.method == Method::Get && s.has("list-type") && s.param("prefix") == Some("o/"));
+    let mut all = sources.clone();
+    all.push(c.phone.add(9, 300));
+    let r = c.run(&c.target_with(Opts { flush_every: 1, uploads: 3, ..c.opts() }), &all);
+    assert_eq!((r.end, r.copied), (BackupEnd::Complete, 1));
+    let read = c.index().read().unwrap();
+    assert!(read.gaps.is_empty());
+    assert_eq!((read.unreadable, read.duplicate_seqs), (0, 0), "no number twice");
+    assert_eq!(read.max_seq as usize, c.segments().len(), "numbered from 1, one after another");
+    let ids: HashSet<String> = read.entries.into_iter().map(|e| e.id).collect();
+    assert_eq!(ids, all.iter().map(|s| c.id_of(s)).collect());
+}

@@ -44,17 +44,23 @@ fn opens(c: &Cloud, id: i64) -> usize {
     c.phone.opened(id)
 }
 
-/// Reads the phone, counting reads and first reads, and calling `on_read` at each (Kotlin's `Watched` reader).
+/// Reads the phone, counting reads and first reads, and calling `on_read` at each, before the read or once it has its bytes
+/// (Kotlin's `Watched` reader, whose stream has the bytes of when it was opened).
 struct Counted {
     phone: Arc<MemoryPhone>,
     on_read: Box<dyn Fn(&BackupSource, u64) + Send + Sync>,
+    after: bool,
     opened: AtomicUsize,
     reads: AtomicUsize,
 }
 
 impl Counted {
     fn new(phone: Arc<MemoryPhone>, on_read: impl Fn(&BackupSource, u64) + Send + Sync + 'static) -> Arc<Counted> {
-        Arc::new(Counted { phone, on_read: Box::new(on_read), opened: Default::default(), reads: Default::default() })
+        Arc::new(Counted { phone, on_read: Box::new(on_read), after: false, opened: Default::default(), reads: Default::default() })
+    }
+
+    fn after(phone: Arc<MemoryPhone>, on_read: impl Fn(&BackupSource, u64) + Send + Sync + 'static) -> Arc<Counted> {
+        Arc::new(Counted { phone, on_read: Box::new(on_read), after: true, opened: Default::default(), reads: Default::default() })
     }
 }
 
@@ -64,8 +70,14 @@ impl SourceReader for Counted {
             self.opened.fetch_add(1, Ordering::SeqCst);
         }
         self.reads.fetch_add(1, Ordering::SeqCst);
-        (self.on_read)(&s, offset);
-        self.phone.read(s, offset, len)
+        if !self.after {
+            (self.on_read)(&s, offset);
+        }
+        let r = self.phone.read(s.clone(), offset, len);
+        if self.after {
+            (self.on_read)(&s, offset);
+        }
+        r
     }
     fn stat(&self, s: BackupSource) -> Option<FileStat> {
         self.phone.stat(s)
@@ -444,7 +456,8 @@ fn a_file_written_over_while_it_is_hashed_is_never_taken_for_a_copy_of_what_was_
         let b = twin(&c, id, &a, "Download/");
         let once = AtomicBool::new(false);
         let (phone, at) = (c.phone.clone(), b.modified_ms + later);
-        let reader = Counted::new(c.phone.clone(), move |_, _| {
+        // What the first read gives is the old bytes; the file changes once they are read.
+        let reader = Counted::after(c.phone.clone(), move |_, _| {
             if !once.swap(true, Ordering::SeqCst) {
                 let mut bytes = phone.content(id);
                 bytes[0] = bytes[0].wrapping_add(1);

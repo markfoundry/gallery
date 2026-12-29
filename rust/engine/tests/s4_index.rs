@@ -678,7 +678,10 @@ fn names_and_folders_are_read_on_demand_and_the_older_copies_are_listed_newest_f
     let (rows, ..) = done(visit(&idx));
     assert_eq!(vec![a2.id.clone(), b.id.clone()], ids(&rows));
     assert_eq!(2, rows.older_count(0));
-    assert_eq!(4, rows.entry_count());
+    assert_eq!(4, rows.entry_count(), "two rows and two older copies");
+    assert_eq!(a1.size + a2.size + a3.size + b.size, rows.entry_bytes(), "the bytes of every entry, older copies included");
+    assert_eq!(1, rows.index_of(&b.id));
+    assert_eq!(-1, rows.index_of(&id(99)));
     let same = |want: &gcb_core::index::Entry, got: Option<gcb_engine::entry::CloudEntry>| {
         let g = got.expect("an entry");
         assert_eq!((&want.id, &want.name, &want.folder, want.size, want.modified_ms, want.at_ms, &want.sha256), (&g.id, &g.name, &g.folder, g.size, g.modified_ms, g.at_ms, &g.sha256));

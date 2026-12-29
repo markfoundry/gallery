@@ -133,9 +133,16 @@ fn a_segment_holds_at_most_256_entries_and_a_failed_upload_keeps_the_rest_in_the
     for n in 301..=310 {
         index.add(rig.entry(n, i64::from(n))).unwrap();
     }
-    rig.bucket.inject(100, Fault::status(403, "AccessDenied"), |s| s.method == Method::Put);
+    let down = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let d = down.clone();
+    rig.bucket.inject(100, Fault::status(403, "AccessDenied"), move |s| s.method == Method::Put && d.load(std::sync::atomic::Ordering::SeqCst));
     assert!(index.flush().is_err());
     assert_eq!(rig.index().pending_count(), 10);
+    // The number is spent only once the segment is stored: the failed one leaves no gap.
+    down.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(index.flush().unwrap(), 1);
+    let read = rig.index().read().unwrap();
+    assert_eq!((read.max_seq, read.gaps.len(), read.entries.len()), (3, 0, 310));
 }
 
 #[test]
