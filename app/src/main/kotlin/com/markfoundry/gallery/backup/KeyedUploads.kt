@@ -159,7 +159,7 @@ internal class KeyedUploads(
                 control.notes.paused(why, held)
                 when {
                     why == PauseKind.LET_UPLOADS_FINISH -> paused = true
-                    held -> endWith(BackupEnd.VaultImportOpen)
+                    held -> endWith(BackupEnd.Held)
                     else -> endWith(BackupEnd.Stopped)
                 }
             }
@@ -221,14 +221,14 @@ internal class KeyedUploads(
                 }
                 Attempt.Held -> {
                     noted(BackupRunNotes.FILE_STOPPED)
-                    endWith(BackupEnd.VaultImportOpen)
+                    endWith(BackupEnd.Held)
                 }
             }
         }
 
         fun dispatch() {
             while (end == null && failure == null) {
-                if (control.hold()) return endWith(BackupEnd.VaultImportOpen)
+                if (control.hold()) return endWith(BackupEnd.Held)
                 if (control.stop()) return endWith(BackupEnd.Stopped)
                 if (paused) return
                 val index = slots.take() ?: return

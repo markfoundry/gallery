@@ -44,7 +44,7 @@ class BackupWhyTest {
     fun aRunEndsForTheReasonTheLogNames() {
         fun why(end: BackupEnd, pause: Reason? = null, stopCode: Int? = null, byUser: Boolean = false) = BackupWhy.ending(end, pause, stopCode, byUser)
         assertEquals("none", why(BackupEnd.Complete))
-        assertEquals("vault_hold", why(BackupEnd.VaultImportOpen))
+        assertEquals("vault_hold", why(BackupEnd.Held))
         assertEquals("network_lost", why(BackupEnd.Cloud(CloudWhy.NO_CONNECTION)))
         // A pause for the phone's state, whatever else is true of the stop.
         assertEquals("battery", why(BackupEnd.Stopped, pause = Reason.NOT_CHARGING, byUser = true))

@@ -103,7 +103,7 @@ class BackupMessagesTest {
 
     @Test
     fun anUnfinishedVaultImportHasItsOwnWords() {
-        val m = say(BackupEnd.VaultImportOpen)!!
+        val m = say(BackupEnd.Held)!!
         assertEquals("Finish adding to the Vault first", m.title)
         assertEquals(BackupMessage.Tone.WARNING, m.tone)
     }

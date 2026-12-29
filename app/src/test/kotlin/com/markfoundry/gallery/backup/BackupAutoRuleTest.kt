@@ -125,7 +125,7 @@ class BackupAutoRuleTest {
     @Test
     fun aDrivePluggedBackInAndAFinishedVaultImportStartAgain() {
         assertTrue(start(last = ended(BackupEnd.Unavailable, copied = 3)))
-        assertTrue(start(last = ended(BackupEnd.VaultImportOpen)))
+        assertTrue(start(last = ended(BackupEnd.Held)))
     }
 
     @Test

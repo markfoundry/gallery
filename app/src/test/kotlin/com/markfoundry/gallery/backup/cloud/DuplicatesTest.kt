@@ -341,7 +341,7 @@ class DuplicatesTest {
         val held = AtomicBoolean(false)
         val reader = Watched(phone) { held.set(true) }
         val r = engine(skipping(), reader = reader).run(listOf(copy), BackupControl(hold = { held.get() }))
-        assertEquals(BackupEnd.VaultImportOpen, r.end)
+        assertEquals(BackupEnd.Held, r.end)
         assertEquals("stopped after its first 1 MiB", 1, reader.reads.get())
         assertEquals(1, reader.closed.get())
         assertTrue("no row written during the hold", rows().isEmpty())

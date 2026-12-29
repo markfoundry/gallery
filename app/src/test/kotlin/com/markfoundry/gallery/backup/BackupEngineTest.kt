@@ -602,7 +602,7 @@ class BackupEngineTest {
             }
             val control = if (byHold) BackupControl(hold = { cut }) else BackupControl(stop = { cut })
             val r = engine(target).run(listOf(phone.add(if (byHold) 11 else 1), phone.add(if (byHold) 12 else 2)), control)
-            assertEquals(if (byHold) BackupEnd.VaultImportOpen else BackupEnd.Stopped, r.end)
+            assertEquals(if (byHold) BackupEnd.Held else BackupEnd.Stopped, r.end)
             assertEquals(0, r.failed)
             assertEquals("read once, not a second time after the cut", 1, phone.opens.size)
         }
@@ -954,7 +954,7 @@ class BackupEngineTest {
     fun anUnfinishedVaultImportHoldsTheRunBeforeAnythingIsRead() {
         val target = FaultyTarget(FileBackupTarget(root()))
         val r = engine(target).run(listOf(phone.add(1)), BackupControl(hold = { true }))
-        assertEquals(BackupEnd.VaultImportOpen, r.end)
+        assertEquals(BackupEnd.Held, r.end)
         assertTrue(phone.opens.isEmpty())
         assertTrue(target.started.isEmpty())
     }
@@ -964,7 +964,7 @@ class BackupEngineTest {
         val files = (1L..3L).map { phone.add(it, size = 2_000, dateMs = 1_798_106_400_000L - it * 1_000) }
         val target = FaultyTarget(FileBackupTarget(root()))
         val r = engine(target).run(files, BackupControl(hold = { target.started.size >= 2 }))
-        assertEquals(BackupEnd.VaultImportOpen, r.end)
+        assertEquals(BackupEnd.Held, r.end)
         assertEquals(1, r.copied)
         assertEquals(listOf("2026/12/IMG_1.jpg"), filesAt(root()))
     }

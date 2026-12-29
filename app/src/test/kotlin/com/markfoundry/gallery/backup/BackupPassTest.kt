@@ -198,13 +198,13 @@ class BackupPassTest {
     // --- The Vault hold wins while the pacer sleeps ---
 
     @Test
-    fun anImportIntoTheVaultThatBeginsWhileThePacerSleepsEndsTheRunAsVaultImportOpenAndCopiesNoMore() {
+    fun anImportIntoTheVaultThatBeginsWhileThePacerSleepsEndsTheRunAsHeldAndCopiesNoMore() {
         val sources = files(4)
         val target = FileBackupTarget(root())
         // CPU per file makes the duty cycle sleep (in slices of 100 ms); the journal appears during the first sleep.
         onSleep = { if (it == 1) vault = true }
         val result = worker(now, target, sources, progress = { cpu += 1_000 })!!
-        assertEquals(BackupEnd.VaultImportOpen, result.end)
+        assertEquals(BackupEnd.Held, result.end)
         assertEquals(1, result.copied)
         assertEquals(0, result.failed)
         assertEquals("the photos moved into the Vault are not copied from the stale list", listOf("2026/12/IMG_1.jpg"), filesAt(root()))

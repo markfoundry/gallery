@@ -142,7 +142,7 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val vaultDir = VaultImportHold.dir(app)
         val sources = BackupPreflight.sources(config, items, vaultDir) ?: run {
             Log.i(TAG, "doWork: an import into the Vault is not finished, nothing is copied")
-            nothing(BackupEnd.VaultImportOpen)
+            nothing(BackupEnd.Held)
             return Result.success()
         }
         val target: BackupTarget = if (cloud != null) {

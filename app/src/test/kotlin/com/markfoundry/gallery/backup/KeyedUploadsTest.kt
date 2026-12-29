@@ -312,7 +312,7 @@ class KeyedUploadsTest {
                 },
                 record = { recorded += it.mediaId }, leaveAlone = {}, chunk = 16, pollMs = 20,
             ).run((1L..3L).map { phone.add(it) })
-            assertEquals(if (byHold) BackupEnd.VaultImportOpen else BackupEnd.Stopped, end)
+            assertEquals(if (byHold) BackupEnd.Held else BackupEnd.Stopped, end)
             assertEquals(listOf(1L), recorded)
             assertEquals(listOf(true, false), target.halts)
         }

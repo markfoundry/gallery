@@ -21,7 +21,7 @@ import com.markfoundry.gallery.perf.ScanRunner
  *    worker is run again soon (its "Paused: ..." line stays up);
  * 2. the worker goes to the foreground, 3. [run] with a pacer the engine asks after every file ([BackupControl.between]). The
  *    pacer's stop test is the run's own plus the Vault-import hold, so an import that starts while the run is between two files
- *    ends it as `VaultImportOpen`, not as a plain stop.
+ *    ends it as `BackupEnd.Held`, not as a plain stop.
  */
 internal object BackupPass {
     /** The scan's name for the status line under the backup card and its saved pause. Unique among the scans. */

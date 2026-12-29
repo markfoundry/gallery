@@ -434,7 +434,7 @@ class ParallelUploadsTest {
         // An import into the Vault begins once the photo is done.
         val importing = AtomicBoolean(false)
         val r = engine(watched).run(listOf(photo, clip), BackupControl(progress = { p -> if (p.done == 1) importing.set(true) }, hold = { importing.get() }))
-        assertEquals(BackupEnd.VaultImportOpen, r.end)
+        assertEquals(BackupEnd.Held, r.end)
         assertEquals(1, r.copied)
         assertEquals(0, r.failed)
         assertEquals("the halt ended the clip's retry: its part was asked for once", 1, rig.server.requests("PUT").count { it.has("uploadId") })
@@ -607,7 +607,7 @@ class ParallelUploadsTest {
         val importing = AtomicBoolean(false)
         val control = BackupControl(progress = { p -> if (p.done == 2) importing.set(true) }, hold = { importing.get() })
         val r = engine(rig.target(uploads = 3)).run(sources, control)
-        assertEquals(BackupEnd.VaultImportOpen, r.end)
+        assertEquals(BackupEnd.Held, r.end)
         assertTrue("the files in flight when it began may finish, nothing new starts: ${r.copied}", r.copied in 2..4)
         assertEquals(r.copied, ledger.records(rig.targetId).size)
         assertEquals(r.copied, rig.indexEntries().size)

@@ -9,7 +9,7 @@ import org.junit.Test
 class BackupOutcomeTest {
     private val ends = listOf(
         BackupEnd.Complete, BackupEnd.Stopped, BackupEnd.Refused(12_000_000_000, 3_000_000_000), BackupEnd.DriveFull, BackupEnd.Unavailable,
-        BackupEnd.NoAccess, BackupEnd.VaultImportOpen, BackupEnd.PhoneFull, BackupEnd.ReadOnly, BackupEnd.NoLibraryAccess,
+        BackupEnd.NoAccess, BackupEnd.Held, BackupEnd.PhoneFull, BackupEnd.ReadOnly, BackupEnd.NoLibraryAccess,
     )
 
     @Test

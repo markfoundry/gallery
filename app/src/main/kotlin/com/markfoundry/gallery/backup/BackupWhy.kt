@@ -51,7 +51,7 @@ internal object BackupWhy {
      */
     fun ending(end: BackupEnd, pause: Reason?, stopCode: Int?, byUser: Boolean): String = when {
         end == BackupEnd.Complete -> DONE
-        end == BackupEnd.VaultImportOpen -> VAULT_HOLD
+        end == BackupEnd.Held -> VAULT_HOLD
         end is BackupEnd.Cloud && end.why == CloudWhy.NO_CONNECTION -> NETWORK_LOST
         end == BackupEnd.Stopped -> when {
             pause != null -> of(pause)
