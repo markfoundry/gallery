@@ -98,7 +98,11 @@ android {
 
     packaging {
         // Native libraries stay uncompressed in the APK and are page aligned (16 KB), so Android 15+ maps them from the file.
-        jniLibs { useLegacyPackaging = false }
+        jniLibs {
+            useLegacyPackaging = false
+            // Cargo already strips this one. Keeping AGP's hands off it makes the shipped file the very one rust/ builds, which verify-release.sh compares.
+            keepDebugSymbols += "**/libgcb_ffi.so"
+        }
         // BouncyCastle's post-quantum parameter tables (Picnic): 1.2 MB the Argon2id vault never reads.
         resources.excludes += "org/bouncycastle/pqc/**"
     }
@@ -108,9 +112,11 @@ android {
         includeInBundle = false
     }
 
-    // The release privacy policy lives in buildSrc (so the Gradle check can use it); the unit tests feed it bad files too.
     sourceSets {
+        // The release privacy policy lives in buildSrc (so the Gradle check can use it); the unit tests feed it bad files too.
         getByName("test").java.srcDir("../buildSrc/src/main/java")
+        // The Rust format layer's native library (:cloudcore-rust builds it from rust/): arm64-v8a only, like every other native library here.
+        getByName("main").jniLibs.srcDir("../cloudcore-rust/build/jniLibs")
     }
 
     testOptions {
@@ -125,6 +131,8 @@ android {
             it.inputs.files("../vectors").withPropertyName("vectors")
             // The guards over every line of code read the cloud package's sources as text (SourceScan.packageModules).
             it.inputs.files("../cloudcore/src", "../cloudcore/build.gradle.kts", "../cloudcore-jdk/src", "../cloudcore-jdk/build.gradle.kts").withPropertyName("packageSources")
+            // RustNativeBuildTest reads how the Rust library is built, packed and kept in a release, and the licence texts it ships with.
+            it.inputs.files("../cloudcore-rust/build.gradle.kts", "../gradle/rust-tests.gradle.kts", "../settings.gradle.kts", "../licenses", "build.gradle.kts", "proguard-rules.pro").withPropertyName("rustBuildFiles")
         }
     }
 }
@@ -134,6 +142,12 @@ kotlin {
         jvmTarget = JvmTarget.JVM_17
     }
 }
+
+// Every variant packs the Rust library, so it is built before anything else of the app (the .so is a source folder of the build, not a task output of this module).
+tasks.named("preBuild") { dependsOn(":cloudcore-rust:androidLib") }
+
+// The unit tests run on this Mac: JNA and the macOS build of the same Rust library are on their path.
+apply(from = rootProject.file("gradle/rust-tests.gradle.kts"))
 
 /**
  * The privacy promise, checked on what ships: the MERGED release manifest (after every library's manifest is merged in)
@@ -265,7 +279,8 @@ tasks.withType<Test>().configureEach {
     inputs.file(shippedArtifacts.flatMap { it.list }).withPropertyName("shippedArtifactsList")
 }
 
-// Only Apache-2.0 / MIT / BSD libraries. No network libraries (no OkHttp, Retrofit, Ktor, Coil network): the only connection
+// Apache-2.0 / MIT / BSD libraries, and one exception: UniFFI, inside the Rust library (libgcb_ffi.so), is MPL-2.0 (NOTICE says where its
+// source is; the owner decides whether that stands). No network libraries (no OkHttp, Retrofit, Ktor, Coil network): the only connection
 // is net/JdkTransport, for model downloads after consent and for the user's own cloud backup (net/BucketGateway).
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
@@ -305,4 +320,6 @@ dependencies {
     debugImplementation(testFixtures(project(":cloudcore")))
     // org.json is a stub on the JVM; this real implementation is for tests only and is not shipped.
     testImplementation("org.json:json:20240303")
+    // INTERIM (decision D1): JNA, which the Rust bindings (:cloudcore-rust, a runtime dependency of the core) call, is not in the app yet: its aar
+    // is not in the offline Gradle cache. net.java.dev.jna:jna:<v>@aar goes here once the owner allows the one online resolve.
 }
