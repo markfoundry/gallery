@@ -16,5 +16,11 @@ uniffi = ["dep:uniffi"]
 
 [dependencies]
 gcb-core = { workspace = true, features = ["os-random"] }
+# The engine's ports, mirrored as foreign traits (src/engine_ports.rs).
+gcb-engine = { path = "../engine" }
 zeroize.workspace = true
 uniffi = { workspace = true, optional = true, features = ["macro-scaffolding"] }
+
+[dev-dependencies]
+# MemBucket and the other fakes the port tests drive the engine against.
+gcb-engine = { path = "../engine", features = ["testkit"] }

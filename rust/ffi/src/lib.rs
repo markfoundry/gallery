@@ -9,6 +9,7 @@
 
 mod chunks;
 mod code;
+pub mod engine_ports;
 mod keys;
 mod repo;
 mod sealer;
