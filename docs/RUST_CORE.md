@@ -298,6 +298,11 @@ tests, so a backup written by one is read by the other in both directions.
   code and order from `Rng` and every time from `Clock`, never `gcb_core::random` or the system clock, so a test with `SeqRng`
   and `ManualClock` is deterministic. `gcb_core`'s sealers draw their own salts (feature `os-random`; `fixed-salt` is for its
   known answers only), so a test checks a sealed object by opening it, never by its bytes.
+- **`S3Client`'s three small departures (S1):** a retry line names what broke as `error=Unreachable` without Kotlin's
+  `cause=<class>` (a `NetError` carries no cause); `bucket::errors::is_transient` is false for a write whose ETag never matched
+  (`BadAnswer(CHECKSUM_MISMATCH)`; Kotlin's `isTransient` says true, but that error never counts toward `failedInARow`, so the
+  breaker acts the same); a HEAD answered without `Content-Length` is `BadAnswer` (Kotlin's `S3Head.length` is -1, which no
+  length check matches).
 
 ## 10. Known rough edges for the streams
 
