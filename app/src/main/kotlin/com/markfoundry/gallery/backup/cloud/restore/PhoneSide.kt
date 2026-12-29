@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.restore
 
-import com.markfoundry.gallery.actions.Fingerprint
 import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.Fingerprint
 import com.markfoundry.gallery.domain.BackupSource
 import java.io.Closeable
 import java.io.IOException
