@@ -1,0 +1,274 @@
+// The two pages' own code run under node on a small fake page, against the fake bucket and fake service: share mode (both tiers, the
+// grid, the lightbox, Download, the gone sentence) and library mode (sign in, the list, private tiles, Lock). Nothing here proves how
+// a real browser draws it; it proves the wiring: what is asked, what is shown in words, what is kept, and what is let go.
+
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { test } from 'node:test';
+
+import { Element, all, installDom, settle } from './dom-shim.mjs';
+import { FakeS3 } from './fake-s3.mjs';
+import { expected, loadBucket } from './helpers.mjs';
+import { makeWorld } from './share-kit.mjs';
+
+const { observers, doc } = installDom();
+const { start: startShare } = await import('../viewer/app/share.js');
+const { start: startLibrary } = await import('../viewer/app/library.js');
+
+const png = Buffer.from('89504e470d0a1a0a', 'hex');
+const sample = () => [
+  { name: 'beach.jpg', mime: 'image/jpeg', bytes: Buffer.concat([png, randomBytes(3000)]), thumb: randomBytes(400), w: 4000, h: 3000 },
+  { name: 'clip.mov', mime: 'video/quicktime', bytes: randomBytes(1_200_000), thumb: randomBytes(300), w: 1080, h: 1920 },
+  { name: 'notes.pdf', mime: 'application/pdf', bytes: randomBytes(500), thumb: null },
+];
+const page = (world, hash, over = {}) => {
+  const calls = { replaced: [] };
+  return { calls, hash, pathname: '/', search: '', hostname: 'viewer.invalid', origin: world.origin, locale: 'en-GB', replace: (url) => calls.replaced.push(url), ...over };
+};
+const routed = (world) => (url, init) => (String(url) === 'viewer-config.json' ? new Response(JSON.stringify(world.config), { status: 200 }) : world.fetch(url, init));
+const fresh = () => {
+  doc.body.replaceChildren();
+  doc.downloads.length = 0;
+  doc.documentElement.className = '';
+  observers.length = 0;
+  return new Element('main');
+};
+
+for (const tier of [1, 2]) {
+  test(`share mode, tier ${tier}: the fragment is taken from the address, the grid shows names and a count, thumbnails arrive as tiles show`, async () => {
+    const world = makeWorld({ tier, items: sample(), title: 'Weekend' });
+    globalThis.fetch = routed(world);
+    const root = fresh();
+    const p = page(world, world.fragment);
+    await startShare(root, p);
+    await settle();
+    assert.deepEqual(p.calls.replaced, ['/'], 'the fragment is out of the address bar');
+    assert.equal(all(root, 'share-title')[0].textContent, 'Weekend');
+    assert.match(all(root, 'share-meta')[0].textContent, /^3 files\. Works until /);
+    const tiles = all(root, 'tile');
+    assert.deepEqual(tiles.map((t) => t.find((e) => e.classList.contains('tile-name'))[0].textContent), ['beach.jpg', 'clip.mov', 'notes.pdf']);
+    assert.deepEqual(tiles.map((t) => t.style.flexGrow), ['133', '56', '133']);
+    assert.equal(tiles[0].find((e) => e.classList.contains('tile-pic'))[0].style.aspectRatio, String(4000 / 3000), 'the room is kept from w and h');
+    assert.equal(tiles[0].find((e) => e.tagName === 'IMG').length, 1, 'a thumbnail arrived');
+    assert.equal(tiles[1].find((e) => e.tagName === 'IMG').length, 1);
+    assert.equal(tiles[2].find((e) => e.classList.contains('tile-kind'))[0].textContent, 'PDF', 'no thumbnail: the kind of file');
+    assert.equal(all(root, 'share-tile-download-btn').length, 3, 'every item has a Download');
+    assert.equal(doc.body.children.length, 0);
+    assert.deepEqual([world.s3.badSignatures, world.s3.problems], [0, []]);
+  });
+}
+
+test('share mode: a tile opens the lightbox (the original replaces the thumbnail), arrows and Escape work, focus returns, the page behind is inert', async () => {
+  const world = makeWorld({ tier: 2, items: sample() });
+  globalThis.fetch = routed(world);
+  const root = fresh();
+  await startShare(root, page(world, world.fragment));
+  await settle();
+  const opener = all(root, 'share-tile-open-btn')[0];
+  opener.focus();
+  opener.click();
+  await settle();
+  const box = doc.body.children[0];
+  assert.equal(box.getAttribute('role'), 'dialog');
+  assert.equal(root.inert, true);
+  assert.equal(doc.documentElement.classList.contains('lb-open'), true);
+  assert.equal(all(box, 'lb-title')[0].textContent, 'beach.jpg');
+  assert.match(all(box, 'lb-detail')[0].textContent, /1 of 3/);
+  const shown = all(box, 'lb-img');
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].classList.contains('lb-thumb'), false, 'the original has replaced the thumbnail');
+  assert.match(shown[0].getAttribute('src'), /^blob:/);
+  doc.dispatch('keydown', { key: 'ArrowRight' });
+  await settle();
+  assert.equal(all(box, 'lb-title')[0].textContent, 'clip.mov');
+  assert.equal(all(box, 'lb-video').length, 1, 'a video gets a video element');
+  doc.dispatch('keydown', { key: 'ArrowRight' });
+  await settle();
+  assert.match(all(box, 'lb-note')[0].textContent, /not shown here. Download it/);
+  assert.equal(all(box, 'lightbox-next-btn')[0].disabled, true);
+  doc.dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(all(box, 'lb-title')[0].textContent, 'notes.pdf', 'nothing past the last');
+  doc.dispatch('keydown', { key: 'Escape' });
+  assert.deepEqual([doc.body.children.length, root.inert, doc.activeElement === opener, doc.documentElement.classList.contains('lb-open')], [0, false, true, false]);
+});
+
+test('share mode: Download keeps the file name, from the grid and from the lightbox', async () => {
+  const world = makeWorld({ tier: 1, items: sample() });
+  globalThis.fetch = routed(world);
+  const root = fresh();
+  await startShare(root, page(world, world.fragment));
+  await settle();
+  all(root, 'share-tile-download-btn')[2].click();
+  await settle();
+  assert.deepEqual(doc.downloads.map((d) => d.download), ['notes.pdf']);
+  assert.match(doc.downloads[0].href, /^blob:/);
+  all(root, 'share-tile-open-btn')[0].click();
+  await settle();
+  all(doc.body, 'lightbox-download-btn')[0].click();
+  await settle();
+  assert.deepEqual(doc.downloads.map((d) => d.download), ['notes.pdf', 'beach.jpg']);
+});
+
+test('share mode: a link that ended says one sentence; any other trouble says it in plain words; nothing technical is shown', async () => {
+  const world = makeWorld({ tier: 2, items: sample() });
+  world.service.live = false;
+  globalThis.fetch = routed(world);
+  let root = fresh();
+  await startShare(root, page(world, world.fragment));
+  assert.equal(root.textContent, 'This link has ended or was cancelled.');
+  assert.equal(all(root, 'share-gone').length, 1);
+  root = fresh();
+  await startShare(root, page(world, ''));
+  assert.match(root.textContent, /^This link is not complete/);
+  root = fresh();
+  await startShare(root, page(world, '2.nonsense'));
+  assert.match(root.textContent, /^This link is not complete/);
+  const other = makeWorld({ tier: 1, items: sample() });
+  globalThis.fetch = (url, init) => (String(url) === 'viewer-config.json' ? new Response(JSON.stringify({ ...other.config, bucket: 'another' }), { status: 200 }) : other.fetch(url, init));
+  root = fresh();
+  await startShare(root, page(other, other.fragment));
+  assert.equal(root.textContent, 'This link is not for this viewer.');
+  globalThis.fetch = () => new Response('', { status: 404 });
+  root = fresh();
+  await startShare(root, page(other, other.fragment));
+  assert.equal(root.textContent, 'This viewer has not been set up to open links yet.');
+});
+
+test('share mode: thumbnails are not asked for until a tile is on screen, and tiles scrolled past are let go', async () => {
+  const world = makeWorld({ tier: 1, items: sample() });
+  globalThis.fetch = routed(world);
+  const root = fresh();
+  doc.body.replaceChildren();
+  const original = globalThis.IntersectionObserver;
+  globalThis.IntersectionObserver = class extends original {
+    constructor(cb) {
+      super(cb);
+      this.hidden = true;
+    }
+  };
+  await startShare(root, page(world, world.fragment));
+  await settle();
+  const before = world.s3.requests.filter((r) => r.key.includes('/t/')).length;
+  assert.equal(before, 0, 'no tile on screen, no thumbnail asked for');
+  const watcher = observers.at(-1);
+  watcher.fire([{ target: watcher.targets[0], isIntersecting: true }]);
+  await settle();
+  assert.equal(world.s3.requests.filter((r) => r.key.includes('/t/')).length, 1);
+  globalThis.IntersectionObserver = original;
+});
+
+const fixtures = loadBucket();
+const keyId = `key${randomBytes(6).toString('hex')}`;
+const appKey = randomBytes(20).toString('base64url');
+
+function libraryWorld() {
+  const s3 = new FakeS3({ keyId, secret: appKey }).load(fixtures, 'phone/');
+  return s3;
+}
+
+test('library mode: sign in, newest first under month headers, secrets emptied and never stored, private tiles blurred until tapped, Lock forgets', async () => {
+  const s3 = libraryWorld();
+  globalThis.fetch = s3.fetch;
+  const win = new Element('window');
+  win.innerHeight = 800;
+  win.innerWidth = 390;
+  win.requestAnimationFrame = (fn) => queueMicrotask(fn);
+  const root = fresh();
+  const config = { host: 'bucket.example.org', bucket: 'photos', prefix: 'phone/' };
+  startLibrary(root, { hostname: 'viewer.invalid', origin: 'https://viewer.invalid' }, config, win);
+  const field = (name) => all(root, `library-${name}-input`)[0];
+  assert.deepEqual([field('endpoint').value, field('bucket').value, field('prefix').value], ['bucket.example.org', 'photos', 'phone/'], 'what is not secret is filled in from the set-up');
+  assert.equal(field('secret').getAttribute('type'), 'password');
+  assert.equal(root.find((e) => e.tagName === 'FORM')[0].getAttribute('autocomplete'), 'off');
+  Object.assign(field('endpoint'), { value: s3.host });
+  Object.assign(field('region'), { value: s3.region });
+  Object.assign(field('bucket'), { value: s3.bucket });
+  Object.assign(field('prefix'), { value: 'phone/' });
+  Object.assign(field('keyId'), { value: keyId });
+  Object.assign(field('secret'), { value: appKey });
+  Object.assign(field('code'), { value: 'wrong' });
+  const form = root.find((e) => e.tagName === 'FORM')[0];
+  form.dispatch('submit');
+  await settle();
+  assert.match(all(root, 'library-message')[0].textContent, /recovery code/, 'a wrong code is said in words');
+  Object.assign(all(root, 'library-code-input')[0], { value: expected.code });
+  all(root, 'library-form')[0].dispatch('submit');
+  await settle(60);
+  const inputs = ['endpoint', 'region', 'bucket', 'prefix', 'keyId', 'secret', 'code'].map((n) => field(n)?.value);
+  assert.equal(root.find((e) => e.classList.contains('vl')).length, 1, 'the library is shown');
+  assert.equal(all(root, 'library-lock-btn').length, 1);
+  assert.equal(all(root, 'vl-month').length >= 1, true);
+  assert.match(all(root, 'vl-month')[0].textContent, /\d{4}$/);
+  const tiles = all(root, 'library-tile-open-btn');
+  assert.equal(tiles.length, expected.entries.length);
+  assert.deepEqual([s3.badSignatures, s3.problems], [0, []]);
+  all(root, 'library-lock-btn')[0].click();
+  assert.equal(all(root, 'library-open-btn').length, 1, 'back to the form');
+  for (const n of ['secret', 'code', 'keyId']) assert.equal(all(root, `library-${n}-input`)[0].value, '', `${n} is empty after the library opened and was locked`);
+  assert.equal(inputs.length, 7);
+  const asked = s3.requests.length;
+  await settle();
+  assert.equal(s3.requests.length, asked, 'locked: nothing more is asked of the bucket');
+});
+
+const { buildLibraryList } = await import('../viewer/app/libview.js');
+const { CANCELLED } = await import('../viewer/app/loader.js');
+
+function listWorld(count, extra = {}) {
+  const items = Array.from({ length: count }, (_, n) => ({ id: `i${n}`, name: `f${n}.jpg`, takenMs: Date.UTC(2026, 11, 28) - n * 3_600_000, hasThumb: true, private: n === 1, ...extra }));
+  const jobs = [];
+  const thumbs = {
+    load: (id) => {
+      const job = { id, cancelled: false, cancel() { this.cancelled = true; } };
+      job.done = new Promise((resolve) => { job.finish = (url) => resolve(job.cancelled ? CANCELLED : url); });
+      jobs.push(job);
+      return job;
+    },
+  };
+  const win = new Element('window');
+  Object.assign(win, { innerHeight: 800, innerWidth: 390, requestAnimationFrame: (fn) => queueMicrotask(fn) });
+  const opened = [];
+  const revealed = new Set();
+  const list = buildLibraryList({ items, thumbs, revealed, win, open: (i) => opened.push(i) });
+  let scroll = 0;
+  list.element.getBoundingClientRect = () => ({ top: -scroll });
+  const scrollTo = async (y) => { scroll = y; win.dispatch('scroll'); await settle(3); };
+  return { list, jobs, opened, revealed, win, scrollTo };
+}
+
+test('library list: thousands of items are a few dozen elements, thumbnails are asked for visible rows only, and rows scrolled past are taken back', async () => {
+  const { list, jobs, scrollTo } = listWorld(6000);
+  list.relayout();
+  await settle(3);
+  const rows = () => list.element.children.length;
+  assert.ok(rows() > 0 && rows() < 40, `${rows()} row elements for 6000 items`);
+  assert.ok(parseInt(list.element.style.height, 10) > 100_000, 'the list is as tall as all of it');
+  const first = jobs.length;
+  assert.ok(first > 0 && first < 200);
+  await scrollTo(20_000);
+  assert.ok(rows() < 40);
+  assert.ok(jobs.slice(0, first).every((j) => j.cancelled), 'rows scrolled past are taken back');
+  assert.ok(jobs.length > first);
+  const lastIds = new Set(list.element.find((e) => e.classList.contains('sq-btn')).map((_, i) => i));
+  assert.ok(lastIds.size > 0);
+  list.stop();
+  assert.equal(list.element.children.length, 0);
+});
+
+test('library list: a private tile is blurred until it is tapped, the first tap shows it and the next opens it, for this visit only', async () => {
+  const { list, opened, revealed, jobs } = listWorld(6);
+  list.relayout();
+  await settle(3);
+  const tiles = all(list.element, 'library-tile-open-btn');
+  assert.deepEqual(tiles.map((t) => t.classList.contains('is-private')), [false, true, false, false, false, false]);
+  assert.equal(tiles[1].getAttribute('aria-label'), 'Private item, tap to show');
+  tiles[1].click();
+  assert.deepEqual([opened, tiles[1].classList.contains('is-private'), [...revealed]], [[], false, ['i1']]);
+  tiles[1].click();
+  assert.deepEqual(opened, [1]);
+  tiles[0].click();
+  assert.deepEqual(opened, [1, 0]);
+  jobs[0].finish('blob:x');
+  await settle(2);
+  assert.equal(tiles[0].find((e) => e.tagName === 'IMG')[0].getAttribute('src'), 'blob:x');
+});

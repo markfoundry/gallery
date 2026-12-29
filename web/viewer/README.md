@@ -1,10 +1,10 @@
-# Web viewer: the reader core
+# Web viewer
 
-A browser reader for a cloud backup's sealed bucket (`docs/CLOUD_BACKUP.md`, sections 1 to 5 and 13), written as plain ES modules
-with no dependency and no build step: `lib/` is served as it is. This is the core only: parsing, decryption, signing, the index.
-The pages (`library.html` for the owner, `index.html` for a share link), `viewer-config.json`, share mode and the service worker
-come later (`docs/WEB_SHARING.md`) and build on the seams below. Nothing in `lib/` touches the DOM, so it runs in a page, in a
-service worker and under node.
+A browser reader for a cloud backup's sealed bucket (`docs/CLOUD_BACKUP.md`, sections 1 to 5 and 13) and for share links
+(`docs/WEB_SHARING.md`), written as plain ES modules with no dependency and no build step: the folder is served as it is. `lib/` is the
+core (parsing, decryption, signing, the index, the share link and manifest, presigned reads); `app/`, `index.html` (share mode),
+`library.html` (the owner's library), `sw.js` and `assets/viewer.css` are the screens and the service worker. Nothing in `lib/` touches
+the DOM, so it runs in a page, in a service worker and under node.
 
 It only reads. It never writes to the bucket, and it keeps no secret anywhere but in memory: no storage of any kind, no cookie,
 nothing in the URL. Keys are WebCrypto keys that cannot be read back; the raw bytes they came from are zeroed as soon as they are
@@ -60,6 +60,27 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `service.js` | the share service's public calls (tier 2): the manifest's address and the items' addresses |
 | `share.js` | `openShare`: a link to thumbnails and originals, with no key leaving the module |
 | `stream.js` | what the service worker answers `/_m/` with: ranges, bounded windows, the locked headers, a download that errors on failure |
+
+## Pages, worker and look
+
+| File | What it does |
+|---|---|
+| `index.html`, `app/boot-share.js`, `app/share.js` | share mode: reads the fragment once and takes it out of the address bar, opens the link, shows the grid |
+| `library.html`, `app/boot-library.js`, `app/library.js` | library mode: the sign-in form, then the library; Lock forgets everything |
+| `app/grid.js` | share mode's grid: rows that fill the width, room kept from `w` and `h`, thumbnails as tiles come near |
+| `app/libview.js`, `app/vlist.js` | the library's virtual list and its arithmetic (thousands of items, month headers) |
+| `app/lightbox.js` | the lightbox: photo (thumbnail, then the original), video, Download, arrows and Esc, focus kept inside |
+| `app/media.js`, `app/bridge.js`, `app/plan.js` | getting a file to the screen or disk: the service worker when there is one, a Blob otherwise (up to 200 MB) |
+| `app/thumbs.js`, `app/loader.js` | thumbnails as object URLs, six at a time, taken back when scrolled past |
+| `app/words.js`, `app/dom.js`, `app/local.js` | the plain words and formats, element building without `innerHTML`, the local test switch |
+| `sw.js` | answers `/_m/<token>` only: asks the page for bytes, never holds a key, never answers from a cache |
+| `assets/viewer.css` | the one stylesheet: light and dark, Persimmon `#CC4A1E`, system fonts, reduced motion |
+| `viewer-config.json` | `{"host","bucket","prefix"}`, written by the deploy; the committed copy is empty, so nothing opens |
+
+Where the screens differ from a plain reading of the spec: the stylesheet is `assets/viewer.css` and the service README caches `assets/` for a
+year without a hashed name, so a changed stylesheet needs a new name (or `no-cache`); the config's third key is `prefix` (what the deploy
+script writes), not `folder`; the page's own security policy is repeated as a `<meta>` with `connect-src 'self' https:`, which the
+CloudFront header narrows to the bucket host (a `<meta>` cannot name a host the deploy chooses).
 
 ## Seams for later
 
