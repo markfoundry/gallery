@@ -212,6 +212,19 @@ class NetworkOnlyInNetTest {
     }
 
     @Test
+    fun theAppBuildsOneShareGatewayWithTheSiteRules() {
+        // The share service's gateway (docs/WEB_SHARING.md section 7) is made in one place: the policy of the saved site's host (https, port 443, exactly
+        // that host, owner paths only), the real transport, and the consent and the token read again for every request.
+        val made = appSources().filterNot { it.first.startsWith(net) }
+            .flatMap { (rel, f) -> code(f.readText()).filter { (_, l) -> "ShareGateway(" in l && "class ShareGateway" !in l }.map { (_, l) -> rel to l } }
+        assertEquals(listOf("backup/cloud/ShareStores.kt"), made.map { it.first })
+        assertTrue(made.single().second, "JdkTransport()" in made.single().second)
+        val file = code(appSources().first { it.first == made.single().first }.second.readText()).joinToString("\n") { it.second }
+        assertTrue("the policy must be SharePolicy.forSite", "SharePolicy.forSite(" in file)
+        assertFalse("a share request may never take another gateway's policy or a test hook", "HostPolicy" in file || "BucketPolicy" in file || "forLocal" in file)
+    }
+
+    @Test
     fun theGatewayHasNoAndroidInIt() {
         val bad = SourceScan.sources(File(main, "net")).filter { (_, f) -> f.readLines().any { it.trim().startsWith("import android.") || it.trim().startsWith("import androidx.") } }.map { it.first }
         assertTrue("net/ is plain Kotlin so its rules are unit tested: $bad", bad.isEmpty())

@@ -61,4 +61,15 @@ class CloudStoresForgetTest {
         assertFalse(local.contains("contentResolver") || local.contains(".delete(Uri"))
         assertTrue(stores.contains("const val LIBRARY_DIR = \"cloud-library\""))
     }
+
+    /** The share site and the list of links (docs/WEB_SHARING.md section 7) are the destination's: they go with Stop using and with a new destination. */
+    @Test
+    fun theShareSiteAndTheListOfLinksGoWithTheDestination() {
+        assertTrue(body("private fun clearLocal(app: Context)").contains("ShareStores.forget(app)"))
+        val share = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/ShareStores.kt" }.second)
+        val forget = share.substring(share.indexOf("fun forget(context: Context)")).let { it.substring(0, SourceScan.close(it, it.indexOf('{')) + 1) }
+        for (step in listOf("site(context).clear()", "list.delete()", "File(list.parentFile, list.name + \".tmp\").delete()")) assertTrue(step, forget.contains(step))
+        assertTrue(share.contains("File(context.applicationContext.noBackupFilesDir, ShareList.FILE)"))
+        assertTrue(share.contains("File(context.applicationContext.noBackupFilesDir, ShareSiteStore.FILE)"))
+    }
 }

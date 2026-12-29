@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.settings
 
 import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.backup.cloud.share.ShareList
 import com.markfoundry.gallery.data.TagsSql
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelConsent
@@ -254,6 +255,16 @@ object PrivacyReport {
         ),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-open", "A photo too big to open in memory, open from the cloud backup now, decrypted; deleted when it is closed, at the next start and with Stop using"),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-restore.json", "A restore from the cloud backup, from the tap until its card is cleared (it stays after the restore ends, for that card and Try again): which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into. Gone with Clear and Stop using"),
+        // Share links (docs/WEB_SHARING.md section 7): the links this phone made and the share site, both of the destination, both gone with Stop using.
+        Stored(
+            StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-shares.json",
+            "The share links you made from the cloud library, encrypted with the cloud backup's master key: each whole link (so Copy gives back the same link), " +
+                "when it was made and ends, how many photos and videos it holds and whether it was cancelled, never a file name. Gone with Stop using, which does not end the links",
+        ),
+        Stored(
+            StoreGroup.VAULT, Folder.NO_BACKUP, "share-site.bin",
+            "The address of your share site, the host you allowed for your share service and its owner token, sealed with a key that never leaves this phone's secure hardware. Gone with Stop using",
+        ),
         Stored(
             StoreGroup.INDEXES, Folder.NO_BACKUP, "backup-ledger.db",
             "Which photos and videos were copied to your backup folder, and when: names, sizes and where they went. The copies themselves are in the folder you chose",
@@ -282,6 +293,8 @@ object PrivacyReport {
      * temp file while it is written and a damaged copy moved aside (`DurableJson`), a database's journal and logs.
      */
     fun companions(path: String): List<String> = when {
+        // The list of links is sealed whole and put in place through a temporary file; it is never moved aside.
+        path == ShareList.FILE -> listOf(".tmp")
         path.endsWith(".json") -> listOf(".tmp", ".bak")
         // The tags database is moved aside (as .bak, then .bak2, .bak3, with its journal files) if it is ever found damaged, never deleted.
         path == "tags.db" -> TagsSql.companionSuffixes
@@ -293,7 +306,7 @@ object PrivacyReport {
 
     /** What a group's row adds about those files, or null. */
     fun groupNote(group: StoreGroup): String? =
-        if (stored.any { it.group == group && it.path.endsWith(".json") }) {
+        if (stored.any { it.group == group && ".bak" in companions(it.path) }) {
             "Each file may also have a .tmp copy while it is saved, and a .bak copy if it was ever found damaged"
         } else {
             null
