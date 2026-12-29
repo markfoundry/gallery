@@ -16,6 +16,7 @@ import com.markfoundry.gallery.backup.SourceReader
 import com.markfoundry.gallery.backup.UploadSlots
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupRecord
+import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.BucketRequest
@@ -403,6 +404,27 @@ class ParallelUploadsTest {
         assertTrue("the clip's upload was aborted", rig.server.uploads.isEmpty())
         assertEquals("the photo's entry reached the bucket at the end of the run", listOf(rig.idOf(photo)), rig.indexEntries().map { it.id })
         assertEquals(0, uploadThreads())
+    }
+
+    @Test
+    fun eachFileAsksForItsPartAndThePartBuffersNeverComeToMoreThanOnePerUpload() {
+        val mib8 = BucketBackupTarget.MIN_PART.toLong()
+        val target = rig.target(uploads = 3)
+        assertEquals(3 * mib8, target.uploadMemoryBudget)
+        assertEquals("four at most", 4 * mib8, rig.target(uploads = 9).uploadMemoryBudget)
+        fun sized(bytes: Long) = BackupSource("DCIM/Camera/VID.mp4", "VID.mp4", "DCIM/Camera/", bytes, 1L, 1L, 99L, "video/mp4")
+        assertEquals(mib8, target.uploadMemory(sized(900)))
+        assertEquals("8 MiB parts up to about 75 GB", mib8, target.uploadMemory(sized(70L shl 30)))
+        val over = 80L shl 30
+        assertEquals(BucketBackupTarget.partSize(CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, over)).toLong(), target.uploadMemory(sized(over)))
+        assertTrue(target.uploadMemory(sized(over)) > mib8)
+        assertEquals("too big for its parts: refused before it reads a byte", 0L, target.uploadMemory(sized(700L shl 30)))
+        // Clips of two and three parts among photos: every upload holds one part, and the buffers given back serve the next ones.
+        val sources = (1L..4L).map { video(it, size = 9 * mib + it.toInt()) } + (5L..12L).map { phone.add(it, size = 700 + it.toInt()) } + video(13, size = 20 * mib)
+        val r = engine(target).run(sources)
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(13, r.copied)
+        assertTrue("most part bytes ${target.mostPartBytes}", target.mostPartBytes in 1..3 * mib8)
     }
 
     @Test

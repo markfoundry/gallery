@@ -80,16 +80,26 @@ class BucketBackupTarget(
     /** Ids and sizes found by one listing of `o/` (a reconcile, or a first run with no ledger row at all): answers "already there" without one request per file. */
     @Volatile private var listing: Map<String, Long>? = null
 
-    /** Part buffers of [MIN_PART] that uploads gave back, for the next ones: never more than run at once. Guarded by itself. */
+    /**
+     * Part buffers of [MIN_PART] that uploads gave back, for the next ones. A buffer is made only when none is spare, so there are never more
+     * than uploads ran at once. Guarded by itself.
+     */
     private val spareParts = ArrayDeque<ByteArray>()
 
-    private fun takePart(capacity: Int): ByteArray =
-        if (capacity > MIN_PART) ByteArray(capacity) else synchronized(spareParts) { spareParts.removeFirstOrNull() } ?: ByteArray(MIN_PART)
+    /** Bytes of the part buffers made and not let go yet (held by an upload, or spare), and the most they came to: what 13.11 bounds. */
+    private val partBytes = java.util.concurrent.atomic.AtomicLong()
+    private val mostParts = java.util.concurrent.atomic.AtomicLong()
+    internal val mostPartBytes: Long get() = mostParts.get()
+
+    private fun takePart(capacity: Int): ByteArray {
+        val spare = if (capacity > MIN_PART) null else synchronized(spareParts) { spareParts.removeFirstOrNull() }
+        return spare ?: ByteArray(maxOf(capacity, MIN_PART)).also { mostParts.accumulateAndGet(partBytes.addAndGet(it.size.toLong())) { x, y -> maxOf(x, y) } }
+    }
 
     private fun giveBack(buffer: ByteArray) {
         // A larger part (a file over about 75 GB) goes with its file: holding 64 MiB for the rest of the run is not worth a later allocation.
-        if (buffer.size != MIN_PART) return
-        synchronized(spareParts) { if (spareParts.size < uploadsAtOnce) spareParts.addLast(buffer) }
+        val kept = buffer.size == MIN_PART && synchronized(spareParts) { spareParts.add(buffer) }
+        if (!kept) partBytes.addAndGet(-buffer.size.toLong())
     }
 
     /**
