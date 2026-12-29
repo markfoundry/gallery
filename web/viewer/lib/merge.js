@@ -19,9 +19,11 @@ const rowOrder = (a, b) => (a.takenMs == 0) - (b.takenMs == 0) || desc(a.takenMs
 
 /**
  * `segments` in the order the bucket lists them, each a parsed segment or null (unreadable), and the clock `now` (ms). The lines of a
- * segment whose number another segment replaces are not read. Gives `{ entries, held, due, stats }`: the rows of the live ids (each
- * with `older`, its older copies), the winning tombstones of the ids deleted from the backup (`{ id, atMs, purgeAfterMs }`, held while
- * `pa` > `now`, due once `pa` <= `now`, sorted by id), and what was wrong, counted as the app counts it.
+ * segment whose number another segment replaces are not read, even when that segment is replaced too. Gives `{ entries, held, due,
+ * stats, raisesMarker }`: the rows of the live ids (each with `older`, its older copies); the winning tombstones of the ids deleted from
+ * the backup, `{ id, atMs, purgeAfterMs, entry }` with the entry shown (merged hash) or null when no entry names the id, held while `pa` >
+ * `now`, due once `pa` <= `now`, sorted by id; what was wrong, counted as the app counts it, with the damaged tombstones among the bad
+ * lines and the newer lines; and whether a line read has a `v` of 2 or more.
  */
 export function mergeSegments(segments, strays = 0, now = Date.now()) {
   const read = segments.filter(Boolean);
@@ -49,10 +51,12 @@ export function mergeSegments(segments, strays = 0, now = Date.now()) {
   const decided = [...tombs.values()].filter((t) => !latest.has(t.id) || t.atMs > latest.get(t.id)).sort(byId);
   const gone = new Set(decided.map((t) => t.id));
   // The winner keeps its own hash; one without takes the hash of the latest write that has one (a file found again must not erase it).
-  const merged = [...best.values()].filter((e) => !gone.has(e.id)).map((e) => ({ ...e, sha256: e.sha256 ?? hash.get(e.id)?.sha256 ?? null }));
+  const shown = new Map([...best.values()].map((e) => [e.id, { ...e, sha256: e.sha256 ?? hash.get(e.id)?.sha256 ?? null }]));
+  const deleted = decided.map((t) => ({ ...t, entry: shown.get(t.id) ?? null }));
   const seqs = read.map((s) => s.seq);
   const max = Math.max(0, ...seqs);
   const numbers = new Set([...seqs, ...replaced].filter((n) => n <= max));
+  const count = (key) => kept.reduce((n, s) => n + s[key], 0);
   const stats = {
     segments: segments.length + strays,
     unreadable: segments.length - read.length,
@@ -60,9 +64,17 @@ export function mergeSegments(segments, strays = 0, now = Date.now()) {
     maxSeq: max,
     duplicateSeqs: seqs.length - new Set(seqs).size,
     strays,
-    badLines: kept.reduce((n, s) => n + s.malformed, 0),
+    badLines: count('malformed'),
+    damagedTombstones: count('damagedTombstones'),
+    newer: count('newer'),
   };
-  return { entries: rows(merged), held: decided.filter((t) => t.purgeAfterMs > now), due: decided.filter((t) => t.purgeAfterMs <= now), stats };
+  return {
+    entries: rows([...shown.values()].filter((e) => !gone.has(e.id))),
+    held: deleted.filter((t) => t.purgeAfterMs > now),
+    due: deleted.filter((t) => t.purgeAfterMs <= now),
+    stats,
+    raisesMarker: kept.some((s) => s.raises),
+  };
 }
 
 /** One row per folder and name: the copy to show first, with the others as `older` in the same order. */

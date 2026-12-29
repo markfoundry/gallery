@@ -35,31 +35,36 @@ function whole(o, key, min = LONG_MIN, max = LONG_MAX) {
 
 const isId = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
 
-/**
- * What one line is, by the rules of docs/CLOUD_DELETE.md section 3.2 in their order: `{ kind: 'entry', entry }`, `{ kind: 'tombstone',
- * tombstone }`, `{ kind: 'newer' }` (a `v` above 2, or a `v` 2 kind this reader does not know: skipped, never guessed at, not damage) or
- * `{ kind: 'malformed' }` (damage: not strict JSON, not an object, a `v` that is no whole number, a `v` 2 line with no string `k`, a
- * tombstone or an entry with a field missing or of the wrong type).
- */
-export function parseLine(line) {
-  const parsed = parseStrict(line);
-  if (!parsed || !(parsed.value instanceof Map)) return { kind: 'malformed' };
+/** `read()`, or `damage` when it finds a field missing or of the wrong type. */
+function orDamage(read, damage) {
   try {
-    return lineOf(parsed.value);
+    return read();
   } catch (e) {
-    if (e === DAMAGED) return { kind: 'malformed' };
+    if (e === DAMAGED) return damage;
     throw e;
   }
 }
 
-function lineOf(o) {
-  const v = whole(o, 'v') ?? 1n;
-  if (v > LINE_MAX) return { kind: 'newer' };
+/**
+ * What one line is, by the rules of docs/CLOUD_DELETE.md section 3.2 in their order: `{ kind: 'entry', entry }`, `{ kind: 'tombstone',
+ * tombstone }`, `{ kind: 'newer' }` (a `v` above 2, or a `v` 2 kind this reader does not know: skipped, never guessed at, not damage) or
+ * `{ kind: 'malformed' }` (damage: not strict JSON, not an object, a `v` that is no whole number, a `v` 2 line with no string `k`, an
+ * entry with a field missing or of the wrong type, or a damaged tombstone, which also carries `tombstone: true`). Every line whose `v` is
+ * a whole number of 2 or more carries `raises: true`: it is why a writer's repair raises the marker to 2 (section 4).
+ */
+export function parseLine(line) {
+  const parsed = parseStrict(line);
+  if (!parsed || !(parsed.value instanceof Map)) return { kind: 'malformed' };
+  const o = parsed.value;
+  const v = orDamage(() => whole(o, 'v') ?? 1n, null);
+  if (v === null) return { kind: 'malformed' };
+  if (v > LINE_MAX) return { kind: 'newer', raises: true };
   // A line without `v`, or with `v` 1 or less, is never a tombstone: `k` is one more field version 1 does not know.
-  if (v <= 1n) return entryOf(o);
+  if (v <= 1n) return orDamage(() => entryOf(o), { kind: 'malformed' });
   const k = o.get('k');
-  if (typeof k !== 'string') throw DAMAGED;
-  return k === 'del' ? tombstoneOf(o) : { kind: 'newer' };
+  if (typeof k !== 'string') return { kind: 'malformed', raises: true };
+  if (k !== 'del') return { kind: 'newer', raises: true };
+  return orDamage(() => tombstoneOf(o), { kind: 'malformed', tombstone: true, raises: true });
 }
 
 /** Section 3.1: `id` 64 lower-case hex, `at` 0 or more, `pa` not below `at`, all required; every other field is ignored, whatever its type. */
@@ -68,7 +73,7 @@ function tombstoneOf(o) {
   const at = whole(o, 'at', 0n);
   const pa = at === undefined ? undefined : whole(o, 'pa', at);
   if (!isId(id) || pa === undefined) throw DAMAGED;
-  return { kind: 'tombstone', tombstone: { id, atMs: exact(at), purgeAfterMs: exact(pa) } };
+  return { kind: 'tombstone', tombstone: { id, atMs: exact(at), purgeAfterMs: exact(pa) }, raises: true };
 }
 
 function entryOf(o) {
@@ -111,9 +116,10 @@ function header(o) {
 }
 
 /**
- * A segment's plaintext as `{ seq, replaces, entries, tombstones, malformed }`, or null when it is unreadable: not UTF-8, or a first
- * non-blank line that is not `{"seg":1,"seq":N,...}`. Its damaged lines (a damaged tombstone too) are counted in `malformed` and its
- * good lines kept, in their order.
+ * A segment's plaintext as `{ seq, replaces, entries, tombstones, malformed, damagedTombstones, newer, raises }`, or null when it is
+ * unreadable: not UTF-8, or a first non-blank line that is not `{"seg":1,"seq":N,...}`. Its damaged lines are counted in `malformed`
+ * (its damaged tombstones also in `damagedTombstones`), its newer lines in `newer`, and its good lines kept, in their order; `raises`
+ * says a line has a `v` of 2 or more.
  */
 export function parseSegment(bytes) {
   const text = strictUtf8(bytes);
@@ -124,5 +130,14 @@ export function parseSegment(bytes) {
   if (!h) return null;
   const lines = rest.map(parseLine);
   const of = (kind) => lines.filter((l) => l.kind === kind);
-  return { ...h, entries: of('entry').map((l) => l.entry), tombstones: of('tombstone').map((l) => l.tombstone), malformed: of('malformed').length };
+  const damaged = of('malformed');
+  return {
+    ...h,
+    entries: of('entry').map((l) => l.entry),
+    tombstones: of('tombstone').map((l) => l.tombstone),
+    malformed: damaged.length,
+    damagedTombstones: damaged.filter((l) => l.tombstone).length,
+    newer: of('newer').length,
+    raises: lines.some((l) => l.raises),
+  };
 }

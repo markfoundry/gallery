@@ -69,13 +69,20 @@ test('a whole number written -0 is 0, as the phone reads it; a time past 2^53 is
 
 test('a v 2 line with k del is a tombstone; one without a string k, or with a field missing or wrong, is damage and no tombstone', () => {
   const tomb = (extra = '') => `{"v":2,"k":"del","id":"${ID}","at":5,"pa":7${extra}}`;
-  assert.deepEqual(parseLine(tomb()), { kind: 'tombstone', tombstone: { id: ID, atMs: 5, purgeAfterMs: 7 } });
+  assert.deepEqual(parseLine(tomb()), { kind: 'tombstone', tombstone: { id: ID, atMs: 5, purgeAfterMs: 7 }, raises: true });
   assert.deepEqual(parseLine(`{"v":2,"k":"del","id":"${ID}","at":9007199254740993,"pa":9223372036854775807}`).tombstone, {
     id: ID, atMs: 9007199254740993n, purgeAfterMs: 9223372036854775807n,
   });
-  for (const bad of ['{"v":2}', `{"v":2,"id":"${ID}","n":"a","s":5}`, `{"v":2,"k":null,"id":"${ID}","at":5,"pa":7}`, tomb(',"pa":7'), `{"v":2,"k":"del","id":"${ID}","at":5}`, `{"v":2,"k":"del","id":"${ID}","at":5,"pa":4}`]) {
-    assert.equal(kind(bad), 'malformed', bad);
+  const damaged = { kind: 'malformed', tombstone: true, raises: true };
+  for (const [bad, want] of [
+    ['{"v":2}', { kind: 'malformed', raises: true }], [`{"v":2,"id":"${ID}","n":"a","s":5}`, { kind: 'malformed', raises: true }],
+    [`{"v":2,"k":null,"id":"${ID}","at":5,"pa":7}`, { kind: 'malformed', raises: true }], [tomb(',"pa":7'), { kind: 'malformed' }],
+    [`{"v":2,"k":"del","id":"${ID}","at":5}`, damaged], [`{"v":2,"k":"del","id":"${ID}","at":5,"pa":4}`, damaged], [`{"v":2,"k":"del","id":"${ID.toUpperCase()}","at":5,"pa":7}`, damaged],
+  ]) {
+    assert.deepEqual(parseLine(bad), want, bad);
   }
+  assert.deepEqual([parseLine('{"v":3}'), parseLine(`{"v":2,"k":"move"}`)], [{ kind: 'newer', raises: true }, { kind: 'newer', raises: true }]);
+  assert.equal(parseLine(line(',"v":1')).raises, undefined, 'a version 1 line raises nothing');
   assert.equal(kind(`{"k":"del","id":"${ID}","n":"a","s":5,"at":5,"pa":7}`), 'entry', 'no v: never a tombstone');
 });
 
@@ -87,10 +94,12 @@ test('a segment is its first non-blank line and its entries; blank lines are ign
   assert.deepEqual(segment('{"seg":1,"seq":1,"replaces":[3,2147483647]}').replaces, [3, 2147483647]);
 });
 
-test('a segment keeps its tombstones beside its entries, in their order, and counts a damaged one as a bad line', () => {
+test('a segment keeps its tombstones beside its entries, in their order, and counts damaged tombstones and newer lines on their own', () => {
   const t = (n, at) => `{"v":2,"k":"del","id":"${String(n).repeat(64)}","at":${at},"pa":${at}}`;
-  const s = segment(`{"seg":1,"seq":2}\n${t(1, 9)}\n${line()}\n${t(2, 3)}\n{"v":2,"k":"del","id":"${ID}","at":1}\n{"v":2,"k":"undel"}`);
-  assert.deepEqual([s.entries.length, s.tombstones.map((x) => x.atMs), s.malformed], [1, [9, 3], 1]);
+  const s = segment(`{"seg":1,"seq":2}\n${t(1, 9)}\n${line()}\n${t(2, 3)}\n{"v":2,"k":"del","id":"${ID}","at":1}\n{"v":2,"k":"undel"}\nnot json\n{"v":3}`);
+  assert.deepEqual([s.entries.length, s.tombstones.map((x) => x.atMs), s.malformed, s.damagedTombstones, s.newer, s.raises], [1, [9, 3], 2, 1, 2, true]);
+  const v1 = segment(`{"seg":1,"seq":2}\n${line()}\nnot json`);
+  assert.deepEqual([v1.malformed, v1.damagedTombstones, v1.newer, v1.raises], [1, 0, 0, false]);
 });
 
 test('a segment without a valid first line is unreadable', () => {

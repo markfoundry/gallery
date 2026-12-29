@@ -11,7 +11,7 @@ import { importIkm } from '../viewer/lib/hkdf.js';
 import { segmentId } from '../viewer/lib/segname.js';
 import { mergeSegments } from '../viewer/lib/merge.js';
 import { checkOf, openKeyObject, parseRepo } from '../viewer/lib/repo.js';
-import { expected, format2, loadBucket, memoryReader, refusal, sha256 } from './helpers.mjs';
+import { expected, loadBucket, memoryReader, refusal, repoFormat2, sha256 } from './helpers.mjs';
 
 const bucket = loadBucket();
 
@@ -65,7 +65,7 @@ test('the segments parse as the app parses them, damaged lines counted', async (
   const ikm = await masterIkm();
   for (const s of expected.segments) {
     const seg = parseSegment(await openSmall(ikm, KIND.INDEX, segmentId(s.name), bucket.get(`x/${s.name}`)));
-    assert.deepEqual([seg.seq, seg.entries.length, seg.malformed], [s.seq, s.entries, format2.badLines(s)], s.name);
+    assert.deepEqual([seg.seq, seg.entries.length, seg.malformed], [s.seq, s.entries, repoFormat2.badLines(s)], s.name);
   }
 });
 
@@ -75,7 +75,7 @@ test('the merge gives the rows, the older copies and the counts the app gives', 
   for (const name of expected.listing.filter((k) => k.startsWith('x/'))) segs.push(parseSegment(await openSmall(ikm, KIND.INDEX, segmentId(name.slice(2)), bucket.get(name))));
   const { entries, stats } = mergeSegments(segs);
   assert.deepEqual(entries, expected.entries);
-  assert.deepEqual(stats, format2.stats);
+  assert.deepEqual(stats, repoFormat2.stats);
 });
 
 test('the key object binds an id field of 32 zero bytes', async () => {

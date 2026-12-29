@@ -13,14 +13,16 @@ export const vector = (path) => JSON.parse(readFileSync(`${vectors}${path}`, 'ut
 /** What the Kotlin code says the fixtures hold. */
 export const expected = JSON.parse(readFileSync(`${root}expected.json`, 'utf8'));
 
+const format2 = vector('lines2/repo-format2.json');
+
 /**
- * The fixtures' bad lines as a reader of format 2 counts them. The version 1 reader that made vectors/repo skips the line
- * `{"v":2,"id":"later",...}` of segment 1 as a newer format's; format 2 reads a `v` 2 line with no `k` as damage (docs/CLOUD_DELETE.md
- * section 3.2, rule 5), so segment 1 and the totals count one more. The vector is unchanged: this is the one place that says so.
+ * vectors/repo read by format 2 rules: the values vectors/lines2/repo-format2.json gives over those of expected.json, which stays as
+ * version 1 made it, and in each segment one more bad line for each line that file names there as damage to format 2 only. The two
+ * counts format 2 adds are 0: that bucket holds no tombstone and no line of a later format.
  */
-export const format2 = {
-  stats: { ...expected.stats, badLines: expected.stats.badLines + 1 },
-  badLines: (segment) => segment.badLines + (segment.seq === 1 ? 1 : 0),
+export const repoFormat2 = {
+  stats: { ...expected.stats, ...format2.stats, damagedTombstones: 0, newer: 0 },
+  badLines: (s) => s.badLines + format2.why.filter((w) => w.segment === `x/${s.name}` && w.format2 === 'damage' && w.v1 !== 'damage').length,
 };
 
 /** The fixture repository as a bucket: key (relative to its folder) to bytes. */

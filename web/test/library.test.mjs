@@ -12,7 +12,7 @@ import { openKeyObject } from '../viewer/lib/repo.js';
 import { openLibrary } from '../viewer/lib/library.js';
 import { segmentId } from '../viewer/lib/segname.js';
 import { FakeS3 } from './fake-s3.mjs';
-import { expected, format2, loadBucket, refusal, sha256 } from './helpers.mjs';
+import { expected, loadBucket, refusal, repoFormat2, sha256 } from './helpers.mjs';
 import { seal } from './seal.mjs';
 
 // Fake key values, made at run time.
@@ -37,7 +37,7 @@ test('the code typed loosely opens k, the index is listed and merged as the app 
   const code = ` ${expected.code.toLowerCase().replaceAll('-', ' ')} `;
   const lib = await open(s3, { code });
   assert.deepEqual(lib.entries, expected.entries);
-  assert.deepEqual(lib.damage, { ...format2.stats, cut: false, marker: 'ok' });
+  assert.deepEqual(lib.damage, { ...repoFormat2.stats, cut: false, marker: 'ok' });
   const segs = expected.segments.map((s) => `x/${s.name}`);
   assert.deepEqual(asked(s3).slice(0, 4), ['repo.json', 'k', 'list phone/x/', 'list phone/x/ +']);
   assert.deepEqual(asked(s3).slice(4).sort(), segs.sort());
@@ -272,7 +272,8 @@ test('a gcb 2 bucket: held and due items are not listed and cannot be read; a la
   const lib = await open(s3);
   const shown = expected.entries.filter((e) => e !== due && e !== held).map((e) => (e.older.includes(older) ? { ...e, older: [] } : e));
   assert.deepEqual(lib.entries, shown);
-  assert.deepEqual(lib.damage, { ...format2.stats, badLines: format2.stats.badLines + 1, segments: 3, maxSeq: 4, cut: false, marker: 'ok' });
+  const { stats } = repoFormat2;
+  assert.deepEqual(lib.damage, { ...stats, badLines: stats.badLines + 1, damagedTombstones: 1, newer: 1, segments: 3, maxSeq: 4, cut: false, marker: 'ok' });
   const n = s3.requests.length;
   for (const id of [due.id, held.id, older.id]) assert.equal(await lib.thumbnail(id), null, id);
   for (const e of [due, held, older, { id: 'e'.repeat(64) }]) assert.equal((await refusal(() => lib.original(e))).why, 'missing', e.id);

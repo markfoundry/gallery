@@ -11,7 +11,7 @@ const e = (n, o = {}) => ({
   id: id(n), name: `IMG_${n}.jpg`, folder: 'DCIM/', mime: 'image/jpeg', size: 1000 + n, modifiedMs: 10, takenMs: 100 + n, width: 0, height: 0,
   privateFolder: false, sha256: `h${n}`, thumbnail: true, atMs: 1, rebuilt: false, ...o,
 });
-const seg = (seq, entries, replaces = [], malformed = 0) => ({ seq, replaces, entries, tombstones: [], malformed });
+const seg = (seq, entries, replaces = [], malformed = 0) => ({ seq, replaces, entries, tombstones: [], malformed, damagedTombstones: 0, newer: 0, raises: false });
 const ids = (rows) => rows.map((r) => r.id);
 
 test('rows are newest first, with no date last, and the id breaks a tie', () => {
@@ -84,6 +84,6 @@ test('the hash comes from the latest write that has one', () => {
 
 test('unreadable segments, duplicate numbers, strays and bad lines are counted, never skipped silently', () => {
   const { stats } = mergeSegments([seg(1, [e(1)], [], 2), null, seg(1, [e(2)]), null, seg(4, [e(3)], [], 1)], 3);
-  assert.deepEqual(stats, { segments: 8, unreadable: 2, gaps: 2, maxSeq: 4, duplicateSeqs: 1, strays: 3, badLines: 3 });
-  assert.deepEqual(mergeSegments([]).stats, { segments: 0, unreadable: 0, gaps: 0, maxSeq: 0, duplicateSeqs: 0, strays: 0, badLines: 0 });
+  assert.deepEqual(stats, { segments: 8, unreadable: 2, gaps: 2, maxSeq: 4, duplicateSeqs: 1, strays: 3, badLines: 3, damagedTombstones: 0, newer: 0 });
+  assert.deepEqual(mergeSegments([]).stats, { segments: 0, unreadable: 0, gaps: 0, maxSeq: 0, duplicateSeqs: 0, strays: 0, badLines: 0, damagedTombstones: 0, newer: 0 });
 });
