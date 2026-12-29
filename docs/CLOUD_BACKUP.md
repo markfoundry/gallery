@@ -1373,7 +1373,12 @@ row on the page could not be seen on a phone or an emulator in this round. Eithe
 | | The segment at the end of the run (after every upload has ended) |
 
 The pacer (docs/EFFICIENCY.md) is asked after each file but the last, as before. While it sleeps the uploads in flight go on and no new one
-starts; what it measures is the process's CPU time, which counts every upload's thread.
+starts. When it says to leave the phone alone (hot, battery saver, a low battery, unplugged with "Only while charging"), **no file starts after
+it and the uploads in flight finish**, as a started file always did one at a time: cut, a long video would start again from its first byte on
+the next run, and the same pause could come back before it ever finished. When its "no" is a Stop or the Vault hold, they end as in 5. What it
+measures is the process's CPU time while files are worked on, and the CPU the uploads use while it sleeps falls between two of its windows:
+above one upload the budget is looser than it says (little at 10 Mbit/s up; on fast Wi-Fi the automatic 0.4 of a core can be passed). The
+pacer is shared with the scans, so it is left as it is.
 
 **Which file goes next.** Files leave the plan in its order (newest first). A file under **32 MiB** is *small*: every photo a phone camera
 writes as JPEG or HEIC (a 200 MP JPEG is 20 to 30 MB) and clips of a few seconds, at most four parts, so it holds a slot for under half a
@@ -1385,8 +1390,11 @@ there is no lane: one file at a time, in the plan's order, as before.
 the sealing stream's two 1 MiB chunk buffers and a 256 KiB read buffer: about **10.3 MiB per upload**. The parts in flight stay within
 **N x 8 MiB**: a file whose part does not fit waits, except that a file always starts when nothing else runs and a small file always starts
 when no other small file runs. So the worst case is **N x 10.3 MiB** (31 MiB at 3, 41 MiB at 4; one upload at a time held about 10.3 MiB),
-and with a file over 75 GB, its part of up to 64 MiB beside one small file's 8 MiB, about **77 MiB**. Between files the target keeps at most
-N part buffers of 8 MiB for the next ones; a larger part is dropped with its file. A thumbnail is tens of kilobytes (its bitmap about 400 KB
+and with a file over 75 GB, its part of up to 64 MiB beside one small file's 8 MiB and the spare buffers the files before it gave back, about
+**93 MiB** at 3 (about 100 MiB at 4). Between files the target keeps the 8 MiB part buffers given back for the next ones; one is made only
+when none is spare, so held and spare they never come to more than N (`ParallelUploadsTest` counts them). A larger part is dropped with its
+file. Such a file's part is over the budget, so it starts only when nothing else runs: it waits for the small files ahead of it, and the big
+files behind it wait for it. Files that size are rare on a phone. A thumbnail is tens of kilobytes (its bitmap about 400 KB
 while it is made).
 
 **Invariants** (each has a test that fails when it is broken: `ParallelUploadsTest` and `ParallelSharedStateTest` against the fake bucket,
@@ -1403,17 +1411,20 @@ while it is made).
    own sealing stream and its own part buffer; nothing of them is shared.
 4. **A throttle slows every upload.** A `429` or a `503` that is to be tried again pushes one shared "not before" time (its `Retry-After`, else 1,
    2, 4 ... 64 s by that request's tries) and **every request waits for it** (in slices that look for Stop) before it is sent, the told one
-   included; a request already on the wire finishes. An abort does not wait (as before). "Three requests in a row that kept failing" now counts
+   included; a request already on the wire finishes. The last such answer to a request that then gives up holds the others back too. An abort
+does not wait (as before). "Three requests in a row that kept failing" now counts
    across the uploads: any answer resets it.
 5. **Every end ends every upload.** Stop, a lost network, the system's time limit (`onTimeout`) and a cancelled worker reach each upload
    through the run's stop test (the worker's `isStopped`), as before; an interrupt of the run's thread halts the uploads the same way and is
-   passed on once they have all ended. Whatever ends the run, and so an end the run decides itself too (the pacer, the Vault hold, a run-ending
-   answer to one upload, a ledger that is full), **halts the client**: each request ends at its next 64 KiB slice of a body or its next wait (one
+   passed on once they have all ended. Whatever ends the run, and so an end the run decides itself too (the Vault hold, a run-ending answer to
+   one upload, a ledger that is full; not a pause of the pacer, above), **halts the client**: each request ends at its next 64 KiB slice of a body or its next wait (one
    that waits for an answer ends with the answer or the 60 s read timeout, as for a Stop), and each upload is discarded (its multipart upload
    aborted, which asks once and does not wait, or left for the next run's preflight). The first end decides the words: what the halt makes of
    the other uploads (a stop, a request cut short) does not replace it, and a fault that is no end of a run (a bug) is passed on whatever came
    first. `run` returns only after every upload thread has ended; the halt is then lifted, so the segment at the end is still written. An upload
-   that finished meanwhile is counted and recorded.
+   that finished meanwhile is counted and recorded. A try that the halt or a Stop cut short is not made again (no second read and thumbnail
+   of the photo) and the file is not counted as failed. A file whose thread cannot be made (a phone out of memory) is not waited for: the run
+   ends with that fault instead of hanging.
 6. **Counts are exact.** Files done, copied, failed, found and left alone are counted on the run's thread only, and progress is reported from
    it alone; each upload keeps its bytes so far in a counter of its own, which the run's thread adds in when it reports (after each file, and once a
    second while uploads run and their bytes move). The notification stays counts only.
@@ -1423,16 +1434,28 @@ while it is made).
 9. **Segments.** A segment is still uploaded once the journal holds 200 entries and at the end of the run, and the journal is emptied only after
    the upload (section 5).
 
-**What was checked.** JVM tests only: no phone, no emulator, no real bucket. The existing backup suite runs unchanged and green through the new
-code at N = 1 (the test rig's default). Run once with the rig at N = 3, all but three of its tests pass, and those three count what one file at a
-time does, not an invariant: a third file in flight finishes after consent is withdrawn at the second (run 40 times at N = 3: it ended as not allowed every time, no
-request asked for consent after the withdrawal, and in 5 runs one that had asked just before it, the next file's thumbnail, reached the bucket
-after it, as a request already on the wire does); a provider whose ETags tell nothing is tried by the files in flight, up to N of them with five tries each, before the run ends (one at a
-time it was one file; it is still never every file of the library); and three segments where one at a time wrote four (entries that arrive
-together share a segment; the numbers still run with no gap and none twice, and the entries are the same). Twenty-one mutations of the new code (a shared part buffer, no gate,
-no lane, no budget, a halt ignored or never lifted, the entry or the ledger row early, one disputed ETag, the journal unlocked, progress from an
-upload's thread, no wait for the uploads, the first end overwritten, a bug swallowed, a late file not recorded, one salt, the pacer after the last
-file, a bigger file tried, a throttle that holds nobody, a halted run still starting files, an interrupt swallowed) are each caught by a test.
+**What was checked.** JVM tests only: no phone, no emulator, no real bucket. The test rig uploads three at once, as the app does (the default of
+`CloudRig.target` is `DEFAULT_UPLOADS`), so the cloud suite (900 tests) proves its guarantees at the N that ships. Nine of its tests count what
+one file at a time does, not an invariant, and are pinned to one upload, each with a comment that says why: six failed at least once in seven
+runs of the suite at three, and three more count the same things.
+
+- **Segments** (six tests, with a small `flushEvery`): one file at a time writes exactly that many entries per segment; entries that
+  finish together go into the same one. The numbers still run with no gap and none twice, and the entries are the same.
+- **Consent withdrawn at the second file:** a third file in flight may finish meanwhile. Run 40 times at three, it ended as not allowed every
+  time, no request asked for consent after the withdrawal, and in 5 runs one that had asked just before it (the next file's thumbnail) reached
+  the bucket after it, as a request already on the wire does. The aborts after the withdrawal are refused too, so up to N unfinished uploads
+  wait in the state file for the next run's preflight.
+- **A provider whose ETags tell nothing:** each file in flight makes its own five tries before the run ends, up to N files' worth instead of
+  one (`ParallelUploadsTest` bounds it). It is still never every file of the library.
+- **A bucket that fills at the second file's thumbnail:** the first file may still be in flight.
+
+With those pinned, the suite at three passed 11 runs in a row. Thirty mutations of the new code are each caught by a test: a shared part
+buffer, no gate, no lane, no budget, a halt ignored or never lifted, the entry or the ledger row early, one disputed ETag, the journal unlocked,
+progress from an upload's thread, no wait for the uploads, the first end overwritten, a bug swallowed, a late file not recorded, one salt, the
+pacer after the last file, a bigger file tried, a throttle that holds nobody, a halted run still starting files, an interrupt swallowed, the
+last slow-down holding nobody, a cut try made again, a file with no thread waited for, a pause that halts, a pause that still starts files, a
+pause that hides a Stop, a part buffer never given back, no memory asked for a file, the target's budget unbounded. A thirty-first, spare buffers kept with no
+cap, was not caught: the cap could never bind, so it was removed.
 
 **What is not claimed.** No speed-up was measured: the fake bucket answers on the same machine. The gain on a phone depends on the uplink, the
 provider and the round-trip time, and only a run against a real bucket on the owner's connection can say it. A half-done file still restarts from
