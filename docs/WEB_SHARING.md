@@ -100,7 +100,7 @@ sheet and the links page say so. A link in a browser's history or sync carries i
 - **Query signing** (AWS Signature V4 for S3, "presigned URL"): the query fields `X-Amz-Algorithm` (`AWS4-HMAC-SHA256`), `X-Amz-Credential` (the key id, the date, the region, `s3`, `aws4_request`), `X-Amz-Date`,
   `X-Amz-Expires` (seconds), `X-Amz-SignedHeaders` (`host`) and `X-Amz-Signature`; payload `UNSIGNED-PAYLOAD`; path style like every request of the app. `Range` is **not** a signed header, so
   a presigned URL answers ranged reads. The phone signs locally: **making a tier 1 link makes no request to anyone except the bucket** (header reads, the manifest `PUT`).
-  Known-answer tests: the AWS documentation's presigned example and a path-style B2-shaped vector computed independently.
+  Known-answer tests: the AWS documentation's presigned example (virtual-host form, so reproduced through the lower-level `SigV4.presignPath`) and a path-style B2-shaped vector computed independently with Python's `hmac` (`CLOUD_BACKUP.md` section 13.12).
 - **Tier 1 expiry** is `X-Amz-Expires` = the chosen time, from 60 seconds to 604,800 (7 days, the S3 maximum; B2's limit is **not confirmed**, section 11). The manifest URL and every
   item URL carry the same moment, so a link stops at once as a whole. The app uses the phone's clock exactly as the backup does (a clock an hour off is already refused).
 - **Tier 2 expiry** is the service's: `exp` is checked against the service's clock on every request, and the URLs it hands out live **10 minutes at most** (less when the share ends sooner).

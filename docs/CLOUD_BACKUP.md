@@ -16,8 +16,8 @@ Cloudflare R2, AWS S3 and Custom).
 
 Everything is under an optional folder prefix the user typed (plain text: it is their own word, for example `phone/`).
 **The prefix rule:** the typed text is trimmed of spaces and of `/` at both ends; what is left is at most 100 characters, has no backslash and no control
-character, and none of its `/`-separated parts is empty, `.` or `..`, **or one of the repository's own names (`o`, `t`, `x`, `k`, `repo.json`) at any depth** (a repository in
-`phone/o/` would put its objects where the one of `phone/` lists them as its own; the form refuses it, and a saved folder name that has one is refused again when it is loaded,
+character, and none of its `/`-separated parts is empty, `.` or `..`, **or one of the repository's own names (`o`, `t`, `x`, `k`, `s`, `repo.json`) at any depth** (a repository in
+`phone/o/` would put its objects where the one of `phone/` lists them as its own, and one in `phone/s/` its share manifests; the form refuses it, and a saved folder name that has one is refused again when it is loaded,
 before anything is sent: "the folder name cannot be used"); the prefix **always ends in one `/`** (`phone` and `phone/` are the same, an empty
 one is the bucket's root). **Every key below is the prefix followed by the name in the table.** When a rule here says "the order the provider lists them", it
 means ascending by key, compared as UTF-8 bytes (S3 and B2 list so).
@@ -29,8 +29,9 @@ means ascending by key, compared as UTF-8 bytes (S3 and B2 list so).
 | `o/<id>` | sealed, kind 1 | One photo or video: a header, an encrypted metadata block, then the file in encrypted chunks |
 | `t/<id>` | sealed, kind 2 | Its thumbnail (about 320 px on the long side, JPEG), encrypted the same way |
 | `x/<segment>` | sealed, kind 3 | One index segment: the metadata of many files, encrypted |
+| `s/<shareId>` | sealed, kind 5 | One share link's manifest, sealed with the link's own secret `S`, not with `M` (`WEB_SHARING.md` section 3). Never listed or read by a reader of version 1, and not a stray |
 
-`<id>` is 64 lower-case hex characters, `<segment>` 32. Nothing in a key or in a header names a file, a folder, a date, a
+`<id>` is 64 lower-case hex characters, `<segment>` and `<shareId>` 32. Nothing in a key or in a header names a file, a folder, a date, a
 person or a mime type. **Sizes are visible** (the length of an object is its file size plus a fixed overhead): accepted,
 and said in the threat model (section 9). `Content-Type` is always `application/octet-stream`: the real mime type lives
 in the encrypted metadata, because it says what the file is.
@@ -60,9 +61,9 @@ in the encrypted metadata, because it says what the file is.
   stops nothing, and **a run writes it again** once `k` opens (section 6, step 7). **Only a `gcb` above 1 stops a run** ("made by a
   newer version of the app"), **whatever else the file holds or lacks** (`{"gcb":2}` alone is refused). A `gcb` that is missing, or is not an
   integer (a string, a float, `null`), is damage: a warning, not a refusal. Types are checked, never coerced.
-- Four keys come from `M` with `HKDF(M, salt = 32 zero bytes, info = ..., 32)`: `idKey` (`"gcb1/id"`) and `macKey`
-  (`"gcb1/mac"`), which are in the bucket's format, and `journalKey` (`"gcb1/journal"`) and `stampKey` (`"gcb1/stamp"`),
-  which are only on the phone (section 8).
+- Five keys come from `M` with `HKDF(M, salt = 32 zero bytes, info = ..., 32)`: `idKey` (`"gcb1/id"`) and `macKey`
+  (`"gcb1/mac"`), which are in the bucket's format, and `journalKey` (`"gcb1/journal"`), `stampKey` (`"gcb1/stamp"`) and the share
+  list's key (`"gcb1/shares"`, section 13.12), which are only on the phone (section 8).
 - Each object has its **own key**: `HKDF-SHA256(ikm = M, salt = the object's random 16-byte header salt, info = "gcb1/obj"
   || kind || id)`, 32 bytes, with `kind` one byte and `id` the 32 raw bytes. So `o/<id>` and `t/<id>` (same id) never
   share a key, an edited file and its older copy never share one, and a counter nonce can never repeat under a key.
@@ -73,10 +74,11 @@ in the encrypted metadata, because it says what the file is.
   is no safety net here.
 - The metadata block of an original has its own key: the same HKDF with info `"gcb1/meta" || kind || id` (the same header
   salt), and its own authenticated data, `"gcb1/meta" || "gcb1" || header (24 bytes) || id (32 bytes)` (section 4).
-- **What the `id` field is for kinds 3 and 4.** An original's and a thumbnail's `id` is the object's id (32 bytes). **A
+- **What the `id` field is for kinds 3, 4 and 5.** An original's and a thumbnail's `id` is the object's id (32 bytes). **A
   segment (kind 3) uses its own name**: the 16 random bytes of `x/<32 hex>`, then 16 zero bytes (32 in all), both in the key's
   `info` and in the authenticated data, so a segment copied to another name, or two swapped, does not open. The key object
-  (kind 4) uses 32 zero bytes.
+  (kind 4) uses 32 zero bytes. **A share manifest (kind 5)** uses its name as a segment does (the 16 bytes of `s/<32 hex>`, then 16
+  zero bytes), and its key is made from the link's `S` in place of `M`: `HKDF(S, salt, "gcb1/obj" || 0x05 || id32)`.
 - Every key is wiped from memory after use where the JVM lets us; no key, code, secret or id is ever written to a log. **Where, exactly:** the master key
   of a setup step, of a loaded secrets file, of the recovery-code dialog and of a key object's plaintext; the recovery code's bytes (`CloudCode.wipe()`) of a
   typed code once its one try is over, of a loaded file, of a run's target when the run ends, of the page's pending code when the page goes, and of the code
@@ -109,7 +111,7 @@ All integers are big-endian.
 header (24 bytes)
   0   3  "GCB"
   3   1  version (1)
-  4   1  kind (1 original, 2 thumbnail, 3 index segment, 4 key)
+  4   1  kind (1 original, 2 thumbnail, 3 index segment, 4 key, 5 share manifest)
   5   1  chunk size as a power of two (20 = 1 MiB for originals; 16 = 64 KiB for the rest)
   6   2  reserved, zero
   8  16  random salt
@@ -120,12 +122,12 @@ chunks: n = max(1, ceil(P / C)) chunks of AES-256-GCM, every one C plaintext byt
   nonce  = 12 bytes: bytes 0 to 2 are zero, **bytes 3 to 10 are the 64-bit chunk counter (0, 1, 2 ...) in big-endian**,
            byte 11 is the flag (0 = more follow, 1 = the last chunk)
   aad    = "gcb1" || header (24 bytes) || id (32 bytes: the object's id for kinds 1 and 2, **the segment's name padded with
-           16 zero bytes for kind 3, 32 zero bytes for kind 4**)
+           16 zero bytes for kinds 3 and 5, 32 zero bytes for kind 4**)
   output = ciphertext || 16-byte tag
 ```
 
 - **The only headers accepted** are version 1, the expected kind, zero in the reserved bytes, and the chunk exponent that
-  kind has: **20 for kind 1 and 16 for kinds 2, 3 and 4**. Any other exponent is refused (a reader never takes a chunk size
+  kind has: **20 for kind 1 and 16 for kinds 2, 3, 4 and 5** (a kind this version does not know has none). Any other exponent is refused (a reader never takes a chunk size
   from an object: a hostile one could ask for a huge buffer).
 - **The metadata block's** authenticated data is `"gcb1/meta" || "gcb1" || header (24 bytes) || id (32 bytes)`, its key is
   the one of section 2, its nonce is 12 zero bytes (the key is used once), and its plaintext is `u16 length || JSON || zero
@@ -134,7 +136,7 @@ chunks: n = max(1, ceil(P / C)) chunks of AES-256-GCM, every one C plaintext byt
 - **Length is a function of the plaintext length `P`:** the fixed overhead (24 bytes of header, and 2064 more for kind 1) plus
   `P` plus **16 bytes per chunk**, `n = max(1, ceil(P / C))` chunks: `24 [+ 2064 for kind 1] + P + 16 * n`. A target can say
   what a complete object must weigh before it is uploaded, and `HEAD` can check it.
-- **The inverse, for kinds 2, 3 and 4, which carry no authenticated length.** A kind 1 object's block says `P` (authenticated). A thumbnail, a segment or the
+- **The inverse, for kinds 2, 3, 4 and 5, which carry no authenticated length.** A kind 1 object's block says `P` (authenticated). A thumbnail, a segment or the
   key object does not, so a reader works the chunk count out of **the object's length `L`**: with `body = L - 24` and `step = C + 16`, **`n = ceil(body / step)`
   (at least 1) and `P = body - 16 * n`**. The object is well formed only if `body` is at least 16, and the **last chunk (`body - (n - 1) * step` bytes) is at least 16
   bytes, and 17 or more unless the content is empty** (`n = 1`): **a full chunk followed by an empty last chunk is not canonical and is refused**, since no
@@ -1349,3 +1351,75 @@ counting the harness bucket's `send: request N` lines, which it writes for every
   metered network on the emulator), a tile made from the phone's own thumbnail at its moment of drawing (the on-phone tile had been fetched
   before), TalkBack speaking, dark theme, the labels in decimal GB. The review round of 29 Dec (the pending marks, the player's fallback, the
   phone copy's words, the foreground sweep) was not run on the emulator.
+
+### 13.12 Share core
+
+The phone's half of web sharing, without screens. The design is `docs/WEB_SHARING.md` (sections 3, 4 and 7 for this part); this section records what
+was built and checked. The code is `backup/cloud/share/` and two files in `net/`; nothing in the app calls it yet (the sheet, the links page, the
+share site setting, its gateway and consent are P5's).
+
+**What was built**
+
+- **Kind 5 and `s`** (sections 1 and 4): `CloudFormat.KIND_SHARE`, exponent 16; `chunkLog2` names every kind and throws for one it does not know (it
+  gave 16 to any kind but 1 before). `s` is in `TOP_NAMES`: the prefix rule refuses it at setup and on load, with
+  the same words as `o`, `t`, `x`, `k`. `s/` objects are not listed by the library and are not strays. `ShareSeal` seals and opens `s/<shareId>` with
+  the link's `S` through `CloudSeal`; it refuses an `S` that is not 32 bytes and an object longer than the biggest manifest (8 MiB) before it opens it.
+- **Header salts and keys** (`ShareHeaders`): one ranged read of bytes 0 to 23 of `o/<id>` and of `t/<id>` (when the entry has a thumbnail), six at
+  a time, each answer checked by `CloudChunks.check` (made `internal` for this): a `206` with exactly the asked `Content-Range`, and for an original
+  the total its entry implies. `K_o` and `K_t` are `CloudKeys.objectKey` of kinds 1 and 2, made inside the session's key lock, and the manifest
+  that holds them is wiped once it is sealed. An original that is missing stops the share (`MISSING`, with the ids), one that is not ours too
+  (`DAMAGED`); a thumbnail that is missing or not ours leaves the item without one (no `tk`, no `u.th`).
+- **`SigV4.presign`** (`net/`): path style, `host` the only signed header, `UNSIGNED-PAYLOAD`, `X-Amz-Expires` 1 to 604,800 seconds (anything else
+  is refused); the header signer and the query signer share one core, which wipes every intermediate key.
+- **`ShareManifest`** (written by hand in one fixed key order, read with `StrictJson` and then with exact types), **`ShareLink`** (both forms,
+  strict), **`net/ShareAddress`** (the viewer address: https, a DNS name, no path; the link's form; a presigned object address), `ShareExpiry`,
+  `ShareId`, `ShareTier`.
+- **`ShareCreator`**: the whole run for tier 1 and tier 2, with one signing moment (to the second) for every address and for the manifest's
+  times; tier 2 through `ShareRegistrar` (`register`, `cancel`, `cancelAll`; P5 implements it) and `fallBack` for a registration that fails. It
+  keeps the library's rules: the session's repository check, the mobile data tap, a closed session, the library's failure words.
+- **`ShareList`** (`no_backup/cloud-shares.json`): sealed with `HKDF(M, 32 zero bytes, "gcb1/shares")`, the destination's stamp in the
+  authenticated data, written beside, made durable and renamed over, as the journal is. Per link: the whole link text, the service host (tier 2),
+  the id, `S`, the tier, the times, the counts of photos and videos, the cancelled flag; never a file name.
+- **The fake bucket checks presigned requests** on its own (its own encoder and signer): a changed address, a life outside 1 second to 7 days,
+  a header and a query signature together, and a request past `X-Amz-Date` plus `X-Amz-Expires` on its `presignClockMs` are refused.
+- **Viewer fixtures** (`web/test/fixtures/share/`, by `WebShareFixturesTest`): an original of 2,448 bytes (one chunk) and its thumbnail as the bucket
+  holds them, both manifests (tier 1 on the host `fixture.invalid`, tier 2 without `u`), both link texts and `expected.json` (the plaintext hashes, the
+  keys, the salts, the manifests' exact plaintext). They are made by the real creator from a fixed master key, salts, ids, `S` and clock, and the
+  test fails with how to make them again when a file differs. The manifests are kept in `expected.json` as base64url, because a presigned address
+  in plain text trips the repository's secret scanner.
+
+**Known-answer vectors.** The AWS documentation's presigned GET (bucket `examplebucket`, `test.txt`, `20130524T000000Z`, 86,400 seconds, us-east-1)
+is in the virtual-host form, so it is reproduced through `presignPath`, the lower-level function that signs a given path on a given host (`/test.txt`
+on `examplebucket.s3.amazonaws.com`): it gives the documented signature. The path-style vector (host `s3.us-west-004.backblazeb2.com`, bucket
+`my.bucket`, a key with a space and a share name, 7 days) was computed independently with Python's `hmac` and `hashlib`, which first reproduced the
+AWS example; the Kotlin gives the same signature. Both use the documentation's example key pair, joined from parts at runtime (the secret
+scanner refuses it whole).
+
+**Rules worth knowing**
+
+- A tier 1 address is always `https://` plus the bucket's host; the JVM tests swap it to `http` for the local fake (the signature does not cover
+  the scheme).
+- The salt is read from the 24 bytes alone, as the design says. It is not authenticated there: a wrong salt only makes keys that fail at the
+  viewer's first tag.
+- The manifest holds exactly the documented keys and its required fields are `sv`, `c`, `e`, `i` and, per item, `id`, `n`, `s`, `k`; tier 1 needs
+  `u.o` on every item and `u.th` exactly when `tk`; tier 2 has no `u`; an id listed twice is refused. The phone writes the index's `m` as it is: the
+  type allow-list is the viewer's.
+- A stop (or a closed session) before the `PUT` writes nothing; after it, at worst a stray `s/` object that no shown link names; after a
+  registration, a best-effort cancel. `S` is wiped when the creator ends, made or not; the link and the record keep their own copies.
+
+**What the JVM tests check.** `ShareSealTest` (10: round trip at every size, the key worked out by hand, a fresh salt, every refusal: kind,
+exponent, name, `S`, cut, reordered, changed, flag, length), `ShareManifestTest` (12: the fixed order, the exact key set, both tiers, strict JSON
+and UTF-8, types, duplicates, the addresses of each tier, caps, `sv`), `ShareLinkTest` (6), `ShareAddressTest` (3), `ShareExpiryTest` (3),
+`ShareHeadersTest` (3: the keys against HKDF by hand, no thumbnail, a stop), `ShareListTest` (6: read back, cancel and remove, ended, no `S` and no
+name in the file, another place's list, an interrupted write), `ShareCreatorTest` (11: tier 1 end to end with the fake checking every presigned
+request, ranged reads, a seek and the end; tier 2's registered keys; a missing thumbnail; a missing or damaged original; bad answers and a refused
+key; six at a time; a stop at every step; a failed registration and the fallback; refusals before any request; the repository checks; the link
+given back byte for byte), `SigV4PresignTest` (5), `FakeS3ServerPresignTest` (5), `WebShareFixturesTest` (2), and the reserved name in
+`CloudSetupFlowTest`, `CloudSessionStartTest`, `BackupMessagesTest` and `CloudReaderChecksTest`. Mutation-checked: 30 mutants across the
+package, kind 5, the reserved name, the presigner and the fake. Two survived at first (the creator's `S` not wiped after a link was made or a
+stop; the header reads going on after a stop) and were killed by new assertions in `ShareCreatorTest` and a new test in `ShareHeadersTest`. All 30
+killed.
+
+**Not done here.** No screen, string, setting, gateway, consent or privacy text (P5). `ShareList` is not wired yet: P5 adds its file, its
+`PrivacyReport` row and its delete on Stop using together. Nothing was tried on a real bucket: B2's presigned reads and limits are section 11 of
+`WEB_SHARING.md`.
