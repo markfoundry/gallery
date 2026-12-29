@@ -12,6 +12,8 @@ final class MemoryS3: Transport, @unchecked Sendable {
     /// Called with each request's log line before it is answered (outside the bucket's lock), and an error to throw for it instead of an answer.
     var onRequest: ((String) -> Void)?
     var fail: ((String) -> Error?)?
+    /// Request lines answered 403 AccessDenied, as to a key that may not do that.
+    var refused: Set<String> = []
 
     init(bucket: String) { self.bucket = bucket }
 
@@ -30,6 +32,7 @@ final class MemoryS3: Transport, @unchecked Sendable {
         }
         return try lock.withLock {
             requests.append(line)
+            if refused.contains(line) { return HTTPResponse(status: 403, headers: [], body: Array("<Error><Code>AccessDenied</Code></Error>".utf8)) }
             return try answer(r, key, q)
         }
     }
@@ -79,7 +82,7 @@ final class MemoryS3: Transport, @unchecked Sendable {
             objects[u.key] = u.parts.keys.sorted().flatMap { u.parts[$0]! }
             return xml("<CompleteMultipartUploadResult></CompleteMultipartUploadResult>")
         case "DELETE" where q["uploadId"] != nil:
-            uploads[q["uploadId"]!] = nil
+            guard uploads.removeValue(forKey: q["uploadId"]!) != nil else { return HTTPResponse(status: 404, headers: [], body: Array("<Error><Code>NoSuchUpload</Code></Error>".utf8)) }
             return HTTPResponse(status: 204, headers: [], body: [])
         default:
             return HTTPResponse(status: 400, headers: [], body: Array("<Error><Code>Unexpected</Code></Error>".utf8))

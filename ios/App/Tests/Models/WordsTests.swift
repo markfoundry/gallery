@@ -120,7 +120,8 @@ final class WordsTests: XCTestCase {
 
     func testStopUsingSaysWhatBecameOfTheUnfinishedUploads() {
         XCTAssertEqual(Words.StopUsing.outcome(.cancelled(1)), "The 1 unfinished upload it had begun was cancelled in the bucket.")
-        XCTAssertTrue(Words.StopUsing.outcome(.remain(2)).hasPrefix("2 unfinished uploads it had begun stay in the bucket: it could not be reached"))
+        XCTAssertTrue(Words.StopUsing.outcome(.remain(2)).hasPrefix("2 unfinished uploads it had begun stay in the bucket: it could not be reached, or would not cancel them."))
+        XCTAssertEqual(Words.StopUsing.outcome(.noneOpen), "This iPhone had no unfinished upload on record.", "of its own record, not of the whole bucket")
         XCTAssertFalse(Words.StopUsing.body("b on h").contains("a day later"), "no promise the app cannot keep")
     }
 

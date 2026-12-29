@@ -211,8 +211,9 @@ final class BackupService: BackupWork, @unchecked Sendable {
 
     /**
      * Stop using (docs/CLOUD_BACKUP.md section 8). First, while the key and the state are still here, the uploads this iPhone began and did not finish are
-     * cancelled in the bucket (one try each, the first unreachable answer stops it: a dead network must not hold the page). Then the ledger's rows go, so an
-     * iPhone with no room forgets nothing; then the journal, the state, the room notes, the Keychain item and the choices of the place.
+     * cancelled in the bucket (one try each; one already gone is done; one this key may not cancel stays and the next is tried; the first unreachable answer
+     * stops the tries, so a dead network does not hold the page). Then the ledger's rows go, so an iPhone with no room forgets nothing; then the journal, the
+     * state, the room notes, the Keychain item and the choices of the place.
      */
     func forget() throws -> Forgotten {
         let c = choices()
@@ -236,14 +237,16 @@ final class BackupService: BackupWork, @unchecked Sendable {
         let open = state.openUploads
         if open.isEmpty { return .noneOpen }
         guard let address = c.address, c.allowed, address.targetId == s.target else { return .remain(open.count) }
-        let (s3, transport) = client(address, keyId: s.keyId, appKey: s.appKey, wifiOnly: c.wifiOnly, stop: StopSignal(), maxTries: 1, consent: runConsent(address))
+        // A few small requests, as in setup: "Only on Wi-Fi" is a rule of backups, and on mobile data alone it would leave every upload billed.
+        let (s3, transport) = client(address, keyId: s.keyId, appKey: s.appKey, wifiOnly: false, stop: StopSignal(), maxTries: 1, consent: runConsent(address))
         defer { Self.close(transport) }
-        let bucket = S3Bucket(client: s3)
         var cancelled = 0
         for u in open {
             do {
-                try bucket.abort(u.key, uploadId: u.uploadId)
+                try s3.abort(u.key, uploadId: u.uploadId)
                 cancelled += 1
+            } catch let e as S3Error where e.refused {
+                continue
             } catch {
                 break
             }

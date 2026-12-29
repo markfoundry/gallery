@@ -269,11 +269,11 @@ enum Words {
         /// What became of the uploads this iPhone had begun and not finished.
         static func outcome(_ f: Forgotten) -> String {
             switch f {
-            case .noneOpen: return "No upload was left unfinished in the bucket."
+            case .noneOpen: return "This iPhone had no unfinished upload on record."
             case let .cancelled(n): return n == 1 ? "The 1 unfinished upload it had begun was cancelled in the bucket." : "The \(n) unfinished uploads it had begun were cancelled in the bucket."
             case let .remain(n):
                 return (n == 1 ? "1 unfinished upload it had begun stays" : "\(n) unfinished uploads it had begun stay")
-                    + " in the bucket: it could not be reached to cancel them. Your provider bills them as storage until your other phone clears them, at its first backup to this folder a day or more later, or until you delete them with your provider's own tools."
+                    + " in the bucket: it could not be reached, or would not cancel them. Your provider bills them as storage until your other phone clears them, at its first backup to this folder a day or more later, or until you delete them with your provider's own tools."
             }
         }
     }

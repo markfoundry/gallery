@@ -256,6 +256,33 @@ final class BackupServiceTests: XCTestCase {
         XCTAssertNil(try files.read(BackupService.state))
     }
 
+    /// The other phone's cleanup aborts this iPhone's uploads after a day too: one already gone is cancelled all the same, and the tries go on.
+    func testAnUploadAlreadyGoneCountsAsCancelledAndTheTriesGoOn() throws {
+        try setUpOnTheBackup()
+        try state().addUpload("o/aa", "gone1")
+        try state().addUpload("o/bb", "gone2")
+        XCTAssertEqual(try service.forget(), .cancelled(2))
+        XCTAssertEqual(s3.log.filter { $0.hasPrefix("DELETE") }.count, 2)
+    }
+
+    func testAnUploadTheKeyMayNotCancelStaysAndTheNextIsTried() throws {
+        try setUpOnTheBackup()
+        try state().addUpload("o/aa", "up1")
+        try state().addUpload("o/bb", "up2")
+        s3.refused = ["DELETE phone/o/aa?uploadId"]
+        XCTAssertEqual(try service.forget(), .remain(1))
+        XCTAssertEqual(s3.log.filter { $0.hasPrefix("DELETE") }, ["DELETE phone/o/aa?uploadId", "DELETE phone/o/bb?uploadId"])
+    }
+
+    /// Only on Wi-Fi is a rule of backups: the few requests of Stop using go over any network, as setup's do.
+    func testStopUsingIsNotHeldToWiFi() throws {
+        try setUpOnTheBackup()
+        try state().addUpload("o/aa", "up1")
+        wifiRules = []
+        _ = try service.forget()
+        XCTAssertEqual(wifiRules, [false])
+    }
+
     /// The other place's key kept with `choices.json` gone: forgetting from setup cannot reach that bucket, so it says the uploads stay.
     func testForgettingASavedKeyWithNoChoicesSaysTheUploadsStay() throws {
         try setUpOnTheBackup()
