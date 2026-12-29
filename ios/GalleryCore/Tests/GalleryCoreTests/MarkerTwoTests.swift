@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import GalleryCore
 
@@ -27,22 +28,74 @@ final class MarkerTwoTests: XCTestCase {
         XCTAssertEqual(CloudRepo.repoJson(code), marker(1), "a new repository is still made with 1")
     }
 
-    func testAMarkerAbove2IsNeverWrittenOverAndOneOf2IsNeverLowered() {
-        for text in ["{\"gcb\":3}", "{'gcb':3}"] { XCTAssertNil(CloudRepo.markerToWrite(Bytes.utf8(text), code: code, seen: 2), text) }
-        XCTAssertNil(CloudRepo.markerToWrite(marker(2), code: code, seen: 1), "2 is kept when this device has seen only 1")
-        XCTAssertNil(CloudRepo.markerToWrite(marker(1), code: code, seen: 1))
-        XCTAssertNil(CloudRepo.markerToWrite(marker(2), code: code, seen: 2), "2 over 2 is a no-op")
+    private func toWrite(_ m: [UInt8]?, saved: Int32 = 1, raises: Bool = false) -> [UInt8]? {
+        Marker.toWrite(m, code: code, saved: saved, raises: raises, writerClockMs: 777)
     }
 
-    func testARepairWritesTheHighestVersionSeen() {
-        XCTAssertEqual(CloudRepo.markerToWrite(nil, code: code, seen: 1), marker(1))
-        XCTAssertEqual(CloudRepo.markerToWrite(nil, code: code, seen: 2), marker(2), "its own saved format")
-        XCTAssertEqual(CloudRepo.markerToWrite([], code: code, seen: 2), marker(2))
-        XCTAssertEqual(CloudRepo.markerToWrite(Bytes.utf8("garbage"), code: code, seen: 1), marker(1))
-        XCTAssertEqual(CloudRepo.markerToWrite(Bytes.utf8("{'gcb':2}"), code: code, seen: 1), marker(2), "the version the marker's text says")
-        XCTAssertEqual(CloudRepo.markerToWrite(marker(1), code: code, seen: 2), marker(2), "a 1 under which this device saw 2 is raised again")
-        XCTAssertEqual(CloudRepo.markerToWrite(marker(2, other), code: code, seen: 1), marker(2), "another check is written again, at its version")
-        XCTAssertEqual(CloudRepo.markerToWrite(marker(1, other), code: code, seen: 1), marker(1))
+    private func raised(_ c: CloudCode? = nil) -> [UInt8] { CloudRepo.repoJson(c ?? code, version: 2, raisedAt: 777) }
+
+    func testAMarkerAbove2IsNeverWrittenOverAndOneOf2IsNeverLowered() {
+        for text in ["{\"gcb\":3}", "{'gcb':3}"] { XCTAssertNil(toWrite(Bytes.utf8(text), saved: 2, raises: true), text) }
+        XCTAssertNil(toWrite(raised()), "2 is kept when this device has seen only 1")
+        XCTAssertNil(toWrite(marker(1)))
+        XCTAssertNil(toWrite(raised(), saved: 2, raises: true), "2 over 2 is a no-op")
+        XCTAssertEqual(toWrite(marker(2)), raised(), "a 2 without its raise time gets one")
+        XCTAssertEqual(String(decoding: raised(), as: UTF8.self), "{\"gcb\":2,\"check\":\"\(CloudRepo.check(code))\",\"r\":777}")
+    }
+
+    func testARepairAfterTheIndexReadWritesTheHighestVersionSeen() {
+        XCTAssertEqual(toWrite(nil), marker(1))
+        XCTAssertEqual(toWrite(nil, saved: 2), raised(), "its own saved format")
+        XCTAssertEqual(toWrite(nil, raises: true), raised(), "a line of v 2 or more in the index read in this run")
+        XCTAssertEqual(toWrite([], saved: 2), raised())
+        XCTAssertEqual(toWrite(Bytes.utf8("garbage")), marker(1))
+        XCTAssertEqual(toWrite(Bytes.utf8("{'gcb':2}")), raised(), "the version the marker's text says")
+        XCTAssertEqual(toWrite(marker(1), saved: 2), raised(), "a 1 under which this device saw 2 is raised again")
+        XCTAssertEqual(toWrite(marker(1), raises: true), raised())
+        XCTAssertEqual(toWrite(marker(2, other)), raised(), "another check is written again, at its version")
+        XCTAssertEqual(toWrite(marker(1, other)), marker(1))
+    }
+
+    private struct MarkerCase: Decodable {
+        let name: String
+        let text: String
+        let verdict: String
+        let version: Int32?
+        let r: String?
+        let says: Int32?
+    }
+
+    private struct RepairCase: Decodable {
+        let name: String
+        let says: Int32?
+        let saved: Int32?
+        let raises: Bool
+        let write: Int32
+    }
+
+    private struct MarkerFile: Decodable {
+        let cases: [MarkerCase]
+        let repairs: [RepairCase]
+    }
+
+    /// Every case of `vectors/lines2/markers.json` through `Marker` and `Marker.repairVersion`.
+    func testEveryMarkerCaseAndRepairOfTheVectors() throws {
+        let file = try JSONDecoder().decode(MarkerFile.self, from: Data(try Fixtures.bytes("lines2/markers.json")))
+        XCTAssertFalse(file.cases.isEmpty)
+        XCTAssertFalse(file.repairs.isEmpty)
+        for c in file.cases {
+            switch Marker(Bytes.utf8(c.text)) {
+            case let .accepted(version, raisedAt, _):
+                XCTAssertEqual(c.verdict, "accepted", c.name)
+                XCTAssertEqual(version, c.version, c.name)
+                XCTAssertEqual(raisedAt.map(String.init), c.r, c.name)
+            case .newer: XCTAssertEqual(c.verdict, "newer", c.name)
+            case .damaged(let says):
+                XCTAssertEqual(c.verdict, "damaged", c.name)
+                XCTAssertEqual(says, c.says, c.name)
+            }
+        }
+        for r in file.repairs { XCTAssertEqual(Marker.repairVersion(says: r.says, saved: r.saved, raises: r.raises), r.write, r.name) }
     }
 
     func testTheSavedFormatOnlyRisesAndAVersion1FileKeepsItsBytes() throws {

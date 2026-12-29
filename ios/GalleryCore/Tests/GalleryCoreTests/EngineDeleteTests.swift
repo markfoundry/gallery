@@ -241,7 +241,10 @@ final class EngineDeleteTests: XCTestCase {
         _ = try engine().run()
         XCTAssertEqual(try CloudState(store: store, stamp: stamp).format, 2, "a v 2 line under a marker of 1")
         let code = CloudCode(raw: Fixtures.fixed("engine delete code", 16))
-        XCTAssertEqual(CloudRepo.markerToWrite(CloudRepo.repoJson(code), code: code, seen: try CloudState(store: store, stamp: stamp).format), CloudRepo.repoJson(code, version: 2))
+        XCTAssertEqual(
+            Marker.toWrite(CloudRepo.repoJson(code), code: code, saved: try CloudState(store: store, stamp: stamp).format, raises: false, writerClockMs: 5),
+            CloudRepo.repoJson(code, version: 2, raisedAt: 5), "the next run's repair raises it from the saved format"
+        )
         source.add("iPhone/IMG_2.jpg#bb", size: 6000)
         bucket.fail = { $0 == "LIST x/" ? S3Error(status: 500, code: nil) : nil }
         world.log.removeAll()
