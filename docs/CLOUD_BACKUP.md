@@ -558,6 +558,22 @@ own tests too, with no app file read: `PackageLogTest` (a `CoreLog` line carries
 `PackageTextTest` (no em or en dash, UK spelling, no part of the phone maker's brand, no person's name) and, in `cloudcore-jdk/`,
 `JdkNetworkGuardTest` (only `JdkTransport` opens a connection, the plain-http hooks stay `internal` and only `LoopbackNet` reaches them).
 
+**A second host** (a desktop tool, a test) makes a run's target the way the app does, through three types in `backup/cloud/Host.kt` and
+`Repository.kt`. `Host` is what the device gives: `keep`, a folder outside every device backup (the secrets, the index journal, the state,
+the saved list, the restore queue, the share files); `cache`, a folder the system may clear (thumbnails, open originals, saved copies);
+`wrap`, the `SecretWrap` that seals the secrets file; `doors`, a `BucketDoors` that makes a new `BucketDoor` for each client, so that a
+cancel closes only that client's connections; `consent`, read when a run is made and asked again by each door before every request; and
+`log`. `Destination` is the place (host, bucket, folder, region); its `targetId`, `cloud:host/bucket/folder`, is the ledger's id and the
+input of the stamp, and never changes. `Repository(host) { destination }` holds no key: `cannotStart()` says why nothing can start from
+what is saved (no destination, no consent, a folder with one of the backup's own names, then secrets that are missing, kept for another
+place or a master key of zeros, in that order), `stamp()` is what the device's records of this key and place are stamped with, and
+`backupTarget(parts, options, stop)` makes a run's target or says why there is none; each loads the secrets, copies what it needs and
+wipes the rest. The host runs the engine itself (`BackupEngine(target, ledger, reader, arrangement).run(sources, control)`, then
+`noteEnd` and `release`), as the app's worker does for a drive too. The names under `keep` and `cache` are fixed (`RepoFiles`, each
+pinned by `RepoFilesTest`): a renamed one would leave a phone's key, journal or queue behind without a word. The app's doors are
+`CloudSession.doors` (the policy of the saved host and bucket, a `BucketGateway`, a `JdkTransport`); a host without `cloudcore-jdk`
+implements `BucketDoor.send` itself and signs with `SigV4.sign`.
+
 ## 11. Limits of version 1, and what is phase 2
 
 - No delete from the bucket. The browser and restore are phase 2 (section 13).
@@ -673,8 +689,8 @@ confirm.
 
 ### 13.1 What was built
 
-- **A read-only session** (`library/CloudReader.kt`, made by `CloudSession.reader` for the screens and by `CloudSession`'s `contentsFor` for a backup
-  run's list of what the bucket holds (13.14), both through `CloudSession.client`, the one place that builds a `BucketGateway`): the saved choices,
+- **A read-only session** (`library/CloudReader.kt`, made by `CloudSession.reader` for the screens and by `Repository`'s `contentsFor` for a backup
+  run's list of what the bucket holds (13.14), both through the app's `CloudSession.doors`, the one place that builds a `BucketGateway`): the saved choices,
   secrets and the v1 reasons not to start, the consent read again before every request, **two tries per request** (`INTERACTIVE_TRIES`: one wait of
   a second or the bucket's `Retry-After`), the repository check once a session (`repo.json` newer than 1 refuses; `k` must open to this phone's
   master key; a missing `k` is a note, never a write), and a close that ends every request and wipes the keys when the screen's (or the run's)
@@ -1410,7 +1426,7 @@ index, the journal and the order of a commit are those of sections 4, 5 and 7. A
 Vault import cut short is not made again (5).
 
 **N.** 3 (`BucketBackupTarget.DEFAULT_UPLOADS`), never more than 4 (`UploadSlots.MAX`, whatever a target asks), and 1 runs the same code one
-file at a time. It is given to the target when a run starts (`CloudSession.target`), and a run keeps the N it started with. **No "Upload speed"
+file at a time. It is given to the target when a run starts (`CloudSession.target`, through `Repository.backupTarget`), and a run keeps the N it started with. **No "Upload speed"
 row is built** (Gentle 1, Balanced 3, Fast 4 were asked for only if small): such a choice belongs with "Only while charging" among the rules a
 new setup keeps, and the line that keeps them is pinned word for word by `CloudSessionWiringTest`, which this change leaves as it was; and a new
 row on the page could not be seen on a phone or an emulator in this round. Either is a small change once the owner wants the row.
