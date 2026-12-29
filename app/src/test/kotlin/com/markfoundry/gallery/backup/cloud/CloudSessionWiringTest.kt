@@ -49,6 +49,8 @@ class CloudSessionWiringTest {
         assertEquals("the key the secrets are sealed with", 1, count(session, "CloudSecrets(File(context.applicationContext.noBackupFilesDir, SECRETS_FILE), KeystoreDeviceKey(KEY_ALIAS))"))
         val made = body(session, "repository")
         assertEquals("the consent the doors ask before every request is the one a run is checked against", 1, count(made, "Host(keep, cache, wrap, doors(consent), consent, AppLog)"))
+        // `doors` there is the parameter (the debug harness gives its own); the phone's are the app's own, CloudSession.doors.
+        assertEquals("the phone's doors are the app's", 1, count(made, "doors: (BucketConsent) -> BucketDoors = ::doors): Repository {"))
         assertEquals("read from the saved choices at each ask", 1, count(made, "BucketConsent { host, bucket -> config().consents(host, bucket) }"))
     }
 
