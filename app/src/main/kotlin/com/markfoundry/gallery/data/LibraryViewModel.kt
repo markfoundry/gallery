@@ -49,6 +49,52 @@ data class ViewerSession(val items: List<MediaItem>, val index: Int, val restore
     fun afterPop(opening: Long): ViewerSession? = takeUnless { it.opening == opening }
 }
 
+/** The app's one viewer session ([LibraryViewModel.viewer]) and the numbers of its openings; the main thread only. */
+class ViewerSessions {
+    private val _session = MutableStateFlow<ViewerSession?>(null)
+    val session: StateFlow<ViewerSession?> = _session.asStateFlow()
+
+    /** True once this process has opened a viewer: a viewer route with no session after that is a closed one, not a restored one. */
+    @Volatile
+    var opened = false
+        private set
+
+    /** The number of the last opening (ViewerSession.opening). */
+    private var openings = 0L
+
+    fun open(items: List<MediaItem>, index: Int, restored: Boolean = false) {
+        if (items.isEmpty()) return
+        opened = true
+        _session.value = ViewerSession(items, index.coerceIn(0, items.lastIndex), restored, opening = ++openings)
+    }
+
+    /**
+     * Another list for the viewer that is open (Undo, a converted copy): it keeps what the open one is, a restored one included.
+     * With no session left it goes to the viewer opened last, the one that asks.
+     */
+    fun replace(items: List<MediaItem>, index: Int) {
+        if (items.isEmpty()) return
+        opened = true
+        _session.value = _session.value?.replaced(items, index) ?: ViewerSession(items, index.coerceIn(0, items.lastIndex), opening = openings)
+    }
+
+    /** A load found items of the session gone (deleted elsewhere): the same viewer over what is left, or none. */
+    fun keepOnly(present: (MediaItem) -> Boolean) {
+        val s = _session.value ?: return
+        val kept = s.items.filter(present)
+        if (kept.size != s.items.size) _session.value = if (kept.isEmpty()) null else s.replaced(kept, s.index)
+    }
+
+    fun close() {
+        _session.value = null
+    }
+
+    /** The viewer route of [opening] was popped (ViewerOwner): its session ends, a newer viewer's stays. */
+    fun end(opening: Long) {
+        _session.update { it?.afterPop(opening) }
+    }
+}
+
 /**
  * [LibraryViewModel.confirmedItems] with the external volumes MediaStore had mounted when the sync that made it read
  * the store (null when it would not say): one value, so whatever compares the two (People, review 1225b P1 1) never
@@ -127,8 +173,8 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     private val _canManage = MutableStateFlow(MediaManage.isGranted(app))
     val canManageMedia: StateFlow<Boolean> = _canManage.asStateFlow()
 
-    private val _viewer = MutableStateFlow<ViewerSession?>(null)
-    val viewer: StateFlow<ViewerSession?> = _viewer.asStateFlow()
+    private val sessions = ViewerSessions()
+    val viewer: StateFlow<ViewerSession?> = sessions.session
 
     private val _syncing = MutableStateFlow(false)
 
@@ -294,11 +340,8 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         _status.value = idleStatus(failed = false)
         // The viewer may be showing something that just disappeared (deleted elsewhere).
-        _viewer.value?.let { s ->
-            val ids = _byId.value
-            val kept = s.items.filter { it.id in ids || it.expiresSec > 0 }
-            if (kept.size != s.items.size) _viewer.value = if (kept.isEmpty()) null else s.replaced(kept, s.index)
-        }
+        val ids = _byId.value
+        sessions.keepOnly { it.id in ids || it.expiresSec > 0 }
         startExifDates()
         return synced.volumes?.let { LibraryStamp.of(access, it) }
     }
@@ -399,38 +442,18 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** True once this process has opened a viewer: a viewer route with no session after that is a closed one, not a restored one. */
-    @Volatile
-    var viewerOpened = false
-        private set
+    /** [ViewerSessions.opened]. */
+    val viewerOpened: Boolean get() = sessions.opened
 
-    /** The number of the last opening (ViewerSession.opening); the main thread only. */
-    private var openings = 0L
+    fun openViewer(items: List<MediaItem>, index: Int, restored: Boolean = false) = sessions.open(items, index, restored)
 
-    fun openViewer(items: List<MediaItem>, index: Int, restored: Boolean = false) {
-        if (items.isEmpty()) return
-        viewerOpened = true
-        _viewer.value = ViewerSession(items, index.coerceIn(0, items.lastIndex), restored, opening = ++openings)
-    }
+    /** [ViewerSessions.replace]. */
+    fun replaceViewer(items: List<MediaItem>, index: Int) = sessions.replace(items, index)
 
-    /**
-     * Another list for the viewer that is open (Undo, a converted copy): it keeps what the open one is, a restored one included.
-     * With no session left it goes to the viewer opened last, the one that asks.
-     */
-    fun replaceViewer(items: List<MediaItem>, index: Int) {
-        if (items.isEmpty()) return
-        viewerOpened = true
-        _viewer.value = _viewer.value?.replaced(items, index) ?: ViewerSession(items, index.coerceIn(0, items.lastIndex), opening = openings)
-    }
+    fun closeViewer() = sessions.close()
 
-    fun closeViewer() {
-        _viewer.value = null
-    }
-
-    /** The viewer route of [opening] was popped (ViewerOwner): its session ends, a newer viewer's stays. */
-    fun endViewer(opening: Long) {
-        _viewer.update { it?.afterPop(opening) }
-    }
+    /** [ViewerSessions.end]. */
+    fun endViewer(opening: Long) = sessions.end(opening)
 
     override fun onCleared() {
         app.contentResolver.unregisterContentObserver(observer)
