@@ -238,4 +238,11 @@ class GridOrderTest {
         val at = pin.find(grid)!!.range.first
         assertTrue(at > grid.indexOf("if (wasAtEnd && plan == null) plan = GridPlan.End") && at < grid.indexOf("if (returning[0]) {"))
     }
+
+    @Test
+    fun theEndContentsHeightOutlivesAVisitElsewhere() {
+        // Review tabs-a P3-5: coming back to Photos, the geometry is built once with the measured height, not a guess first.
+        val grid = SourceScan.code(File(SourceScan.main, "ui/components/MediaGrid.kt"))
+        assertEquals(1, Regex("""var endContentPx by rememberSaveable \{ mutableIntStateOf\(-1\) \}""").findAll(grid).count())
+    }
 }

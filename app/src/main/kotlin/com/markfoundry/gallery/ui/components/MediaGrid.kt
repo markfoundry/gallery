@@ -218,8 +218,9 @@ fun MediaGrid(
     val headerReveal = rememberHeaderReveal() // Dot: headers ripple in once per grid, never while scrolling (7.D1)
     var topPx by remember { mutableIntStateOf(0) }
     // Unknown (-1) until the end content is first laid out: the grid's height stands in, so a scroll to the far end
-    // (the fast scroller's) brings it on screen, where it is measured.
-    var endContentPx by remember { mutableIntStateOf(-1) }
+    // (the fast scroller's) brings it on screen, where it is measured. Kept while the screen is away, so coming back
+    // builds the geometry once, with the height it had.
+    var endContentPx by rememberSaveable { mutableIntStateOf(-1) }
     val corner = rememberUpdatedState(tokens.tileCorner)
     val selectingState = remember(selection) { derivedStateOf { selection.active } }
     val selecting by selectingState
