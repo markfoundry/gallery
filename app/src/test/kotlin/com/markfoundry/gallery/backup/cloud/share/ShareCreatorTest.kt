@@ -292,8 +292,10 @@ class ShareCreatorTest {
         }
         assertTrue("the failed S is wiped", given.single { it.size == 32 }.all { it == 0.toByte() })
         assertEquals("a stray manifest, never named by a link that was shown", setOf("phone/${failed.id.objectName}"), rig.server.objects.keys.filter { it.startsWith("phone/s/") }.toSet())
+        val heads = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
         val made = creator().fallBack(failed, request(listOf(a), Fixed.DAYS_7))
         assertEquals(listOf(failed.id), registrar.cancelled)
+        assertEquals("the failed run's salts are used again", heads, rig.server.requests.count { it.headers["range"] == "bytes=0-23" })
         assertNotEquals(failed.id, made.link.id)
         assertEquals(ShareTier.PRESIGNED, made.link.tier)
         rig.server.presignClockMs = { second + 1000 }
@@ -303,6 +305,52 @@ class ShareCreatorTest {
             fail("a fallback is tier 1")
         } catch (_: IllegalArgumentException) {
         }
+    }
+
+    @Test
+    fun aFallbackNeitherWaitsLongOnTheFailedServiceNorPastAStop() {
+        val a = ShareKit.put(rig, 1)
+        val b = ShareKit.put(rig, 2)
+        registrar.fail = IOException("the service is down")
+        val failed = try {
+            creator().create(request(listOf(a), Fixed.DAYS_7, ShareTier.SERVICE))
+            throw AssertionError("a link was made")
+        } catch (e: ShareRegistrationFailed) {
+            e
+        }
+        val held = java.util.concurrent.CountDownLatch(1)
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        registrar.onCancel = {
+            asked.incrementAndGet()
+            held.await(20, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        try {
+            // A service that does not answer: the link is made and the wait for the cancel ends at its bound.
+            var started = System.nanoTime()
+            val made = creator().fallBack(failed, request(listOf(a), Fixed.DAYS_7))
+            val ms = (System.nanoTime() - started) / 1_000_000
+            assertTrue("$ms ms", ms in ShareCreator.CANCEL_WAIT_MS..ShareCreator.CANCEL_WAIT_MS + 1_500)
+            assertEquals(ShareTier.PRESIGNED, made.link.tier)
+            // A stop already given: no request, no wait, and the cancel is still sent.
+            val before = rig.server.requests.size
+            started = System.nanoTime()
+            failed(OpenWhy.CLOSED) { creator().fallBack(failed, request(listOf(a), Fixed.DAYS_7)) { true } }
+            assertTrue("a stop waited", (System.nanoTime() - started) / 1_000_000 < 500)
+            assertEquals(before, rig.server.requests.size)
+            val deadline = System.nanoTime() + 2_000_000_000
+            while (asked.get() < 2 && System.nanoTime() < deadline) Thread.sleep(10)
+            assertEquals("both cancels were sent", 2, asked.get())
+        } finally {
+            held.countDown()
+        }
+        // Salts of another destination are not used: every header is read again; the items the failed run did not read are read too.
+        registrar.onCancel = {}
+        val other = ShareRegistrationFailed(failed.id, IOException(), failed.salts, "another place")
+        val heads = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
+        creator().fallBack(other, request(listOf(a), Fixed.DAYS_7))
+        assertEquals(heads + 2, rig.server.requests.count { it.headers["range"] == "bytes=0-23" })
+        creator().fallBack(failed, request(listOf(a, b), Fixed.DAYS_7))
+        assertEquals("b alone", heads + 4, rig.server.requests.count { it.headers["range"] == "bytes=0-23" })
     }
 
     @Test
