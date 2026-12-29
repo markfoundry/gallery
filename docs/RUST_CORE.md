@@ -157,7 +157,7 @@ which ends a call in flight (`Gateway` calls `Transport::cancel_all`). Host call
 `CloudWhy` (13 variants, Kotlin `CloudWhy`), `CloudError` (what a bucket call ends in: `Unavailable(CloudWhy)`, `Transient`,
 `Missing`, `BadAnswer`, `Stopped`, `Format(gcb_core::Error)`), `BackupEnd` (with `Cloud(CloudWhy)` and `Refused { needed, free }`),
 `OpenWhy`, `RestoreWhy`, `RestoreRefusal`, `RestoreStatus`, `RestoreNetwork`, plus `ports::NetError` and `ports::PortError`.
-A stream that needs another variant adds it in its own commit with a line here.
+A stream that needs another variant adds it in its own commit with a line here. S3 added `BackupEnd::NoLibraryAccess` (Kotlin has it; a saved ending of it must read back).
 
 ## 5. Threading model
 
