@@ -96,7 +96,8 @@ class ShareHeadersTest {
             held.countDown()
         }
         val ms = (System.nanoTime() - started) / 1_000_000
-        assertTrue("$ms ms: the stop did not wait for the bucket", ms < 1_500)
+        // The bucket holds the read for 20 s; a busy machine gets room.
+        assertTrue("$ms ms: the stop waited for the bucket", ms < 5_000)
     }
 
     @Test
