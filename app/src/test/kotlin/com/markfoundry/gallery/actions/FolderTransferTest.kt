@@ -2,6 +2,7 @@ package com.markfoundry.gallery.actions
 
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.OrganizeFixtures.item
+import com.markfoundry.gallery.ui.albums.AlbumText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -155,6 +156,18 @@ class FolderTransferTest {
         assertEquals(listOf(1L, 2L), port.moved)
         assertTrue(out.stopped)
         assertEquals(2, out.done.size)
+    }
+
+    @Test
+    fun aCancelAfterTheOneDialogWasAllowedSaysHowFarItGot() = runBlocking {
+        // The usual merge path without media management (review b46, P3 7): one dialog, then Cancel part way.
+        val port = FakePort(canManage = false)
+        var seen = 0
+        val out = FolderTransfer(port, Dispatchers.Unconfined).move(items, trips, stop = { seen >= 2 }, progress = { seen = it })
+        assertEquals(listOf(listOf(1L, 2L, 3L, 4L, 5L)), port.dialogs)
+        assertEquals(listOf(1L, 2L), port.moved)
+        assertTrue(out.stopped)
+        assertEquals("Moved 2 of 5 items to Trips", AlbumText.transfer(out, move = true, folder = "Trips"))
     }
 
     @Test
