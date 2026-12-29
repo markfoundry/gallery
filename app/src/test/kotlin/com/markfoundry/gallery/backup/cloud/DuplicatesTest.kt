@@ -329,6 +329,18 @@ class DuplicatesTest {
     }
 
     @Test
+    fun aFileTouchedAfterThePlanWasMadeIsNotHashedForIt() {
+        val a = phone.add(1, size = 1600)
+        engine(skipping()).run(listOf(a))
+        // The plan has b as it was; before its turn its time moves on (same bytes, a's): what is read now is not the plan's file.
+        val b = twin(2, a)
+        phone.edit(2, phone.content(2), b.modifiedMs + 60_000)
+        val r = engine(skipping()).run(listOf(b))
+        assertEquals(0, r.duplicates)
+        assertEquals("it goes as before", 1, r.copied)
+    }
+
+    @Test
     fun aFileWrittenOverBetweenItsHashAndItsUploadNeverVouchesForItsTwin() {
         val a = phone.add(1, size = 3000)
         val b = twin(2, a)

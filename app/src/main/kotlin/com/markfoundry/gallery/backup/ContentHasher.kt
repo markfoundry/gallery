@@ -9,8 +9,8 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * The SHA-256 of a phone's file, read to find a copy already at the destination (docs/DEDUP.md sections 3 and 4): of the bytes the upload would
  * send (with photo-location access the file's own, without it the view with the location blanked), streamed through the caller's buffer and cut
- * short by [hash]'s stop at the next read. A hash is trusted only for the file as the plan has it: the bytes read are exactly the plan's size, and the
- * library gives the plan's size and time and the same generation before and after the read. Kept for this run only (a file that waits for its twin
+ * short by [hash]'s stop at the next read. A hash is trusted only for the file as the plan has it: the bytes read are exactly the plan's size, and
+ * after the read the library gives the plan's size and time, with the generation it gave before the read. Kept for this run only (a file that waits for its twin
  * is not read again), and used again only while the library still gives that size, time and generation; never kept between runs. Each upload hashes
  * on its own thread.
  */
@@ -31,7 +31,7 @@ internal class ContentHasher(private val reader: SourceReader) {
     }
 
     fun hash(s: BackupSource, buffer: ByteArray, stop: () -> Boolean): Result {
-        val before = asPlanned(s) ?: return Result.Unknown
+        val before = reader.stat(s) ?: return Result.Unknown
         known[s.key]?.takeIf { it.generation == before.generation }?.let { return Result.Known(it.sha256) }
         val input = try {
             reader.open(s)
