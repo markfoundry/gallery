@@ -119,7 +119,8 @@ As landed (feat/rust-s3):
   worker's whole run over a bucket: the finish is written for every ending, a run that cannot start included, and a run
   stopped while it ended without the bucket is not counted as one more that could not reach it.
 - An abort of a stale upload refused for the key, the clock or a bucket a 404 names lets the id go, as Kotlin's raw-status
-  `refused`; the client classifies first, so these three reasons are read as a 4xx. A full bucket there still ends the run.
+  `refused`; the client classifies first, so these three reasons are read as a 4xx. A full bucket there still ends the run,
+  as does a 4xx endpoint code (Kotlin lets the id go for both): exact parity needs S1 to carry the status with the class.
 - Interop with `vectors/repo`: a Rust run finds Kotlin's video there and its twin by Kotlin's hash, reads Kotlin's segments
   to the entries Kotlin's merge gives and numbers its own segment after Kotlin's last; for that video it writes Kotlin's id,
   object and thumbnail lengths, a metadata block of the same entry and the same index line. The vector's block is JVM
@@ -135,6 +136,8 @@ Not ported (S3):
   sleeps, a request cut on its way out at the door, `startFile` twice in a row with its one-second wait, the location-blanking
   reader cases of `DuplicatesTest`, a fault thrown by the run's own report, a thread that cannot be made, and the released
   target's key wipe (Rust drops `Zeroizing` keys with the target).
+- Consent withdrawn with three uploads in flight: Kotlin counts at the door that nothing is let through after it; MemBucket
+  cannot tell a request let through just before from one after, so the test allows the uploads in flight one request each.
 - A Kotlin read of a Rust-written bucket: needs gradle.
 
 ### S4, the library reader
