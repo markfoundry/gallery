@@ -30,7 +30,7 @@ internal sealed interface GridPlan {
     /** The start edge: the top, or the newest end for a bottom-up grid. */
     data object Start : GridPlan
 
-    /** The bottom end (a bottom-up grid's start, kept pinned there). */
+    /** A bottom-up grid's newest end, kept pinned there: its last row, or with end content the line above it. */
     data object End : GridPlan
 
     data class To(val target: ScrollTarget) : GridPlan

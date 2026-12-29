@@ -105,8 +105,9 @@ internal class ScrollerMonths(val starts: () -> IntList, val spoken: (itemIndex:
  * Dragging is direct ([LazyGridState.requestScrollToItem] through [geometry]'s prefix sums, so the thumb travels with
  * the content): a bubble names the month ([label]), a year rail fades in along the edge, and each new month ticks.
  * On release the grid lands where [landing] says (the first row of the shown month at the top); with [keepsFarEnd] (end
- * content after the photos) a release at the far end of the track stays there ([GridOrder.staysAtFarEnd]). A BOTTOM_UP
- * [direction] starts at the bottom: the bubble names the row at the bottom edge, next to where the thumb starts.
+ * content after the photos) a TOP_DOWN grid let go at the far end of the track stays there ([GridOrder.staysAtFarEnd];
+ * a BOTTOM_UP grid has its end content past the newest photos, so it lands on them). A BOTTOM_UP [direction] starts
+ * at the bottom: the bubble names the row at the bottom edge, next to where the thumb starts.
  *
  * While the thumb moves, [loads] is paused (design 5.5: the grid may show placeholders during a drag): every frame
  * shows a new page of tiles, and loading each page's thumbnails only to drop them a frame later kept the main thread
