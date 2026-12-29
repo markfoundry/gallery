@@ -281,6 +281,9 @@ object AlbumText {
     /** A folder merge asked while a backup runs: nothing moves. */
     const val MERGE_BACKUP_RUNNING = "A backup is running. Try again when it has finished."
 
+    /** The merge picker once nothing of the same kind is left to merge into. */
+    const val NO_MERGE_TARGET = "No other album to merge into now."
+
     /** A folder merge whose system dialog was declined. */
     const val NOTHING_MOVED = "Nothing moved"
 

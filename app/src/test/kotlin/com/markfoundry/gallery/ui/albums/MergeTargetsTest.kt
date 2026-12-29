@@ -141,6 +141,7 @@ class MergeTargetsTest {
         assertEquals("Merged Goa into Family", AlbumText.merged("Goa", "Family"))
         assertEquals("Family is no longer here. Nothing changed.", AlbumText.mergeGone("Family"))
         assertEquals("Merge into another album", AlbumText.MERGE)
+        assertEquals("No other album to merge into now.", AlbumText.NO_MERGE_TARGET)
     }
 
     @Test
