@@ -278,9 +278,13 @@ pub trait Store: Send + Sync {
     fn read(&self, name: String) -> Result<Option<Vec<u8>>, PortError>;
     /// At most `len` bytes from `offset` (fewer at the end): the caches read a chunk without the whole file.
     fn read_range(&self, name: String, offset: u64, len: u64) -> Result<Option<Vec<u8>>, PortError>;
+    /// **Contract:** `name` holds `bytes` whole, atomically and durably once this answers `Ok` (Kotlin `writeSynced`: written
+    /// beside, synced, then renamed over): a crash after it leaves the new bytes, before it the old ones, never a mix. The
+    /// restore queue's steps rely on it.
     fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError>;
     /// Adds to the end (the journal): one call is written whole or not at all.
     fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError>;
+    /// A name that is not there is no error.
     fn delete(&self, name: String) -> Result<(), PortError>;
     /// Every name that starts with `prefix`, in no order.
     fn list(&self, prefix: String) -> Result<Vec<StoreEntry>, PortError>;
@@ -506,7 +510,10 @@ pub trait PhoneSide: Send + Sync {
         let _ = uri;
         Err(PortError::Failed { what: "no restore".to_owned() })
     }
-    /// Removes the hidden row of `uri` (one of the restore's own); a row gone already is fine.
+    /// Removes the hidden row of `uri` (one of the restore's own); a row gone already is fine. **Contract:** only a hidden
+    /// row of this app is ever deleted. A row that is shown (published, a file the user can see) or another app's is refused
+    /// with an error and stays, as Android's `AndroidRestorePhone.delete` does: Clear and Stop using pass the addresses of
+    /// restored files too.
     fn delete(&self, uri: String) -> Result<(), PortError> {
         let _ = uri;
         Ok(())
