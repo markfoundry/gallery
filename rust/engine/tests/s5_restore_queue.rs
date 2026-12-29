@@ -257,13 +257,50 @@ impl Store for Held {
     fn free_bytes(&self) -> u64 {
         u64::MAX
     }
-    fn locate(&self, _: String) -> Option<String> {
-        None
+    fn locate(&self, name: String) -> Option<String> {
+        Some(format!("/data/keep/{name}"))
+    }
+}
+
+/// Another store object of the same folder (the screen's, beside the worker's): the same addresses.
+struct Card {
+    inner: Arc<MemStore>,
+    events: Arc<Mutex<Vec<String>>>,
+}
+
+impl Store for Card {
+    fn read(&self, name: String) -> Result<Option<Vec<u8>>, PortError> {
+        self.inner.read(name)
+    }
+    fn read_range(&self, name: String, offset: u64, len: u64) -> Result<Option<Vec<u8>>, PortError> {
+        self.inner.read_range(name, offset, len)
+    }
+    fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError> {
+        self.events.lock().unwrap().push("card in".into());
+        self.inner.replace(name, bytes)
+    }
+    fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), PortError> {
+        self.inner.append(name, bytes)
+    }
+    fn delete(&self, name: String) -> Result<(), PortError> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: String) -> Result<Vec<StoreEntry>, PortError> {
+        self.inner.list(prefix)
+    }
+    fn touch(&self, name: String) -> Result<(), PortError> {
+        self.inner.touch(name)
+    }
+    fn free_bytes(&self) -> u64 {
+        u64::MAX
+    }
+    fn locate(&self, name: String) -> Option<String> {
+        Some(format!("/data/keep/{name}"))
     }
 }
 
 #[test]
-fn two_queue_objects_of_one_store_never_interleave_a_look_and_a_save() {
+fn two_queue_objects_of_one_file_never_interleave_a_look_and_a_save() {
     let inner = Arc::new(MemStore::new());
     queue(&inner).begin(&items(&[(1, 10)]), false).unwrap();
     let (in_tx, in_rx) = mpsc::channel();
@@ -271,8 +308,9 @@ fn two_queue_objects_of_one_store_never_interleave_a_look_and_a_save() {
     let events = Arc::new(Mutex::new(Vec::new()));
     let store: Arc<dyn Store> = Arc::new(Held { inner: inner.clone(), entered: Mutex::new(Some(in_tx)), go: Mutex::new(Some(go_rx)), events: events.clone() });
     // The worker's queue holds the store (its save is slow); the card's Stop, on another object of the same store, waits.
-    let worker = RestoreQueueFile::new(store.clone(), Some(stamp()));
-    let card = RestoreQueueFile::new(store, None);
+    let worker = RestoreQueueFile::new(store, Some(stamp()));
+    // Another store object of the same folder: the lock is the file's, not the object's.
+    let card = RestoreQueueFile::new(Arc::new(Card { inner: inner.clone(), events: events.clone() }), None);
     let a = std::thread::spawn(move || worker.pause(RestoreStatus::PausedNetwork, None).unwrap());
     in_rx.recv().unwrap();
     let b = std::thread::spawn(move || card.stop().unwrap());

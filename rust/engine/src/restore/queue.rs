@@ -10,6 +10,7 @@
 use crate::error::{CloudWhy, RestoreStatus, RestoreWhy};
 use crate::ports::{PortError, PublishedRow, Store};
 use crate::restore::job::RestoreState;
+use crate::share::org_json::string as put_str;
 use gcb_core::json::{self, Value};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -284,10 +285,15 @@ impl RestoreQueueFile {
     }
 }
 
-/// One lock per store, shared by every queue object over it (Kotlin's lock per file path).
+/// One lock per queue file, shared by every queue object over it (Kotlin's lock per file path): by the address the store
+/// gives the file, so two `Store` objects of one folder (a host's worker and its screen) share it; by the store object when
+/// it has no addresses.
 fn lock_of(keep: &Arc<dyn Store>) -> Arc<Mutex<()>> {
-    static LOCKS: OnceLock<Mutex<HashMap<usize, Arc<Mutex<()>>>>> = OnceLock::new();
-    let key = Arc::as_ptr(keep) as *const () as usize;
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = match keep.locate(FILE_NAME.to_owned()) {
+        Some(path) => format!("file:{path}"),
+        None => format!("store:{:x}", Arc::as_ptr(keep) as *const () as usize),
+    };
     let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(PoisonError::into_inner);
     locks.entry(key).or_default().clone()
 }
@@ -352,30 +358,6 @@ fn to_json(d: &QueueData, stamped: &str) -> String {
     }
     o.push_str("]}");
     o
-}
-
-/// A string as Android's org.json writes it (`JSONStringer`): `"`, `\` and `/` escaped, the short escapes, other control
-/// characters as `\u00xx`.
-pub(crate) fn put_str(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' | '\\' | '/' => {
-                out.push('\\');
-                out.push(c);
-            }
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) <= 0x1f => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
 }
 
 fn int(v: &Value, key: &str) -> Option<i64> {

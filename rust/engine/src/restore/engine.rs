@@ -159,6 +159,13 @@ impl Running for RunFlag {
     }
 }
 
+/// The process's one backup flag (Kotlin `BackupRunning.global`): a restore run enters it, and the backup engine must enter
+/// the same one for the length of a run, so the two never go together (owner decision 8).
+pub fn process_running() -> Arc<RunFlag> {
+    static ONE: std::sync::OnceLock<Arc<RunFlag>> = std::sync::OnceLock::new();
+    ONE.get_or_init(Default::default).clone()
+}
+
 /// Why a run is asked to end now (Kotlin `RestoreStop`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestoreStop {
