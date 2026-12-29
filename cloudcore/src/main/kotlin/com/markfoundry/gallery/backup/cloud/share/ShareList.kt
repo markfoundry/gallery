@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup.cloud.share
 
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.Gcm
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.Utf8
 import com.markfoundry.gallery.backup.cloud.hkdfSha256
 import java.io.File
@@ -13,7 +14,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /** The list of links is there and cannot be read: nothing is added to it (it is kept for the owner to decide). */
-class ShareListUnreadable : IOException("the list of links cannot be read")
+internal class ShareListUnreadable : IOException("the list of links cannot be read")
 
 /**
  * The phone's list of the links it made (`no_backup/cloud-shares.json`, docs/WEB_SHARING.md section 7): one file **sealed** with a key made from the master
@@ -25,7 +26,7 @@ class ShareListUnreadable : IOException("the list of links cannot be read")
  * not known, [add] refuses ([ShareListUnreadable]), and only [startOver] (the owner's choice) removes it. [sync] makes a write durable (a test interrupts
  * it there). One instance a file: the list is read once and kept, under this instance's lock.
  */
-class ShareList(
+class ShareList @SealedBucketInternal constructor(
     private val file: File,
     private val keys: CloudKeys,
     stamp: String,
@@ -49,6 +50,7 @@ class ShareList(
 
     /** Adds [record]; [ShareListUnreadable] when the file there cannot be read, which is kept as it is. */
     @Synchronized
+    @SealedBucketInternal
     fun add(record: ShareRecord) {
         val list = loaded()
         if (damaged) throw ShareListUnreadable()

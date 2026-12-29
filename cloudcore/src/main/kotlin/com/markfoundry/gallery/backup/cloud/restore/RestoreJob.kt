@@ -15,19 +15,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 
-/** What one run reads from, closed with the scope it was opened in: the bucket, its list and the id a backup gives a library file, under the destination's stamp. */
-class RestoreSession(
+/**
+ * What one run reads from, closed with the scope it was opened in: the bucket, its list and the id a backup gives a library file, under the destination's
+ * stamp. Only the package opens one ([RestoreJob.open]); a host reads its [stamp] and [targetId] and hands it back to the job.
+ */
+class RestoreSession internal constructor(
     val stamp: String,
     val targetId: String,
-    val bucket: BucketReader,
+    internal val bucket: BucketReader,
     list: () -> RestoreList,
-    val idOf: (BackupSource) -> String,
+    internal val idOf: (BackupSource) -> String,
 ) {
-    val list: RestoreList by lazy(list)
+    internal val list: RestoreList by lazy(list)
 }
 
 sealed interface RestoreOpen {
-    class Ready(val session: RestoreSession) : RestoreOpen
+    class Ready internal constructor(val session: RestoreSession) : RestoreOpen
 
     /** [why] null: the saved files could not be read now (a pause, not a refusal). */
     class Cannot(val why: CloudWhy?) : RestoreOpen

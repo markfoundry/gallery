@@ -8,6 +8,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFailure
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.CoreLog
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.library.BucketReads
 import com.markfoundry.gallery.backup.cloud.library.ChunkedObject
 import com.markfoundry.gallery.backup.cloud.library.CloudChunks
@@ -41,6 +42,7 @@ interface BucketReader {
 }
 
 /** The real [BucketReader]: [CloudChunks] over a read-only session of its own (the restore worker's, never a screen's). It holds no way to write. */
+@SealedBucketInternal
 class ChunkBucket(private val reader: CloudReader, private val reads: BucketReads = reader.reads) : BucketReader {
     override fun check() = reader.check()
 

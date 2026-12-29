@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.restore
 
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
@@ -89,7 +90,7 @@ data class QueueData(
 }
 
 /** The queue file is gone (Clear, Stop using removed it): a save does not make it again. */
-class QueueGone : IOException("the restore queue was removed")
+internal class QueueGone : IOException("the restore queue was removed")
 
 /**
  * The durable restore queue, `no_backup/cloud-restore.json` (design 2 and 4): object ids, each item's step, its pending row's Uri and the

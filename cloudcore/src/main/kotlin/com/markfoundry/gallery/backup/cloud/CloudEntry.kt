@@ -235,6 +235,7 @@ data class CloudEntry(
 }
 
 /** The repository's own objects: `repo.json`, the key object `k` and the code-derived check (docs/CLOUD_BACKUP.md sections 2 and 6). */
+@SealedBucketInternal
 object CloudRepo {
     private val b64 = Base64.getUrlEncoder().withoutPadding()
 

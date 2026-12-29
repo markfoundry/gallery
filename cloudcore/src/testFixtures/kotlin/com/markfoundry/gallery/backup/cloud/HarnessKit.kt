@@ -1,6 +1,12 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.backup.cloud.library.ChunkedObject
+import com.markfoundry.gallery.backup.cloud.restore.BucketReader
+import com.markfoundry.gallery.backup.cloud.restore.RestoreList
+import com.markfoundry.gallery.backup.cloud.restore.RestoreOpen
+import com.markfoundry.gallery.backup.cloud.restore.RestoreSession
+import com.markfoundry.gallery.domain.BackupSource
+import java.io.OutputStream
 import javax.crypto.Cipher
 
 /**
@@ -10,6 +16,48 @@ import javax.crypto.Cipher
 object HarnessKit {
     /** A new random recovery code, for a harness that seeds a bucket of its own (a host is to get one through [SetupAttempt.newKeys]). */
     fun newCode(): CloudCode = CloudCode.generate()
+
+    /**
+     * An opened restore session over a harness's own [bucket], for `RestoreWiring.open` (a host's sessions are the package's own, [RestoreSession] has no
+     * public constructor): its list names an id through [entryOf], null when the list does not name it.
+     */
+    fun restoreOpen(stamp: String, targetId: String, bucket: BucketReader, entryOf: (String) -> CloudEntry?, idOf: (BackupSource) -> String): RestoreOpen =
+        RestoreOpen.Ready(RestoreSession(stamp, targetId, bucket, { RestoreList { entryOf(it) } }, idOf))
+
+    /** A new random master key, for a harness that seeds a bucket of its own ([CloudRepo.newMaster]). The caller wipes it. */
+    fun newMaster(): ByteArray = CloudRepo.newMaster()
+
+    /** The bucket's `repo.json` for [code] ([CloudRepo.repoJson]). */
+    fun repoJson(code: CloudCode): ByteArray = CloudRepo.repoJson(code)
+
+    /** The key object `k`: [master] sealed under [code] ([CloudRepo.wrapMaster]). */
+    fun wrapMaster(code: CloudCode, master: ByteArray): ByteArray = CloudRepo.wrapMaster(code, master)
+
+    /** [bytes] as lower-case hex ([CloudKeys.hex]), the way the format names an object. */
+    fun hex(bytes: ByteArray): String = CloudKeys.hex(bytes)
+
+    /** The bytes of an id written as hex, or null when [text] is not one ([CloudKeys.fromHex]). */
+    fun fromHex(text: String): ByteArray? = CloudKeys.fromHex(text)
+
+    /** The ids a backup gives a library file under [master] (from its key, size and modified time, [CloudKeys.id]), as hex. */
+    fun idsOf(master: ByteArray): (sourceKey: String, size: Long, modifiedMs: Long) -> String {
+        val keys = CloudKeys(master)
+        return { sourceKey, size, modifiedMs -> CloudKeys.hex(keys.id(sourceKey, size, modifiedMs)) }
+    }
+
+    /** The original of [entry] sealed as a run seals it ([CloudFormat.fresh], its metadata block, [SealingOutputStream]), written to [out]. */
+    fun sealOriginal(out: OutputStream, master: ByteArray, entry: CloudEntry, plain: ByteArray) {
+        val id = checkNotNull(CloudKeys.fromHex(entry.id)) { "an entry's id is hex" }
+        val fresh = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
+        val block = CloudFormat.sealMeta(master, id, fresh.header, entry.blockJson())
+        SealingOutputStream(out, fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), plain.size.toLong()).apply {
+            write(plain)
+            finishStream()
+        }
+    }
+
+    /** The id an index segment named [nameHex] is sealed under, or null for a name that is not one ([CloudIndex.segmentId]). */
+    fun segmentId(nameHex: String): ByteArray? = CloudIndex.segmentId(nameHex)
 
     /** The key of one object from the master key and the salt of its header ([CloudFormat.objectKey]). The caller wipes it. */
     fun objectKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray = CloudFormat.objectKey(ikm, kind, id, salt)

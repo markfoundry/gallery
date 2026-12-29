@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CoreLog
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -21,6 +22,7 @@ import org.json.JSONObject
  * here is a secret or a name of a photo. Writes go beside under a name of their own (two caches of one process, the screen's and a restore's, share the
  * folder), are made durable, then renamed in place: a kill leaves the old file or the new one.
  */
+@SealedBucketInternal
 class SegmentCache(
     /** `no_backup/cloud-library`. */
     private val root: File,

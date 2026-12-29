@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup.cloud.restore
 
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.Fingerprint
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.library.PhonePlace
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSource
@@ -34,6 +35,7 @@ sealed interface Found {
 }
 
 /** Which tier found a match (design 3.4). */
+@SealedBucketInternal
 enum class How {
     /** A ledger row of this destination names the object, and its file is in the library with the row's size and modified time. */
     LEDGER,
@@ -56,6 +58,7 @@ enum class How {
  * choose and order the rows that are read. Every doubt (the cap, a row that keeps changing, a read that fails) ends as [Found.NotHere], so a
  * file is restored rather than skipped; a phone that cannot tell at all is [Found.CannotTell].
  */
+@SealedBucketInternal
 class LocalMatch(
     private val phone: PhoneSide,
     /** This destination's ledger rows (`BackupLedger.records(targetId)`), as they are when the restore starts. */

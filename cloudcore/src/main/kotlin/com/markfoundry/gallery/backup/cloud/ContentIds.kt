@@ -5,6 +5,7 @@ package com.markfoundry.gallery.backup.cloud
  * that holds them, and its size. Packed and sorted by hash, then id (72 bytes an entry: 100,000 files are about 7 MB), and read-only once
  * built, so the uploads of a run share it. An entry the index has no hash for is never added, so it never matches.
  */
+@SealedBucketInternal
 class ContentIds private constructor(private val shas: ByteArray, private val ids: ByteArray, private val sizes: LongArray) {
     val size: Int get() = sizes.size
 

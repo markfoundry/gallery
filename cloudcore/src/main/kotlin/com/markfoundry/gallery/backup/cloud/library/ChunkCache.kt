@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import java.io.File
 
 /**
@@ -9,6 +10,7 @@ import java.io.File
  * decrypted chunks are in memory only ([CloudOriginals]); what is kept to open again is sealed ([SealedStore]). [sweepOnce] deletes what a killed
  * process left (app start, and before a process's first folder in any case); [sweep] deletes every such folder (Stop using).
  */
+@SealedBucketInternal
 object ChunkCache {
     /** The folder under the app's cache that holds what is open now. */
     const val DIR = "cloud-open"

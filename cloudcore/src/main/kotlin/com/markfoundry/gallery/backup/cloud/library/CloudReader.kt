@@ -32,6 +32,7 @@ enum class Link { UNMETERED, METERED, NONE }
  * change the bucket. What the bucket or the network said comes out already classified ([CloudErrors.classify]): a [CloudFailure] for a refusal (the key,
  * the consent, no such bucket, the clock), an [InterruptedIOException] for a stop or a closed reader, and any other [IOException] as it was.
  */
+@SealedBucketInternal
 class BucketReads internal constructor(private val s3: S3Client, private val cancelled: (BucketReads) -> Unit = {}) {
     fun list(name: String, maxKeys: Int = 1000, token: String? = null): S3Client.Page = guard { s3.list(name, maxKeys, token) }
 
@@ -71,7 +72,7 @@ class BucketReads internal constructor(private val s3: S3Client, private val can
  * [close] (leaving the screen; [closeWith] ties it to a coroutine) ends every request at once and for good, and wipes the keys and the code.
  * Keys are only used inside [withKeys] / [withMaster], which a close waits for, so a key is never read while it is being wiped.
  */
-class CloudReader(
+class CloudReader @SealedBucketInternal constructor(
     /** A new client of the destination that asks `stop` before each request and wait, with that many tries. */
     private val makeClient: (stop: () -> Boolean, maxTries: Int) -> S3Client,
     private val keys: CloudKeys,
@@ -200,6 +201,7 @@ class CloudReader(
     }
 
     /** [block] with a copy of the master key, wiped after. As [withKeys]. */
+    @SealedBucketInternal
     fun <T> withMaster(block: (ByteArray) -> T): T = withKeys { k ->
         val master = k.master()
         try {
@@ -233,11 +235,19 @@ class CloudReader(
     }
 
     private fun release() {
-        reads.cancel()
-        for (r in extra) r.cancel()
-        lock.write {
-            keys.wipe()
-            code.wipe()
+        try {
+            // A client whose cancel throws (a host's own transport) stops neither the other clients' cancels nor the wipe.
+            for (r in listOf(reads) + extra) {
+                try {
+                    r.cancel()
+                } catch (_: RuntimeException) {
+                }
+            }
+        } finally {
+            lock.write {
+                keys.wipe()
+                code.wipe()
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.library.PackedRows.Companion.ID
 import com.markfoundry.gallery.backup.cloud.library.PackedRows.Companion.LOST
 import com.markfoundry.gallery.backup.cloud.library.PackedRows.Companion.PRIVATE
@@ -8,6 +9,7 @@ import com.markfoundry.gallery.backup.cloud.library.PackedRows.Companion.THUMB
 import com.markfoundry.gallery.backup.cloud.library.PackedRows.Companion.VIDEO
 
 /** What reading the index found, as [com.markfoundry.gallery.backup.cloud.IndexRead] counts it (gaps as a number: a segment that says it is number 2 billion is no list of them). */
+@SealedBucketInternal
 class IndexStats(
     /** Segments listed in the bucket, strays included. */
     val segments: Int,

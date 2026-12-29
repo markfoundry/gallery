@@ -1,3 +1,5 @@
+@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+
 package com.markfoundry.gallery.backup.cloud.library
 
 import android.content.Context
@@ -54,43 +56,43 @@ class CloudCachesTest {
     fun forgettingRemovesEveryFolderAndNothingElseOfTheCacheAndAVideoStillOpenWritesNothingBack() {
         val cache = tmp.newFolder("cache")
         val c = contextOver(cache)
-        File(CloudCaches.thumbsRoot(c), "stamp/" + "a".repeat(64)).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
-        File(CloudCaches.openRoot(c), "b".repeat(32) + "/0").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
+        File(File(c.cacheDir, "cloud-thumbs"), "stamp/" + "a".repeat(64)).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
+        File(File(c.cacheDir, "cloud-open"), "b".repeat(32) + "/0").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
         val other = File(cache, "share/x.jpg").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(3)) }
         // A session's store with an object open (a video playing) while Stop using runs.
-        val live = SealedStore.of(CloudCaches.mediaRoot(c), stamp, { CachePolicy.DEFAULT_CAP }, { Long.MAX_VALUE / 4 })
+        val live = SealedStore.of(File(c.cacheDir, "cloud-media"), stamp, { CachePolicy.DEFAULT_CAP }, { Long.MAX_VALUE / 4 })
         val length = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 10)
         assertTrue(live.putHead(id(1), ByteArray(CloudChunks.HEAD), length, 0))
         val lease = live.open(id(1))
         CloudSession.phoneRepository(c).forgetLocal(FakeRestorePhone())
-        assertFalse(CloudCaches.thumbsRoot(c).exists())
-        assertFalse(CloudCaches.openRoot(c).exists())
-        assertFalse(CloudCaches.mediaRoot(c).exists())
+        assertFalse(File(c.cacheDir, "cloud-thumbs").exists())
+        assertFalse(File(c.cacheDir, "cloud-open").exists())
+        assertFalse(File(c.cacheDir, "cloud-media").exists())
         assertTrue("another cache of the app stays", other.isFile)
         // The video closes after: no index of the forgotten destination comes back, and nothing more is kept by that store.
         lease.close()
         assertFalse(live.putHead(id(2), ByteArray(CloudChunks.HEAD), length, 0))
-        assertFalse("nothing of the forgotten destination is written again", CloudCaches.mediaRoot(c).exists())
-        assertFalse("the next session has a store of its own", live === SealedStore.of(CloudCaches.mediaRoot(c), stamp, { 0 }, { 0 }))
+        assertFalse("nothing of the forgotten destination is written again", File(c.cacheDir, "cloud-media").exists())
+        assertFalse("the next session has a store of its own", live === SealedStore.of(File(c.cacheDir, "cloud-media"), stamp, { 0 }, { 0 }))
     }
 
     @Test
     fun theStartSweepDeletesWhatAKilledProcessLeftOpen() {
         val cache = tmp.newFolder("cache")
         val c = contextOver(cache)
-        val left = File(CloudCaches.openRoot(c), "c".repeat(32) + "/0").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
+        val left = File(File(c.cacheDir, "cloud-open"), "c".repeat(32) + "/0").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
         val now = System.currentTimeMillis()
-        saved(CloudCaches.mediaRoot(c), 2)
-        saved(CloudCaches.mediaRoot(c), 1)
-        lastOpened(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
-        val old = File(CloudCaches.mediaRoot(c), "$stamp/${id(1)}")
+        saved(File(c.cacheDir, "cloud-media"), 2)
+        saved(File(c.cacheDir, "cloud-media"), 1)
+        lastOpened(File(c.cacheDir, "cloud-media"), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
+        val old = File(File(c.cacheDir, "cloud-media"), "$stamp/${id(1)}")
         assertTrue(old.isFile)
         CloudCaches.sweepAtStart(c)
         val until = System.currentTimeMillis() + 5_000
         while ((left.exists() || old.exists()) && System.currentTimeMillis() < until) Thread.sleep(20)
         assertFalse("what was left open is gone", left.exists())
         assertFalse("a saved copy past its day is gone", old.exists())
-        assertTrue("one opened today stays", File(CloudCaches.mediaRoot(c), "$stamp/${id(2)}").isFile)
+        assertTrue("one opened today stays", File(File(c.cacheDir, "cloud-media"), "$stamp/${id(2)}").isFile)
         // App start sweeps on a thread of its own, never on the main one.
         val app = SourceScan.code(SourceScan.files().first { it.first == "GalleryApp.kt" }.second)
         val create = app.substring(app.indexOf("override fun onCreate()"), app.indexOf("override fun onTrimMemory("))
@@ -110,7 +112,7 @@ class CloudCachesTest {
         // A sweep an earlier test started (or an app start) ends first: this test owns the one at a time.
         assertTrue(CloudCaches.awaitSweep(10_000))
         val c = contextOver(tmp.newFolder("cache"))
-        val media = CloudCaches.mediaRoot(c)
+        val media = File(c.cacheDir, "cloud-media")
         saved(media, 2)
         saved(media, 1)
         lastOpened(media, 1, System.currentTimeMillis() - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
@@ -156,19 +158,19 @@ class CloudCachesTest {
         try {
             assertEquals(CachePolicy.capOrDefault(before), CloudCaches.capBytes(c))
             val now = System.currentTimeMillis()
-            saved(CloudCaches.mediaRoot(c), 2)
-            saved(CloudCaches.mediaRoot(c), 1)
-            lastOpened(CloudCaches.mediaRoot(c), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
+            saved(File(c.cacheDir, "cloud-media"), 2)
+            saved(File(c.cacheDir, "cloud-media"), 1)
+            lastOpened(File(c.cacheDir, "cloud-media"), 1, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS)
             // A copy past its day under a stamp no count has looked at: a new cap sweeps it at once.
             val later = "d".repeat(64)
-            saved(CloudCaches.mediaRoot(c), 4, later)
-            lastOpened(CloudCaches.mediaRoot(c), 4, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS, later)
+            saved(File(c.cacheDir, "cloud-media"), 4, later)
+            lastOpened(File(c.cacheDir, "cloud-media"), 4, now - CachePolicy.DAY_MS - CachePolicy.HOUR_MS, later)
             CloudCaches.setCapBytes(c, 5 * CachePolicy.GB)
-            assertFalse("a new cap sweeps at once: the copy past its day went", File(CloudCaches.mediaRoot(c), "$later/${id(4)}").exists())
+            assertFalse("a new cap sweeps at once: the copy past its day went", File(File(c.cacheDir, "cloud-media"), "$later/${id(4)}").exists())
             assertEquals(5 * CachePolicy.GB, config.flow.value.savedCapBytes)
             assertEquals(5 * CachePolicy.GB, CloudCaches.capBytes(c))
-            assertFalse("and so did the one of the destination in use", File(CloudCaches.mediaRoot(c), "$stamp/${id(1)}").exists())
-            assertTrue("a copy within its day stays", File(CloudCaches.mediaRoot(c), "$stamp/${id(2)}").isFile)
+            assertFalse("and so did the one of the destination in use", File(File(c.cacheDir, "cloud-media"), "$stamp/${id(1)}").exists())
+            assertTrue("a copy within its day stays", File(File(c.cacheDir, "cloud-media"), "$stamp/${id(2)}").isFile)
             for (bad in listOf(0L, -1L, 3 * CachePolicy.GB, 11 * CachePolicy.GB)) {
                 try {
                     CloudCaches.setCapBytes(c, bad)

@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.library.CachePolicy
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.backup.cloud.library.SavedCopies as SavedCounts
@@ -85,11 +86,7 @@ object SavedCopies {
      * "Clear saved copies" with no visit of the library (the Back up page): the saved list, the saved thumbnails and the copies of what was opened go,
      * as the library's own Clear does. Blocking: off the main thread.
      */
-    fun clearAll(context: Context) {
-        val parts = phoneLibraryParts(context)
-        parts.forgetSaved()
-        parts.clearSavedCopies()
-    }
+    fun clearAll(context: Context) = CloudSession.phoneRepository(context).clearSaved()
 }
 
 /** The counts and the cap, read off the main thread again whenever [version] changes; null until read. */

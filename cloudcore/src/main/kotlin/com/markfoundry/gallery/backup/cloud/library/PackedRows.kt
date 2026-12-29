@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 
 /**
  * The list of the bucket as compact columns (design section 3.1, step 6): **no object per row**. An id is its 32 bytes in one array; the dates, sizes, pixel sizes
@@ -12,6 +13,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
  * Sorted by date taken, newest first, rows without a date (0) last, and by id inside a date, so the order does not depend on the order segments were read in.
  * One row is one file: the entries that share a folder and a name are folded under the newest ([olderCount]).
  */
+@SealedBucketInternal
 class PackedRows internal constructor(
     override val size: Int,
     override val entryCount: Int,

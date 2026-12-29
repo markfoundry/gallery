@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudUnavailable
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.restore.RestoreList
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -18,6 +19,7 @@ import kotlinx.coroutines.runBlocking
  * for the network ([ListUnreachable]: none, mobile data not allowed, the bucket did not answer) pauses the run for the network; a closed session
  * throws [InterruptedIOException] (the run's stop). Blocking: the run's thread.
  */
+@SealedBucketInternal
 class LibraryRestoreList(
     private val index: LibraryIndex,
     /** Mobile data was allowed for this restore (the queue's own flag): the list may be read on it then, as the files are. */
@@ -51,4 +53,5 @@ class LibraryRestoreList(
 }
 
 /** The bucket's list cannot be had now for the network ([why]: [OpenWhy.OFFLINE], [OpenWhy.NEEDS_METERED] or [OpenWhy.UNREACHABLE]): a restore pauses for the network. */
+@SealedBucketInternal
 class ListUnreachable(val why: OpenWhy) : IOException("the list of the bucket cannot be had now: $why")

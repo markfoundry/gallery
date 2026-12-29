@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.share
 
 import com.markfoundry.gallery.backup.cloud.CoreLog
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.StrictJson
 import com.markfoundry.gallery.backup.cloud.Utf8
 import com.markfoundry.gallery.net.NetError
@@ -57,7 +58,7 @@ class ServiceFailed(val why: ServiceWhy) : IOException("the share service did no
  * answer was lost would come back as "exists", so the caller decides (a new id, or a tier 1 link). Logs say the call and the status only, never the token,
  * an id or a key ([log] is the app's log; the tests read it).
  */
-class ServiceRegistrar(private val gateway: ShareDoor, private val log: CoreLog = CoreLog.None) : ShareRegistrar {
+class ServiceRegistrar @SealedBucketInternal constructor(private val gateway: ShareDoor, private val log: CoreLog = CoreLog.None) : ShareRegistrar {
     override val host: String get() = gateway.host
 
     /** Ends the call that is waiting (Stop, Back) and refuses the ones after it. */

@@ -6,31 +6,10 @@ import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.LibraryHost
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
-import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
-import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
-import com.markfoundry.gallery.backup.cloud.library.LibraryParts
-import com.markfoundry.gallery.backup.cloud.library.LibraryRestoreList
-import com.markfoundry.gallery.backup.cloud.library.SegmentCache
+import com.markfoundry.gallery.backup.cloud.library.LibraryVisit
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
-import com.markfoundry.gallery.backup.cloud.restore.RestoreList
-import com.markfoundry.gallery.backup.cloud.restore.RestoreQueueFile
-import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.data.PrivateFoldersStore
-import com.markfoundry.gallery.log.AppLog
-import java.io.File
-
-/**
- * The restore run's list (`RestoreWiring.list`, set at app start): the library's index over the run's own session and the saved list of its
- * destination (`no_backup/cloud-library`, measured against that folder's own free space), read on mobile data only when this restore allowed it.
- * Reads the queue file: the run's thread.
- */
-fun workerRestoreList(context: Context, reader: CloudReader): RestoreList {
-    val allowMetered = RestoreQueueFile(RestoreScheduler.queueFile(context), reader.stamp).load()?.allowMetered == true
-    val dir = context.applicationContext.noBackupFilesDir
-    val segments = SegmentCache(File(dir, SegmentCache.ROOT), reader.stamp, AppLog) { dir.usableSpace }
-    return LibraryRestoreList(LibraryIndex(reader, segments, log = AppLog), allowMetered)
-}
 
 /**
  * What a visit of the cloud library needs of this phone: the network now, its media library, the backup ledger (asked for at its first question: a
@@ -50,5 +29,5 @@ fun phoneLibraryHost(context: Context): LibraryHost {
     )
 }
 
-/** The phone's own parts of a visit: the package's (`Repository.libraryParts`) over the saved choices and secrets, this phone's caches and [phoneLibraryHost]. */
-fun phoneLibraryParts(context: Context): LibraryParts = CloudSession.phoneRepository(context).libraryParts(phoneLibraryHost(context))
+/** The phone's own visit: the package's ([com.markfoundry.gallery.backup.cloud.Repository.library]) over the saved choices and secrets, this phone's caches and [phoneLibraryHost]. */
+fun phoneLibraryVisit(context: Context): LibraryVisit = CloudSession.phoneRepository(context).library(phoneLibraryHost(context))

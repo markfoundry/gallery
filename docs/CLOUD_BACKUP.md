@@ -551,10 +551,35 @@ its internals goes through `ShareCoreKit` (core fixtures); `ShareKit` (jdk fixtu
 share as the viewer does. The same two guards keep both out of the app's main code.
 
 What a host app may call is what the two modules make public without `@SealedBucketInternal`: [PACKAGE_API.md](PACKAGE_API.md) lists it,
-made from the sources by `tools/package-api/package_api.py`. The marker holds back what only the package uses across its own modules
-(the cloud copy of AES-GCM and HKDF, `CloudSeal`, the metadata block's seal, the chunk primitives, a reader's keys, the strict UTF-8 and
-JSON readers, the `Content-Range` checks): using it is a compile error unless a source set opts in, and only the package's own do
-(`OptInGuardTest` keeps the app from naming it; the debug harnesses reach these through `HarnessKit`). The package keeps its rules in its
+made from the sources by `tools/package-api/package_api.py`. The marker holds back what only the package uses across its own modules: the
+cloud copy of AES-GCM and HKDF, `CloudSeal`, the metadata block's seal, the chunk primitives, a reader's keys, the strict UTF-8 and JSON
+readers, the `Content-Range` checks; since step 8 stage F also the bucket client (`S3Client` and its results and errors), a run's target
+(`BucketBackupTarget`, `CloudDestination`), the failure classes, the opening stream, ranged answers, the index read and the content ids; a
+visit's parts (the `LibraryVisit` constructor, `LibraryParts`, `LibraryOpen`, `Repository.reader` and `libraryParts`, the index, its saved
+list and rows, the thumbnails, the saved copies and what is open (`ThumbStore`, `SealedStore`, `ChunkCache`), the originals, the
+chunk fetches, the phone's copies, the duplicate reader, `CloudReader`'s constructor and `withMaster`);
+the repository's key object and `repo.json` (`CloudRepo`), the index (`CloudIndex`), the keys (`CloudKeys`) and the sealing stream
+(`SealingOutputStream`), which the two debug harnesses seed through `HarnessKit`; the restore's list, matching and bucket reads (`RestoreList`, `LibraryRestoreList`, `LocalMatch`, `ChunkBucket`); and the making of a link
+(`ShareCreator`, `ShareSigning`, `ShareTools`, the item headers, a `ShareList`'s constructor and `add`, `ServiceRegistrar`'s constructor).
+Using it is a compile error unless a source set opts in, and only the package's own do, with the app's unit tests file by file (a test opt-in
+ships nothing; `OptInGuardTest` keeps the app's main and debug code and its build files from naming it, and the debug harnesses reach what
+they need through `HarnessKit`). What has no user outside `cloudcore/` is plain `internal` (`Repository.whyNot`, the constructors of
+`RestoreSession` and `RestoreOpen.Ready`, `PhoneCopies`, `QueueGone`, `HeadMayBeOld`, `ShareListUnreadable`).
+
+**What a host may call**, in short: the facades `BucketSetup` (with `SetupAttempt` and `SetupKeys`), `Repository` (`cannotStart`, `stamp`,
+`backupTarget`, `library`, `restore`, `links`, the cache calls, `clearSaved`, `forgetKeys`, `forgetLocal`), `LibraryVisit` (made by
+`Repository.library`), `RestoreJob` (by `Repository.restore`) and `ShareLinks` (by `Repository.links`); what it gives them (`Host`,
+`Destination`, `BucketDoors`, `ShareDoors`, `LibraryHost`, `BackupParts`, `BackupOptions`, and the ports `BucketDoor`, `ShareDoor`,
+`BucketConsent`, `ShareConsent`, `SourceReader`, `BackupLedger`, `SecretWrap`, `CoreLog`, `PhoneSide`, `ThumbnailMaker`); the engine a run
+drives itself (`BackupEngine`, `BackupControl`, `KeyedTarget`); and the data types that cross (design 2.7: setup results and `CloudWhy`,
+the backup's records and ends, the library's state, rows, thumbnails and originals, the restore's state and checks, the share list's records
+and the site). The consent rule is one per facade: a setup's attempt asks `Host.consent` before every request itself; a run and every
+session a `Repository` opens read `Host.consent` when made (`cannotStart`, `stamp` and `savedCopies` too), and every bucket request is
+left to the door, which must ask it again (`BucketGateway` does). The share service has a consent of its own, the share site's:
+`ShareLinks` hands it to the `ShareDoors`, and `ShareGateway` asks it before every request. Still public for the app or its debug harnesses, and held back in a later step: `CloudSecrets` (the Back up page reads
+the recovery code and the key's presence), `CloudState` (the backup status's lost ids), `ShareManifest`'s limits, `ShareSiteStore.FILE`, `UploadSlots.SMALL_BELOW`,
+and what the restore harness builds its own engine from (`BucketReader`, `RestoreEngine`, `RestoreQueueFile` and its data, `LedgerOf`,
+`ChunkedObject`, `CloudChunks`). The package keeps its rules in its
 own tests too, with no app file read: `PackageLogTest` (a `CoreLog` line carries counts, ids and reasons, read whole, past any comma),
 `PackageTextTest` (no em or en dash, UK spelling, no part of the phone maker's brand, no person's name) and, in `cloudcore-jdk/`,
 `JdkNetworkGuardTest` (only `JdkTransport` opens a connection, the plain-http hooks stay `internal` and only `LoopbackNet` reaches them).
@@ -647,8 +672,9 @@ the phone a session. The visit writes to `Host.log` under the tag `CloudLibrary`
 own, for screens with no visit: `savedCopies(cap)` (the counts of the destination in use, `SavedCopies`; another key's copies go),
 `sweepSaved(cap)` after a new cap, `sweepOpen(cap)` at start and when the host comes back to the front (the host runs it on a thread of its
 own, one at a time), and `clearSavedCopies()`. All of it blocks or suspends as `CloudLibrary` says; nothing is a platform type.
-`Repository.libraryParts(LibraryHost)` and `Repository.reader` are public only for the app's debug harness and the app's own delegation
-(internal in stage F). The app gives `phoneLibraryHost` (`ui/cloudlib/PhoneLibrary.kt`; a screen makes its visit on the main thread, so the
+`Repository.libraryParts(LibraryHost)` and `Repository.reader` are held back (`@SealedBucketInternal`, for the package's tests); the
+`Repository.clearSaved()` call is the Back up page's Clear with no visit open (the saved list, the thumbnails, then the kept originals). The
+app makes its visit through `CloudLibraryWiring.visit` (the debug harness gives a repository whose doors reach its own bucket) and gives `phoneLibraryHost` (`ui/cloudlib/PhoneLibrary.kt`; a screen makes its visit on the main thread, so the
 ledger it gives is asked for at its first question, `BackupStores.ledgerOnUse`) and keeps the cap setting (`CloudCaches.setCapBytes`,
 which writes `cloud.json`), the foreground sweep trigger and Stop using.
 
@@ -767,7 +793,7 @@ confirm.
 
 ### 13.1 What was built
 
-- **A read-only session** (`library/CloudReader.kt`, made by `Repository.reader` for the screens and the restore (the app's `CloudSession.reader` calls it) and by `Repository`'s `contentsFor` for a backup
+- **A read-only session** (`library/CloudReader.kt`, made by `Repository.reader` for the screens' visit and the restore (`Repository.library` and `restore` open it) and by `Repository`'s `contentsFor` for a backup
   run's list of what the bucket holds (13.14), both through the app's `CloudSession.doors`, the one place that builds a `BucketGateway`): the saved choices,
   secrets and the v1 reasons not to start, the consent read again before every request, **two tries per request** (`INTERACTIVE_TRIES`: one wait of
   a second or the bucket's `Retry-After`), the repository check once a session (`repo.json` newer than 1 refuses; `k` must open to this phone's
@@ -825,7 +851,7 @@ confirm.
   hidden rows; a file published just before a kill whose ledger row was not written yet is backed up again by the next backup (a second copy in the
   bucket, never a loss). A queue another destination left is removed at the next Restore.
 - **Names come only from the list.** A run reads entries through the session's list: the library's index, made by `Repository.restore` with the
-  session (a session the debug harness makes itself takes `RestoreWiring.list`, wired at app start). The list must answer null only when a complete list lacks the id (the item then fails as missing) and throw when it cannot
+  session (the debug harness's sessions too: its repository's doors reach its own bucket). The list must answer null only when a complete list lacks the id (the item then fails as missing) and throw when it cannot
   be read whole.
 
 ### 13.3 What the JVM tests check
@@ -943,8 +969,8 @@ What wave 4 added on top of 13.1 to 13.5, and what it checked.
 granted, **no network**: the debug `CloudIntegHarnessActivity` seals 66 synthetic files on the phone with the real format (`IntegHarness`: 60
 photos over months, a large PNG, a 10-second video, one already on the phone, one whose original is missing, one whose last chunk is damaged, one
 from a blurred folder; 4 index segments, thumbnails, `repo.json`, `k`) into files of the app's own, keeps a destination as setup keeps one (host
-`s3.harness.invalid`, which never resolves; a key made at run time), and while it is seeded the visit's parts (`CloudLibraryWiring.parts`) and the
-restore's session (`RestoreWiring.open`) read those files through `MemBucket`, a `BucketTransport` that answers `ListObjectsV2`, ranged `GET` and
+`s3.harness.invalid`, which never resolves; a key made at run time), and while it is seeded the visit (`CloudLibraryWiring.visit`) and the
+restore's session (`RestoreWiring.open`), both the package's over a repository whose doors the harness gives, read those files through `MemBucket`, a `BucketTransport` that answers `ListObjectsV2`, ranged `GET` and
 `HEAD` and refuses every write. Everything above the transport is the real code: gateway, client, reader, index, caches, screens, scheduler,
 worker, engine, phone port. All rows it made were deleted after.
 

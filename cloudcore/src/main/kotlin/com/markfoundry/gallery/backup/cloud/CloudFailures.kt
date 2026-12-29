@@ -52,17 +52,21 @@ enum class CloudWhy {
 }
 
 /** A [TargetUnavailable] or [TargetFull] that says why: the run ends, and the page names it. */
+@SealedBucketInternal
 interface CloudFailure {
     val why: CloudWhy
 }
 
+@SealedBucketInternal
 class CloudUnavailable(override val why: CloudWhy, cause: Throwable? = null) : TargetUnavailable("the cloud destination cannot be used: $why", cause), CloudFailure
 
+@SealedBucketInternal
 class CloudFull(cause: Throwable? = null) : TargetFull("the bucket is full or over a limit", cause), CloudFailure {
     override val why: CloudWhy get() = CloudWhy.FULL
 }
 
 /** Turns what a bucket or the network said into the failure classes the engine knows. Pure, so every mapping is tested. */
+@SealedBucketInternal
 object CloudErrors {
     private val KEY_CODES = setOf("InvalidAccessKeyId", "SignatureDoesNotMatch", "AccessDenied", "InvalidToken", "ExpiredToken", "InvalidSecurity", "Unauthorized", "unauthorized", "bad_auth_token")
     private val ENDPOINT_CODES = setOf("AuthorizationHeaderMalformed", "PermanentRedirect", "InvalidRegionName", "IllegalLocationConstraintException", "AuthorizationQueryParametersError")

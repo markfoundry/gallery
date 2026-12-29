@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.RangedAnswer
 import com.markfoundry.gallery.backup.cloud.S3Error
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.Utf8
 import com.markfoundry.gallery.backup.cloud.contentRangeIs
 import java.io.IOException
@@ -14,6 +15,7 @@ import java.security.GeneralSecurityException
 import javax.crypto.Cipher
 
 /** Bytes `[from, toInclusive]` of one object, as one ranged GET answered them ([BucketReads.getRanged], or a test's own maker). */
+@SealedBucketInternal
 fun interface RangeFetch {
     @Throws(IOException::class)
     fun fetch(from: Long, toInclusive: Long): RangedAnswer
@@ -24,13 +26,14 @@ fun interface RangeFetch {
  * it), or a network rule or a refusal asked before a request ([OpenWhy.OFFLINE], [OpenWhy.NEEDS_METERED], [OpenWhy.REFUSED] with [refused]). Never a
  * guess at what was meant.
  */
+@SealedBucketInternal
 open class ChunkRefused(val why: OpenWhy, message: String, val refused: CloudWhy? = null) : IOException(message)
 
 /**
  * A chunk fetched from the bucket does not open under a head kept on this phone: the bucket's object may have been made again (a backup uploads an id
  * again when it could not tell it was there, with a new salt). [CloudChunks.headAgain] tells that from damage.
  */
-class HeadMayBeOld(message: String) : ChunkRefused(OpenWhy.DAMAGED, message)
+internal class HeadMayBeOld(message: String) : ChunkRefused(OpenWhy.DAMAGED, message)
 
 /** An original as its own authenticated block describes it: what [CloudChunks.window] needs to open its chunks. */
 class ChunkedObject internal constructor(

@@ -14,58 +14,43 @@ import android.media.MediaMuxer
 import android.provider.MediaStore
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupTargetIds
+import com.markfoundry.gallery.backup.MediaStoreReader
+import com.markfoundry.gallery.backup.cloud.BucketDoors
 import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.CloudIndex
-import com.markfoundry.gallery.backup.cloud.CloudKeys
-import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
-import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.HarnessKit
-import com.markfoundry.gallery.backup.cloud.S3Client
-import com.markfoundry.gallery.backup.cloud.SealingOutputStream
+import com.markfoundry.gallery.backup.cloud.LibraryHost
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
-import com.markfoundry.gallery.backup.cloud.library.CloudReader
-import com.markfoundry.gallery.backup.cloud.share.ShareSigning
-import com.markfoundry.gallery.backup.cloud.share.ShareTools
-import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
-import com.markfoundry.gallery.backup.cloud.restore.ChunkBucket
-import com.markfoundry.gallery.backup.cloud.restore.RestoreOpen
+import com.markfoundry.gallery.backup.cloud.restore.RestoreJob
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
-import com.markfoundry.gallery.backup.cloud.restore.RestoreSession
 import com.markfoundry.gallery.backup.cloud.restore.RestoreWiring
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
-import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.log.Log
-import com.markfoundry.gallery.net.BucketConsent
-import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryWiring
-import com.markfoundry.gallery.backup.cloud.library.LibraryOpen
-import com.markfoundry.gallery.backup.cloud.library.LibraryParts
-import com.markfoundry.gallery.ui.cloudlib.phoneLibraryParts
+import com.markfoundry.gallery.ui.cloudlib.phoneLibraryHost
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.vault.Rng
+import com.markfoundry.gallery.vault.android.KeystoreDeviceKey
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.security.MessageDigest
 import kotlin.random.Random
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 
 /**
  * The integration harness (cloud phase 2, docs/CLOUD_BACKUP.md 13.6): the **real** Cloud library ([com.markfoundry.gallery.backup.cloud.library.LibraryVisit]
  * with the real index, thumbnails and originals) and the **real** restore (scheduler, worker, engine, phone port) over a bucket of synthetic
  * photos and a video sealed on this phone with the real format ([MemBucket], no network), reached from the real Back up page. [seed] keeps a
  * destination as setup keeps one (a host under `.invalid`, which never resolves, and a key made at run time); while its mark is there the
- * library's parts and the restore's session read [MemBucket] instead of the network. [install] runs at every start of the process (a debug
+ * library's visit and the restore's session read [MemBucket] instead of the network. [install] runs at every start of the process (a debug
  * provider), so a restore goes on after a kill. Debug builds only.
  */
 object IntegHarness {
@@ -89,65 +74,30 @@ object IntegHarness {
 
     private val targetId get() = BackupTargetIds.cloud(HOST, BUCKET, "")
 
-    /** At every start of the process: the library's parts and the restore's session, which use the harness bucket only while its mark is there. */
+    /** At every start of the process: the library's visit and the restore's session, which use the harness bucket only while its mark is there. */
     fun install() {
-        CloudLibraryWiring.parts = { c -> Parts(c.applicationContext) }
-        RestoreWiring.open = { c, scope, link -> if (on(c)) openRestore(c.applicationContext, scope, link) else RestoreWiring.openBucket(c, scope, link) }
+        CloudLibraryWiring.visit = { c -> repository(c.applicationContext).library(phoneLibraryHost(c)) }
+        RestoreWiring.open = { c, scope, link -> if (on(c)) restore(c.applicationContext, link).open(scope) else RestoreWiring.openBucket(c, scope, link) }
     }
 
-    /** The phone's own parts, with a session of the harness bucket while the mark is there (checked when a session opens, off the main thread). */
-    private class Parts(private val app: Context, private val phone: LibraryParts = phoneLibraryParts(app)) : LibraryParts by phone {
-        override fun open(scope: CoroutineScope): LibraryOpen {
-            if (!on(app)) return phone.open(scope)
-            return when (val made = reader(app, scope) { DeviceLink.now(app) }) {
-                is CloudSession.ReaderMade.Ready -> LibraryOpen.Ready(made.reader, made.share)
-                is CloudSession.ReaderMade.Cannot -> LibraryOpen.Cannot(made.why)
+    /**
+     * The phone's repository (the same saved choices, secrets, folders, reasons, consent and tries) with one difference: while the mark is there its
+     * doors send to [MemBucket], checked when each client opens its door (off the main thread); without the mark they are the app's own.
+     */
+    private fun repository(app: Context) = CloudSession.repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS)) { consent ->
+        val phone = CloudSession.doors(consent)
+        BucketDoors { to, access ->
+            if (!on(app)) {
+                phone.open(to, access)
+            } else {
+                BucketPolicy.forDestination(to.host, to.bucket)?.let { BucketGateway(it, MemBucket(bucketDir(app), to.bucket, slowFile(app), downFile(app)), consent, access, to.region) }
             }
         }
     }
 
-    /** `CloudSession.reader` with one difference: its clients send to [MemBucket] (the same saved choices, secrets, reasons, consent and tries). */
-    private fun reader(app: Context, scope: CoroutineScope, link: () -> Link): CloudSession.ReaderMade {
-        val job = requireNotNull(scope.coroutineContext[Job])
-        val config = CloudStores.config(app).flow.value
-        val secrets = CloudStores.secrets(app).load()
-        val cannot = CloudSession.cannotStart(config, secrets)
-        val policy = BucketPolicy.forDestination(config.host, config.bucket)
-        if (cannot != null || policy == null) {
-            secrets?.master?.fill(0)
-            secrets?.code?.wipe()
-            return CloudSession.ReaderMade.Cannot(cannot ?: CloudWhy.WRONG_ENDPOINT)
-        }
-        checkNotNull(secrets)
-        val consent = BucketConsent { host, bucket -> CloudStores.config(app).flow.value.consents(host, bucket) }
-        val credentials = BucketCredentials(secrets.keyId, secrets.secret)
-        val keys = CloudKeys(secrets.master)
-        secrets.master.fill(0)
-        val id = BackupTargetIds.cloud(config.host, config.bucket, config.prefix)
-        val stamp = keys.stamp(id)
-        val client = { stop: () -> Boolean, tries: Int ->
-            S3Client(BucketGateway(policy, MemBucket(bucketDir(app), config.bucket, slowFile(app), downFile(app)), consent, { credentials }, config.region), config.prefix, stop, maxTries = tries, log = AppLog)
-        }
-        val reader = CloudReader(
-            makeClient = client,
-            keys = keys, code = secrets.code, stamp = stamp, targetId = id, link = link, lostIds = CloudStores.state(app, stamp).lostIds(),
-            log = AppLog,
-        )
-        reader.closeWith(job)
-        // A link's manifest is written to the harness bucket too; its addresses name the harness host, which no browser can reach.
-        val share = ShareTools({ name, bytes -> client({ reader.closed }, CloudReader.INTERACTIVE_TRIES).put(name, bytes) }, ShareSigning(credentials, config.region, policy.hostHeader, config.bucket, config.prefix))
-        return CloudSession.ReaderMade.Ready(reader, share)
-    }
-
-    /** `RestoreWiring.openBucket` over [reader]. */
-    private fun openRestore(app: Context, scope: CoroutineScope, link: () -> Link): RestoreOpen = when (val made = reader(app, scope, link)) {
-        is CloudSession.ReaderMade.Cannot -> RestoreOpen.Cannot(made.why)
-        is CloudSession.ReaderMade.Ready -> {
-            val r = made.reader
-            val bucket = ChunkBucket(r)
-            RestoreOpen.Ready(RestoreSession(r.stamp, r.targetId, bucket, { RestoreWiring.list(app, r) }, bucket::idOf))
-        }
-    }
+    /** `RestoreWiring.job` over [repository]. */
+    private fun restore(app: Context, link: () -> Link): RestoreJob =
+        repository(app).restore(LibraryHost(link, { AndroidRestorePhone(app) }, BackupStores.ledgerOnUse(app), { source -> MediaStoreReader.uriOf(source).toString() }))
 
     // ------------------------------------------------------------------------------------------------------------- seed
 
@@ -161,20 +111,20 @@ object IntegHarness {
         clean(c)
         val app = c.applicationContext
         val code: CloudCode = HarnessKit.newCode()
-        val master = CloudRepo.newMaster()
-        val keys = CloudKeys(master)
+        val master = HarnessKit.newMaster()
+        val idOf = HarnessKit.idsOf(master)
         val root = bucketDir(app).also { it.mkdirs() }
         fun put(key: String, bytes: ByteArray) = File(root, key).also { it.parentFile?.mkdirs() }.writeBytes(bytes)
-        put("repo.json", CloudRepo.repoJson(code))
-        put("k", CloudRepo.wrapMaster(code, master))
+        put("repo.json", HarnessKit.repoJson(code))
+        put("k", HarnessKit.wrapMaster(code, master))
 
         val base = 1_748_779_200_000L // 1 June 2025, 12:00 UTC
         val entries = ArrayList<CloudEntry>()
         fun add(name: String, folder: String, mime: String, plain: ByteArray?, thumb: ByteArray?, taken: Long, w: Int, h: Int, isPrivate: Boolean = false, sourceKey: String = folder + name, size: Long = plain?.size?.toLong() ?: 0, modified: Long = taken) {
-            val id = CloudKeys.hex(keys.id(sourceKey, size, modified))
+            val id = idOf(sourceKey, size, modified)
             val e = CloudEntry(id, name, folder, mime, size, modified, taken, w, h, isPrivate, plain?.let(::sha), thumb != null, taken + DAY)
             if (plain != null) sealOriginal(File(root, "o/$id").also { it.parentFile?.mkdirs() }, master, e, plain)
-            if (thumb != null) put("t/$id", HarnessKit.seal(master, CloudFormat.KIND_THUMB, CloudKeys.fromHex(id)!!, thumb))
+            if (thumb != null) put("t/$id", HarnessKit.seal(master, CloudFormat.KIND_THUMB, HarnessKit.fromHex(id)!!, thumb))
             entries += e
         }
         for (i in 1..photos) {
@@ -212,7 +162,7 @@ object IntegHarness {
         for ((i, part) in entries.chunked(PER_SEGMENT).withIndex()) {
             val seq = i + 1
             val name = "%032x".format(seq)
-            put("x/$name", HarnessKit.seal(master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, CloudEntry.segment(seq, part)))
+            put("x/$name", HarnessKit.seal(master, CloudFormat.KIND_INDEX, HarnessKit.segmentId(name)!!, CloudEntry.segment(seq, part)))
         }
 
         // The destination, as setup keeps it: the secrets (a key made now, never a real one), the choices with the consent given.
@@ -294,20 +244,12 @@ object IntegHarness {
 
     // ------------------------------------------------------------------------------------------------------------- files
 
-    private fun sha(b: ByteArray): String = CloudKeys.hex(MessageDigest.getInstance("SHA-256").digest(b))
+    private fun sha(b: ByteArray): String = HarnessKit.hex(MessageDigest.getInstance("SHA-256").digest(b))
 
-    private fun hex(b: ByteArray) = CloudKeys.hex(b)
+    private fun hex(b: ByteArray) = HarnessKit.hex(b)
 
     private fun sealOriginal(to: File, master: ByteArray, e: CloudEntry, plain: ByteArray) {
-        val id = CloudKeys.fromHex(e.id)!!
-        val fresh = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
-        val block = HarnessKit.sealMeta(master, id, fresh.header, e.blockJson())
-        to.outputStream().buffered().use { out ->
-            SealingOutputStream(out, fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), plain.size.toLong()).apply {
-                write(plain)
-                finishStream()
-            }
-        }
+        to.outputStream().buffered().use { out -> HarnessKit.sealOriginal(out, master, e, plain) }
     }
 
     private fun picture(w: Int, h: Int, seed: Int): Bitmap {
