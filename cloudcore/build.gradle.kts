@@ -27,6 +27,11 @@ dependencies {
     testImplementation("org.json:json:20240303")
 }
 
+// The signer tests compare the committed vectors with what the code makes: a changed vector must run them again.
+tasks.test {
+    inputs.files("../vectors").withPropertyName("vectors")
+}
+
 // The Kotlin JVM plugin puts its scripting compiler plugin (for .kts script sources) on every compilation's plugin classpath. This module
 // has no scripts, and that plugin's 2.5.0 jars are not in the offline Gradle cache.
 configurations.matching { it.name.startsWith("kotlinCompilerPluginClasspath") }.configureEach {
