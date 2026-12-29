@@ -93,7 +93,7 @@ class SettingsRegistryTest {
         assertEquals("Muted", SettingsRegistry.videoAutoplayMode.label(defaults))
         assertEquals("Bottom to top", SettingsRegistry.gridDirection.label(defaults.copy(gridDirection = GridDirection.BOTTOM_UP)))
         assertEquals(AppSettings.VAULT_LOCK_CHOICES, SettingsRegistry.vaultLockAfter.options.map { it.value })
-        assertEquals("Library", SettingsRegistry.startTab.label(defaults.copy(startTab = StartTab.ALBUMS)))
+        assertEquals("Utilities", SettingsRegistry.startTab.label(defaults.copy(startTab = StartTab.ALBUMS)))
         for (c in SettingsRegistry.settings.filterIsInstance<ChoiceSetting<*>>()) assertTrue(c.key, c.selectedIndex(defaults) >= 0)
     }
 

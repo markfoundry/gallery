@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.OrganizeStores
+import com.markfoundry.gallery.domain.VirtualAlbum
 import com.markfoundry.gallery.domain.VirtualAlbums
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.components.TrashUndo
@@ -101,3 +102,15 @@ internal fun AlbumOptionsHost(
         onMerge = hub?.takeIf { MergeTargets.offered(album, albums) }?.let { h -> { h.mergeAlbum(album) } },
     )
 }
+
+/** The options sheet's actions for an album the user made; deleting it says so with Undo through [notify]. */
+private fun ownAlbumOptions(hub: AlbumHub, album: VirtualAlbum, all: VirtualAlbums, notify: AlbumNotify) = OwnAlbumOptions(
+    createdMs = album.createdMs,
+    nameProblem = { VirtualAlbums.nameProblem(it, all, exceptKey = album.key) },
+    rename = { hub.rename(album.key, it) },
+    autoCover = album.coverId?.let { { hub.setCover(album.key, null) } },
+    delete = {
+        val gone = hub.delete(album.key)
+        if (gone != null) notify("Deleted ${album.name}") { hub.restore(gone) }
+    },
+)

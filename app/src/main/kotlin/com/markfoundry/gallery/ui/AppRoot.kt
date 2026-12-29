@@ -19,13 +19,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PhotoAlbum
+import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Face
-import androidx.compose.material.icons.outlined.PhotoAlbum
+import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -88,10 +88,10 @@ import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.NavBarStyle
 import com.markfoundry.gallery.settings.Page
 import com.markfoundry.gallery.settings.StartTab
+import com.markfoundry.gallery.settings.TabNames
 import com.markfoundry.gallery.ui.albums.AlbumDetailScreen
 import com.markfoundry.gallery.ui.albums.AlbumHubSheets
 import com.markfoundry.gallery.ui.albums.AllAlbumsScreen
-import com.markfoundry.gallery.ui.albums.AlbumsTab
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.albums.rememberAlbumHub
 import com.markfoundry.gallery.ui.albums.CollectionScreen
@@ -101,7 +101,8 @@ import com.markfoundry.gallery.ui.cloudlib.CLOUD_START_FILTER
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryEntry
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryGate
 import com.markfoundry.gallery.ui.cloudlib.CloudViewerEntry
-import com.markfoundry.gallery.ui.albums.LibraryToolStatus
+import com.markfoundry.gallery.ui.albums.UtilitiesTab
+import com.markfoundry.gallery.ui.albums.UtilityToolStatus
 import com.markfoundry.gallery.ui.components.BarHost
 import com.markfoundry.gallery.ui.components.DockedNavBar
 import com.markfoundry.gallery.ui.components.EmptyState
@@ -175,7 +176,7 @@ import com.markfoundry.gallery.ui.stats.StatsEntry // statsblur
 import com.markfoundry.gallery.ui.freeup.FreeUpEntry // freeup
 import com.markfoundry.gallery.ui.freeup.FreedEntry // freeup
 
-/** Every route of design 4.3. Names that existed before stay; `albums` is the Library tab. */
+/** Every route of design 4.3. Names that existed before stay; `albums` is the Utilities tab (once Library). */
 object Route {
     const val PHOTOS = "photos"
     const val ALBUMS = "albums"
@@ -200,14 +201,14 @@ object Route {
     const val CLEANUP_KIND = "cleanup/{kind}"
     const val HIDDEN_ALBUMS = "albums/hidden"
     const val ALL_ALBUMS = "albums/all" // tabs-a: Photos > Albums > See all
-    const val MAP = "map" // worldmap: Library > Map
+    const val MAP = "map" // worldmap: Utilities > Map
     const val MAP_AT = "map/at/{lat}/{lon}" // worldmap: a photo's details > the place, on the Map
-    const val AUDIO = "audio" // formats: Library > Audio
-    const val TAGS = "tags" // tags: Library > Tags
-    const val STATS = "stats" // statsblur: Library > Stats
-    const val DRIVES = "drives" // usbbackup: Library > Drives and folders
+    const val AUDIO = "audio" // formats: Utilities > Audio
+    const val TAGS = "tags" // tags: Utilities > Tags
+    const val STATS = "stats" // statsblur: Utilities > Stats
+    const val DRIVES = "drives" // usbbackup: Utilities > Drives and folders
     const val BACKUP = "backup" // usbbackup: Settings > Back up photos
-    const val FREEUP = "freeup" // freeup: Library > Cleanup > Free up space
+    const val FREEUP = "freeup" // freeup: Utilities > Cleanup > Free up space
     const val FREED = "freed" // freeup: what Free up space took off this phone
     const val CLOUD_LIBRARY = "cloud-library" // cloudlib: Back up photos > Cloud library, the bucket's list
     const val CLOUD_VIEWER = "cloud-viewer" // cloudlib: a photo or video of the bucket's list
@@ -263,10 +264,11 @@ enum class TabStep { RESELECT, POP_TO_ROOT, SWITCH }
 // worldmap: the Map screen pads its own bottom too (a set of its own, so the one below keeps its line for others to edit).
 private val padsItsOwnBottomWorldmap = setOf(Route.MAP, Route.MAP_AT)
 
-private val navItems = listOf(
-    NavItem(Route.PHOTOS, "Photos", Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
-    NavItem(Route.ALBUMS, "Library", Icons.Outlined.PhotoAlbum, Icons.Filled.PhotoAlbum),
-    NavItem(Route.SEARCH, "Search", Icons.Outlined.Search, Icons.Filled.Search),
+/** The bar's and the rail's tabs (layout A): Photos (with the albums under the photos), Utilities, Search. */
+internal val navItems = listOf(
+    NavItem(Route.PHOTOS, TabNames.PHOTOS, Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
+    NavItem(Route.ALBUMS, TabNames.UTILITIES, Icons.Outlined.Handyman, Icons.Filled.Handyman),
+    NavItem(Route.SEARCH, TabNames.SEARCH, Icons.Outlined.Search, Icons.Filled.Search),
 )
 
 /**
@@ -374,7 +376,7 @@ fun AppRoot(
     }
 
     // The tour plays over the Photos grid (the effect below brings it there, from Settings too), and the Vault tip over the
-    // Library tab where the Vault is; it leaves you on Photos.
+    // Utilities tab where the Vault is; it leaves you on Photos.
     val scope = rememberCoroutineScope()
     // Started from a Settings page (About's row, or a search result for it): Done and Skip bring that page back. The page comes
     // from Settings itself and the route from the nav controller at the moment of the tap, not from a callback it remembered.
@@ -630,10 +632,9 @@ private fun Routes(
                 screen(Route.ALBUMS) {
                     val context = LocalContext.current
                     val cleanup by remember(context) { CleanupEngine.get(context).state }.collectAsStateWithLifecycle()
-                    AlbumsTab(
-                        vm, settings,
-                        toolStatus = LibraryToolStatus(people = rememberPeopleToolStatus(), cleanup = cleanup.toolStatus()),
-                        onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
+                    UtilitiesTab(
+                        vm,
+                        toolStatus = UtilityToolStatus(people = rememberPeopleToolStatus(), cleanup = cleanup.toolStatus()),
                         onOpenCollection = { nav.navigate("collection/${it.name}") },
                         onOpenRoute = { nav.navigate(it) },
                     )
@@ -659,7 +660,7 @@ private fun Routes(
                 }
                 screen(Route.MAP) { MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // worldmap
                 screen(Route.MAP_AT, listOf(navArgument("lat") { type = NavType.StringType }, navArgument("lon") { type = NavType.StringType })) { entry ->
-                    // A place that is not one (an edited link, a bad restore) opens the whole map, as the Library's row does.
+                    // A place that is not one (an edited link, a bad restore) opens the whole map, as the Utilities tab's row does.
                     val focus = MapFocus.parse(entry.arguments?.getString("lat"), entry.arguments?.getString("lon"))
                     MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }, focus = focus)
                 } // worldmap
