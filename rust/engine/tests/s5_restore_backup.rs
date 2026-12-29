@@ -56,7 +56,11 @@ impl SourceReader for PhoneFiles {
 }
 
 /// One bucket with `repo.json` and `k` for a key and code made at run time.
+/// `Repository::back_up` and a restore run take the process's one run flag: the tests of this file go one at a time.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Bucket {
+    _one: std::sync::MutexGuard<'static, ()>,
     bucket: MemBucket,
     master: [u8; 32],
     raw: [u8; 16],
@@ -69,7 +73,7 @@ impl Bucket {
         let raw: [u8; 16] = std::array::from_fn(|i| (i as u8).wrapping_mul(17).wrapping_add(9));
         bucket.put("repo.json", &repo::repo_json(&raw));
         bucket.put("k", &repo::wrap_master(&raw, &master).unwrap());
-        Bucket { bucket, master, raw }
+        Bucket { _one: ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner), bucket, master, raw }
     }
 
     /// A phone of this destination: its own kept files (state, journal, queue), its key and code saved.
@@ -419,11 +423,10 @@ impl Store for AfterRow {
     }
 }
 
-/// Kotlin's tests keep one state file across phones (`rig.stateFile.delete()` only); here every phone is fresh. Held back
-/// for S3 (STATUS 04:15): the second phone's first segment takes the name of the first phone's, so a third phone no longer
-/// finds the first phone's file in the bucket's list.
+/// Kotlin's tests keep one state file across phones (`rig.stateFile.delete()` only); here every phone is fresh. A segment's
+/// name is 16 random bytes (Kotlin `CloudIndex.flush`), so each phone draws from a random source of its own: every `Rig`
+/// starts the same `SeqRng`, and two phones drawing alike would name their first segments alike.
 #[test]
-#[ignore = "S3: a fresh phone's first index segment overwrites another phone's (STATUS 04:15)"]
 fn a_phone_that_never_backed_up_here_keeps_the_other_phones_segments() {
     let b = Bucket::new();
     let first = b.phone();
@@ -432,11 +435,13 @@ fn a_phone_that_never_backed_up_here_keeps_the_other_phones_segments() {
     let ids = b.object_ids();
     let segments = b.bucket.keys().into_iter().filter(|k| k.starts_with("x/")).collect::<Vec<_>>();
     let second = b.phone();
+    second.rig.host.rng.bytes(32 * 1000).unwrap();
     add(&second.phone, "IMG_9.jpg", &plain(700, 4), "DCIM/Camera/", 1_800_000_000_000, "image/jpeg");
     assert_eq!(second.backup().copied, 1);
     let now: Vec<String> = b.bucket.keys().into_iter().filter(|k| k.starts_with("x/")).collect();
     assert!(segments.iter().all(|s| now.contains(s)) && now.len() > segments.len(), "the first phone's segment stays beside the second's");
     let third = b.phone();
+    third.rig.host.rng.bytes(32 * 2000).unwrap();
     let job = third.repo.restore(third.host());
     let (session, reader) = job.open().expect("a session");
     assert!(matches!(session.list.entry(&ids[0]), Ok(Some(_))), "the first phone's file is in the list");

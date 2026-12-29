@@ -257,10 +257,8 @@ Not ported (S5):
 - Open across streams:
   - The library's "already on this phone" marks: S4's `RepoParts::phone_marks` still answers `None`; S5's `SessionPhone`
     (`restore::local_match`) is the piece to give it, as Kotlin's `LibraryCaches.Parts.match` does.
-  - `Repository::back_up` does not enter `restore::engine::process_running()` yet (asked of S2, 04:15), so a backup can
-    start beside a restore.
-  - `tests/s5_restore_backup.rs` holds an ignored repro for S3: a fresh phone's first backup writes the same segment name as
-    another phone's, and a third phone no longer finds the first phone's file (STATUS 04:15 and 04:16).
+  - Done at integration (section 11): `Repository::back_up` enters `restore::engine::process_running()`; the repro of
+    `tests/s5_restore_backup.rs` was the fixture (two `Rig`s draw the same `SeqRng` bytes) and runs, un-ignored.
 
 ## 3. Ports (`ports.rs`)
 
@@ -458,3 +456,57 @@ tests, so a backup written by one is read by the other in both directions.
   has a `Cancel` of its own, and the session lets go of a cancelled one at its next `new_reads`. The caller's `Cancel` that
   `Repository::reader` takes watches each door through a weak handle (S2), so a client let go of frees its door.
 - The UniFFI fit of the ports is checked by inspection, not yet compiled through `uniffi` (the ffi step).
+
+## 11. As integrated (feat/rust-s2)
+
+`feat/rust-s2` merges every stream: S1 (bucket client), S2 (setup, keys, entry codec, caches, facade), S3 (backup), S4
+(library reader), S5 (restore, share). The merges took every stream's files as they were. As integrator S2 also edited two
+test files of other streams: `tests/s3_repository.rs` and `tests/s5_restore_backup.rs` run one test at a time (they share
+the run flag below), and the repro of `tests/s5_restore_backup.rs` gives each phone its own random draws and is no longer
+ignored.
+
+What the facade gives a host, all over `Repository::new(Arc<Host>, Arc<dyn Places>)`:
+
+- Setup: `setup()` (`BucketSetup`: `attempt`, `probe`, `new_keys`, `create`, `open`, `write_marker`, `held_before`, `keep`).
+- State: `destination`, `cannot_start`, `stamp`, `ready`, `secrets`, `forget_keys`, `forget_local(PhoneSide)`.
+- Backup: `back_up(BackupParts, BackupOptions, Cancel)` (the worker's one call) and `backup_target`. `BackupParts` carries the
+  worker's `Control` and `RunNotes`.
+- Library: `library(LibraryHost)` (`LibraryVisit`: the list, details, thumbnails, originals, and share links through `make`),
+  `reader(link, cancel)`, `saved_copies`, `sweep_saved`, `sweep_open`, `clear_saved_copies`.
+- Restore: `restore(LibraryHost)` (`RestoreJob`: `open`, `begin_in`, `run`, `continue_now`, the queue operations).
+- Share list and service: `links(ShareDoors)` (`ShareLinks`).
+- One run at a time: `back_up` and `RestoreJob::run` take the process's one flag (`restore::engine::process_running()`, Kotlin
+  `BackupRunning.global`). A backup that finds a run going sends nothing, writes no ending and answers `Held` (Kotlin's worker
+  returns with nothing done); a restore that finds one pauses as `PausedBackup`. Tests that back up through `Repository` run
+  one at a time in their file. The host asks `Repository::run_idle(timeout_ms)` where the app asks
+  `BackupRunning.global.awaitIdle` (Free up space, the albums, the worker's stop): a run of the engine enters only the
+  engine's flag, never Kotlin's.
+
+`tests/integration_roundtrip.rs` drives the whole path through the facade: setup with new keys over an empty folder, a backup
+of a three-chunk file and a small one, the visit's list, a restore of the big one onto a new phone (byte for byte) and a
+share link of the small one; then the bucket Kotlin wrote (`vectors/repo`) joined with its code, listed in Kotlin's order,
+added to by a Rust backup, listed again, and both a Kotlin-sealed and a Rust-sealed original restored. A third test runs a
+restore from inside a backup and a backup from inside a restore. Seam mutations caught: the journal's segment write skipped
+(S3), a segment dropped from the index listing (S4), the stamp taken of the bucket in place of the target id (S2), the entry
+line's version (S2 codec against S4's reader), and `back_up` without the run flag.
+
+Not ported, across the engine:
+
+- The drive half of the backup (S3): `FileBackupTarget`, `BackupLayout`'s drive names, `DrivePresence`; no drive port.
+- `SealedStore`'s per-object reads and writes (S2) and what reads through it (S4): saved copies, kept heads, `headAgain`,
+  `HeadMayBeOld`, `onPhone` for thumbnails and originals. `Store` has no write at an offset.
+- The library's "already on this phone" marks: `RepoParts::phone_marks` answers `None` (S4, S5).
+- `LazyVideo` (a video that outlives its session); interrupting the player's thread (the host closes the handle).
+- `vault/RecoveryCode.kt` (Vault only); `jdk/JdkTransport.kt` (the host's `Transport`).
+- A Kotlin read of a Rust-written bucket: needs gradle; only Rust reading Kotlin's buckets is tested here.
+
+Differences from Kotlin that remain:
+
+- JSON is written as AOSP's `JSONStringer` is taken to spell it (`/` as `\/`, U+2028/U+2029 and control characters as
+  lower-case `\u00xx`); unconfirmed against a phone. S2's entry codec escapes U+2028/U+2029 and S5's `share::org_json` does
+  not: one of them changes once a phone's bytes are seen. Readers take either.
+- A Vault code pasted with a `\r` is `VaultCode` in Rust and `BadChecksum` in Kotlin (`RecoveryCode.normalize` keeps `\r`).
+- `Repository::reader`'s caller `Cancel` ends every call of the session but does not close it or wipe its key (Kotlin closes
+  with the scope's `Job`): the host calls `close()`, as `LibraryVisit` does.
+- A second `back_up` during a run answers `Held` where Kotlin's worker returns without an outcome.
+- S1's three client departures (section 9) and S3's MemBucket limits (S3's list above).

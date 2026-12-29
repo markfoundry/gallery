@@ -155,9 +155,24 @@ impl Repository {
         crate::backup::engine::open_target(self, parts, options, cancel)
     }
 
-    /// One whole run: plan, uploads, endings (the worker's single call).
+    /// One whole run: plan, uploads, endings (the worker's single call). One run at a time in the process, a restore's
+    /// included (Kotlin `BackupWorker.doWork` over `BackupRunning.global`): a call that finds one going has nothing to do,
+    /// sends nothing, writes no ending and answers `Held`.
     pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
+        let running = crate::restore::engine::process_running();
+        if !running.try_enter() {
+            self.host.log.i(TAG.to_owned(), "backUp: a run is going already, this one has nothing to do".to_owned());
+            return BackupResult { end: crate::error::BackupEnd::Held, ..BackupResult::default() };
+        }
+        let _inside = Inside(&running);
         crate::backup::engine::back_up(self, parts, options, cancel)
+    }
+
+    /// True once no backup or restore run is inside the process's flag, false when `timeout_ms` passes first (Kotlin
+    /// `BackupRunning.global.awaitIdle`, which Free up space, the albums and the worker's stop ask): the host asks this, as an
+    /// engine run enters only the engine's flag.
+    pub fn run_idle(&self, timeout_ms: u64) -> bool {
+        crate::restore::engine::process_running().await_idle(timeout_ms)
     }
 
     /// A client of `to` over a new door of its own, so a cancel closes only its calls; `None` when the host may not reach
@@ -305,6 +320,15 @@ pub(crate) fn delete_tree(store: &dyn Store, dir: &str) {
 }
 
 /// The reads of a session whose later door the host would not give: every call is the place the host may not reach.
+/// A backup run inside the process's flag: it leaves however the run ends.
+struct Inside<'a>(&'a crate::backup::engine::BackupRunning);
+
+impl Drop for Inside<'_> {
+    fn drop(&mut self) {
+        self.0.exit();
+    }
+}
+
 /// What the caller's cancel watches for each door of a session: it ends the door's calls but does not keep it, so a client the
 /// session let go of (CloudReader drops a client cancelled alone) frees its door.
 struct WeakDoor(std::sync::Weak<dyn Door>);
