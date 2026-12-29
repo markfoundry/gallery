@@ -33,6 +33,17 @@ class BackupOutcomeTest {
     }
 
     @Test
+    fun theFilesSkippedAsDuplicatesSurviveBeingSavedAndAnOlderEndingReadsAsNone() {
+        val f = BackupFinish(BackupResult(BackupEnd.Complete, 2, 0, 0, 900, 0, duplicates = 41, duplicateBytes = 7_300_000_000), 1_800_000_000_000L)
+        assertEquals(f.copy(target = "cloud:h/b/"), BackupFinishCodec.decode(BackupFinishCodec.encode(f), "cloud:h/b/"))
+        val old = BackupFinishCodec.encode(f).replace(",\"dups\":41", "").replace(",\"dupBytes\":7300000000", "")
+        assertTrue(old, "dup" !in old)
+        val read = BackupFinishCodec.decode(old, "x")!!.result
+        assertEquals(0, read.duplicates)
+        assertEquals(0L, read.duplicateBytes)
+    }
+
+    @Test
     fun aLateWriteThatTheEndingWasShownNeverTurnsALaterEndingIntoAShownOne() {
         val ledger = MemoryLedger()
         val first = BackupFinish(BackupResult(BackupEnd.DriveFull, 2, 0, 0, 10, 5), atMs = 100, target = "t")

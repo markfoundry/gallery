@@ -12,6 +12,7 @@ import com.markfoundry.gallery.domain.BackupRun
 import com.markfoundry.gallery.domain.BackupSkip
 import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.BackupText
+import com.markfoundry.gallery.domain.SizeFormat
 import java.time.ZoneId
 import java.util.Locale
 
@@ -153,8 +154,21 @@ object BackupMessages {
 
     private fun tooBig(n: Int, cloud: Boolean) = if (n > 0) " " + (if (cloud) TOO_BIG_BODY_CLOUD else TOO_BIG_BODY) else ""
 
-    /** What to tell the user about how [r] ended, or null when it went as hoped. [dest] is the drive's name. */
+    /** What to tell the user about how [r] ended, or null when it went as hoped and skipped nothing. [dest] is the drive's name. */
     fun finish(r: BackupResult, dest: String, locale: Locale = Locale.getDefault(), cloud: Boolean = false): BackupMessage? {
+        val m = finishWithLoss(r, dest, locale, cloud)
+        val skipped = duplicates(r, locale) ?: return m
+        return m?.copy(body = m.body + " " + skipped) ?: BackupMessage(BackupMessage.Tone.INFO, "Backed up", skipped)
+    }
+
+    /** "3 files were already in the bucket and were skipped (4.2 MB).", or null when none were (docs/DEDUP.md section 5). */
+    fun duplicates(r: BackupResult, locale: Locale = Locale.getDefault()): String? = when {
+        r.duplicates <= 0 -> null
+        r.duplicates == 1 -> "1 file was already in the bucket and was skipped (${SizeFormat.bytes(r.duplicateBytes, locale)})."
+        else -> "${BackupText.files(r.duplicates, locale)} were already in the bucket and were skipped (${SizeFormat.bytes(r.duplicateBytes, locale)})."
+    }
+
+    private fun finishWithLoss(r: BackupResult, dest: String, locale: Locale, cloud: Boolean): BackupMessage? {
         val base = finishWithoutLoss(r, dest, locale, cloud)
         if (r.lost <= 0 && r.damaged <= 0) return base
         // What the bucket's own list names and the bucket no longer holds is never left out of the words, whatever else the run did.

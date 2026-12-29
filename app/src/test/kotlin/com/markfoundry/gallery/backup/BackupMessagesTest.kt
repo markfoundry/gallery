@@ -164,6 +164,24 @@ class BackupMessagesTest {
     }
 
     @Test
+    fun filesSkippedAsDuplicatesAreSaidAfterAnyEndingAndAloneAfterACleanOne() {
+        val clean = BackupResult(BackupEnd.Complete, 3, 0, 0, 0, 0, duplicates = 12, duplicateBytes = 1_400_000_000)
+        assertEquals(
+            BackupMessage(BackupMessage.Tone.INFO, "Backed up", "12 files were already in the bucket and were skipped (1.4 GB)."),
+            BackupMessages.finish(clean, "b on h", Locale.US, cloud = true),
+        )
+        assertEquals("1 file was already in the bucket and was skipped (4.2 MB).", BackupMessages.duplicates(clean.copy(duplicates = 1, duplicateBytes = 4_200_000), Locale.US))
+        assertEquals("1,234 files were already in the bucket and were skipped (40.0 GB).", BackupMessages.duplicates(clean.copy(duplicates = 1234, duplicateBytes = 40_000_000_000), Locale.US))
+        assertNull("none skipped: nothing to say", BackupMessages.finish(clean.copy(duplicates = 0, duplicateBytes = 0), "b on h", Locale.US, cloud = true))
+        val stopped = BackupMessages.finish(clean.copy(end = BackupEnd.Stopped, duplicates = 2, duplicateBytes = 9_000_000), "b on h", Locale.US, cloud = true)!!
+        assertEquals("Stopped", stopped.title)
+        assertEquals("3 files were copied. Back up again to go on from there. 2 files were already in the bucket and were skipped (9.0 MB).", stopped.body)
+        val lost = BackupMessages.finish(clean.copy(lost = 1), "b on h", Locale.US, cloud = true)!!
+        assertTrue(lost.body, lost.body.endsWith(" 12 files were already in the bucket and were skipped (1.4 GB)."))
+        for (m in listOf(stopped, lost)) assertFalse("no em dash", '—' in m.body)
+    }
+
+    @Test
     fun aFullPhoneAWriteProtectedDriveAndNoPhotoAccessAreNotCalledADisconnectedDrive() {
         assertEquals("Not enough room on this phone", say(BackupEnd.PhoneFull)!!.title)
         assertEquals("Backup drive is write-protected", say(BackupEnd.ReadOnly)!!.title)
