@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1273 declarations a host may call (1246 in `cloudcore`, 27 in `cloudcore-jdk`); 385 held back.
+1260 declarations a host may call (1233 in `cloudcore`, 27 in `cloudcore-jdk`); 398 held back.
 
 ## What a host may call
 
@@ -317,19 +317,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.Fresh.header` | val | `ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.Fresh.key` | val | `ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.fresh` | fun | `fun fresh(ikm: ByteArray, kind: Int, id: ByteArray): Fresh` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream` | class | `class SealingOutputStream(...) : OutputStream()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream()` | constructor | `SealingOutputStream(private val out: OutputStream, private val key: ByteArray, private val header: ByteArray, private val id: ByteArray, private val metaBloc...` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream.plainBytes` | var | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream.finishStream` | fun | `fun finishStream()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys` | class | `class CloudKeys(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys()` | constructor | `CloudKeys(master: ByteArray)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.id` | fun | `fun id(sourceKey: String, size: Long, modifiedMs: Long): ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.tag` | fun | `fun tag(id: ByteArray, size: Long, modifiedMs: Long): String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.stamp` | fun | `fun stamp(targetId: String): String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.master` | fun | `fun master(): ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.wipe` | fun | `fun wipe()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.hex` | fun | `fun hex(bytes: ByteArray): String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.fromHex` | fun | `fun fromHex(text: String): ByteArray?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSecrets.kt` | `CloudSecrets` | class | `class CloudSecrets(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSecrets.kt` | `CloudSecrets()` | constructor | `CloudSecrets(private val file: File, private val deviceKey: SecretWrap)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSecrets.kt` | `CloudSecrets.Saved` | class | `class Saved(...)` |
@@ -1349,10 +1336,23 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.gcm` | fun | `fun gcm(mode: Int, key: ByteArray, nonce: ByteArray, aad: ByteArray): Cipher` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.sealMeta` | fun | `fun sealMeta(ikm: ByteArray, id: ByteArray, header: ByteArray, json: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.openMeta` | fun | `fun openMeta(ikm: ByteArray, id: ByteArray, headerAndMeta: ByteArray): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream` | class | `class SealingOutputStream(...) : OutputStream()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream()` | constructor | `SealingOutputStream(private val out: OutputStream, private val key: ByteArray, private val header: ByteArray, private val id: ByteArray, private val metaBloc...` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream.plainBytes` | var | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream.finishStream` | fun | `fun finishStream()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `OpeningInputStream` | class | `class OpeningInputStream(...) : InputStream()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `OpeningInputStream()` | constructor | `OpeningInputStream(private val input: InputStream, private val key: ByteArray, private val header: ByteArray, private val id: ByteArray, chunk: Int)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys` | class | `class CloudKeys(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys()` | constructor | `CloudKeys(master: ByteArray)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.id` | fun | `fun id(sourceKey: String, size: Long, modifiedMs: Long): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.tag` | fun | `fun tag(id: ByteArray, size: Long, modifiedMs: Long): String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.stamp` | fun | `fun stamp(targetId: String): String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.objectKey` | fun | `fun objectKey(kind: Int, id: ByteArray, salt: ByteArray): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.master` | fun | `fun master(): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.journal` | fun | `fun journal(): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.wipe` | fun | `fun wipe()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.hex` | fun | `fun hex(bytes: ByteArray): String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.fromHex` | fun | `fun fromHex(text: String): ByteArray?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudSeal` | object | `object CloudSeal` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudSeal.seal` | fun | `fun seal(ikm: ByteArray, kind: Int, id: ByteArray, plain: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudSeal.open` | fun | `fun open(ikm: ByteArray, kind: Int, id: ByteArray, bytes: ByteArray): ByteArray` |

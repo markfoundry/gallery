@@ -27,9 +27,7 @@ import com.markfoundry.gallery.backup.TargetEntry
 import com.markfoundry.gallery.backup.TargetFile
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.HarnessKit
-import com.markfoundry.gallery.backup.cloud.SealingOutputStream
 import com.markfoundry.gallery.backup.cloud.library.ChunkedObject
 import com.markfoundry.gallery.backup.cloud.library.CloudChunks
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
@@ -63,7 +61,7 @@ import org.json.JSONArray
 
 /**
  * Debug builds only: the emulator checks of the restore (docs/CLOUD_BACKUP.md section 13.4), with **no network**. Synthetic photos and a video are
- * sealed with the real format (`CloudFormat`, `SealingOutputStream`) into files of the app's own (`files/rh/o/`), read back by [LocalBucket] (the
+ * sealed with the real format (`HarnessKit.sealOriginal`) into files of the app's own (`files/rh/o/`), read back by [LocalBucket] (the
  * same primitives `CloudChunks` uses, no client, no gateway), and restored by the **real** [RestoreEngine] through the **real** [AndroidRestorePhone]
  * into the emulator's MediaStore. Start it from adb (the manifest entry needs DUMP, which only the shell holds):
  * `adb shell am start -n com.markfoundry.gallery/.RestoreHarnessActivity --es probe <probe>` and read logcat tag `RestoreHarness`. Every name it
@@ -123,7 +121,7 @@ class RestoreHarnessActivity : ComponentActivity() {
 
         override fun head(id: String, listedSize: Long): ChunkedObject {
             val b = bytes(id)
-            val idb = CloudKeys.fromHex(id)!!
+            val idb = HarnessKit.fromHex(id)!!
             val header = b.copyOf(CloudFormat.HEADER)
             val salt = CloudFormat.parseHeader(header, CloudFormat.KIND_ORIGINAL)
             val json = master().let { m -> HarnessKit.openMeta(m, idb, b.copyOf(CloudChunks.HEAD)).also { m.fill(0) } }
@@ -164,9 +162,9 @@ class RestoreHarnessActivity : ComponentActivity() {
 
         fun dir(c: Context) = File(c.filesDir, "rh").also { File(it, "o").mkdirs() }
 
-        fun idFor(name: String): String = CloudKeys.hex(MessageDigest.getInstance("SHA-256").digest("rh id $name".toByteArray()))
+        fun idFor(name: String): String = HarnessKit.hex(MessageDigest.getInstance("SHA-256").digest("rh id $name".toByteArray()))
 
-        fun sha(b: ByteArray): String = CloudKeys.hex(MessageDigest.getInstance("SHA-256").digest(b))
+        fun sha(b: ByteArray): String = HarnessKit.hex(MessageDigest.getInstance("SHA-256").digest(b))
 
         fun queueOf(c: Context, name: String = "queue.json") = RestoreQueueFile(File(dir(c), name), STAMP)
 
@@ -182,8 +180,8 @@ class RestoreHarnessActivity : ComponentActivity() {
         }
 
         private fun idOf(): (com.markfoundry.gallery.domain.BackupSource) -> String {
-            val keys = CloudKeys(master())
-            return { s -> CloudKeys.hex(keys.id(s.key, s.sizeBytes, s.modifiedMs)) }
+            val ids = HarnessKit.idsOf(master())
+            return { s -> ids(s.key, s.sizeBytes, s.modifiedMs) }
         }
 
         // --------------------------------------------------------------------------------------------------------- seed
@@ -299,15 +297,10 @@ class RestoreHarnessActivity : ComponentActivity() {
 
         private fun seal(c: Context, e: CloudEntry, plain: ByteArray) {
             val m = master()
-            val id = CloudKeys.fromHex(e.id)!!
-            val fresh = CloudFormat.fresh(m, CloudFormat.KIND_ORIGINAL, id)
-            val block = HarnessKit.sealMeta(m, id, fresh.header, e.blockJson())
-            m.fill(0)
-            File(dir(c), "o/${e.id}").outputStream().buffered().use { out ->
-                SealingOutputStream(out, fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), plain.size.toLong()).apply {
-                    write(plain)
-                    finishStream()
-                }
+            try {
+                File(dir(c), "o/${e.id}").outputStream().buffered().use { out -> HarnessKit.sealOriginal(out, m, e, plain) }
+            } finally {
+                m.fill(0)
             }
         }
 

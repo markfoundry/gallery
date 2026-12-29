@@ -181,6 +181,7 @@ object CloudFormat {
  * then the chunks. One chunk is held back, so the last one can carry the "last" flag. [finishStream] ends it (it does
  * not close [out]); [plainBytes] counts the content written.
  */
+@SealedBucketInternal
 class SealingOutputStream(
     private val out: OutputStream,
     private val key: ByteArray,
@@ -336,6 +337,7 @@ class OpeningInputStream(
 }
 
 /** The keys made from the master key: ids, tags, the object keys and the journal's. */
+@SealedBucketInternal
 class CloudKeys(master: ByteArray) {
     private val master = master.also { require(it.size == 32) }.copyOf()
     private var wiped = false

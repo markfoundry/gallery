@@ -6,6 +6,7 @@ import com.markfoundry.gallery.backup.cloud.restore.RestoreList
 import com.markfoundry.gallery.backup.cloud.restore.RestoreOpen
 import com.markfoundry.gallery.backup.cloud.restore.RestoreSession
 import com.markfoundry.gallery.domain.BackupSource
+import java.io.OutputStream
 import javax.crypto.Cipher
 
 /**
@@ -31,6 +32,29 @@ object HarnessKit {
 
     /** The key object `k`: [master] sealed under [code] ([CloudRepo.wrapMaster]). */
     fun wrapMaster(code: CloudCode, master: ByteArray): ByteArray = CloudRepo.wrapMaster(code, master)
+
+    /** [bytes] as lower-case hex ([CloudKeys.hex]), the way the format names an object. */
+    fun hex(bytes: ByteArray): String = CloudKeys.hex(bytes)
+
+    /** The bytes of an id written as hex, or null when [text] is not one ([CloudKeys.fromHex]). */
+    fun fromHex(text: String): ByteArray? = CloudKeys.fromHex(text)
+
+    /** The ids a backup gives a library file under [master] (from its key, size and modified time, [CloudKeys.id]), as hex. */
+    fun idsOf(master: ByteArray): (sourceKey: String, size: Long, modifiedMs: Long) -> String {
+        val keys = CloudKeys(master)
+        return { sourceKey, size, modifiedMs -> CloudKeys.hex(keys.id(sourceKey, size, modifiedMs)) }
+    }
+
+    /** The original of [entry] sealed as a run seals it ([CloudFormat.fresh], its metadata block, [SealingOutputStream]), written to [out]. */
+    fun sealOriginal(out: OutputStream, master: ByteArray, entry: CloudEntry, plain: ByteArray) {
+        val id = checkNotNull(CloudKeys.fromHex(entry.id)) { "an entry's id is hex" }
+        val fresh = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
+        val block = CloudFormat.sealMeta(master, id, fresh.header, entry.blockJson())
+        SealingOutputStream(out, fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), plain.size.toLong()).apply {
+            write(plain)
+            finishStream()
+        }
+    }
 
     /** The id an index segment named [nameHex] is sealed under, or null for a name that is not one ([CloudIndex.segmentId]). */
     fun segmentId(nameHex: String): ByteArray? = CloudIndex.segmentId(nameHex)

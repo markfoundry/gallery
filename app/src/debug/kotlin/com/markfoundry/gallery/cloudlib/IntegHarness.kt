@@ -19,12 +19,10 @@ import com.markfoundry.gallery.backup.cloud.BucketDoors
 import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.HarnessKit
 import com.markfoundry.gallery.backup.cloud.LibraryHost
-import com.markfoundry.gallery.backup.cloud.SealingOutputStream
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
@@ -114,7 +112,7 @@ object IntegHarness {
         val app = c.applicationContext
         val code: CloudCode = HarnessKit.newCode()
         val master = HarnessKit.newMaster()
-        val keys = CloudKeys(master)
+        val idOf = HarnessKit.idsOf(master)
         val root = bucketDir(app).also { it.mkdirs() }
         fun put(key: String, bytes: ByteArray) = File(root, key).also { it.parentFile?.mkdirs() }.writeBytes(bytes)
         put("repo.json", HarnessKit.repoJson(code))
@@ -123,10 +121,10 @@ object IntegHarness {
         val base = 1_748_779_200_000L // 1 June 2025, 12:00 UTC
         val entries = ArrayList<CloudEntry>()
         fun add(name: String, folder: String, mime: String, plain: ByteArray?, thumb: ByteArray?, taken: Long, w: Int, h: Int, isPrivate: Boolean = false, sourceKey: String = folder + name, size: Long = plain?.size?.toLong() ?: 0, modified: Long = taken) {
-            val id = CloudKeys.hex(keys.id(sourceKey, size, modified))
+            val id = idOf(sourceKey, size, modified)
             val e = CloudEntry(id, name, folder, mime, size, modified, taken, w, h, isPrivate, plain?.let(::sha), thumb != null, taken + DAY)
             if (plain != null) sealOriginal(File(root, "o/$id").also { it.parentFile?.mkdirs() }, master, e, plain)
-            if (thumb != null) put("t/$id", HarnessKit.seal(master, CloudFormat.KIND_THUMB, CloudKeys.fromHex(id)!!, thumb))
+            if (thumb != null) put("t/$id", HarnessKit.seal(master, CloudFormat.KIND_THUMB, HarnessKit.fromHex(id)!!, thumb))
             entries += e
         }
         for (i in 1..photos) {
@@ -246,20 +244,12 @@ object IntegHarness {
 
     // ------------------------------------------------------------------------------------------------------------- files
 
-    private fun sha(b: ByteArray): String = CloudKeys.hex(MessageDigest.getInstance("SHA-256").digest(b))
+    private fun sha(b: ByteArray): String = HarnessKit.hex(MessageDigest.getInstance("SHA-256").digest(b))
 
-    private fun hex(b: ByteArray) = CloudKeys.hex(b)
+    private fun hex(b: ByteArray) = HarnessKit.hex(b)
 
     private fun sealOriginal(to: File, master: ByteArray, e: CloudEntry, plain: ByteArray) {
-        val id = CloudKeys.fromHex(e.id)!!
-        val fresh = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
-        val block = HarnessKit.sealMeta(master, id, fresh.header, e.blockJson())
-        to.outputStream().buffered().use { out ->
-            SealingOutputStream(out, fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), plain.size.toLong()).apply {
-                write(plain)
-                finishStream()
-            }
-        }
+        to.outputStream().buffered().use { out -> HarnessKit.sealOriginal(out, master, e, plain) }
     }
 
     private fun picture(w: Int, h: Int, seed: Int): Bitmap {
