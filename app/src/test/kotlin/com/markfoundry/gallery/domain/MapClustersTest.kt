@@ -69,6 +69,21 @@ class MapClustersTest {
     }
 
     @Test
+    fun aPhotoAtAPoleOrOnTheDateLineIsFoundInItsOwnCluster() {
+        // The corners of the world are the cells most likely to be off by one: each photo must still find the cluster holding it.
+        val corners = points(Triple(1L, 90.0, 180.0), Triple(2L, -90.0, -180.0), Triple(3L, 90.0, -180.0), Triple(4L, -90.0, 180.0))
+        val c = MapClusters(corners)
+        for (z in 0..MapClusters.MAX_LEVEL) {
+            val level = c.level(z)
+            for (i in 0 until corners.size) {
+                val found = level.indexAt(corners.lat[i], corners.lon[i])
+                assertTrue("photo ${corners.ids[i]} at level $z", found >= 0)
+                assertTrue("photo ${corners.ids[i]} is in the cluster found at level $z", level.members(found).contains(corners.ids[i]))
+            }
+        }
+    }
+
+    @Test
     fun aPlaceWithNoPhotoInItsCellFindsNoCluster() {
         val level = MapClusters(points(delhi, sydney)).level(12)
         // Reykjavik's cell holds none, and neither does the one a cell north of Delhi's.
