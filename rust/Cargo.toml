@@ -24,14 +24,15 @@ uniffi = { version = "=0.33.0", default-features = false }
 wasm-bindgen = { version = "=0.2.131", default-features = false, features = ["std"] }
 
 # Measured on the Android .so and 64 MiB on this Mac: z 483 KB and 384 ms to seal, s 476 KB and 69 ms, 3 473 KB and 16 ms.
+# With the whole bindings surface: s 560,168 bytes, 3 563,464. 3 ships (D3); build-libs.sh adds panic unwind (D4, +48,952).
 [profile.release]
-opt-level = "s"
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
 
-# The speed table: the shipped settings at opt-level 3, to show what opt-level s costs.
+# The speed table's opt-level 3 column (the release profile is at 3 too since D3).
 [profile.fast]
 inherits = "release"
 opt-level = 3

@@ -1,7 +1,7 @@
 // Drives the generated Kotlin bindings through JNA, as main.swift does. Argument: the fixture folder. Run by checks/toolchain.sh.
 import java.io.File
 import java.security.MessageDigest
-import uniffi.gcb_ffi.*
+import com.markfoundry.sealedbucket.ffi.*
 
 fun main(args: Array<String>) {
     val dir = args[0]
@@ -33,4 +33,33 @@ fun main(args: Array<String>) {
     val signed = signRequest("id", "value", "us-west-004", HttpRequest("GET", "/b/k", listOf(), listOf(Field("host", "h.example")), "UNSIGNED-PAYLOAD"), 1_798_540_200_000L)
     check(signed.map { it.name } == listOf("x-amz-date", "x-amz-content-sha256", "Authorization") && signed[0].value == "20261229T103000Z")
     println("kotlin: k, thumbnail, seal and reopen, tamper refused, derive_key, sign_request: ok")
+
+    // The objects as the app drives them: a Long size and time, bytes for the source key, 1 MiB pushes, one chunk alone.
+    val idCheck = Regex("\"idCheck\"\\s*:\\s*\\{[^}]*\\}").find(expected)!!.value
+    fun long(json: String, name: String) = Regex("\"$name\"\\s*:\\s*(-?\\d+)").find(json)!!.groupValues[1].toLong()
+    Keys(m).use { keys ->
+        val source = field(idCheck, "source").toByteArray(Charsets.UTF_8)
+        check(hex(keys.id(source, long(idCheck, "size"), long(idCheck, "modifiedMs"))) == field(idCheck, "id")) { "id" }
+        val oid = ByteArray(32) { it.toByte() }
+        val mib = 1 shl 20
+        val content = ByteArray(3 * mib + 7) { (it * 31).toByte() }
+        val meta = "{\"id\":\"${hex(oid)}\",\"n\":\"a.mp4\",\"s\":${content.size}}".toByteArray()
+        val out = java.io.ByteArrayOutputStream()
+        keys.sealer(1u, oid, meta, content.size.toLong()).use { s ->
+            for (at in content.indices step mib) out.write(s.push(content.copyOfRange(at, minOf(at + mib, content.size))))
+            out.write(s.finish())
+        }
+        val sealed = out.toByteArray()
+        check(openObject(m, 1u, oid, sealed).contentEquals(content)) { "streamed seal" }
+        val second = sealed.copyOfRange(24 + 2064 + mib + 16, 24 + 2064 + 2 * (mib + 16))
+        check(keys.openChunk(1u, oid, sealed.copyOf(24), content.size.toLong(), 1L, second).contentEquals(content.copyOfRange(mib, 2 * mib))) { "chunk 1" }
+        keys.wipe()
+        try {
+            keys.id(source, 1L, 1L)
+            error("wiped keys answered")
+        } catch (_: FfiException.Refused) {
+        }
+    }
+    check(codeParse(field(expected, "code")) is CodeRead.Ok && codeParse(field(expected, "vaultCode")) == CodeRead.VaultCode) { "code verdicts" }
+    println("kotlin: Keys (id, sealer, openChunk, wipe), Sealer in 1 MiB pushes, codeParse: ok")
 }
