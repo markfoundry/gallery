@@ -155,15 +155,15 @@ One CloudFormation template (`web/service/template.yaml`, region `ap-south-1`):
 
 - a private S3 bucket for the viewer files (origin access control) and one CloudFront distribution on its own `*.cloudfront.net` name, with `DefaultRootObject: index.html` (a custom domain is a later step);
 - **two Lambda functions** (Node 24, 128 MB, 10 s), each behind its own function URL and guarded by a secret origin header: a **public** one (`/api/shares/*`: reads the table, mints URLs) and an **owner** one
-  (`/api/owner/*`: ping, create, cancel, cancel all). They are separate so that a flood of public requests can never starve the owner's Cancel, and so that the public function **cannot write** the table;
+  (`/api/owner/*`: ping, create, cancel, cancel all). They are separate so that the public function **cannot write** the table and so that the owner function can have capacity of its own: **reserving concurrency for the owner function** (a template parameter, empty by default, like the public one's) is what keeps Cancel working in a flood, where the account's quota allows it (AWS leaves 100 unreserved); without a reservation both share the account pool;
 - reserved concurrency on the public function is a **template parameter, empty by default** (AWS leaves 100 unreserved, and a new account's quota can be too small for any reservation);
 - one on-demand DynamoDB table with a TTL attribute; SSM SecureString parameters for a **read-only B2 key** (restricted to the bucket and to the folder prefix) and for the SHA-256 of the owner token;
 - the origin secret is a `NoEcho` stack parameter that the deploy script generates; it is put in the distribution's origin header and in both functions' environment (anyone who can read either configuration can read it; it
   guards little, since a caller who goes around CloudFront gains nothing that going through it does not give);
 - an optional budget alarm (it sends an email and stops nothing).
 
-**No Redis, no VPC, no containers**: a table with TTL does what a cache would, at no cost. **Static files** are served `no-cache` for `index.html`, `library.html`, `sw.js`, `app/` and `lib/` (there is no build step and so
-no hashed names, and a deploy must never mix old modules with new pages); only `assets/` is cached long.
+**No Redis, no VPC, no containers**: a table with TTL does what a cache would, at no cost. **Static files** are all served `no-cache` (revalidated with an ETag, cheap for files this small): there is no build step and so
+no hashed names, and a deploy must never mix old modules with new pages or leave a returning visitor on an old stylesheet. Only an allow-list of files is uploaded (never `dev/`, tests or notes).
 
 **API** (final, version 2 after the review; the service and the app are built to it). Base `/api`, JSON, every answer `Cache-Control: no-store`. Owner calls carry **`X-Gallery-Owner: <token>`** (256 random bits, only its SHA-256
 is stored, compared in constant time); the `Authorization` header is not used, because CloudFront may strip it on a `GET`.
