@@ -235,7 +235,13 @@ class SealingOutputStream private constructor(
 @SealedBucketInternal
 class CloudKeys(master: ByteArray) {
     private val master = master.also { require(it.size == 32) }.copyOf()
-    private val rust = RustFormat.keys(this.master)
+    private val rust = try {
+        RustFormat.keys(this.master)
+    } catch (e: Throwable) {
+        // A library that cannot be used leaves no copy of the key behind.
+        this.master.fill(0)
+        throw e
+    }
     private var wiped = false
 
     /** The id of a file as it was on the phone: the same for the same key, size and modified time, on every phone with this master key. */
