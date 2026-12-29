@@ -115,7 +115,8 @@ private const val PINNED_ALPHA = 0.94f
  * exactly what is on screen. Everything visual comes from `LocalLookTokens` (columns, gap, corner, edge, tile shape,
  * headers, badges), so a screen can give itself its own Look by providing other tokens. Headers appear when
  * [grouped] and the list really is sorted by a date; with `stickyHeaders` the current one stays pinned under the
- * top bar. [topContent] (memory strip, banners) scrolls with the grid above the first section.
+ * top bar. [topContent] (memory strip, banners) scrolls with the grid above the first section, [endContent] (the Photos
+ * tab's Albums) after the last; the lazy grid composes it only when it lays that line out, so what it reads is read then.
  *
  * Tap opens (or toggles while selecting); long press starts a selection and dragging after it selects a range,
  * scrolling near the bars (`dragSelect`). A long press on a header opens the grouping menu when [onSettings] is
@@ -129,9 +130,9 @@ private const val PINNED_ALPHA = 0.94f
  *
  * [direction] (callers pass `settings.gridDirection`; Trash and lists that are not a timeline keep the default):
  * BOTTOM_UP lays [items] out reversed (see [GridOrder]), opens on the last row and stays pinned there while new photos
- * arrive or the banners above the bar change, puts [topContent] at that end next to the bar, and runs the scroller
- * from the bottom. [onOpen] still gets an index into [items] either way; [openInGridOrder] hands the viewer the order on
- * screen. Changing [direction] keeps the photo in the middle of the view in view (cross-faded when it happens here,
+ * arrive or the banners above the bar change, puts [topContent] at that end next to the bar and [endContent] at the
+ * far one (the top), and runs the scroller from the bottom. [onOpen] still gets an index into [items] either way;
+ * [openInGridOrder] hands the viewer the order on screen. Changing [direction] keeps the photo in the middle of the view in view (cross-faded when it happens here,
  * restored by id when it happened while the screen was away). A new [startKey] (a new sort, a new search) sends the
  * grid to its start edge: the top, or the newest end at the bottom.
  *
@@ -157,6 +158,7 @@ fun MediaGrid(
     direction: GridDirection = GridDirection.TOP_DOWN,
     startKey: Any? = null,
     tileSource: TileSource? = null,
+    endContent: (@Composable () -> Unit)? = null,
 ) {
     val tokens = LocalLookTokens.current
     val motion = LocalMotion.current
@@ -193,8 +195,10 @@ fun MediaGrid(
         }
     }
     val base = sectionRows ?: traced("GridRows.rows") { sections.rows(grouping) }
-    // Top content sits at the start edge, so a bottom-up grid has it last, next to the bar.
-    val rows = remember(base, topContent != null, bottomUp) { if (topContent != null) RowsWithTop(base, atEnd = bottomUp) else base }
+    // Top content sits at the start edge, so a bottom-up grid has it last, next to the bar; end content at the far edge.
+    val hasTop = topContent != null
+    val hasEnd = endContent != null
+    val rows = remember(base, hasTop, hasEnd, bottomUp) { if (hasTop || hasEnd) RowsWithEnds(base, hasTop, hasEnd, bottomUp) else base }
     // The configuration's locale, read here so a language change (the system's per-app language) rebuilds the labels, which hold their formatters (core-10).
     val locale = LocalConfiguration.current.locales[0]
     val sectionText = remember(sections, locale) { SectionText(locale) }
@@ -213,6 +217,9 @@ fun MediaGrid(
     val headerPx = remember(style, density, typography) { HeaderMetrics.heightPx(style, density, typography) }
     val headerReveal = rememberHeaderReveal() // Dot: headers ripple in once per grid, never while scrolling (7.D1)
     var topPx by remember { mutableIntStateOf(0) }
+    // Unknown (-1) until the end content is first laid out: the grid's height stands in, so a scroll to the far end
+    // (the fast scroller's) brings it on screen, where it is measured.
+    var endContentPx by remember { mutableIntStateOf(-1) }
     val corner = rememberUpdatedState(tokens.tileCorner)
     val selectingState = remember(selection) { derivedStateOf { selection.active } }
     val selecting by selectingState
@@ -264,8 +271,9 @@ fun MediaGrid(
         val startPx = with(density) { contentPadding.calculateStartPadding(layoutDirection).roundToPx() } + edgePx
         val endPx = with(density) { contentPadding.calculateEndPadding(layoutDirection).roundToPx() } + edgePx
         val innerPx = (widthPx - startPx - endPx).coerceAtLeast(1)
-        val geometry = remember(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect) {
-            traced("GridGeometry.build") { GridGeometry.build(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect) }
+        val endLinePx = if (endContentPx < 0) heightPx else endContentPx
+        val geometry = remember(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect, endLinePx) {
+            traced("GridGeometry.build") { GridGeometry.build(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect, endLinePx) }
         }
         val padTop = contentPadding.calculateTopPadding()
         val padBottom = contentPadding.calculateBottomPadding()
@@ -477,6 +485,7 @@ fun MediaGrid(
                         Row.Top -> 0
                         is Row.Header -> 1
                         is Row.Tile -> 2
+                        Row.End -> 3
                     }
                 },
             ) { index ->
@@ -490,6 +499,7 @@ fun MediaGrid(
                 )
                 when (val row = rows[index]) {
                     Row.Top -> Box(animated.fillMaxWidth().bleed(startPx, endPx).onSizeChanged { topPx = it.height }) { topContent?.invoke() }
+                    Row.End -> Box(animated.fillMaxWidth().bleed(startPx, endPx).onSizeChanged { endContentPx = it.height }) { endContent?.invoke() }
                     // While its copy is pinned on the translucent strip, the real header is hidden so it never shows through.
                     is Row.Header -> Header(
                         index,
@@ -558,6 +568,7 @@ fun MediaGrid(
                 topPadding = padTop,
                 bottomPadding = padBottom,
                 direction = shownDirection,
+                keepsFarEnd = hasEnd,
                 label = { i -> labels.bubble(shown[i], sortKey, grouping) },
                 yearMarks = { gap -> labels.yearMarks(shown, sortKey, geometry, viewportPx, gap, GridOrder.probePx(viewportPx, shownDirection)) },
                 // Release on a period: its first row at the top, or (bottom-up) its last row at the bottom.
@@ -658,13 +669,19 @@ internal class GridRows(val items: List<MediaItem>, private val date: ((MediaIte
     }
 }
 
-/** [rows] with [Row.Top] in front (or, [atEnd], after them), without copying a 50,000-row list. */
-private class RowsWithTop(private val rows: List<Row>, private val atEnd: Boolean = false) : AbstractList<Row>(), RandomAccess {
-    override val size: Int get() = rows.size + 1
+/**
+ * [rows] with [Row.Top] ([top]) in front and [Row.End] ([end]) after them, or for [bottomUp] the other way round (the
+ * top content next to the bar at the bottom, the end content at the far edge), without copying a 50,000-row list.
+ */
+internal class RowsWithEnds(private val rows: List<Row>, top: Boolean, end: Boolean, bottomUp: Boolean) : AbstractList<Row>(), RandomAccess {
+    private val first: Row? = if (bottomUp) Row.End.takeIf { end } else Row.Top.takeIf { top }
+    private val last: Row? = if (bottomUp) Row.Top.takeIf { top } else Row.End.takeIf { end }
+    private val shift = if (first != null) 1 else 0
+    override val size: Int = rows.size + shift + if (last != null) 1 else 0
     override fun get(index: Int): Row = when {
-        atEnd -> if (index == rows.size) Row.Top else rows[index]
-        index == 0 -> Row.Top
-        else -> rows[index - 1]
+        index == 0 && first != null -> first
+        index == size - 1 && last != null -> last
+        else -> rows[index - shift]
     }
 }
 

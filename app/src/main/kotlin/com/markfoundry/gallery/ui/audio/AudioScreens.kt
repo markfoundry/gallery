@@ -93,7 +93,7 @@ import com.markfoundry.gallery.ui.viewer.ViewerText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Where Library > Audio stands: whether audio can be listed, and how many files there are (null until counted). */
+/** Where Utilities > Audio stands: whether audio can be listed, and how many files there are (null until counted). */
 data class AudioSummary(val granted: Boolean, val count: Int?) {
     val visible: Boolean get() = AudioAccess.showRow(granted, count)
 }
@@ -117,7 +117,7 @@ fun rememberAudioSummary(): AudioSummary {
 private fun audioGranted(context: android.content.Context): Boolean =
     ContextCompat.checkSelfPermission(context, AudioAccess.permission(Build.VERSION.SDK_INT)) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
-/** The Library tab's Audio row (a list of files, not a collection of tiles): "12 files", or how to allow it. */
+/** The Utilities tab's Audio row (a list of files, not a collection of tiles): "12 files", or how to allow it. */
 @Composable
 fun AudioLibraryRow(summary: AudioSummary, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     SegmentedListItem(
@@ -136,7 +136,7 @@ fun AudioLibraryRow(summary: AudioSummary, onOpen: () -> Unit, modifier: Modifie
 }
 
 /**
- * Library > Audio (route `audio`): asks for audio access when it opens (never earlier), lists the files newest first
+ * Utilities > Audio (route `audio`): asks for audio access when it opens (never earlier), lists the files newest first
  * and opens one in the player. The player is a page inside this entry; system back returns to the list.
  */
 @OptIn(ExperimentalMaterial3Api::class)

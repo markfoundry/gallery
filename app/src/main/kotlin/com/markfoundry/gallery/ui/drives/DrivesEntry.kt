@@ -95,7 +95,7 @@ import kotlinx.coroutines.withContext
 private val LocationSaver = listSaver<DriveLocation?, String>(save = { it?.flat().orEmpty() }, restore = { DriveLocation.of(it) })
 
 /**
- * Library > Drives and folders (route `drives`): the drives and folders the user added, and, below one, its photos and
+ * Utilities > Drives and folders (route `drives`): the drives and folders the user added, and, below one, its photos and
  * videos. A drive is read through the system's file provider with a permission the user gave to that one folder; the
  * app never sees the rest of the drive, and changes nothing on it. A photo opens in the viewer; a selection copies to
  * this phone.

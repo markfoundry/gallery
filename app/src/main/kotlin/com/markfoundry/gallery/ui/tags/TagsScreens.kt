@@ -108,7 +108,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Library > Tags: every tag with its photo count and newest photo, and one tag's photos in the normal grid. Rename, colour,
+ * Utilities > Tags: every tag with its photo count and newest photo, and one tag's photos in the normal grid. Rename, colour,
  * merge and delete live in each tag's options (long press a row, or its More button). Deleting or merging a tag never touches
  * a photo; both offer Undo. Sub-navigation is inside here (back from a tag's grid returns to the list).
  */

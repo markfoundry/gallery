@@ -12,7 +12,7 @@ import org.junit.Test
  * is off, so there is one tick and the setting rules (owner review 29 Dec 2026).
  */
 class LongPressTickTest {
-    private val files = listOf("ui/components/CoverCard.kt", "ui/albums/AlbumsTab.kt", "ui/search/Suggestions.kt", "ui/viewer/InfoSheet.kt")
+    private val files = listOf("ui/components/CoverCard.kt", "ui/albums/AlbumTiles.kt", "ui/search/Suggestions.kt", "ui/viewer/InfoSheet.kt")
 
     @Test
     fun everyLongPressThatTicksItselfSilencesTheBuiltInTick() {

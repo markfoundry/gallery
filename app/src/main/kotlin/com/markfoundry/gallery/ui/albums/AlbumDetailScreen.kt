@@ -29,7 +29,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoAlbum
-import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.ViewCarousel
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
@@ -395,7 +395,7 @@ private fun AlbumMenu(
             val entries = listOfNotNull(
                 Triple("Sort by...", Icons.AutoMirrored.Outlined.Sort, onSort),
                 Triple("Group by...", Icons.Outlined.ViewAgenda, onGroup),
-                Triple(if (inRow) "Unpin from Library" else "Pin to Library", Icons.Outlined.PushPin, onToggleRow),
+                Triple(if (inRow) "Remove from Collections row" else "Show in Collections row", Icons.Outlined.ViewCarousel, onToggleRow),
                 Triple("Hide album", Icons.Outlined.VisibilityOff, onHide),
                 if (advanced) Triple("App look for this album...", Icons.Outlined.Palette, onLook) else null,
                 if (album.count > 0) Triple("Select", Icons.Outlined.CheckCircle, onSelect) else null,

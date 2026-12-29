@@ -463,7 +463,7 @@ object SettingsRegistry {
     val startTab = ChoiceSetting(
         "startTab", "Open on", "The tab the app starts on, from the next launch", Page.GRID, false,
         listOf("start", "launch", "home", "default", "tab", "open"),
-        listOf(Option(StartTab.PHOTOS, "Photos"), Option(StartTab.ALBUMS, "Library"), Option(StartTab.SEARCH, "Search")),
+        listOf(Option(StartTab.PHOTOS, TabNames.PHOTOS), Option(StartTab.ALBUMS, TabNames.UTILITIES), Option(StartTab.SEARCH, TabNames.SEARCH)),
         { it.startTab }, { s, v -> s.copy(startTab = v) },
     )
 

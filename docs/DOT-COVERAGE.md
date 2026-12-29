@@ -26,7 +26,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Edit date: option rows and their dialog | Material (allow-listed), owned by the save-options work | Code |
 | Editor: Adjust, Filters, Markup panels | Yes (white actions, capsule chips, outlined tabs, dotted ruler) | Emulator |
 | Editor: Crop panel | Yes | Code |
-| Library tab (LIBRARY, ALBUMS, SORT, captions, tools group, scrolled bar hairline) | Yes | Emulator, light and dark |
+| Library tab, now Utilities and All albums (LIBRARY, ALBUMS, SORT, captions, tools group, scrolled bar hairline) | Yes | Emulator, light and dark |
 | Album detail, hidden albums, collections, album sheets | Yes | Code |
 | Search tab (outlined field, chips, headings) | Yes | Emulator, dark |
 | Search filter sheet | Yes (kit `ModalBottomSheet`, chips) | Emulator, dark |
@@ -46,7 +46,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Settings: App look, Privacy, Backup, other rows | Yes | Code |
 | Stats (dot-font title and card headings, hero dot counter, mono labels, outlined cards, dot bars, dot calendar and hour chart) | Yes | Emulator, light; dark at font scale 1.5 |
 | Stats photos (a day, year, folder, format or hour) | Yes (the album grid and bar) | Emulator, Standard |
-| Library: Stats row in the tools group, "folders are blurred" row | Yes | Emulator, light and dark |
+| Utilities: Stats row in the tools group, "folders are blurred" row | Yes | Emulator, light and dark |
 | Album options: "Blur thumbnails" entry; Settings > Privacy: Blurred folders card and the two switches | Yes | Emulator, Standard (Privacy card); Dot code only |
 | Drives and folders (list, folder rows, tiles, selection ring and check, copy card), Back up photos (status card, rows, folders sheet) | Yes (kit `AlertDialog`, `ModalBottomSheet`, `Checkbox`, `Switch`, `LinearProgressIndicator`, `SnackbarHost`; outlined containers) | Emulator: Back up page in Dot light, and dark at font 1.5; folders sheet, Drives list, browser and selection in Dot light. Copy progress card, the progress bar and the dialogs: code |
 | Cloud library (route `cloud-library`: dot heading and mono chips, the outlined banner, empty, offline, mobile-data, refused and loader states, the selection bar and the date-grouped `MediaGrid` of a `TileSource`; placeholder tiles drawn with the theme's paper and ink, and the tile marks drawn into the picture: on this phone, missing, "+N older", and "!" for a thumbnail that does not open) | Yes (kit `FilterChip`, `LinearProgressIndicator`, `AlertDialog`, `DropdownMenu`; shared `Banner` and `EmptyState`) | Emulator on the debug demo library, 28 Dec 2026: every state in Classic light, the main ones in Dot light and dark and Classic dark, font 2.0 for the list, the partial-list banner, mobile data and the menu; the marks in Classic light and Dot dark (blurred private tiles included). The Restore sheet and card have their own row |
@@ -59,12 +59,12 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Settings: Smart search, Model files with Download (about 150 MB) next to Choose folder and Choose files | Yes | Emulator, same combinations. Progress bar, Cancel, Download now on mobile data and the failure texts need a running download: Code, and the words are unit tested (`ModelsTextTest`) |
 | Onboarding: welcome, manage-media sheet, library loading | Yes | Code (needs a fresh install) |
 | Partial-access banner (shared `Banner`) | Yes, already Dot | Code |
-| Library "Map" row (`SegmentedListItem`, mini dot world in the ink colour) | Yes | Emulator (Standard look, light); Dot and dark are code |
+| Utilities "Map" row (`SegmentedListItem`, mini dot world in the ink colour) | Yes | Emulator (Standard look, light); Dot and dark are code |
 | Map screen (land dots, photo dots in the theme colours, zoom and recenter buttons, "no location" chip) | Yes (kit chip and buttons, canvas reads the look's colours) | Emulator (Standard look, light); Dot and dark are code |
 | Map cluster sheet and the "Open all" photo list | Yes (kit `ModalBottomSheet`, `MediaGrid`) | Emulator (Standard look, light); Dot and dark are code |
 | Map empty states (reading, no permission, no GPS) | Yes (shared `EmptyState`) | Code |
 | Convert to HEIC... and Compress... sheets (viewer > More, selection menu): kit sheet, chips, checkbox, switch, loader, progress, outlined choice rows, dot heading | Yes | Code (kit guard test); emulator in Dot noted in HEIC-CONVERT.md |
-| Tags: Library card, Tags list, a tag's grid, tag options sheet | Yes (dot heading, mono counts, outlined groups) | Code |
+| Tags: Utilities card, Tags list, a tag's grid, tag options sheet | Yes (dot heading, mono counts, outlined groups) | Code |
 | Tags: tag sheet from the selection menu, Info sheet tags row (chips, stars, colour dots) | Yes (kit sheet, chips, dot heading) | Code |
 | Tags: "Tags could not be read" notice (Info row, Tag sheet, Tags list) with Try again | Yes (text and a kit text button, scheme colours) | Code |
 | Search: tag chips on the start page, Rating and Tags groups in the filter sheet | Yes (kit chips) | Code |
@@ -94,7 +94,7 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Empty states | Yes | Emulator (Trash) |
 | Segmented control at large text (Folder layout, Free up age, Headers): labels that do not fit side by side stack in one column or make a grid of equal cells, in a rounded-rectangle outline with the inverted thumb sliding to the chosen row; a row that fits is the capsule as before | Yes (`SegmentedChoice`) | Emulator, Dot light and Classic, font 2.0 (Folder layout, two rows); the Free up age 2 x 2 grid and a one-column wrapped label are code |
 | List group outlines (joined rows with dotted dividers) | Yes (`dotSegmentOutline`: the sides of a row run to the row below, no hairline notch) | Emulator, Dot light, Cleanup rows |
-| Tool card (`ToolCard`) | Yes (only shown in Dot under Cleanup: outline, no fill, row title and status type, chevron; the Library draws `ToolGroup`) | Emulator, Dot light |
+| Tool card (`ToolCard`) | Yes (only shown in Dot under Cleanup: outline, no fill, row title and status type, chevron; the Utilities tab draws `ToolGroup`) | Emulator, Dot light |
 
 ## Not Dot yet
 

@@ -9,7 +9,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 
-/** One line of the timeline grid: a section header, a single tile, or the screen's own content above the first section. */
+/** One line of the timeline grid: a section header, a single tile, or the screen's own content above the first section or after the last. */
 sealed interface Row {
     /** Unique within one list: headers use strings, tiles the media id. */
     val key: Any
@@ -37,6 +37,11 @@ sealed interface Row {
     /** The grid's `topContent` (memory strip, banners): a full-width line before everything else. */
     data object Top : Row {
         override val key: Any get() = "top-content"
+    }
+
+    /** The grid's `endContent` (the Photos tab's Albums and Collections): a full-width line after the last photo. */
+    data object End : Row {
+        override val key: Any get() = "end-content"
     }
 
     companion object {

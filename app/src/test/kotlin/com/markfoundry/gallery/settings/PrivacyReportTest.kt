@@ -80,7 +80,7 @@ class PrivacyReportTest {
         )
         assertEquals(4, rows[1].permissions.size)
         assertEquals("To show your library", rows[1].why)
-        assertEquals("Only for Library > Audio, asked for when you open it", rows[2].why)
+        assertEquals("Only for Utilities > Audio, asked for when you open it", rows[2].why)
         assertEquals("To show where a photo was taken and to group trips; places stay in a local index on this phone", rows[3].why)
         assertEquals("To move and delete without a prompt each time", rows[4].why)
         assertTrue(rows.last().other)

@@ -36,6 +36,20 @@ object GridOrder {
     fun startRow(rowCount: Int, direction: GridDirection): Int =
         if (direction == GridDirection.BOTTOM_UP) (rowCount - 1).coerceAtLeast(0) else 0
 
+    /**
+     * The row at the far edge from where a grid opens: the last, or for BOTTOM_UP the first. A grid with end content (the
+     * Photos tab's Albums) has it there, so this is where the album button goes.
+     */
+    fun farRow(rowCount: Int, direction: GridDirection): Int =
+        if (direction == GridDirection.BOTTOM_UP) 0 else (rowCount - 1).coerceAtLeast(0)
+
+    /**
+     * True when a fast scroller let go at [fraction] stays where it is instead of landing on a month: at the far end of
+     * the track ([farRow]'s end) of a grid with end content ([hasEnd]), which the user dragged there to reach.
+     */
+    fun staysAtFarEnd(fraction: Float, direction: GridDirection, hasEnd: Boolean): Boolean =
+        hasEnd && if (direction == GridDirection.BOTTOM_UP) fraction <= 0f else fraction >= 1f
+
     /** True when scrolled to the start edge: the top, or for BOTTOM_UP the bottom end. */
     fun isAtStart(geometry: GridGeometry, scrollPx: Int, viewport: Int, direction: GridDirection): Boolean =
         if (direction == GridDirection.BOTTOM_UP) scrollPx >= geometry.maxScroll(viewport) - END_SLACK else scrollPx <= 0

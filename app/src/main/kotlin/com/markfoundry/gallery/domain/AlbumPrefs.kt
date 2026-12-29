@@ -26,7 +26,7 @@ data class AlbumView(
 }
 
 /**
- * How the Library shows folders: which are pinned to the top of the grid (newest pin first), which are added to the
+ * How Albums shows folders: which are pinned to the top of the grid (newest pin first), which are added to the
  * Collections row ([inRow], in the order they were added), which are hidden, the grid sort, names the user gave
  * albums inside the app ([names]; the folder on the phone keeps its own name), and per-album views. Keys are
  * [Album.key]s. Stored in its own small JSON file; files written before [inRow], [names] and [views] still read.

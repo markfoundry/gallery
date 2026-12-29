@@ -171,4 +171,45 @@ class GridOrderTest {
         val find = bestTimeMs { shown.indexOfFirst { it.id == lib.last().id } }
         assertTrue("find took $find ms", find < 50)
     }
+
+    @Test
+    fun theFarRowIsWhereTheGridDoesNotOpen() {
+        assertEquals(9, GridOrder.farRow(10, down))
+        assertEquals(0, GridOrder.farRow(10, up))
+        assertEquals(0, GridOrder.farRow(0, down))
+        // With end content that row is the end content in both directions.
+        val base = rows(library(days = 2, perDay = 3))
+        for (direction in listOf(down, up)) {
+            val shown = RowsWithEnds(base, top = true, end = true, bottomUp = direction == up)
+            assertEquals(direction.name, Row.End, shown[GridOrder.farRow(shown.size, direction)])
+            assertEquals(direction.name, Row.Top, shown[GridOrder.startRow(shown.size, direction)])
+        }
+    }
+
+    @Test
+    fun theEndsGoRoundTheRowsWithoutCopyingThem() {
+        val base = rows(library(days = 2, perDay = 3))
+        val down = RowsWithEnds(base, top = true, end = true, bottomUp = false)
+        assertEquals(base.size + 2, down.size)
+        assertEquals(listOf<Row>(Row.Top) + base + Row.End, down.toList())
+        val up = RowsWithEnds(base, top = true, end = true, bottomUp = true)
+        assertEquals(listOf<Row>(Row.End) + base + Row.Top, up.toList())
+        assertEquals(base + Row.End, RowsWithEnds(base, top = false, end = true, bottomUp = false).toList())
+        assertEquals(listOf<Row>(Row.End) + base, RowsWithEnds(base, top = false, end = true, bottomUp = true).toList())
+        assertEquals(listOf<Row>(Row.Top) + base, RowsWithEnds(base, top = true, end = false, bottomUp = false).toList())
+        assertEquals(base + Row.Top, RowsWithEnds(base, top = true, end = false, bottomUp = true).toList())
+    }
+
+    @Test
+    fun aScrollerLetGoAtTheFarEndOfAGridWithEndContentStaysThere() {
+        assertTrue(GridOrder.staysAtFarEnd(1f, down, hasEnd = true))
+        assertTrue(GridOrder.staysAtFarEnd(0f, up, hasEnd = true))
+        // Anywhere else, or without end content, it lands on the month as before.
+        assertFalse(GridOrder.staysAtFarEnd(0.99f, down, hasEnd = true))
+        assertFalse(GridOrder.staysAtFarEnd(0f, down, hasEnd = true))
+        assertFalse(GridOrder.staysAtFarEnd(1f, up, hasEnd = true))
+        assertFalse(GridOrder.staysAtFarEnd(0.01f, up, hasEnd = true))
+        assertFalse(GridOrder.staysAtFarEnd(1f, down, hasEnd = false))
+        assertFalse(GridOrder.staysAtFarEnd(0f, up, hasEnd = false))
+    }
 }

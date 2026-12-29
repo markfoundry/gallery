@@ -1,6 +1,6 @@
 # Save space: JPG to HEIC
 
-Library > Cleanup > "Save space: JPG to HEIC". The design and the measurements behind it are in
+Utilities > Cleanup > "Save space: JPG to HEIC". The design and the measurements behind it are in
 [HEIC-CONVERT-PLAN.md](HEIC-CONVERT-PLAN.md); this file describes what was built and what the emulator showed.
 The encoder is `androidx.heifwriter:heifwriter:1.2.0` (Apache-2.0, listed under AndroidX in Settings > About > Open
 source licences).
@@ -286,7 +286,7 @@ which can be repeated (`emu-lock.sh` first; every adb call under `timeout`):
    broadcast is ignored by this image). Note the library as found (`content query --uri content://media/external/images/media`),
    `adb install -r -d app-release.apk`, `pm clear`, grant READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, ACCESS_MEDIA_LOCATION,
    POST_NOTIFICATIONS, `appops set com.markfoundry.gallery MANAGE_MEDIA allow`.
-2. Library, Cleanup, "Save space: JPG to HEIC"; turn on Ultra HDR and extra images; Convert; confirm.
+2. Utilities, Cleanup, "Save space: JPG to HEIC"; turn on Ultra HDR and extra images; Convert; confirm.
 3. Read `logcat -s HeicConvert` and `logcat -b crash -d`; pull the HEICs (`sips -g pixelWidth -g pixelHeight`, and the EXIF
    with a TIFF reader: Orientation, PixelXDimension, PixelYDimension, thumbnail).
 4. Restore: Undo all, delete `/sdcard/DCIM/HeicMaxFix`, `pm clear`, `appops reset`, compare the library with step 1.

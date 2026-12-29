@@ -121,7 +121,7 @@ class MediaActions internal constructor(
             open()
         } else {
             val n = items.size
-            Toast.makeText(context, "Open the Vault from Library to finish moving $n item${if (n == 1) "" else "s"}", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Open the Vault from Utilities to finish moving $n item${if (n == 1) "" else "s"}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -639,7 +639,7 @@ internal class OtherAnswers(private val process: AtomicInteger = ProcessDialogs.
 /**
  * [onChanged] runs after a change finished (also after the user confirmed a system dialog). [onOpenVault] opens the
  * Vault screen for [MediaActions.moveToVault] (the shell navigates to `vault`); without it the items wait for the
- * user to open the Vault from Library. [messages]: the shell's snackbar host, where long actions show progress with
+ * user to open the Vault from Utilities. [messages]: the shell's snackbar host, where long actions show progress with
  * Cancel; actions made without one use the shell's.
  */
 @Composable

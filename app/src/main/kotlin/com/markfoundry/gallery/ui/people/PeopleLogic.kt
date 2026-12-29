@@ -251,7 +251,7 @@ object PeopleStack {
     fun needsModels(route: String): Boolean = parse(route) != Screen.Settings
 }
 
-/** The Library tool card's status line for People (design 5.16), once People is on ("Off" is the Library's own). */
+/** The Utilities tool card's status line for People (design 5.16), once People is on ("Off" is the card's own). */
 object PeopleToolStatus {
     fun line(models: ModelStatus?, scanning: Boolean, done: Int, total: Int, people: Int?, locale: Locale = Locale.getDefault()): String? = when {
         models == null -> null
