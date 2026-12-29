@@ -136,7 +136,7 @@ internal class KeyedUploads(
                         if (h is ContentHasher.Result.Known) {
                             hashed = h.hash.takeIf { h.fresh }
                             val sha = h.hash.sha256
-                            target.holderOf(sha, s.sizeBytes)?.let { return Ended(index, slot, holder = it, hashed = hashed) }
+                            target.holderOf(s, sha)?.let { return Ended(index, slot, holder = it, hashed = hashed) }
                             if (claims.putIfAbsent(sha, index) != null) return Ended(index, slot, waitFor = sha, hashed = hashed)
                             claimed = sha
                         }

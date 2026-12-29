@@ -404,9 +404,12 @@ class BucketBackupTarget(
     /**
      * An object of this run's uploads, or one the index names with these bytes, that is not lost and is whole now: the listing's length when the run has
      * one, else a `HEAD` of the exact length, as a commit asks of an upload before its row is written. A bucket that cannot be asked now answers none
-     * (the file is then uploaded); one that cannot be used at all ends the run.
+     * (the file is then uploaded); one that cannot be used at all ends the run. A file whose own object the check found lost has none: it is uploaded
+     * under its own id, which puts the loss right (section 5).
      */
-    override fun holderOf(sha256: String, size: Long): String? {
+    override fun holderOf(source: BackupSource, sha256: String): String? {
+        if (CloudKeys.hex(keys.id(source.key, source.sizeBytes, source.modifiedMs)) in lostIds) return null
+        val size = source.sizeBytes
         uploaded[sha256]?.let { (hex, s) -> if (s == size && hex !in lostIds) return "o/$hex" }
         val expected = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, size)
         try {
@@ -558,7 +561,7 @@ class BucketBackupTarget(
                 if (head == null || head.length != total) throw IOException("the stored object is not the length it should be")
                 val sent = CloudKeys.hex(sha.digest())
                 index.add(entry.copy(sha256 = sent, atMs = now()))
-                uploaded.putIfAbsent(sent, hex to source.sizeBytes)
+                if (byContent != null) uploaded.putIfAbsent(sent, hex to source.sizeBytes)
                 lostIds.remove(hex)
                 if (index.pendingCount() >= flushEvery) flushQuietly()
             }

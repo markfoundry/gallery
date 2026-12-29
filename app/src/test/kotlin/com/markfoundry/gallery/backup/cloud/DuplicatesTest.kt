@@ -190,6 +190,25 @@ class DuplicatesTest {
     }
 
     @Test
+    fun aFileWhoseOwnObjectIsLostIsUploadedUnderItsOwnIdEvenWithAnotherCopyThere() {
+        val a = phone.add(1, size = 2600)
+        engine(skipping()).run(listOf(a))
+        val idA = rig.idOf(a)
+        // Another phone, with the switch off, stored the same bytes under its own id.
+        val b = twin(2, a)
+        engine(rig.target(), MemoryLedger()).run(listOf(b))
+        rig.server.objects.remove("o/$idA")
+        rig.nowMs += 8 * day
+        val r = engine(skipping()).run(listOf(a))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals("the loss is put right, not covered by the other copy", 1, r.copied)
+        assertEquals(0, r.duplicates)
+        assertEquals(0, r.lost)
+        assertEquals("o/$idA", pathOf(a))
+        assertArrayEquals(phone.content(1), rig.openOriginal(idA))
+    }
+
+    @Test
     fun aDuplicateIsRecordedOnlyWhileItsObjectIsWholeAndAMissingOrCutOneMakesTheFileUploadAgain() {
         for (cut in listOf(false, true)) {
             CloudRig(tmp.newFolder()).use { rig ->
@@ -366,10 +385,18 @@ class DuplicatesTest {
         engine(skipping()).run(listOf(a))
         val b = twin(2, a)
         phone.readsOriginals = false
-        val r = engine(skipping()).run(listOf(b))
+        val reads = AtomicInteger()
+        val list = rig.contents()
+        val counted = object : ContentSource {
+            override fun read() = list.read().also { reads.incrementAndGet() }
+
+            override fun close() = list.close()
+        }
+        val r = engine(rig.target(contents = counted)).run(listOf(b))
         assertEquals(1, r.copied)
         assertEquals(0, r.duplicates)
         assertTrue(ledger.hashes(rig.targetId).keys.none { it == b.key })
+        assertEquals("the bucket's list is not read for a run that cannot hash", 0, reads.get())
     }
 
     @Test

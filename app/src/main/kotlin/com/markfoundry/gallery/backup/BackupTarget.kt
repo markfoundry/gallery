@@ -177,10 +177,11 @@ interface KeyedTarget : BackupTarget {
     fun readContents(): Boolean = false
 
     /**
-     * The ledger path of an object of the destination that holds exactly the bytes whose SHA-256 is [sha256], [size] bytes, and that is seen whole now
-     * (the length a listing or a `HEAD` gives is the one those bytes make), or null. Asked from the uploads' threads. Throws as [alreadyHas] does.
+     * The ledger path of an object of the destination that holds exactly [source]'s bytes, whose SHA-256 is [sha256], and that is seen whole now (the
+     * length a listing or a `HEAD` gives is the one those bytes make), or null: then [source] is uploaded. Asked from the uploads' threads. Throws as
+     * [alreadyHas] does.
      */
-    fun holderOf(sha256: String, size: Long): String? = null
+    fun holderOf(source: BackupSource, sha256: String): String? = null
 
     /**
      * The engine ended the run while uploads were in flight (the pacer, the Vault hold, a run-ending answer to another upload): with [on] true every
