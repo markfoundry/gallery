@@ -1,7 +1,12 @@
 package com.markfoundry.gallery.net
 
+import com.markfoundry.gallery.AppInfo
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 /** Whether the user allowed the share service at [host]. Asked before every request, so withdrawing consent stops the very next one. */
 fun interface ShareConsent {
@@ -23,15 +28,19 @@ class ShareAnswer(val code: Int, val body: ByteArray)
  *  4. Any 3xx is an error ([NetError.HttpStatus]), never followed, so the token cannot reach another host.
  *  5. An answer is read up to [MAX_ANSWER] bytes; a longer one is [NetError.BadAnswer]. A body sent is at most [MAX_BODY] bytes (the service's limit).
  *
- * The transport's timeouts hold (20 s to connect, 60 s for a read). [cancel] closes what is open and refuses what comes after: a transport is used for one
- * operation only.
+ * The transport's timeouts hold (20 s to connect, 60 s for a read), and a whole request has [deadlineMs] (30 s): a service that answers a byte a minute
+ * cannot hold a screen for days. [cancel] closes what is open and refuses what comes after: a transport is used for one operation only.
  */
 class ShareGateway(
     private val policy: SharePolicy,
     private val transport: BucketTransport,
     private val consent: ShareConsent,
     private val token: () -> String?,
+    private val deadlineMs: Long = DEADLINE_MS,
 ) {
+    // Set when the deadline closed the connection: the request is then "unreachable", not stopped by the user.
+    @Volatile private var expired = false
+
     val host: String get() = policy.host
 
     /** Closes the connection that is open and refuses new ones (Stop, Back): a request that waits for a slow service ends at once. */
@@ -50,12 +59,26 @@ class ShareGateway(
         headers["Accept"] = JSON
         if (body != null) headers["Content-Type"] = JSON
         headers["User-Agent"] = USER_AGENT
-        val response = transport.send(BucketRequest(method, url, headers, body?.let { b -> BucketBody(b.size.toLong()) { it.write(b) } }))
-        response.use { r ->
-            r.finalUrl = url
-            if (r.code in 300..399) throw NetError.HttpStatus(r.code)
-            val input = r.body ?: return ShareAnswer(r.code, r.errorBody.copyOf(minOf(r.errorBody.size, MAX_ANSWER)))
-            return ShareAnswer(r.code, capped(input))
+        val deadline = DEADLINES.schedule({
+            expired = true
+            transport.cancelAll()
+        }, deadlineMs, TimeUnit.MILLISECONDS)
+        try {
+            val response = transport.send(BucketRequest(method, url, headers, body?.let { b -> BucketBody(b.size.toLong()) { it.write(b) } }))
+            response.use { r ->
+                r.finalUrl = url
+                if (r.code in 300..399) throw NetError.HttpStatus(r.code)
+                val input = r.body
+                val answer = ShareAnswer(r.code, if (input == null) r.errorBody.copyOf(minOf(r.errorBody.size, MAX_ANSWER)) else capped(input))
+                // An answer after the deadline is not taken: the JDK may have sent a GET again on a new connection when the deadline closed the first.
+                if (!deadline.cancel(false) || expired) throw NetError.Unreachable(SocketTimeoutException("no answer in time"))
+                return answer
+            }
+        } catch (e: IOException) {
+            if (expired && e !is NetError.HttpStatus && e !is NetError.BadAnswer) throw NetError.Unreachable(SocketTimeoutException("no answer in time"))
+            throw e
+        } finally {
+            deadline.cancel(false)
         }
     }
 
@@ -65,6 +88,8 @@ class ShareGateway(
         try {
             while (true) {
                 val n = input.read(buf)
+                // A service that drips its answer is cut off at the deadline, between two reads.
+                if (expired) throw NetError.Unreachable(SocketTimeoutException("no answer in time"))
                 if (n < 0) break
                 out.write(buf, 0, n)
                 if (out.size() > MAX_ANSWER) throw NetError.BadAnswer("too long")
@@ -80,7 +105,12 @@ class ShareGateway(
     }
 
     companion object {
-        const val USER_AGENT = "Photos-share-links"
+        const val USER_AGENT = "${AppInfo.NAME}-share-links"
+
+        /** The longest a whole request may take, from the send to the last byte of the answer. */
+        const val DEADLINE_MS = 30_000L
+
+        private val DEADLINES: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "share-deadline").apply { isDaemon = true } }
         const val OWNER_HEADER = "X-Gallery-Owner"
         const val MAX_ANSWER = 4096
         const val MAX_BODY = 256 * 1024

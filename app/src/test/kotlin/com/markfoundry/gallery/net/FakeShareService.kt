@@ -30,6 +30,10 @@ class FakeShareService(private val token: String) : AutoCloseable {
         data object Drop : Fault
         class Slow(val ms: Long) : Fault
         class Huge(val bytes: Int) : Fault
+        /** A 200 whose body never ends (no length, written until the client goes away). */
+        data object Endless : Fault
+        /** A 200 of [bytes] bytes, one every [everyMs]. */
+        class Drip(val bytes: Int, val everyMs: Long) : Fault
     }
 
     val requests = CopyOnWriteArrayList<Seen>()
@@ -37,6 +41,8 @@ class FakeShareService(private val token: String) : AutoCloseable {
     val shares = ConcurrentHashMap<String, Share>()
     val revoked: MutableSet<String> = ConcurrentHashMap.newKeySet()
     @Volatile var revokedBefore = 0
+    /** How many of the next PUTs are answered `503 {"error":"retry"}`, as the service does when its clock is at or behind the last cancel-all. */
+    @Volatile var retries = 0
     /** When set, the next request is answered by this instead of the routes (once; a [Fault.Drop] until it is cleared). */
     @Volatile var fault: Fault? = null
 
@@ -75,6 +81,8 @@ class FakeShareService(private val token: String) : AutoCloseable {
                         route(req)
                     }
                     is Fault.Huge -> Reply(200, ByteArray(f.bytes) { 'a'.code.toByte() })
+                    Fault.Endless -> return endless(c)
+                    is Fault.Drip -> return drip(c, f)
                 }
                 write(c, reply)
             } catch (_: Exception) {
@@ -121,6 +129,10 @@ class FakeShareService(private val token: String) : AutoCloseable {
         if (o.length() != 2 || keys.isEmpty() || keys.size > 1001 || keys.any { !pattern.matches(it) } || "s/$id" !in keys || keys.toSet().size != keys.size) {
             return json(400, """{"error":"invalid"}""")
         }
+        if (retries > 0) {
+            retries--
+            return json(503, """{"error":"retry"}""")
+        }
         if (shares.putIfAbsent(id, Share(exp.toLong(), keys)) != null) return json(409, """{"error":"exists"}""")
         return json(201, """{"ok":true}""")
     }
@@ -159,6 +171,24 @@ class FakeShareService(private val token: String) : AutoCloseable {
             at += n
         }
         return Seen(method, target, headers, body)
+    }
+
+    private fun endless(c: Socket) {
+        val out = c.getOutputStream()
+        out.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+        val chunk = ByteArray(1024) { 'a'.code.toByte() }
+        while (true) out.write(chunk)
+    }
+
+    private fun drip(c: Socket, f: Fault.Drip) {
+        val out = c.getOutputStream()
+        out.write("HTTP/1.1 200 OK\r\nContent-Length: ${f.bytes}\r\nConnection: close\r\n\r\n".toByteArray(Charsets.ISO_8859_1))
+        out.flush()
+        repeat(f.bytes) {
+            Thread.sleep(f.everyMs)
+            out.write('a'.code)
+            out.flush()
+        }
     }
 
     private fun write(c: Socket, r: Reply) {

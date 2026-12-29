@@ -33,8 +33,8 @@ class ShareGatewayTest {
         other.close()
     }
 
-    private fun gateway(s: FakeShareService = service, transport: BucketTransport = JdkTransport(allowCleartext = true)) =
-        ShareGateway(SharePolicy.forLocalService("127.0.0.1", s.port), transport, { host -> asked.set(host); consent.get() }, { saved.get() })
+    private fun gateway(s: FakeShareService = service, transport: BucketTransport = JdkTransport(allowCleartext = true), deadlineMs: Long = ShareGateway.DEADLINE_MS) =
+        ShareGateway(SharePolicy.forLocalService("127.0.0.1", s.port), transport, { host -> asked.set(host); consent.get() }, { saved.get() }, deadlineMs)
 
     private fun expectNet(block: () -> Unit): NetError = try {
         block()
@@ -185,5 +185,26 @@ class ShareGatewayTest {
             // The caller's own end.
         }
         assertTrue("ended at once, not when the service answered", System.nanoTime() - started < 5_000_000_000L)
+    }
+
+    @Test
+    fun anEndlessAnswerEndsAtTheCapWithoutReadingOn() {
+        service.fault = FakeShareService.Fault.Endless
+        val started = System.nanoTime()
+        assertTrue(expectNet { gateway().send("GET", "/api/owner/ping") } is NetError.BadAnswer)
+        assertTrue("stopped at the cap, not at the end of the stream", System.nanoTime() - started < 3_000_000_000L)
+    }
+
+    @Test
+    fun aWholeRequestHasADeadlineEvenWhenTheServiceIsSlowOrDripsItsAnswer() {
+        for (fault in listOf(FakeShareService.Fault.Slow(10_000), FakeShareService.Fault.Drip(1_000, 100))) {
+            service.fault = fault
+            val started = System.nanoTime()
+            val e = expectNet { gateway(deadlineMs = 400).send("GET", "/api/owner/ping") }
+            assertTrue("$fault: an unreachable service, not the user's stop: $e", e is NetError.Unreachable)
+            assertTrue("$fault: ended by the deadline", System.nanoTime() - started < 4_000_000_000L)
+        }
+        assertEquals(30_000L, ShareGateway.DEADLINE_MS)
+        assertEquals("${com.markfoundry.gallery.AppInfo.NAME}-share-links", ShareGateway.USER_AGENT)
     }
 }
