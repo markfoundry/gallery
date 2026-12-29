@@ -413,7 +413,7 @@ All words UK spelling, no em dashes, the app's name from `AppInfo.name`, and the
 | **W4 Background engine hardening** | the flight records of 4.4 and part files, BGContinuedProcessingTask and BGProcessingTask wiring, expiration as Stop, relaunch for a part's end, the time budget of a background launch | M, needs the real phone to tune |
 | **W5 Screens** | setup (consent, form, recovery code), the Back up page (status, counts, words), Settings rows of section 7, "Show the recovery code", Stop using | L |
 | **W6 Library browsing** (reader) | the cloud library on the iPhone over the same core (index merge, thumbnails, ranged originals) | L, optional while the web viewer exists |
-| **W7 Kind 5 reader** | open a share manifest (`WEB_SHARING.md` section 3) in the core | S, optional |
+| **W7 Kind 5 reader** | open a share manifest (`WEB_SHARING.md` section 3) in the core | S (done: `ShareLink` reads both link forms, `ShareManifest` reads the plaintext strictly and opens an item's original and thumbnail with its own `K_o` and `K_t`, held to the Android share fixtures. Not in it: fetching through a tier 2 service and any screen, which go with W6) |
 | **W8 Duplicates by hash** | `DEDUP.md` on the iPhone: the index's `h256` set, the ledger state | M, after Android's |
 | **W9 Store build** | paid account, privacy manifest, App Review words | S |
 
@@ -423,7 +423,7 @@ zero-key cases), an independent implementation (Node 24's crypto) for AES-GCM wi
 same plaintexts with the same master key, salts and ids and match the bytes), strictness cases from the Kotlin tests, and the engine over a fake bucket, a fake
 photo source, a fake clock and files in memory (a run, a killed run at every step, a lost
 ledger, a missing object, Stop, an iCloud-only item, two phones' segment numbers, the weekly check; no room comes with W3), and the request layer over canned
-answers (what is sent and signed, listings, multipart, retries, the clock fix, the ETag check, the failure classes). The app target is compiled for every change with the command of
+answers (what is sent and signed, listings, multipart, retries, the clock fix, the ETag check, the failure classes), and the share reader against the Android share fixtures. The app target is compiled for every change with the command of
 section 1; adapters stay thin enough to be read.
 
 **The owner's check list on the real iPhone** (each is a line of this document marked unconfirmed):
