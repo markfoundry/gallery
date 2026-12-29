@@ -580,14 +580,17 @@ implements `BucketDoor.send` itself and signs with `SigV4.sign`.
 (`cloud-restore.json` in `keep`, its format and stored names unchanged) and one engine run; scheduling, notices and any gate of the host's
 own stay the host's. Its queue operations need no key and no network (`state`, `stop`, `continueNow`, `retryFailed`, `pause`, and `clear`,
 which deletes the hidden rows the queue names before the file). A host with no gates of its own calls `begin(items, allowMetered, phone)`
-(false: the destination cannot be read now, or a queue of it has not ended; a queue another destination left is forgotten first) and
-`run(scope, stop, onState)`, which opens a read-only session in a child of `scope`, runs the engine over it and ends it before it
-returns, whichever way it ends (`Run.Ended`, `Run.Cannot(why)`, `Run.NoQueue`); its keys are wiped a moment after, on the session's close
-thread. The app has gates between opening and running (a run of an
-older tap never enters; a run still ending is waited for), so it uses the halves those two are made of: `open(scope)` (through
-`RestoreWiring.open`, which the debug harnesses replace), `queued(session)` (its `allowMetered` goes into the stop), `run(session, stop,
-onState)` and `begin(session, items, allowMetered, phone)` inside the scheduler's restart. `run` never goes while a backup does
-(`BackupRunning.global` by default, owner decision 8: the queue is paused for the backup). The sheet's `check(chosen, backupActive,
+(false: the destination cannot be read now, or a queue of it has not ended; a queue another destination left is forgotten first; an
+`IOException` when a file cannot be written or removed) and `run(scope, stop, onState)`, which opens a read-only session in a child of
+`scope`, runs the engine over it and ends it before it returns, whichever way it ends (`Run.Ended`, `Run.Cannot(why)`, `Run.NoQueue`); its
+keys are wiped a moment after, on the session's close thread. On `Run.Cannot` a queue still going is saved as the app's run saves it:
+refused with the reason, or paused by the system when there is none, so it waits for Continue. One run at a time is the host's to keep: a
+second run while one goes finds the flag taken and saves the queue as paused for a backup. The app has gates between opening and running (a
+run of an older tap never enters; a run still ending is waited for), so it uses the steps those two are made of: `open(scope)` (through
+`RestoreWiring.open`, which the debug harnesses replace), `queueOf(session)` (its `allowMetered` goes into the stop), `runIn(session, stop,
+onState)` and `beginIn(session, items, allowMetered, phone)` inside the scheduler's restart. A run never goes while a backup does: the job
+gives the engine `BackupRunning.global` itself and takes no other flag (owner decision 8: the queue is paused for the backup). On mobile data
+a run reads the list only when its queue allowed mobile data, as it reads the files. The sheet's `check(chosen, backupActive,
 restoreWorkActive)` reads the phone's access and free space, then the two lambdas, on an IO thread; `RestoreFacts.chosen` makes `chosen`
 from the rows the screen shows. The list a run names files from is the library's index over the run's session, with the saved list in
 `keep/cloud-library` (`RestoreJobRunTest`).

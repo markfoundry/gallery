@@ -1,9 +1,12 @@
 # Progress
 
+## 2026-12-30: the restore through the package's RestoreJob (split step 8 stage D)
+- A restore's list is now made with each run's session by `Repository.restore` (no longer `RestoreWiring.list`, which only the debug harness's own session uses); the worker, the scheduler and the sheet go through `RestoreJob` (docs/CLOUD_BACKUP.md section 10).
+
 ## 2026-12-28: cloud phase 2 integration (the Cloud library and restore behind the real engine)
 - The Cloud library runs on the real engine: a visit is one read-only session (closed when no screen of it is on), the bucket's index with the saved list in `no_backup/cloud-library`, encrypted thumbnails and originals; offline, a bucket that does not answer and a refusal show the saved list or say why. Nothing goes over mobile data until the tap, which holds for that visit's list and thumbnails, never for an original.
 - Routes `cloud-library` and `cloud-viewer`; only object ids in saved state. The Back up page has a Cloud library row (only with the bucket's key on this phone) and the restore card; Back up now is off while a restore goes ("Restoring from the bucket. Back up when it ends."), on the page and in the start Free up space shares. Stop using and a new setup stop the restore before the backup.
-- The restore reads its names from the same index (made with each run's session by `Repository.restore`); a part of the list that cannot be read pauses it, never "missing".
+- The restore reads its names from the same index (`RestoreWiring.list`, set at app start); a part of the list that cannot be read pauses it, never "missing".
 - Privacy: the cloud library only reads from the user's own bucket and sends nothing anywhere else; every privacy page names a restore among the work with a notification. Details, shared files and checks: docs/CLOUD_BACKUP.md 13.6.
 - Not done: the restore notification still opens the app as it was (its builder's file, one line); Settings search has no entry for the Cloud library (needs a place on a settings page, and the design keeps the Back up page row as the only entry).
 

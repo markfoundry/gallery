@@ -1103,10 +1103,10 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.pause` | fun | `fun pause(status: RestoreStatus, refused: CloudWhy? = null): RestoreState?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.clear` | fun | `fun clear(phone: PhoneSide)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.open` | fun | `fun open(scope: CoroutineScope): RestoreOpen` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.queued` | fun | `fun queued(session: RestoreSession): RestoreState?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.begin` | fun | `fun begin(session: RestoreSession, items: List<Pair<String, Long>>, allowMetered: Boolean, phone: () -> PhoneSide): RestoreState?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.queueOf` | fun | `fun queueOf(session: RestoreSession): RestoreState?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.beginIn` | fun | `fun beginIn(session: RestoreSession, items: List<Pair<String, Long>>, allowMetered: Boolean, phone: () -> PhoneSide): RestoreState?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.check` | fun | `fun check(chosen: List<Chosen>, backupActive: () -> Boolean, restoreWorkActive: () -> Boolean): RestoreCheck` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.run` | fun | `fun run(session: RestoreSession, stop: () -> RestoreStop?, onState: (RestoreState) -> Unit = {}, running: BackupRunning = BackupRunning.global): RestoreState` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.runIn` | fun | `fun runIn(session: RestoreSession, stop: () -> RestoreStop?, onState: (RestoreState) -> Unit = {}): RestoreState` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.Run` | sealed interface | `interface Run` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.Run.Ended` | class | `class Ended(...) : Run` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.Run.Ended()` | constructor | `Ended(val state: RestoreState)` |
@@ -1116,7 +1116,7 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.Run.Cannot.why` | val | `CloudWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.Run.NoQueue` | data object | `object NoQueue : Run` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.begin` | fun | `fun begin(items: List<Pair<String, Long>>, allowMetered: Boolean, phone: () -> PhoneSide): Boolean` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.run` | fun | `fun run(scope: CoroutineScope, stop: () -> RestoreStop?, onState: (RestoreState) -> Unit = {}, running: BackupRunning = BackupRunning.global): Run` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.run` | fun | `fun run(scope: CoroutineScope, stop: () -> RestoreStop?, onState: (RestoreState) -> Unit = {}): Run` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreList.kt` | `RestoreList` | fun interface | `interface RestoreList` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreList.kt` | `RestoreList.entry` | fun | `fun entry(id: String): CloudEntry?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `Step` | enum class | `class Step` |
