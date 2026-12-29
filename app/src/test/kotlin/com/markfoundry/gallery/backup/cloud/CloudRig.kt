@@ -74,9 +74,21 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         adoptAtMost: Int = 500,
         /** Files uploaded at once: as many as the app uploads, unless a test pins one for what it counts. */
         uploads: Int = BucketBackupTarget.DEFAULT_UPLOADS,
+        /** What the run reads to skip files the bucket holds (13.14); null: "Skip files already backed up" off. */
+        contents: ContentSource? = null,
     ): BucketBackupTarget {
         val state = state()
-        return BucketBackupTarget(s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery, adoptAtMost, uploads)
+        return BucketBackupTarget(s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery, adoptAtMost, uploads, contents)
+    }
+
+    /** The library's saved list of this rig's destination, as the phone keeps it in `no_backup/cloud-library`. */
+    fun segmentCache(reader: com.markfoundry.gallery.backup.cloud.library.CloudReader) =
+        com.markfoundry.gallery.backup.cloud.library.SegmentCache(File(dir, "cloud-library"), reader.stamp) { Long.MAX_VALUE }
+
+    /** What a run reads to skip files the bucket holds, as `CloudSession.target` wires it: the library's index over a session of its own. */
+    fun contents(link: () -> com.markfoundry.gallery.backup.cloud.library.Link = { com.markfoundry.gallery.backup.cloud.library.Link.UNMETERED }): com.markfoundry.gallery.backup.cloud.library.LibraryContents {
+        val r = reader(link = link)
+        return com.markfoundry.gallery.backup.cloud.library.LibraryContents(r, com.markfoundry.gallery.backup.cloud.library.LibraryIndex(r, segmentCache(r)))
     }
 
     override fun close() = server.close()

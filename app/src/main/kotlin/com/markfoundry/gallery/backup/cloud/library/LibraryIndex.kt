@@ -5,6 +5,7 @@ import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudIndex
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.ContentIds
 import com.markfoundry.gallery.backup.cloud.S3Error
 import com.markfoundry.gallery.log.Log
 import java.io.IOException
@@ -383,6 +384,28 @@ class LibraryIndex(
         val byId = CloudEntry.parseSegment(plain)?.entries?.groupBy { it.id } ?: throw IOException("a saved part of the list cannot be read now")
         synchronized(snap.parsed) { snap.parsed[si] = byId }
         return byId
+    }
+
+    /**
+     * What the list read last says each object holds (docs/DEDUP.md section 3): every id with a plaintext hash, the hash of its latest write that has
+     * one (the merge [entry] makes), with its size. Each segment a hash came from is opened once; one that cannot be read now leaves its files out (they
+     * are then not found as copies, and are uploaded as before). Null before a list was read. Blocking work: run on IO.
+     */
+    suspend fun contents(): ContentIds? = withContext(Dispatchers.IO) {
+        val job = currentCoroutineContext().job
+        val snap = current ?: return@withContext null
+        val bySeg = snap.rows.everyWhere().filter { it.hashSeg >= 0 }.groupBy({ it.hashSeg }, { it.id })
+        val out = ContentIds.Builder()
+        for ((si, ids) in bySeg.toSortedMap()) {
+            job.ensureActive()
+            val plain = plainOf(snap.rows.segNames[si], snap.memory) ?: continue
+            val byId = CloudEntry.parseSegment(plain)?.entries?.groupBy { it.id } ?: continue
+            for (id in ids) {
+                val e = byId[id]?.let(CloudEntry::merge)?.firstOrNull() ?: continue
+                e.sha256?.let { out.add(it, id, e.size) }
+            }
+        }
+        out.build()
     }
 
     /** "Clear saved copies": the saved list goes (the bucket is not touched); the next visit reads it again. */
