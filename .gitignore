@@ -10,3 +10,9 @@ keystore.properties
 *.p12
 *.pfx
 .kotlin/
+
+# deploy.sh work folder (secrets live here for a moment)
+web/service/.work.*/
+
+# Swift package build output
+.build/

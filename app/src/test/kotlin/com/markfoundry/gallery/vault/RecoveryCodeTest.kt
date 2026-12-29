@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.vault
 
+import java.io.File
 import java.security.SecureRandom
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -93,6 +95,24 @@ class RecoveryCodeTest {
         val code = RecoveryCode.generate()
         val first = code.forSpeech().first()
         assertEquals(code.groups.first().toList().joinToString(", "), first)
+    }
+
+    /** The shared vectors (`vectors/code`): a Vault code there is this secret's text, and reads back to it. */
+    @Test
+    fun theVaultCodesOfTheSharedVectorsAreTheseSecretsTexts() {
+        val codes = JSONObject(File("../vectors/code/codes.json").readText()).getJSONArray("codes")
+        assertEquals(4, codes.length())
+        for (i in 0 until codes.length()) {
+            val c = codes.getJSONObject(i)
+            val raw = c.getString("raw").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+            val code = RecoveryCode.generate(object : SecureRandom() {
+                override fun nextBytes(bytes: ByteArray) {
+                    raw.copyInto(bytes)
+                }
+            })
+            assertEquals(c.getString("vault"), code.text)
+            assertTrue((RecoveryCode.parse(c.getString("vault")) as RecoveryCode.Parsed.Ok).code.secret.contentEquals(raw))
+        }
     }
 
     @Test

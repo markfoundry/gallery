@@ -173,7 +173,7 @@ is stored, compared in constant time); the `Authorization` header is not used, b
 | Call | Who | Result |
 |---|---|---|
 | `GET /api/owner/ping` | owner | `200 {"ok":true,"v":2}`; the app's "Test connection" |
-| `PUT /api/owner/shares/{id}` body `{"exp":ms or 0,"keys":[...]}` | owner | `201`; `409` if the id exists; `400` otherwise. `keys`: 1 to 1001 of `s/<32 hex>`, `o/<64 hex>`, `t/<64 hex>` (relative to the folder prefix), including `s/<id>`; `exp` 0 or at least now + 60 s and at most now + 10 years |
+| `PUT /api/owner/shares/{id}` body `{"exp":ms or 0,"keys":[...]}` | owner | `201`; `409` if the id exists; `503 {"error":"retry"}` when the owner function's clock is at or behind the last cancel-all (the app retries with a **new** id and `S`); `400` otherwise. `keys`: 1 to 1001 of `s/<32 hex>`, `o/<64 hex>`, `t/<64 hex>` (relative to the folder prefix), including `s/<id>`; `exp` 0 or at least now + 60 s and at most now + 10 years |
 | `DELETE /api/owner/shares/{id}` | owner | `204`, idempotent, revokes at once |
 | `DELETE /api/owner/shares` | owner | `204`: cancels **every** share made before now (the table keeps one `revokedBefore` time, no scan); the way out after a lost phone or a reset |
 | `GET /api/shares/{id}` | public | `200 {"exp":ms,"manifest":"<presigned url of s/id>"}` while live; otherwise `404 {"error":"gone"}`: **the same answer for unknown, revoked and expired** |
@@ -253,6 +253,8 @@ Items per link 500 (tier 1 and 2; at most 1001 keys a share). Header reads six a
 Tier 1 range 1 minute to 7 days; tier 2 range 2 minutes to 10 years or none (the sheet offers up to 1 year and No expiry; 1 minute would end before the service's "now + 60 s", since the end counts from the second the link is made). The tier 2 link is about 112 characters, the tier 1 link about 700.
 
 ## 11. What only a real bucket, browser and AWS account can confirm (not done here)
+
+Items 1 and 2 (except a real browser and the native rule names) are what `tools/b2-check` checks against the owner's bucket, with `--save-link` and `--probe-link` for the deleted key; its README says how to run it.
 
 1. **B2 presigned `GET`**: that B2 accepts `X-Amz-Expires` up to 7 days (no Backblaze page states a maximum; 7 days is S3's), answers a ranged presigned read with `206` and an exact `Content-Range`, and accepts the unsigned `Range` header; and that **deleting the signing key ends its links** (S3 documents it; B2 unconfirmed).
 2. **B2 CORS for browsers**: made through the S3 `PutBucketCors` call (Backblaze documents that route). Unconfirmed: the native names `s3_get` and `s3_head`, whether a rule for `GET` also covers `ListObjectsV2` (the library page lists `x/`), whether B2 sends CORS headers on **error** answers (the viewer renews from the URL's own time and treats a network error near its end as an expiry), and `Content-Range` readable by script. The fallback is in section 5.

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.net
 
+import java.util.Base64
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,6 +52,20 @@ class SigV4PresignTest {
         val p = SigV4.presign(credentials, "us-west-004", "s3.us-west-004.backblazeb2.com", "my.bucket", "Fotos \u00e9t\u00e9/a+b~c d/s/0123456789abcdef0123456789abcdef", "20261229T103000Z", 3600)
         assertEquals("ebeff814ed23c7be81265483bc71a3039e6d0551f31aaa5b57e10f4b73324628", p.signature)
         assertEquals("https://s3.us-west-004.backblazeb2.com/my.bucket/Fotos%20%C3%A9t%C3%A9/a%2Bb~c%20d/s/0123456789abcdef0123456789abcdef", p.url.substringBefore('?'))
+    }
+
+    /** The shared vectors (`vectors/sigv4`): the same signature and, byte for byte, the same address in every port. */
+    @Test
+    fun everyPresignedRequestOfTheSharedVectorsGivesTheAddressTheFileSays() {
+        val v = SigV4Vectors.read()
+        val cases = v.getJSONArray("presigned")
+        assertEquals(5, cases.length())
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val p = SigV4.presignPath(SigV4Vectors.signer(v, c), c.getString("region"), c.getString("host"), c.getString("path"), c.getString("date"), c.getLong("expires"))
+            assertEquals(c.getString("name"), c.getString("signature"), p.signature)
+            assertEquals(c.getString("name"), String(Base64.getUrlDecoder().decode(c.getString("url"))), p.url)
+        }
     }
 
     @Test

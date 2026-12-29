@@ -121,6 +121,8 @@ android {
             it.inputs.file("src/main/res/xml/network_security_config.xml").withPropertyName("networkConfig")
             it.inputs.file("../tools/play/release-manifest.reviewed.txt").withPropertyName("reviewedManifest")
             it.inputs.files("../README.md", "../PRIVACY.md", "../NOTICE", "../site", "../docs").withPropertyName("claims")
+            // The vector tests compare the committed vectors with what the format code makes: a changed vector must run them again.
+            it.inputs.files("../vectors").withPropertyName("vectors")
         }
     }
 }
