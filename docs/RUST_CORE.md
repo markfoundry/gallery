@@ -56,13 +56,37 @@ list, delete first, commit; then multipart), `bucket/gateway.rs`, `bucket/repo_c
 | backup/cloud/CloudSetup.kt | 158 | `setup/cloud_setup.rs` | `container::seal_key_object` |
 | backup/cloud/CloudSecrets.kt, SecretWrap.kt | 106 | `setup/secrets.rs`, `ports.rs` (done) | |
 | backup/cloud/CloudCode.kt, CloudCrypto.kt, vault/RecoveryCode.kt | 307 | `setup/code.rs` | `code`, `keys` |
-| backup/cloud/CloudEntry.kt, Fingerprint.kt | 358 | `entry.rs` (struct done, codec todo) | `index::parse_line` |
+| backup/cloud/CloudEntry.kt, Fingerprint.kt | 358 | `entry.rs` | `index::parse_line` |
 | backup/cloud/Repository.kt, Host.kt, RepoFiles.kt, LibraryHost.kt | 439 | `repository.rs`, `library/visit.rs` (`LibraryHost`) | |
 | backup/cloud/LibraryCaches.kt, library/CachePolicy.kt, ChunkCache.kt, SealedStore.kt | 881 | `setup/caches.rs` | `container` |
 | backup/cloud/CoreLog.kt | 22 | `ports.rs` (done) | |
 
 Port order: `entry.rs` codec (S3 and S4 wait on it), `setup/code.rs`, `setup/secrets.rs`, `setup/cloud_setup.rs`,
 `setup/bucket_setup.rs`, `repository.rs` (destination, cannot_start, stamp, reader), `setup/caches.rs`.
+
+As landed (feat/rust-s2):
+
+- Entry lines, `repo.json` and the secrets plaintext are written as Android's org.json is taken to spell them (the iPhone port's
+  `JsonWriter` rule): keys in the order put, no spaces, `/` as `\/`, the short escapes, `\u00xx` (lower-case hex) for other
+  control characters and for U+2028/U+2029. That rule is not confirmed against a phone's bytes; readers take either spelling.
+  `repo.json` matches the Kotlin-written `vectors/repo` byte for byte.
+- `CloudEntry` carries `width`/`height` as `i32` (Kotlin `Int`) and `rebuilt`; `entry::merge` leaves rebuilt entries out unless
+  every entry of an id is rebuilt.
+- `entry::repo` is Kotlin's `CloudRepo`: `unwrap_master` opens a key of zeros, as Kotlin does; callers ask `usable`.
+- Setup follows Kotlin's steps: `probe`, `new_keys`, `create(keys, live)`, `open(&CloudCode)`, `write_marker`, `held_before`, `keep`.
+- `Repository::ready() -> Result<Ready { to, saved, stamp }, CloudWhy>` is the head of every keyed call (why_not, load, stamp).
+  `reader(link, cancel)` opens the session's first door at once; the caller's `cancel` ends every call of the session but holds
+  each door weakly, and does not close the reader (`close()` does; Kotlin closes with the scope's `Job`).
+- `forget_local` empties the restore queue through S5's `restore::job::forget_queue` before the library caches go.
+- `BackupParts` carries the worker's `Control` and `RunNotes` for S3's `back_up`.
+
+Not ported (S2):
+
+- `SealedStore`'s per-object reads, writes and leases (and `SealedStoreTest`, `SavedCopiesTest`): `Store` has no write at an offset.
+  `LibraryCaches` counts, sweeps and clears the saved copies at index level only.
+- `RepositoryLibraryTest`, and `RepositoryTest`'s run cases (S3's `back_up`).
+- `vault/RecoveryCode.kt` (Vault only); `CloudCrypto`'s GCM (S3, S5) and HKDF (inside `gcb_core`).
+- A Kotlin read of a Rust-written bucket: needs gradle.
 
 ### S3, the backup engine
 
@@ -347,5 +371,6 @@ tests, so a backup written by one is read by the other in both directions.
 
 - `library::chunks::ChunkError` is a flat enum (S4, section 2), ready for UniFFI.
 - `Cancel` keeps the doors it watches until it is cancelled or dropped. S4 kept strong doors: each client of a library session
-  has a `Cancel` of its own, and the session lets go of a cancelled one at its next `new_reads`.
+  has a `Cancel` of its own, and the session lets go of a cancelled one at its next `new_reads`. The caller's `Cancel` that
+  `Repository::reader` takes watches each door through a weak handle (S2), so a client let go of frees its door.
 - The UniFFI fit of the ports is checked by inspection, not yet compiled through `uniffi` (the ffi step).
