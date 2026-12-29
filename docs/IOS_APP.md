@@ -380,7 +380,7 @@ All words UK spelling, no em dashes, the app's name from `AppInfo.name`, and the
 |---|---|---|
 | Destination | the bucket and folder, "Change" | as Android |
 | Only back up items added after | "Only back up items added after 1 Dec 2026" with a date picker; summary "Older items are already on your other phone." | `addedDate` on iOS 26 ("the date and time this asset was added to the photo library", `PHAsset.h`), `creationDate` below it (O9) |
-| Wi-Fi only | "Only on Wi-Fi" / "Backups use Wi-Fi only. Turn this off to use mobile data as well." (a run pressed on mobile data ends as "could not reach the bucket": the session does not wait for connectivity) | `allowsCellularAccess`, `allowsExpensiveNetworkAccess` off (`NSURLSession.h`) |
+| Wi-Fi only | "Only on Wi-Fi" / "Backups use Wi-Fi only. Turn this off to use mobile data as well." (the ephemeral session leaves `waitsForConnectivity` at NO, so with only a cellular connection and cellular access off a task fails "immediately ... with an error (such as NSURLErrorNotConnectedToInternet)" rather than waiting, `NSURLSession.h`; the app maps that to "Could not reach the bucket". Unconfirmed, needs the real phone: check list, 18) | `allowsCellularAccess`, `allowsExpensiveNetworkAccess` off (`NSURLSession.h`) |
 | Only while charging | "Only while charging" / "For backups iOS starts by itself in the background, when it chooses. This version does not start those yet." | `requiresExternalPower`, from W4; until then the switch is kept and has no effect, and the words say so |
 | Keep the screen on | "Keep the screen on while backing up" / "Only while this app is open." | `isIdleTimerDisabled` |
 | iCloud originals | "Download originals from iCloud over Wi-Fi" / "N items are in iCloud, not on this iPhone." | section 3 |
@@ -456,6 +456,7 @@ needs the phone is the check list below.
 16. "Show the recovery code" with Face ID and with the passcode; the app switcher's picture of the app does not show the code.
 17. Setup on the real bucket from a signed build: the Keychain item is kept (an unsigned simulator build cannot keep it), and a second press of Back up now finds
     everything unchanged.
+18. "Only on Wi-Fi" on, Wi-Fi off and mobile data on, press Back up now: which words appear (expected "Could not reach the bucket"), and nothing is sent.
 
 ### 9.1 What W3 and W5 built, and what was seen (branch `feat/ios-app`)
 
@@ -492,8 +493,10 @@ needs the phone is the check list below.
 
 **Seen** (simulator screenshots, each looked at and then deleted), in light mode, dark mode and the largest accessibility text size: Setup (the form, its
 problems, the consent sheet, the code step, a message), Back up (with counts, running, without full access), Settings, Show the recovery code (before and after
-the reveal), Stop using, Signing and Privacy. Long pages were seen at the top and at the end, not in the middle; in dark mode the end was seen for Setup,
-Settings, Back up, Privacy and Stop using only. Titles and labels wrapped at the largest size with nothing cut off; every button is given at least 44 points in code.
+the reveal), Stop using, Signing and Privacy. The top of every page was seen in all three. The end of a page longer than the screen was
+seen at the default size for Setup, Back up, Settings, Privacy, the consent sheet, Stop using and Signing in light mode, and for Setup, Back up, Settings, Privacy
+and Stop using in dark mode; at the largest size for every page but Back up while running and without access. The middle of the long pages at the largest size
+was not seen. The revealed code broke a line before a dash at the largest size; it is now shown in whole groups of four (seen again in all three). Titles and labels wrapped at the largest size with nothing cut off; every button is given at least 44 points in code.
 
 **Not seen**: VoiceOver (the labels are set in code, not heard: check list, 15); the reveal through Face ID or the passcode (the simulator device has no
 passcode, so the page would ask for one; the revealed state was seen with a sample: check list, 16); a notification arriving; the signing row with a real profile
