@@ -92,6 +92,21 @@ class MergeTargetsTest {
     }
 
     @Test
+    fun aFolderOfVideosOutsideDcimPicturesAndMoviesIsNeitherSourceNorTarget() {
+        val videos = listOf(
+            item(30, path = "WhatsApp/Media/WhatsApp Video/", bucket = "WhatsApp Video", video = true),
+            item(31, path = "Download/Clips/", bucket = "Clips", video = true),
+            item(32, path = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Video/", bucket = "WhatsApp Video", video = true),
+            item(33, path = "/", bucket = "", video = true),
+        )
+        val all = Albums.from(listOf(camera, shot, trip) + videos)
+        for (k in videos.map { it.relativePath }) {
+            assertFalse("no merge entry for $k", MergeTargets.offered(all.first { it.key == k }, all))
+            assertFalse("never a target for videos: $k", k in MergeTargets.choices(folder("Pictures/Trips/"), all).map { it.key })
+        }
+    }
+
+    @Test
     fun aMoviesFolderHoldingAPhotoTakesNoVideosEither() {
         // The same rule on both sides: a folder that could not take its own files back is no target for anything.
         val mixed = listOf(item(24, path = "Movies/Mixed/", bucket = "Mixed"), item(25, path = "Movies/Mixed/", bucket = "Mixed", video = true))

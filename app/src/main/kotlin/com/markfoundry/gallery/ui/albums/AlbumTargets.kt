@@ -71,14 +71,13 @@ object MergeTargets {
     fun mergeable(album: Album): Boolean = album.virtual || canTake(album.path, album.items)
 
     /**
-     * True when a move can put [items] into the folder at [path]: [MediaFolders.takes] (never the top of storage,
-     * Download/ or Documents/), never under Android/ (other apps' folders), and only where Android takes every type:
-     * photos in DCIM/ and Pictures/, videos there and in Movies/.
+     * True when a move can put [items] into the folder at [path]: Android takes photos only in DCIM/ and Pictures/ and
+     * videos there and in Movies/. So never the top of storage, Download/, Documents/ or anything under Android/ (other
+     * apps' folders), stricter than Move to folder ([MediaFolders.takes]), because the files could never come back.
      */
     private fun canTake(path: String, items: List<MediaItem>): Boolean {
         val top = path.trim('/').substringBefore('/').lowercase()
-        return MediaFolders.takes(path, move = true) && top != ANDROID &&
-            (items.all { it.isVideo } || top in PHOTO_DIRS) && (items.none { it.isVideo } || top in VIDEO_DIRS)
+        return if (items.any { !it.isVideo }) top in PHOTO_DIRS else top in VIDEO_DIRS
     }
 
     /**
@@ -92,7 +91,6 @@ object MergeTargets {
         return albums.filter { it.key != source.key && it.virtual == source.virtual && mergeable(it) && (it.virtual || canTake(it.path, source.items)) }
     }
 
-    private const val ANDROID = "android"
     private val PHOTO_DIRS = setOf("dcim", "pictures")
     private val VIDEO_DIRS = PHOTO_DIRS + "movies"
 
