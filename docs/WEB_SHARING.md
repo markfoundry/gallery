@@ -248,7 +248,7 @@ Abuse and cost: a leaked link can be fetched many times (egress from the provide
 ## 10. Numbers
 
 Items per link 500 (tier 1 and 2; at most 1001 keys a share). Header reads six at a time. Thumbnails in the viewer six at a time. Tier 2 URL life 10 minutes, at most 60 keys a call. Manifest at most 8 MiB. Default expiry 1 day.
-Tier 1 range 1 minute to 7 days; tier 2 range 1 minute to 10 years or none (the sheet offers up to 1 year and No expiry). The tier 2 link is about 112 characters, the tier 1 link about 700.
+Tier 1 range 1 minute to 7 days; tier 2 range 2 minutes to 10 years or none (the sheet offers up to 1 year and No expiry; 1 minute would end before the service's "now + 60 s", since the end counts from the second the link is made). The tier 2 link is about 112 characters, the tier 1 link about 700.
 
 ## 11. What only a real bucket, browser and AWS account can confirm (not done here)
 

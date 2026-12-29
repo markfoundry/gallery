@@ -23,8 +23,10 @@ class ShareExpiryTest {
     }
 
     @Test
-    fun aCustomTimeIsOneMinuteToSevenDaysInTierOneAndToAYearInTierTwo() {
+    fun aCustomTimeIsOneMinuteToSevenDaysInTierOneAndTwoMinutesToAYearInTierTwo() {
         assertNotNull(ShareExpiry.custom(1, ShareTier.PRESIGNED))
+        assertNull("a minute ends before the service's now + 60 s", ShareExpiry.custom(1, ShareTier.SERVICE))
+        assertNotNull(ShareExpiry.custom(2, ShareTier.SERVICE))
         assertNotNull(ShareExpiry.custom(7 * 24 * 60, ShareTier.PRESIGNED))
         assertNull(ShareExpiry.custom(7 * 24 * 60 + 1, ShareTier.PRESIGNED))
         assertNull(ShareExpiry.custom(0, ShareTier.PRESIGNED))
