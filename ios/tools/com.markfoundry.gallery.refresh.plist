@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  A template (docs/IOS_APP.md section 6): runs refresh.sh every evening while the Mac is awake; it does nothing when the iPhone is not reachable.
-  Replace the three placeholders (the script's path, the iPhone's identifier, the log's path), copy the file to ~/Library/LaunchAgents/,
-  then load it with: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.markfoundry.gallery.refresh.plist
+  A template (docs/IOS_APP.md section 6): runs refresh.sh every evening while the Mac is awake; it does nothing when the iPhone is not reachable,
+  and builds only the named branch or commit of a checkout with no changes.
+  Replace the placeholders (the script's path, the branch or commit, the iPhone's UDID, your user folder in the log's path), copy the file to
+  ~/Library/LaunchAgents/, then load it with: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.markfoundry.gallery.refresh.plist
+  The log is readable by you only (Umask 63 is 077).
 -->
 <plist version="1.0">
 <dict>
@@ -14,8 +16,10 @@
 		<string>/bin/bash</string>
 		<string>/ABSOLUTE/PATH/TO/ios/tools/refresh.sh</string>
 		<string>--run</string>
+		<string>--ref</string>
+		<string>BRANCH-OR-COMMIT</string>
 		<string>--device</string>
-		<string>IPHONE-IDENTIFIER</string>
+		<string>IPHONE-UDID</string>
 	</array>
 	<key>StartCalendarInterval</key>
 	<dict>
@@ -24,9 +28,11 @@
 		<key>Minute</key>
 		<integer>0</integer>
 	</dict>
+	<key>Umask</key>
+	<integer>63</integer>
 	<key>StandardOutPath</key>
-	<string>/ABSOLUTE/PATH/TO/gallery-refresh.log</string>
+	<string>/Users/YOU/Library/Logs/gallery-refresh.log</string>
 	<key>StandardErrorPath</key>
-	<string>/ABSOLUTE/PATH/TO/gallery-refresh.log</string>
+	<string>/Users/YOU/Library/Logs/gallery-refresh.log</string>
 </dict>
 </plist>
