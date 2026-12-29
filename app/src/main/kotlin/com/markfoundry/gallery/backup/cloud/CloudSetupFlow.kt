@@ -212,8 +212,11 @@ class CloudSetupFlow(
         val code: CloudCode get() = keys.code
 
         fun discard() = synchronized(lock) {
-            attempt.cancel()
-            keys.discard()
+            try {
+                attempt.cancel()
+            } finally {
+                keys.discard()
+            }
         }
 
         /** A copy of the keys for the confirm step (the caller discards it), taken under one lock, or null when this was discarded: a step never works on what a discard zeroes. */
@@ -275,8 +278,8 @@ class CloudSetupFlow(
             is CloudCode.Parsed.BadCharacter -> return Finished.WrongCode("\"${p.char}\" is not used in a code.")
         }
         val a = look.attempt
-        refusedFor(a.config)?.let { return it.also { code.wipe() } }
         try {
+            refusedFor(a.config)?.let { return it }
             return leftIfCancelled(a) {
                 when (val opened = a.setup.open(code)) {
                     is SetupAttempt.Opened.Ok -> try {

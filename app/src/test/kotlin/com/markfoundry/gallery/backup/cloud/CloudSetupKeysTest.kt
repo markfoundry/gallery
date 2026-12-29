@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
+import com.markfoundry.gallery.net.BucketDoor
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.LoopbackNet
@@ -29,6 +30,7 @@ class CloudSetupKeysTest {
     private val loads = ArrayList<Pair<ByteArray, CloudCode>>()
     private var ledger: () -> Unit = {}
     private var stopRun: () -> Unit = {}
+    private var closeFails = false
 
     @After
     fun stop() = rig.close()
@@ -36,7 +38,14 @@ class CloudSetupKeysTest {
     private val flow by lazy {
         CloudSetupFlow(
             setupFor = { consent ->
-                val doors = BucketDoors { to, access -> BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }
+                val doors = BucketDoors { to, access ->
+                    val gateway = BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region)
+                    if (!closeFails) gateway else object : BucketDoor by gateway {
+                        override fun cancel() {
+                            throw IllegalStateException("a close that fails")
+                        }
+                    }
+                }
                 CoreKit.watchedSetup(Host(keep, tmp.root, device, doors, consent), made, loads)
             },
             forgetLocal = {},
@@ -108,6 +117,20 @@ class CloudSetupKeysTest {
         assertEquals(CloudSetupFlow.Finished.Cancelled, flow.finishNew(pending, pending.code.lastFour))
         assertEquals("a discarded setup gives no copy", 2, made.size)
         assertWiped("the page went")
+    }
+
+    @Test
+    fun aDiscardWhoseCloseThrowsStillZeroesTheKeysAndHandsOutNoCopy() {
+        closeFails = true
+        val (pending, _) = newPending()
+        try {
+            pending.discard()
+            fail("the close's failure goes to the caller")
+        } catch (_: IllegalStateException) {
+        }
+        assertWiped("a close that throws")
+        assertEquals(CloudSetupFlow.Finished.Cancelled, flow.finishNew(pending, pending.code.lastFour))
+        assertEquals("no copy of what was discarded", 1, made.size)
     }
 
     @Test

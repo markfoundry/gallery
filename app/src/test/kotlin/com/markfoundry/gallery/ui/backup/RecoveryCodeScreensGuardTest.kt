@@ -43,6 +43,7 @@ class RecoveryCodeScreensGuardTest {
         val flow = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudSetupFlow.kt" }.second)
         val existing = flow.substringAfter("fun finishExisting(").substringBefore("\n    fun ").substringBefore("private fun keepOpened")
         assertTrue("a typed code is wiped after its one try: $existing", Regex("""finally\s*\{\s*code\.wipe\(\)""").containsMatchIn(existing))
+        assertTrue("and also when the check of the destination throws: $existing", existing.indexOf("try {") in 0 until existing.indexOf("refusedFor(a.config)"))
         // The secrets read to compare keys are loaded by the package's setup attempt (step 8), not by the flow.
         val setup = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/BucketSetup.kt" }.second)
         val held = setup.substringAfter("fun heldBefore(", "").substringBefore("\n    }\n")
