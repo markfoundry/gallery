@@ -355,8 +355,8 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
         // The log file (12-29): what the app did, kept on this phone; the switch and the two buttons are under "Log file" below.
         val logWhy = when {
             d == null -> "..."
-            (d.bytes[PrivacyReport.StoreGroup.LOG] ?: 0L) == 0L -> "Nothing logged. Counts and reasons only, never file or place names"
-            else -> "What ${AppInfo.NAME} did, as counts and reasons, never file or place names. A computer can read it over USB; other apps cannot"
+            (d.bytes[PrivacyReport.StoreGroup.LOG] ?: 0L) == 0L -> "Nothing logged. Counts, ids and reasons only, never file or place names"
+            else -> "What ${AppInfo.NAME} did, as counts, ids and reasons, never file or place names, and no error messages in a release build. A computer can read it over USB; other apps cannot"
         }
         InfoRow("Log file", logWhy, size(PrivacyReport.StoreGroup.LOG), Icons.Outlined.Description, segmentShape(6, rows), false)
         InfoRow(

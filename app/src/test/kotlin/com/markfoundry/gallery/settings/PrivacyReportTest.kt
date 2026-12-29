@@ -218,9 +218,11 @@ class PrivacyReportTest {
             log.map { it.folder to it.path },
         )
         val what = log.first().what
-        for (w in listOf("counts, ids and reasons", "never a file, folder or place name", "the last 2 MB", "over USB or adb", "other apps cannot")) assertTrue(w, what.contains(w))
+        for (w in listOf("counts, ids and reasons", "never a file, folder or place name", "never writes an error's message, a debug build can", "the last 2 MB", "over USB or adb", "other apps cannot")) assertTrue(w, what.contains(w))
         // A share of the log is a copy in the cache's share folder, and that entry says so.
-        assertTrue(PrivacyReport.stored.single { it.path == "share" }.what.contains("the log file"))
+        val share = PrivacyReport.stored.single { it.path == "share" }.what
+        assertTrue(share.contains("the log file"))
+        assertTrue("and that Clear log removes it, which the next share does only after a day", share.contains("Clear log removes the log's"))
     }
 
     @Test

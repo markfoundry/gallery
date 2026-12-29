@@ -601,7 +601,7 @@ object SettingsRegistry {
     // The log file (12-29): what the app did, kept on this phone for whoever has to find out why a long backup stopped.
     val keepLogFile = ToggleSetting(
         "keepLogFile", "Keep a log file",
-        "What ${AppInfo.NAME} did, as counts and reasons, never file or place names. It stays on this phone and keeps the last 2 MB",
+        "What ${AppInfo.NAME} did: counts, ids and reasons, never file or place names, and no error messages in a release build. It stays on this phone and keeps the last 2 MB",
         Page.PRIVACY, false,
         listOf("log", "logs", "log file", "diagnostics", "debug", "support", "troubleshoot", "report", "history", "privacy"),
         { it.keepLogFile }, { s, v -> s.copy(keepLogFile = v) },

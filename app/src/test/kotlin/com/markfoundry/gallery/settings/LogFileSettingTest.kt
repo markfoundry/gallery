@@ -39,7 +39,7 @@ class LogFileSettingTest {
     fun theSwitchSaysWhatIsKeptWhereItStaysAndHowMuch() {
         val line = SettingsRegistry.keepLogFile.summary
         assertEquals("Keep a log file", SettingsRegistry.keepLogFile.title)
-        for (part in listOf("counts and reasons", "never file or place names", "stays on this phone", "2 MB")) assertTrue("$part in: $line", part in line)
+        for (part in listOf("counts, ids and reasons", "never file or place names", "no error messages in a release build", "stays on this phone", "2 MB")) assertTrue("$part in: $line", part in line)
         assertFalse(line, "—" in line)
     }
 
@@ -57,5 +57,22 @@ class LogFileSettingTest {
         assertTrue("the saved choice is read on the writer thread, not by the app", app.indexOf("LogFile.install") > app.indexOf("Log.debuggable ="))
         val activity = File(main, "MainActivity.kt").readText()
         assertTrue("MainActivity pushes the switch", activity.contains("LogFile.setEnabled(settings.keepLogFile)"))
+    }
+
+    @Test
+    fun everyPlaceThatDescribesTheLogSaysTheSameAboutIdsAndErrorMessages() {
+        val repo = File("..")
+        fun read(path: String) = File(repo, path).also { assertTrue("$path not found (run from the app module)", it.isFile) }.readText()
+        val settingsAndScreens = SettingsRegistry.keepLogFile.summary + File(main, "ui/settings/PrivacyPage.kt").readText() + File(main, "settings/PrivacyReport.kt").readText()
+        // The ids in a line are opaque numbers of the phone's own photo list: allowed, and every description says so.
+        val docs = listOf("PRIVACY.md", "docs/play/PRIVACY-POLICY.md", "site/privacy.html", "docs/play/DATA-SAFETY.md").associateWith(::read)
+        for ((name, text) in docs + ("the app's words" to settingsAndScreens)) {
+            assertTrue("$name says counts, ids and reasons", text.contains("counts, ids and reasons"))
+            assertFalse("$name leaves ids out", text.contains("counts and reasons"))
+        }
+        // Release builds never write an error's message; a debug build can. The owner's own build is a release one, and the words say which is which.
+        assertTrue(settingsAndScreens.contains("no error messages in a release build"))
+        assertTrue(read("PRIVACY.md").contains("a release build never writes"))
+        assertTrue(read("PRIVACY.md").contains("a debug build can"))
     }
 }

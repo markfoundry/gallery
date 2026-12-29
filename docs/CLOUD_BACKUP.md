@@ -1681,7 +1681,9 @@ goes to a file on the phone, and a backup run says why it started, how fast it w
 
 - **`log/LogFileWriter`** (pure Java, no Android) and **`log/LogFile`** (its wiring). `Log.v/d/i/w/e` also append one line,
   `MM-dd HH:mm:ss.SSS L/Tag(pid): message`, the same text logcat gets (`v` and `d` only in a debuggable build; a throwable as `Log.describe` in a
-  release build, as a one-line trace in a debuggable one). Only `Log` may append (`LogHygieneTest`). Two files, `gallery-log-0.txt` (current) and
+  release build, as a one-line trace in a debuggable one). **A release build never writes an error's message; a debug build can** (owner decision
+  29 Dec: the build on the S24 is a release build, and PRIVACY.md and the app's own words say which is which). The messages of the app itself carry
+  counts, ids (the opaque numbers of the phone's own photo list) and reasons, never file or place names; every description of the log says so. Only `Log` may append (`LogHygieneTest`). Two files, `gallery-log-0.txt` (current) and
   `gallery-log-1.txt`, of 1 MiB at most: when the next line would pass the limit the current file becomes the previous one and the old previous one
   goes, so the last 1 to 2 MiB are kept, oldest first in `-1` then `-0`. A line is cut at 4,000 characters and a message's line breaks become ` | `.
 - **Where:** `getExternalFilesDir("logs")` (`/sdcard/Android/data/<package>/files/logs`, so `adb pull` works with no permission, and a computer reads it
@@ -1689,28 +1691,35 @@ goes to a file on the phone, and a backup run says why it started, how fast it w
   app's own folder on shared storage for the open-with screen like its private ones.
 - **Never hurts the app.** One daemon thread of its own, at the lowest priority, behind an `ArrayBlockingQueue` of 4,096 lines that is only ever
   `offer`ed to: when it is full the line is dropped and counted, and `N lines dropped` is written once the queue has drained. `append` never
-  blocks, throws or touches the disk (the folder is made on the writer thread). A failure on the writer thread (no folder, a disk that is full, a
-  rename that fails) turns the file off for the rest of the process and tells logcat once. Flushed every 2 s of writing or quiet, when an activity
-  is paused, and, with a wait of at most 0.5 s that is skipped on the writer's own thread, when an uncaught exception is about to end the process
-  (`CrashHook` writes the line, flushes, and always calls the handler that was there before).
+  blocks, throws or touches the disk (the folder is made on the writer thread; it is a lock on the queue, held for nanoseconds, so "never blocks" means never
+  waits for the disk or for room). A failure on the writer thread (no folder, a disk that is full, a rename that fails, any `Throwable` such as an out of
+  memory error while a line is made) turns the file off for the rest of the process and tells logcat once, and releases every caller that was waiting.
+  Flushed every 2 s of writing or quiet, when an activity is paused, and, with a wait of at most 0.5 s in all (one deadline for room in the queue and
+  the answer; skipped on the writer's own thread), when an uncaught exception is about to end the process (`CrashHook` writes the line, flushes, and
+  always calls the handler that was there before). With nothing waiting to be flushed the thread sleeps until the next line, with no timer. A command
+  whose caller gave up waiting is skipped, not run later. A file or folder removed from outside (`adb shell rm` after a pull) is made again at the next
+  flush or roll, and a file that a killed process left without its last line break gets one before the next line.
 - **The switch and two buttons** (Settings > Privacy > Log file, **Advanced**, so the Simple count of 27 is unchanged; they are found by search in
   either mode): `keepLogFile` (on by default; an `AppSettings` field, saved in the settings file, read by the writer thread at the first line and
-  followed from `MainActivity`) and Share log and Clear log. Off writes nothing more, makes no folder and deletes nothing. **Share log** copies the
+  followed from `MainActivity` by a `SideEffect`, a volatile write) and Share log and Clear log. Off writes nothing more, makes no folder (Clear and Share
+  make none either; Android itself makes the empty `Android/data/<package>/files` when the app asks for it) and deletes nothing. **Share log** copies the
   two files (oldest first) to `cache/share/log-<time>/gallery-log.txt`, the one folder the file provider already exposes (no change to
   `file_paths.xml`), and opens the system share sheet; the next share removes copies over a day old, and the Vault's clean-up (by photo id) leaves
-  the folder alone. **Clear log** deletes both files; the lines queued before it are written first and go with them. Privacy > On this phone only has a
-  Log file row with its size.
+  the folder alone. **Clear log** deletes both files in both places the log may be (`Android/data/.../files/logs` and `files/logs`; the lines queued
+  before it are written first and go with them) and every `cache/share/log-*` copy. Nothing removes a copy when the share sheet closes (the app that
+  was given it may read it later), so a copy stays until Clear log or until the next share made a day or more after it. Privacy > On this phone only
+  has a Log file row with its size.
 - **The lines of a backup run** (`BackupRunLog`, `BackupWhy`, all counts, ids, seconds and words; tag `PhotoBackup`, and `S3Client` for the two `exec:` lines):
 
   | Line | When |
   |---|---|
   | `run: start files=1204 mb=76543 uploads=3 network=wifi charging=yes auto=no` | the plan is made (`network` is wifi, mobile or none) |
   | `heartbeat: done=120/1204 mb=4120/76543 avg=11.8MB/s inflight=3 small=95 big=22` | at most once a minute while it goes, also while every upload stalls (`avg` is that minute's speed) |
-  | `file: id=5821 size=big mb=412 seconds=61 outcome=copied` | a file that is big (32 MiB or more), took 30 s or more, or did not copy (`failed`, `too_big`, `stopped`, `error`) |
-  | `pause: why=battery detail=not_charging` | the pacer ends the run at a file boundary; `why` is `battery`, `heat`, `memory`, `stop` or `vault_hold` |
-  | `pause: why=memory detail=low_memory availMb=900 thresholdMb=500 lineMb=1000 swapUsedPct=93 systemLow=no` | the same, for memory, with the numbers of the last reading (`MemoryPolicy.describe`) |
-  | `deferred: nothing was started, why=heat detail=thermal` | the budget defers the run before it reads anything (`BackupPass.deferred`, also Free up space) |
-  | `exec: PUT will be tried again, status=503, retry 2 of 5, waiting 2 s` | a request is asked again; a dropped connection says `error=Unreachable cause=SocketTimeoutException` instead of the status |
+  | `file: id=5821 size=big mb=412 seconds=61 outcome=copied` | a file that is big (32 MiB or more), took 30 s or more, or did not copy (`failed`, `too_big`, `stopped`, `error`). Only a bucket run writes these: a drive run copies one file at a time and is covered by its heartbeat |
+  | `pause: why=battery detail=not_charging` | the pacer ends the run at a file boundary; `why` is `battery`, `heat`, `memory`, `stop` or `vault_hold`; a stop WorkManager asked for says `why=other systemStop=timeout` (or the word its reason maps to), as the closing line will |
+  | `pause: why=memory detail=low_memory availMb=900 thresholdMb=500 lineMb=1000 swapUsedPct=93 systemLow=no trimLevel=0` | the same, for memory, with the numbers of the last reading (`MemoryPolicy.describe`) and the last trim level Android sent (a pause can come from a trim alone) |
+  | `deferred: nothing was started, why=heat detail=thermal` | the budget defers the run before it reads anything (`BackupPass.deferred`; Free up space asks it too, and writes the line under its own tag `FreeUpCheck`) |
+  | `exec: PUT will be tried again, status=503, retry 2 of 5, waiting 2 s` | a request is asked again; a dropped connection says `error=Unreachable cause=SocketTimeoutException` instead of the status (the first word is a fixed one, not a class name: a release build renames the app's classes) |
   | `exec: PUT failed for good, status=403, tries=1` | a request gives up |
   | `doWork: ended Stopped, copied 10, ..., remaining 13, why=battery, elapsed=7980s mb=76000 avg=9.5MB/s` | the closing line: the old counts, then `why` (`none` when complete, else `battery`, `heat`, `memory`, `stop`, `vault_hold`, `network_lost` or `other`, with `systemStop=timeout` and so on when WorkManager stopped it) and the whole run's time, bytes and speed |
 
