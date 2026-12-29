@@ -1,39 +1,993 @@
-//! Kotlin `BucketBackupTarget`: the bucket as a backup target. Reconciles what the bucket holds with the ledger and the
-//! journal, skips duplicates by content, uploads through `keyed_uploads` and ends with the journal flushed.
-#![allow(unused_variables, dead_code)]
+//! Kotlin `KeyedTarget` (BackupTarget.kt) and `BucketBackupTarget`: the bucket as a backup target (docs/CLOUD_BACKUP.md).
+//! Each file is sealed on the phone as it is read, uploaded in parts (one buffer per upload), filed under an id worked out
+//! from its key, size and modified time, and listed in the sealed index only after its object is complete and its length
+//! checked. It never deletes from the bucket. A bucket that cannot be used ends the run; a file that fails alone fails alone.
+//!
+//! Two clients, two doors: the uploads' client (its door also watched by the target's own halt, which ends the requests in
+//! flight once the run has ended) and the run's client (the first requests, the reconcile, the index), whose door only the
+//! user's `Cancel` closes, so the last segment of the index still reaches the bucket after a halt (Kotlin `halt(false)`).
 
-use crate::backup::content_ids::ContentSource;
-use crate::backup::journal::CloudIndex;
-use crate::backup::slots::UploadSlots;
+use crate::backup::content_ids::{ContentIds, ContentSource};
+use crate::backup::engine::BackupResult;
+use crate::backup::endings;
+use crate::backup::journal::{CloudIndex, RunKeys, FLUSH_EVERY};
+use crate::backup::keyed_uploads::{Attempt, Halt};
+use crate::backup::slots::MAX;
 use crate::backup::state::CloudState;
 use crate::bucket::client::S3Client;
-use crate::error::CloudError;
-use crate::ports::{BackupSource, SourceReader, ThumbnailMaker};
-use std::sync::Arc;
+use crate::cancel::Cancel;
+use crate::entry::{repo, CloudEntry};
+use crate::error::{CloudError, CloudWhy};
+use crate::ports::{BackupRecord, BackupSource, Clock, Log, Rng, SourceReader, Store, ThumbnailMaker};
+use gcb_core::format::{data_start, object_length, ID, KIND_ORIGINAL, KIND_THUMB};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use zeroize::Zeroizing;
+
+/// Why a call of the target did not go through (Kotlin's exception classes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fail {
+    /// The destination cannot be used now: the run ends with it (Kotlin `CloudUnavailable`, `CloudFull`).
+    Cloud(CloudWhy),
+    /// The run's own stop reached a request (Kotlin `InterruptedIOException`).
+    Stopped,
+    /// This file alone failed (Kotlin `IOException`).
+    File,
+    /// The file is too big for its parts (Kotlin `TargetFileTooBig`).
+    TooBig,
+    /// The ledger could not be written (Kotlin `LedgerFull`).
+    LedgerFull,
+    /// Too little room at the destination (Kotlin `BackupSpace.Refused`; a bucket never says its room).
+    Refused { needed: u64, free: u64 },
+}
+
+/// Kotlin `KeyedTarget`: a target that names each file by what it is. Called from the run's thread and, for `already_has`,
+/// `holder_of` and `copy`, from the uploads' threads (one file each).
+pub trait KeyedTarget: Send + Sync {
+    /// What the ledger files its records under (Kotlin `BackupTargetIds.cloud`).
+    fn id(&self) -> String;
+    /// Asked before a run that has files to write.
+    fn preflight(&self) -> Result<(), Fail> {
+        Ok(())
+    }
+    /// Asked at the start of a run with the ledger's row count: the target may check its records against the bucket.
+    fn prepare(&self, _ledger_rows: usize) -> Result<(), Fail> {
+        Ok(())
+    }
+    fn needs_replan(&self) -> bool {
+        false
+    }
+    fn is_there(&self, _record: &BackupRecord) -> bool {
+        true
+    }
+    fn planned(&self, _pending: usize, _ledger_rows: usize) -> Result<(), Fail> {
+        Ok(())
+    }
+    fn lost_count(&self) -> u32 {
+        0
+    }
+    fn damaged_count(&self) -> u32 {
+        0
+    }
+    /// The end of a run however it ended: the target puts down what it holds. Never fails.
+    fn finish_run(&self) {}
+    /// Counts the runs in a row that could not reach the destination and answers the count kept.
+    fn note_end(&self, _result: &BackupResult) -> u32 {
+        0
+    }
+    fn uploads_at_once(&self) -> u32 {
+        1
+    }
+    fn upload_memory(&self, _source: &BackupSource) -> u64 {
+        0
+    }
+    fn upload_memory_budget(&self) -> u64 {
+        u64::MAX
+    }
+    /// Reads what the destination holds by content, once a run; false: nothing is hashed.
+    fn read_contents(&self) -> bool {
+        false
+    }
+    /// The ledger path of an object that holds exactly `source`'s bytes (SHA-256 `sha256`) and is whole now.
+    fn holder_of(&self, _source: &BackupSource, _sha256: &str) -> Result<Option<String>, Fail> {
+        Ok(None)
+    }
+    /// The run ended while uploads were in flight (`on`), or every upload has ended (`!on`).
+    fn halt(&self, _on: bool) {}
+    /// `source` is at the destination already (found by its id, not by listing).
+    fn already_has(&self, source: &BackupSource) -> Result<bool, Fail>;
+    /// What the ledger keeps as the place of `source`.
+    fn path_for(&self, source: &BackupSource) -> String;
+    /// One try at copying `source` (Kotlin `startFile` and the engine's `attempt`): read by ranges, asking `halt` between reads.
+    fn copy(&self, source: &BackupSource, reader: &dyn SourceReader, halt: &dyn Halt, partial: &dyn Fn(u64)) -> Result<Attempt, Fail>;
+}
+
+pub const MIN_PART: u64 = 8 * 1024 * 1024;
+pub const MAX_PARTS: u64 = 9000;
+pub const MAX_PART: u64 = 64 * 1024 * 1024;
+/// Transient failures in a row that end a run as `NoConnection`.
+const BREAKER: u32 = 3;
+const FOREIGN_UPLOAD_AGE_MS: i64 = 24 * 60 * 60 * 1000;
+/// Failed attempts to abort one of this phone's own stale uploads, over as many runs, before the id is let go.
+const ABORT_TRIES: u32 = 5;
+pub const RECONCILE_EVERY_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+pub const MAX_ADOPTED: usize = 500;
+/// The metadata header that tags an original (Kotlin `S3Client.TAG_HEADER`).
+pub const TAG_HEADER: &str = "x-amz-meta-gcb-m";
+/// Bytes read per range from the phone.
+const READ: u64 = crate::backup::engine::CHUNK;
+
+/// `max(8 MiB, ceil(length / 9000))`: under every provider's 10,000-part limit; above `MAX_PART` when too big.
+pub fn part_size(object_length: u64) -> u64 {
+    let need = object_length.div_ceil(MAX_PARTS);
+    if need > MAX_PART { MAX_PART + 1 } else { need.max(MIN_PART) }
+}
+
+/// Kotlin `BackupTargetIds.cloud`.
+pub fn target_id(host: &str, bucket: &str, prefix: &str) -> String {
+    format!("cloud:{host}/{bucket}/{prefix}")
+}
+
+fn is_object_name(name: &str) -> bool {
+    gcb_core::hex_array::<ID>(name).is_ok()
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether a source's file is in a private folder (the host's rule).
+pub type IsPrivate = dyn Fn(&BackupSource) -> bool + Send + Sync;
+
+/// What a `BucketBackupTarget` is made of.
+pub struct TargetParts {
+    /// The uploads' client: its door is also closed by the target's halt.
+    pub uploads: Arc<S3Client>,
+    /// The run's client: the first requests, the reconcile, the index.
+    pub client: Arc<S3Client>,
+    pub keys: Arc<RunKeys>,
+    /// The recovery code's secret (repo.json's check, `k`'s key).
+    pub code: Zeroizing<[u8; 16]>,
+    /// `Host.keep`; `None`: no journal or state file.
+    pub keep: Option<Arc<dyn Store>>,
+    pub stamp: String,
+    pub target_id: String,
+    pub thumbnails: Arc<dyn ThumbnailMaker>,
+    pub is_private: Arc<IsPrivate>,
+    pub clock: Arc<dyn Clock>,
+    pub rng: Arc<dyn Rng>,
+    pub log: Arc<dyn Log>,
+    pub uploads_at_once: u32,
+    pub contents: Option<Arc<dyn ContentSource>>,
+    pub flush_every: usize,
+    pub adopt_at_most: usize,
+}
+
+/// The counts of the last reconcile's strays: objects whose names are not the format's. A warning, never read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Strays {
+    pub segments: usize,
+    pub objects: usize,
+    pub thumbnails: usize,
+}
 
 pub struct BucketBackupTarget {
-    pub client: S3Client,
-    pub journal: CloudIndex,
-    pub state: CloudState,
-    pub slots: UploadSlots,
-    pub content: Option<Arc<dyn ContentSource>>,
-    pub thumbnails: Arc<dyn ThumbnailMaker>,
-    pub skip_duplicates: bool,
+    uploads: Arc<S3Client>,
+    client: Arc<S3Client>,
+    keys: Arc<RunKeys>,
+    code: Zeroizing<[u8; 16]>,
+    index: CloudIndex,
+    state: Arc<CloudState>,
+    id: String,
+    thumbnails: Arc<dyn ThumbnailMaker>,
+    is_private: Arc<IsPrivate>,
+    clock: Arc<dyn Clock>,
+    log: Arc<dyn Log>,
+    uploads_at_once: u32,
+    contents: Option<Arc<dyn ContentSource>>,
+    flush_every: usize,
+    adopt_at_most: usize,
+    halt: Arc<Cancel>,
+    failed_in_a_row: AtomicU32,
+    /// Ids and sizes of one listing of `o/` (a reconcile, or a first run with no ledger row).
+    listing: Mutex<Option<Arc<HashMap<String, u64>>>>,
+    /// Ids the index lists whose object is missing or the wrong length, not written again by this run.
+    lost: Mutex<HashSet<String>>,
+    damaged: AtomicU32,
+    replan: AtomicBool,
+    verified: AtomicBool,
+    refused: AtomicBool,
+    strays: Mutex<Strays>,
+    by_content: Mutex<Option<Arc<ContentIds>>>,
+    /// The objects this run uploaded, by the SHA-256 of what was sent, with their size.
+    uploaded: Mutex<HashMap<String, (String, u64)>>,
+    /// The ids this run started to write: never taken on the content list's word.
+    written: Mutex<HashSet<String>>,
+    spare_parts: Mutex<Vec<Vec<u8>>>,
+    part_bytes: AtomicU64,
+    most_parts: AtomicU64,
 }
 
 impl BucketBackupTarget {
-    /// Aborts the multipart uploads a crashed run left, and reads what the bucket holds.
-    pub fn begin(&self) -> Result<(), CloudError> {
-        todo!("S3: BucketBackupTarget.begin")
+    pub fn new(p: TargetParts) -> BucketBackupTarget {
+        let state = Arc::new(CloudState::new(p.keep.clone(), Some(p.stamp.clone())));
+        let index = CloudIndex::new(p.client.clone(), p.keys.clone(), p.keep, state.clone(), p.rng, &p.stamp);
+        let halt = Cancel::new();
+        halt.watch(p.uploads.door.clone());
+        let lost = state.lost_ids().into_iter().collect();
+        let damaged = state.damaged_segments().max(0) as u32;
+        BucketBackupTarget {
+            uploads: p.uploads,
+            client: p.client,
+            keys: p.keys,
+            code: p.code,
+            index,
+            state,
+            id: p.target_id,
+            thumbnails: p.thumbnails,
+            is_private: p.is_private,
+            clock: p.clock,
+            log: p.log,
+            uploads_at_once: p.uploads_at_once.clamp(1, MAX),
+            contents: p.contents,
+            flush_every: p.flush_every,
+            adopt_at_most: p.adopt_at_most,
+            halt,
+            failed_in_a_row: AtomicU32::new(0),
+            listing: Mutex::new(None),
+            lost: Mutex::new(lost),
+            damaged: AtomicU32::new(damaged),
+            replan: AtomicBool::new(false),
+            verified: AtomicBool::new(false),
+            refused: AtomicBool::new(false),
+            strays: Mutex::new(Strays::default()),
+            by_content: Mutex::new(None),
+            uploaded: Mutex::new(HashMap::new()),
+            written: Mutex::new(HashSet::new()),
+            spare_parts: Mutex::new(Vec::new()),
+            part_bytes: AtomicU64::new(0),
+            most_parts: AtomicU64::new(0),
+        }
     }
 
-    /// Copies one file: its object, its thumbnail, its entry in the journal. Returns the object id.
-    pub fn copy(&self, source: &BackupSource, reader: &dyn SourceReader) -> Result<String, CloudError> {
-        todo!("S3: BucketBackupTarget.copy")
+    pub fn index(&self) -> &CloudIndex {
+        &self.index
     }
 
-    /// Flushes the journal into a segment.
-    pub fn finish(&self) -> Result<(), CloudError> {
-        todo!("S3: BucketBackupTarget.finish")
+    pub fn state(&self) -> &CloudState {
+        &self.state
     }
+
+    pub fn strays(&self) -> Strays {
+        *lock(&self.strays)
+    }
+
+    /// The most bytes of part buffers held at once (what 13.11 bounds).
+    pub fn most_part_bytes(&self) -> u64 {
+        self.most_parts.load(Ordering::SeqCst)
+    }
+
+    fn w(&self, message: &str) {
+        self.log.w("BucketBackupTarget".to_owned(), message.to_owned());
+    }
+
+    // ------------------------------------------------------------------------------------------------- failure classes
+
+    /// Kotlin `guarded`: what the bucket said as the engine's failure classes; three transient failures in a row end the run.
+    fn guard<T>(&self, r: Result<T, CloudError>) -> Result<T, Fail> {
+        match r {
+            Ok(v) => {
+                self.failed_in_a_row.store(0, Ordering::SeqCst);
+                Ok(v)
+            }
+            Err(CloudError::Unavailable(why)) => Err(Fail::Cloud(why)),
+            Err(CloudError::Stopped) => Err(Fail::Stopped),
+            Err(CloudError::Transient(_)) => {
+                if self.failed_in_a_row.fetch_add(1, Ordering::SeqCst) + 1 >= BREAKER {
+                    Err(Fail::Cloud(CloudWhy::NoConnection))
+                } else {
+                    Err(Fail::File)
+                }
+            }
+            Err(_) => Err(Fail::File),
+        }
+    }
+
+    /// Kotlin `startOfRun`: the first requests; whatever stops them other than a stop ends the run as `NoConnection`.
+    fn start_of_run<T>(&self, r: Result<T, Fail>) -> Result<T, Fail> {
+        match r {
+            Err(Fail::Cloud(w)) => Err(Fail::Cloud(w)),
+            Err(Fail::Stopped) => Err(Fail::Stopped),
+            Err(_) => Err(Fail::Cloud(CloudWhy::NoConnection)),
+            Ok(v) => Ok(v),
+        }
+    }
+
+    /// Whether `e` must end the run (a stop, an unusable bucket); anything else is for the caller to weigh.
+    fn ends_the_run(e: &CloudError) -> Option<Fail> {
+        match e {
+            CloudError::Unavailable(w) => Some(Fail::Cloud(*w)),
+            CloudError::Stopped => Some(Fail::Stopped),
+            _ => None,
+        }
+    }
+
+    /// An answer of the request's own (a 4xx that is not a rate limit): the id is gone or not ours.
+    fn refused(e: &CloudError) -> bool {
+        matches!(e, CloudError::Missing | CloudError::BadAnswer(_))
+    }
+
+    // ------------------------------------------------------------------------------------------------------ preflight
+
+    /// Kotlin `verifyRepository`: usable, not of a newer format, and holding a key object this phone's key opens. Once a run.
+    fn verify_repository(&self) -> Result<(), Fail> {
+        if self.verified.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let r = self.verify_once();
+        if matches!(r, Err(Fail::Cloud(CloudWhy::NewerFormat | CloudWhy::WrongCode))) {
+            self.refused.store(true, Ordering::SeqCst);
+        }
+        r?;
+        self.verified.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn get_opt(&self, client: &S3Client, key: &str) -> Result<Option<Vec<u8>>, Fail> {
+        match client.get(key) {
+            Err(CloudError::Missing) => Ok(None),
+            r => self.guard(r).map(Some),
+        }
+    }
+
+    fn verify_once(&self) -> Result<(), Fail> {
+        // The first request: a listing needs only the right to list and tells a missing bucket from a missing object.
+        self.guard(self.client.list("repo.json"))?;
+        let marker = self.get_opt(&self.client, "repo.json")?;
+        if marker.as_deref().is_some_and(repo::is_newer) {
+            return Err(Fail::Cloud(CloudWhy::NewerFormat));
+        }
+        self.check_key_object()?;
+        // The key object opens to this phone's key: a marker that is missing or damaged is written again.
+        if !marker.as_deref().and_then(repo::parse_repo).is_some_and(|r| r.is_for(&self.code)) {
+            self.write_marker()?;
+        }
+        Ok(())
+    }
+
+    /// The marker is informational: written again and read back; a read-back that differs is logged and no more.
+    fn write_marker(&self) -> Result<(), Fail> {
+        self.guard(self.client.put("repo.json", repo::repo_json(&self.code), &[]))?;
+        match self.client.get("repo.json") {
+            Ok(b) if repo::parse_repo(&b).is_some_and(|r| r.is_for(&self.code)) => {}
+            Ok(_) | Err(CloudError::Missing) => self.w("writeMarker: the marker read back is not the one written, the run goes on"),
+            Err(e) => {
+                if let Some(f) = Self::ends_the_run(&e) {
+                    return Err(f);
+                }
+                self.w("writeMarker: the marker could not be read back, the run goes on");
+            }
+        }
+        Ok(())
+    }
+
+    /// The key object must open to this phone's master key; one that is gone is written again and read back.
+    fn check_key_object(&self) -> Result<(), Fail> {
+        let master: &[u8; 32] = &self.keys.master;
+        if !repo::usable(master) {
+            return Err(Fail::Cloud(CloudWhy::NoSecrets));
+        }
+        let obj = match self.get_opt(&self.client, "k")? {
+            Some(o) => o,
+            None => {
+                // The folder was wiped or replaced: the weekly check is due now, numbering restarts, the engine plans again.
+                self.state.clear_reconciled().map_err(|_| Fail::File)?;
+                self.state.restart_sequence().map_err(|_| Fail::File)?;
+                self.replan.store(true, Ordering::SeqCst);
+                let wrapped = repo::wrap_master(&self.code, master).map_err(|_| Fail::Cloud(CloudWhy::NoSecrets))?;
+                self.guard(self.client.put("k", wrapped, &[]))?;
+                self.get_opt(&self.client, "k")?.ok_or(Fail::Cloud(CloudWhy::WrongCode))?
+            }
+        };
+        let opened = repo::unwrap_master(&self.code, &obj).map_err(|_| Fail::Cloud(CloudWhy::WrongCode))?;
+        if opened[..] != master[..] {
+            return Err(Fail::Cloud(CloudWhy::WrongCode));
+        }
+        Ok(())
+    }
+
+    /// Kotlin `abortStale`: ours by the id this phone kept, anyone else's only when a day old. Never a reason to stop, except
+    /// a stop and a bucket that cannot be used.
+    fn abort_stale(&self) -> Result<(), Fail> {
+        for (name, upload_id) in self.state.all() {
+            match self.client.abort_upload(&name, &upload_id) {
+                Ok(()) => {
+                    let _ = self.state.remove(&name, &upload_id);
+                }
+                Err(e) => {
+                    let refused = Self::refused(&e);
+                    if !refused {
+                        if let Some(f) = Self::ends_the_run(&e) {
+                            return Err(f);
+                        }
+                    }
+                    if refused || self.state.abort_failed(&name, &upload_id).unwrap_or(0) >= ABORT_TRIES {
+                        let _ = self.state.remove(&name, &upload_id);
+                    }
+                }
+            }
+        }
+        let cutoff = self.clock.now_ms() - FOREIGN_UPLOAD_AGE_MS;
+        let foreign = self.client.list_uploads("o/").and_then(|all| {
+            for u in all.iter().filter(|u| u.initiated_ms >= 1 && u.initiated_ms < cutoff) {
+                self.client.abort_upload(&u.key, &u.upload_id)?;
+            }
+            Ok(())
+        });
+        if let Err(e) = foreign {
+            if !Self::refused(&e) {
+                if let Some(f) = Self::ends_the_run(&e) {
+                    return Err(f);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------------------------------------------ reconcile
+
+    fn list_objects(&self) -> Result<HashMap<String, u64>, Fail> {
+        let all = self.guard(self.client.list("o/"))?;
+        Ok(all.into_iter().map(|o| (o.key.strip_prefix("o/").unwrap_or(&o.key).to_owned(), o.size)).collect())
+    }
+
+    fn reconcile(&self) -> Result<(), Fail> {
+        let objects = self.list_objects()?;
+        let read = self.index.read().map_err(|e| self.guard::<()>(Err(e)).unwrap_err())?;
+        let stray_objects = objects.keys().filter(|k| !is_object_name(k)).count();
+        let thumbs = self.guard(self.client.list("t/"))?;
+        let stray_thumbs = thumbs.iter().filter(|t| !is_object_name(t.key.strip_prefix("t/").unwrap_or(&t.key))).count();
+        *lock(&self.strays) = Strays { segments: read.strays, objects: stray_objects, thumbnails: stray_thumbs };
+        if read.duplicate_seqs > 0 || read.strays > 0 || stray_objects > 0 || stray_thumbs > 0 {
+            self.w(&format!("reconcile: index segments sharing a number={}, strays under x/={}, under o/={stray_objects}, under t/={stray_thumbs}", read.duplicate_seqs, read.strays));
+        }
+        let named: HashSet<&str> = read.entries.iter().map(|e| e.id.as_str()).collect();
+        let mut missing: Vec<String> = Vec::new();
+        for e in &read.entries {
+            let want = object_length(KIND_ORIGINAL, e.size).ok();
+            if objects.get(&e.id).copied() != want && !missing.contains(&e.id) {
+                missing.push(e.id.clone());
+            }
+        }
+        self.index.seed(read.entries.iter().filter(|e| !e.rebuilt).map(|e| e.id.clone()));
+        // After the last object an earlier unfinished check looked at, in the bucket's own order.
+        let from = self.state.adopted_up_to();
+        let mut todo: Vec<String> = objects.keys().filter(|k| !named.contains(k.as_str()) && k.as_str() > from.as_str() && is_object_name(k)).cloned().collect();
+        todo.sort();
+        let batch: Vec<String> = todo.iter().take(self.adopt_at_most).cloned().collect();
+        for hex in &batch {
+            self.adopt(hex, objects[hex])?;
+        }
+        *lock(&self.lost) = missing.iter().cloned().collect();
+        // A segment that does not open also leaves a gap: the larger of the two is the damage, not their sum.
+        let damaged = read.unreadable.max(read.gaps.len()) + read.bad_lines;
+        self.damaged.store(damaged as u32, Ordering::SeqCst);
+        *lock(&self.listing) = Some(Arc::new(objects));
+        self.replan.store(false, Ordering::SeqCst);
+        let done = todo.len() <= self.adopt_at_most;
+        let next = i32::try_from(read.max_seq).unwrap_or(i32::MAX - 1) + 1;
+        self.state
+            .set_reconciled(self.clock.now_ms(), next, &missing, damaged as i32, done, batch.last().map_or("", |s| s.as_str()))
+            .map_err(|_| Fail::File)
+    }
+
+    /// An object no entry names: its own metadata block says what it is (someone else's, or one that does not open, is left).
+    fn adopt(&self, hex: &str, length: u64) -> Result<(), Fail> {
+        let Ok(id) = gcb_core::hex_array::<ID>(hex) else { return Ok(()) };
+        if length < data_start(KIND_ORIGINAL) {
+            return Ok(());
+        }
+        let Some(entry) = self.meta_of(&self.client, &id, hex, length)? else { return Ok(()) };
+        if object_length(KIND_ORIGINAL, entry.size).ok() != Some(length) {
+            return Ok(());
+        }
+        // The block's own time and a mark: a full entry of this id beats this one whatever the times.
+        self.index.add(CloudEntry { rebuilt: true, ..entry }).map_err(|_| Fail::File)
+    }
+
+    /// What the object's authenticated metadata block says (one ranged read of its first bytes), or `None`.
+    fn meta_of(&self, client: &S3Client, id: &[u8; ID], hex: &str, _total: u64) -> Result<Option<CloudEntry>, Fail> {
+        let first = match client.get_range(&format!("o/{hex}"), 0, data_start(KIND_ORIGINAL)) {
+            Err(CloudError::Missing) => return Ok(None),
+            r => self.guard(r)?,
+        };
+        let Ok(json) = gcb_core::container::open_meta(&self.keys.master[..], id, &first) else { return Ok(None) };
+        Ok(std::str::from_utf8(&json).ok().and_then(CloudEntry::from_json).filter(|e| e.id == hex))
+    }
+
+    fn entry_of(&self, s: &BackupSource, hex: &str, thumbnail: bool) -> CloudEntry {
+        CloudEntry {
+            id: hex.to_owned(),
+            name: s.name.clone(),
+            folder: s.relative_path.clone(),
+            mime: s.mime.clone(),
+            size: s.size_bytes,
+            modified_ms: s.modified_ms,
+            taken_ms: s.taken_ms,
+            width: i32::try_from(s.width).unwrap_or(0),
+            height: i32::try_from(s.height).unwrap_or(0),
+            private_folder: (self.is_private)(s),
+            sha256: None,
+            thumbnail,
+            at_ms: self.clock.now_ms(),
+            rebuilt: false,
+        }
+    }
+
+    fn id_of(&self, s: &BackupSource) -> Result<[u8; ID], Fail> {
+        self.keys.cloud.id(&s.key, s.size_bytes, s.modified_ms).map_err(|_| Fail::File)
+    }
+
+    /// A segment that cannot be stored now stays in the journal; only a bucket that cannot be used at all is passed on.
+    fn flush_quietly(&self) -> Result<(), Fail> {
+        match self.index.flush() {
+            Err(e) => Self::ends_the_run(&e).map_or(Ok(()), Err),
+            Ok(_) => Ok(()),
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------- part buffers
+
+    /// A part buffer and the bytes it is counted as. A buffer is made only when none is spare, so there are never more than
+    /// uploads ran at once.
+    fn take_part(&self, capacity: u64) -> (Vec<u8>, u64) {
+        if capacity <= MIN_PART {
+            if let Some(b) = lock(&self.spare_parts).pop() {
+                return (b, MIN_PART);
+            }
+        }
+        let size = capacity.max(MIN_PART);
+        let now = self.part_bytes.fetch_add(size, Ordering::SeqCst) + size;
+        self.most_parts.fetch_max(now, Ordering::SeqCst);
+        (Vec::with_capacity(size as usize), size)
+    }
+
+    fn give_back(&self, buffer: Option<Vec<u8>>, counted: u64) {
+        // A larger part (a file over about 75 GB) goes with its file, and so does one whose bytes went out whole.
+        match buffer {
+            Some(mut b) if counted == MIN_PART => {
+                b.clear();
+                lock(&self.spare_parts).push(b);
+            }
+            _ => {
+                self.part_bytes.fetch_sub(counted, Ordering::SeqCst);
+            }
+        }
+    }
+}
+
+/// One file's upload (Kotlin `BucketBackupTarget.Upload`): the sealer, the part being filled, the parts sent.
+struct Upload<'t> {
+    t: &'t BucketBackupTarget,
+    hex: String,
+    object: String,
+    total: u64,
+    capacity: u64,
+    single: bool,
+    sealer: Option<gcb_core::container::Sealer>,
+    sha: Option<gcb_core::hash::ContentHasher>,
+    thumb: Option<Vec<u8>>,
+    entry: CloudEntry,
+    meta: Vec<(String, String)>,
+    upload_id: Option<String>,
+    etags: Vec<(u32, String)>,
+    buf: Option<Vec<u8>>,
+    /// The bytes `buf` is counted as in the target's part budget.
+    counted: u64,
+    closed: bool,
+}
+
+impl Upload<'_> {
+    fn buf(&mut self) -> &mut Vec<u8> {
+        if self.buf.is_none() && self.counted == 0 {
+            let (b, counted) = self.t.take_part(self.capacity);
+            self.buf = Some(b);
+            self.counted = counted;
+        }
+        self.buf.get_or_insert_with(Vec::new)
+    }
+
+    fn release(&mut self) {
+        if self.counted > 0 {
+            self.t.give_back(self.buf.take(), self.counted);
+        }
+        self.buf = None;
+        self.counted = 0;
+    }
+
+    /// Sends the first `capacity` bytes of the buffer as the next part.
+    fn send_part(&mut self, len: usize) -> Result<(), Fail> {
+        let t = self.t;
+        let upload = match &self.upload_id {
+            Some(u) => u.clone(),
+            None => {
+                let u = t.guard(t.uploads.create_upload(&self.object, &self.meta))?;
+                t.state.add(&self.object, &u).map_err(|_| Fail::File)?;
+                self.upload_id = Some(u.clone());
+                u
+            }
+        };
+        let number = self.etags.len() as u32 + 1;
+        let object = self.object.clone();
+        let buf = self.buf();
+        let rest = buf.split_off(len);
+        let part = std::mem::replace(buf, rest);
+        let written = t.guard(t.uploads.put_part(&object, &upload, number, part))?;
+        self.etags.push((number, written.etag.ok_or(Fail::File)?));
+        Ok(())
+    }
+
+    /// Plaintext in: sealed and held, a full part sent once more follows it.
+    fn write(&mut self, data: &[u8]) -> Result<(), Fail> {
+        if let Some(h) = self.sha.as_mut() {
+            h.push(data);
+        }
+        let mut out = Vec::new();
+        self.sealer.as_mut().ok_or(Fail::File)?.push(data, &mut out).map_err(|_| Fail::File)?;
+        self.take(out)
+    }
+
+    fn take(&mut self, out: Vec<u8>) -> Result<(), Fail> {
+        let cap = self.capacity as usize;
+        self.buf().extend_from_slice(&out);
+        if self.single {
+            if self.buf().len() > cap {
+                return Err(Fail::File);
+            }
+            return Ok(());
+        }
+        while self.buf().len() > cap {
+            self.send_part(cap)?;
+        }
+        Ok(())
+    }
+
+    /// The content size written, once the last part is out (a single object waits for `commit`).
+    fn finish(&mut self) -> Result<u64, Fail> {
+        let mut out = Vec::new();
+        let plain = self.sealer.take().ok_or(Fail::File)?.finish(&mut out).map_err(|_| Fail::File)?;
+        self.take(out)?;
+        if !self.single {
+            let left = self.buf().len();
+            if left > 0 {
+                self.send_part(left)?;
+            }
+        }
+        Ok(plain)
+    }
+
+    /// Thumbnail, then the object, then its length, and only then the entry: a kill in between leaves an object no entry names.
+    fn commit(&mut self) -> Result<(), Fail> {
+        let t = self.t;
+        if let Some(th) = self.thumb.take() {
+            t.guard(t.uploads.put(&format!("t/{}", self.hex), th, &[]))?;
+        }
+        match self.upload_id.clone() {
+            None => {
+                let body = self.buf().split_off(0);
+                t.guard(t.uploads.put(&self.object, body, &self.meta))?;
+            }
+            Some(u) => {
+                t.guard(t.uploads.complete_upload(&self.object, &u, &self.etags))?;
+                let _ = t.state.remove(&self.object, &u);
+            }
+        }
+        self.closed = true;
+        self.release();
+        let head = t.guard(t.uploads.head(&self.object))?;
+        if head.map(|h| h.size) != Some(self.total) {
+            return Err(Fail::File);
+        }
+        let sent = self.sha.take().ok_or(Fail::File)?.finish().map_err(|_| Fail::File)?;
+        t.index.add(CloudEntry { sha256: Some(sent.clone()), at_ms: t.clock.now_ms(), ..self.entry.clone() }).map_err(|_| Fail::File)?;
+        if lock(&t.by_content).is_some() {
+            lock(&t.uploaded).entry(sent).or_insert_with(|| (self.hex.clone(), self.entry.size));
+        }
+        lock(&t.lost).remove(&self.hex);
+        if t.index.pending_count() >= t.flush_every {
+            t.flush_quietly()?;
+        }
+        Ok(())
+    }
+
+    fn discard(&mut self) {
+        if let (Some(u), false) = (self.upload_id.clone(), self.closed) {
+            // Left in the upload list on failure: the next run's preflight aborts it.
+            if self.t.uploads.abort_upload(&self.object, &u).is_ok() {
+                let _ = self.t.state.remove(&self.object, &u);
+            }
+        }
+        self.closed = true;
+        self.release();
+        self.sealer = None;
+    }
+}
+
+impl Drop for Upload<'_> {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+impl BucketBackupTarget {
+    fn start_file(&self, s: &BackupSource) -> Result<Upload<'_>, Fail> {
+        let id = self.id_of(s)?;
+        let hex = gcb_core::to_hex(&id);
+        let total = object_length(KIND_ORIGINAL, s.size_bytes).map_err(|_| Fail::TooBig)?;
+        let part = part_size(total);
+        if part > MAX_PART {
+            return Err(Fail::TooBig);
+        }
+        // The thumbnail is made first, so the metadata can say whether there is one; failing to make it never fails the photo.
+        let thumb = self.thumbnails.thumbnail(s.clone());
+        let thumb = match thumb {
+            Some(b) => Some(gcb_core::container::seal(&self.keys.master[..], KIND_THUMB, &id, &b, None).map_err(|_| Fail::File)?),
+            None => None,
+        };
+        lock(&self.written).insert(hex.clone());
+        let entry = self.entry_of(s, &hex, thumb.is_some());
+        let sealer = gcb_core::container::Sealer::fresh(&self.keys.master[..], KIND_ORIGINAL, &id, Some(&entry.block_json()), Some(s.size_bytes)).map_err(|_| Fail::File)?;
+        let single = total <= part;
+        Ok(Upload {
+            t: self,
+            object: format!("o/{hex}"),
+            hex,
+            total,
+            capacity: if single { total } else { part },
+            single,
+            sealer: Some(sealer),
+            sha: Some(gcb_core::hash::ContentHasher::new(s.size_bytes)),
+            thumb,
+            entry,
+            meta: vec![(TAG_HEADER.to_owned(), self.keys.cloud.tag(&id, s.size_bytes, s.modified_ms))],
+            upload_id: None,
+            etags: Vec::new(),
+            buf: None,
+            counted: 0,
+            closed: false,
+        })
+    }
+
+    fn attempt(&self, s: &BackupSource, reader: &dyn SourceReader, halt: &dyn Halt, partial: &dyn Fn(u64), up: &mut Upload<'_>, first: Vec<u8>) -> Result<Attempt, Fail> {
+        let mut total = 0u64;
+        let mut reported = 0u64;
+        let mut chunk = Some(first);
+        loop {
+            if halt.hold() {
+                up.discard();
+                return Ok(Attempt::Held);
+            }
+            if halt.stop() {
+                up.discard();
+                return Ok(Attempt::Stopped);
+            }
+            let b = match chunk.take() {
+                Some(b) => b,
+                None => match reader.read(s.clone(), total, READ) {
+                    Ok(Some(b)) => b,
+                    _ => return Err(Fail::File),
+                },
+            };
+            if b.is_empty() {
+                break;
+            }
+            up.write(&b)?;
+            total += b.len() as u64;
+            if total - reported >= crate::backup::engine::REPORT_EVERY {
+                reported = total;
+                partial(total);
+            }
+        }
+        let size = up.finish()?;
+        // The bytes read, the bytes sealed and the size the library gave must all agree.
+        if size != total || total != s.size_bytes {
+            up.discard();
+            return Ok(Attempt::Failed);
+        }
+        // A bucket checks its own uploads (each part's hash, the length after): nothing is read back.
+        up.commit()?;
+        Ok(Attempt::Copied(total))
+    }
+}
+
+impl KeyedTarget for BucketBackupTarget {
+    fn id(&self) -> String {
+        self.id.clone()
+    }
+
+    fn uploads_at_once(&self) -> u32 {
+        self.uploads_at_once
+    }
+
+    fn upload_memory(&self, s: &BackupSource) -> u64 {
+        object_length(KIND_ORIGINAL, s.size_bytes).map(part_size).ok().filter(|p| *p <= MAX_PART).unwrap_or(0)
+    }
+
+    fn upload_memory_budget(&self) -> u64 {
+        u64::from(self.uploads_at_once) * MIN_PART
+    }
+
+    fn halt(&self, on: bool) {
+        // The uploads' door closes for good; the run's own client (the index) is not touched, so nothing is lifted.
+        if on {
+            self.halt.cancel();
+        }
+    }
+
+    fn preflight(&self) -> Result<(), Fail> {
+        let r = self.verify_repository().and_then(|_| self.abort_stale()).and_then(|_| self.guard(self.index.flush().map(|_| ())));
+        self.start_of_run(r)
+    }
+
+    fn needs_replan(&self) -> bool {
+        self.replan.load(Ordering::SeqCst)
+    }
+
+    /// Kotlin `prepare`: once a week the index is set beside the bucket's own objects; a bucket out of reach is only not looked at.
+    fn prepare(&self, _ledger_rows: usize) -> Result<(), Fail> {
+        *lock(&self.lost) = self.state.lost_ids().into_iter().collect();
+        self.damaged.store(self.state.damaged_segments().max(0) as u32, Ordering::SeqCst);
+        *lock(&self.listing) = None;
+        let last = self.state.reconciled_at_ms();
+        let age = self.clock.now_ms() - last;
+        if last != 0 && (0..RECONCILE_EVERY_MS).contains(&age) {
+            return Ok(());
+        }
+        match self.verify_repository().and_then(|_| self.reconcile()) {
+            Err(f @ (Fail::Cloud(_) | Fail::Stopped)) => Err(f),
+            _ => Ok(()),
+        }
+    }
+
+    fn is_there(&self, r: &BackupRecord) -> bool {
+        let id = r.dest_path.strip_prefix("o/").unwrap_or(&r.dest_path);
+        if lock(&self.lost).contains(id) {
+            return false;
+        }
+        match lock(&self.listing).as_ref() {
+            None => true,
+            Some(known) => known.get(id).copied() == object_length(KIND_ORIGINAL, r.size_bytes).ok(),
+        }
+    }
+
+    fn lost_count(&self) -> u32 {
+        lock(&self.lost).len() as u32
+    }
+
+    fn damaged_count(&self) -> u32 {
+        self.damaged.load(Ordering::SeqCst)
+    }
+
+    fn planned(&self, pending: usize, ledger_rows: usize) -> Result<(), Fail> {
+        if ledger_rows > 0 || pending == 0 || lock(&self.listing).is_some() {
+            return Ok(());
+        }
+        // No row at all: every id is looked for. One listing of the objects answers for all of them.
+        let objects = self.start_of_run(self.list_objects())?;
+        *lock(&self.listing) = Some(Arc::new(objects));
+        Ok(())
+    }
+
+    /// Its object is in the bucket with the length this file makes, and its own block opens to this file's id, size and time.
+    fn already_has(&self, s: &BackupSource) -> Result<bool, Fail> {
+        let id = self.id_of(s)?;
+        let hex = gcb_core::to_hex(&id);
+        let Ok(expected) = object_length(KIND_ORIGINAL, s.size_bytes) else { return Ok(false) };
+        let look = || -> Result<bool, Fail> {
+            let known = lock(&self.listing).clone();
+            let same_length = match known {
+                Some(k) => k.get(&hex).copied() == Some(expected),
+                None => self.guard(self.uploads.head(&format!("o/{hex}")))?.map(|h| h.size) == Some(expected),
+            };
+            let meta = if same_length { self.meta_of(&self.uploads, &id, &hex, expected)?.filter(|m| m.size == s.size_bytes && m.modified_ms == s.modified_ms) } else { None };
+            let Some(meta) = meta else { return Ok(false) };
+            self.index.ensure_indexed(self.entry_of(s, &hex, meta.thumbnail)).map_err(|e| self.guard::<()>(Err(e)).unwrap_err())?;
+            lock(&self.lost).remove(&hex);
+            Ok(true)
+        };
+        match look() {
+            Err(f @ (Fail::Cloud(_) | Fail::Stopped)) => Err(f),
+            Err(_) => Ok(false),
+            Ok(b) => Ok(b),
+        }
+    }
+
+    fn path_for(&self, s: &BackupSource) -> String {
+        self.id_of(s).map(|id| format!("o/{}", gcb_core::to_hex(&id))).unwrap_or_default()
+    }
+
+    fn read_contents(&self) -> bool {
+        let read = self.contents.as_ref().and_then(|c| c.read()).map(Arc::new);
+        let some = read.is_some();
+        *lock(&self.by_content) = read;
+        some
+    }
+
+    fn holder_of(&self, s: &BackupSource, sha256: &str) -> Result<Option<String>, Fail> {
+        let own = gcb_core::to_hex(&self.id_of(s)?);
+        if lock(&self.lost).contains(&own) {
+            return Ok(None);
+        }
+        let size = s.size_bytes;
+        if let Some((hex, sz)) = lock(&self.uploaded).get(sha256) {
+            if *sz == size {
+                return Ok(Some(format!("o/{hex}")));
+            }
+        }
+        let Ok(expected) = object_length(KIND_ORIGINAL, size) else { return Ok(None) };
+        let holders = lock(&self.by_content).as_ref().map(|c| c.holders(sha256)).unwrap_or_default();
+        for (hex, sz) in holders {
+            if sz != size || lock(&self.lost).contains(&hex) || lock(&self.written).contains(&hex) {
+                continue;
+            }
+            let known = lock(&self.listing).clone();
+            let whole = match known {
+                Some(k) => Ok(k.get(&hex).copied() == Some(expected)),
+                None => self.guard(self.uploads.head(&format!("o/{hex}"))).map(|h| h.map(|h| h.size) == Some(expected)),
+            };
+            match whole {
+                Ok(true) => return Ok(Some(format!("o/{hex}"))),
+                Ok(false) => {}
+                Err(f @ (Fail::Cloud(_) | Fail::Stopped)) => return Err(f),
+                Err(_) => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+
+    fn copy(&self, s: &BackupSource, reader: &dyn SourceReader, halt: &dyn Halt, partial: &dyn Fn(u64)) -> Result<Attempt, Fail> {
+        // A file the phone cannot open now fails before anything is started.
+        let first = match reader.read(s.clone(), 0, READ) {
+            Ok(Some(b)) => b,
+            _ => return Ok(Attempt::Failed),
+        };
+        let mut up = self.start_file(s)?;
+        let r = self.attempt(s, reader, halt, partial, &mut up, first);
+        if r.is_err() {
+            up.discard();
+        }
+        r
+    }
+
+    fn note_end(&self, result: &BackupResult) -> u32 {
+        let before = self.state.unreachable_runs().max(0) as u32;
+        let keep = endings::unreachable_to_keep(result, endings::unreachable_after(before, result));
+        self.state.set_unreachable_runs(keep as i32) as u32
+    }
+
+    fn finish_run(&self) {
+        let lost: Vec<String> = lock(&self.lost).iter().cloned().collect();
+        let _ = self.state.set_loss(&lost, self.damaged.load(Ordering::SeqCst) as i32);
+        // A bucket that was refused, or never looked at in this run, is left as it was found: the journal waits.
+        if self.refused.load(Ordering::SeqCst) || !self.verified.load(Ordering::SeqCst) {
+            return;
+        }
+        let _ = self.index.flush();
+    }
+}
+
+/// `Repository::backup_target` (Kotlin `Repository.backupTarget`): waits for S2's saved secrets and doors (`setup::secrets`).
+pub fn open(
+    _repo: &crate::repository::Repository,
+    _parts: crate::repository::BackupParts,
+    _options: crate::repository::BackupOptions,
+    _cancel: Arc<Cancel>,
+) -> Result<BucketBackupTarget, CloudWhy> {
+    Err(CloudWhy::NoSecrets)
+}
+
+/// The defaults a phone's run uses (Kotlin's constructor defaults).
+pub fn default_flush_every() -> usize {
+    FLUSH_EVERY
 }
