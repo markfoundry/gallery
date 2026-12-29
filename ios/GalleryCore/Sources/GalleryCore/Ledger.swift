@@ -108,6 +108,26 @@ public final class Ledger {
         return moved.count
     }
 
+    /// A removed row for a file that had no copied row (docs/CLOUD_DELETE.md section 3.6: the target answered `Removed` for its own id).
+    public func recordRemoved(_ target: String, _ r: RemovedRow) throws {
+        try append([Self.line(target, r)])
+        move(target, r)
+    }
+
+    /// Moves the removed rows of [target] whose object is one of [ids] back to the copied rows, in one append (put back on another device). Answers how many.
+    @discardableResult
+    public func moveBack(_ target: String, ids: Set<String>) throws -> Int {
+        let back = (gone[target] ?? [:]).values.filter { ids.contains($0.row.id) }.sorted { $0.row.key < $1.row.key }
+        guard !back.isEmpty else { return 0 }
+        // The copy first: a kill after it leaves both, and the removed row keeps the file out until the next read moves it again.
+        try append(back.flatMap { [Self.line(target, $0.row), JsonWriter.object([("t", JsonWriter.string(target)), ("un", JsonWriter.string($0.row.id))])] })
+        for r in back {
+            rows[target, default: [:]][r.row.key] = r.row
+            _ = forgetRemoved(target, r.row.id)
+        }
+        return back.count
+    }
+
     /// "Back up again" and a put back: the removed rows of [target] whose object is [id] are forgotten, so the file is planned as usual. Answers how many.
     @discardableResult
     public func unremove(_ target: String, id: String) throws -> Int {

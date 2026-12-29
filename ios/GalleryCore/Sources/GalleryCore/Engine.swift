@@ -163,17 +163,19 @@ public final class BackupEngine {
         // A new phone (no rows) asks one listing instead of one HEAD per file.
         if listing == nil, rows.isEmpty { listing = try startOfRun { Dictionary(try bucket.list("o/").map { (String($0.key.dropFirst(2)), $0.size) }) { a, _ in a } } }
         let items = try source.items()
-        var plan = plan(items, rows: rows, listing: listing, view: view)
-        // Uploading blind could put a deleted photo back: a weekly check that could not ask the bucket does not count as a read.
+        if let view { try settle(view) }
+        var plan = plan(items, rows: ledger.rows(target), listing: listing)
+        // Uploading blind could put a deleted photo back: a weekly check that could not ask the bucket does not count as a read. Only an index that cannot
+        // be fetched ends the run; damage does not.
         if view == nil, state.format >= 2, !plan.queue.isEmpty {
-            view = try startOfRun { try index.read() }
-            plan = self.plan(items, rows: rows, listing: listing, view: view)
+            let fresh = try startOfRun { try index.read() }
+            try settle(fresh)
+            view = fresh
+            plan = self.plan(items, rows: ledger.rows(target), listing: listing)
         }
         if let view {
             lost.subtract(view.deleted.keys)
             if view.raisesMarker { try state.sawFormat(2) }
-            // Every copied row whose object a tombstone decides moves, with the tombstone's time, whether its file is still on this phone or not.
-            try ledger.markRemoved(target, deletedAt: rows.values.reduce(into: [:]) { m, r in if let t = view.deleted[r.id] { m[r.id] = t.atMs } })
         }
         result.skippedByDate = plan.skippedByDate
         result.unchanged = plan.unchanged
@@ -224,11 +226,22 @@ public final class BackupEngine {
     }
 
     /**
-     * Which files go: a removed row of the item's version, or a row whose object a tombstone decides in [view], leaves it out **before** the row's object is
-     * looked for (an erased object is no loss); a row with the item's version is believed unless the object is lost or the listing does not back it. Swift's
-     * change test is the version, where Android's is the size and modified time.
+     * The ledger follows the index (docs/CLOUD_DELETE.md section 5.3): every copied row whose object a tombstone decides moves to the removed rows with the
+     * tombstone's time, whether its file is still on this phone or not, and a removed row whose object is live again with an entry later than the row (put back
+     * on another device) moves back.
      */
-    private func plan(_ items: [PhotoItem], rows: [String: LedgerRow], listing: [String: Int64]?, view: IndexRead?) -> Plan {
+    private func settle(_ view: IndexRead) throws {
+        try ledger.markRemoved(target, deletedAt: ledger.rows(target).values.reduce(into: [:]) { m, r in if let t = view.deleted[r.id] { m[r.id] = t.atMs } })
+        let back = ledger.removed(target).values.filter { r in view.deleted[r.row.id] == nil && (view.latestEntryAt[r.row.id] ?? .min) > r.atMs }
+        try ledger.moveBack(target, ids: Set(back.map(\.row.id)))
+    }
+
+    /**
+     * Which files go, once the ledger is settled: a removed row of the item's version leaves it out **before** the row's object is looked for (an erased object
+     * is no loss); a row with the item's version is believed unless the object is lost or the listing does not back it. Swift's change test is the version,
+     * where Android's is the size and modified time.
+     */
+    private func plan(_ items: [PhotoItem], rows: [String: LedgerRow], listing: [String: Int64]?) -> Plan {
         let removed = ledger.removed(target)
         var p = Plan()
         for item in items {
@@ -241,10 +254,6 @@ public final class BackupEngine {
                 continue
             }
             if let row = rows[item.key], row.version == item.version {
-                if view?.deleted[row.id] != nil {
-                    p.removed += 1
-                    continue
-                }
                 if lost.contains(row.id) || (listing.map { $0[row.id] != CloudFormat.objectLength(CloudFormat.kindOriginal, row.size) } ?? false) {
                     p.missing += 1
                 } else {
@@ -264,8 +273,12 @@ public final class BackupEngine {
         defer { file.close() }
         let id = keys.id(sourceKey: item.key, size: file.size, modifiedMs: item.modifiedMs)
         let hexId = Bytes.hex(id)
-        // A file whose own id a tombstone decides (no row: a new phone, a lost ledger) is never sent again, nor found again by the look below.
-        if view?.deleted[hexId] != nil { return .removed }
+        // The target's third answer, `Removed` (docs/CLOUD_DELETE.md section 3.6): a file whose own id a tombstone decides (no row: a new phone, a lost
+        // ledger) is never sent again nor found again by the look below; its removed row keeps it out of the next plans without an export.
+        if let t = view?.deleted[hexId] {
+            try ledger.recordRemoved(target, RemovedRow(row: LedgerRow(key: item.key, id: hexId, size: file.size, version: item.version), atMs: t.atMs))
+            return .removed
+        }
         var entry = CloudEntry(
             id: hexId, name: item.name, folder: "iPhone/", mime: item.mime, size: file.size, modifiedMs: item.modifiedMs, takenMs: item.takenMs, width: item.width,
             height: item.height, privateFolder: item.privateFolder, sha256: nil, thumbnail: false, atMs: clock.nowMs()

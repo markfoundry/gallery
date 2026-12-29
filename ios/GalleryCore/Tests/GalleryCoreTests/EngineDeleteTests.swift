@@ -136,12 +136,12 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertEqual(try CloudState(store: store, stamp: stamp).lostIds, [])
     }
 
-    /// A new phone (no ledger, no state) holding a held item's file, whose object and block are still in the bucket: it is not found again, not recorded and
-    /// gets no entry.
-    func testAFileWhoseOwnIdIsHeldIsNeitherFoundAgainNorSentAndGetsNoEntry() throws {
+    /// A new phone (no ledger, no state) holding a held item's file, whose object and block are still in the bucket: the target answers `Removed`, so it is not
+    /// found again, gets no entry and no copied row, and the removed row written for it keeps it out of the next run without an export.
+    func testAFileWhoseOwnIdIsHeldIsAnsweredRemovedAndGetsARemovedRow() throws {
         let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
         _ = try engine().run()
-        _ = try hold(a)
+        let deletedAt = try hold(a)
         store.files = [:]
         world.log.removeAll()
         let r = try engine().run()
@@ -149,7 +149,31 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertTrue(sent().isEmpty)
         XCTAssertNil(world.log.first { $0.hasPrefix("PUT x/") }, "no entry written for it")
         XCTAssertTrue(try ledger().rows(target).isEmpty)
+        XCTAssertEqual(try ledger().removed(target)[a.key], RemovedRow(row: LedgerRow(key: a.key, id: id(a), size: 5000, version: "1"), atMs: deletedAt))
         XCTAssertEqual(try read().held(at: clock.now).map(\.id), [id(a)], "still held")
+        source.notLocal = [a.key]
+        let next = try engine().run()
+        XCTAssertEqual([next.removed, next.notOnThisPhone], [1, 0], "left out by its removed row, not exported")
+    }
+
+    /// A put back on another device: the removed row goes back to the copied rows at this phone's next read, so the file is believed again, not left out.
+    func testARemovedRowWhoseIdIsLiveAgainWithALaterEntryGoesBackToCopied() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        let deletedAt = try hold(a)
+        clock.now += week
+        XCTAssertEqual(try engine().run().removed, 1)
+        let entry = try XCTUnwrap(try read().shown(id(a)))
+        var back = entry
+        back.atMs = deletedAt + 1
+        try putSegment(seq: 3, [back.json()])
+        clock.now += week
+        world.log.removeAll()
+        let r = try engine().run()
+        XCTAssertEqual([r.removed, r.unchanged, r.uploaded], [0, 1, 0])
+        XCTAssertTrue(sent().isEmpty)
+        XCTAssertEqual(try ledger().rows(target)[a.key]?.id, id(a))
+        XCTAssertTrue(try ledger().removed(target).isEmpty)
     }
 
     func testARemovedRowOfTheFilesVersionKeepsItOutAndAnEditedFileIsBackedUp() throws {

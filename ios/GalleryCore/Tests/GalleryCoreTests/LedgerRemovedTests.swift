@@ -94,4 +94,19 @@ final class LedgerRemovedTests: XCTestCase {
         XCTAssertEqual(Array(now.prefix(shipped.count)), shipped, "nothing already there is rewritten")
         XCTAssertEqual(versionOneRows(now), ["a", "b"], "the two new lines are not rows to the shipped reader")
     }
+
+    func testARemovedRowWithNoCopyAndAMoveBackSurviveARestart() throws {
+        let l = try Ledger(store: store)
+        try l.recordRemoved(target, RemovedRow(row: row("a", "a"), atMs: 4))
+        try l.record(target, row("b", "b"))
+        try l.markRemoved(target, deletedAt: [id("b"): 5])
+        XCTAssertEqual(try Ledger(store: store).removed(target).count, 2)
+        world.log.removeAll()
+        XCTAssertEqual(try l.moveBack(target, ids: [id("a"), id("b")]), 2)
+        XCTAssertEqual(world.log, ["APPEND ledger.jsonl"], "one append")
+        let back = try Ledger(store: store)
+        XCTAssertEqual(back.rows(target), ["a": row("a", "a"), "b": row("b", "b")])
+        XCTAssertTrue(back.removed(target).isEmpty)
+        XCTAssertEqual(try l.moveBack(target, ids: [id("a")]), 0)
+    }
 }
