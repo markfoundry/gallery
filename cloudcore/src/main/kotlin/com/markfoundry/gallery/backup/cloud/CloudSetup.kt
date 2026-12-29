@@ -6,6 +6,7 @@ import java.security.MessageDigest
 /**
  * What the setup form does against a bucket (docs/CLOUD_BACKUP.md section 6): look first, write only after the recovery code was
  * confirmed, make a repository only where the folder holds nothing at all, and never over a `repo.json` or key object that is there.
+ * A host calls the steps through [SetupAttempt]; the results here are its answers.
  */
 object CloudSetup {
     sealed interface Probe {
@@ -25,6 +26,7 @@ object CloudSetup {
     }
 
     /** The bucket can be reached with this key (a listing of the folder, then `repo.json`); what it holds of ours. Writes nothing. */
+    @SealedBucketInternal
     fun probe(s3: S3Client): Probe {
         try {
             val first = names(s3)
@@ -62,6 +64,7 @@ object CloudSetup {
      * ours only when [code] opens it (a setup that stopped half way is then finished); anything else is [Created.Occupied], **except a repository that is
      * this one already** (a marker for [code] and a key object that opens to [master]: a setup whose keep on the phone failed is confirmed again), which is [Created.Done].
      */
+    @SealedBucketInternal
     fun create(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created {
         // A key of 32 zero bytes is what a wiped one looks like; wrapping it would make a repository whose files anyone can open.
         if (!CloudRepo.usable(master)) return Created.EmptyKey
@@ -90,6 +93,7 @@ object CloudSetup {
      * Writes **only `repo.json`** for a repository whose key object [code] has just opened (to [master]): a setup that was cut short, or a marker that was
      * deleted, hidden or damaged (what [Probe.Partial] says). Nothing else in the folder is looked at or touched, and a marker that is good by now is left.
      */
+    @SealedBucketInternal
     fun writeMarker(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created {
         if (!CloudRepo.usable(master)) return Created.EmptyKey
         try {
@@ -138,6 +142,7 @@ object CloudSetup {
      * A typed [code] for an existing repository: the key object is opened with it. Writes nothing. **Opening the key object is the only test**:
      * `repo.json`'s check is not consulted (a changed or damaged one must not lock the owner out of a backup the code opens).
      */
+    @SealedBucketInternal
     fun open(s3: S3Client, code: CloudCode): Opened {
         return try {
             val keyObject = s3.getKeyObject() ?: return Opened.Failed(CloudWhy.WRONG_CODE, IOException("the key object is gone"))

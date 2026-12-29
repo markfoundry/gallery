@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1533 declarations a host may call (1506 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
+1529 declarations a host may call (1502 in `cloudcore`, 27 in `cloudcore-jdk`); 26 held back.
 
 ## What a host may call
 
@@ -430,7 +430,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Probe.Failed()` | constructor | `Failed(val why: CloudWhy?, val cause: IOException)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Probe.Failed.why` | val | `CloudWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Probe.Failed.cause` | val | `IOException` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.probe` | fun | `fun probe(s3: S3Client): Probe` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Created` | sealed interface | `interface Created` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Created.Done` | data object | `object Done : Created` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Created.Failed` | data class | `class Failed(...) : Created` |
@@ -440,8 +439,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Created.Occupied` | data object | `object Occupied : Created` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Created.Cancelled` | data object | `object Cancelled : Created` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Created.EmptyKey` | data object | `object EmptyKey : Created` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.create` | fun | `fun create(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.writeMarker` | fun | `fun writeMarker(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Opened` | sealed interface | `interface Opened` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Opened.Ok` | class | `class Ok(...) : Opened` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Opened.Ok()` | constructor | `Ok(val master: ByteArray)` |
@@ -451,7 +448,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Opened.Failed()` | constructor | `Failed(val why: CloudWhy?, val cause: IOException)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Opened.Failed.why` | val | `CloudWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.Opened.Failed.cause` | val | `IOException` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.open` | fun | `fun open(s3: S3Client, code: CloudCode): Opened` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudState.kt` | `CloudState` | class | `class CloudState(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudState.kt` | `CloudState()` | constructor | `CloudState(private val file: File?, private val stamp: String? = null)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudState.kt` | `CloudState.add` | fun | `fun add(name: String, uploadId: String)` |
@@ -1571,6 +1567,10 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudSeal.open` | fun | `fun open(ikm: ByteArray, kind: Int, id: ByteArray, bytes: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `contentRangeIs` | fun | `fun contentRangeIs(header: String?, from: Long, to: Long, total: Long): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `contentRangeStarts` | fun | `fun contentRangeStarts(header: String?, count: Int, total: Long? = null): Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.probe` | fun | `fun probe(s3: S3Client): Probe` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.create` | fun | `fun create(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.writeMarker` | fun | `fun writeMarker(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.open` | fun | `fun open(s3: S3Client, code: CloudCode): Opened` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/StrictJson.kt` | `StrictJson` | object | `object StrictJson` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/StrictJson.kt` | `StrictJson.MAX_DEPTH` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/StrictJson.kt` | `StrictJson.isValid` | fun | `fun isValid(text: String): Boolean` |
