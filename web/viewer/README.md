@@ -8,7 +8,7 @@ the DOM, so it runs in a page, in a service worker and under node.
 
 It reads format 2 too (`docs/CLOUD_DELETE.md`, sections 3 and 4): the tombstone lines of items deleted from the backup, and a `repo.json`
 that says `gcb` 2. A held or due item is not in the library and cannot be read through it; a marker above 2 is refused, and a damaged
-one (`{"gcb":2.5}`) is only noted. A damaged tombstone deletes nothing, and the library's note says so in its own sentence. Share links
+one (`{"gcb":2.5}`) opens with one line in the library's note. A damaged tombstone deletes nothing, and the library's note says so in its own sentence. Share links
 do not read the index: an item in a link works until its objects are erased, then says it is no longer in the storage (section 8).
 
 It only reads. It never writes to the bucket, and it keeps no secret anywhere but in memory: no storage of any kind, no cookie,

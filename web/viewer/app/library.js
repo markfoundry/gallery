@@ -31,7 +31,10 @@ const WHERE = { code: 'code', 'wrong-code': 'code', 'no-bucket': 'bucket', refus
 const ENDPOINT_PART = { host: 'endpoint', bucket: 'bucket', region: 'region' };
 const fieldOf = (e) => (e?.why === 'endpoint' ? ENDPOINT_PART[e.detail] ?? 'endpoint' : WHERE[e?.why]);
 
-/** What a damaged list says in words, or nothing when it is whole. A damaged deletion is not a missing file (docs/CLOUD_DELETE.md section 13.1). */
+/**
+ * What a damaged list says in words, or nothing when it is whole. A damaged deletion is not a missing file, and a damaged `repo.json` is
+ * one line of its own: the bucket still opens (docs/CLOUD_DELETE.md sections 4 and 13.1).
+ */
 export function damageNote(damage) {
   const deletions = damage.damagedTombstones;
   const lost = damage.unreadable + damage.gaps + damage.badLines - deletions;
@@ -41,6 +44,7 @@ export function damageNote(damage) {
   if (deletions > 0) {
     parts.push(`${deletions} ${deletions === 1 ? 'deletion' : 'deletions'} in the list could not be read, so some items deleted from the backup may still show here.`);
   }
+  if (damage.marker === 'damaged') parts.push("This backup's version file is damaged. The app repairs it the next time it backs up.");
   return parts.join(' ');
 }
 

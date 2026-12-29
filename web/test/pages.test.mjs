@@ -356,11 +356,30 @@ test('library mode: a damaged deletion is not called a missing file, and the res
   const whole = { cut: false, unreadable: 0, gaps: 0, badLines: 0, damagedTombstones: 0, newer: 0 };
   assert.equal(damageNote(whole), '');
   assert.equal(damageNote({ ...whole, newer: 3 }), '', 'a line of a later format is not damage');
+  const versionFile = "This backup's version file is damaged. The app repairs it the next time it backs up.";
+  for (const marker of ['ok', 'missing', 'other-check']) assert.equal(damageNote({ ...whole, marker }), '', marker);
+  assert.equal(damageNote({ ...whole, marker: 'damaged' }), versionFile);
+  assert.equal(damageNote({ ...whole, gaps: 1, marker: 'damaged' }), `1 file worth of the list could not be read, so some files are missing here. ${versionFile}`);
   assert.equal(damageNote({ ...whole, badLines: 1, damagedTombstones: 1 }), '1 deletion in the list could not be read, so some items deleted from the backup may still show here.');
   assert.equal(
     damageNote({ ...whole, unreadable: 1, badLines: 3, damagedTombstones: 2 }),
     '2 files worth of the list could not be read, so some files are missing here. 2 deletions in the list could not be read, so some items deleted from the backup may still show here.',
   );
+});
+
+test('library mode: a damaged version file (repo.json) is said in one line of the note, and the library still opens', async () => {
+  for (const [marker, said] of [['{"gcb":2.5}', true], [null, false]]) {
+    const s3 = libraryWorld();
+    if (marker !== null) s3.objects.set('phone/repo.json', new TextEncoder().encode(marker));
+    const p = libraryPage(s3);
+    p.typeAll();
+    p.press();
+    await p.done();
+    assert.equal(all(p.root, 'library-tile-open-btn').length, expected.entries.length, 'the library is shown');
+    const note = all(p.root, 'library-damage')[0].textContent;
+    assert.equal(note.includes("This backup's version file is damaged. The app repairs it the next time it backs up."), said, note);
+    all(p.root, 'library-lock-btn')[0].click();
+  }
 });
 
 test('library mode: sign in, newest first under month headers with a bar that stays, secrets emptied and never stored, private tiles blurred until tapped, Lock forgets', async () => {
