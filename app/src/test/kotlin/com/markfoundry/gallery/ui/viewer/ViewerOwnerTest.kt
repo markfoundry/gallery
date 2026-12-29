@@ -109,6 +109,21 @@ class ViewerOwnerTest {
     }
 
     @Test
+    fun aListForARestoredViewerWithNoSessionLeftStaysARestoredOne() {
+        // docs/PRIVATE-BLUR.md: a page of a blurred folder a viewer came back on never turns into one shown sharp.
+        val sessions = ViewerSessions()
+        sessions.open(grid, 2, restored = true)
+        sessions.end(1)
+        sessions.replace(cluster, 0)
+        assertEquals(true, sessions.session.value?.restored)
+        assertEquals(1L, sessions.session.value?.opening)
+        sessions.open(grid, 0)
+        sessions.close()
+        sessions.replace(cluster, 0)
+        assertEquals("one the user opened stays one", false, sessions.session.value?.restored)
+    }
+
+    @Test
     fun theOwnerEndsTheSessionWhenItsEntryIsClearedNotOnARecreation() {
         val sessions = ViewerSessions()
         sessions.open(grid, 2)

@@ -59,8 +59,9 @@ class ViewerSessions {
     var opened = false
         private set
 
-    /** The number of the last opening (ViewerSession.opening). */
+    /** The number of the last opening (ViewerSession.opening), and whether it was a restored one. */
     private var openings = 0L
+    private var lastRestored = false
 
     /**
      * The opening no viewer route holds yet: [open] sets it, the restored open as well, and the first route drawn with that
@@ -74,6 +75,7 @@ class ViewerSessions {
         opened = true
         val opening = ++openings
         pending = opening
+        lastRestored = restored
         _session.value = ViewerSession(items, index.coerceIn(0, items.lastIndex), restored, opening = opening)
     }
 
@@ -82,12 +84,12 @@ class ViewerSessions {
 
     /**
      * Another list for the viewer that is open (Undo, a converted copy): it keeps what the open one is, a restored one included.
-     * With no session left it goes to the viewer opened last, the one that asks.
+     * With no session left it goes to the viewer opened last, the one that asks, restored or not as that one was.
      */
     fun replace(items: List<MediaItem>, index: Int) {
         if (items.isEmpty()) return
         opened = true
-        _session.value = _session.value?.replaced(items, index) ?: ViewerSession(items, index.coerceIn(0, items.lastIndex), opening = openings)
+        _session.value = _session.value?.replaced(items, index) ?: ViewerSession(items, index.coerceIn(0, items.lastIndex), lastRestored, openings)
     }
 
     /** A load found items of the session gone (deleted elsewhere): the same viewer over what is left, or none. */
