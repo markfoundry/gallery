@@ -1599,7 +1599,8 @@ never change an outcome were removed: the hasher's originals check and the engin
 among this run's uploads (whole by their commit's `HEAD`), and a plan check before the read (the one after it decides).
 
 **The cloud suite with the switch on.** `CloudRig.target` reads the list by default, as a phone does, so every cloud test runs with "Skip files
-already backed up" on at three uploads: 937 tests (`backup.cloud` and `ui.cloudlib`), none failed for a reason other than a count. Four count
+already backed up" on at three uploads: 938 tests (`backup.cloud` and `ui.cloudlib`), all green; when it was first turned on, the only
+failures were counts. Four count
 the run's own requests and keep the switch off, each with a comment: the phone-clock test (the list's session has a first request of its own,
 corrected the same way), the weekly-check test (one more `ListObjectsV2` of `x/`), the repository test (the list's session reads `repo.json`
 and `k` once more) and the consent-withdrawn test (the list's session asks the rig's consent, not the test's). So a run with the switch on costs,
