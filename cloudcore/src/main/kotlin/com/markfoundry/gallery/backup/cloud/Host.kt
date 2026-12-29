@@ -1,0 +1,31 @@
+package com.markfoundry.gallery.backup.cloud
+
+import com.markfoundry.gallery.backup.BackupTargetIds
+import com.markfoundry.gallery.net.BucketConsent
+import com.markfoundry.gallery.net.BucketCredentials
+import com.markfoundry.gallery.net.BucketDoor
+import java.io.File
+
+/** Where a backup lives. [targetId] is the ledger's id of it and the input of the stamp: its string must never change. */
+data class Destination(val host: String, val bucket: String, val prefix: String, val region: String) {
+    val targetId: String get() = BackupTargetIds.cloud(host, bucket, prefix)
+}
+
+/** One new door per client, so a cancel closes only that client's connections. Null: not a destination the host may reach. */
+fun interface BucketDoors {
+    fun open(to: Destination, credentials: () -> BucketCredentials): BucketDoor?
+}
+
+/** Everything the package needs from the device: folders and ports, never a platform type. */
+class Host(
+    /** Not in a device backup: the secrets, the index journal, the state, the saved list, the restore queue, the share files ([RepoFiles]). */
+    val keep: File,
+    /** May be cleared by the system: thumbnails, open originals, saved copies ([RepoFiles]). */
+    val cache: File,
+    /** Seals the secrets file and the share site. */
+    val wrap: SecretWrap,
+    val doors: BucketDoors,
+    /** Read when a run is made ([CloudWhy.NOT_ALLOWED]); the host's doors ask it again before every request. */
+    val consent: BucketConsent,
+    val log: CoreLog = CoreLog.None,
+)

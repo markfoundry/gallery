@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1466 declarations a host may call (1439 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
+1483 declarations a host may call (1456 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
 
 ## What a host may call
 
@@ -463,6 +463,23 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Fingerprint.kt` | `Fingerprint.sha256` | val | `String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Fingerprint.kt` | `Fingerprint.of` | fun | `fun of(file: File): Fingerprint` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Fingerprint.kt` | `Fingerprint.of` | fun | `fun of(input: InputStream, each: ((ByteArray, Int) -> Unit)? = null): Fingerprint` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Destination` | data class | `class Destination(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Destination()` | constructor | `Destination(val host: String, val bucket: String, val prefix: String, val region: String)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Destination.host` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Destination.bucket` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Destination.prefix` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Destination.region` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Destination.targetId` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `BucketDoors` | fun interface | `interface BucketDoors` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `BucketDoors.open` | fun | `fun open(to: Destination, credentials: () -> BucketCredentials): BucketDoor?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host` | class | `class Host(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host()` | constructor | `Host(val keep: File, val cache: File, val wrap: SecretWrap, val doors: BucketDoors, val consent: BucketConsent, val log: CoreLog = CoreLog.None)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.keep` | val | `File` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.cache` | val | `File` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.wrap` | val | `SecretWrap` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.doors` | val | `BucketDoors` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.consent` | val | `BucketConsent` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.log` | val | `CoreLog` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error` | class | `class S3Error(...) : IOException("...")` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error()` | constructor | `S3Error(val status: Int, val code: String?, val detail: String = "", val serverDateMs: Long? = null)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.status` | val | `Int` |
