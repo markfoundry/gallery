@@ -250,7 +250,57 @@ class KeyedUploadsTest {
         val end = uploads(target, BackupControl(between = { false })) { _, _ -> Attempt.Copied(10) }.run((1L..4L).map { phone.add(it) })
         assertEquals(BackupEnd.Stopped, end)
         assertEquals(1, tally.done)
-        assertEquals(listOf(true, false), target.halts)
+        assertEquals("nothing was in flight to halt", emptyList<Boolean>(), target.halts)
+    }
+
+    @Test
+    fun aPauseLetsTheUploadsInFlightFinishAndStartsNoOtherFile() {
+        val target = Scripted(2)
+        val asked = CountDownLatch(1)
+        val started = CopyOnWriteArrayList<Long>()
+        val end = uploads(target, BackupControl(between = { asked.countDown(); false })) { s, shared ->
+            started += s.mediaId
+            // The second file is half way up when the pacer is asked after the first.
+            if (s.mediaId == 2L) await(asked)
+            if (shared.stop()) Attempt.Stopped else Attempt.Copied(10)
+        }.run((1L..4L).map { phone.add(it) })
+        assertEquals(BackupEnd.Stopped, end)
+        assertEquals("the one in flight finished", listOf(1L, 2L), recorded)
+        assertEquals(2, tally.copied)
+        assertEquals("no file started after the pause", setOf(1L, 2L), started.toSet())
+        assertEquals("nothing was halted", emptyList<Boolean>(), target.halts)
+    }
+
+    @Test
+    fun aPacerThatSaysNoForAStopOrTheVaultHoldStillEndsTheUploadsInFlight() {
+        for (byHold in listOf(false, true)) {
+            recorded.clear()
+            val target = Scripted(2)
+            var ended = false
+            val control = BackupControl(
+                stop = { !byHold && ended },
+                hold = { byHold && ended },
+                between = {
+                    ended = true
+                    false
+                },
+            )
+            val end = KeyedUploads(
+                target, control, Tally(), { _, _ -> },
+                copy = { s, _, _, _ ->
+                    if (s.mediaId == 2L) {
+                        await(target.halted)
+                        if (byHold) Attempt.Held else Attempt.Stopped
+                    } else {
+                        Attempt.Copied(10)
+                    }
+                },
+                record = { recorded += it.mediaId }, leaveAlone = {}, chunk = 16, pollMs = 20,
+            ).run((1L..3L).map { phone.add(it) })
+            assertEquals(if (byHold) BackupEnd.VaultImportOpen else BackupEnd.Stopped, end)
+            assertEquals(listOf(1L), recorded)
+            assertEquals(listOf(true, false), target.halts)
+        }
     }
 
     @Test

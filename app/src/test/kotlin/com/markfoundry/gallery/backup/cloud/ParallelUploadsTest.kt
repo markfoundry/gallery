@@ -392,15 +392,40 @@ class ParallelUploadsTest {
             // The photo is done only once the clip's part has been asked for.
             if (s.method == "HEAD" && s.key == "o/" + rig.idOf(photo)) await(clipPart)
         }
-        // The pacer says the phone is to be left alone after the photo.
-        val r = engine(watched).run(listOf(photo, clip), BackupControl(between = { false }))
-        assertEquals(BackupEnd.Stopped, r.end)
+        // An import into the Vault begins once the photo is done.
+        val importing = AtomicBoolean(false)
+        val r = engine(watched).run(listOf(photo, clip), BackupControl(progress = { p -> if (p.done == 1) importing.set(true) }, hold = { importing.get() }))
+        assertEquals(BackupEnd.VaultImportOpen, r.end)
         assertEquals(1, r.copied)
         assertEquals(0, r.failed)
         assertEquals("the halt ended the clip's retry: its part was asked for once", 1, rig.server.requests("PUT").count { it.has("uploadId") })
         assertEquals("halted, then lifted once every upload had ended", listOf(true, false), halts)
         assertTrue("the clip's upload was aborted", rig.server.uploads.isEmpty())
         assertEquals("the photo's entry reached the bucket at the end of the run", listOf(rig.idOf(photo)), rig.indexEntries().map { it.id })
+        assertEquals(0, uploadThreads())
+    }
+
+    @Test
+    fun aPauseOfThePacerLetsTheLongUploadInFlightFinishAndStartsNoOtherFile() {
+        // An unattended run: the phone warms up, or is unplugged with "Only while charging", while a video is half way up.
+        val clip = video(1, size = 20 * mib)
+        val photos = (2L..5L).map { phone.add(it, size = 800) }
+        val asked = CountDownLatch(1)
+        val parts = AtomicInteger()
+        rig.server.onRequest = { s ->
+            // The clip's second part reaches the bucket only once the pacer has said to leave the phone alone.
+            if (s.method == "PUT" && s.has("uploadId") && parts.incrementAndGet() == 2) await(asked)
+        }
+        val r = engine(rig.target(uploads = 3)).run(listOf(clip) + photos, BackupControl(between = { asked.countDown(); false }))
+        assertEquals(BackupEnd.Stopped, r.end)
+        assertEquals("the clip and the two photos in flight with it", 3, r.copied)
+        assertEquals(0, r.failed)
+        assertArrayEquals("the clip went up whole", phone.content(1), rig.openOriginal(rig.idOf(clip)))
+        assertEquals("all three of its parts", 3, rig.server.requests("PUT").count { it.has("uploadId") })
+        assertTrue("nothing was aborted", rig.server.requests("DELETE").none { it.has("uploadId") } && rig.server.uploads.isEmpty())
+        assertTrue(ledger.records(rig.targetId).containsKey(clip.key))
+        assertEquals("no file started after the pause", 3, rig.objectKeys().size)
+        assertEquals(3, rig.indexEntries().size)
         assertEquals(0, uploadThreads())
     }
 

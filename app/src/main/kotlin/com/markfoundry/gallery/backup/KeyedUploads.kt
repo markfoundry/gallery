@@ -32,7 +32,8 @@ internal sealed interface Attempt {
  * Each upload runs on a thread of its own and only reads the phone and talks to the target ([KeyedTarget.alreadyHas], then [copy]). The run's own
  * thread, the one that calls [run], alone writes the ledger ([record], [leaveAlone]), counts into [tally], reports and asks the pacer
  * ([BackupControl.between]) after each file. The first end decides the run's ending and halts the uploads still in flight; [run] returns (or throws
- * what ended the run, for the engine to word) only once every upload has ended, and an upload that finished meanwhile is still recorded.
+ * what ended the run, for the engine to word) only once every upload has ended, and an upload that finished meanwhile is still recorded. A pause of
+ * the pacer is no such end: no file starts after it, and the ones in flight finish.
  */
 internal class KeyedUploads(
     private val target: KeyedTarget,
@@ -54,6 +55,12 @@ internal class KeyedUploads(
 
     /** The run is ending: each upload in flight ends at its next chunk, and the target's requests at their next slice ([KeyedTarget.halt]). */
     @Volatile private var halted = false
+
+    /**
+     * The pacer said to leave the phone alone (hot, battery saver, a low battery, unplugged): no file starts any more, and the ones in flight
+     * finish, as a started file always did one at a time (cut, a long video would start again from its first byte next run).
+     */
+    private var paused = false
 
     /** A file this size or more failed for its size: every bigger one is left alone without a try (as one at a time). */
     @Volatile private var tooBigFrom = Long.MAX_VALUE
@@ -96,9 +103,8 @@ internal class KeyedUploads(
             tally.done++
             current = s.name
             report(s.name, inFlightBytes())
-            if (end == null && failure == null && tally.done < sources.size && !control.between()) {
-                endWith(if (control.hold()) BackupEnd.VaultImportOpen else BackupEnd.Stopped)
-            }
+            // A "no" for a stop or the Vault hold ends every upload at the next dispatch, which asks for both; a pause only starts no new file.
+            if (end == null && failure == null && !paused && tally.done < sources.size && !control.between()) paused = true
         }
 
         fun handle(e: Ended) {
@@ -135,6 +141,7 @@ internal class KeyedUploads(
             while (end == null && failure == null) {
                 if (control.hold()) return endWith(BackupEnd.VaultImportOpen)
                 if (control.stop()) return endWith(BackupEnd.Stopped)
+                if (paused) return
                 val index = slots.take() ?: return
                 val slot = free.removeFirst()
                 val s = sources[index]
@@ -197,7 +204,7 @@ internal class KeyedUploads(
             if (interrupted) Thread.currentThread().interrupt()
         }
         failure?.let { throw it }
-        return end ?: BackupEnd.Complete
+        return end ?: if (paused && tally.done < sources.size) BackupEnd.Stopped else BackupEnd.Complete
     }
 
     private fun stopAll() {
