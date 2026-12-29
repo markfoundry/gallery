@@ -254,9 +254,9 @@ enum Words {
         static func endsOn(_ expiry: Date, calendar: Calendar = .current) -> String { SigningProfile.endsOn(expiry, calendar: calendar) }
         static let summary = "Install it again from the Mac before then."
         static let reminder = "Remind me two days before"
-        static let reminderSummary = "A notification at 10:00. \(name) asks to show notifications when you turn this on."
+        static let reminderSummary = "A notification at 10:00 two days before, or at the next 10:00 when less time is left. \(name) asks to show notifications when you turn this on."
         static let reminderRefused = "Notifications are off for \(name). Turn them on in Settings to get the reminder."
-        static let reminderTitle = "Signing ends in two days"
+        static let reminderTitle = "Signing ends soon"
         static func reminderBody(_ expiry: Date, calendar: Calendar = .current) -> String { "\(endsOn(expiry, calendar: calendar)). Install \(name) again from the Mac before then." }
         static let weekly = "What to do each week"
         static let steps = [

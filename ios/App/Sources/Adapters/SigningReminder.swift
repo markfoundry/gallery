@@ -36,8 +36,8 @@ final class SystemNotifications: Notifications {
 }
 
 /**
- * The reminder at 10:00 two days before signing ends. It is off until the user turns it on, and that is the only time permission is asked; while it is on it is
- * set again at every launch, since a build installed again moves the date.
+ * The reminder at 10:00 two days before signing ends, or at the next 10:00 before the end when less time is left. It is off until the user turns it on, and that
+ * is the only time permission is asked; while it is on it is set again at every launch, since a build installed again moves the date.
  */
 @MainActor
 final class SigningReminder {
@@ -67,8 +67,16 @@ final class SigningReminder {
 
     private func set(expiry: Date, now: Date) async {
         notifications.cancel(id: Self.id)
-        guard let when = SigningProfile.reminder(expiry: expiry, calendar: calendar), when > now else { return }
+        guard let when = time(expiry: expiry, now: now) else { return }
         let at = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: when)
         try? await notifications.schedule(id: Self.id, title: Words.Signing.reminderTitle, body: Words.Signing.reminderBody(expiry, calendar: calendar), at: at)
+    }
+
+    /// Two days before at 10:00; past that, the next 10:00 that is still before the end; none when there is no such 10:00.
+    func time(expiry: Date, now: Date) -> Date? {
+        if let when = SigningProfile.reminder(expiry: expiry, calendar: calendar), when > now { return when }
+        guard let today = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: now) else { return nil }
+        let next = today > now ? today : calendar.date(byAdding: .day, value: 1, to: today)
+        return next.flatMap { $0 < expiry ? $0 : nil }
     }
 }
