@@ -23,7 +23,7 @@ const flush = async () => {
   for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
 };
 
-test('a known token answers its meta and a range as a copy; an unknown one says so; a bad ask or a message that is not an ask is refused or ignored', async () => {
+test('a known token answers its meta and a range as a copy; an unknown one says so; a bad ask or a message that is not an ask is refused or ignored', { timeout: 15_000 }, async () => {
   const registry = makeRegistry();
   const bytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   const token = registry.add({ ...meta, size: 10 }, async (from, to) => bytes.subarray(from, to + 1));
@@ -42,14 +42,14 @@ test('a known token answers its meta and a range as a copy; an unknown one says 
   port1.close();
 });
 
-test('a read that throws before it returns anything, or rejects, is answered at once as a failed read, saying nothing of why', async () => {
+test('a read that throws before it returns anything, or rejects, is answered at once as a failed read, saying nothing of why', { timeout: 15_000 }, async () => {
   const registry = makeRegistry();
   const sync = registry.add(meta, () => { throw new Error('a name: secret.mp4'); });
   const later = registry.add(meta, () => Promise.reject(new Error('a name: secret.mp4')));
   for (const token of [sync, later]) assert.deepEqual(await ask(registry, { gcb: 'ask', token, op: 'read', from: 0, to: 9 }).reply, { ok: false });
 });
 
-test('a cancel from the worker aborts the read that is going, and only that one', async () => {
+test('a cancel from the worker aborts the read that is going, and only that one', { timeout: 15_000 }, async () => {
   const registry = makeRegistry();
   const seen = [];
   const token = registry.add(meta, (from, to, signal) => new Promise((resolve, reject) => {
@@ -68,7 +68,7 @@ test('a cancel from the worker aborts the read that is going, and only that one'
   assert.deepEqual(await two.reply, { ok: false });
 });
 
-test('a read asked as the last of a download is answered and then the file is forgotten; one that fails is not', async () => {
+test('a read asked as the last of a download is answered and then the file is forgotten; one that fails is not', { timeout: 15_000 }, async () => {
   const registry = makeRegistry();
   let dropped = 0;
   const token = registry.add({ ...meta, size: 10 }, async (from, to) => new Uint8Array(to - from + 1), () => dropped++);
@@ -82,7 +82,7 @@ test('a read asked as the last of a download is answered and then the file is fo
   assert.equal(registry.size, 1, 'a failed last read does not make the page forget a file that was not delivered');
 });
 
-test('reset forgets every token (each told once), aborts the reads going, and every later ask is answered at once as unknown', async () => {
+test('reset forgets every token (each told once), aborts the reads going, and every later ask is answered at once as unknown', { timeout: 15_000 }, async () => {
   const registry = makeRegistry();
   const drops = [];
   let signal;

@@ -151,8 +151,30 @@ export function installDom() {
   return { observers, doc };
 }
 
-/** Lets the page's promises run: `n` turns of the event loop and at least `n` ms (crypto work runs on other threads, which a busy machine delays). */
+// The page's crypto runs on other threads, which a busy machine delays: it is counted, and `settle` waits for it.
+let working = 0;
+const subtle = globalThis.crypto.subtle;
+for (const name of ['digest', 'sign', 'verify', 'importKey', 'deriveBits', 'deriveKey', 'encrypt', 'decrypt']) {
+  const real = subtle[name].bind(subtle);
+  subtle[name] = (...args) => {
+    working++;
+    return real(...args).finally(() => working--);
+  };
+}
+
+/** Lets the page's promises run: `n` turns of the event loop and at least `n` ms, and as long as its crypto is still working. */
 export const settle = async (n = 30) => {
   const until = performance.now() + n;
-  for (let i = 0; i < n || performance.now() < until; i++) await new Promise((resolve) => setImmediate(resolve));
+  const limit = performance.now() + 20_000;
+  for (let i = 0; i < n || performance.now() < until || (working > 0 && performance.now() < limit); i++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+/** Waits until `test()` is true (a sign-in does real crypto, which a busy machine delays), at most `ms`. */
+export const until = async (test, ms = 8000) => {
+  const end = performance.now() + ms;
+  while (!test()) {
+    if (performance.now() > end) throw new Error('timed out waiting for the page');
+    await settle(5);
+  }
+  await settle(5);
 };

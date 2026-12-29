@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mock, test } from 'node:test';
 
-import { Element, all, installDom, settle } from './dom-shim.mjs';
+import { Element, all, installDom, settle, until } from './dom-shim.mjs';
 import { FakeS3 } from './fake-s3.mjs';
 import { expected, loadBucket } from './helpers.mjs';
 import { makeWorld } from './share-kit.mjs';
@@ -233,7 +233,9 @@ function libraryPage(s3, { config = SET_UP, win = libWin() } = {}) {
   const field = (name) => all(root, `library-${name}-input`)[0];
   const type = (values) => { for (const [name, value] of Object.entries(values)) Object.assign(field(name), { value }); };
   const typeAll = (over = {}) => type({ endpoint: s3.host, region: s3.region, bucket: s3.bucket, prefix: 'phone/', keyId, secret: appKey, code: expected.code, ...over });
-  return { root, field, type, typeAll, press: () => all(root, 'library-open-btn')[0].click(), message: () => all(root, 'library-message')[0].textContent };
+  // The sign-in is over when the library is shown or the button is free again.
+  const done = () => until(() => all(root, 'library-lock-btn').length > 0 || all(root, 'library-open-btn')[0]?.disabled === false);
+  return { root, field, type, typeAll, done, press: () => all(root, 'library-open-btn')[0].click(), message: () => all(root, 'library-message')[0].textContent };
 }
 
 test('library mode: the form is not a form, the keys are password fields that do not invite a save, and what is not secret is filled in from the set-up', () => {
@@ -269,7 +271,7 @@ test('library mode: Show and Hide turn a key into text and back, say which they 
   assert.deepEqual([p.field('secret').getAttribute('type'), p.field('code').getAttribute('type')], ['password', 'text']);
   p.typeAll();
   p.press();
-  await settle(60);
+  await p.done();
   all(p.root, 'library-lock-btn')[0].click();
   assert.deepEqual([p.field('code').getAttribute('type'), all(p.root, 'library-code-show-btn')[0].textContent], ['password', 'Show'], 'after Lock a key is hidden again');
 });
@@ -292,7 +294,7 @@ test('library mode: the keys leave their fields when the button is pressed, and 
   all(p.root, 'library-code-input')[0].dispatch('keydown', { key: 'Enter' });
   all(p.root, 'library-code-input')[0].dispatch('keydown', { key: 'a' });
   release();
-  await settle(60);
+  await p.done();
   assert.match(p.message(), /did not accept those details/);
   assert.deepEqual([p.field('keyId').value, p.field('secret').value, p.field('code').value], ['another', appKey, expected.code], 'the form does not empty itself on a failure');
   assert.deepEqual([button.disabled, button.textContent], [false, 'Open library']);
@@ -311,7 +313,7 @@ test('library mode: a failure marks the field it is about and gives it the keybo
     const p = libraryPage(s3);
     p.typeAll(over);
     p.press();
-    await settle(60);
+    await p.done();
     assert.match(p.message(), words, JSON.stringify(over));
     assert.equal(p.field(name).getAttribute('aria-invalid'), 'true', `${name} is marked for ${JSON.stringify(over)}`);
     assert.equal(p.field(name).getAttribute('aria-describedby'), 'library-error');
@@ -330,11 +332,11 @@ test('library mode: sign in, newest first under month headers with a bar that st
   const { root, field } = p;
   p.typeAll({ code: 'wrong' });
   p.press();
-  await settle(60);
+  await p.done();
   assert.match(p.message(), /recovery code/);
   p.type({ code: expected.code });
   p.press();
-  await settle(60);
+  await p.done();
   const inputs = ['endpoint', 'region', 'bucket', 'prefix', 'keyId', 'secret', 'code'].map((n) => field(n)?.value);
   assert.equal(root.find((e) => e.classList.contains('vl')).length, 1, 'the library is shown');
   assert.equal(all(root, 'library-lock-btn').length, 1);
@@ -365,7 +367,7 @@ test('library mode: a library that cannot be drawn is closed (what it had begun 
   const p = libraryPage(s3, { win });
   p.typeAll();
   p.press();
-  await settle(60);
+  await p.done();
   assert.equal(p.message(), 'Something went wrong. Try again.');
   assert.deepEqual([p.field('keyId').value, p.field('secret').value, p.field('code').value], [keyId, appKey, expected.code]);
   assert.equal(all(p.root, 'library-open-btn').length, 1, 'the form is still there');

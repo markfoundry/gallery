@@ -45,7 +45,7 @@ const flush = async (n = 30) => {
 };
 const LOCK = "default-src 'none'; sandbox";
 
-test('install takes over at once and activate claims every page, so a first visit is controlled', async () => {
+test('install takes over at once and activate claims every page, so a first visit is controlled', { timeout: 15_000 }, async () => {
   handlers.install({});
   let waited;
   handlers.activate({ waitUntil: (p) => { waited = p; } });
@@ -54,7 +54,7 @@ test('install takes over at once and activate claims every page, so a first visi
   handlers.message({ data: { gcb: 'ping' }, waitUntil: () => assert.fail('a keep-alive does not claim') });
 });
 
-test('a page that a hard reload left uncontrolled asks to be claimed, and only that message claims', async () => {
+test('a page that a hard reload left uncontrolled asks to be claimed, and only that message claims', { timeout: 15_000 }, async () => {
   calls.length = 0;
   let waited;
   handlers.message({ data: { gcb: 'claim' }, waitUntil: (p) => { waited = p; } });
@@ -65,13 +65,13 @@ test('a page that a hard reload left uncontrolled asks to be claimed, and only t
   assert.deepEqual(calls.filter((c) => typeof c === 'string'), []);
 });
 
-test('only /_m/ on its own origin is answered; everything else is left to the network untouched', async () => {
+test('only /_m/ on its own origin is answered; everything else is left to the network untouched', { timeout: 15_000 }, async () => {
   for (const [path, origin] of [['/index.html'], ['/lib/share.js'], ['/api/shares/x'], ['/_x/abc'], ['/'], ['/_m'], ['/_m/abc', 'https://elsewhere.invalid']]) {
     assert.equal(await fetchEvent(path, { origin: origin ?? ORIGIN }), undefined, path);
   }
 });
 
-test('a file a page holds is answered in windows: bytes=0-1 and bytes=0-, with the page asked for exactly those bytes', async () => {
+test('a file a page holds is answered in windows: bytes=0-1 and bytes=0-, with the page asked for exactly those bytes', { timeout: 15_000 }, async () => {
   const registry = makeRegistry();
   pages = [page(registry)];
   const token = openFile(registry);
@@ -89,7 +89,7 @@ test('a file a page holds is answered in windows: bytes=0-1 and bytes=0-, with t
   assert.equal(reads.some(([a, b]) => b < a || b >= plain.length), false);
 });
 
-test('the token is looked for in every page: the one that holds it answers, whatever order the others reply in', async () => {
+test('the token is looked for in every page: the one that holds it answers, whatever order the others reply in', { timeout: 15_000 }, async () => {
   const [a, b, c] = [makeRegistry(), makeRegistry(), makeRegistry()];
   const token = openFile(b);
   const late = { postMessage: (message, ports) => setTimeout(() => answer(c, message, ports[0]), 5) };
@@ -102,7 +102,7 @@ test('the token is looked for in every page: the one that holds it answers, what
   assert.ok(calls.some((c) => c[0] === 'matchAll' && c[1].includeUncontrolled === true && c[1].type === 'window'), 'pages that are not yet controlled are asked too');
 });
 
-test('a token no page holds, a malformed token and no page at all are a locked 404 that reads nothing', async () => {
+test('a token no page holds, a malformed token and no page at all are a locked 404 that reads nothing', { timeout: 15_000 }, async () => {
   const registry = makeRegistry();
   pages = [page(registry)];
   reads.length = 0;
@@ -115,7 +115,7 @@ test('a token no page holds, a malformed token and no page at all are a locked 4
   assert.equal(reads.length, 0);
 });
 
-test('a page that cannot read gives a locked 502, not a short or empty file; a reply that is not bytes is the same', async () => {
+test('a page that cannot read gives a locked 502, not a short or empty file; a reply that is not bytes is the same', { timeout: 15_000 }, async () => {
   const registry = makeRegistry();
   const token = registry.add({ size: 1000, mime: 'video/mp4', name: 'v.mp4' }, async () => { throw new Error('a name: secret.mp4'); });
   pages = [page(registry)];
@@ -130,7 +130,7 @@ test('a page that cannot read gives a locked 502, not a short or empty file; a r
   assert.equal((await fetchEvent(`/_m/${'b'.repeat(22)}`)).status, 502);
 });
 
-test('a page that never answers is given up on after the timeout, and its answer would be a locked 404', async () => {
+test('a page that never answers is given up on after the timeout, and its answer would be a locked 404', { timeout: 15_000 }, async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     pages = [page(makeRegistry(), { slow: true })];
@@ -145,7 +145,7 @@ test('a page that never answers is given up on after the timeout, and its answer
   }
 });
 
-test('a page that says what a file is and then does not answer a read is given as long as the read is big, then it is a 502', async () => {
+test('a page that says what a file is and then does not answer a read is given as long as the read is big, then it is a 502', { timeout: 15_000 }, async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     const registry = makeRegistry();
@@ -165,7 +165,7 @@ test('a page that says what a file is and then does not answer a read is given a
   }
 });
 
-test('a request the browser drops tells the page to stop: the reads still going are aborted there', async () => {
+test('a request the browser drops tells the page to stop: the reads still going are aborted there', { timeout: 15_000 }, async () => {
   const registry = makeRegistry();
   const big = randomBytes(3 * CHUNK + 5);
   pages = [page(registry)];
@@ -184,7 +184,7 @@ test('a request the browser drops tells the page to stop: the reads still going 
   assert.deepEqual(stopped, [CHUNK, 2 * CHUNK], 'both reads that were ahead were told to stop');
 });
 
-test('the last read of a download lets the page forget the file; a cut-off download and a media window that reaches the end do not', async () => {
+test('the last read of a download lets the page forget the file; a cut-off download and a media window that reaches the end do not', { timeout: 15_000 }, async () => {
   const registry = makeRegistry();
   const big = randomBytes(3 * CHUNK + 5);
   pages = [page(registry)];
@@ -203,7 +203,7 @@ test('the last read of a download lets the page forget the file; a cut-off downl
   assert.equal(registry.get(token), undefined, 'the whole download came through: the page forgot the file');
 });
 
-test('the worker\'s source never touches a cache or the network, loads nothing but the response builder, and has no eval', () => {
+test('the worker\'s source never touches a cache or the network, loads nothing but the response builder, and has no eval', { timeout: 15_000 }, () => {
   const source = readFileSync(fileURLToPath(new URL('../viewer/sw.js', import.meta.url)), 'utf8');
   const code = source.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
   assert.doesNotMatch(code, /\bcaches\b|\bfetch\(|importScripts|\beval\b|new Function|XMLHttpRequest|indexedDB|localStorage|WebSocket/);

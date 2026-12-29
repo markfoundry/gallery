@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
-import { Element, all, installDom, settle } from './dom-shim.mjs';
+import { Element, all, installDom, until } from './dom-shim.mjs';
 import { FakeS3 } from './fake-s3.mjs';
 import { expected, loadBucket } from './helpers.mjs';
 
@@ -25,7 +25,7 @@ const ask = (message) => new Promise((resolve) => {
   listeners[0]({ data: message, ports: [port2] });
 });
 
-test('Lock makes the address of a video the worker could ask about unknown at once, and a read that was going stops', async () => {
+test('Lock makes the address of a video the worker could ask about unknown at once, and a read that was going stops', { timeout: 15_000 }, async () => {
   const keyId = `key${randomBytes(6).toString('hex')}`;
   const appKey = randomBytes(20).toString('base64url');
   const s3 = new FakeS3({ keyId, secret: appKey }).load(loadBucket(), 'phone/');
@@ -38,11 +38,11 @@ test('Lock makes the address of a video the worker could ask about unknown at on
   const type = (name, value) => Object.assign(all(root, `library-${name}-input`)[0], { value });
   for (const [name, value] of Object.entries({ endpoint: s3.host, region: s3.region, bucket: s3.bucket, prefix: 'phone/', keyId, secret: appKey, code: expected.code })) type(name, value);
   all(root, 'library-open-btn')[0].click();
-  await settle(60);
+  await until(() => all(root, 'library-lock-btn').length > 0);
   const video = all(root, 'library-tile-open-btn').find((t) => t.getAttribute('aria-label') === 'Open VID_0001.mp4');
   assert.ok(video, 'the video is in the list');
   video.click();
-  await settle(60);
+  await until(() => all(doc.body, 'lb-video').length > 0);
   const shown = all(doc.body, 'lb-video')[0];
   assert.ok(shown, 'the video is shown');
   const token = shown.src.slice('/_m/'.length);
