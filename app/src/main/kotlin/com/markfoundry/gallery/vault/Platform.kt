@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.vault
 
+import com.markfoundry.gallery.backup.cloud.SecretWrap
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -28,11 +29,9 @@ class VaultPlatform(
  * A Keystore AES key that needs no user authentication. It wraps the PIN-derived blob, so guessing the
  * PIN offline (with the files copied off the phone) also needs this phone's secure hardware.
  */
-interface DeviceKey {
-    fun seal(plain: ByteArray, ad: ByteArray): ByteArray
-
+interface DeviceKey : SecretWrap {
     /** Throws [KeyUnavailableException] when the key is gone; another [GeneralSecurityException] when the blob changed. */
-    fun open(sealed: ByteArray, ad: ByteArray): ByteArray
+    override fun open(sealed: ByteArray, ad: ByteArray): ByteArray
 
     fun delete()
 }
