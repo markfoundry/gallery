@@ -22,20 +22,23 @@ object VaultImportHold {
 
     fun isOpen(context: Context): Boolean = isOpen(dir(context))
 
-    /** For [BackupControl.hold]: looks at the file at most once per [everyMs], not at every chunk. */
+    /** For [BackupControl.hold]: looks at the file at most once per [everyMs], not at every chunk. Asked from every upload of a run at once. */
     fun watcher(vaultDir: File, everyMs: Long = 1_000, now: () -> Long = System::currentTimeMillis): () -> Boolean =
         watcher(everyMs, now) { isOpen(vaultDir) }
 
     internal fun watcher(everyMs: Long, now: () -> Long, isOpen: () -> Boolean): () -> Boolean {
+        val lock = Any()
         var lastLook = Long.MIN_VALUE
         var held = false
         return {
-            val t = now()
-            if (lastLook == Long.MIN_VALUE || t < lastLook || t - lastLook >= everyMs) {
-                lastLook = t
-                held = isOpen()
+            synchronized(lock) {
+                val t = now()
+                if (lastLook == Long.MIN_VALUE || t < lastLook || t - lastLook >= everyMs) {
+                    lastLook = t
+                    held = isOpen()
+                }
+                held
             }
-            held
         }
     }
 }
