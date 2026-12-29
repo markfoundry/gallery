@@ -2,6 +2,7 @@ package com.markfoundry.gallery.settings
 
 import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.cloud.share.ShareList
+import com.markfoundry.gallery.backup.cloud.share.ShareSiteStore
 import com.markfoundry.gallery.data.TagsSql
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelConsent
@@ -313,8 +314,8 @@ object PrivacyReport {
      * temp file while it is written and a damaged copy moved aside (`DurableJson`), a database's journal and logs.
      */
     fun companions(path: String): List<String> = when {
-        // The list of links is sealed whole and put in place through a temporary file; it is never moved aside.
-        path == ShareList.FILE -> listOf(".tmp")
+        // The list of links and the share site are sealed whole and put in place through a temporary file; neither is ever moved aside.
+        path == ShareList.FILE || path == ShareSiteStore.FILE -> listOf(".tmp")
         path.endsWith(".json") -> listOf(".tmp", ".bak")
         // The tags database is moved aside (as .bak, then .bak2, .bak3, with its journal files) if it is ever found damaged, never deleted.
         path == "tags.db" -> TagsSql.companionSuffixes
