@@ -58,6 +58,20 @@ public final class CloudState {
     }
 
     /**
+     * The key object was found gone, so the folder was wiped or replaced (`BucketBackupTarget.checkKeyObject`, which calls `clearReconciled` and
+     * `restartSequence` of `CloudState.kt` before it writes `k` again): the check of the index against the bucket is due now, the next segment is numbered from
+     * what the bucket holds, and what the last check counted and where it stopped go with the old folder. The uploads this phone began stay, to be aborted.
+     */
+    public func folderWiped() throws {
+        reconciled = 0
+        seq = 1
+        seqKnown = false
+        damaged = 0
+        adoptFrom = ""
+        try save()
+    }
+
+    /**
      * Records a check of the index against the bucket's objects: the next segment number it learned, what it found lost and damaged. A check that left objects
      * to adopt is **not marked done** and keeps the last object it looked at, so the next one goes on from there.
      */

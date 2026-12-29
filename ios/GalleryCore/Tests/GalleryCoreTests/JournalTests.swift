@@ -210,6 +210,23 @@ final class JournalTests: XCTestCase {
         XCTAssertTrue(try CloudState(store: store, stamp: stamp).openUploads.isEmpty)
     }
 
+    /// A folder found wiped (`CloudState.kt`): the check is due now, the number is worked out again, and what the last check counted of the old segments goes;
+    /// the uploads this phone began stay, to be aborted.
+    func testAWipedFolderMakesTheCheckDueAndRestartsTheNumbersAsKotlinDoes() throws {
+        let s = try CloudState(store: store, stamp: stamp)
+        try s.addUpload("o/aa", "u1")
+        try s.setReconciled(77, nextSeq: 9, lost: ["x"], damaged: 3, done: false, adoptedUpTo: "ab")
+        try s.folderWiped()
+        let back = try CloudState(store: store, stamp: stamp)
+        XCTAssertEqual(back.reconciledAtMs, 0)
+        XCTAssertEqual(back.nextSeq, 1)
+        XCTAssertFalse(back.isSeqKnown)
+        XCTAssertEqual(back.damagedSegments, 0)
+        XCTAssertEqual(back.adoptedUpTo, "")
+        XCTAssertEqual(back.lostIds, ["x"], "what is missing is said until a check puts it right")
+        XCTAssertEqual(back.openUploads.map(\.uploadId), ["u1"])
+    }
+
     // MARK: the ledger
 
     private let target = "cloud:h/b/p/"
