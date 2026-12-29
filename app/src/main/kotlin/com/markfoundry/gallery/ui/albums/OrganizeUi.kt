@@ -56,7 +56,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -221,7 +220,7 @@ fun PushedTopBar(
             title = {
                 val tappable by remember(subtitleFade) { derivedStateOf { subtitleFade() < SUBTITLE_TAP_UNTIL } }
                 val tap = if (onSubtitle != null && subtitle != null && tappable) {
-                    Modifier.clip(GalleryShape.s).clickable(role = Role.Button, onClickLabel = onSubtitleLabel, onClick = onSubtitle)
+                    Modifier.clickable(role = Role.Button, onClickLabel = onSubtitleLabel, onClick = onSubtitle)
                 } else {
                     Modifier
                 }
