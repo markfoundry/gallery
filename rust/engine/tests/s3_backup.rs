@@ -8,7 +8,7 @@ use common::s3::{Cloud, Opts};
 use gcb_engine::backup::engine::{Control, Progress};
 use gcb_engine::backup::target::{part_size, MAX_PART};
 use gcb_engine::error::{BackupEnd, CloudWhy};
-use gcb_engine::ports::{BackupSource, Method, ThumbnailMaker};
+use gcb_engine::ports::{BackupSource, Ledger, Method, ThumbnailMaker};
 use gcb_engine::testkit::Fault;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -462,4 +462,46 @@ fn a_file_too_big_for_its_parts_is_refused_for_its_size_and_the_others_go_on() {
     let r = c.run(&c.target(), &[huge, ok]);
     assert_eq!((r.copied, r.skipped), (1, 1));
     assert_eq!(gcb_engine::ports::Ledger::skipped(&*c.ledger, c.target_id.clone()).len(), 1);
+}
+
+#[test]
+fn a_stored_object_of_the_wrong_length_fails_the_file_and_nothing_is_recorded_for_it() {
+    let c = Cloud::new();
+    let a = c.phone.add(1, 400);
+    c.bucket.inject(100, Fault::Status { code: 200, error_code: None, headers: vec![("Content-Length".to_owned(), "7".to_owned())] }, |s| s.method == Method::Head && s.key.starts_with("o/"));
+    let r = c.run(&c.target(), std::slice::from_ref(&a));
+    assert_eq!((r.failed, r.copied), (1, 0));
+    assert!(c.ledger.records(c.target_id.clone()).is_empty());
+}
+
+#[test]
+fn a_wrong_key_ends_the_run_before_anything_is_written() {
+    let c = Cloud::new();
+    c.bucket.quirks(|q| q.refuses_key = true);
+    let r = c.run(&c.target(), &[c.phone.add(1, 100)]);
+    assert_eq!((r.end, r.copied), (BackupEnd::Cloud(CloudWhy::WrongKey), 0));
+    assert_eq!(c.bucket.count(Method::Put, ""), 0);
+}
+
+#[test]
+fn a_missing_bucket_is_told_from_a_missing_object() {
+    let c = Cloud::new();
+    c.bucket.quirks(|q| q.no_bucket = true);
+    assert_eq!(c.run(&c.target(), &[c.phone.add(1, 100)]).end, BackupEnd::Cloud(CloudWhy::NoBucket));
+    // And a missing object is simply not there: a HEAD answered 404 is "upload it".
+    c.bucket.quirks(|q| q.no_bucket = false);
+    let fresh = Arc::new(gcb_engine::testkit::s3::MemoryLedger::new());
+    let mine = c.phone.add(2, 100);
+    c.run(&c.target(), &[c.phone.add(3, 100)]);
+    let r = c.engine_with(fresh).run(&c.target(), std::slice::from_ref(&mine), &gcb_engine::backup::engine::NoControl, &gcb_engine::backup::engine::NoNotes, &c.cancel());
+    assert_eq!(r.copied, 1);
+}
+
+#[test]
+fn a_redirect_ends_the_run_as_a_wrong_endpoint() {
+    let c = Cloud::new();
+    c.bucket.inject(100, Fault::Status { code: 307, error_code: None, headers: vec![("Location".to_owned(), "https://elsewhere.example/x".to_owned())] }, |_| true);
+    let r = c.run(&c.target(), &[c.phone.add(1, 100)]);
+    assert_eq!(r.end, BackupEnd::Cloud(CloudWhy::WrongEndpoint));
+    assert_eq!(c.bucket.count(Method::Put, ""), 0);
 }
