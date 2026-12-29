@@ -164,11 +164,31 @@ class GridGeometryTest {
         // The end content at the top: nothing is pinned over it.
         assertEquals(-1, g.pinnedHeader(9, 0))
         assertEquals(-1, g.pinnedHeader(9, 120))
-        // At the top of a bottom-up grid the end content comes first and changes nothing below it.
-        val first = GridGeometry.build(listOf<Row>(Row.End) + rows, 4, 400, 0, header, endPx = 400)
-        assertEquals(-1, first.pinnedHeader(0, 100))
-        assertEquals(1, first.pinnedHeader(2, 10))
-        assertEquals(0, first.pinnedPush(7, 8, 1, header))
+        // Bottom-up the top content (the memory strip) comes between the newest section and the end content: it
+        // pushes the newest header off the same way, and nothing is pinned over it.
+        val up = GridGeometry.build(rows + Row.Top + Row.End, 4, 400, 0, header, topPx = 100, endPx = 400)
+        assertEquals(6, up.pinnedHeader(7, 10))
+        assertEquals(-50, up.pinnedPush(6, 7, 50, header))
+        assertEquals(-1, up.pinnedHeader(9, 0))
+        assertEquals(-1, up.pinnedHeader(9, 50))
+        assertEquals(-1, up.pinnedHeader(10, 0))
+        // Top-down the top content comes before the first header and ends nothing.
+        val down = GridGeometry.build(listOf<Row>(Row.Top) + rows + Row.End, 4, 400, 0, header, topPx = 100, endPx = 400)
+        assertEquals(7, down.pinnedHeader(8, 10))
+        assertEquals(-1, down.pinnedHeader(10, 0))
+    }
+
+    @Test
+    fun theBodyEndsAboveTheEndContentWhenItIsLast() {
+        // Header B 300..400, its tiles 400..500, the top content 500..600, the end content 600..1000.
+        val up = GridGeometry.build(rows + Row.Top + Row.End, 4, 400, 0, header, topPx = 100, endPx = 400)
+        assertEquals(600, up.bodyBottom)
+        assertEquals(1_000, up.contentHeight)
+        assertEquals(500, GridGeometry.build(rows + Row.End, 4, 400, 0, header, endPx = 400).bodyBottom)
+        // Without end content, or with it anywhere but last, the body is the whole content.
+        val plain = GridGeometry.build(rows, 4, 400, 0, header)
+        assertEquals(plain.contentHeight, plain.bodyBottom)
+        assertEquals(0, GridGeometry.build(listOf<Row>(Row.End), 4, 400, 0, header, endPx = 400).bodyBottom)
     }
 
     @Test

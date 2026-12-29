@@ -29,12 +29,24 @@ class GridGeometry private constructor(
     private val headerRows: IntList,
     /** Total height of all lines and the gaps between them. */
     val contentHeight: Int,
-    /** The [Row.End] line, or -1: the last section ends there, so its header stops being pinned. */
+    /** The [Row.End] line, or -1. */
     private val endRow: Int = -1,
+    /** The first line after the last section ([Row.Top] in a bottom-up grid, else [Row.End]), or -1: its header stops being pinned there. */
+    private val sectionsEnd: Int = -1,
 ) {
     val rowCount: Int get() = spans.size
     val lineCount: Int get() = lineFirstRow.size
     val headerCount: Int get() = headerRows.size
+
+    /**
+     * The bottom of everything before the end content when [Row.End] is the last line (the Photos tab's Albums after the
+     * photos), else the whole [contentHeight]. A bottom-up grid's newest end is here, with the end content below it.
+     */
+    val bodyBottom: Int = when {
+        endRow < 0 || endRow != spans.size - 1 -> contentHeight
+        endRow == 0 -> 0
+        else -> lineTop[lineOfRow[endRow - 1]] + heights[endRow - 1]
+    }
 
     fun span(row: Int): Int = spans[row]
 
@@ -66,23 +78,23 @@ class GridGeometry private constructor(
     /**
      * The header to pin at the top when scrolled to ([firstVisibleRow], [offset]): the current section's header once
      * it has started to scroll away, else -1 (no headers, above the first, the real header still at the very top, or
-     * the end content after the last section at the top).
+     * the top or end content after the last section at the top).
      */
     fun pinnedHeader(firstVisibleRow: Int, offset: Int): Int {
         if (rowCount == 0) return -1
         val first = firstVisibleRow.coerceIn(0, rowCount - 1)
         val h = headerFor(first)
-        if (h >= 0 && h < endRow && first >= endRow) return -1
+        if (h >= 0 && h < sectionsEnd && first >= sectionsEnd) return -1
         return if (h >= 0 && scrollOf(first, offset) > topOf(h)) h else -1
     }
 
     /**
      * 0, or how far up (negative) the next section's header pushes the [pinned] one of [headerPx] height. After the
-     * last section the end content pushes it the same way.
+     * last section what follows it (the top or end content) pushes it the same way.
      */
     fun pinnedPush(pinned: Int, firstVisibleRow: Int, offset: Int, headerPx: Int): Int {
         if (pinned < 0) return 0
-        val next = nextHeader(pinned).takeIf { it >= 0 } ?: endRow.takeIf { it > pinned } ?: return 0
+        val next = nextHeader(pinned).takeIf { it >= 0 } ?: sectionsEnd.takeIf { it > pinned } ?: return 0
         return minOf(0, topOf(next) - scrollOf(firstVisibleRow, offset) - headerPx)
     }
 
@@ -228,6 +240,7 @@ class GridGeometry private constructor(
             var item = 0
             var r = 0
             var endRow = -1
+            var sectionsEnd = -1
             while (r < n) {
                 val current = rows[r]
                 if (current !is Row.Tile) {
@@ -240,6 +253,8 @@ class GridGeometry private constructor(
                     itemOfRow[r] = -1
                     if (current is Row.Header) headers.add(r)
                     if (current is Row.End && endRow < 0) endRow = r
+                    // Top content after a section (bottom-up) ends the sections as the end content does.
+                    if (sectionsEnd < 0 && (current is Row.End || current is Row.Top && headers.isNotEmpty())) sectionsEnd = r
                     r++
                     continue
                 }
@@ -271,7 +286,7 @@ class GridGeometry private constructor(
                 tops[l] = y
                 y += lineHeight[l] + if (l < lines - 1) gapPx else 0
             }
-            return GridGeometry(cols, spans, heights, lineOfRow, lineFirst, tops, itemOfRow, rowOfItem, headers, y, endRow)
+            return GridGeometry(cols, spans, heights, lineOfRow, lineFirst, tops, itemOfRow, rowOfItem, headers, y, endRow, sectionsEnd)
         }
     }
 }
