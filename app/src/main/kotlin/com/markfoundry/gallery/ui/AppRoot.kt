@@ -410,14 +410,23 @@ fun AppRoot(
     // over a newer viewer, also after the process was killed, or a quick second Back) it has none, and leaves like one whose
     // session ended. (Only for an entry still on the stack: a destroyed one's view models cannot be read.)
     val top = backStack?.takeIf { route == Route.VIEWER && it.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED) }?.let { viewerOwner(it, vm) }
-    LaunchedEffect(session, backStack?.id, route, items, confirmed) {
+    // The entry the effect decides for, as this composition saw it: `backStack` is state and may be the next screen after the sort.
+    val topId = backStack?.id
+    LaunchedEffect(session, topId, route, items, confirmed) {
         val saved = if (route == Route.VIEWER) runCatching { backStack?.savedStateHandle?.get<Long>(ViewerRestore.KEY) }.getOrNull() else null
         when (val step = ViewerRestore.step(route == Route.VIEWER, ViewerPop.shows(top?.held, session, vm.pendingOpening), vm.viewerOpened, saved, items, confirmed)) {
             is ViewerRestore.Step.Open -> {
                 val library = items ?: return@LaunchedEffect
                 val key = TimelineKey(settings)
                 val restored = withContext(Dispatchers.Default) { ViewerRestore.session(step.id, library, key, settings.gridDirection, restored = true) }
-                if (restored == null) nav.popBackStack() else vm.openViewer(restored.items, restored.index, restored = true)
+                if (!ViewerRestore.stillFor(topId, nav.currentBackStackEntry?.id, vm.viewerOpened)) return@LaunchedEffect
+                if (restored == null) {
+                    nav.popBackStack()
+                } else {
+                    vm.openViewer(restored.items, restored.index, restored = true)
+                    // Its viewer's at once, so no other route drawn in the same frame can take it.
+                    top?.claim(vm.viewer.value)
+                }
             }
             ViewerRestore.Step.Leave -> nav.popBackStack()
             ViewerRestore.Step.Stay -> Unit

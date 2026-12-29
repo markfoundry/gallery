@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.ViewerSession
 import com.markfoundry.gallery.data.ViewerSessions
 import com.markfoundry.gallery.testItem
@@ -14,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.UUID
 
 /**
  * Review r19 P2-1: a photo opened from the Map or a person page replaces the app's one viewer session while the first viewer
@@ -27,7 +29,12 @@ class ViewerOwnerTest {
     private val cluster = library.take(2) // photo B's list: the ringed dot's photos
 
     /** A viewer route: its owner lives in the entry's store, which the navigation host clears on a pop and keeps on a rotation. */
-    private class ViewerRoute(private val sessions: ViewerSessions, val store: ViewModelStore = ViewModelStore(), end: (Long) -> Unit = sessions::end) {
+    private class ViewerRoute(
+        private val sessions: ViewerSessions,
+        val store: ViewModelStore = ViewModelStore(),
+        end: (Long) -> Unit = sessions::end,
+        val id: String = UUID.randomUUID().toString(),
+    ) {
         val owner = ViewModelProvider.create(store, viewModelFactory { initializer { ViewerOwner(sessions::take, end) } })[ViewerOwner::class]
 
         /** One composition of the route, as the shell's VIEWER block draws it. */
@@ -41,6 +48,13 @@ class ViewerOwnerTest {
         onViewer = true, session = ViewerPop.shows(route.owner.held, sessions.session.value, sessions.pending), openedBefore = sessions.opened,
         savedId = grid[2].id, library = library, confirmed = library,
     )
+
+    /** The end of the shell's restore for [forEntry] once its sort is done, with the entry [topNow] on top, as AppRoot ends it. */
+    private fun restoreEnds(forEntry: ViewerRoute, topNow: String?, sessions: ViewerSessions, items: List<MediaItem>, index: Int) {
+        if (!ViewerRestore.stillFor(forEntry.id, topNow, sessions.opened)) return
+        sessions.open(items, index, restored = true)
+        forEntry.owner.claim(sessions.session.value)
+    }
 
     @Test
     fun aRouteHoldsTheSessionItOpenedWithAndNeverALaterOne() {
@@ -179,8 +193,8 @@ class ViewerOwnerTest {
 
     @Test
     fun aViewerWhoseSessionAnotherLiveViewerTookLeavesAtOnce() {
-        // Photos: A > Map; the rail's Library keeps that stack, A's route and owner with it. An album > C > Map; the rail's
-        // Photos brings A's stack back while C's route, kept in the Library stack, still holds the session. Back from the Map.
+        // On the rail: one tab's A > Map; another tab keeps that stack, A's route and owner with it, and opens C > Map. The
+        // first tab brings A's stack back while C's route, kept in the other tab's stack, still holds the session. Back from the Map.
         val sessions = ViewerSessions()
         sessions.open(grid, 2)
         val a = ViewerRoute(sessions)
@@ -207,7 +221,7 @@ class ViewerOwnerTest {
 
     @Test
     fun aViewerDrawnFirstAfterTheProcessWasKilledNeverTakesAnotherViewersSession() {
-        // Review viewer-pop P2-1, on the rail: Photos A > Map; Library > Recently added > C > Map2; the process is killed. Owners
+        // Review viewer-pop P2-1, on the rail: one tab's A > Map; another tab's C > Map2; the process is killed. Owners
         // live in memory, so every viewer entry comes back with a new one, those of the saved tab stacks too.
         val sessions = ViewerSessions()
         val c = ViewerRoute(sessions)
@@ -216,7 +230,7 @@ class ViewerOwnerTest {
         assertEquals(ViewerRestore.Step.Open(grid[2].id), ViewerRestore.step(true, ViewerPop.shows(c.owner.held, null, sessions.pending), sessions.opened, grid[2].id, library, library))
         sessions.open(cluster, 0, restored = true)
         assertEquals(cluster, c.draw()?.items)
-        // C > Details > Map2 again; the rail's Photos brings A's stack back with C's session live. Back from the Map draws A
+        // C > Details > Map2 again; the first tab brings A's stack back with C's session live. Back from the Map draws A
         // for the first time.
         val a = ViewerRoute(sessions)
         assertNull("never C's photos in A", a.draw())
@@ -246,6 +260,7 @@ class ViewerOwnerTest {
 
     @Test
     fun aViewerRestoredAfterTheProcessWasKilledTakesTheSessionOpenedForIt() {
+        // A guard, not a regression test (the rule before pending said the same): a restored open must leave a pending opening.
         val sessions = ViewerSessions()
         val a = ViewerRoute(sessions)
         assertNull(a.draw())
@@ -261,6 +276,7 @@ class ViewerOwnerTest {
 
     @Test
     fun aViewerStillDrawnLeavesTheNextOpeningToTheViewerOpenedForIt() {
+        // A guard: a route that holds its session must not take a newer opening (in the app a covered route stops collecting).
         // "Open in" opens a viewer while the old one fades out, and the editor's View opens one over A: the old route, drawn
         // again before the new one, must not take the opening that waits for the new viewer.
         val sessions = ViewerSessions()
@@ -274,6 +290,56 @@ class ViewerOwnerTest {
         assertEquals(ViewerRestore.Step.Stay, shellStep(copy, sessions))
         copy.pop()
         assertEquals("Back from it: A leaves for the grid", ViewerRestore.Step.Leave, shellStep(a, sessions))
+    }
+
+    @Test
+    fun aRestoreThatEndsAfterOpenInOpenedAnotherViewerOpensNothing() {
+        // Review viewer-restore P2-1. Photo Y open, Home, the process is killed. Open in on photo X brings the app back with Y's
+        // viewer V on top; Open in and V's restore each sort the library off the main thread.
+        val sessions = ViewerSessions()
+        val v = ViewerRoute(sessions)
+        assertNull(v.draw())
+        assertEquals(ViewerRestore.Step.Open(grid[2].id), shellStep(v, sessions))
+        // Open in ends first: it closes and pops V, opens X and pushes V2.
+        sessions.close()
+        v.pop()
+        val x = listOf(grid[5])
+        sessions.open(x, 0)
+        val v2 = ViewerRoute(sessions)
+        // V's restore ends before the recomposition that would cancel it: it must open nothing.
+        restoreEnds(v, v2.id, sessions, grid, 2)
+        assertEquals("V2 shows X, not Y", x, v2.draw()?.items)
+        assertEquals(ViewerRestore.Step.Stay, shellStep(v2, sessions))
+    }
+
+    @Test
+    fun aRestoreThatEndsAfterItsViewerLeftTheTopOpensNothing() {
+        // A > Map > B, killed with B on top. Back during B's loading look, just as its sort ends: B pops with nothing held.
+        val sessions = ViewerSessions()
+        val a = ViewerRoute(sessions)
+        val b = ViewerRoute(sessions)
+        assertNull(b.draw())
+        b.pop()
+        restoreEnds(b, "the map", sessions, cluster, 1)
+        assertNull("no session left behind for the next route drawn", sessions.session.value)
+        // Back from the Map: A restores its own photo.
+        assertNull(a.draw())
+        assertEquals(ViewerRestore.Step.Open(grid[2].id), shellStep(a, sessions))
+        restoreEnds(a, a.id, sessions, grid, 2)
+        assertEquals(grid, a.draw()?.items)
+    }
+
+    @Test
+    fun aRestoredSessionIsItsViewersBeforeAnyRouteIsDrawn() {
+        // Review viewer-restore P3-1, on the rail: killed with A on top of one tab and C on top of another's saved stack. A tab
+        // tap in the frame after A's restore opens draws A (going out) and C (coming in) in one composition.
+        val sessions = ViewerSessions()
+        val a = ViewerRoute(sessions)
+        restoreEnds(a, a.id, sessions, grid, 2)
+        assertEquals(1L, a.owner.held)
+        val c = ViewerRoute(sessions)
+        assertNull("C never shows A's photos", c.draw())
+        assertEquals(grid, a.draw()?.items)
     }
 
     @Test
@@ -291,7 +357,14 @@ class ViewerOwnerTest {
         // The shell's restore effect decides Stay or Leave from the top viewer's own session, not the app's.
         assertTrue(root.contains("val top = backStack?.takeIf { route == Route.VIEWER && it.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED) }?.let { viewerOwner(it, vm) }"))
         assertTrue(root.contains("ViewerRestore.step(route == Route.VIEWER, ViewerPop.shows(top?.held, session, vm.pendingOpening),"))
-        assertTrue("it runs again when one viewer replaces another on top", root.contains("LaunchedEffect(session, backStack?.id, route, items, confirmed)"))
+        assertTrue("it runs again when one viewer replaces another on top", root.contains("LaunchedEffect(session, topId, route, items, confirmed)"))
+        // After its sort off the main thread the restore acts only for the viewer still on top, read as the composition saw it.
+        assertTrue(root.contains("val topId = backStack?.id"))
+        val opens = root.substring(root.indexOf("is ViewerRestore.Step.Open ->"), root.indexOf("ViewerRestore.Step.Leave -> nav.popBackStack()"))
+        val sorted = opens.indexOf("withContext(Dispatchers.Default)")
+        val guard = opens.indexOf("if (!ViewerRestore.stillFor(topId, nav.currentBackStackEntry?.id, vm.viewerOpened)) return@LaunchedEffect")
+        assertTrue(opens, sorted in 0 until guard && guard < opens.indexOf("nav.popBackStack()") && guard < opens.indexOf("vm.openViewer("))
+        assertTrue("the restored session is its viewer's at once", Regex("""vm\.openViewer\(restored\.items, restored\.index, restored = true\)\s*top\?\.claim\(vm\.viewer\.value\)""").containsMatchIn(opens))
         val viewer = SourceScan.code(SourceScan.files().first { it.first == "ui/viewer/ViewerScreen.kt" }.second)
         assertFalse("the viewer does not read the app's session for what it draws", viewer.contains("vm.viewer.collectAsState"))
         // A viewer covered by the Map or a person page is not left: nothing but the user's ways out ends its session. A close on
