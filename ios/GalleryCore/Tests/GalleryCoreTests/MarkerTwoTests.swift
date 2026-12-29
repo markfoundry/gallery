@@ -56,6 +56,12 @@ final class MarkerTwoTests: XCTestCase {
         XCTAssertEqual(toWrite(marker(1, other)), marker(1))
     }
 
+    func testWithNoBucketClockYetA2IsNotWrittenAndA1Is() {
+        XCTAssertNil(Marker.toWrite(marker(1), code: code, saved: 1, raises: true, writerClockMs: nil), "no valid Date: nothing written by the bucket clock")
+        XCTAssertNil(Marker.toWrite(marker(2), code: code, saved: 2, raises: false, writerClockMs: nil))
+        XCTAssertEqual(Marker.toWrite(nil, code: code, saved: 1, raises: false, writerClockMs: nil), marker(1), "a 1 carries no time")
+    }
+
     private struct MarkerCase: Decodable {
         let name: String
         let text: String

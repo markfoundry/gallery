@@ -46,9 +46,10 @@ public enum Marker: Equatable, Sendable {
     /**
      * What a writer of format 2 puts in place of [marker] (nil: missing) once it has read the index in this run, nil when it leaves it as it is. Above 2 is never
      * written over. Ours at the version a repair would write, with an `r` when it is 2, stays; anything else is written at [repairVersion], a 2 with `r` =
-     * [writerClockMs]. **A marker is never lowered.** A raise before the first tombstone also needs its read-back gate, which is the removal's (not built here).
+     * [writerClockMs], the bucket clock: with none seen yet a 2 is not written. **A marker is never lowered.** A raise before the first tombstone also needs its
+     * read-back gate, which is the removal's (not built here).
      */
-    public static func toWrite(_ marker: [UInt8]?, code: CloudCode, saved: Int32, raises: Bool, writerClockMs: Int64) -> [UInt8]? {
+    public static func toWrite(_ marker: [UInt8]?, code: CloudCode, saved: Int32, raises: Bool, writerClockMs: Int64?) -> [UInt8]? {
         let read = marker.map(Marker.init)
         let says: Int32?
         switch read {
@@ -60,18 +61,19 @@ public enum Marker: Equatable, Sendable {
         case nil: says = nil
         }
         let version = repairVersion(says: says, saved: saved, raises: raises)
+        if version == 2, writerClockMs == nil { return nil }
         return CloudRepo.repoJson(code, version: version, raisedAt: version == 2 ? writerClockMs : nil)
     }
 }
 
 /// What a run needs to repair `repo.json` after its index read (docs/CLOUD_DELETE.md section 4): the marker as the caller found it before the run (nil:
-/// missing), the recovery code its check is made from, and the writer clock (the later of the phone's and the bucket's, section 2.1).
+/// missing), the recovery code its check is made from, and the writer clock (the bucket clock, section 2.1; nil until a response carried a valid `Date`).
 public struct MarkerRepair {
     public let found: [UInt8]?
     public let code: CloudCode
-    public let writerClock: () -> Int64
+    public let writerClock: () -> Int64?
 
-    public init(found: [UInt8]?, code: CloudCode, writerClock: @escaping () -> Int64) {
+    public init(found: [UInt8]?, code: CloudCode, writerClock: @escaping () -> Int64?) {
         self.found = found
         self.code = code
         self.writerClock = writerClock
