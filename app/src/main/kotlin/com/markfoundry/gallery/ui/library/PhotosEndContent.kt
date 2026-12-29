@@ -17,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,8 @@ import com.markfoundry.gallery.ui.theme.AlbumRowSizes
 import com.markfoundry.gallery.ui.theme.LocalUiStyle
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.isDot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** "Recently added" moves with the clock, so the counts are kept for an hour at most. */
 private const val HOUR_MS = 3_600_000L
@@ -91,7 +94,12 @@ internal fun PhotosEndContent(
     val all by vm.items.collectAsStateWithLifecycle()
     val trashed by vm.trashed.collectAsStateWithLifecycle()
     val visible = remember(all, prefs.hidden) { Albums.visibleItems(all.orEmpty(), prefs.hidden) }
-    val summaries = remember(visible, trashed) { summariesOf(visible, trashed, System.currentTimeMillis() / HOUR_MS) }
+    // Counted off the main thread: bottom-up this line composes as Photos opens (a pass over every item). A kept count
+    // shows at once; until then the Collections row has its Memories card, at the same height.
+    val hour = System.currentTimeMillis() / HOUR_MS
+    val summaries by produceState(summariesOf.peek(visible, trashed, hour).orEmpty(), visible, trashed, hour) {
+        value = withContext(Dispatchers.Default) { summariesOf(visible, trashed, hour) }
+    }
     val arranged = remember(albums, prefs) { Albums.arrange(albums, prefs) }
     val cards = remember(summaries, albums, prefs, visible) { Albums.row(summaries, Albums.rowAlbums(albums, prefs), visible.firstOrNull()) }
     val vaultSetUp = rememberVaultSetUp()

@@ -153,6 +153,9 @@ class PhotosEndTest {
         assertEquals(1, Regex("""PhotosEnd\.albums\(loading = [^\n]*visible = arranged\.visible\.size, hidden = arranged\.hidden\.size\)""").findAll(end).count())
         assertEquals(1, Regex("""for \(part in PhotosEnd\.parts\(shows, cards\.size, bottomUp\)\)""").findAll(end).count())
         assertEquals(1, Regex("""PhotosEnd\.utilities\(vaultSetUp, trashed\.size\)""").findAll(end).count())
+        // Bottom-up this line composes as Photos opens: the counts run off the main thread, a kept result at once.
+        assertEquals(1, Regex("""produceState\(summariesOf\.peek\(visible, trashed, hour\)\.orEmpty\(\), visible, trashed, hour\)""").findAll(end).count())
+        assertEquals(1, Regex("""withContext\(Dispatchers\.Default\) \{ summariesOf\(visible, trashed, hour\) \}""").findAll(end).count())
         // Lazy: the grid composes the end content only as its Row.End line.
         val grid = code("ui/components/MediaGrid.kt")
         assertEquals(1, Regex("""endContent\?\.invoke\(\)""").findAll(grid).count())
