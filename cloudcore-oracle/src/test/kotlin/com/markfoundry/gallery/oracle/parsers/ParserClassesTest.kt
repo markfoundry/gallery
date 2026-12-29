@@ -113,6 +113,8 @@ class ParserClassesTest {
             json("[" .repeat(16) + "]".repeat(16)) to "T T T",
             json("[" .repeat(17) + "]".repeat(17)) to "F F F",
             json("{\"s\":1,\"\\u0073\":2}") to "F F F",
+            json("{\"a\":[{\"b\":1,\"\\u0062\":2}]}") to "F F F",
+            line("{\"id\":\"$id\",\"n\":\"x\",\"s\":1,\"q\":{\"b\":1,\"b\":2}}") to "D D D",
             json("\ufeff{}") to "F F F",
             json("{\"a\":\"\\/\"}") to "T T T",
             line("{\"id\":\"$id\",\"n\":\"x\",\"s\":1,\"v\":2}") to "N N N",
