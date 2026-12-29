@@ -240,7 +240,9 @@ final class S3ClientTests: XCTestCase {
 
     func testAnEtagThatIsNotTheMd5OfWhatWasSentIsAskedForAgain() throws {
         let body: [UInt8] = [1, 2, 3]
-        let t = CannedTransport { r, n in CannedTransport.ok(headers: [("ETag", n == 1 ? "\"" + String(repeating: "0", count: 32) + "\"" : self.etag(r.body!))]) }
+        let t = CannedTransport { r, n in
+            r.method == "HEAD" ? CannedTransport.ok() : CannedTransport.ok(headers: [("ETag", n == 1 ? "\"" + String(repeating: "0", count: 32) + "\"" : self.etag(r.body ?? []))])
+        }
         try client(t).put("o/a", body)
         XCTAssertEqual(t.sent.count, 2)
         // Not an MD5 (a multipart form, another provider's), or an object encrypted with a key of its own: not compared.

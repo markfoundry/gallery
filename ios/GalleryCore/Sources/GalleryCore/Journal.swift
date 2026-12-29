@@ -76,7 +76,8 @@ public final class IndexWriter {
     private let random: () throws -> [UInt8]
     private var pending: [CloudEntry]
     private var known: Set<String>?
-    private var numbersChecked = false
+    /// The number each segment seen in this run carries (nil: it does not open or has no header), by its name under `x/`.
+    private var seen: [String: Int32?] = [:]
 
     public init(bucket: Bucket, keys: CloudKeys, journal: CloudJournal, state: CloudState, random: @escaping () throws -> [UInt8] = { try Crypto.random(16) }) throws {
         self.bucket = bucket
@@ -96,6 +97,11 @@ public final class IndexWriter {
         if !e.rebuilt { known?.insert(e.id) }
     }
 
+    /// The ids a reader of the bucket already found as full entries (the weekly check read them): [ensureIndexed] need not read the segments again.
+    public func seed(_ ids: [String]) {
+        known = Set(ids).union(pending.filter { !$0.rebuilt }.map(\.id)).union(known ?? [])
+    }
+
     /// Adds [e] unless the bucket's index (or the journal) has its id already, as a full entry. Reads the segments once.
     public func ensureIndexed(_ e: CloudEntry) throws {
         if known == nil {
@@ -111,23 +117,39 @@ public final class IndexWriter {
         return try IndexRead.read(listed, master: master)
     }
 
+    /**
+     * The number the next segment gets, read again **just before it is written** (docs/IOS_APP.md section 4.8): the bucket's segments are listed and each one this
+     * run has not seen is read for its number, so another phone's segments written since are counted. The number is the higher of this phone's next one and the
+     * bucket's highest plus one. A folder with no segment at all numbers from 1 (its segments were wiped: this phone's old numbers would leave gaps for good).
+     */
+    private func numberToWrite() throws -> Int32 {
+        let listed = try bucket.list("x/")
+        if listed.isEmpty {
+            if state.nextSeq > 1 { try state.restartSequence() }
+            return 1
+        }
+        var master = keys.masterCopy()
+        defer { Bytes.wipe(&master) }
+        for o in listed where seen[o.key] == nil {
+            let name = String(o.key.dropFirst(2))
+            guard let id = IndexRead.segmentId(hex: name) else { continue }
+            let seq = try bucket.get(o.key).flatMap { try? CloudSeal.open(master, kind: CloudFormat.kindIndex, id: id, bytes: $0) }.flatMap(CloudEntry.parseSegment)?.seq
+            seen[o.key] = .some(seq)
+        }
+        let highest = seen.values.compactMap { $0 }.max() ?? 0
+        return max(state.isSeqKnown ? state.nextSeq : 1, highest + 1)
+    }
+
     /// Uploads the journal as segments; a failure leaves the rest in the journal for the next time, and throws.
     public func flush() throws {
-        guard !pending.isEmpty else { return }
-        // A folder whose segments were deleted while its key object was kept: this phone's old numbers would leave every number below its next one a gap for good.
-        if !numbersChecked {
-            numbersChecked = true
-            if state.isSeqKnown, state.nextSeq > 1, try bucket.list("x/").isEmpty { try state.restartSequence() }
-        }
-        // A phone that never looked at the bucket's own segments (new, or its state lost) must not number from 1.
-        if !state.isSeqKnown { try state.setNextSeq(try read().maxSeq + 1) }
         while !pending.isEmpty {
             let batch = Array(pending.prefix(Self.segmentEntries))
-            let seq = state.nextSeq
+            let seq = try numberToWrite()
             let name = try random()
             var master = keys.masterCopy()
             let sealed = try { defer { Bytes.wipe(&master) }; return try CloudSeal.seal(master, kind: CloudFormat.kindIndex, id: IndexRead.segmentId(name), plain: CloudEntry.segment(seq: seq, entries: batch)) }()
             try bucket.put("x/" + Bytes.hex(name), sealed, tag: nil)
+            seen["x/" + Bytes.hex(name)] = .some(seq)
             // The number is spent only once the segment is stored: a failed upload leaves no gap.
             try state.setNextSeq(seq + 1)
             pending.removeFirst(batch.count)

@@ -51,45 +51,55 @@ final class FakeBucket: Bucket {
     var tags: [String: String] = [:]
     var uploads: [String: (key: String, parts: [Int: [UInt8]])] = [:]
     var failPut: ((String) -> Bool)?
+    /// An error to answer a request with, by its log line (`PUT o/<id>`).
+    var fail: ((String) -> Error?)?
+    /// Objects whose ranged answers say a total one byte longer than the object.
+    var lieTotal: Set<String> = []
+    var initiated: [String: Int64] = [:]
     private var next = 0
+
+    private func step(_ what: String) throws {
+        try world.step(what)
+        if let e = fail?(what) { throw e }
+    }
 
     init(_ world: World) { self.world = world }
 
     struct Refused: Error {}
 
     func get(_ key: String) throws -> [UInt8]? {
-        try world.step("GET \(key)")
+        try step("GET \(key)")
         return objects[key]
     }
 
     func head(_ key: String) throws -> Int64? {
-        try world.step("HEAD \(key)")
+        try step("HEAD \(key)")
         return objects[key].map { Int64($0.count) }
     }
 
     func rangedGet(_ key: String, from: Int64, to: Int64) throws -> RangedAnswer? {
-        try world.step("RANGE \(key)")
+        try step("RANGE \(key)")
         guard let o = objects[key] else { return nil }
         let end = min(Int(to), o.count - 1)
-        return RangedAnswer(status: 206, contentRange: "bytes \(from)-\(end)/\(o.count)", bytes: Array(o[Int(from)...end]))
+        return RangedAnswer(status: 206, contentRange: "bytes \(from)-\(end)/\(o.count + (lieTotal.contains(key) ? 1 : 0))", bytes: Array(o[Int(from)...end]))
     }
 
     func put(_ key: String, _ bytes: [UInt8], tag: String?) throws {
         guard tag == nil || key.hasPrefix("o/") else { throw Refused() }
-        try world.step("PUT \(key)")
+        try step("PUT \(key)")
         if failPut?(key) == true { throw Refused() }
         objects[key] = bytes
         tags[key] = tag
     }
 
     func list(_ prefix: String) throws -> [ListedObject] {
-        try world.step("LIST \(prefix)")
+        try step("LIST \(prefix)")
         return objects.keys.filter { $0.hasPrefix(prefix) }.sorted().map { ListedObject(key: $0, size: Int64(objects[$0]!.count)) }
     }
 
     func createMultipart(_ key: String, tag: String?) throws -> String {
         guard key.hasPrefix("o/") else { throw Refused() }
-        try world.step("CREATE \(key)")
+        try step("CREATE \(key)")
         next += 1
         let id = "upload-\(next)"
         uploads[id] = (key, [:])
@@ -98,14 +108,14 @@ final class FakeBucket: Bucket {
     }
 
     func uploadPart(_ key: String, uploadId: String, number: Int, _ bytes: [UInt8]) throws -> String {
-        try world.step("PART \(key) \(number)")
+        try step("PART \(key) \(number)")
         guard uploads[uploadId]?.key == key else { throw Refused() }
         uploads[uploadId]!.parts[number] = bytes
         return Crypto.sha256Hex(bytes)
     }
 
     func complete(_ key: String, uploadId: String, etags: [String]) throws {
-        try world.step("COMPLETE \(key)")
+        try step("COMPLETE \(key)")
         guard let u = uploads[uploadId], u.key == key, u.parts.count == etags.count else { throw Refused() }
         let parts = (1...etags.count).map { u.parts[$0]! }
         guard parts.map(Crypto.sha256Hex) == etags else { throw Refused() }
@@ -114,8 +124,13 @@ final class FakeBucket: Bucket {
     }
 
     func abort(_ key: String, uploadId: String) throws {
-        try world.step("ABORT \(key)")
+        try step("ABORT \(key)")
         uploads[uploadId] = nil
+    }
+
+    func listUploads(_ prefix: String) throws -> [OpenUpload] {
+        try step("UPLOADS \(prefix)")
+        return uploads.filter { $0.value.key.hasPrefix(prefix) }.sorted { $0.key < $1.key }.map { OpenUpload(key: $0.value.key, uploadId: $0.key, initiatedMs: initiated[$0.key] ?? 0) }
     }
 }
 

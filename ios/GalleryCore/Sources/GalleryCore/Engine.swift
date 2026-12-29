@@ -13,6 +13,14 @@ public struct RunResult: Equatable, Sendable {
     /// Ledger rows the bucket's listing did not back (an object gone or cut): queued again.
     public var missing = 0
     public var stopped = false
+    /// Why the destination ended the run, nil when it did not.
+    public var ended: CloudWhy?
+    /// Files the last weekly check found missing in the bucket and nothing has put right since, and the index damage it counted (`LossWords`).
+    public var lost = 0
+    public var damaged = 0
+    /// Entries rebuilt this run from objects no entry named, and the strays the check counted.
+    public var adopted = 0
+    public var strays = Strays()
 
     public init() {}
 }
@@ -39,6 +47,8 @@ public enum CloudParts {
 public final class BackupEngine {
     public static let reconcileEveryMs: Int64 = 7 * 24 * 3600 * 1000
     public static let flushEvery = 200
+    static let abortTries = 5
+    static let foreignUploadAgeMs: Int64 = 24 * 3600 * 1000
 
     private let keys: CloudKeys
     private let bucket: Bucket
@@ -51,6 +61,7 @@ public final class BackupEngine {
     private let state: CloudState
     private let index: IndexWriter
     var partSize: (Int64) -> Int64? = CloudParts.partSize
+    var adoptAtMost = WeeklyCheck.adoptAtMost
 
     public init(
         keys: CloudKeys, bucket: Bucket, source: PhotoSource, store: FileStore, clock: Clock, stop: StopSignal, host: String, bucketName: String, prefix: String,
@@ -69,17 +80,72 @@ public final class BackupEngine {
         index = try IndexWriter(bucket: bucket, keys: keys, journal: CloudJournal(store: store, keys: keys, stamp: stamp), state: state)
     }
 
+    /// Ids the weekly check found lost, and the damage it counted: kept on the phone and said by every run until a check or a new copy puts them right.
+    private var lost: Set<String> = []
+    private var damaged = 0
+
+    /// One run. A Stop and a failure of the destination end it with the counts so far ([RunResult.stopped], [RunResult.ended]); the journal is put up when it
+    /// can be and the losses are kept either way.
     public func run() throws -> RunResult {
         var result = RunResult()
-        // Without flight records (W4) an upload a kill left cannot be finished: it is aborted, and the file starts again.
-        for u in state.openUploads where (try? bucket.abort(u.key, uploadId: u.uploadId)) != nil {
-            try state.removeUpload(u.key, u.uploadId)
+        lost = Set(state.lostIds)
+        damaged = state.damagedSegments
+        do {
+            try steps(&result)
+        } catch {
+            guard let end = CloudErrors.endsTheRun(error) else { throw error }
+            if let f = end as? CloudFailure { result.ended = f.why } else { result.stopped = true }
+            try? index.flush()
         }
-        try index.flush()
+        result.lost = lost.count
+        result.damaged = damaged
+        try state.setLoss(lost.sorted(), damaged: damaged)
+        return result
+    }
+
+    /// The first requests of a run: anything that fails here, but a Stop or a failure of the destination, ends the run as "could not reach the bucket".
+    private func startOfRun<T>(_ body: () throws -> T) throws -> T {
+        do { return try body() } catch { throw CloudErrors.endsTheRun(error) ?? CloudFailure(.noConnection) }
+    }
+
+    private func steps(_ result: inout RunResult) throws {
+        let now = clock.nowMs()
+        try startOfRun {
+            // Without flight records (W4) an upload a kill left cannot be finished: it is aborted, and the file starts again.
+            for u in state.openUploads {
+                do {
+                    try bucket.abort(u.key, uploadId: u.uploadId)
+                    try state.removeUpload(u.key, u.uploadId)
+                } catch {
+                    if let end = CloudErrors.endsTheRun(error) { throw end }
+                    if try state.abortFailed(u.key, u.uploadId) >= Self.abortTries { try state.removeUpload(u.key, u.uploadId) }
+                }
+            }
+            // Anyone's upload begun more than a day ago (an id this phone lost, another phone's): another phone's that cannot be aborted now is left for later.
+            do {
+                for u in try bucket.listUploads("o/") where u.initiatedMs > 0 && u.initiatedMs < now - Self.foreignUploadAgeMs { try bucket.abort(u.key, uploadId: u.uploadId) }
+            } catch {
+                if let end = CloudErrors.endsTheRun(error) { throw end }
+            }
+            try index.flush()
+        }
         let rows = ledger.rows(target)
-        let reconcile = state.reconciledAtMs == 0 || clock.nowMs() - state.reconciledAtMs >= Self.reconcileEveryMs
+        var listing: [String: Int64]?
+        if state.reconciledAtMs == 0 || now - state.reconciledAtMs >= Self.reconcileEveryMs {
+            do {
+                let found = try WeeklyCheck(bucket: bucket, keys: keys, index: index, state: state, clock: clock, adoptAtMost: adoptAtMost).run()
+                listing = found.objects
+                lost = found.lost
+                damaged = found.damaged
+                result.adopted = found.adopted
+                result.strays = found.strays
+            } catch {
+                // A bucket that cannot be asked now is not checked this time; a refusal or a Stop ends the run.
+                if let end = CloudErrors.endsTheRun(error) { throw end }
+            }
+        }
         // A new phone (no rows) asks one listing instead of one HEAD per file.
-        let listing: [String: Int64]? = reconcile || rows.isEmpty ? Dictionary(try bucket.list("o/").map { (String($0.key.dropFirst(2)), $0.size) }) { a, _ in a } : nil
+        if listing == nil, rows.isEmpty { listing = try startOfRun { Dictionary(try bucket.list("o/").map { (String($0.key.dropFirst(2)), $0.size) }) { a, _ in a } } }
         var queue: [PhotoItem] = []
         for item in try source.items() {
             if let rule = dateRuleMs, item.addedMs < rule {
@@ -87,7 +153,7 @@ public final class BackupEngine {
                 continue
             }
             if let row = rows[item.key], row.version == item.version {
-                if let listing, listing[row.id] != CloudFormat.objectLength(CloudFormat.kindOriginal, row.size) {
+                if lost.contains(row.id) || (listing.map { $0[row.id] != CloudFormat.objectLength(CloudFormat.kindOriginal, row.size) } ?? false) {
                     result.missing += 1
                 } else {
                     result.unchanged += 1
@@ -108,21 +174,24 @@ public final class BackupEngine {
                 case .alreadyThere: result.alreadyThere += 1
                 case .tooBig: result.tooBig += 1
                 }
-            } catch is Stopped {
-                result.stopped = true
-                break files
             } catch PhotoSourceError.notOnThisPhone {
                 result.notOnThisPhone += 1
             } catch {
-                result.failed += 1
+                guard let end = CloudErrors.endsTheRun(error) else {
+                    result.failed += 1
+                    continue files
+                }
+                if end is Stopped {
+                    result.stopped = true
+                    break files
+                }
+                throw end
             }
             done += 1
             if done % Self.flushEvery == 0 { try index.flush() }
         }
         try index.flush()
-        if reconcile, !result.stopped { try state.setReconciled(clock.nowMs()) }
         try ledger.compactIfLong()
-        return result
     }
 
     private enum Outcome { case uploaded, alreadyThere, tooBig }
@@ -141,6 +210,7 @@ public final class BackupEngine {
             // Found again: recorded, and indexed only when the index lacks it (with no hash: the file is not read again).
             try index.ensureIndexed(entry)
             try ledger.record(target, row)
+            lost.remove(hexId)
             return .alreadyThere
         }
         let length = CloudFormat.objectLength(CloudFormat.kindOriginal, file.size)
@@ -155,6 +225,7 @@ public final class BackupEngine {
         guard try bucket.head("o/" + hexId) == length else { throw CloudCryptoError("the stored object is not the length that was sent") }
         try index.add(entry)
         try ledger.record(target, row)
+        lost.remove(hexId)
         return .uploaded
     }
 
@@ -221,16 +292,7 @@ public final class BackupEngine {
         let key = "o/" + Bytes.hex(id)
         let length = CloudFormat.objectLength(CloudFormat.kindOriginal, size)
         let have = try listing.map { $0[Bytes.hex(id)] } ?? bucket.head(key)
-        guard have == length else { return false }
-        let headLength = Int64(CloudFormat.dataStart(CloudFormat.kindOriginal))
-        guard let answer = try bucket.rangedGet(key, from: 0, to: headLength - 1), answer.status == 206,
-            ContentRange.starts(answer.contentRange, count: Int(headLength), total: length), answer.bytes.count == Int(headLength)
-        else { return false }
-        var master = keys.masterCopy()
-        defer { Bytes.wipe(&master) }
-        guard let json = try? CloudFormat.openMeta(master, id: id, headerAndMeta: answer.bytes[...]), let text = Utf8.strict(json), let e = CloudEntry.fromJson(text) else {
-            return false
-        }
-        return e.id == Bytes.hex(id) && e.size == size && e.modifiedMs == modifiedMs
+        guard have == length, let e = try OwnBlock.entry(bucket, keys, id: id, total: length) else { return false }
+        return e.size == size && e.modifiedMs == modifiedMs
     }
 }
