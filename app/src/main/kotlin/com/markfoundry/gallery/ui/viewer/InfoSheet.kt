@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -270,16 +271,18 @@ internal fun InfoSheet(
             if (dot) DotSheetHandle(edge = false) else Handle()
             val dateLine = ViewerText.longDate(item.takenMs, zone, locale)
             Column(Modifier.padding(horizontal = Spacing.l - Spacing.xs)) {
-                if (dot) {
-                    DotDateLines(item, dateLine, zone, locale, is24h, onEditDate)
-                } else {
-                    Text(dateLine ?: "Date unknown", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
-                    val time = ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)
-                    if (time != null || onEditDate != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (time != null) Text(time, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            // Design 5.10: a separate button; the dialog asks where the date goes (Photos only, the file, a copy).
-                            if (onEditDate != null) EditDateButton(onEditDate)
+                Column(Modifier.dateTap(onEditDate)) {
+                    if (dot) {
+                        DotDateLines(item, dateLine, zone, locale, is24h, onEditDate)
+                    } else {
+                        Text(dateLine ?: "Date unknown", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
+                        val time = ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)
+                        if (time != null || onEditDate != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (time != null) Text(time, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                // Design 5.10: a separate button; the dialog asks where the date goes (Photos only, the file, a copy).
+                                if (onEditDate != null) EditDateButton(onEditDate)
+                            }
                         }
                     }
                 }
@@ -377,6 +380,10 @@ internal fun InfoSheet(
         }
     }
 }
+
+/** The date and the time line open the same dialog as Edit (U01); nothing without one (an item in Trash). */
+private fun Modifier.dateTap(onEditDate: (() -> Unit)?): Modifier =
+    if (onEditDate == null) this else clip(GalleryShape.s).clickable(role = Role.Button, onClickLabel = DateEditText.TITLE, onClick = onEditDate)
 
 /** "Edit" beside the time: opens "Change date and time" (dates4). */
 @Composable
