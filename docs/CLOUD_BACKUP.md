@@ -565,6 +565,8 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
   `prefix` and `max-keys`) were reproduced with an independent implementation before they were used as known-answer
   tests, and a fifth, non-AWS vector (region `us-west-004`, an encoded path and query) was computed independently too.
 
+**`tools/b2-check` checks the B2 behaviours of this list that one bucket can show** (ranges, the payload hash, metadata on `HEAD`, `If-None-Match`, multipart, hiding by name; not the cap codes, two close `PUT`s or the signing region). Its README says how to run it.
+
 **B2 behaviours that are untrusted, in the code and here, until the owner's first real run** (the app does not depend on any of
 them being true, or fails loudly when one is false):
 
