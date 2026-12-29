@@ -141,7 +141,12 @@ test('cancel all with a lagging clock never moves the time back', async () => {
   await h.own('DELETE', '/api/owner/shares');
   h.clock.t = START;
   assert.equal((await h.own('DELETE', '/api/owner/shares')).status, 204);
-  assert.equal((await h.pub('GET', `/api/shares/${shareId(9)}`)).status, 404);
+  // The stored time is still the later one: a clock between the two cannot make a share (it would be born cancelled).
+  h.clock.t = START + 50_000;
+  const id = shareId(9);
+  const res = await h.own('PUT', `/api/owner/shares/${id}`, { body: JSON.stringify({ exp: 0, keys: [`s/${id}`] }) });
+  assert.equal(res.status, 503);
+  assert.deepEqual(h.json(res), { error: 'retry' });
 });
 
 test('a share is never made at or before the cancel-all time: the owner is told to retry, nothing is stored', async () => {
