@@ -70,8 +70,8 @@ Test library: the owner's S24, 15,312 items (78.5 GB), 6,306 with no date taken.
 - An album gone between the picker and the confirm: nothing changes, and a snackbar names it (the target first). A picker left with nothing to merge into says so.
 
 **Gestures (owner requests 29 Dec 2026).**
-- A long press on an album opens its options half way up (shorter content opens at its own height); a drag up or a scroll of the rows takes it to full height, a drag down, the scrim or Back closes it (`OPTIONS_SHEET_STOPS`).
-- A tap on the location row of a photo's details opens the Map on that place (route `map/at/{lat}/{lon}`, no network, no tiles), its dot ringed, with Back returning to the photo; a long press still copies. Hidden albums, blurred folders and Trash are left off the map, so for those the row says so in a snackbar instead (`MapFocus.offer`).
+- A long press on an album opens its options half way up (shorter content opens at its own height); a drag up or a scroll of the rows takes it to full height, a drag down, the scrim or Back (from any height, in one press) closes it. With TalkBack or another touch-exploration service on it opens at full height so every row is reachable (`optionsSheetStops`).
+- A tap on the location row of a photo's details opens the Map on that place (route `map/at/{lat}/{lon}`, no network, no tiles), its dot ringed, with Back returning to the photo; a long press still copies. Hidden albums and blurred folders are left off the map, so for those the row says so in a snackbar instead (`MapFocus.offer`); in Trash the row only copies.
 
 ## 4. Architecture
 
