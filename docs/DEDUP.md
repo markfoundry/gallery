@@ -30,15 +30,17 @@ drop a photo from the backup.
    segment cache already fetch only the segments they have not seen (`ListObjectsV2` of `x/` plus the new ones). Entries with no `h256` (rebuilt, or found after a lost
    ledger) never match.
 2. **Before a file is uploaded**, the engine hashes it (streamed, 1 MiB at a time, on the upload's own thread; how long it takes on a phone is not measured yet) and looks
-   the hash up. The hash is kept in the local ledger with the file's size and modified time, so a file is never read for hashing twice while those stay the same.
-   **As built:** only with photo-location access (without it MediaStore gives a copy with the location blanked, not the file's own bytes, and nothing is hashed).
+   the hash up. **As built, a hash is kept for the run only** (a file that waits for its twin is not read again), never in the ledger: a hash kept between runs
+   could answer for bytes written over in place with the same size and time, and the rules that make one safe (never for an upload cut short, never for a
+   file queued again after its object was lost) leave no case where it would be read. A hash is trusted only while MediaStore gives the file the plan's size
+   and time and the `GENERATION_MODIFIED` it had when it was read. It is of the bytes the upload sends: the file's own with Photo locations, the copy with the location blanked without it.
 3. **A match**: nothing is uploaded; the ledger row names the object that holds the bytes (`o/<id>`), once that object is seen whole (the listing's length, else a `HEAD` of
    the exact length); the file shows as backed up; the run's closing words say how many files and how many GB were skipped. **No match**: it is uploaded as today, and the hash of
    the bytes it sent joins the in-memory map, so a second identical file in the same run (two uploads in flight) waits for the first, off the upload slots, and then becomes a
    duplicate of it.
 4. **No format change.** No new object kind, no new field in the bucket. **As built, no new ledger state either**: a duplicate's row is the shape the restore already writes for a
-   photo it found on the phone by its bytes, so every reader of the ledger takes it as backed up by that object. The hashes are a new local table. A lost ledger costs one pass of
-   reading and hashing every file, and finds the same duplicates again.
+   photo it found on the phone by its bytes, so every reader of the ledger takes it as backed up by that object. A lost ledger costs one pass of reading and hashing every file,
+   and finds the same duplicates again.
 5. **The first copy decides the name.** The library shows the entry of the file that was uploaded first (its name, folder and dates); the duplicate's own name is not stored.
 6. **Matching a restored phone** (`LocalMatch`) already recognises a local file by `h256`, so a duplicate on the phone is shown as "already on this phone". Checked: it is so,
    from the ledger row alone (`DuplicateOnThisPhoneTest`).
@@ -52,13 +54,20 @@ drop a photo from the backup.
   **As built:** Free up space has no cloud path. It refuses a bucket destination before it reads any ledger row, and reads only a drive's rows, so a duplicate row can never free a
   photo (a test fails if a bucket is let through). A duplicate row is written only after its object is seen whole, as an uploaded row is. A cloud Free up space, if one is built,
   must verify each row's object whatever made the row; that is for the owner to decide.
-- A file that changes between hashing and upload (size or modified time differ) is hashed again, never trusted.
-- A hash is computed over the file as it is on disk, never over a converted copy.
+- **One object now backs many files.** A delete or hide of one object in the provider's console takes away the backup of every file on every phone recorded as held by it,
+  and each phone learns it only at its own weekly check. It is the same rule as for an uploaded row, with a wider reach; no destructive path reads a bucket's rows. Very
+  unlikely: an id written twice with other bytes, whose second entry was lost, leaves the old `h256` naming an object that now holds other bytes; the length check
+  catches it only when the sizes differ.
+- A file that changes between hashing and upload (size or modified time differ, or MediaStore's generation moved on: written over in place) is hashed again, never trusted.
+  The bytes the upload sends vouch for a twin, never the hash read before them.
+- A hash is computed over the bytes the upload would send, never over another copy. **Decided by the owner:** without the Photo locations permission that is the copy
+  with the location blanked (the upload sends that copy, and an index `h256` is always the hash of what was sent), so a match still means the bucket holds exactly what
+  the upload would store. Copies on this phone and in one run are still skipped; an original from another phone is not matched, and the switch says so in one line.
 - Hashing is cancellable (Stop, the system's time limit) and never holds a file open after Stop.
 
 ## 5. The settings and words
 
-A line in the run's closing words: "N files were already in the bucket and were skipped (X GB)." ("1 file was already in the bucket and was skipped (X).") The destination page gains one switch, "Skip files already backed up", **on by default**, with one line saying only identical files are skipped: "Only identical files are skipped: one whose exact bytes are in the bucket already is not sent again."
+A line in the run's closing words: "N files were already in the bucket and were skipped (X GB)." ("1 file was already in the bucket and was skipped (X).") The destination page gains one switch, "Skip files already backed up", **on by default**, with one line saying only identical files are skipped: "Only identical files are skipped: one whose exact bytes are in the bucket already is not sent again." While it is on without the Photo locations permission, a second line: "Copies from your other phone will not be recognised until you allow Photo locations in the app's settings."
 UK spelling, no em dashes.
 
 ## 6. Order and size

@@ -56,7 +56,8 @@ without the last step and without `NOT_CONNECTED`, so the Choose numbers never w
 verified (section 11). A backup to the cloud (after `feat/cloud-backup` merges: no tree, `hasDestination` true) is
 `CLOUD_DESTINATION` first of all ("Free up space works with a drive backup for now"), never `NO_DESTINATION`. A cloud
 Free up space, when one is built, must verify the object each row names (a `HEAD` of the exact length) whatever made the row: a
-row of a file the bucket held already names another file's object (CLOUD_BACKUP.md 13.14, DEDUP.md section 4). The tree shapes
+row of a file the bucket held already names another file's object (CLOUD_BACKUP.md 13.14, DEDUP.md section 4). It should also
+compare the file's SHA-256 with the `h256` of that object's index entry, as this one compares bytes with the drive's copy. The tree shapes
 were read on the emulator (section 10, table 2). The backup's own `BackupConfig.folderOnThisPhone` does not know the `home`
 root either; Free up space refuses it on its own, and the backup side is left as it is (not this branch's file).
 
