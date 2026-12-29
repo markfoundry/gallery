@@ -3,6 +3,7 @@ package com.markfoundry.gallery.backup.cloud.library
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudUnavailable
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.CoreKit
 import com.markfoundry.gallery.net.FakeS3Server.Fault
 import com.markfoundry.gallery.net.FakeS3Server.Stored
 import java.io.File
@@ -225,12 +226,12 @@ class LibraryRestoreListTest {
         fill(4)
         val index = index()
         runBlocking { index.visit(allowMetered = false) }
-        val before = index.segmentsParsed
+        val before = CoreKit.segmentsParsed(index)
         runBlocking { for (n in 1..12) assertEquals("IMG_$n.jpg", index.entry(LibraryKit.id(n))!!.name) }
-        assertEquals("12 names from 4 segments", 4, index.segmentsParsed - before)
+        assertEquals("12 names from 4 segments", 4, CoreKit.segmentsParsed(index) - before)
         // A new list is a new snapshot: what was parsed for the old one is not used for it.
         runBlocking { index.visit(allowMetered = false) }
         runBlocking { index.entry(LibraryKit.id(1)) }
-        assertEquals(5, index.segmentsParsed - before)
+        assertEquals(5, CoreKit.segmentsParsed(index) - before)
     }
 }

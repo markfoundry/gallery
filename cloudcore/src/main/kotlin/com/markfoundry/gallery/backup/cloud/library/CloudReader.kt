@@ -174,7 +174,7 @@ class CloudReader(
      * Null when [check] found this phone's backup: a screen's first read (a thumbnail, an original) asks this before its first request, so a different
      * backup or a newer format gets its own words instead of "damaged". The answer is kept once final, so later reads ask nothing. Blocking.
      */
-    internal fun checkRefusal(): Pair<OpenWhy, CloudWhy?>? = when (val c = check()) {
+    fun checkRefusal(): Pair<OpenWhy, CloudWhy?>? = when (val c = check()) {
         is RepoCheck.Ok -> null
         is RepoCheck.Refused -> OpenWhy.REFUSED to c.why
         RepoCheck.Unreachable -> OpenWhy.UNREACHABLE to null
@@ -192,7 +192,7 @@ class CloudReader(
     }
 
     /** [block] with this phone's keys. Throws [InterruptedIOException] when the session is closed; a close waits for it to end. No network inside. */
-    internal fun <T> withKeys(block: (CloudKeys) -> T): T = lock.read {
+    fun <T> withKeys(block: (CloudKeys) -> T): T = lock.read {
         if (closed) throw InterruptedIOException("the reader is closed")
         block(keys)
     }
@@ -245,7 +245,7 @@ class CloudReader(
         private const val TAG = "CloudReader"
 
         /** What a failure of a read is to a screen: closed beats everything (a closed session's failures are its own end). */
-        internal fun reasonOf(e: Throwable, closed: Boolean): Pair<OpenWhy, CloudWhy?> = when {
+        fun reasonOf(e: Throwable, closed: Boolean): Pair<OpenWhy, CloudWhy?> = when {
             closed || e is InterruptedIOException -> OpenWhy.CLOSED to null
             e is CloudFailure -> OpenWhy.REFUSED to e.why
             e is CloudCryptoException -> OpenWhy.DAMAGED to null

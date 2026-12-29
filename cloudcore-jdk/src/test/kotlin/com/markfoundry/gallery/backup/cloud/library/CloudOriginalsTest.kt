@@ -8,6 +8,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.CoreKit
 import com.markfoundry.gallery.backup.cloud.library.OriginalKit.id
 import com.markfoundry.gallery.backup.cloud.library.OriginalKit.seal
 import com.markfoundry.gallery.domain.BackupArrangement
@@ -238,7 +239,7 @@ class CloudOriginalsTest {
         val source = video(originals(), put(1, p)).source
         source.open()
         assertEquals(10, source.read(0, ByteArray(10), 0, 10))
-        waitUntil("the window ahead came") { chunkAt(4) in windowStarts() && (source as CloudOriginals.VideoSource).fetchIdle() }
+        waitUntil("the window ahead came") { chunkAt(4) in windowStarts() && CoreKit.fetchIdle(source) }
         link = Link.METERED
         // What came already plays; the next read asks for nothing ahead, and a window not here is refused with its reason.
         assertEquals(10, source.read(4L * c, ByteArray(10), 0, 10))
@@ -343,14 +344,14 @@ class CloudOriginalsTest {
         rig.server.inject(fault = Fault.Slow(20_000)) { it.headers["range"]?.startsWith("bytes=${chunkAt(4)}-") == true }
         handle.source.read(0, ByteArray(10), 0, 10)
         waitUntil("the window ahead is on its slow way") { chunkAt(4) in windowStarts() }
-        val source = handle.source as CloudOriginals.VideoSource
-        assertTrue("chunks are held while it plays", source.memoryBytes() > 0)
+        val source = handle.source
+        assertTrue("chunks are held while it plays", CoreKit.memoryBytes(source) > 0)
         assertEquals("in memory only: a video's decrypted chunks never touch the disk", emptyList<File>(), files())
         val start = System.currentTimeMillis()
         handle.close()
         assertTrue(System.currentTimeMillis() - start < 2_000)
-        waitUntil("the window in flight ended with the video", ms = 3_000) { source.fetchIdle() }
-        assertEquals("the chunks are let go", 0L, source.memoryBytes())
+        waitUntil("the window in flight ended with the video", ms = 3_000) { CoreKit.fetchIdle(source) }
+        assertEquals("the chunks are let go", 0L, CoreKit.memoryBytes(source))
         assertEquals(OpenWhy.CLOSED, failure { handle.source.read(0, ByteArray(10), 0, 10) }?.why)
         assertEquals(OpenWhy.CLOSED, failure { handle.source.open() }?.why)
     }
@@ -468,7 +469,7 @@ class CloudOriginalsTest {
         val big = SyntheticOriginal(rig.master, id(9), 4L * 1024 * 1024 * 1024 + 123)
         sizes[id(9)] = big.size
         val o = CloudOriginals(reader, openRoot, { sizes[it] }, { free }, fetchOf = { _, _ -> big })
-        val source = video(o, id(9)).source as CloudOriginals.VideoSource
+        val source = video(o, id(9)).source
         assertEquals(big.size, source.open())
         fun expected(at: Long, n: Int): ByteArray {
             val i = at / c
@@ -480,7 +481,7 @@ class CloudOriginalsTest {
             val n = source.read(at, buf, 0, 64)
             assertTrue("at $at", n > 0)
             assertArrayEquals("at $at", expected(at, n), buf.copyOf(n))
-            assertTrue("within the memory it may hold at $at: ${source.memoryBytes()}", source.memoryBytes() <= CloudOriginals.MEMORY_CHUNKS.toLong() * c)
+            assertTrue("within the memory it may hold at $at: ${CoreKit.memoryBytes(source)}", CoreKit.memoryBytes(source) <= CloudOriginals.MEMORY_CHUNKS.toLong() * c)
         }
         assertEquals(3, source.read((1L shl 31) - 3, buf, 0, 64))
         assertEquals(-1, source.read(big.size, buf, 0, 64))

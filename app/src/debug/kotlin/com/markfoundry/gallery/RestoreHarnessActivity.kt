@@ -134,7 +134,7 @@ class RestoreHarnessActivity : ComponentActivity() {
             val json = master().let { m -> CloudFormat.openMeta(m, idb, b.copyOf(CloudChunks.HEAD)).also { m.fill(0) } }
             val block = Utf8.strict(json)?.let(CloudEntry::fromJson) ?: throw IOException("the block is not an entry")
             if (block.size != listedSize || block.id != id) throw IOException("the block is another object's")
-            return ChunkedObject(id, idb, header, salt, block.size, block)
+            return HarnessKit.chunkedObject(id, idb, header, salt, block.size, block)
         }
 
         override fun window(obj: ChunkedObject, first: Long, count: Int, sink: (index: Long, plain: ByteArray, length: Int) -> Unit) {
@@ -144,9 +144,9 @@ class RestoreHarnessActivity : ComponentActivity() {
             val kind = CloudFormat.KIND_ORIGINAL
             val last = minOf(obj.chunkCount - 1, first + count - 1)
             val m = master()
-            val key = HarnessKit.objectKey(m, kind, obj.id, obj.salt)
+            val key = HarnessKit.objectKey(m, kind, HarnessKit.idOf(obj), HarnessKit.saltOf(obj))
             m.fill(0)
-            val aad = CloudFormat.aad(obj.header, obj.id)
+            val aad = CloudFormat.aad(HarnessKit.headerOf(obj), HarnessKit.idOf(obj))
             for (i in first..last) {
                 val start = CloudFormat.chunkStart(kind, i)
                 val size = (minOf(obj.objectLength, start + CloudChunks.CHUNK + CloudFormat.TAG) - start).toInt()

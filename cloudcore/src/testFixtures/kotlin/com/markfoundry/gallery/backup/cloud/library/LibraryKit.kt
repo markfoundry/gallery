@@ -3,7 +3,7 @@ package com.markfoundry.gallery.backup.cloud.library
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import java.security.MessageDigest
 
-/** Entries and segments for the library's index tests: made as a backup run makes them, or damaged on purpose. Plain values, no bucket ([LibraryBucket]). */
+/** Entries and segments for the library's index tests: made as a backup run makes them, or damaged on purpose. Plain values, no bucket (the jdk fixtures' `LibraryBucket` puts them in one). */
 object LibraryKit {
     private const val DIGITS = "0123456789abcdef"
 

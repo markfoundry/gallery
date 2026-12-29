@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CoreKit
 import com.markfoundry.gallery.backup.cloud.library.OriginalKit.id
 import com.markfoundry.gallery.backup.cloud.library.OriginalKit.seal
 import com.markfoundry.gallery.net.FakeS3Server.Stored
@@ -149,7 +150,7 @@ class SavedCopiesTest {
         assertEquals(p.size.toLong(), first.source.open())
         // Half of it watched: chunks 0 to 5 (and the window ahead of them) are kept.
         assertArrayEquals(p.copyOf(6 * c), readAll(first.source, 0, 6L * c))
-        waitUntil("the window ahead came") { (first.source as CloudOriginals.VideoSource).fetchIdle() }
+        waitUntil("the window ahead came") { CoreKit.fetchIdle(first.source) }
         first.close()
         val kept = (0L until 13).filter { store.has(id, it) }
         assertTrue("$kept", kept.containsAll((0L until 6).toList()))
@@ -196,7 +197,7 @@ class SavedCopiesTest {
             rig.server.requests.clear()
             assertEquals(1, v.source.read(i * c, ByteArray(1), 0, 1))
         }
-        waitUntil("idle") { (v.source as CloudOriginals.VideoSource).fetchIdle() }
+        waitUntil("idle") { CoreKit.fetchIdle(v.source) }
         v.close()
         for (i in 0L until 10) if (i !in listOf(0L, 1L, 4L)) store.dropChunk(id, i)
         assertEquals(listOf(0L, 1L, 4L), (0L until 10).filter { store.has(id, it) })
@@ -265,7 +266,7 @@ class SavedCopiesTest {
         val v = video(originals(), id)
         v.source.open()
         assertArrayEquals(p.copyOf(2 * c), readAll(v.source, 0, 2L * c))
-        waitUntil("idle") { (v.source as CloudOriginals.VideoSource).fetchIdle() }
+        waitUntil("idle") { CoreKit.fetchIdle(v.source) }
         v.close()
         for (i in 4L until 7) store.dropChunk(id, i)
         val oldHead = dataFile(id).readBytes().copyOf(CloudChunks.HEAD)
@@ -280,7 +281,7 @@ class SavedCopiesTest {
         val w = video(originals(), id)
         w.source.open()
         assertEquals(1, w.source.read(0, ByteArray(1), 0, 1))
-        waitUntil("idle") { (w.source as CloudOriginals.VideoSource).fetchIdle() }
+        waitUntil("idle") { CoreKit.fetchIdle(w.source) }
         for (i in 2L until 7) store.dropChunk(id, i)
         put(1, p)
         assertArrayEquals(p.copyOfRange(3 * c, 4 * c), readAll(w.source, 3L * c, 4L * c))
@@ -306,7 +307,7 @@ class SavedCopiesTest {
         cap = CloudChunks.HEAD + 5L * (c + CloudFormat.TAG)
         val v = video(originals(), ida)
         assertArrayEquals(a, readAll(v.source.also { it.open() }, 0, 4L * c))
-        waitUntil("idle") { (v.source as CloudOriginals.VideoSource).fetchIdle() }
+        waitUntil("idle") { CoreKit.fetchIdle(v.source) }
         // While the video is open a photo that needs the room opens all the same, and is not kept: the video stays.
         assertArrayEquals(b, bytesOf(photo(originals(), idb)))
         assertTrue((0L until 4).all { store.has(ida, it) })
@@ -375,7 +376,7 @@ class SavedCopiesTest {
         sizes[id(9)] = big.size
         cap = 24L * c
         val o = CloudOriginals(reader, openRoot, { sizes[it] }, { free }, fetchOf = { _, _ -> big }, store = store)
-        val source = video(o, id(9)).source as CloudOriginals.VideoSource
+        val source = video(o, id(9)).source
         assertEquals(big.size, source.open())
         val buf = ByteArray(64)
         val positions = listOf(0L, (1L shl 31) - 3, 1L shl 31, (1L shl 32) + 50, 3L * (1L shl 30) + 7, big.size - 10, big.size - 1, 5L)
@@ -384,10 +385,10 @@ class SavedCopiesTest {
             val i = at / c
             val within = (at - i * c).toInt()
             assertArrayEquals("at $at", big.plain(i).copyOfRange(within, within + n), buf.copyOf(n))
-            assertTrue("memory at $at: ${source.memoryBytes()}", source.memoryBytes() <= CloudOriginals.MEMORY_CHUNKS.toLong() * c)
+            assertTrue("memory at $at: ${CoreKit.memoryBytes(source)}", CoreKit.memoryBytes(source) <= CloudOriginals.MEMORY_CHUNKS.toLong() * c)
             assertTrue("kept at $at: ${store.saved().bytes}", store.saved().bytes <= cap)
         }
-        waitUntil("idle") { source.fetchIdle() }
+        waitUntil("idle") { CoreKit.fetchIdle(source) }
         // What was kept past 2^32 reads back offline.
         val kept = (4090L..4096L).filter { store.has(id(9), it) }
         assertTrue("$kept", kept.isNotEmpty())
@@ -454,10 +455,10 @@ class SavedCopiesTest {
     fun aWindowThatFinishesWhileItsVideoIsClosedLeavesNoDecryptedChunkInMemory() {
         val id = put(1, plain(3 * c))
         val h = video(originals(s = null), id)
-        val src = h.source as CloudOriginals.VideoSource
+        val src = h.source
         val inWindow = CountDownLatch(1)
         val go = CountDownLatch(1)
-        src.beforeRemember = {
+        CoreKit.beforeRemember(src) {
             inWindow.countDown()
             // The end interrupts the fetching thread: the chunk still comes in after it.
             while (true) {
@@ -473,8 +474,8 @@ class SavedCopiesTest {
         h.close()
         go.countDown()
         reading.join(5_000)
-        waitUntil("the window is over") { src.fetchIdle() }
-        assertEquals("nothing decrypted is left in memory", 0L, src.memoryBytes())
+        waitUntil("the window is over") { CoreKit.fetchIdle(src) }
+        assertEquals("nothing decrypted is left in memory", 0L, CoreKit.memoryBytes(src))
     }
 
     @Test

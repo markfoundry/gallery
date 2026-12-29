@@ -18,7 +18,7 @@ import org.junit.Test
  * The repository vectors (`vectors/repo`, read by the viewer's node tests, the iPhone core and the interop check), made by this app's own format code: a
  * small repository with a fixed master key, recovery code, salts and ids. **It fails when the committed files are not what the code makes now**, so a
  * change to the format cannot drift from the other ports silently. To make them again after a deliberate change:
- * `WRITE_VECTORS=1 ./gradlew :app:testDebugUnitTest --tests '*WebFixturesTest*' --rerun`, then run the other ports' tests.
+ * `WRITE_VECTORS=1 ./gradlew :cloudcore:test --tests '*WebFixturesTest*' --rerun`, then run the other ports' tests.
  */
 class WebFixturesTest {
     private val root = File("../vectors/repo")

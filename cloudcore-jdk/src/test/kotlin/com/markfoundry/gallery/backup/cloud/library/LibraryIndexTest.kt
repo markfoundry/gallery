@@ -2,9 +2,10 @@ package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudRepo
+import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.CoreKit
 import com.markfoundry.gallery.net.FakeS3Server.Fault
 import com.markfoundry.gallery.net.FakeS3Server.Stored
 import java.io.File
@@ -213,20 +214,20 @@ class LibraryIndexTest {
     @Test
     fun moreSegmentsThanAListOfOursCanHaveAreNotReadAndTheListIsNotWhole() {
         // Names of segments with no bytes: none is fetched (no sealed segment is that small).
-        for (n in 1..LibraryIndex.MAX_SEGMENTS + 1_500) rig.server.objects["x/" + LibraryKit.name(n)] = Stored(ByteArray(0), emptyMap())
+        for (n in 1..CoreKit.MAX_SEGMENTS + 1_500) rig.server.objects["x/" + LibraryKit.name(n)] = Stored(ByteArray(0), emptyMap())
         val v = done(visit(index()))
-        assertEquals("every page up to the cap, and no page after it", LibraryIndex.MAX_SEGMENTS / 1000 + 1, lists().size)
+        assertEquals("every page up to the cap, and no page after it", CoreKit.MAX_SEGMENTS / 1000 + 1, lists().size)
         assertEquals("nothing fetched", 0, gets().size)
-        assertEquals("no more names than the cap", LibraryIndex.MAX_SEGMENTS, v.stats.segments)
-        assertEquals("the ones listed, and one more for the rest", LibraryIndex.MAX_SEGMENTS + 1, v.health.unreadable)
+        assertEquals("no more names than the cap", CoreKit.MAX_SEGMENTS, v.stats.segments)
+        assertEquals("the ones listed, and one more for the rest", CoreKit.MAX_SEGMENTS + 1, v.health.unreadable)
     }
 
     @Test
     fun aListingOfMoreObjectsThanAListOfOursCanHaveIsNotReadToItsEnd() {
         fill(2)
-        for (n in 1..LibraryIndex.MAX_LISTED + 1) rig.server.objects["x/stray%06d".format(n)] = Stored(ByteArray(1), emptyMap())
+        for (n in 1..CoreKit.MAX_LISTED + 1) rig.server.objects["x/stray%06d".format(n)] = Stored(ByteArray(1), emptyMap())
         val v = done(visit(index()))
-        assertEquals(LibraryIndex.MAX_LISTED / 1000, lists().size)
+        assertEquals(CoreKit.MAX_LISTED / 1000, lists().size)
         assertFalse("not whole", v.health.complete)
         assertEquals(6, v.rows.size)
     }
@@ -259,7 +260,7 @@ class LibraryIndexTest {
     fun aTokenTooLongToBeOneEndsTheListing() {
         fill(2)
         for (n in 1..1_500) rig.server.objects["x/stray%06d".format(n)] = Stored(ByteArray(1), emptyMap())
-        rig.server.listTokenPadding = 2 * LibraryIndex.MAX_TOKEN
+        rig.server.listTokenPadding = 2 * CoreKit.MAX_TOKEN
         val v = done(visit(index()))
         assertEquals("not sent back", 1, lists().size)
         assertFalse(v.health.complete)
@@ -270,7 +271,7 @@ class LibraryIndexTest {
     fun aListingOfEmptyPagesThatNeverEndsIsCut() {
         rig.server.listEmptyForever = true
         val v = done(visit(index()))
-        assertEquals(LibraryIndex.MAX_LIST_PAGES, lists().size)
+        assertEquals(CoreKit.MAX_LIST_PAGES, lists().size)
         assertFalse(v.health.complete)
         assertEquals(0, v.rows.size)
     }
@@ -705,8 +706,8 @@ class LibraryIndexTest {
     @Test
     fun aCountThatIsReportedOnlyGoesUpWhateverOrderTheLanesFinishIn() {
         val seen = ArrayList<Int>()
-        val c = Climbing(2) { seen += it }
-        for (n in listOf(1, 3, 2, 5, 5, 4, 6)) c.to(n)
+        val c = CoreKit.climbing(2) { seen += it }
+        for (n in listOf(1, 3, 2, 5, 5, 4, 6)) c(n)
         assertEquals(listOf(3, 5, 6), seen)
     }
 

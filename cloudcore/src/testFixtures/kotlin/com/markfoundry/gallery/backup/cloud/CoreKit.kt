@@ -1,11 +1,16 @@
 package com.markfoundry.gallery.backup.cloud
 
+import com.markfoundry.gallery.backup.cloud.library.ChunkSource
+import com.markfoundry.gallery.backup.cloud.library.Climbing
+import com.markfoundry.gallery.backup.cloud.library.CloudOriginals
+import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
 import org.json.JSONObject
 
 /**
  * What tests outside this module read of the format that stays internal: the raw bytes of a code (to see them wiped), a header made
- * from a fixed salt, the keys of one object, the strict readers of an index line, a segment header and the marker, and two counters of
- * the bucket target. Test fixtures, so a release never holds them.
+ * from a fixed salt, the keys of one object, the strict readers of an index line, a segment header and the marker, two counters of
+ * the bucket target, the library index's caps and parse count, and what a video's source holds. Test fixtures, so a release never
+ * holds them.
  */
 object CoreKit {
     /** The raw bytes behind [code]: tests check they are in use during a run and zeroed after it. */
@@ -44,4 +49,27 @@ object CoreKit {
 
     /** The format's own SHA-256 in hex. */
     fun sha256Hex(data: ByteArray, off: Int = 0, len: Int = data.size): String = com.markfoundry.gallery.backup.cloud.sha256Hex(data, off, len)
+
+    /** The library index's caps on a listing ([LibraryIndex.MAX_SEGMENTS] and the three after it): tests fill a bucket to each, and past it. */
+    const val MAX_SEGMENTS = LibraryIndex.MAX_SEGMENTS
+    const val MAX_LISTED = LibraryIndex.MAX_LISTED
+    const val MAX_LIST_PAGES = LibraryIndex.MAX_LIST_PAGES
+    const val MAX_TOKEN = LibraryIndex.MAX_TOKEN
+
+    /** [LibraryIndex.segmentsParsed]: the segments [index] has parsed so far (a look-up opens each one once). */
+    fun segmentsParsed(index: LibraryIndex): Int = index.segmentsParsed
+
+    /** A [Climbing] count as a function: a number is reported only when it is higher than the last one reported. */
+    fun climbing(last: Int, report: (Int) -> Unit): (Int) -> Unit = Climbing(last, report)::to
+
+    /** A video's source ([CloudOriginals.VideoSource]) has no window in flight. */
+    fun fetchIdle(video: ChunkSource): Boolean = (video as CloudOriginals.VideoSource).fetchIdle()
+
+    /** The decrypted chunks a video's source holds in memory now, in bytes. */
+    fun memoryBytes(video: ChunkSource): Long = (video as CloudOriginals.VideoSource).memoryBytes()
+
+    /** Runs [hook] in a video's source just before it keeps a window it fetched (a test closes the video there). */
+    fun beforeRemember(video: ChunkSource, hook: () -> Unit) {
+        (video as CloudOriginals.VideoSource).beforeRemember = hook
+    }
 }

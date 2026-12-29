@@ -1,7 +1,7 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// The cloud backup core: format, keys, ids, the bucket client and the engines. Plain JVM: no Android, no socket. It builds calls; the
-// host sends them (cloudcore-jdk on the phone).
+// The cloud backup core: format, keys, ids, the bucket client, the engines and the cloud library. Plain JVM: no Android, no socket. It
+// builds calls; the host sends them (cloudcore-jdk on the phone).
 plugins {
     `java-library`
     // Helpers the tests of this module, of cloudcore-jdk and of a host app share (a recording log, accessors). Never in a release build.
@@ -22,6 +22,9 @@ kotlin {
 }
 
 dependencies {
+    // The library's reads are suspending and its state is a StateFlow (CloudLibraryApi), so a host builds on the same coroutines. The
+    // -jvm coordinate: the plain one is not in the offline cache; the app resolves the same version.
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2")
     // Android has org.json built in; a plain JVM host adds the jar itself. Not shipped by this module.
     compileOnly("org.json:json:20240303")
     // Compile only, like the main code: a debug build that takes the fixtures uses the platform's org.json, and tests add the jar.

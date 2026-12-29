@@ -231,7 +231,7 @@ object CloudChunks {
      * An answer that may be read: a `206`, a `Content-Range` of exactly `[from, to]` of [total], and exactly that many bytes. The same range of another
      * total is an object of another length than the list says (damage); anything else is an answer that cannot be used.
      */
-    internal fun check(answer: RangedAnswer, from: Long, to: Long, total: Long) {
+    fun check(answer: RangedAnswer, from: Long, to: Long, total: Long) {
         if (answer.status != 206) throw ChunkRefused(OpenWhy.BAD_ANSWERS, "not a 206")
         val range = answer.contentRange
         if (!contentRangeIs(range, from, to, total)) {
@@ -245,7 +245,7 @@ object CloudChunks {
     }
 
     /** One ranged read: a 416 (nothing of the range is there) is an object shorter than the list says; a body longer than asked is refused unread. */
-    internal fun ask(fetch: RangeFetch, from: Long, to: Long): RangedAnswer = try {
+    fun ask(fetch: RangeFetch, from: Long, to: Long): RangedAnswer = try {
         fetch.fetch(from, to)
     } catch (e: S3Error) {
         when {
