@@ -523,8 +523,12 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
 
 The pure part of `net/` (`SigV4` with `BucketCredentials`, `NetError`, `BucketEndpoint`, `ShareAddress`, the transport and door
 interfaces) is built in the package module `cloudcore/` (same Kotlin package, `cloudcore/src/main/kotlin/com/markfoundry/gallery/net/`),
-with its tests. That module opens no socket: `NoNetworkInCoreTest` fails if its sources name a class `NetworkOnlyInNetTest` forbids, and
-the app's guards that read every source (network, brand, privacy claims, log, spelling) read it too. Only the transport opens a connection.
+with its tests. So is the format layer (`CloudFormat`, `CloudEntry`, `CloudCode`, `ContentIds`, `StrictJson`, `Utf8`, the cloud copy
+of AES-GCM, HKDF and random bytes, `Fingerprint`, `SecretWrap`, `CoreLog`, in `backup/cloud/`) and the Vault's `RecoveryCode` (`vault/`).
+Its test fixtures (`CoreKit`, `HarnessKit`, `RecordingLog`) reach debug builds and tests only, never a release: `CoreFixturesGuardTest`
+keeps them out of the app's main code. That module opens no socket: `NoNetworkInCoreTest` fails if its sources or fixtures name a class
+`NetworkOnlyInNetTest` forbids, and the app's guards that read every source (network, brand, privacy claims, log, spelling) read it too.
+Only the transport opens a connection.
 
 ## 11. Limits of version 1, and what is phase 2
 
