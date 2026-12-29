@@ -1,27 +1,172 @@
-//! Kotlin `RestoreJob` and `RestoreSession`: the restore screen's and the worker's object. Plain, `Send + Sync`.
-#![allow(unused_variables, dead_code)]
+//! Kotlin `RestoreJob`, `RestoreSession`, `RestoreFacts` and `Chosen`, and the restore half of `CloudLibraryApi`
+//! (`RestoreState`, `RestoreCheck`): the restore screen's and the worker's object. Plain, `Send + Sync`.
+//!
+//! The queue's own operations need no key and no network (the card works without either): they read the queue whatever
+//! its stamp and keep the file's own stamp on a save. A run goes over a `RestoreSession` (the bucket, its list and the id a
+//! backup gives a library file, under the destination's stamp). One run at a time is the host's to keep; a run never goes
+//! while a backup does (the engine's `Running` flag).
 
 use crate::cancel::Cancel;
 use crate::entry::CloudEntry;
-use crate::error::{CloudWhy, RestoreRefusal, RestoreStatus};
+use crate::error::{CloudWhy, RestoreRefusal, RestoreStatus, RestoreWhy};
+use crate::library::rows::LibraryRows;
 use crate::library::visit::LibraryHost;
+use crate::ports::{BackupSource, Ledger, Log, PhoneSide, PortError};
 use crate::repository::Repository;
+use crate::restore::engine::{BucketReader, LedgerOf, RestoreEngine, RestoreList, RestoreStops, RestoreWatch, Running, RESERVE_BYTES};
+use crate::restore::queue::{QueueError, RestoreQueueFile};
+use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Kotlin `RestoreState`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Counts only, never a name (Kotlin `RestoreState`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RestoreState {
     pub status: RestoreStatus,
     pub total: u32,
-    pub done: u32,
-    pub failed: u32,
-    pub bytes_left: u64,
+    pub restored: u32,
+    /// Already on this phone, checked by content (left out).
+    pub already_here: u32,
+    /// Found in the phone's Trash (left out).
+    pub in_trash: u32,
+    pub failed: HashMap<RestoreWhy, u32>,
+    /// The failed items ("Show them").
+    pub failed_ids: Vec<String>,
+    pub bytes_total: u64,
+    pub bytes_done: u64,
+    /// For `RestoreStatus::NoRoom`: free space the next file still needs.
+    pub need_bytes: u64,
+    /// For `RestoreStatus::Refused`.
+    pub refused: Option<CloudWhy>,
+    /// Mobile data was allowed for this restore.
+    pub allow_metered: bool,
+    /// Of `restored`: the phone did not let the file's own date be set.
+    pub dates_not_kept: u32,
+}
+
+impl RestoreState {
+    pub fn failed_count(&self) -> u32 {
+        self.failed.values().sum()
+    }
+
+    /// Items not looked at yet.
+    pub fn left(&self) -> u32 {
+        self.total.saturating_sub(self.restored + self.already_here + self.in_trash + self.failed_count())
+    }
+}
+
+/// The restore sheet's facts for the items chosen (Kotlin `RestoreCheck`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RestoreCheck {
+    pub photos: u32,
+    pub videos: u32,
+    /// What the items weigh (what the restore needs on the phone and fetches).
+    pub bytes: u64,
+    pub free_bytes: u64,
+    /// Already known to be on this phone (the cheap checks).
+    pub already_here: u32,
+    /// Most urgent first.
+    pub refusals: Vec<RestoreRefusal>,
+}
+
+impl RestoreCheck {
+    pub fn count(&self) -> u32 {
+        self.photos + self.videos
+    }
+
+    pub fn allowed(&self) -> bool {
+        self.refusals.is_empty() && self.count() > 0
+    }
+}
+
+/// One file chosen for a restore, as the sheet counts it (Kotlin `Chosen`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chosen {
+    pub id: String,
+    pub size: u64,
+    pub video: bool,
+    pub on_phone: bool,
+}
+
+/// What the sheet's refusals are made of, read from the phone (Kotlin `RestoreFacts`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestoreFacts {
+    pub sees_everything: bool,
+    pub reads_originals: bool,
+    pub free_bytes: u64,
+    /// Backup work is running or queued: no backup is dropped for a restore.
+    pub backup_active: bool,
+    /// A queue that has not ended is here, or its work is.
+    pub restore_queued: bool,
+}
+
+impl RestoreFacts {
+    /// The files of `ids` (each once, in order): from `rows` when they hold the id, else from `details`; an id neither
+    /// knows is left out.
+    pub fn chosen(ids: &[String], rows: Option<&LibraryRows>, details: &dyn Fn(&str) -> Option<CloudEntry>) -> Vec<Chosen> {
+        let mut seen = std::collections::HashSet::new();
+        ids.iter()
+            .filter(|id| seen.insert(id.as_str()))
+            .filter_map(|id| {
+                let row = rows.and_then(|r| r.rows.iter().find(|row| &row.entry.id == id));
+                match row {
+                    Some(r) => Some(Chosen {
+                        id: id.clone(),
+                        size: r.entry.size,
+                        video: r.entry.mime.starts_with("video/"),
+                        on_phone: matches!(r.on_phone, crate::library::rows::PhonePlace::Here { .. }),
+                    }),
+                    None => details(id).map(|e| Chosen { id: e.id.clone(), size: e.size, video: e.mime.starts_with("video/"), on_phone: false }),
+                }
+            })
+            .collect()
+    }
+
+    /// The sheet's facts for `chosen`, refusals most urgent first. What is known to be on this phone is counted in
+    /// `already_here` and left out of the bytes. Room: the other files plus the reserve the run leaves free.
+    pub fn check(chosen: &[Chosen], f: &RestoreFacts) -> RestoreCheck {
+        let bytes: u64 = chosen.iter().map(|c| if c.on_phone { 0 } else { c.size }).sum();
+        let mut refusals = Vec::new();
+        if !f.sees_everything {
+            refusals.push(RestoreRefusal::PartialAccess);
+        }
+        if !f.reads_originals {
+            refusals.push(RestoreRefusal::NoLocationAccess);
+        }
+        if bytes.saturating_add(RESERVE_BYTES) > f.free_bytes {
+            refusals.push(RestoreRefusal::NoRoom);
+        }
+        if f.backup_active {
+            refusals.push(RestoreRefusal::BackupRunning);
+        }
+        if f.restore_queued {
+            refusals.push(RestoreRefusal::RestoreRunning);
+        }
+        let videos = chosen.iter().filter(|c| c.video).count() as u32;
+        RestoreCheck {
+            photos: chosen.len() as u32 - videos,
+            videos,
+            bytes,
+            free_bytes: f.free_bytes,
+            already_here: chosen.iter().filter(|c| c.on_phone).count() as u32,
+            refusals,
+        }
+    }
+}
+
+/// What one run reads from: the bucket, its list and the id a backup gives a library file, under the destination's stamp.
+pub struct RestoreSession {
+    pub stamp: String,
+    pub target_id: String,
+    pub bucket: Arc<dyn BucketReader>,
+    pub list: Arc<dyn RestoreList>,
+    pub id_of: Arc<dyn Fn(&BackupSource) -> String + Send + Sync>,
 }
 
 /// Kotlin `RestoreJob.Run`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RestoreRun {
     Ended(RestoreState),
+    /// `None`: the saved files could not be read now (a pause, not a refusal).
     Cannot(Option<CloudWhy>),
     NoQueue,
 }
@@ -33,21 +178,119 @@ pub struct RestoreJob {
 }
 
 impl RestoreJob {
-    /// Checks the phone can take `entries`, then queues them.
-    pub fn queue(&self, entries: Vec<CloudEntry>, allow_metered: bool) -> Result<RestoreState, RestoreRefusal> {
-        todo!("S5: RestoreJob.queue")
+    fn keyless(&self) -> RestoreQueueFile {
+        RestoreQueueFile::new(self.repo.host.keep.clone(), None)
     }
 
-    /// One pass of the worker.
-    pub fn run(&self) -> RestoreRun {
-        todo!("S5: RestoreJob.run")
+    fn of(&self, session: &RestoreSession) -> RestoreQueueFile {
+        RestoreQueueFile::new(self.repo.host.keep.clone(), Some(session.stamp.clone()))
     }
 
+    /// The queue as saved, whatever its stamp; `None`: none.
     pub fn state(&self) -> Option<RestoreState> {
-        todo!("S5: RestoreJob.state")
+        self.keyless().load().map(|q| q.state())
     }
 
-    pub fn clear(&self) {
-        todo!("S5: RestoreJob.clear")
+    /// The user's Stop: what is done stays done.
+    pub fn stop(&self) -> Result<Option<RestoreState>, QueueError> {
+        Ok(self.keyless().stop()?.map(|q| q.state()))
     }
+
+    /// Continue after a pause, a stop, no room or a refusal (the host starts the run).
+    pub fn continue_now(&self) -> Result<Option<RestoreState>, QueueError> {
+        Ok(self.keyless().continue_now()?.map(|q| q.state()))
+    }
+
+    /// Try again: the failed items only are going again.
+    pub fn retry_failed(&self) -> Result<Option<RestoreState>, QueueError> {
+        Ok(self.keyless().retry_failed()?.map(|q| q.state()))
+    }
+
+    /// A run that did not go on: a queue still going waits for Continue with `status`.
+    pub fn pause(&self, status: RestoreStatus, refused: Option<CloudWhy>) -> Result<Option<RestoreState>, QueueError> {
+        Ok(self.keyless().pause(status, refused)?.map(|q| q.state()))
+    }
+
+    /// Forgets the queue: every hidden row it names first (the phone deletes only a hidden row of this app), then the file.
+    /// Call with no run going.
+    pub fn clear(&self) -> Result<(), PortError> {
+        forget_queue(&self.keyless(), self.parts.phone.as_ref())
+    }
+
+    /// The queue of `session`'s stamp, or `None`: none, or one another destination left.
+    pub fn queue_of(&self, session: &RestoreSession) -> Option<RestoreState> {
+        self.of(session).load().map(|q| q.state())
+    }
+
+    /// A new queue of `items` (object id and size, the user's order) for `session`'s stamp, going. A queue another
+    /// destination left is forgotten first. `None`: a queue of this destination that has not ended is here.
+    pub fn begin_in(&self, session: &RestoreSession, items: &[(String, u64)], allow_metered: bool) -> Result<Option<RestoreState>, QueueError> {
+        if self.keyless().load().is_some() && self.of(session).load().is_none() {
+            self.clear().map_err(QueueError::Port)?;
+        }
+        Ok(self.of(session).begin(items, allow_metered)?.map(|q| q.state()))
+    }
+
+    /// The sheet's numbers and refusals for `chosen`: the phone's access and free space, then `backup_active` and whether a
+    /// restore is queued (a queue that has not ended, or `restore_work_active`), read in that order.
+    pub fn check(&self, chosen: &[Chosen], backup_active: bool, restore_work_active: bool) -> RestoreCheck {
+        let p = &self.parts.phone;
+        let facts = RestoreFacts {
+            sees_everything: p.sees_everything(),
+            reads_originals: p.reads_originals(),
+            free_bytes: p.free_bytes(),
+            backup_active,
+            restore_queued: self.state().is_some_and(|s| s.status != RestoreStatus::Done) || restore_work_active,
+        };
+        RestoreFacts::check(chosen, &facts)
+    }
+
+    /// One engine run of `session`'s queue to the phone, recording in the ledger of its destination. With no queue of that
+    /// stamp this answers an empty `RestoreState`.
+    pub fn run_in(&self, session: &RestoreSession, running: Arc<dyn Running>, stop: Arc<dyn RestoreStops>, watch: Option<Arc<dyn RestoreWatch>>) -> RestoreState {
+        let ledger: Arc<dyn Ledger> = self.parts.ledger.clone();
+        let log: Arc<dyn Log> = self.repo.host.log.clone();
+        let clock = self.repo.host.clock.clone();
+        RestoreEngine {
+            queue: self.of(session),
+            bucket: session.bucket.clone(),
+            phone: self.parts.phone.clone(),
+            ledger: Arc::new(LedgerOf { ledger, target_id: session.target_id.clone() }),
+            list: session.list.clone(),
+            id_of: session.id_of.clone(),
+            stop,
+            running,
+            now: Arc::new(move || clock.now_ms()),
+            watch,
+            window: crate::restore::engine::PHOTO_WINDOW,
+            sync_every: crate::restore::engine::SYNC_EVERY,
+            log,
+        }
+        .run()
+    }
+
+    /// One run over `session` (`None`: the destination cannot be read now, `why` says if it refused). When it cannot be
+    /// read, a queue still going waits for Continue: refused with the reason, or paused by the system when there is none.
+    pub fn run_over(&self, session: Result<RestoreSession, Option<CloudWhy>>, running: Arc<dyn Running>, stop: Arc<dyn RestoreStops>, watch: Option<Arc<dyn RestoreWatch>>) -> RestoreRun {
+        match session {
+            Err(why) => {
+                let status = if why.is_none() { RestoreStatus::PausedSystem } else { RestoreStatus::Refused };
+                // A save that fails leaves the queue as it was: the next look or run settles it.
+                let _ = self.pause(status, why);
+                RestoreRun::Cannot(why)
+            }
+            Ok(s) if self.queue_of(&s).is_none() => RestoreRun::NoQueue,
+            Ok(s) => RestoreRun::Ended(self.run_in(&s, running, stop, watch)),
+        }
+    }
+}
+
+/// The queue forgotten, whatever its stamp: first every hidden row it names, then the file. Clear, a new queue of another
+/// destination and Stop using share it.
+pub fn forget_queue(queue: &RestoreQueueFile, phone: &dyn PhoneSide) -> Result<(), PortError> {
+    for uri in queue.uris() {
+        // Not a hidden row of this app any more (published, gone, another app's): it is not touched.
+        let _ = phone.delete(uri);
+    }
+    queue.delete()
 }
