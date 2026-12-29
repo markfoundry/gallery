@@ -204,12 +204,19 @@ As landed (feat/rust-s5):
     the policy.
   - The owner token is named "claim" everywhere.
 
+- Link making end to end:
+  - `share::session` holds `ShareTools::of(repo, reader)` (Kotlin `Repository.reader`'s share half, built from `ready()` and
+    `client()`) and `SessionShareBucket`, the creator's bucket over a session.
+  - A run's header reads go through a client of their own (`CloudReader::new_reads`), whose `Cancel` the run's is chained
+    to (`Cancel::chain`).
+  - `LibraryVisit::make` (a minimal hook in S4's file: `LibraryParts::make` with a default) delegates to
+    `share::session::make`, which lists the made link.
+- Owner decisions (04:00): the PhoneSide changes, `PausedSystem` for a ledger write error and the plain bools of
+  `RestoreJob::check` are accepted. `share/org_json.rs` keeps Android's behaviour: U+2028 and U+2029 are written as they are,
+  not escaped (S2's entry writer escapes them; every reader takes either spelling).
+
 Not ported (S5):
 
-- The `ShareBucket` adapter, and so link making end to end:
-  - Kotlin makes links in `LibraryVisit.make` with `ShareTools` from `Repository.reader`; neither exists in Rust yet (S4, S2).
-  - The creator's per-run `Cancel` must end a reads client of its own, and `Cancel::watch` takes only Doors.
-- `RestoreThenBackupTest` and `DuplicateOnThisPhoneTest`: they need S3's backup over the same fake phone.
 - `LibraryRestoreListTest`: S4's list.
 - The ledger-read failure cases of `PhoneCopiesTest`: `Ledger::records` cannot fail.
 - The gateway's 30 s deadline and the JDK socket tests: the socket is the host's.
