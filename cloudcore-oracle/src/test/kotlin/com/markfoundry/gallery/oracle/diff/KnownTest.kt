@@ -27,7 +27,7 @@ class KnownTest {
     }
 
     @Test
-    fun presignCodeAndKeyObjectClassesNeedTheirOwnInputAndAnswers() {
+    fun presignAndCodeClassesNeedTheirOwnInputAndAnswers() {
         val p = Gen(5).fixedPresignCases().associateBy { it.label }
         val same = "Presigned(url=x, signature=${"a".repeat(64)})"
         val other = "Presigned(url=x, signature=${"b".repeat(64)})"
@@ -37,15 +37,11 @@ class KnownTest {
         assertNull(Known.presign(p.getValue("host with spaces around"), same, other))
         assertEquals("S4", Known.presign(p.getValue("date with a letter"), same, "refused (Refused)")?.substringBefore(' '))
 
-        assertEquals("C1", Known.code("\r\nabc\r\n", Verdict.CHECKSUM, Verdict.VAULT)?.substringBefore(' '))
-        assertNull(Known.code("abc", Verdict.CHECKSUM, Verdict.VAULT))
+        // C1 (a Vault code with a CR) is fixed in Rust: the same answers are a difference again.
+        assertNull(Known.code("\r\nabc\r\n", Verdict.CHECKSUM, Verdict.VAULT))
         assertEquals("C2", Known.code("ab\ud800c", "char:U+D800", "refused (MalformedInputException)")?.substringBefore(' '))
         assertNull(Known.code("ab😀c", "char:U+D83D", "refused (MalformedInputException)"))
         assertEquals("C3", Known.code("ab😀c", "char:U+D83D", "char:U+1F600")?.substringBefore(' '))
         assertNull(Known.code("abc", "char:U+0041", "char:U+0042"))
-
-        assertEquals("K1", Known.keyObject(true, "0".repeat(64), "refused (Damaged)")?.substringBefore(' '))
-        assertNull(Known.keyObject(false, "0".repeat(64), "refused (Damaged)"))
-        assertNull(Known.keyObject(true, "1".repeat(64), "refused (Damaged)"))
     }
 }

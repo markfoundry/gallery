@@ -1,9 +1,17 @@
 package com.markfoundry.gallery.oracle.diff
 
 /**
- * Differences already reported (coord-8 STATUS 02:42, tmp/progress.md) and waiting for a decision by the Rust or wrapper builders. Each class
- * is a narrow test of the INPUT (and, where it helps, of the two answers): a case that also differs for another reason still matches, but
- * one that does not have the odd input is never hidden. The run counts them apart; the gate before the phone needs them settled.
+ * Differences reported (coord-8 STATUS) and settled by the rule that the Kotlin code is the reference for anything the app sends or
+ * receives. Each class is a narrow test of the INPUT (and, where it helps, of the two answers): a case that also differs for another
+ * reason still matches, but one that does not have the odd input is never hidden. The run counts them apart.
+ *
+ * - S1 to S5 (signing): on input no app path signs (S3Client signs Range digits, a fixed Content-Type and a base64url tag, a host
+ *   BucketEndpoint.host has checked, dates from fixed formatters). **Kotlin answer is the specification**; Rust is left as it is.
+ * - C2, C3 (a typed code at the bridge): reachable by pasting; not a Rust answer but the raw bindings' (UniFFI cannot lower an ill-formed
+ *   string; Rust names a whole character where Kotlin's BadCharacter holds one UTF-16 unit). The Kotlin wrapper answers both as Kotlin
+ *   does: the characters are checked in Kotlin before the call, so only alphabet text crosses.
+ * - Fixed in Rust, so no longer a class here (a return shows as a difference): C1, a Vault code with a CR (rust/core code::parse), and
+ *   K1, a key object holding 32 zero bytes (rust/ffi open_key_object returns them as Kotlin's unwrapMaster does).
  */
 object Known {
     /** Rust's `str::trim` (Unicode White_Space). Kotlin's `String.trim()` uses `Char.isWhitespace` instead. */
@@ -27,29 +35,25 @@ object Known {
     private fun kotlinDate(d: String) = d.length == 16 && d[8] == 'T' && d.endsWith("Z")
 
     fun sign(c: SignCase): String? = when {
-        c.headers.any { it.second.trim() != rustTrim(it.second) } -> "S1 header value trim set (Kotlin trims U+001C..U+001F, Rust U+0085)"
-        names(c).any { it.lowercase() != asciiLower(it) } -> "S2 non-ASCII capital in a header name (Kotlin Unicode lowercase, Rust ASCII)"
-        names(c).map { it.lowercase() }.distinct().let { n -> n.sorted() != n.sortedWith(::utf8Order) } -> "S3 header names sorted by UTF-16 (Kotlin) or by bytes (Rust)"
-        kotlinDate(c.date) && !digitsDate(c.date) -> "S4 a date with a non-digit (Kotlin signs it, Rust refuses)"
+        c.headers.any { it.second.trim() != rustTrim(it.second) } -> "S1 header value trim set (Kotlin trims U+001C..U+001F, Rust U+0085): Kotlin answer is the specification"
+        names(c).any { it.lowercase() != asciiLower(it) } -> "S2 non-ASCII capital in a header name (Kotlin Unicode lowercase, Rust ASCII): Kotlin answer is the specification"
+        names(c).map { it.lowercase() }.distinct().let { n -> n.sorted() != n.sortedWith(::utf8Order) } -> "S3 header names sorted by UTF-16 (Kotlin) or by bytes (Rust): Kotlin answer is the specification"
+        kotlinDate(c.date) && !digitsDate(c.date) -> "S4 a date with a non-digit (Kotlin signs it, Rust refuses): Kotlin answer is the specification"
         else -> null
     }
 
     private fun signatureOf(shown: String) = Regex("signature=([0-9a-f]{64})").find(shown)?.groupValues?.get(1)
 
     fun presign(c: PresignCase, oracle: String, subject: String): String? = when {
-        kotlinDate(c.date) && !digitsDate(c.date) -> "S4 a date with a non-digit (Kotlin signs it, Rust refuses)"
-        c.host != c.host.trim() && signatureOf(oracle) != null && signatureOf(oracle) == signatureOf(subject) -> "S5 presigned URL keeps (Kotlin) or trims (Rust) spaces around the host"
+        kotlinDate(c.date) && !digitsDate(c.date) -> "S4 a date with a non-digit (Kotlin signs it, Rust refuses): Kotlin answer is the specification"
+        c.host != c.host.trim() && signatureOf(oracle) != null && signatureOf(oracle) == signatureOf(subject) -> "S5 presigned URL keeps (Kotlin) or trims (Rust) spaces around the host: Kotlin answer is the specification"
         else -> null
     }
 
     fun code(typed: String, oracle: String, subject: String): String? = when {
-        '\r' in typed && oracle == Verdict.CHECKSUM && subject == Verdict.VAULT -> "C1 a Vault code with a CR: Kotlin BadChecksum, Rust VaultCode"
         typed.indices.any { i -> typed[i].isSurrogate() && !(typed[i].isHighSurrogate() && i + 1 < typed.length && typed[i + 1].isLowSurrogate()) && !(typed[i].isLowSurrogate() && i > 0 && typed[i - 1].isHighSurrogate()) } &&
-            subject.startsWith("refused") -> "C2 a lone surrogate in a typed code cannot cross UniFFI (Kotlin answers BadCharacter)"
-        Regex("char:U\\+D[89AB][0-9A-F]{2}").matches(oracle) && Regex("char:U\\+[0-9A-F]{5,6}").matches(subject) -> "C3 a bad character outside the BMP: Kotlin names its first UTF-16 unit, Rust the character"
+            subject.startsWith("refused") -> "C2 a lone surrogate in a typed code cannot cross UniFFI (Kotlin answers BadCharacter): the wrapper answers it"
+        Regex("char:U\\+D[89AB][0-9A-F]{2}").matches(oracle) && Regex("char:U\\+[0-9A-F]{5,6}").matches(subject) -> "C3 a bad character outside the BMP: Kotlin names its first UTF-16 unit, Rust the character: the wrapper answers it"
         else -> null
     }
-
-    fun keyObject(zeroM: Boolean, oracle: String, subject: String): String? =
-        if (zeroM && subject.startsWith("refused") && oracle.trim('0').isEmpty()) "K1 a key object holding 32 zero bytes: Kotlin's unwrapMaster returns it, Rust refuses (Kotlin checks CloudRepo.usable at its callers)" else null
 }

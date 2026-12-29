@@ -245,7 +245,7 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
                 }
                 val k = Oracle.seal(SealCase(4, code, ByteArray(32), plain, null, g.salt(), intArrayOf(plain.size), ""), null)
                 val zeroM = plain.size == 33 && plain.drop(1).all { it == 0.toByte() }
-                compare(report, "key object", g.seed, i, { "key object of ${plain.size} bytes, version ${plain[0]}, zero M $zeroM" }, outcome { hex(Oracle.openKeyObject(code, k)) }, outcome { hex(s.openKeyObject(code, k)) }) { o, t -> Known.keyObject(zeroM, o, t) }
+                compare(report, "key object", g.seed, i, { "key object of ${plain.size} bytes, version ${plain[0]}, zero M $zeroM" }, outcome { hex(Oracle.openKeyObject(code, k)) }, outcome { hex(s.openKeyObject(code, k)) })
             }
         }
     }
@@ -253,6 +253,9 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
     private fun recovery(code: ByteArray): RecoveryCode = RecoveryCode::class.java.getDeclaredConstructor(ByteArray::class.java).apply { isAccessible = true }.newInstance(code)
 
     private fun codes(s: Codes, g: Gen, report: Report) {
+        g.fixedTypedCodes(Oracle.format(g.bytes(16)), recovery(g.bytes(16)).text).forEachIndexed { i, typed ->
+            compare(report, "code parse (fixed)", g.seed, i, { "typed ${escape(typed)}" }, outcome { Oracle.parse(typed) }, outcome { s.parse(typed) }) { o, t -> Known.code(typed, o, t) }
+        }
         for (i in 0 until perFunction) {
             val code = g.bytes(16)
             val text = Oracle.format(code)

@@ -250,6 +250,16 @@ class Gen(val seed: Long) {
 
     // ---- codes ----
 
+    /** The typed codes every run checks, whatever the seed: each edge of the known classes and their neighbours. */
+    fun fixedTypedCodes(code: String, vault: String): List<String> {
+        val bare = vault.lowercase().replace("-", "")
+        return listOf(
+            " \r\n$bare\r\n", " \n$bare\n", "$bare\r", vault.replace("-", "\r"), code.replace("-", "\r\n"),
+            code.replaceRange(5, 5, "\ud800"), code.replaceRange(5, 5, "\udc00"), code.replaceRange(5, 5, "😀"), code.replaceRange(5, 5, "ı"),
+            "😀" + code, code + "\ud83d",
+        )
+    }
+
     /** A code as typed: lower case, separators a paste brings, look-alikes, a dropped, added, swapped or changed character, a Vault code, odd characters. */
     fun typedCode(code: String, vault: String): String {
         var t = if (chance(0.15)) vault else code
