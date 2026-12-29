@@ -624,10 +624,10 @@ private fun BackupPage(
                         if (isCloud) {
                             "Photos and videos are encrypted on this phone, then sent on an unmetered network (usually Wi-Fi) to the bucket you chose, and only while you allow it. " +
                                 "${CloudText.WHAT_GOES_WITH_THEM} ${CloudText.WHAT_READING_SHOWS} Neither backup deletes anything from the phone, and this one never deletes anything from the bucket. " +
-                                "Taking backed-up photos off the phone is a separate step, Library > Cleanup > Free up space, which works with a drive backup for now."
+                                "Taking backed-up photos off the phone is a separate step, Utilities > Cleanup > Free up space, which works with a drive backup for now."
                         } else {
                             "Backup copies go only to the folder, drive or bucket you choose. Nothing is sent anywhere else. " +
-                                "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step for drive backups, Library > Cleanup > Free up space, " +
+                                "Neither backup deletes anything from the phone. Taking backed-up photos off the phone is a separate step for drive backups, Utilities > Cleanup > Free up space, " +
                                 "which you start yourself and which moves them to Trash first."
                         },
                         style = MaterialTheme.typography.bodySmall,

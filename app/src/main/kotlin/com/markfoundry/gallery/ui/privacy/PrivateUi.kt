@@ -87,7 +87,7 @@ fun PrivateFoldersRows(ctx: PageContext, flash: Boolean, onOpenVault: (() -> Uni
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
         if (keys.isEmpty()) {
             RowSurface(segmentShape(0, 1), highlight = flash) {
-                RowContent("No folder is blurred", "Touch and hold a folder in Library and choose ${PrivateText.ALBUM_ACTION}", icon = Icons.Outlined.BlurOn)
+                RowContent("No folder is blurred", "Touch and hold a folder under Albums and choose ${PrivateText.ALBUM_ACTION}", icon = Icons.Outlined.BlurOn)
             }
         } else {
             // Simple mode hides the registry's own "Blur also in the viewer" row (it is an Advanced setting), so the card
