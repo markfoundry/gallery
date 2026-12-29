@@ -21,7 +21,7 @@ object ShareLinksText {
     const val ROW_SUMMARY = "Links you made from the Cloud library, and your share site"
     const val EMPTY = "No links yet. Links you make in the Cloud library are listed here."
     const val UNREADABLE = "The list of links on this phone cannot be read. Links you made still work until they end."
-    const val NO_KEYS = "The bucket's key is not on this phone, so its links cannot be listed."
+    const val NO_KEYS = "The bucket's key cannot be opened on this phone, so its links cannot be listed."
     const val SITE_ROW = "Share site"
     const val SITE_NONE = "Not set up. A link opens on a site of your own: add its address."
     const val YOUR_LINKS = "Your links"

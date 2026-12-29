@@ -145,7 +145,7 @@ class ShareLinksTextTest {
         assertTrue(libraryRows.contains("item(key = \"cloud-links\")") && libraryRows.contains("onClick = onOpenLinks"))
         assertTrue(page.contains("private const val LIBRARY_ROWS = 3"))
         // Stop using reads the count off the main thread before its question opens, and the question starts with it.
-        assertTrue(page.contains("forgetLinks = ShareLinksText.stopUsingLine(withContext(Dispatchers.IO) { phoneLiveLinks(context) })"))
+        assertTrue(page.contains("forgetLinks = ShareLinksText.stopUsingLine(withContext(Dispatchers.IO) { ShareStores.liveLinks(context) })"))
         assertTrue(page.contains("if (isCloud) forgetLinks + CloudText.forgetDialog("))
     }
 

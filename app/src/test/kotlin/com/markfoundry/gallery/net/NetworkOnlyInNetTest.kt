@@ -220,7 +220,7 @@ class NetworkOnlyInNetTest {
         assertEquals(listOf("backup/cloud/ShareStores.kt"), made.map { it.first })
         assertTrue(made.single().second, "JdkTransport()" in made.single().second)
         val file = code(appSources().first { it.first == made.single().first }.second.readText()).joinToString("\n") { it.second }
-        assertTrue("the policy must be SharePolicy.forSite", "SharePolicy.forSite(" in file)
+        assertTrue("the policy must be SharePolicy.forSite, on the line that builds it", "SharePolicy::forSite" in made.single().second)
         assertFalse("a share request may never take another gateway's policy or a test hook", "HostPolicy" in file || "BucketPolicy" in file || "forLocal" in file)
     }
 

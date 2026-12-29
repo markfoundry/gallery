@@ -88,6 +88,7 @@ import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.backup.SafBackupTarget
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.ShareStores
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
@@ -509,7 +510,7 @@ private fun BackupPage(
                             shape = segmentShape(4 + below, cloudRows),
                             onClick = {
                                 scope.launch {
-                                    forgetLinks = ShareLinksText.stopUsingLine(withContext(Dispatchers.IO) { phoneLiveLinks(context) })
+                                    forgetLinks = ShareLinksText.stopUsingLine(withContext(Dispatchers.IO) { ShareStores.liveLinks(context) })
                                     forget = true
                                 }
                             },

@@ -61,14 +61,6 @@ fun phoneLinksParts(context: Context): LinksParts {
     }
 }
 
-/** Stop using's count of the links made on this phone that still work: 0 without a list, null when it is there and cannot be read. Blocking. */
-fun phoneLiveLinks(context: Context, nowMs: Long = System.currentTimeMillis()): Int? {
-    if (!ShareStores.listFile(context).isFile) return 0
-    return ShareStores.withList(context) { list, _ -> if (list.unreadable()) UNKNOWN else list.liveCount(nowMs) }?.takeIf { it != UNKNOWN }
-}
-
-private const val UNKNOWN = -1
-
 /**
  * Back up photos > Share links (docs/WEB_SHARING.md section 7): the list newest first; Cancel link only for a live tier 2 link of the service consented now
  * ([ShareLinksText.canCancel]), marked cancelled only once the service said 204; Cancel all links, which marks this list's links of that service cancelled;
