@@ -4,26 +4,16 @@
 use gcb_core::json::{self, Value};
 use std::path::PathBuf;
 
-fn repo() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// The shared `vectors/` folder: `GCB_VECTORS`, else the repository's own when it has one.
-pub fn vectors() -> Option<PathBuf> {
-    std::env::var_os("GCB_VECTORS").map(PathBuf::from).or_else(|| Some(repo().join("vectors")).filter(|d| d.is_dir()))
-}
-
-/// The folder of one fixture set (`repo` or `share`, made by WebFixturesTest and WebShareFixturesTest): in `vectors/`, else
-/// where the app kept them before (`web/test/fixtures`). A missing set fails the test: a skipped known answer proves nothing.
-fn set(name: &str) -> PathBuf {
-    let old = repo().join("web/test/fixtures");
-    let dir = match vectors() {
-        Some(v) => v.join(name),
-        None if name == "share" => old.join("share"),
-        None => old,
-    };
-    assert!(dir.join("expected.json").is_file(), "no fixtures at {} (set GCB_VECTORS)", dir.display());
+/// The shared `vectors/` folder (made by the app's Kotlin tests): `GCB_VECTORS`, else the repository's own. A missing folder
+/// fails the test: a skipped known answer proves nothing.
+pub fn vectors() -> PathBuf {
+    let dir = std::env::var_os("GCB_VECTORS").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../vectors"));
+    assert!(dir.join("README.md").is_file(), "no vectors at {} (set GCB_VECTORS)", dir.display());
     dir
+}
+
+fn set(name: &str) -> PathBuf {
+    vectors().join(name)
 }
 
 /// A fixture file: `share/...` from the share set, anything else from the repository set.

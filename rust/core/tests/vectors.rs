@@ -1,5 +1,5 @@
 //! The shared SigV4 and recovery code vectors (`vectors/sigv4/sigv4.json`, `vectors/code/codes.json`, made by the app's
-//! VectorsTest). They live in `vectors/`; a tree without that folder says so on stderr and checks nothing here.
+//! VectorsTest).
 
 mod common;
 
@@ -8,12 +8,8 @@ use gcb_core::json::{self, Value};
 use gcb_core::sigv4::{self, Credentials, Request};
 use gcb_core::{Error, b64, code, hex_array};
 
-fn load(rel: &str) -> Option<Value> {
-    let Some(dir) = common::vectors() else {
-        eprintln!("vectors: no vectors/ folder, {rel} not checked");
-        return None;
-    };
-    Some(json::parse_bytes(&std::fs::read(dir.join(rel)).unwrap_or_else(|_| panic!("{rel} is missing from vectors/"))).unwrap())
+fn load(rel: &str) -> Value {
+    json::parse_bytes(&std::fs::read(common::vectors().join(rel)).unwrap_or_else(|_| panic!("{rel} is missing from vectors/"))).unwrap()
 }
 
 fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
@@ -45,7 +41,7 @@ fn pairs(v: &Value, key: &str) -> Vec<(String, String)> {
 
 #[test]
 fn every_sigv4_vector_signs_to_its_expected_answer() {
-    let Some(v) = load("sigv4/sigv4.json") else { return };
+    let v = load("sigv4/sigv4.json");
     let signers = v.get("signers").unwrap();
     let creds = |c: &Value| {
         let who = signers.get(s(c, &["signer"])).unwrap();
@@ -75,7 +71,7 @@ fn every_sigv4_vector_signs_to_its_expected_answer() {
 
 #[test]
 fn every_recovery_code_vector_reads_as_the_app_reads_it() {
-    let Some(v) = load("code/codes.json") else { return };
+    let v = load("code/codes.json");
     for c in list(&v, "codes") {
         let raw: [u8; 16] = hex_array(s(c, &["raw"])).unwrap();
         assert_eq!(code::format(&raw).as_str(), s(c, &["text"]));

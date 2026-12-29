@@ -25,6 +25,6 @@ at the same version) and `wasm` (`openObject` through wasm-bindgen; it opens, it
 
 Checks, offline once the crates are fetched:
 
-- `cargo test --workspace`: fixtures from `../vectors/` (or `../web/test/fixtures/`); `GCB_VECTORS` points elsewhere.
+- `cargo test --workspace`: the known answers from `../vectors/`; `GCB_VECTORS` points elsewhere.
 - `./check-no-net.sh`: no HTTP, socket, DNS, TLS or file crate in gcb-core's tree.
 - `checks/toolchain.sh`: Android, iOS and wasm release builds, the bindings run from Swift and Kotlin, and the speed on this Mac.
