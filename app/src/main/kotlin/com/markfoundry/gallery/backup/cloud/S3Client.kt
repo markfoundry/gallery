@@ -35,7 +35,8 @@ class S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)
  * be sent). Every key given here is relative to the destination's folder [prefix]. A request that fails for a reason that
  * can pass (a dropped connection, 429, 503 and other 5xx) is tried again up to [maxTries] times with back-off (the
  * `Retry-After` header when the bucket gives one, else 1, 2, 4 ... up to 64 seconds); the waiting is done in slices that
- * look at [stop], and a stop ends it with [InterruptedIOException].
+ * look at [stop], and a stop ends it with [InterruptedIOException]. One client serves every upload of a run at once (docs/CLOUD_BACKUP.md 13.11):
+ * a throttle answer to any of them holds back all of them ([gate]).
  */
 class S3Client(
     private val gateway: BucketGateway,
@@ -45,8 +46,24 @@ class S3Client(
     private val maxTries: Int = 5,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
-    /** When each name was last written by a plain PUT (a few are kept: a thumbnail's PUT sits between two PUTs of one object). */
+    /** When each name was last written by a plain PUT (a few are kept: a thumbnail's PUT sits between two PUTs of one object). Guarded by itself. */
     private val putAt = LinkedHashMap<String, Long>()
+
+    /** When a 429 or a 503 to any request was answered, until when every request waits. */
+    private val gate = ThrottleGate(now)
+
+    /** Set by [halt]: every request ends as a stop does. */
+    @Volatile private var halted = false
+
+    /**
+     * Ends every request of this client as a Stop does (at its next body slice or wait), until called again with false: the run decided to end
+     * (the pacer, the Vault hold, a run-ending answer to another upload) while uploads were in flight. Unlike [cancel] the client works again after.
+     */
+    fun halt(on: Boolean) {
+        halted = on
+    }
+
+    private fun stopped() = halted || stop()
 
     private fun key(name: String) = prefix + name
 
@@ -67,18 +84,22 @@ class S3Client(
         var clockFixed = false
         val tries = if (urgent) 1 else maxTries
         while (true) {
-            if (!urgent && stop()) throw InterruptedIOException("stopped")
+            if (!urgent && stopped()) throw InterruptedIOException("stopped")
+            // A throttle answer to any request of this client holds every request back (an abort is asked once and without waiting).
+            if (!urgent) pause(gate.leftMs())
             attempt++
             var wait = 0L
             // A provider can refuse two quick writes of one name: a second PUT of an object waits until a second has passed since the first.
             val plainPut = call.method == "PUT" && call.query.isEmpty()
-            if (plainPut && !urgent) putAt[call.key ?: ""]?.let { pause(it + MIN_REPUT_MS - now()) }
+            if (plainPut && !urgent) synchronized(putAt) { putAt[call.key ?: ""] }?.let { pause(it + MIN_REPUT_MS - now()) }
             try {
                 val r = gateway.send(call)
                 if (plainPut) {
                     val at = now()
-                    putAt.values.removeAll { at - it > MIN_REPUT_MS }
-                    putAt[call.key ?: ""] = at
+                    synchronized(putAt) {
+                        putAt.values.removeAll { at - it > MIN_REPUT_MS }
+                        putAt[call.key ?: ""] = at
+                    }
                 }
                 val accepted = r.code in 200..299 || (accept404 && r.code == 404)
                 val unfit = if (accepted && verify != null && r.code in 200..299) {
@@ -96,7 +117,7 @@ class S3Client(
                     null
                 }
                 if (accepted && unfit == null) {
-                    failedInARow = 0
+                    failures.set(0)
                     return r
                 }
                 val error = unfit ?: errorOf(r)
@@ -114,15 +135,17 @@ class S3Client(
                 // A bucket that answers (even with a refusal) is reachable; only a request that kept failing counts against it.
                 // (An answer whose checksum is wrong was an answer: it says nothing about the connection.)
                 val counts = error.retryable && error.code != CHECKSUM_MISMATCH
-                if (!counts) failedInARow = 0
+                if (!counts) failures.set(0)
                 if (!error.retryable || attempt >= tries) {
-                    if (counts) failedInARow++
+                    if (counts) failures.incrementAndGet()
                     throw error
                 }
                 wait = maxOf(MIN_REPUT_MS, retryAfterMs(r) ?: backoffMs(attempt))
+                // The bucket asks for less: every request waits, this one too (and as long as another answer asked, if that is longer).
+                if (error.status == 429 || error.status == 503) wait = maxOf(wait, gate.hold(wait))
             } catch (e: NetError) {
                 if (!e.retryable || attempt >= tries) {
-                    if (e.retryable) failedInARow++
+                    if (e.retryable) failures.incrementAndGet()
                     throw e
                 }
                 wait = maxOf(MIN_REPUT_MS, backoffMs(attempt))
@@ -131,9 +154,13 @@ class S3Client(
         }
     }
 
-    /** Requests in a row that failed for a reason that can clear up (a dropped connection, a 5xx) after every try; any answer that is not one resets it. */
-    @Volatile var failedInARow = 0
-        private set
+    /**
+     * Requests in a row that failed for a reason that can clear up (a dropped connection, a 5xx) after every try; any answer that is not one resets it.
+     * "In a row" is across the uploads of a run: an answer to any of them resets it.
+     */
+    val failedInARow: Int get() = failures.get()
+
+    private val failures = java.util.concurrent.atomic.AtomicInteger()
 
     private fun errorOf(r: HttpResponse): S3Error {
         val text = String(r.errorBody, Charsets.UTF_8)
@@ -154,7 +181,7 @@ class S3Client(
         var left = ms
         if (left <= 0) return
         while (left > 0) {
-            if (stop()) throw InterruptedIOException("stopped")
+            if (stopped()) throw InterruptedIOException("stopped")
             val slice = minOf(left, SLICE_MS)
             sleep(slice)
             left -= slice
@@ -165,7 +192,7 @@ class S3Client(
     private fun body(bytes: ByteArray, len: Int = bytes.size) = BucketBody(len.toLong()) { out ->
         var at = 0
         while (at < len) {
-            if (stop()) throw RequestStopped()
+            if (stopped()) throw RequestStopped()
             val n = minOf(SLICE_BYTES, len - at)
             out.write(bytes, at, n)
             at += n
@@ -326,12 +353,14 @@ class S3Client(
         if (etag.length != 32 || !etag.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return
         val md5 = java.security.MessageDigest.getInstance("MD5").also { it.update(bytes, 0, len) }.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) }
         if (etag.equals(md5, ignoreCase = true)) return
-        // What this answer says, to be compared with the next one for the same bytes: the MD5 of what was sent and the ETag that came back.
-        val saw = md5 to etag.lowercase()
-        val again = synchronized(this) { (disputed == saw).also { disputed = saw } }
+        // What this answer says, to be compared with the next one for the same bytes (by their MD5: uploads at once write other bytes in between).
+        val seen = etag.lowercase()
+        val again = synchronized(disputed) {
+            (disputed.put(md5, seen) == seen).also { if (disputed.size > DISPUTES_KEPT) disputed.remove(disputed.keys.first()) }
+        }
         if (again && storedLength() == len.toLong()) {
             etagsComparable = false
-            synchronized(this) { disputed = null }
+            synchronized(disputed) { disputed.clear() }
             // Once, and with nothing of the bucket in it: the run goes on.
             Log.w("S3Client", "checkEtag: the same bytes came back twice with the same ETag, which is not their MD5, and the length is right, so ETags are not compared in this run")
             return
@@ -339,8 +368,11 @@ class S3Client(
         throw S3Error(500, CHECKSUM_MISMATCH)
     }
 
-    /** The last write whose ETag was not the MD5 of its bytes: (the MD5 of what was sent, the ETag that came back), or null. A second write of the same bytes with the same ETag is what shows the provider's ETag is of another form. */
-    private var disputed: Pair<String, String>? = null
+    /**
+     * The last writes whose ETag was not the MD5 of their bytes: the MD5 of what was sent, and the ETag that came back. A second write of the same bytes with the same
+     * ETag is what shows the provider's ETag is of another form. Guarded by itself.
+     */
+    private val disputed = LinkedHashMap<String, String>()
 
     /** False once the provider's ETag was shown not to be an MD5 of what it stored ([checkEtag]): for the rest of this client's life ETags are not compared. */
     @Volatile var etagsComparable = true
@@ -462,6 +494,9 @@ class S3Client(
         private const val SLICE_BYTES = 64 * 1024
         private const val MAX_XML = 8 * 1024 * 1024
         private const val MAX_OBJECT = 64 * 1024 * 1024
+
+        /** Disputed writes remembered at once: more than the uploads that run at once. */
+        private const val DISPUTES_KEPT = 16
 
         fun tag(xml: String, name: String): String? = Regex("<$name>(.*?)</$name>", RegexOption.DOT_MATCHES_ALL).find(xml)?.groupValues?.get(1)
 
