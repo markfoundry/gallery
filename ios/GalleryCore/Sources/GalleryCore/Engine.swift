@@ -72,14 +72,16 @@ public final class BackupEngine {
     private let index: IndexWriter
     private let marker: Int32
     private let repair: MarkerRepair?
+    private let writerClock: () -> Int64?
     var partSize: (Int64) -> Int64? = CloudParts.partSize
     var adoptAtMost = WeeklyCheck.adoptAtMost
 
     /// [marker] is the version of `repo.json` the caller read and accepted before the run (1 or 2), kept as the format this device has seen. With [repair]
-    /// the run repairs the marker itself, after its index read and before any other write (docs/CLOUD_DELETE.md section 4).
+    /// the run repairs the marker itself, after its index read and before any other write (docs/CLOUD_DELETE.md section 4). [writerClock] is the bucket clock
+    /// (section 2.1, `S3Client.bucketClock`), which times the entry of a file backed up again; nil until a response carried a valid `Date`.
     public init(
         keys: CloudKeys, bucket: Bucket, source: PhotoSource, store: FileStore, clock: Clock, stop: StopSignal, host: String, bucketName: String, prefix: String,
-        dateRuleMs: Int64? = nil, marker: Int32 = Int32(CloudFormat.version), repair: MarkerRepair? = nil
+        dateRuleMs: Int64? = nil, marker: Int32 = Int32(CloudFormat.version), repair: MarkerRepair? = nil, writerClock: @escaping () -> Int64? = { nil }
     ) throws {
         self.keys = keys
         self.bucket = bucket
@@ -89,6 +91,7 @@ public final class BackupEngine {
         self.dateRuleMs = dateRuleMs
         self.marker = marker
         self.repair = repair
+        self.writerClock = writerClock
         target = CloudKeys.targetId(host: host, bucket: bucketName, prefix: prefix)
         let stamp = keys.stamp(targetId: target)
         ledger = try Ledger(store: store)
@@ -171,13 +174,13 @@ public final class BackupEngine {
         // A new phone (no rows) asks one listing instead of one HEAD per file.
         if listing == nil, rows.isEmpty { listing = try startOfRun { Dictionary(try bucket.list("o/").map { (String($0.key.dropFirst(2)), $0.size) }) { a, _ in a } } }
         let items = try source.items()
-        if let view { try settle(view) }
+        if let view { try settle(view, items) }
         var plan = plan(items, rows: ledger.rows(target), listing: listing)
         // Uploading blind could put a deleted photo back, under any marker (a version 1 app may have repaired one as 1 over tombstones): a weekly check that
         // could not ask the bucket does not count as a read. Only an index that cannot be fetched ends the run; damage does not.
         if view == nil, !plan.queue.isEmpty {
             let fresh = try startOfRun { try index.read() }
-            try settle(fresh)
+            try settle(fresh, items)
             view = fresh
             plan = self.plan(items, rows: ledger.rows(target), listing: listing)
         }
@@ -248,12 +251,17 @@ public final class BackupEngine {
     /**
      * The ledger follows the index (docs/CLOUD_DELETE.md section 5.3): every copied row whose object a tombstone decides moves to the removed rows with the
      * tombstone's time, whether its file is still on this phone or not, and a removed row whose object is live again with an entry later than the row (put back
-     * on another device) moves back.
+     * on another device) moves back, unless an edited file under its key already has a copied row and the removed row is not the file's version (section 5.4:
+     * the row that matches the file is kept).
      */
-    private func settle(_ view: IndexRead) throws {
+    private func settle(_ view: IndexRead, _ items: [PhotoItem]) throws {
         try ledger.markRemoved(target, deletedAt: ledger.rows(target).values.reduce(into: [:]) { m, r in if let t = view.deleted[r.id] { m[r.id] = t.atMs } })
-        let back = ledger.removed(target).values.filter { r in view.deleted[r.row.id] == nil && (view.latestEntryAt[r.row.id] ?? .min) > r.atMs }
-        try ledger.moveBack(target, ids: Set(back.map(\.row.id)))
+        let copied = ledger.rows(target)
+        let versions = Dictionary(items.map { ($0.key, $0.version) }) { a, _ in a }
+        let live = ledger.removed(target).values.filter { r in view.deleted[r.row.id] == nil && (view.latestEntryAt[r.row.id] ?? .min) > r.atMs }
+        let stale = live.filter { r in copied[r.row.key].map { $0.id != r.row.id } == true && versions[r.row.key] != r.row.version }
+        try ledger.moveBack(target, ids: Set(live.map(\.row.id)).subtracting(stale.map(\.row.id)))
+        for r in stale { try ledger.unremove(target, id: r.row.id) }
     }
 
     /**
@@ -269,7 +277,7 @@ public final class BackupEngine {
                 p.skippedByDate += 1
                 continue
             }
-            if removed[item.key]?.row.version == item.version {
+            if let r = removed[item.key], r.row.version == item.version, !r.again {
                 p.removed += 1
                 continue
             }
@@ -294,17 +302,23 @@ public final class BackupEngine {
         let id = keys.id(sourceKey: item.key, size: file.size, modifiedMs: item.modifiedMs)
         let hexId = Bytes.hex(id)
         // The target's third answer, `Removed` (docs/CLOUD_DELETE.md section 3.6): a file whose own id a tombstone decides (no row: a new phone, a lost
-        // ledger) is never sent again nor found again by the look below; its removed row keeps it out of the next plans without an export.
-        if let t = view?.deleted[hexId] {
-            try ledger.recordRemoved(target, RemovedRow(row: LedgerRow(key: item.key, id: hexId, size: file.size, version: item.version), atMs: t.atMs))
-            return .removed
+        // ledger) is never sent again nor found again by the look below; its removed row keeps it out of the next plans without an export. "Back up again"
+        // lets a marked one past: a new copy whose entry is later than every tombstone (section 3.7), by the bucket clock, or not yet when there is none.
+        var againAt: Int64?
+        if let view, let t = view.deleted[hexId] {
+            guard let r = ledger.removed(target)[item.key], r.again, r.row.id == hexId else {
+                try ledger.recordRemoved(target, RemovedRow(row: LedgerRow(key: item.key, id: hexId, size: file.size, version: item.version), atMs: t.atMs))
+                return .removed
+            }
+            guard let w = writerClock(), let at = FormatTwoWriter.entryAt(hexId, in: view, writerClock: w, phone: clock.nowMs()) else { return .removed }
+            againAt = at
         }
         var entry = CloudEntry(
             id: hexId, name: item.name, folder: "iPhone/", mime: item.mime, size: file.size, modifiedMs: item.modifiedMs, takenMs: item.takenMs, width: item.width,
-            height: item.height, privateFolder: item.privateFolder, sha256: nil, thumbnail: false, atMs: clock.nowMs()
+            height: item.height, privateFolder: item.privateFolder, sha256: nil, thumbnail: false, atMs: againAt ?? clock.nowMs()
         )
         let row = LedgerRow(key: item.key, id: hexId, size: file.size, version: item.version)
-        if try alreadyHas(id, size: file.size, modifiedMs: item.modifiedMs, listing: listing) {
+        if againAt == nil, try alreadyHas(id, size: file.size, modifiedMs: item.modifiedMs, listing: listing) {
             // Found again: recorded, and indexed only when the index lacks it (with no hash: the file is not read again).
             try index.ensureIndexed(entry)
             try ledger.record(target, row)
@@ -322,6 +336,11 @@ public final class BackupEngine {
         entry.sha256 = try putObject(file, entry: entry, id: id, master: master, length: length, part: part)
         guard try bucket.head("o/" + hexId) == length else { throw CloudCryptoError("the stored object is not the length that was sent") }
         try index.add(entry)
+        if againAt != nil {
+            // Its segment goes at once, as a removal's does; the mark goes once the entry is written.
+            try index.flush()
+            try ledger.unremove(target, id: hexId)
+        }
         try ledger.record(target, row)
         lost.remove(hexId)
         return .uploaded

@@ -15,9 +15,9 @@ final class EngineDeleteTests: XCTestCase {
     private let target = CloudKeys.targetId(host: "s3.example.invalid", bucket: "b", prefix: "phone/")
     private var stamp: String { CloudKeys(master: master).stamp(targetId: target) }
 
-    private func engine(marker: Int32 = 1) throws -> BackupEngine {
+    private func engine(marker: Int32 = 1, bucketNow: Int64? = nil) throws -> BackupEngine {
         let e = try BackupEngine(keys: CloudKeys(master: master), bucket: bucket, source: source, store: store, clock: clock, stop: StopSignal(), host: "s3.example.invalid",
-                                 bucketName: "b", prefix: "phone/", marker: marker)
+                                 bucketName: "b", prefix: "phone/", marker: marker, writerClock: { bucketNow })
         e.partSize = { _ in 1 << 20 }
         return e
     }
@@ -190,6 +190,55 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertNotEqual(id(edited), id(a))
         XCTAssertNotNil(at("PUT o/" + id(edited)))
         XCTAssertEqual(try ledger().rows(target)[a.key]?.id, id(edited))
+    }
+
+    /// A put back on another device beside an edited file under the same key: the edited file's copied row is the one kept.
+    func testARowGoingBackBesideAnEditedFilesCopiedRowKeepsTheRowThatMatchesTheFile() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        let deletedAt = try hold(a)
+        clock.now += week
+        XCTAssertEqual(try engine().run().removed, 1)
+        let edited = PhotoItem(key: a.key, name: a.name, mime: a.mime, takenMs: a.takenMs, addedMs: a.addedMs, modifiedMs: 1_700_000_500_000, width: 1, height: 1, version: "2")
+        source.list[0] = edited
+        XCTAssertEqual(try engine().run().uploaded, 1)
+        var back = try XCTUnwrap(try read().shown(id(a)))
+        back.atMs = deletedAt + 1
+        try putSegment(seq: 9, [back.json()])
+        clock.now += week
+        world.log.removeAll()
+        let r = try engine().run()
+        XCTAssertEqual([r.unchanged, r.uploaded, r.removed], [1, 0, 0])
+        XCTAssertEqual(try ledger().rows(target)[a.key]?.id, id(edited))
+        XCTAssertTrue(try ledger().removed(target).isEmpty, "the old version's row is not kept beside it")
+    }
+
+    /// "Back up again" on a due item whose object is erased: the marked file is sent as a new copy, its entry later than the tombstone by the bucket clock and its
+    /// segment sent at once, and the mark goes with the removed row. With no bucket clock yet nothing is sent and the mark stays.
+    func testBackUpAgainSendsADueItemAnewLaterThanItsTombstoneAndOnlyWithABucketClock() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        let deletedAt = clock.now + 1000
+        try putSegment(seq: 2, [tombstone(id(a), at: deletedAt, pa: deletedAt)])
+        bucket.objects["o/" + id(a)] = nil
+        clock.now += week
+        XCTAssertEqual(try engine().run().removed, 1)
+        XCTAssertTrue(try ledger().markAgain(target, key: a.key))
+        XCTAssertTrue(try ledger().removed(target)[a.key]!.again, "kept on the row")
+        world.log.removeAll()
+        let none = try engine().run()
+        XCTAssertEqual([none.uploaded, none.removed], [0, 1])
+        XCTAssertTrue(sent().isEmpty, "no valid Date: nothing written")
+        XCTAssertTrue(try ledger().removed(target)[a.key]!.again)
+        world.log.removeAll()
+        let r = try engine(bucketNow: deletedAt - 50).run()
+        XCTAssertEqual([r.uploaded, r.removed], [1, 0])
+        XCTAssertLessThan(try XCTUnwrap(at("PUT o/" + id(a))), try XCTUnwrap(world.log.firstIndex { $0.hasPrefix("PUT x/") }))
+        let view = try read()
+        XCTAssertEqual(view.live.map(\.id), [id(a)], "live again")
+        XCTAssertEqual(view.shown(id(a))?.atMs, deletedAt + 1, "after the tombstone, though the bucket clock is earlier")
+        XCTAssertTrue(try ledger().removed(target).isEmpty)
+        XCTAssertEqual(try ledger().rows(target)[a.key]?.id, id(a))
     }
 
     /// An object only a tombstone names (its entries' segment is gone) is not adopted, and its file gone from the phone is no loss.

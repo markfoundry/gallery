@@ -109,4 +109,20 @@ final class LedgerRemovedTests: XCTestCase {
         XCTAssertTrue(back.removed(target).isEmpty)
         XCTAssertEqual(try l.moveBack(target, ids: [id("a")]), 0)
     }
+
+    func testTheAgainMarkIsDurableSurvivesCompactionAndGoesWithTheRow() throws {
+        let store = MemoryStore(World())
+        let l = try Ledger(store: store)
+        let a = LedgerRow(key: "iPhone/a#1", id: String(repeating: "a", count: 64), size: 5, version: "1")
+        try l.record("t1", a)
+        try l.markRemoved("t1", deletedAt: [a.id: 77])
+        XCTAssertFalse(try l.markAgain("t1", key: "iPhone/none"))
+        XCTAssertTrue(try l.markAgain("t1", key: a.key))
+        XCTAssertFalse(try l.markAgain("t1", key: a.key), "marked once")
+        XCTAssertEqual(try Ledger(store: store).removed("t1")[a.key], RemovedRow(row: a, atMs: 77, again: true))
+        try l.compact()
+        XCTAssertEqual(try Ledger(store: store).removed("t1")[a.key]?.again, true)
+        XCTAssertEqual(try l.unremove("t1", id: a.id), 1)
+        XCTAssertTrue(try Ledger(store: store).removed("t1").isEmpty)
+    }
 }
