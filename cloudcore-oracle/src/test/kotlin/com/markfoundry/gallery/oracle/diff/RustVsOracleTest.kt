@@ -14,10 +14,11 @@ class RustVsOracleTest {
     private val cases = System.getProperty("oracle.cases")?.toInt() ?: 2000
     private val work = File(System.getProperty("oracle.work") ?: "build/oracle-work")
 
-    private fun agree(subject: Subject, perKind: Int) {
+    private fun agree(subject: Subject, perKind: Int): Report {
         val report = Differential(subject, seeds, perKind = perKind, perFunction = cases).run()
         println(report.summary())
         assertEquals(report.summary(), 0, report.differences.size)
+        return report
     }
 
     /**
@@ -25,11 +26,18 @@ class RustVsOracleTest {
      * wrappers over Rust, the bridge itself.
      */
     @Test
-    fun thePackageAgreesWithTheOracle() = agree(Package, perKind = cases / 50)
+    fun thePackageAgreesWithTheOracle() {
+        val report = agree(Package, perKind = cases / 50)
+        // The signer's wrapper lower-cases header names in Kotlin before they cross, so S2 is answered as Kotlin did (as are C2 and C3, which the
+        // runner counts as differences for any subject but the raw bindings); S1 is left only for U+0085, as values are trimmed in Kotlin too.
+        assertEquals(report.summary(), emptyList<String>(), report.known.keys.map { it.substringBefore(' ') }.filter { it == "S2" })
+    }
 
     /** The Rust library through the UniFFI bindings, as the wrappers will call it: the surface of plan section 1.2. */
     @Test
-    fun theBindingsAgreeWithTheOracle() = agree(Bindings(), perKind = cases / 20)
+    fun theBindingsAgreeWithTheOracle() {
+        agree(Bindings(), perKind = cases / 20)
+    }
 
     /** The gcb interop host (rust/host, its own JSON protocol): it seals with a given salt, so objects are compared before any re-seal. */
     @Test
