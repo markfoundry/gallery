@@ -72,3 +72,10 @@ test('an answer to urls that misses a key or has no life is unusable', async () 
     assert.equal((await refusal(() => client(() => json(200, body)).service.urls(id, [a, b]))).why, 'bad-answer', JSON.stringify(body).slice(0, 50));
   }
 });
+
+test('a service that never answers is given up on after the time limit, as unreachable', async () => {
+  const hangs = (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  const service = serviceClient({ origin, fetch: hangs, timeoutMs: 20 });
+  assert.equal((await refusal(() => service.info(id))).why, 'unreachable');
+  assert.equal((await refusal(() => service.urls(id, [oKey()]))).why, 'unreachable');
+});

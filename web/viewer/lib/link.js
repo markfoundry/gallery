@@ -15,7 +15,7 @@ const bad = () => new ViewerError('link', 'This link is not complete.');
  * The link in `fragment` (the text after `#`, a leading `#` is dropped): `{ tier, s, id, manifestUrl }` with `s` the link's 32 bytes,
  * `id` 32 lower-case hex and `manifestUrl` the presigned address (tier 1 only, else null). Anything else is a `link` error: a tier
  * other than `1` or `2`, a wrong count of parts, `S` that is not canonical base64url of 32 bytes, an id that is not 32 lower-case hex,
- * an address that is not canonical base64url of strict UTF-8, or a text with a space in it.
+ * an address that is not canonical base64url of strict UTF-8 or does not end with `/s/<its own id>`, or a text with a space in it.
  */
 export function parseLink(fragment) {
   let text = typeof fragment === 'string' ? fragment : '';
@@ -30,5 +30,7 @@ export function parseLink(fragment) {
   const raw = decode(parts[3]);
   const manifestUrl = raw && raw.length > 0 && raw.length <= MAX_ADDRESS ? strictUtf8(raw) : null;
   if (manifestUrl === null || /[\u0000- \u007f]/.test(manifestUrl)) throw bad();
+  // A slip in the id is a link that is not complete, not an address for another viewer.
+  if (!manifestUrl.split('?')[0].endsWith(`/s/${parts[2]}`)) throw bad();
   return { tier, s, id: parts[2], manifestUrl };
 }

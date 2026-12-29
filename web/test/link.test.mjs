@@ -36,9 +36,11 @@ test('every malformed link is a link error', async () => {
     'address not base64url': `1.${s}.${id}.@@@@`, 'address empty': `1.${s}.${id}.`, 'address not canonical': `1.${s}.${id}.${address.slice(0, -1)}B`,
     'address not UTF-8': `1.${s}.${id}.${Buffer.from([0xff, 0xfe, 0xfd]).toString('base64url')}`, 'address with a space': `1.${s}.${id}.${Buffer.from('https://a.example/x y').toString('base64url')}`,
     'address with a line break': `1.${s}.${id}.${Buffer.from('https://a.example/x\ny').toString('base64url')}`,
+    'address of another share (one slip in the id)': `1.${s}.${id}.${Buffer.from(`https://host.example/bucket/s/${id.slice(0, -1)}0?x=1`).toString('base64url')}`, 'address of an item': `1.${s}.${id}.${Buffer.from(`https://host.example/bucket/o/${id}?x=1`).toString('base64url')}`,
+    'address with the id only in the query': `1.${s}.${id}.${Buffer.from(`https://host.example/bucket/s/x?y=/s/${id}`).toString('base64url')}`,
     'a space around': ` 2.${s}.${id}`, 'a trailing space': `2.${s}.${id} `, 'a trailing dot': `2.${s}.${id}.`, 'a flood': 'x'.repeat(9000),
     'an address over 4096 bytes': `1.${s}.${id}.${Buffer.from('https://a.example/' + 'x'.repeat(4100)).toString('base64url')}`,
   };
-  for (const [name, bad] of Object.entries(cases)) assert.equal((await refusal(() => parseLink(bad))).why, 'link', name);
+  for (const [name, bad] of Object.entries(cases)) assert.equal((await refusal(() => parseLink(bad)).catch((e) => { throw new Error(`${name}: ${e.message}`); })).why, 'link', name);
   for (const bad of [undefined, null, 5, {}]) assert.equal((await refusal(() => parseLink(bad))).why, 'link');
 });

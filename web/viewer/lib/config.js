@@ -7,6 +7,7 @@ import { parseStrict } from './json.js';
 import { folderPrefix } from './prefix.js';
 import { endpointHost, bucketName } from './s3.js';
 import { readCapped } from './http.js';
+import { limited } from './signals.js';
 import { strictUtf8 } from './text.js';
 
 const LOOPBACK = ['127.0.0.1', 'localhost'];
@@ -33,11 +34,11 @@ export function parseConfig(text, pageHostname = '') {
   return { host: name, bucket, prefix };
 }
 
-/** Reads `viewer-config.json` from `url` (the same origin as the page) with `fetch`, and parses it for a page on `pageHostname`. */
-export async function loadConfig(fetch, url, pageHostname) {
+/** Reads `viewer-config.json` from `url` (the same origin as the page) with `fetch` (10 seconds at most), and parses it for a page on `pageHostname`. */
+export async function loadConfig(fetch, url, pageHostname, timeoutMs = 10_000) {
   let response;
   try {
-    response = await fetch(url, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' });
+    response = await fetch(url, { cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error', signal: limited(timeoutMs) });
   } catch {
     throw notSet();
   }

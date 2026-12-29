@@ -130,6 +130,11 @@ test('a host with a port is for a page served from this machine only', async () 
   assert.equal((await refusal(async () => parseConfig(JSON.stringify({ ...c, host: '10.0.0.1:9101' }), '127.0.0.1'))).why, 'config');
 });
 
+test('a config that never arrives fails closed after the time limit', async () => {
+  const hangs = (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  assert.equal((await refusal(() => loadConfig(hangs, 'viewer-config.json', '', 20))).why, 'config');
+});
+
 test('the file is read from the page\'s own origin without cookies or a cache, and a missing or odd one fails closed', async () => {
   const ok = JSON.stringify({ host: 's3.example.com', bucket: 'photos', prefix: '' });
   const asked = [];

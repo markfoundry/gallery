@@ -5,6 +5,7 @@
 import { ViewerError } from './errors.js';
 import { readCapped } from './http.js';
 import { parseStrict } from './json.js';
+import { limited } from './signals.js';
 import { strictUtf8 } from './text.js';
 
 /** The most keys one `urls` call asks for. */
@@ -17,13 +18,13 @@ const odd = () => new ViewerError('bad-answer', 'The share service gave an answe
 /**
  * A client of the service at `origin` (the viewer's own origin, as the calls go through the same host). `fetch` is the platform's
  * unless a test gives its own. `info(id)` gives `{ exp, manifest }` and `urls(id, keys)` gives `{ urls, ttl }`; a `404` is `gone`, a
- * service that does not answer is `unreachable`, and an answer that is not the shape is `bad-answer`.
+ * service that does not answer (or not within `timeoutMs`) is `unreachable`, and an answer that is not the shape is `bad-answer`.
  */
-export function serviceClient({ origin, fetch = globalThis.fetch.bind(globalThis) }) {
+export function serviceClient({ origin, fetch = globalThis.fetch.bind(globalThis), timeoutMs = 15_000 }) {
   async function call(path, init) {
     let response;
     try {
-      response = await fetch(`${origin}/api/shares/${path}`, { ...init, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
+      response = await fetch(`${origin}/api/shares/${path}`, { ...init, redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: limited(timeoutMs) });
     } catch {
       throw new ViewerError('unreachable', 'Could not reach the share service.');
     }
