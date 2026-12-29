@@ -28,11 +28,12 @@ class MapWiringTest {
     @Test
     fun theViewerAsksWhatMayBeShownBeforeItOpensTheMap() {
         val text = source("ui/viewer/ViewerScreen.kt")
-        val start = text.indexOf("onShowOnMap = onShowOnMap?")
-        assertTrue("the row is wired", start >= 0)
-        val row = text.substring(start, text.indexOf("onMessage = ::say", start))
+        // Exactly the sheet's onShowOnMap argument, up to its own top-level comma: no neighbouring argument bounds it.
+        val row = SourceScan.calls(text, "InfoSheet").flatMap { it.second }.filter { it.startsWith("onShowOnMap = onShowOnMap?") }
+            .singleOrNull() ?: error("the row is wired")
         val asked = SourceScan.calls(row, "MapFocus.offer")
         assertEquals("one question, with the blurred folders in it: $asked", listOf("current", "lat", "lon", "hidden", "PrivateBlur.current"), asked.singleOrNull()?.second)
+        assertTrue("the hidden albums are the user's, read at the tap", row.contains("val hidden = OrganizeStores.albumPrefs(context).flow.value.hidden"))
         assertTrue("open only what was offered", Regex("""is MapFocus\.Offer\.Open ->[^}]*open\(offer\.at\)""").containsMatchIn(row))
         assertTrue("say why not", Regex("""is MapFocus\.Offer\.Refused ->\s*say\(offer\.say\)""").containsMatchIn(row))
         assertTrue("not for an item in the trash, like Remove", row.contains("takeIf { current.expiresSec <= 0 }"))
