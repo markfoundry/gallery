@@ -3,8 +3,15 @@
 //! ShareId, ShareLink, ShareManifest, ShareSeal, ShareSite, ShareText, ShareTier, ShareRegistrar, ServiceRegistrar,
 //! net/ShareAddress, net/ShareDoor and the policy half of the JDK's ShareGateway and SharePolicy.
 
+pub mod address;
 pub mod creator;
 pub mod expiry;
+pub mod link;
 pub mod links;
 pub mod list;
+pub mod org_json;
 pub mod registrar;
+
+/// Test stand-ins of the share half (the list's seal, a share service door).
+#[cfg(any(test, feature = "testkit"))]
+pub mod fakes;
