@@ -79,7 +79,7 @@ object SigV4 {
         presignPath(credentials, region, host, "/$bucket/$key", amzDate, expiresSeconds)
 
     /** [presign] for any raw [path] starting with `/`: the documentation's own example is of the virtual-host form. */
-    internal fun presignPath(credentials: BucketCredentials, region: String, host: String, path: String, amzDate: String, expiresSeconds: Long, method: String = "GET"): Presigned {
+    fun presignPath(credentials: BucketCredentials, region: String, host: String, path: String, amzDate: String, expiresSeconds: Long, method: String = "GET"): Presigned {
         require(expiresSeconds in 1..MAX_EXPIRES_S) { "a presigned address lives 1 second to 7 days" }
         require(path.startsWith("/")) { "a path starts with /" }
         val query = listOf(
