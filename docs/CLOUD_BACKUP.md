@@ -1390,7 +1390,8 @@ N part buffers of 8 MiB for the next ones; a larger part is dropped with its fil
 while it is made).
 
 **Invariants** (each has a test that fails when it is broken: `ParallelUploadsTest` and `ParallelSharedStateTest` against the fake bucket,
-`KeyedUploadsTest` with a scripted destination, `UploadSlotsTest` and `ThrottleGateTest` pure)
+`KeyedUploadsTest` with a scripted destination, `UploadSlotsTest` and `ThrottleGateTest` pure; 6 and 8 also lean on the existing
+`BackupNoticesTest` and `BackupRunningTest`)
 
 1. **The entry follows the object, per file.** One thread does a file's whole commit in the order of section 5 (thumbnail, object, `HEAD` of its
    length, entry) and its ledger row is written by the run's thread only after that thread is done. Concurrency only interleaves files.
@@ -1405,7 +1406,8 @@ while it is made).
    included; a request already on the wire finishes. An abort does not wait (as before). "Three requests in a row that kept failing" now counts
    across the uploads: any answer resets it.
 5. **Every end ends every upload.** Stop, a lost network, the system's time limit (`onTimeout`) and a cancelled worker reach each upload
-   through the run's stop test, as before. Whatever ends the run, and so an end the run decides itself too (the pacer, the Vault hold, a run-ending
+   through the run's stop test (the worker's `isStopped`), as before; an interrupt of the run's thread halts the uploads the same way and is
+   passed on once they have all ended. Whatever ends the run, and so an end the run decides itself too (the pacer, the Vault hold, a run-ending
    answer to one upload, a ledger that is full), **halts the client**: each request ends at its next 64 KiB slice of a body or its next wait (one
    that waits for an answer ends with the answer or the 60 s read timeout, as for a Stop), and each upload is discarded (its multipart upload
    aborted, which asks once and does not wait, or left for the next run's preflight). The first end decides the words: what the halt makes of
@@ -1423,13 +1425,14 @@ while it is made).
 
 **What was checked.** JVM tests only: no phone, no emulator, no real bucket. The existing backup suite runs unchanged and green through the new
 code at N = 1 (the test rig's default). Run once with the rig at N = 3, all but three of its tests pass, and those three count what one file at a
-time does, not an invariant: a third file in flight finishes after consent is withdrawn at the second (each request still asks for consent before it
-is sent); a provider whose ETags tell nothing is tried by the files in flight, up to N of them with five tries each, before the run ends (one at a
+time does, not an invariant: a third file in flight finishes after consent is withdrawn at the second (run 40 times at N = 3: it ended as not allowed every time, no
+request asked for consent after the withdrawal, and in 5 runs one that had asked just before it, the next file's thumbnail, reached the bucket
+after it, as a request already on the wire does); a provider whose ETags tell nothing is tried by the files in flight, up to N of them with five tries each, before the run ends (one at a
 time it was one file; it is still never every file of the library); and three segments where one at a time wrote four (entries that arrive
-together share a segment; the numbers still run with no gap and none twice). Twenty mutations of the new code (a shared part buffer, no gate,
+together share a segment; the numbers still run with no gap and none twice, and the entries are the same). Twenty-one mutations of the new code (a shared part buffer, no gate,
 no lane, no budget, a halt ignored or never lifted, the entry or the ledger row early, one disputed ETag, the journal unlocked, progress from an
 upload's thread, no wait for the uploads, the first end overwritten, a bug swallowed, a late file not recorded, one salt, the pacer after the last
-file, a bigger file tried, a throttle that holds nobody, a halted run still starting files) are each caught by a test.
+file, a bigger file tried, a throttle that holds nobody, a halted run still starting files, an interrupt swallowed) are each caught by a test.
 
 **What is not claimed.** No speed-up was measured: the fake bucket answers on the same machine. The gain on a phone depends on the uplink, the
 provider and the round-trip time, and only a run against a real bucket on the owner's connection can say it. A half-done file still restarts from
