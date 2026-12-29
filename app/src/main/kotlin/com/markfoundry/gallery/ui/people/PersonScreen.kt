@@ -150,9 +150,13 @@ fun PersonScreen(
     }
     val loaded = detail
     // After the last photo is removed from them, or a chip opened a person who was merged away since: the person is gone,
-    // so leave and say why (design 5.25), rather than stay on an empty page.
+    // so leave and say why (design 5.25), rather than stay on an empty page. Once, and said once.
+    val left = remember(personId) { BooleanArray(1) }
     LaunchedEffect(loaded, answered, version) {
-        if (PeopleText.pageLeaves(answered, loaded != null) && controller.person(personId) == null) onGone(PeopleText.GONE)
+        if (PeopleText.pageLeaves(answered, loaded != null, left[0]) && controller.person(personId) == null) {
+            left[0] = true
+            onGone(PeopleText.GONE)
+        }
     }
     val summary = loaded?.summary
     val photos = remember(loaded, library) {

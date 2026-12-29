@@ -48,9 +48,11 @@ class PeopleLogicTest {
     @Test
     fun aPersonPageLeavesWhenTheAnswerIsNobody() {
         // A chip opened a person merged away since (never loaded) must close, not show an empty "Unnamed person" page.
-        assertTrue(PeopleText.pageLeaves(answered = true, found = false))
-        assertFalse(PeopleText.pageLeaves(answered = false, found = false))
-        assertFalse(PeopleText.pageLeaves(answered = true, found = true))
+        assertTrue(PeopleText.pageLeaves(answered = true, found = false, left = false))
+        assertFalse(PeopleText.pageLeaves(answered = false, found = false, left = false))
+        assertFalse(PeopleText.pageLeaves(answered = true, found = true, left = false))
+        // A version tick while the page animates out: no second message, no second pop of the screen under it.
+        assertFalse("once", PeopleText.pageLeaves(answered = true, found = false, left = true))
     }
 
     @Test

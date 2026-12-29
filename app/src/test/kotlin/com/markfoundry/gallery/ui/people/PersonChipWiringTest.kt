@@ -25,7 +25,10 @@ class PersonChipWiringTest {
     @Test
     fun thePersonPageClosesThroughTheHelperEvenOnItsFirstAnswer() {
         val screen = SourceScan.code(File(SourceScan.main, "ui/people/PersonScreen.kt"))
-        assertTrue(screen.contains("PeopleText.pageLeaves(answered, loaded != null)"))
+        assertTrue(screen.contains("PeopleText.pageLeaves(answered, loaded != null, left[0])"))
+        // Once per page: the flag is the page's own (People's stack can show another person who is gone later).
+        assertTrue(screen.contains("val left = remember(personId) { BooleanArray(1) }"))
+        assertTrue(Regex("""left\[0] = true\s*onGone\(PeopleText\.GONE\)""").containsMatchIn(screen))
         assertTrue(screen.contains("answered = true"))
         // The old rule waited for a first successful load, so a stale id stayed on an empty page.
         assertFalse(screen.contains("everLoaded"))

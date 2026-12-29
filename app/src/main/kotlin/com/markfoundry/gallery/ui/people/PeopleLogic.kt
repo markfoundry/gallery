@@ -56,8 +56,11 @@ object PeopleText {
 
     fun displayName(name: String?): String = name ?: "Unnamed person"
 
-    /** A person's page closes once it has asked for the person and nobody is there (before the first answer it only waits). */
-    fun pageLeaves(answered: Boolean, found: Boolean): Boolean = answered && !found
+    /**
+     * A person's page closes once it has asked for the person and nobody is there (before the first answer it only waits). Only
+     * once ([left]): the page is still drawn while it animates out, and a later answer must not close the screen under it.
+     */
+    fun pageLeaves(answered: Boolean, found: Boolean, left: Boolean): Boolean = answered && !found && !left
 
     /** Why it closed: true when their last photo was removed and when they were merged into someone else since. */
     const val GONE = "This person is no longer in People"
