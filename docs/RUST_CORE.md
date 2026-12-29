@@ -14,6 +14,8 @@ who owns which file.
 | `ffi` (`rust/ffi`) | The UniFFI layer: mirrors each engine port as a `with_foreign` trait and each facade as an exported object, adapting 1:1. Stays thin. | `gcb-core`, later `gcb-engine` |
 | `host`, `wasm`, `bindgen` | As before (interop binary, web reader, UniFFI generator). | `gcb-core` |
 
+Engine dependency note (S3): `gcb-engine` also takes `aes-gcm` (workspace version, already in the lock through `gcb-core`) for the phone-only journal records, which are Kotlin `Gcm` (`nonce || ciphertext || tag`) and not a container `gcb-core` exports.
+
 Why a second crate: `gcb-core` stays the small, audited format layer the wasm reader ships, with no threads and no ports; the
 engine has threads, state and ports. The engine's test fixtures live in `gcb-engine` behind the `testkit` feature (the crate's own
 dev-dependency turns it on, as `gcb-core` does with `fixed-salt`), so unit tests and integration tests see one copy of `Door`.
@@ -156,7 +158,7 @@ which ends a call in flight (`Gateway` calls `Transport::cancel_all`). Host call
 `CloudWhy` (13 variants, Kotlin `CloudWhy`), `CloudError` (what a bucket call ends in: `Unavailable(CloudWhy)`, `Transient`,
 `Missing`, `BadAnswer`, `Stopped`, `Format(gcb_core::Error)`), `BackupEnd` (with `Cloud(CloudWhy)` and `Refused { needed, free }`),
 `OpenWhy`, `RestoreWhy`, `RestoreRefusal`, `RestoreStatus`, `RestoreNetwork`, plus `ports::NetError` and `ports::PortError`.
-A stream that needs another variant adds it in its own commit with a line here.
+A stream that needs another variant adds it in its own commit with a line here. S3 added `BackupEnd::NoLibraryAccess` (Kotlin has it; a saved ending of it must read back).
 
 - S1 added `CloudError::Refused { status, code }` (a 4xx or 501 that ends neither the run nor the page: `refused()`, the 416 of
   a ranged read, `NoSuchUpload`) and `CloudError::TooLarge` (an answer past the call's limit, Kotlin code `TooLarge`).

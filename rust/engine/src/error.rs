@@ -71,6 +71,8 @@ pub enum BackupEnd {
     Held,
     PhoneFull,
     ReadOnly,
+    /// The photos cannot be read (the host's permission is off): saved by the Kotlin ledger as `no_library`.
+    NoLibraryAccess,
     Cloud(CloudWhy),
 }
 

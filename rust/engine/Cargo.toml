@@ -17,6 +17,8 @@ testkit = []
 [dependencies]
 gcb-core = { workspace = true, features = ["os-random"] }
 zeroize.workspace = true
+# The phone-only journal records (Kotlin `Gcm`: nonce, ciphertext, tag); already in the lock file through gcb-core.
+aes-gcm.workspace = true
 
 [dev-dependencies]
 gcb-engine = { path = ".", features = ["testkit"] }
