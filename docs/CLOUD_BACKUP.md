@@ -1106,7 +1106,7 @@ the phone.
 
 | Data | Where | Form | Removed |
 |---|---|---|---|
-| Originals opened (a photo whole, the parts of a video played) | `cache/cloud-media/<stamp>/<id>` (sparse), `<id>.map`, `index` | **sealed**: the bucket's own bytes at their own offsets (the 2,088-byte head, then chunks of 1 MiB + 16); the map says which chunks; the index holds ids, dates and byte counts only | the rules below; `CloudCaches.clearSavedCopies` (the screens' Clear saved copies); Stop using; Android may take any of it back (a missing file is only a miss) |
+| Originals opened (a photo whole, the parts of a video played) | `cache/cloud-media/<stamp>/<id>` (sparse), `<id>.map`, `index` | **sealed**: the bucket's own bytes at their own offsets (the 2,088-byte head, then chunks of 1 MiB + 16); the map says which chunks; the index holds ids, dates and byte counts only | the rules below; `LibraryParts.clearSavedCopies` (the screens' Clear saved copies); Stop using; Android may take any of it back (a missing file is only a miss) |
 | Thumbnails | `cache/cloud-thumbs/<stamp>/<id>` and `recent` | sealed, as before (13.1); `recent` holds the ids and dates taken of the last week's copies | 256 MB, least recently used first, the last week's last; the library's own clear (13.1); Stop using |
 | A photo over 32 MB being shown | `cache/cloud-open/<random>/original` | plain, as before | when it is closed; app start; Stop using |
 | A video's decrypted chunks | memory only (the last 8 chunks) | plain | when the video is closed |
@@ -1223,9 +1223,9 @@ video plays: the lease's last sweep would have written the forgotten index back;
 it cannot tell which stamp is in use: a store that dropped the other stamps at its first use would have let the start sweep delete the copies
 in use; a visit drops them instead.
 
-**Not done here (needs the screens).** `BucketLibrary`'s session (`Session(r, ..., parts.thumbs(r), parts.originals(r, ::sizeOf))`) and any
+**Not done here (needs the screens).** `LibraryVisit`'s session (`Session(r, ..., parts.thumbs(r), parts.originals(r, ::sizeOf))`) and any
 wrapper must ask `onPhone(id)` first and show the phone's own file (a private row covered as any other), or add the sealed `OnPhone` variants
-with the three `when` branches in `ui/cloudlib`; `PhoneLibraryParts.thumbs` passes the rows' dates (`takenOf`); the placeholders for what is
+with the three `when` branches in `ui/cloudlib`; the parts' `thumbs` (`LibraryCaches`) passes the rows' dates (`takenOf`); the placeholders for what is
 not kept while offline (a tile: `ThumbResult.Unavailable(OFFLINE)`; a part of a video: `ChunkSourceException` with `OFFLINE` or
 `NEEDS_METERED`); the library's own "Clear saved copies" (it clears the list and the thumbnails only: it must call `clearSavedCopies` too,
 and say so), and Stop using's dialog (its list of what goes lacks the saved copies, then says nothing else is deleted); the first `onPhone`
@@ -1262,7 +1262,7 @@ without it).
 - **An older head.** A reader still holding a head the object was read again past (`headAgain`) fails on the new head's chunks, which are good: a
   chunk is dropped only while the head it failed under is the one kept. A sweep that changed nothing (a lease closed on an object the store
   does not keep) writes no index.
-- **One look at the phone** (above), which `BucketLibrary`'s marks and Info share through `CloudCaches.localMatch`.
+- **One look at the phone** (above), which `LibraryVisit`'s marks and Info share through `LibraryParts.match`.
 - **The counts** are the destination in use only, and the copies of another key or place (left by a kill between keeping a new key and the clear,
   for one) go when counted or at the next visit.
 - **Tests added:** the clock set back (policy, this process and the next), decimal sizes, an index written only when something changed and written
@@ -1335,7 +1335,7 @@ and in the Cloud library's menu, not in Settings.
 
 **The phone's own file first** (`ui/cloudlib`)
 
-- The visit (`BucketLibrary`) hands the thumbnails the list's dates taken (`parts.thumbs(reader, ::takenOf)`: a row's `takenMs`, none when
+- The visit (`LibraryVisit`) hands the thumbnails the list's dates taken (`parts.thumbs(reader, ::takenOf)`: a row's `takenMs`, none when
   it is 0), so the last week's thumbnails are evicted last; and both wrappers the screens hold (`thumbs`, `originals`) forward `onPhone(id)`
   to the session, off the main thread. When a session opens, its first `onPhone` (which reads the whole library and the ledger once, under a
   lock) is asked at once on an IO thread with a well-formed id that is no object's (`Session.looked`); every later `onPhone` of the wrappers

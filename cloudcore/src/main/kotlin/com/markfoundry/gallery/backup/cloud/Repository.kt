@@ -236,8 +236,8 @@ class Repository internal constructor(
             )
             made = reader
             reader.closeWith(job)
-            // A link's one write (the manifest) goes through a client of its own that ends with the session. A destination's host has no port
-            // (BucketEndpoint), so it is the Host header the door sends and the one a link's addresses are signed for.
+            // A link's one write (the manifest) goes through a client of its own that ends with the session. Its addresses are signed for
+            // to.host, the Host header a door sends ([BucketDoors]; the app's destinations have no port, BucketEndpoint).
             val share = ShareTools(
                 writer = { name, bytes -> checkNotNull(client(to, { access }, { reader.closed }, maxTries = CloudReader.INTERACTIVE_TRIES)).put(name, bytes) },
                 signing = ShareSigning(access, to.region, to.host, to.bucket, to.prefix),

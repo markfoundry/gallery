@@ -14,7 +14,10 @@ data class Destination(val host: String, val bucket: String, val prefix: String,
     override fun toString() = "Destination"
 }
 
-/** One new door per client, so a cancel closes only that client's connections. Null: not a destination the host may reach. */
+/**
+ * One new door per client, so a cancel closes only that client's connections. Null: not a destination the host may reach. A door sends the Host
+ * header `to.host` exactly, with no port added: a share link's addresses are signed for that name ([Repository.reader]).
+ */
 fun interface BucketDoors {
     fun open(to: Destination, credentials: () -> BucketCredentials): BucketDoor?
 }

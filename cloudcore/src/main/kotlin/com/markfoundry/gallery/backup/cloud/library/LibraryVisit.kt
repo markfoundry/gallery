@@ -52,8 +52,8 @@ class MarksPending(private val rows: LibraryRows) : LibraryRows by rows {
 }
 
 /**
- * What a visit is made of: a read-only session of the bucket and the engine's pieces over it. The phone's are the app's `PhoneLibraryParts`; the tests
- * and the debug harness give their own (a fake bucket, a bucket held in memory).
+ * What a visit is made of: a read-only session of the bucket and the engine's pieces over it. The phone's are the package's own
+ * (`Repository.libraryParts`); the tests and the debug harness give their own (a fake bucket, a bucket held in memory).
  */
 interface LibraryParts {
     /** A read-only session of the destination, closed when [scope] ends; or why there is none. Reads the saved files: off the main thread. */
