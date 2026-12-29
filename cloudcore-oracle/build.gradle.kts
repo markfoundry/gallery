@@ -1,9 +1,9 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 // The ORACLE: the JCA format code of trunk 44c47874, copied by copy.py under com.markfoundry.gallery.oracle (one change, the namespace),
-// plus the differential harness (oracle.diff: generators, tamper catalogue, the subject interface). Test-only: only test configurations
-// and the app's debug harness take it, never a release build. Main depends on nothing of this repository, so the oracle cannot call the
-// code it judges.
+// plus the differential harness (oracle.diff: generators, tamper catalogue, subjects, the runner). Test-only: only test configurations
+// and the app's debug harness take it, never a release build. The copied classes call nothing of this repository (OracleCopyTest), so the
+// oracle cannot call the code it judges; only the harness's Bindings subject compiles against the generated bindings.
 plugins {
     `java-library`
     // No version: the root build has the Kotlin Gradle plugin on its classpath already, and builds run offline.
@@ -31,8 +31,11 @@ kotlin {
 dependencies {
     // Android has org.json built in (the oracle reads entries as the phone did); a plain JVM run adds the jar.
     compileOnly("org.json:json:20240303")
+    // The Bindings subject calls the generated classes; whoever runs it (these tests, the app's debug build through :cloudcore) brings them.
+    compileOnly(project(":cloudcore-rust"))
 
     testImplementation(project(":cloudcore"))
+    testImplementation(project(":cloudcore-rust"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
@@ -53,23 +56,16 @@ tasks.test {
     }
 }
 
-// INTERIM, until split/rust-wire brings :cloudcore-rust with R1's whole surface: -Poracle.bindings=<folder of gcb_ffi.kt> and
-// -Poracle.lib=<folder of libgcb_ffi.dylib> compile those bindings and src/bindings into the tests, with JNA out of Android Studio as
-// G1's interim does (decision D1). Without the property nothing of it is built.
-providers.gradleProperty("oracle.bindings").orNull?.let { bindings ->
-    val studio = providers.gradleProperty("androidStudioHome").orElse("/Applications/Android Studio.app/Contents").get()
-    val jna = tasks.register<Sync>("oracleJna") {
-        from(zipTree(File(studio, "lib/util-8.jar"))) { include("com/sun/jna/*.class", "com/sun/jna/ptr/**", "com/sun/jna/internal/**") }
-        into(layout.buildDirectory.dir("oracle-jna"))
-    }
-    kotlin.sourceSets.named("test") {
-        kotlin.srcDir(bindings)
-        kotlin.srcDir("src/bindings/kotlin")
-    }
-    dependencies { testImplementation(files(layout.buildDirectory.dir("oracle-jna")).builtBy(jna)) }
+// JNA and the macOS libgcb_ffi on the test path, built first (G1's one place for it).
+apply(from = rootProject.file("gradle/rust-tests.gradle.kts"))
+
+// A planted-bug run points the tests at a library built from a scratch copy of rust/ (under tmp/): -Poracle.lib=<folder of libgcb_ffi.dylib>
+// takes the place of the library path the line above sets.
+providers.gradleProperty("oracle.lib").orNull?.let { lib ->
     tasks.test {
-        inputs.dir(providers.gradleProperty("oracle.lib")).withPropertyName("rustLib")
-        jvmArgs("-Djna.nosys=true", "-Djna.boot.library.path=$studio/lib/jna/aarch64", "-Djna.library.path=" + providers.gradleProperty("oracle.lib").get())
+        inputs.dir(lib).withPropertyName("plantedLib")
+        val test = this
+        doFirst { test.jvmArgs = test.jvmArgs.orEmpty().filterNot { it.startsWith("-Djna.library.path=") } + "-Djna.library.path=$lib" }
     }
 }
 

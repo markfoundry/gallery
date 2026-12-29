@@ -27,7 +27,11 @@ class RustVsOracleTest {
     @Test
     fun thePackageAgreesWithTheOracle() = agree(Package, perKind = cases / 50)
 
-    /** The gcb interop host (rust/host): until the bindings are on the test path, the core's differences show up here. */
+    /** The Rust library through the UniFFI bindings, as the wrappers will call it: the surface of plan section 1.2. */
+    @Test
+    fun theBindingsAgreeWithTheOracle() = agree(Bindings(), perKind = cases / 20)
+
+    /** The gcb interop host (rust/host, its own JSON protocol): it seals with a given salt, so objects are compared before any re-seal. */
     @Test
     fun theGcbHostAgreesWithTheOracle() {
         val gcb = System.getProperty("oracle.gcb")
