@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudUnavailable
@@ -9,10 +10,16 @@ import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.CoreKit
 import com.markfoundry.gallery.backup.cloud.S3Client
 import com.markfoundry.gallery.backup.cloud.library.CloudReader.RepoCheck
+import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.BucketRequest
+import com.markfoundry.gallery.net.BucketTransport
 import com.markfoundry.gallery.net.FakeS3Server.Fault
 import com.markfoundry.gallery.net.FakeS3Server.Stored
+import com.markfoundry.gallery.net.HttpResponse
+import com.markfoundry.gallery.net.LoopbackNet
 import java.io.InterruptedIOException
 import java.lang.reflect.Modifier
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Job
 import org.junit.After
@@ -181,6 +188,30 @@ class CloudReaderTest {
         assertEquals("nothing more reaches the bucket", before, rig.server.requests.size)
         assertTrue("the keys are wiped", runCatching { r.withMaster { it.copyOf() } }.exceptionOrNull() is InterruptedIOException)
         assertEquals(OpenWhy.CLOSED, r.gate(allowMetered = true))
+    }
+
+    @Test
+    fun aClientWhoseCancelThrowsStopsNeitherTheOtherClientsNorTheWipe() {
+        val cancels = AtomicInteger()
+        val transport = object : BucketTransport {
+            override fun send(request: BucketRequest): HttpResponse = throw AssertionError("the bucket was asked")
+
+            override fun cancelAll() {
+                cancels.incrementAndGet()
+                throw IllegalStateException("a host's transport")
+            }
+        }
+        val policy = LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port)
+        val code = rig.code.copy()
+        val r = CloudReader(
+            makeClient = { stop, tries -> S3Client(BucketGateway(policy, transport, { _, _ -> true }, { rig.server.credentials }, rig.server.region), "", stop, sleep = {}, maxTries = tries) },
+            keys = CloudKeys(rig.master), code = code, stamp = "s", targetId = rig.targetId, link = { Link.NONE },
+        )
+        r.newReads()
+        r.newReads()
+        r.close()
+        assertEquals("the session's client and both of its own are cancelled", 3, cancels.get())
+        assertTrue("the code is wiped", CoreKit.codeBytes(code).all { it == 0.toByte() })
     }
 
     @Test
