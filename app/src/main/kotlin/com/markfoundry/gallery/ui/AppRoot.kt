@@ -155,6 +155,8 @@ import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
+import com.markfoundry.gallery.ui.viewer.ViewerOwner
+import com.markfoundry.gallery.ui.viewer.ViewerPop
 import com.markfoundry.gallery.ui.viewer.ViewerRestore
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
 import kotlinx.coroutines.Dispatchers
@@ -397,7 +399,8 @@ fun AppRoot(
         barHost.showBar()
     }
 
-    // The viewer's list can empty out (last photo trashed): leave it. After the process was killed the route comes back
+    // The viewer's list can empty out (last photo trashed), or a viewer opened over this one took the session and was popped
+    // (ViewerOwner): leave it. After the process was killed the route comes back
     // without its list: reopen it on the item it showed, in the order of the Photos grid, or leave quietly when MediaStore
     // says that item is gone (core-29). Only the confirmed library says so: the saved copy and a first build's first rows
     // may not hold the item yet, and the effect waits for them.
@@ -699,22 +702,28 @@ private fun Routes(
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
                 }
                 screen(Route.VIEWER) { entry ->
+                    val live by vm.viewer.collectAsStateWithLifecycle()
+                    // Scoped to this route: it outlives a rotation, and when the route is popped by any way out (the arrow, a drag
+                    // down, a system Back) it ends the route's session, so a viewer under this one never shows its photos.
+                    val owner = viewModel { ViewerOwner(vm::endViewer) }
+                    SideEffect { owner.claim(live) }
                     ViewerScreen(
                         vm, settings, onSettings, actions,
+                        session = ViewerPop.shows(owner.held, live),
                         onShown = { entry.savedStateHandle[ViewerRestore.KEY] = it },
                         onClose = {
                             vm.closeViewer()
                             nav.popBackStack()
                         },
                         onEdit = { item -> nav.navigate("editor/${item.id}") },
-                        onOpenPerson = { id -> nav.navigate(personRoute(id)) { launchSingleTop = true } }, // U07: the viewer stays under the page, so Back returns to the photo
+                        onOpenPerson = { id -> nav.navigate(personRoute(id)) { launchSingleTop = true } }, // U07: the viewer stays under the page, so Back returns to the photo (to the grid once a photo opened there took the session)
                         onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } }, // blurfix2: the lock for a covered page
                         onShowInFolder = { key ->
                             vm.closeViewer()
                             nav.popBackStack()
                             nav.navigate("album/${android.net.Uri.encode(key)}")
                         },
-                        // The viewer stays under the map, so Back returns to the photo.
+                        // The viewer stays under the map, so Back returns to the photo (to the grid once a photo opened there took the session).
                         onShowOnMap = { at -> nav.navigate(at.path()) { launchSingleTop = true } },
                     )
                 }

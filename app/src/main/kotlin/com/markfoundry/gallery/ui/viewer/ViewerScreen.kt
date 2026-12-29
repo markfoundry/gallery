@@ -186,14 +186,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Full-screen viewer over the list in `vm.viewer` (design 5.7 to 5.10). The session is a snapshot taken when the viewer
- * opened, so every item is looked up again in the live library (or trash) by id: favourites and deletes made here or
- * elsewhere show at once, and pages that disappear are skipped.
+ * Full-screen viewer over the list in [session] (design 5.7 to 5.10), the route's own part of `vm.viewer` (ViewerOwner). The
+ * session is a snapshot taken when the viewer opened, so every item is looked up again in the live library (or trash) by
+ * id: favourites and deletes made here or elsewhere show at once, and pages that disappear are skipped.
  *
  * The viewer never navigates itself (design 10.2): [onEdit] opens the editor with the item, [onShowInFolder] the
  * item's folder (an album key, `Albums.keyOf`) and [onShowOnMap] the Map on the place of the photo's details (on top of
- * the viewer: Back returns to the photo). Without [onEdit] the system editor is offered; without [onShowInFolder] the
- * folder row only shows the path; without [onShowOnMap] the location row only copies.
+ * the viewer: Back returns to the photo, unless a photo opened from the Map took over the session). Without [onEdit] the
+ * system editor is offered; without [onShowInFolder] the folder row only shows the path; without [onShowOnMap] the
+ * location row only copies.
  */
 @Composable
 fun ViewerScreen(
@@ -201,6 +202,7 @@ fun ViewerScreen(
     settings: AppSettings,
     @Suppress("UNUSED_PARAMETER") onSettings: ((AppSettings) -> AppSettings) -> Unit,
     actions: MediaActions,
+    session: ViewerSession?,
     onClose: () -> Unit,
     onEdit: ((MediaItem) -> Unit)? = null,
     onOpenPerson: ((Long) -> Unit)? = null,
@@ -209,13 +211,12 @@ fun ViewerScreen(
     onOpenVault: (() -> Unit)? = null, // blurfix2: the lock a covered page asks before it shows
     onShown: (Long) -> Unit = {}, // core-29: the id of the item on screen, for the route to remember across a killed process
 ) {
-    val session by vm.viewer.collectAsStateWithLifecycle()
     // Built with each load off the main thread: opening a photo in a large library does not index it again.
     val liveById by vm.itemsById.collectAsStateWithLifecycle()
     val trashed by vm.trashed.collectAsStateWithLifecycle()
     val trashById = remember(trashed) { trashed.associateBy { it.id } }
-    // The shell clears the session before it pops the route: keep drawing the last one while the route animates out,
-    // so the photo has something to fly back from.
+    // The shell clears the session before it pops the route, and a viewer opened over this one takes it: keep drawing the
+    // last one while the route animates out, so the photo has something to fly back from.
     val latch = remember { Holder<ViewerSession?>(null) }
     session?.let { latch.value = it }
     // A viewer restored after the process was killed waits here for the confirmed library (ViewerRestore): the loading look of the

@@ -27,20 +27,26 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
  * The list the viewer is paging through and where it starts. [restored]: the viewer came back after the system killed the
- * app's process (core-29), so no page of it counts as one the user just opened (docs/PRIVATE-BLUR.md).
+ * app's process (core-29), so no page of it counts as one the user just opened (docs/PRIVATE-BLUR.md). [opening] numbers the
+ * viewer it was opened for, so each viewer route knows its own session (ViewerOwner).
  */
-data class ViewerSession(val items: List<MediaItem>, val index: Int, val restored: Boolean = false) {
+data class ViewerSession(val items: List<MediaItem>, val index: Int, val restored: Boolean = false, val opening: Long = 0) {
     /**
      * The same viewer over another list (a photo trashed or gone, Undo, a converted copy): a restored viewer stays a restored one,
-     * whatever replaces its list, so a page of a blurred folder it came back on can never turn into one shown sharp.
+     * whatever replaces its list, so a page of a blurred folder it came back on can never turn into one shown sharp. It stays
+     * that viewer's too (the same [opening]).
      */
     fun replaced(items: List<MediaItem>, index: Int): ViewerSession = copy(items = items, index = index.coerceIn(0, items.lastIndex.coerceAtLeast(0)))
+
+    /** What is left once the viewer route of [opening] is popped: nothing when this is its session; a newer viewer's stays. */
+    fun afterPop(opening: Long): ViewerSession? = takeUnless { it.opening == opening }
 }
 
 /**
@@ -398,21 +404,32 @@ class LibraryViewModel(private val app: Application) : AndroidViewModel(app) {
     var viewerOpened = false
         private set
 
+    /** The number of the last opening (ViewerSession.opening); the main thread only. */
+    private var openings = 0L
+
     fun openViewer(items: List<MediaItem>, index: Int, restored: Boolean = false) {
         if (items.isEmpty()) return
         viewerOpened = true
-        _viewer.value = ViewerSession(items, index.coerceIn(0, items.lastIndex), restored)
+        _viewer.value = ViewerSession(items, index.coerceIn(0, items.lastIndex), restored, opening = ++openings)
     }
 
-    /** Another list for the viewer that is open (Undo, a converted copy): it keeps what the open one is, a restored one included. */
+    /**
+     * Another list for the viewer that is open (Undo, a converted copy): it keeps what the open one is, a restored one included.
+     * With no session left it goes to the viewer opened last, the one that asks.
+     */
     fun replaceViewer(items: List<MediaItem>, index: Int) {
         if (items.isEmpty()) return
         viewerOpened = true
-        _viewer.value = _viewer.value?.replaced(items, index) ?: ViewerSession(items, index.coerceIn(0, items.lastIndex))
+        _viewer.value = _viewer.value?.replaced(items, index) ?: ViewerSession(items, index.coerceIn(0, items.lastIndex), opening = openings)
     }
 
     fun closeViewer() {
         _viewer.value = null
+    }
+
+    /** The viewer route of [opening] was popped (ViewerOwner): its session ends, a newer viewer's stays. */
+    fun endViewer(opening: Long) {
+        _viewer.update { it?.afterPop(opening) }
     }
 
     override fun onCleared() {

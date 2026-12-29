@@ -34,7 +34,8 @@ internal object ViewerRestore {
 
     /**
      * What the shell does now. [openedBefore] is true when this process has opened a viewer already: then an empty
-     * session means the user closed it (or its list ran out), never a restore. [library] is null while it is loading;
+     * session means the user closed it (or its list ran out, or a viewer opened over it took the session and was popped:
+     * ViewerOwner), never a restore. [library] is null while it is loading;
      * it may be the saved copy or a first build's first rows, so the item's absence from it is not an answer: only
      * [confirmed] (the library as MediaStore says it, null until then) says the item is gone.
      */
