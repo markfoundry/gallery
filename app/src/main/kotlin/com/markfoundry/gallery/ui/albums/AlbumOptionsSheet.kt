@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Merge
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.ViewCarousel
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -95,6 +97,8 @@ internal class OwnAlbumOptions(
  * settings only), Move to Vault ([onMoveToVault], after a confirm with the counts; the Vault opens to finish it),
  * Folder details, and Move album to Trash (every item goes to Trash, with Undo; nothing is deleted for good from here).
  * [onHidden] gets the prefs from before the hide so the caller can offer Undo; [onTrashAll] null leaves that action out.
+ * [onMerge] (b46): "Merge into another album" after Move to Vault, left out when null (nothing of the same kind to
+ * merge into, or no albums hub).
  * With [own] (an album the user made) Rename changes its own name, "Album details" replaces "Folder details", and
  * "Delete album" (the photos stay) replaces "Move album to Trash", which would trash photos that live in other folders.
  */
@@ -111,6 +115,7 @@ internal fun AlbumOptionsSheet(
     revealGate: RevealGate,
     onMoveToVault: (() -> Unit)? = null,
     own: OwnAlbumOptions? = null,
+    onMerge: (() -> Unit)? = null,
 ) {
     val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
     val scope = rememberCoroutineScope()
@@ -182,6 +187,7 @@ internal fun AlbumOptionsSheet(
                 }
                 // albums3: the whole album into the Vault, after a confirm with the counts.
                 if (onMoveToVault != null && album.count > 0) add(SheetEntry(Icons.Outlined.Lock, "Move to Vault") { close(onMoveToVault) })
+                if (onMerge != null) add(SheetEntry(Icons.Outlined.Merge, AlbumText.MERGE, tag = MERGE_ENTRY_TAG) { close(onMerge) })
                 add(SheetEntry(Icons.Outlined.Info, if (own != null) "Album details" else "Folder details") { dialog = OptionsDialog.DETAILS })
                 when {
                     own != null -> add(SheetEntry(Icons.Outlined.DeleteOutline, "Delete album", supporting = "The photos stay in ${AppInfo.NAME}") { dialog = OptionsDialog.DELETE })
@@ -191,11 +197,11 @@ internal fun AlbumOptionsSheet(
             if (dot) {
                 Column(Modifier.padding(horizontal = Spacing.screenMargin, vertical = Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
                     actionsList.forEachIndexed { i, a ->
-                        SegmentedListItem(a.label, segmentShape(i, actionsList.size), supporting = a.supporting, icon = a.icon, onClick = a.onClick)
+                        SegmentedListItem(a.label, segmentShape(i, actionsList.size), a.tagged(), supporting = a.supporting, icon = a.icon, onClick = a.onClick)
                     }
                 }
             } else {
-                for (a in actionsList) SheetAction(a.icon, a.label, a.supporting, onClick = a.onClick)
+                for (a in actionsList) SheetAction(a.icon, a.label, a.supporting, modifier = a.tagged(), onClick = a.onClick)
             }
         }
     }
@@ -258,10 +264,12 @@ internal fun AlbumOptionsSheet(
 private enum class OptionsDialog { DETAILS, RENAME, LOOK, TRASH, DELETE }
 
 /** One action of the options sheet: the same entry is a [SheetAction] in Standard and a group row in Dot. */
-private class SheetEntry(val icon: ImageVector, val label: String, val supporting: String? = null, val onClick: () -> Unit)
+private class SheetEntry(val icon: ImageVector, val label: String, val supporting: String? = null, val tag: String? = null, val onClick: () -> Unit) {
+    fun tagged(): Modifier = tag?.let { Modifier.testTag(it) } ?: Modifier
+}
 
 @Composable
-private fun SheetAction(icon: ImageVector, label: String, supporting: String? = null, enabled: Boolean = true, onClick: () -> Unit) {
+private fun SheetAction(icon: ImageVector, label: String, supporting: String? = null, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val alpha = if (enabled) 1f else DISABLED
     ListItem(
         onClick = onClick,
@@ -269,7 +277,7 @@ private fun SheetAction(icon: ImageVector, label: String, supporting: String? = 
         supportingContent = supporting?.let { { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)) } },
         leadingContent = { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha)) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
-        modifier = Modifier.padding(horizontal = Spacing.s),
+        modifier = modifier.padding(horizontal = Spacing.s),
     ) { Text(label, color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha)) }
 }
 

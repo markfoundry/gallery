@@ -18,6 +18,11 @@ data class FolderOutcome(
     val couldNotAsk: Int = 0,
 )
 
+/** Moves or copies many items into one folder ([MediaActions.transferAll] on the phone, a fake in tests). */
+fun interface FolderFiles {
+    suspend fun transferAll(items: List<MediaItem>, folder: String, move: Boolean, stop: () -> Boolean, progress: (Int) -> Unit): FolderOutcome
+}
+
 /** Writes to the library for [FolderTransfer]: MediaStore on the phone, a fake in tests. */
 interface FolderPort {
     /** Media management access: moves go straight through; without it they need the system's dialog first. */

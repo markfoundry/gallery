@@ -2,6 +2,7 @@ package com.markfoundry.gallery.actions
 
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.OrganizeFixtures.item
+import com.markfoundry.gallery.ui.albums.AlbumText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -102,6 +103,21 @@ class FolderTransferTest {
     }
 
     @Test
+    fun aLargeFolderMergeMovesFileByFileInGroupsWithProgressAndCancelKeepsWhatMoved() = runBlocking {
+        // b46: merging a folder into another is this same move of every file in the source folder.
+        val folder = (1L..1_200L).map { item(it, path = "Pictures/Old/", bucket = "Old") }
+        val port = FakePort(canManage = false, maxAsk = 500)
+        val seen = mutableListOf<Int>()
+        val out = FolderTransfer(port, Dispatchers.Unconfined).move(folder, trips, stop = { (seen.lastOrNull() ?: 0) >= 700 }, progress = { seen += it })
+        assertEquals("never one request too big to make", listOf(500, 500), port.dialogs.map { it.size })
+        assertEquals((1L..700L).toList(), port.moved)
+        assertEquals((1..700).toList(), seen)
+        assertTrue(out.stopped)
+        assertEquals(700, out.done.size)
+        assertEquals(1_200, out.total)
+    }
+
+    @Test
     fun aRequestThatCannotBeShownSaysSoInsteadOfLookingDeclined() = runBlocking {
         val port = FakePort(canManage = false, cannotAsk = true)
         val out = FolderTransfer(port, Dispatchers.Unconfined).move(items, trips)
@@ -140,6 +156,18 @@ class FolderTransferTest {
         assertEquals(listOf(1L, 2L), port.moved)
         assertTrue(out.stopped)
         assertEquals(2, out.done.size)
+    }
+
+    @Test
+    fun aCancelAfterTheOneDialogWasAllowedSaysHowFarItGot() = runBlocking {
+        // The usual merge path without media management (review b46, P3 7): one dialog, then Cancel part way.
+        val port = FakePort(canManage = false)
+        var seen = 0
+        val out = FolderTransfer(port, Dispatchers.Unconfined).move(items, trips, stop = { seen >= 2 }, progress = { seen = it })
+        assertEquals(listOf(listOf(1L, 2L, 3L, 4L, 5L)), port.dialogs)
+        assertEquals(listOf(1L, 2L), port.moved)
+        assertTrue(out.stopped)
+        assertEquals("Moved 2 of 5 items to Trips", AlbumText.transfer(out, move = true, folder = "Trips"))
     }
 
     @Test
