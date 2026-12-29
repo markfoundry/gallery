@@ -113,9 +113,15 @@ class SetupAttempt internal constructor(
         }
     }
 
-    /** Keeps the key id, the application key, [keys] and the place in the secrets file, over what was there. Throws [IOException] (a full device, a failed seal). */
+    /**
+     * Keeps the key id, the application key, [keys] and the place in the secrets file, over what was there. Throws [IOException] (a full device, a
+     * failed seal, or keys that cannot protect anything: discarded ones are never written over the saved key).
+     */
     @Throws(IOException::class)
-    fun keep(keys: SetupKeys) = secrets.save(credentials.keyId, credentials.secret, keys.code, keys.master, destination.targetId)
+    fun keep(keys: SetupKeys) {
+        if (!keys.usable) throw IOException("the keys are empty")
+        secrets.save(credentials.keyId, credentials.secret, keys.code, keys.master, destination.targetId)
+    }
 
     sealed interface Opened {
         class Ok(val keys: SetupKeys) : Opened

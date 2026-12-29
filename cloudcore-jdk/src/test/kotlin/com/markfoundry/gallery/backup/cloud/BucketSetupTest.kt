@@ -47,8 +47,8 @@ class BucketSetupTest {
     fun stop() = rig.close()
 
     /** As the app's: a new gateway with a transport of its own for each attempt. [asks] false: a door that never asks the consent itself. */
-    private fun doors(asks: Boolean = true, bucket: (Destination) -> String = { it.bucket }) = BucketDoors { to, access ->
-        BucketGateway(LoopbackNet.bucketPolicy(to.host, bucket(to), rig.server.port), LoopbackNet.transport(), if (asks) consent else BucketConsent { _, _ -> true }, access, to.region)
+    private fun doors(asks: Boolean = true, host: (Destination) -> String = { it.host }, bucket: (Destination) -> String = { it.bucket }) = BucketDoors { to, access ->
+        BucketGateway(LoopbackNet.bucketPolicy(host(to), bucket(to), rig.server.port), LoopbackNet.transport(), if (asks) consent else BucketConsent { _, _ -> true }, access, to.region)
             .also { opened += it }
     }
 
@@ -106,7 +106,7 @@ class BucketSetupTest {
         assertTrue(keys.usable)
         assertEquals(CloudCode.SECRET_BYTES, CoreKit.codeBytes(keys.code).size)
         assertEquals(32, CoreKit.masterOf(keys).size)
-        assertFalse("never printed", keys.toString().contains(keys.code.text))
+        assertEquals("never printed", "SetupKeys(hidden)", keys.toString())
         val copy = checkNotNull(keys.copy())
         assertNotSame(CoreKit.masterOf(keys), CoreKit.masterOf(copy))
         assertNotSame(CoreKit.codeBytes(keys.code), CoreKit.codeBytes(copy.code))
@@ -195,6 +195,10 @@ class BucketSetupTest {
         val other = opened.single() as BucketGateway
         assertEquals("other-bucket", other.bucket)
         assertTrue("and that door was closed", runCatching { other.send(BucketCall("GET", "x")) }.exceptionOrNull() != null)
+        assertNull("a door to another host", setup(doors(host = { "localhost" })).attempt(place, rig.server.credentials) { false })
+        val elsewhere = opened.last() as BucketGateway
+        assertEquals("localhost", elsewhere.host)
+        assertTrue("and that door was closed", runCatching { elsewhere.send(BucketCall("GET", "x")) }.exceptionOrNull() != null)
         assertTrue(rig.server.requests.isEmpty())
     }
 
@@ -247,6 +251,20 @@ class BucketSetupTest {
         assertArrayEquals(CoreKit.masterOf(keys), saved.master)
         assertEquals(place.targetId, saved.targetId)
         assertTrue("the keys are the caller's to discard", keys.usable)
+    }
+
+    @Test
+    fun keysThatWereDiscardedAreNeverKeptOverTheSavedOnes() {
+        val a = attempt()
+        save(place.targetId, rig.master)
+        val before = File(keep, "cloud-secrets.bin").readBytes()
+        val keys = a.newKeys().also { it.discard() }
+        try {
+            a.keep(keys)
+            fail("discarded keys are an IOException")
+        } catch (_: IOException) {
+        }
+        assertArrayEquals("the saved secrets are as they were", before, File(keep, "cloud-secrets.bin").readBytes())
     }
 
     @Test
