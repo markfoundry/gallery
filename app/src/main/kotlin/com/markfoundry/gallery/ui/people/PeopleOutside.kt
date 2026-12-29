@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -143,7 +144,7 @@ fun PeopleSearchRow(people: List<PersonSummary>, onPerson: (Long) -> Unit, onSee
 /**
  * The info sheet's People row (design 5.10): the visible people in this photo as small face chips with their names.
  * Shown only when People is on and someone is in the photo. With [onOpenPerson] each chip is a button that opens that
- * person's page (a 48 dp target, labelled "Open Asha's photos"); without it the row is display only, read as one line.
+ * person's page (a 48 dp target, read as the name, then "Open photos"); without it the row is display only, read as one line.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -210,10 +211,12 @@ private fun PersonChip(p: PersonSummary, face: FaceRef?, dot: Boolean, onOpen: (
     }
     Box(
         Modifier
+            // An unnamed person's pill is a face only, narrower than a finger.
             .heightIn(min = Spacing.touchTarget)
+            .widthIn(min = Spacing.touchTarget)
             .clip(GalleryShape.full)
-            .clickable(role = Role.Button, onClickLabel = "Open photos", onClick = onOpen)
-            .semantics(mergeDescendants = true) { contentDescription = PeopleText.openPhotosOf(p.name) },
+            .clickable(role = Role.Button, onClickLabel = PeopleText.OPEN_PHOTOS, onClick = onOpen)
+            .semantics(mergeDescendants = true) { contentDescription = PeopleText.displayName(p.name) },
         contentAlignment = Alignment.Center,
     ) { pill() }
 }

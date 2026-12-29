@@ -38,10 +38,11 @@ class PeopleLogicTest {
     }
 
     @Test
-    fun aFaceChipInDetailsOpensThatPersonsPhotos() {
-        // U07: its own label (the chip is a button), and no word about how the group was made.
-        assertEquals("Open Asha's photos", PeopleText.openPhotosOf("Asha"))
-        assertEquals("Open this person's photos", PeopleText.openPhotosOf(null))
+    fun aPersonChipInDetailsIsReadAsTheNameThenWhatItDoes() {
+        // U07: the name first (the person, not how the group was made), then the action; the action does not repeat the name.
+        assertEquals("Asha", PeopleText.displayName("Asha"))
+        assertEquals("Unnamed person", PeopleText.displayName(null))
+        assertFalse(PeopleText.OPEN_PHOTOS.contains("Asha"))
     }
 
     @Test
