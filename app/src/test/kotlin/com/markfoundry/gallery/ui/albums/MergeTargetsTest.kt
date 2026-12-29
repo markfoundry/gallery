@@ -2,6 +2,7 @@ package com.markfoundry.gallery.ui.albums
 
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.OrganizeFixtures.item
 import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.domain.VirtualAlbums
@@ -172,9 +173,63 @@ class MergeTargetsTest {
         val prefs = AlbumPrefs().hide("DCIM/Camera/").rename(folder("Pictures/Trips/"), "Holidays")
         val blur = PrivateFolders(setOf("DCIM/Camera/"))
         val trashed = listOf(item(7, path = "DCIM/Camera/"), item(8, path = "DCIM/Camera/"), item(9, path = "Pictures/Trips/"))
-        val facts = MergeFacts.of(folder("DCIM/Camera/"), folder("Pictures/Trips/"), prefs, blur, trashed)
-        assertEquals(MergeFacts(own = false, from = "Camera", into = "Holidays", fromHidden = true, fromBlurred = true, inTrash = 2), facts)
-        val ownFacts = MergeFacts.of(mine("goa"), mine("family"), AlbumPrefs().hide(VirtualAlbums.keyOf("family")), blur, trashed)
-        assertEquals("an album of your own leaves nothing in Trash behind", MergeFacts(own = true, from = "Goa", into = "Family", intoHidden = true), ownFacts)
+        val facts = MergeFacts.of(folder("DCIM/Camera/"), folder("Pictures/Trips/"), prefs, blur, trashed, own, BackupConfig())
+        assertEquals(MergeFacts(own = false, from = "Camera", into = "Holidays", joining = listOf(camera), fromHidden = true, fromBlurred = true, inTrash = 2), facts)
+        val ownFacts = MergeFacts.of(mine("goa"), mine("family"), AlbumPrefs().hide(VirtualAlbums.keyOf("family")), blur, trashed, own, BackupConfig())
+        assertEquals(MergeFacts(own = true, from = "Goa", into = "Family", joining = listOf(camera, trip), intoHidden = true), ownFacts)
+        assertEquals("1 item in Trash stays behind.", AlbumText.mergeLines(facts.copy(inTrash = 1)).last())
+    }
+
+    @Test
+    fun anOwnMergeCountsOnlyThePhotosNewToTheTargetAndSaysWhatComesAlongFromTrash() {
+        // Review P2 4: a photo Family holds already is not counted as joining, and one in Trash comes along, said apart.
+        val inTrash = item(14)
+        val albums = VirtualAlbums().create("goa", "Goa", listOf(camera, shot, trip, inTrash), 0).first.create("family", "Family", listOf(shot), 0).first
+        val shown = albums.resolve(listOf(camera, shot, trip))
+        fun of(key: String) = shown.first { it.key == VirtualAlbums.keyOf(key) }
+        val drive = BackupConfig(treeUri = "content://tree")
+        val facts = MergeFacts.of(of("goa"), of("family"), AlbumPrefs(), PrivateFolders(), listOf(inTrash), albums, drive)
+        assertEquals(listOf(1L, 3L), facts.joining.map { it.id })
+        assertEquals(1, facts.held)
+        assertEquals(1, facts.inTrash)
+        assertFalse("an album of your own moves no file, so the backup is not told about", facts.backup)
+        assertEquals("Merge 1 photo and 1 video from Goa into Family?", AlbumText.mergeTitle(facts.joining, facts.from, facts.into))
+        assertEquals(
+            listOf("Goa goes away, and the photos stay where they are.", "1 is already in Family.", "1 item in Trash comes along too."),
+            AlbumText.mergeLines(facts),
+        )
+        assertEquals("2 items in Trash come along too.", AlbumText.mergeLines(facts.copy(held = 0, inTrash = 2)).last())
+        assertEquals("3 are already in Family.", AlbumText.mergeLines(facts.copy(held = 3, inTrash = 0)).last())
+
+        val same = VirtualAlbums().create("goa", "Goa", listOf(shot), 0).first.create("family", "Family", listOf(shot), 0).first
+        val both = same.resolve(listOf(shot))
+        val none = MergeFacts.of(both[0], both[1], AlbumPrefs(), PrivateFolders(), emptyList(), same, drive)
+        assertEquals("Merge Goa into Family?", AlbumText.mergeTitle(none.joining, none.from, none.into))
+        assertEquals("Family already has every photo in Goa.", AlbumText.mergeLines(none)[1])
+    }
+
+    @Test
+    fun aFolderMergeSaysWhenABackupStoresTheFilesAgainAndWhenCloudCopiesStayUnblurred() {
+        val from = folder("DCIM/Camera/")
+        val into = folder("Pictures/Trips/")
+        val none = MergeFacts.of(from, into, AlbumPrefs(), PrivateFolders(), emptyList(), own, BackupConfig())
+        assertEquals("no backup set up: nothing to say", 1, AlbumText.mergeLines(none).size)
+        val drive = MergeFacts.of(from, into, AlbumPrefs(), PrivateFolders(setOf(into.key)), emptyList(), own, BackupConfig(treeUri = "content://tree"))
+        assertEquals(
+            "a drive keeps no blur flag, so only the backup line",
+            listOf("The files move into Trips. There is no Undo for a move.", "Your backup follows folders, so it stores the moved files again."),
+            AlbumText.mergeLines(drive),
+        )
+        val cloud = MergeFacts.of(from, into, AlbumPrefs(), PrivateFolders(setOf(into.key)), emptyList(), own, BackupConfig(cloudTarget = "bucket"))
+        assertEquals(
+            listOf(
+                "The files move into Trips. There is no Undo for a move.",
+                "Copies already in your cloud backup stay unblurred.",
+                "Your backup follows folders, so it stores the moved files again.",
+            ),
+            AlbumText.mergeLines(cloud),
+        )
+        val bothBlurred = MergeFacts.of(from, into, AlbumPrefs(), PrivateFolders(setOf(from.key, into.key)), emptyList(), own, BackupConfig(cloudTarget = "bucket"))
+        assertEquals(2, AlbumText.mergeLines(bothBlurred).size)
     }
 }

@@ -36,6 +36,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Album
@@ -169,9 +171,15 @@ fun AlbumHubSheets(hub: AlbumHub, vm: LibraryViewModel) {
         }
         is AlbumAsk.MergeConfirm -> {
             val trashed by vm.trashed.collectAsStateWithLifecycle()
-            val facts = MergeFacts.of(ask.source, ask.target, prefs, PrivateBlur.current, trashed)
+            val context = LocalContext.current
+            val backup by remember(context) { BackupStores.config(context).flow }.collectAsStateWithLifecycle()
+            // Counted as they are now (a photo taken while the confirm is up moves too); as picked once one has gone.
+            val now = folders + hub.mine.orEmpty()
+            val source = now.firstOrNull { it.key == ask.source.key } ?: ask.source
+            val target = now.firstOrNull { it.key == ask.target.key } ?: ask.target
+            val facts = MergeFacts.of(source, target, prefs, PrivateBlur.current, trashed, albums, backup)
             MergeConfirmDialog(
-                title = AlbumText.mergeTitle(ask.source.items, facts.from, facts.into),
+                title = AlbumText.mergeTitle(facts.joining, facts.from, facts.into),
                 lines = AlbumText.mergeLines(facts),
                 onDismiss = { hub.ask = null },
                 onConfirm = {

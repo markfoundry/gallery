@@ -8,6 +8,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.VirtualAlbums
@@ -113,30 +114,47 @@ object MergeTargets {
 data class FolderMove(val items: List<MediaItem>, val path: String, val gone: Album? = null)
 
 /**
- * What the merge confirm has to say (b46): the kind ([own]: albums of the user's own), both names as shown, which of
- * them is hidden or blurred, and how many of the source folder's files are in Trash (they stay behind).
+ * What the merge confirm has to say (b46): the kind ([own]: albums of the user's own), both names as shown, what the
+ * title counts ([joining]: for an album of the user's own the photos new to the target, not ones it holds already
+ * ([held]) or ones in Trash; for a folder its files now), which album is hidden or blurred, how many of the source's
+ * photos are in Trash ([inTrash]: a folder's stay behind, an own album's come along), and whether a backup is set up
+ * ([backup], [cloud]: it follows folders, so a folder merge changes what it stores).
  */
 data class MergeFacts(
     val own: Boolean,
     val from: String,
     val into: String,
+    val joining: List<MediaItem> = emptyList(),
+    val held: Int = 0,
     val fromHidden: Boolean = false,
     val intoHidden: Boolean = false,
     val fromBlurred: Boolean = false,
     val intoBlurred: Boolean = false,
     val inTrash: Int = 0,
+    val backup: Boolean = false,
+    val cloud: Boolean = false,
 ) {
     companion object {
-        fun of(source: Album, target: Album, prefs: AlbumPrefs, blur: PrivateFolders, trashed: List<MediaItem>) = MergeFacts(
-            own = source.virtual,
-            from = prefs.nameOf(source),
-            into = prefs.nameOf(target),
-            fromHidden = prefs.isHidden(source.key),
-            intoHidden = prefs.isHidden(target.key),
-            fromBlurred = blur.isMarked(source.key),
-            intoBlurred = blur.isMarked(target.key),
-            inTrash = if (source.virtual) 0 else trashed.count { Albums.keyOf(it) == source.key },
-        )
+        /** [source] and [target] as they are now, [albums] the user's own, [trashed] the Trash, [backup] the backup's settings. */
+        fun of(source: Album, target: Album, prefs: AlbumPrefs, blur: PrivateFolders, trashed: List<MediaItem>, albums: VirtualAlbums, backup: BackupConfig): MergeFacts {
+            val base = MergeFacts(
+                own = source.virtual,
+                from = prefs.nameOf(source),
+                into = prefs.nameOf(target),
+                fromHidden = prefs.isHidden(source.key),
+                intoHidden = prefs.isHidden(target.key),
+                fromBlurred = blur.isMarked(source.key),
+                intoBlurred = blur.isMarked(target.key),
+            )
+            if (!source.virtual) {
+                return base.copy(joining = source.items, inTrash = trashed.count { Albums.keyOf(it) == source.key }, backup = backup.hasDestination, cloud = backup.isCloud)
+            }
+            val holds = albums.byKey(target.key)?.members?.mapTo(HashSet()) { it.id } ?: emptySet()
+            val bin = trashed.mapTo(HashSet()) { it.id }
+            val joining = source.items.filter { it.id !in holds }
+            val inTrash = albums.byKey(source.key)?.members.orEmpty().count { it.id in bin && it.id !in holds }
+            return base.copy(joining = joining, held = source.items.size - joining.size, inTrash = inTrash)
+        }
     }
 }
 
@@ -226,16 +244,32 @@ object AlbumText {
 
     /**
      * The merge confirm's lines: what happens, then each thing to know first. Photos of a hidden album that will show
-     * in a visible one, or of a blurred folder that will not be blurred, always get their own line.
+     * in a visible one, or of a blurred folder that will not be blurred, always get their own line; so does a backup
+     * that is set up (it follows folders: the moved files are stored again).
      */
     fun mergeLines(m: MergeFacts): List<String> = buildList {
         add(if (m.own) "${m.from} goes away, and the photos stay where they are." else "The files move into ${m.into}. There is no Undo for a move.")
+        if (m.held > 0) {
+            add(
+                when {
+                    m.joining.isEmpty() -> "${m.into} already has every photo in ${m.from}."
+                    m.held == 1 -> "1 is already in ${m.into}."
+                    else -> "${SizeFormat.count(m.held)} are already in ${m.into}."
+                },
+            )
+        }
         if (m.fromHidden && !m.intoHidden) add("${m.from} is hidden. These photos will show in ${m.into}${if (m.own) "" else " and in the timeline"}.")
         if (m.intoHidden && !m.fromHidden) {
             add(if (m.own) "${m.into} is hidden. You will find it in Hidden albums." else "${m.into} is hidden. These photos will leave the timeline and search.")
         }
         if (m.fromBlurred && !m.intoBlurred) add("Thumbnails in ${m.from} are blurred. In ${m.into} they will not be.")
-        if (m.inTrash > 0) add("${items(m.inTrash)} in Trash stay behind.")
+        // Old copies in the cloud keep the blur of the folder they were made in.
+        if (m.cloud && m.intoBlurred && !m.fromBlurred) add("Copies already in your cloud backup stay unblurred.")
+        if (m.inTrash > 0) {
+            val one = m.inTrash == 1
+            add(if (m.own) "${items(m.inTrash)} in Trash ${if (one) "comes" else "come"} along too." else "${items(m.inTrash)} in Trash ${if (one) "stays" else "stay"} behind.")
+        }
+        if (m.backup) add("Your backup follows folders, so it stores the moved files again.")
     }
 
     /** After a merge of albums of the user's own, with Undo (design 5.26's "Merged with Asha"). */
