@@ -2,10 +2,8 @@
 //! Each file is sealed on the phone as it is read, uploaded in parts (one buffer per upload), filed under an id worked out
 //! from its key, size and modified time, and listed in the sealed index only after its object is complete and its length
 //! checked. It never deletes from the bucket. A bucket that cannot be used ends the run; a file that fails alone fails alone.
-//!
-//! Two clients, two doors: the uploads' client (its door also watched by the target's own halt, which ends the requests in
-//! flight once the run has ended) and the run's client (the first requests, the reconcile, the index), whose door only the
-//! user's `Cancel` closes, so the last segment of the index still reaches the bucket after a halt (Kotlin `halt(false)`).
+//! One client, as in Kotlin: the run's end halts it (`S3Client::halt`) while uploads are in flight and lifts the halt once they
+//! have ended, so the last segment of the index still reaches the bucket.
 
 use crate::backup::content_ids::{ContentIds, ContentSource};
 use crate::backup::engine::BackupResult;
@@ -142,9 +140,6 @@ pub type IsPrivate = dyn Fn(&BackupSource) -> bool + Send + Sync;
 
 /// What a `BucketBackupTarget` is made of.
 pub struct TargetParts {
-    /// The uploads' client: its door is also closed by the target's halt.
-    pub uploads: Arc<S3Client>,
-    /// The run's client: the first requests, the reconcile, the index.
     pub client: Arc<S3Client>,
     pub keys: Arc<RunKeys>,
     /// The recovery code's secret (repo.json's check, `k`'s key).
@@ -173,7 +168,6 @@ pub struct Strays {
 }
 
 pub struct BucketBackupTarget {
-    uploads: Arc<S3Client>,
     client: Arc<S3Client>,
     keys: Arc<RunKeys>,
     code: Zeroizing<[u8; 16]>,
@@ -188,8 +182,6 @@ pub struct BucketBackupTarget {
     contents: Option<Arc<dyn ContentSource>>,
     flush_every: usize,
     adopt_at_most: usize,
-    halt: Arc<Cancel>,
-    failed_in_a_row: AtomicU32,
     /// Ids and sizes of one listing of `o/` (a reconcile, or a first run with no ledger row).
     listing: Mutex<Option<Arc<HashMap<String, u64>>>>,
     /// Ids the index lists whose object is missing or the wrong length, not written again by this run.
@@ -213,12 +205,9 @@ impl BucketBackupTarget {
     pub fn new(p: TargetParts) -> BucketBackupTarget {
         let state = Arc::new(CloudState::new(p.keep.clone(), Some(p.stamp.clone())));
         let index = CloudIndex::new(p.client.clone(), p.keys.clone(), p.keep, state.clone(), p.rng, &p.stamp);
-        let halt = Cancel::new();
-        halt.watch(p.uploads.door.clone());
         let lost = state.lost_ids().into_iter().collect();
         let damaged = state.damaged_segments().max(0) as u32;
         BucketBackupTarget {
-            uploads: p.uploads,
             client: p.client,
             keys: p.keys,
             code: p.code,
@@ -233,8 +222,6 @@ impl BucketBackupTarget {
             contents: p.contents,
             flush_every: p.flush_every,
             adopt_at_most: p.adopt_at_most,
-            halt,
-            failed_in_a_row: AtomicU32::new(0),
             listing: Mutex::new(None),
             lost: Mutex::new(lost),
             damaged: AtomicU32::new(damaged),
@@ -277,19 +264,10 @@ impl BucketBackupTarget {
     /// Kotlin `guarded`: what the bucket said as the engine's failure classes; three transient failures in a row end the run.
     fn guard<T>(&self, r: Result<T, CloudError>) -> Result<T, Fail> {
         match r {
-            Ok(v) => {
-                self.failed_in_a_row.store(0, Ordering::SeqCst);
-                Ok(v)
-            }
+            Ok(v) => Ok(v),
             Err(CloudError::Unavailable(why)) => Err(Fail::Cloud(why)),
             Err(CloudError::Stopped) => Err(Fail::Stopped),
-            Err(CloudError::Transient(_)) => {
-                if self.failed_in_a_row.fetch_add(1, Ordering::SeqCst) + 1 >= BREAKER {
-                    Err(Fail::Cloud(CloudWhy::NoConnection))
-                } else {
-                    Err(Fail::File)
-                }
-            }
+            Err(e) if crate::bucket::errors::is_transient(&e) && self.client.failed_in_a_row() >= BREAKER => Err(Fail::Cloud(CloudWhy::NoConnection)),
             Err(_) => Err(Fail::File),
         }
     }
@@ -313,9 +291,13 @@ impl BucketBackupTarget {
         }
     }
 
-    /// An answer of the request's own (a 4xx that is not a rate limit): the id is gone or not ours.
+    /// An answer of the request's own (a 4xx that is not a rate limit or a timeout): the id is gone or not ours.
     fn refused(e: &CloudError) -> bool {
-        matches!(e, CloudError::Missing | CloudError::BadAnswer(_))
+        match e {
+            CloudError::Missing => true,
+            CloudError::Refused { status, .. } => (400..=499).contains(status) && *status != 408 && *status != 429,
+            _ => false,
+        }
     }
 
     // ------------------------------------------------------------------------------------------------------ preflight
@@ -334,17 +316,10 @@ impl BucketBackupTarget {
         Ok(())
     }
 
-    fn get_opt(&self, client: &S3Client, key: &str) -> Result<Option<Vec<u8>>, Fail> {
-        match client.get(key) {
-            Err(CloudError::Missing) => Ok(None),
-            r => self.guard(r).map(Some),
-        }
-    }
-
     fn verify_once(&self) -> Result<(), Fail> {
         // The first request: a listing needs only the right to list and tells a missing bucket from a missing object.
-        self.guard(self.client.list("repo.json"))?;
-        let marker = self.get_opt(&self.client, "repo.json")?;
+        self.guard(self.client.list_page("", 1, None))?;
+        let marker = self.guard(self.client.marker())?;
         if marker.as_deref().is_some_and(repo::is_newer) {
             return Err(Fail::Cloud(CloudWhy::NewerFormat));
         }
@@ -359,9 +334,9 @@ impl BucketBackupTarget {
     /// The marker is informational: written again and read back; a read-back that differs is logged and no more.
     fn write_marker(&self) -> Result<(), Fail> {
         self.guard(self.client.put("repo.json", repo::repo_json(&self.code), &[]))?;
-        match self.client.get("repo.json") {
-            Ok(b) if repo::parse_repo(&b).is_some_and(|r| r.is_for(&self.code)) => {}
-            Ok(_) | Err(CloudError::Missing) => self.w("writeMarker: the marker read back is not the one written, the run goes on"),
+        match self.client.marker() {
+            Ok(Some(b)) if repo::parse_repo(&b).is_some_and(|r| r.is_for(&self.code)) => {}
+            Ok(_) => self.w("writeMarker: the marker read back is not the one written, the run goes on"),
             Err(e) => {
                 if let Some(f) = Self::ends_the_run(&e) {
                     return Err(f);
@@ -378,7 +353,7 @@ impl BucketBackupTarget {
         if !repo::usable(master) {
             return Err(Fail::Cloud(CloudWhy::NoSecrets));
         }
-        let obj = match self.get_opt(&self.client, "k")? {
+        let obj = match self.guard(self.client.key_object())? {
             Some(o) => o,
             None => {
                 // The folder was wiped or replaced: the weekly check is due now, numbering restarts, the engine plans again.
@@ -387,7 +362,7 @@ impl BucketBackupTarget {
                 self.replan.store(true, Ordering::SeqCst);
                 let wrapped = repo::wrap_master(&self.code, master).map_err(|_| Fail::Cloud(CloudWhy::NoSecrets))?;
                 self.guard(self.client.put("k", wrapped, &[]))?;
-                self.get_opt(&self.client, "k")?.ok_or(Fail::Cloud(CloudWhy::WrongCode))?
+                self.guard(self.client.key_object())?.ok_or(Fail::Cloud(CloudWhy::WrongCode))?
             }
         };
         let opened = repo::unwrap_master(&self.code, &obj).map_err(|_| Fail::Cloud(CloudWhy::WrongCode))?;
@@ -488,7 +463,7 @@ impl BucketBackupTarget {
         if length < data_start(KIND_ORIGINAL) {
             return Ok(());
         }
-        let Some(entry) = self.meta_of(&self.client, &id, hex, length)? else { return Ok(()) };
+        let Some(entry) = self.meta_of(&id, hex, length)? else { return Ok(()) };
         if object_length(KIND_ORIGINAL, entry.size).ok() != Some(length) {
             return Ok(());
         }
@@ -497,11 +472,9 @@ impl BucketBackupTarget {
     }
 
     /// What the object's authenticated metadata block says (one ranged read of its first bytes), or `None`.
-    fn meta_of(&self, client: &S3Client, id: &[u8; ID], hex: &str, _total: u64) -> Result<Option<CloudEntry>, Fail> {
-        let first = match client.get_range(&format!("o/{hex}"), 0, data_start(KIND_ORIGINAL)) {
-            Err(CloudError::Missing) => return Ok(None),
-            r => self.guard(r)?,
-        };
+    fn meta_of(&self, id: &[u8; ID], hex: &str, total: u64) -> Result<Option<CloudEntry>, Fail> {
+        // The answer's total must be the object's own length (the listing named it): another length is not about this object.
+        let Some(first) = self.guard(self.client.first_bytes(&format!("o/{hex}"), data_start(KIND_ORIGINAL), Some(total)))? else { return Ok(None) };
         let Ok(json) = gcb_core::container::open_meta(&self.keys.master[..], id, &first) else { return Ok(None) };
         Ok(std::str::from_utf8(&json).ok().and_then(CloudEntry::from_json).filter(|e| e.id == hex))
     }
@@ -612,7 +585,7 @@ impl Upload<'_> {
         let upload = match &self.upload_id {
             Some(u) => u.clone(),
             None => {
-                let u = t.guard(t.uploads.create_upload(&self.object, &self.meta))?;
+                let u = t.guard(t.client.create_upload(&self.object, &self.meta))?;
                 t.state.add(&self.object, &u).map_err(|_| Fail::File)?;
                 self.upload_id = Some(u.clone());
                 u
@@ -623,7 +596,7 @@ impl Upload<'_> {
         let buf = self.buf();
         let rest = buf.split_off(len);
         let part = std::mem::replace(buf, rest);
-        let written = t.guard(t.uploads.put_part(&object, &upload, number, part))?;
+        let written = t.guard(t.client.put_part(&object, &upload, number, part))?;
         self.etags.push((number, written.etag.ok_or(Fail::File)?));
         Ok(())
     }
@@ -671,21 +644,21 @@ impl Upload<'_> {
     fn commit(&mut self) -> Result<(), Fail> {
         let t = self.t;
         if let Some(th) = self.thumb.take() {
-            t.guard(t.uploads.put(&format!("t/{}", self.hex), th, &[]))?;
+            t.guard(t.client.put(&format!("t/{}", self.hex), th, &[]))?;
         }
         match self.upload_id.clone() {
             None => {
                 let body = self.buf().split_off(0);
-                t.guard(t.uploads.put(&self.object, body, &self.meta))?;
+                t.guard(t.client.put(&self.object, body, &self.meta))?;
             }
             Some(u) => {
-                t.guard(t.uploads.complete_upload(&self.object, &u, &self.etags))?;
+                t.guard(t.client.complete_upload(&self.object, &u, &self.etags))?;
                 let _ = t.state.remove(&self.object, &u);
             }
         }
         self.closed = true;
         self.release();
-        let head = t.guard(t.uploads.head(&self.object))?;
+        let head = t.guard(t.client.head(&self.object))?;
         if head.map(|h| h.size) != Some(self.total) {
             return Err(Fail::File);
         }
@@ -704,7 +677,7 @@ impl Upload<'_> {
     fn discard(&mut self) {
         if let (Some(u), false) = (self.upload_id.clone(), self.closed) {
             // Left in the upload list on failure: the next run's preflight aborts it.
-            if self.t.uploads.abort_upload(&self.object, &u).is_ok() {
+            if self.t.client.abort_upload(&self.object, &u).is_ok() {
                 let _ = self.t.state.remove(&self.object, &u);
             }
         }
@@ -819,10 +792,7 @@ impl KeyedTarget for BucketBackupTarget {
     }
 
     fn halt(&self, on: bool) {
-        // The uploads' door closes for good; the run's own client (the index) is not touched, so nothing is lifted.
-        if on {
-            self.halt.cancel();
-        }
+        self.client.halt(on);
     }
 
     fn preflight(&self) -> Result<(), Fail> {
@@ -888,9 +858,9 @@ impl KeyedTarget for BucketBackupTarget {
             let known = lock(&self.listing).clone();
             let same_length = match known {
                 Some(k) => k.get(&hex).copied() == Some(expected),
-                None => self.guard(self.uploads.head(&format!("o/{hex}")))?.map(|h| h.size) == Some(expected),
+                None => self.guard(self.client.head(&format!("o/{hex}")))?.map(|h| h.size) == Some(expected),
             };
-            let meta = if same_length { self.meta_of(&self.uploads, &id, &hex, expected)?.filter(|m| m.size == s.size_bytes && m.modified_ms == s.modified_ms) } else { None };
+            let meta = if same_length { self.meta_of(&id, &hex, expected)?.filter(|m| m.size == s.size_bytes && m.modified_ms == s.modified_ms) } else { None };
             let Some(meta) = meta else { return Ok(false) };
             self.index.ensure_indexed(self.entry_of(s, &hex, meta.thumbnail)).map_err(|e| self.guard::<()>(Err(e)).unwrap_err())?;
             lock(&self.lost).remove(&hex);
@@ -934,7 +904,7 @@ impl KeyedTarget for BucketBackupTarget {
             let known = lock(&self.listing).clone();
             let whole = match known {
                 Some(k) => Ok(k.get(&hex).copied() == Some(expected)),
-                None => self.guard(self.uploads.head(&format!("o/{hex}"))).map(|h| h.map(|h| h.size) == Some(expected)),
+                None => self.guard(self.client.head(&format!("o/{hex}"))).map(|h| h.map(|h| h.size) == Some(expected)),
             };
             match whole {
                 Ok(true) => return Ok(Some(format!("o/{hex}"))),

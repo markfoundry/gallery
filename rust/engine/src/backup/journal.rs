@@ -215,7 +215,7 @@ impl CloudIndex {
         // A folder whose segments were deleted while its key object was kept has no segment to number from: looked at once per index.
         if !g.numbers_checked {
             g.numbers_checked = true;
-            if self.state.seq_known() && self.state.next_seq() > 1 && self.client.list("x/")?.is_empty() {
+            if self.state.seq_known() && self.state.next_seq() > 1 && self.client.list_page("x/", 1, None)?.keys.is_empty() {
                 self.state.restart_sequence().map_err(local)?;
             }
         }
