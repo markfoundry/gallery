@@ -44,8 +44,31 @@ class MergeTargetsTest {
     fun aFolderMergesOnlyIntoFoldersAMoveCanGoTo() {
         val choices = MergeTargets.choices(folder("DCIM/Camera/"), all).map { it.key }
         assertEquals("never itself, an album of your own, Download, Documents or the top of storage", listOf("Pictures/Screenshots/", "Pictures/Trips/"), choices)
-        // A folder a move cannot go to can still be merged from.
-        assertEquals(listOf("DCIM/Camera/", "Pictures/Screenshots/", "Pictures/Trips/"), MergeTargets.choices(folder("Download/"), all).map { it.key })
+    }
+
+    @Test
+    fun aFolderAMoveCannotGoToIsNeverMergedFromEither() {
+        // Download, Documents, the top of storage and other apps' folders: the app could never move the files back.
+        val whatsApp = item(11, path = "Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/", bucket = "WhatsApp Images")
+        val withApps = folders + Albums.from(listOf(whatsApp))
+        for (key in listOf("Download/", "Documents/Scans/", "/", whatsApp.relativePath)) {
+            val source = withApps.first { it.key == key }
+            assertFalse(key, MergeTargets.mergeable(source))
+            assertTrue(key, MergeTargets.choices(source, withApps + mine).isEmpty())
+            assertFalse("the sheet leaves the entry out for $key", MergeTargets.offered(source, withApps + mine))
+            assertFalse("and never offers it as a target", key in MergeTargets.choices(folder("DCIM/Camera/"), withApps).map { it.key })
+        }
+        assertTrue(MergeTargets.mergeable(mine("goa")))
+    }
+
+    @Test
+    fun aFolderIsOfferedOnlyWhereAndroidTakesEveryTypeInTheSource() {
+        val movie = item(12, path = "Movies/Clips/", bucket = "Clips", video = true)
+        val withMovies = folders + Albums.from(listOf(movie))
+        assertEquals("photos never go to Movies", listOf("Pictures/Screenshots/", "Pictures/Trips/"), MergeTargets.choices(folder("DCIM/Camera/"), withMovies).map { it.key })
+        assertTrue("videos may", "Movies/Clips/" in MergeTargets.choices(folder("Pictures/Trips/"), withMovies).map { it.key })
+        val music = Albums.from(listOf(item(13, path = "Music/Covers/", bucket = "Covers")))
+        assertTrue("an audio folder takes neither", MergeTargets.choices(folder("Pictures/Trips/"), folders + music).none { it.key == "Music/Covers/" })
     }
 
     @Test
@@ -54,7 +77,7 @@ class MergeTargetsTest {
         assertFalse("folders are never a target for an album of your own", MergeTargets.offered(alone.single(), folders + alone))
         val oneFolder = Albums.from(listOf(camera, download))
         assertFalse("Download takes no moves", MergeTargets.offered(oneFolder.first { it.key == "DCIM/Camera/" }, oneFolder + mine))
-        assertTrue(MergeTargets.offered(oneFolder.first { it.key == "Download/" }, oneFolder))
+        assertTrue(MergeTargets.offered(folder("DCIM/Camera/"), folders))
     }
 
     @Test
@@ -94,6 +117,7 @@ class MergeTargetsTest {
         val noSource = own.delete(VirtualAlbums.keyOf("goa")).first
         assertEquals(mine("goa"), MergeTargets.gone(mine("goa"), mine("family")) { noSource.byKey(it) != null })
         assertEquals(null, MergeTargets.gone(mine("goa"), mine("family")) { own.byKey(it) != null })
+        assertEquals("both gone: the target is named", mine("family"), MergeTargets.gone(mine("goa"), mine("family")) { false })
     }
 
     @Test

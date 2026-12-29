@@ -61,13 +61,32 @@ object FolderTargets {
 /** Which albums "Merge into another album" offers (b46). */
 object MergeTargets {
     /**
-     * In [albums] order, never [source] itself and never an album of the other kind: for an album of the user's own,
-     * their other albums; for a device folder, the other folders a move can go to ([MediaFolders.takes]: never the top
-     * of storage, Download/ or Documents/). Hidden ones are offered too (the confirm says so). Built-in collections, the
-     * Vault and Trash are never albums, so they are never a source or a target.
+     * An album a merge may take from or put into, the same rule on both sides: any album of the user's own; a device
+     * folder only where a move can go ([MediaFolders.takes]: never the top of storage, Download/ or Documents/) and
+     * never under Android/ (other apps' folders, such as WhatsApp's): the app has no way to move files back there.
      */
-    fun choices(source: Album, albums: List<Album>): List<Album> =
-        albums.filter { it.key != source.key && it.virtual == source.virtual && (it.virtual || MediaFolders.takes(it.path, move = true)) }
+    fun mergeable(album: Album): Boolean =
+        album.virtual || (MediaFolders.takes(album.path, move = true) && !album.path.trim('/').substringBefore('/').equals(ANDROID, ignoreCase = true))
+
+    /**
+     * In [albums] order, never [source] itself and never an album of the other kind; nothing when [source] is not
+     * [mergeable]. For a device folder, only folders that take every type in [source]: Android refuses a photo outside
+     * DCIM/ and Pictures/, and a video outside those and Movies/. Hidden ones are offered too (the confirm says so).
+     * Built-in collections, the Vault and Trash are never albums, so they are never a source or a target.
+     */
+    fun choices(source: Album, albums: List<Album>): List<Album> {
+        if (!mergeable(source)) return emptyList()
+        return albums.filter { it.key != source.key && it.virtual == source.virtual && mergeable(it) && (it.virtual || takesTypes(it.path, source.items)) }
+    }
+
+    private fun takesTypes(path: String, items: List<MediaItem>): Boolean {
+        val top = path.trim('/').substringBefore('/').lowercase()
+        return (items.all { it.isVideo } || top in PHOTO_DIRS) && (items.none { it.isVideo } || top in VIDEO_DIRS)
+    }
+
+    private const val ANDROID = "Android"
+    private val PHOTO_DIRS = setOf("dcim", "pictures")
+    private val VIDEO_DIRS = PHOTO_DIRS + "movies"
 
     /** The options sheet offers the merge only when there is somewhere to merge into. */
     fun offered(source: Album, albums: List<Album>): Boolean = choices(source, albums).isNotEmpty()
