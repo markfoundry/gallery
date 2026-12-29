@@ -493,7 +493,7 @@ needs the phone is the check list below.
 
 **Seen** (simulator screenshots, each looked at and then deleted), in light mode, dark mode and the largest accessibility text size: Setup (the form, its
 problems, the consent sheet, the code step, a message), Back up (with counts, running, without full access), Settings, Show the recovery code (before and after
-the reveal), Stop using, Signing and Privacy. The top of every page was seen in all three. The end of a page longer than the screen was
+the reveal), Stop using, Signing and Privacy. The top of every page was seen in all three, except the form with its problems in dark mode. The end of a page longer than the screen was
 seen at the default size for Setup, Back up, Settings, Privacy, the consent sheet, Stop using and Signing in light mode, and for Setup, Back up, Settings, Privacy
 and Stop using in dark mode; at the largest size for every page but Back up while running and without access. The middle of the long pages at the largest size
 was not seen. The revealed code broke a line before a dash at the largest size; it is now shown in whole groups of four (seen again in all three). Titles and labels wrapped at the largest size with nothing cut off; every button is given at least 44 points in code.
