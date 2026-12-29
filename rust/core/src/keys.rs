@@ -65,7 +65,12 @@ impl CloudKeys {
 
     /// `HMAC(idKey, "gcb1/id" || u16(len) || key || u64(size) || u64(mod))`, the key as UTF-8 with no normalisation.
     pub fn id(&self, source_key: &str, size: u64, modified_ms: i64) -> Result<[u8; ID]> {
-        let k = source_key.as_bytes();
+        self.id_of_bytes(source_key.as_bytes(), size, modified_ms)
+    }
+
+    /// [`CloudKeys::id`] of a source key the host has already encoded: Kotlin's UTF-8 turns a lone surrogate into `?`,
+    /// which a Rust `&str` cannot hold, and an id that changed would upload the file twice.
+    pub fn id_of_bytes(&self, k: &[u8], size: u64, modified_ms: i64) -> Result<[u8; ID]> {
         let len = u16::try_from(k.len()).map_err(|_| Error::Refused("source key too long"))?;
         Ok(hmac_sha256(&self.id_key[..], &[b"gcb1/id", &len.to_be_bytes(), k, &size.to_be_bytes(), &modified_ms.to_be_bytes()]))
     }
@@ -78,7 +83,12 @@ impl CloudKeys {
 
     /// The stamp of one destination: the first 16 bytes, in hex, of `HMAC(stampKey, "gcb1/stamp" || target id)`.
     pub fn stamp(&self, target_id: &str) -> String {
-        let t = hmac_sha256(&self.stamp_key[..], &[b"gcb1/stamp", target_id.as_bytes()]);
+        self.stamp_of_bytes(target_id.as_bytes())
+    }
+
+    /// [`CloudKeys::stamp`] of a target id the host has already encoded (the folder in it is typed text).
+    pub fn stamp_of_bytes(&self, target_id: &[u8]) -> String {
+        let t = hmac_sha256(&self.stamp_key[..], &[b"gcb1/stamp", target_id]);
         crate::to_hex(t.first_chunk::<16>().map_or(&[][..], |h| &h[..]))
     }
 
