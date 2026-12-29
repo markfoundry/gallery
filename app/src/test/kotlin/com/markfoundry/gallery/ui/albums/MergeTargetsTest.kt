@@ -15,7 +15,7 @@ import org.junit.Test
 
 /**
  * Which albums "Merge into another album" offers and what its confirm says (b46). The options sheet opens only for an
- * album in the Library grid (a device folder or an album of the user's own); built-in collections (Favourites, Videos,
+ * album in All albums (a device folder or an album of the user's own); built-in collections (Favourites, Videos,
  * Screenshots, Recently added, Trash, Memories) and the Vault are row cards or tools, never an `Album`, so the entry
  * cannot appear for them. What decides it for an album is [MergeTargets.offered].
  */

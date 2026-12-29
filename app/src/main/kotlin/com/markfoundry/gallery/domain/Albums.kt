@@ -39,7 +39,7 @@ enum class CollectionKind(val title: String) {
 /** A smart collection's tile on the Albums tab. [cover] is null when it is empty, and always for Trash. */
 data class CollectionSummary(val kind: CollectionKind, val count: Int, val cover: MediaItem?)
 
-/** One card of the Library's Collections row (design 5.16), in row order. */
+/** One card of the Collections row (Photos tab; design 5.16), in row order. */
 sealed interface RowCard {
     val key: String
 
@@ -278,7 +278,7 @@ object Albums {
     }
 }
 
-/** The status lines of the Library's tool cards (design 5.16). Null when the app cannot know it yet: no line then. */
+/** The status lines of the Utilities tool cards (design 5.16). Null when the app cannot know it yet: no line then. */
 object ToolStatus {
     fun trash(count: Int, locale: Locale = Locale.getDefault()): String = if (count == 0) "Empty" else SizeFormat.items(count, locale)
 

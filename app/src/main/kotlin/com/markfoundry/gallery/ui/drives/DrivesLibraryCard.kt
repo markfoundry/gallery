@@ -25,7 +25,7 @@ private const val SETTLE_MS = 400L
 data class DrivesSummary(val drives: String, val backup: String)
 
 /**
- * The Library tab's Drives and Back up tool cards, kept current: the not-backed-up count is worked out off the main
+ * The Utilities tab's Drives and Back up tool cards, kept current: the not-backed-up count is worked out off the main
  * thread from the library and the backup's own ledger, again when the library, the choices or a run change.
  */
 @Composable

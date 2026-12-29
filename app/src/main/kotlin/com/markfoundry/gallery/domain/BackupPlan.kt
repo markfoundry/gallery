@@ -160,7 +160,7 @@ sealed interface BackupSpace {
     }
 }
 
-/** The words of the backup page and the Library card. */
+/** The words of the backup page and the Utilities card. */
 object BackupText {
     private val day = DateTimeFormatter.ofPattern("d MMM yyyy")
 

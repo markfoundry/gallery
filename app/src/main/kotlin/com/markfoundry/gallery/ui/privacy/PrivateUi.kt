@@ -54,7 +54,7 @@ fun folderLabel(key: String, items: List<MediaItem>): String =
         ?: key.trimEnd('/').substringAfterLast('/').ifEmpty { key }
 
 /**
- * The Library tab's row for blurred folders (only while some are blurred): how many, and a button that shows them for
+ * The Utilities tab's row for blurred folders (only while some are blurred): how many, and a button that shows them for
  * this session (after the Vault's lock, [RevealGate]) or blurs them again. A slim row, not a card: it is a control, not
  * a feature.
  */

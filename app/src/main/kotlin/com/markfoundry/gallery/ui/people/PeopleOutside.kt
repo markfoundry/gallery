@@ -64,7 +64,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 
-// People as other screens show it: Search (design 5.21, 5.22), the info sheet (5.10) and the Library card (5.16).
+// People as other screens show it: Search (design 5.21, 5.22), the info sheet (5.10) and the Utilities card (5.16).
 // Everything here is empty while People is off or its models are missing, and re-reads on every People change, so a
 // rename shows at once and "Delete all face data" clears it at once (5.27).
 
@@ -223,7 +223,7 @@ private fun PersonChip(p: PersonSummary, face: FaceRef?, dot: Boolean, onOpen: (
 
 /**
  * The Library tool card's People line (design 5.16) once People is on: "8 people", "Scanning 26%", "Models not
- * installed". Null while People is off (the Library says "Off" itself) or not known yet.
+ * installed". Null while People is off (the Utilities card says "Off" itself) or not known yet.
  */
 @Composable
 fun rememberPeopleToolStatus(): String? {

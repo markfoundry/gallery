@@ -46,7 +46,7 @@ internal const val COVER_SCRIM_ALPHA = 0.62f
  * A photo cover with its title written on it (design 6.5 and 2.9): collections, memories, places, trips, album covers.
  * [image] is a Coil model (for example `MediaThumb(uri, px)`); null shows the tonal placeholder. The label sits on a
  * black gradient over the bottom 45%; [badge] is a small pill at the top end ("Pinned", a count). Presses scale to
- * 0.97. Pass [corner] = `LocalLookTokens.current.albumCorner` in the Library album grid.
+ * 0.97. Pass [corner] = `LocalLookTokens.current.albumCorner` in the All albums grid.
  * Dot (DESIGN-DOT 5, "cover cards"): a square-cut photo with the caption UNDER it in mono, no gradient, and the
  * badge as a mono pill on the photo. The card then grows by the caption, so give it a width rather than a size.
  */

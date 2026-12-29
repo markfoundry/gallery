@@ -124,7 +124,7 @@ internal object OrganizeSizes {
     val subtitleFade: Dp = 32.dp
     /** The search bar is 56 dp high (design 5.21). */
     val searchBar: Dp = 56.dp
-    /** Width of the Library's expanded title over the collapsed bar (96 = 64 + 32). */
+    /** Width of the Utilities tab's expanded title over the collapsed bar (96 = 64 + 32). */
     val largeTitleExtra: Dp = Spacing.xl
     /** Album covers in the All albums grid are about this wide (two columns on a phone): the thumbnail size asked for. */
     val albumThumb: Dp = 192.dp
@@ -146,11 +146,11 @@ internal object OrganizeSizes {
     val toolbarShadow: Dp = com.markfoundry.gallery.ui.components.FLOATING_SHADOW
 }
 
-/** A message for the Library from a screen that is closing (hiding an album returns to Library with Undo). */
+/** A message from a closing screen for the one an album opened from (hiding it returns there with Undo). */
 @Immutable
 data class OrganizeNotice(val message: String, val actionLabel: String? = null, val action: (() -> Unit)? = null, val id: Long = System.nanoTime())
 
-/** Snackbars that outlive the screen that caused them: the Library collects and shows them. */
+/** Snackbars that outlive the screen that caused them: Photos and All albums, where albums open from, show them. */
 object OrganizeNotices {
     private val state = MutableStateFlow<OrganizeNotice?>(null)
     val flow: StateFlow<OrganizeNotice?> = state.asStateFlow()

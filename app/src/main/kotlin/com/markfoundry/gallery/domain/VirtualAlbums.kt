@@ -221,7 +221,7 @@ data class VirtualAlbums(val albums: List<VirtualAlbum> = emptyList()) {
     }
 
     /**
-     * The albums as the Library shows them: each one's members that are in [live] (newest first, as [live] is), so a
+     * The albums as their screens show them: each one's members that are in [live] (newest first, as [live] is), so a
      * photo in Trash is simply absent and back once restored. A member whose id now names another file is left out.
      * One pass over [live] whatever the number of albums.
      */

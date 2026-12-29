@@ -94,7 +94,7 @@ internal const val PRIVACY_SETTINGS_ROUTE = "settings/privacy"
 private const val SHEET_FOCUS = 0.26f
 
 /**
- * The Map (route `map`, opened from the Library): the dot-matrix world with a bright dot for every group of photos
+ * The Map (route `map`, opened from Utilities): the dot-matrix world with a bright dot for every group of photos
  * taken in one place, pinch and drag to move it, a tap on a dot for its photos. Everything is on this phone: the land
  * is a 129 KB asset, the places are the ones the place index read out of the photos' own files, and nothing is fetched.
  * Pages inside the entry (the photos of one dot, the photos with no place) keep their own back stack; system back pops

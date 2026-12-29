@@ -77,7 +77,7 @@ data class MergedAlbums(val change: AlbumMerge, val prefsBefore: AlbumPrefs, val
 
 /**
  * The albums the user makes, for every screen (one per shell, read through [LocalAlbumHub]):
- * - [mine]: those albums as the Library shows them (members in the library, newest first), kept up to date off the
+ * - [mine]: those albums as the album screens show them (members in the library, newest first), kept up to date off the
  *   main thread whenever the library or the albums change;
  * - the changes screens make to them (create, add, remove, rename, cover, delete), each with what its Undo needs;
  * - "Add to album", "Move to folder", "Copy to folder" and the album-level "Move to Vault" and "Merge into another
@@ -114,7 +114,7 @@ class AlbumHub internal constructor(
         if (items.isNotEmpty()) ask = AlbumAsk.Pick(items, onDone)
     }
 
-    /** "New album" from the Library tab: the name dialog, and an album with nothing in it yet (core-20). */
+    /** "New album" from All albums: the name dialog, and an album with nothing in it yet (core-20). */
     fun newAlbum() {
         ask = AlbumAsk.NewAlbum(emptyList()) {}
     }
