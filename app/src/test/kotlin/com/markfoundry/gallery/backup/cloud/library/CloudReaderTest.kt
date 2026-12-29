@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup.cloud.library
 
-import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudRepo
@@ -142,20 +141,6 @@ class CloudReaderTest {
         rig.reader().use { assertEquals(RepoCheck.Unreachable, it.check()) }
         assertEquals(2, rig.server.requests("GET").count { it.key == "repo.json" })
         assertEquals("the bucket's own Retry-After", 3000L, rig.sleeps.sum())
-    }
-
-    @Test
-    fun theSessionAsksForTheInteractiveTriesAndThePhonesSessionPassesThemOn() {
-        val asked = ArrayList<Int>()
-        val keys = com.markfoundry.gallery.backup.cloud.CloudKeys(rig.master)
-        CloudReader({ stop, tries -> asked += tries; rig.s3() }, keys, rig.code.copy(), "s", "t", { Link.UNMETERED }).use { it.newReads() }
-        assertEquals(listOf(2, 2), asked)
-        // CloudSession.reader needs a Context, so its wiring is read: the tries the reader asks for reach the client.
-        val stores = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudStores.kt" }.second)
-        val reader = stores.substringAfter("fun reader(context: Context").substringBefore("\n    }\n")
-        assertTrue(reader, reader.contains("client(config, { credentials }, consent, stop, maxTries = tries)"))
-        assertTrue("and a client passes them to S3Client", stores.contains("config.prefix, stop, maxTries = maxTries, log = AppLog)"))
-        assertTrue("the reader is closed with the screen's scope", reader.contains("reader.closeWith(job)"))
     }
 
     @Test

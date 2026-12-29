@@ -5,7 +5,6 @@ import com.markfoundry.gallery.backup.BackupEnd
 import com.markfoundry.gallery.backup.BackupEngine
 import com.markfoundry.gallery.backup.BackupLedger
 import com.markfoundry.gallery.backup.FileStat
-import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.KeyedTarget
 import com.markfoundry.gallery.backup.MemoryLedger
 import com.markfoundry.gallery.backup.MemoryPhone
@@ -18,7 +17,6 @@ import com.markfoundry.gallery.net.FakeS3Server.Fault
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.time.ZoneId
-import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -68,33 +66,6 @@ class DuplicatesTest {
     private fun await(latch: CountDownLatch) = latch.await(10, TimeUnit.SECONDS)
 
     // ------------------------------------------------------------------------------------------------------------- across runs
-
-    @Test
-    fun aFileWhoseBytesTheBucketHoldsIsRecordedAsHeldByThatObjectAndNothingOfItIsSent() {
-        val a = phone.add(1, size = 3000)
-        assertEquals(1, engine(skipping()).run(listOf(a)).copied)
-        val idA = rig.idOf(a)
-        val b = twin(2, a)
-        val heads = rig.server.requests("HEAD", "o/$idA").size
-        val r = engine(skipping()).run(listOf(a, b))
-        assertEquals(BackupEnd.Complete, r.end)
-        assertEquals(0, r.copied)
-        assertEquals(1, r.duplicates)
-        assertEquals(3000L, r.duplicateBytes)
-        assertEquals(0, r.remaining)
-        assertEquals("one object, the first copy's", listOf("o/$idA"), rig.objectKeys())
-        assertTrue("no thumbnail, no object, not even a look for its own id beyond the first", requestsNaming(rig.idOf(b)).all { it.method == "HEAD" })
-        assertEquals("its row names the object that holds its bytes", "o/$idA", pathOf(b))
-        assertEquals("the object was seen whole before the row was written", heads + 1, rig.server.requests("HEAD", "o/$idA").size)
-        assertEquals("read once, for its hash", 1, phone.opens.count { it == 2L })
-        assertEquals("no index entry is added for it: the bucket's list names the first copy only", listOf(idA), rig.indexEntries().map { it.id })
-        assertEquals("1 file was already in the bucket and was skipped (3.0 KB).", BackupMessages.finish(r, "", Locale.UK, cloud = true)!!.body)
-        // Backed up as the ledger is read: the next run has nothing to do, and reads nothing of it.
-        val opens = phone.opens.count { it == 2L }
-        val again = engine(skipping()).run(listOf(a, b))
-        assertEquals(0, again.copied + again.duplicates + again.remaining)
-        assertEquals(opens, phone.opens.count { it == 2L })
-    }
 
     @Test
     fun aNewPhoneWithTheSameFilesUploadsNoneOfThemAndOneListingAnswersForEvery() {

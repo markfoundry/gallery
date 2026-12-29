@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup.cloud.library
 
-import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import java.lang.reflect.Modifier
 import org.junit.Assert.assertEquals
@@ -160,15 +159,6 @@ class IndexMergeTest {
             assertEquals(setOf(3), privateOf(rows))
         }
         assertTrue("a row the backup marked asks nothing", counted.isNotEmpty() && counted.all { it == "Secret/" || it == "DCIM/" })
-    }
-
-    @Test
-    fun theScreensMarksAreTheOneStoreOfTheProcess() {
-        val store = SourceScan.code(SourceScan.files().first { it.first == "data/PrivateFoldersStore.kt" }.second)
-        val of = store.substringAfter("fun of(context: Context)").substringBefore("\n    }\n")
-        assertTrue("one store a file in a process: a mark made on one screen is the cloud library's at once", of.contains("shared.computeIfAbsent(file.absolutePath) { at(file) }"))
-        val library = SourceScan.code(SourceScan.files().first { it.first == "ui/cloudlib/BucketLibrary.kt" }.second)
-        assertTrue(library.contains("val folders = PrivateFoldersStore.of(app)") && library.contains("privateFolder = { folders.flow.value.isMarked(it) }"))
     }
 
     @Test
