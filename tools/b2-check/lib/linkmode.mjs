@@ -16,10 +16,10 @@ import { allowedUrl } from './transport.mjs';
 export const SAVED_LINK_LIFE = 86400;
 
 /** `--save-link`: answers the exit code. */
-export async function saveLink({ env, env2, o, transport, now, random, io }) {
+export async function saveLink({ env, env2, o, transport, now, sleep, random, io }) {
   if (existsSync(o.saveLink)) throw new Refusal('the --save-link file exists; choose a new path');
   const prefix = freshPrefix(random);
-  const client = makeClient({ env, prefix, transport, now });
+  const client = makeClient({ env, prefix, transport, now, sleep });
   io.say(`b2-check --save-link: prefix ${prefix}`);
   const up = await putObject({ client, prefix }, 'link.bin', random(1024));
   io.say(`PUT of the object with the --env key: ${desc(up)}`);

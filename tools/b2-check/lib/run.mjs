@@ -4,7 +4,7 @@
 import { cleanup } from './checks/cleanup.mjs';
 import { finding } from './checks/common.mjs';
 import { label, pick } from './checks/index.mjs';
-import { MAX_UPLOAD, makeClient } from './client.mjs';
+import { MAX_UPLOAD, makeClient, newLedger } from './client.mjs';
 import { GuardError, Stopped } from './errors.mjs';
 
 /** A fresh `check-<12 hex>/` prefix from `random`. */
@@ -45,7 +45,8 @@ export async function runChecks({ env, o, transport, now, sleep, signals, random
     }
   };
   signals.on('SIGINT', onInt);
-  const ctx = { client: makeClient({ env, prefix, transport, now, signal: stop.signal }), prefix, origin: o.origin, rand: random, sleep: (ms) => sleep(ms, stop.signal) };
+  const ledger = newLedger();
+  const ctx = { client: makeClient({ env, prefix, transport, now, sleep, ledger, signal: stop.signal }), prefix, origin: o.origin, rand: random, sleep: (ms) => sleep(ms, stop.signal) };
   try {
     for (const c of selected) {
       const f = finding();
@@ -66,20 +67,9 @@ export async function runChecks({ env, o, transport, now, sleep, signals, random
       io.verdict(label(c), f.result(line));
     }
   } finally {
-    await finish(makeClient({ env, prefix, transport, now, signal: stopCleanup.signal }), io);
+    await finish(makeClient({ env, prefix, transport, now, sleep, ledger, signal: stopCleanup.signal }), io);
     signals.off('SIGINT', onInt);
   }
   if (stop.signal.aborted) return 130;
   return io.results.some((r) => r.verdict === 'FAIL') ? 1 : 0;
-}
-
-/** Waits `ms`, or rejects with Stopped when `signal` aborts first. */
-export function realSleep(ms, signal) {
-  return new Promise((resolve, reject) => {
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener('abort', () => {
-      clearTimeout(t);
-      reject(new Stopped('stopped'));
-    }, { once: true });
-  });
 }

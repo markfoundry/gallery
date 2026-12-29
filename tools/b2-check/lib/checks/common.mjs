@@ -34,7 +34,7 @@ export function finding() {
 /** `status [code] in N ms` of an answer; the code is read from an error body only, and only when it is a plain word. */
 export function desc(r) {
   const code = r.status >= 300 ? errorCode(r.body?.toString('utf8') ?? '') : null;
-  return `${r.status}${code ? ` ${code}` : ''} in ${r.ms} ms`;
+  return `${r.status}${code ? ` ${code}` : ''} in ${r.ms} ms${r.retried ? ' (after one retry)' : ''}`;
 }
 
 /** The error code of an answer, or `no code`. */

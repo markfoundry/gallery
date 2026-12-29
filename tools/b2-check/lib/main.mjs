@@ -7,13 +7,13 @@ import { dirname, resolve } from 'node:path';
 
 import { parseArgs, USAGE } from './args.mjs';
 import { pick } from './checks/index.mjs';
-import { makeClient, PREFIX_RULE } from './client.mjs';
+import { makeClient, PREFIX_RULE, realSleep } from './client.mjs';
 import { readEnv } from './env.mjs';
 import { GuardError, Refusal } from './errors.mjs';
 import { probeLink, saveLink } from './linkmode.mjs';
 import { redactor } from './redact.mjs';
 import { makeOutput, writeNewFile } from './report.mjs';
-import { finish, realSleep, runChecks } from './run.mjs';
+import { finish, runChecks } from './run.mjs';
 import { httpsTransport } from './transport.mjs';
 
 /** Runs the command line `argv`; answers the exit code (2: refused before anything was sent). */
@@ -46,8 +46,8 @@ export async function main({ argv, transport = null, now = Date.now, sleep = rea
       const env2 = o.saveLink !== undefined ? readEnv(o.env2, { what: 'the --env2 file', uid, keysOnly: true, base: env }) : null;
       if (env2) learn({ secrets: [env2.secret], keyIds: [env2.keyId] });
       pick(o.only);
-      if (o.saveLink !== undefined) code = await saveLink({ env, env2, o, transport: send, now, random, io });
-      else if (o.cleanup !== undefined) code = await cleanupMode({ env, o, transport: send, now, io });
+      if (o.saveLink !== undefined) code = await saveLink({ env, env2, o, transport: send, now, sleep, random, io });
+      else if (o.cleanup !== undefined) code = await cleanupMode({ env, o, transport: send, now, sleep, io });
       else code = await runChecks({ env, o, transport: send, now, sleep, signals, random, io });
     }
   } catch (e) {
@@ -72,10 +72,10 @@ export async function main({ argv, transport = null, now = Date.now, sleep = rea
 
 const modeOf = (o) => (o.saveLink !== undefined ? '--save-link' : o.probeLink !== undefined ? '--probe-link' : o.cleanup !== undefined ? '--cleanup' : o.dryRun ? '--dry-run' : o.only ? `--only ${o.only}` : 'every check');
 
-async function cleanupMode({ env, o, transport, now, io }) {
+async function cleanupMode({ env, o, transport, now, sleep, io }) {
   const prefix = o.cleanup.endsWith('/') ? o.cleanup : `${o.cleanup}/`;
   if (!PREFIX_RULE.test(prefix)) throw new Refusal('--cleanup takes a prefix of the form check-<12 hex>/');
   io.say(`b2-check --cleanup: prefix ${prefix}`);
-  const r = await finish(makeClient({ env, prefix, transport, now }), io);
+  const r = await finish(makeClient({ env, prefix, transport, now, sleep }), io);
   return r.verdict === 'FAIL' ? 1 : 0;
 }

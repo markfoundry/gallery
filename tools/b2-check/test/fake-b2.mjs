@@ -64,6 +64,10 @@ export class FakeB2 {
   }
 
   handle(method, u, h, body) {
+    if (this.faults.has('slowdown-once') && !this.slowed && method === 'PUT') {
+      this.slowed = true;
+      return { ...fail(503, 'SlowDown'), headers: { 'retry-after': '2' } };
+    }
     if (this.faults.has('redirect')) return ok(301, Buffer.alloc(0), { location: 'https://s3.other-1.backblazeb2.com/' });
     if (method === 'OPTIONS') return this.preflight(h);
     const q = u.searchParams;
@@ -96,7 +100,7 @@ export class FakeB2 {
       const keys = [...this.names].filter(([k, v]) => k.startsWith(prefix) && !v.at(-1).marker).map(([k]) => k).sort().slice(0, Number(q.get('max-keys') ?? 1000));
       return ok(200, `<ListBucketResult><KeyCount>${keys.length}</KeyCount>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}</ListBucketResult>`);
     }
-    if (q.has('versions')) return ok(200, this.versionsXml(prefix, q));
+    if (q.has('versions')) return this.faults.has('versions-501') ? fail(501, 'NotImplemented') : ok(200, this.versionsXml(prefix, q));
     if (q.has('uploads')) {
       const ups = [...this.uploads].filter(([, x]) => x.key.startsWith(prefix)).map(([id, x]) => `<Upload><Key>${x.key}</Key><UploadId>${id}</UploadId><Initiator><ID>${who.id}</ID></Initiator></Upload>`);
       if (this.faults.has('foreign-upload')) ups.push(`<Upload><Key>${prefix}someone-else.bin</Key><UploadId>other</UploadId></Upload>`);
@@ -141,9 +145,10 @@ export class FakeB2 {
 
   store(key, v) {
     const all = this.names.get(key) ?? [];
-    all.push({ id: `4_z${randomBytes(10).toString('hex')}`, ...v });
+    const id = `4_z${randomBytes(10).toString('hex')}`;
+    all.push({ id, ...v });
     this.names.set(key, all);
-    return ok(200, Buffer.alloc(0), { etag: `"${v.etag}"` });
+    return ok(200, Buffer.alloc(0), { etag: `"${v.etag}"`, 'x-amz-version-id': id });
   }
 
   remove(key, versionId, who) {
@@ -151,8 +156,10 @@ export class FakeB2 {
     if (versionId === null) {
       if (this.faults.has('delete-noop')) return ok(204);
       if (this.faults.has('hide-is-delete')) this.names.delete(key);
-      else if (all.length) all.push({ id: `4_m${randomBytes(10).toString('hex')}`, marker: true });
-      return ok(204);
+      if (this.faults.has('hide-is-delete') || !all.length) return ok(204);
+      const id = `4_m${randomBytes(10).toString('hex')}`;
+      all.push({ id, marker: true });
+      return ok(204, Buffer.alloc(0), { 'x-amz-version-id': id });
     }
     if (who.canDelete === false || this.faults.has('delete-403')) return fail(403, 'AccessDenied');
     const rest = all.filter((v) => v.id !== versionId);
@@ -193,8 +200,8 @@ export class FakeB2 {
     const joined = Buffer.concat(used.map(([n]) => up.parts.get(n).body));
     const etag = `${md5(Buffer.concat(used.map(([n]) => Buffer.from(up.parts.get(n).etag, 'hex'))))}-${used.length}`;
     this.uploads.delete(id);
-    this.store(key, { body: joined, type: 'application/octet-stream', meta: {}, etag });
-    return ok(200, `<CompleteMultipartUploadResult><Key>${key}</Key><ETag>"${etag}"</ETag></CompleteMultipartUploadResult>`);
+    const made = this.store(key, { body: joined, type: 'application/octet-stream', meta: {}, etag });
+    return ok(200, `<CompleteMultipartUploadResult><Key>${key}</Key><ETag>"${etag}"</ETag></CompleteMultipartUploadResult>`, { 'x-amz-version-id': made.headers['x-amz-version-id'] });
   }
 
   preflight(h) {

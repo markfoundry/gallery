@@ -48,7 +48,7 @@ test('a key without deleteFiles fails the cleanup in plain words, counts what re
     const r = await run(t, ['--env', t.env, '--only', 'put']);
     const prefix = /prefix (check-[0-9a-f]{12}\/)/.exec(r.stdout)[1];
     assert.equal(verdictOf(r.stdout, 'cleanup'), 'FAIL');
-    assert.match(lineOf(r.stdout, 'cleanup'), new RegExp(`the key has no deleteFiles \\(a DELETE of a version answered 403 AccessDenied\\): 1 versions and delete markers remain under ${prefix}.*--cleanup ${prefix}`));
+    assert.match(lineOf(r.stdout, 'cleanup'), new RegExp(`the key has no deleteFiles, or the bucket has object lock \\(a DELETE of a version answered 403 AccessDenied\\): 1 version or delete marker, 0 open uploads and 1 listed name remain under ${prefix}.*--cleanup ${prefix}`));
     assert.equal(t.fake.remaining(prefix), 1);
     assert.equal(r.code, 1);
   } finally {
@@ -61,7 +61,7 @@ test('a 403 on every DELETE of a version is the same failure', async () => {
   try {
     const r = await run(t, ['--env', t.env, '--only', 'versions']);
     assert.equal(verdictOf(r.stdout, 'cleanup'), 'FAIL');
-    assert.match(lineOf(r.stdout, 'cleanup'), /no deleteFiles.*2 versions and delete markers remain/);
+    assert.match(lineOf(r.stdout, 'cleanup'), /no deleteFiles.*2 versions or delete markers, 0 open uploads and 0 listed names remain/);
   } finally {
     t.done();
   }
@@ -97,7 +97,7 @@ test('a 2-second link that still answers while the server clock is behind is unc
   try {
     const r = await run(t, ['--env', t.env, '--only', 'presign']);
     assert.equal(verdictOf(r.stdout, '5 presign'), 'UNCONFIRMED', r.stdout);
-    assert.match(lineOf(r.stdout, '5 presign'), /B2's clock is -3 s off/);
+    assert.match(lineOf(r.stdout, '5 presign'), /B2's clock is 3 s behind/);
   } finally {
     t.done();
   }
@@ -122,6 +122,61 @@ test('a redirect is answered as it came and never followed', async () => {
     assert.equal(verdictOf(r.stdout, '1 auth'), 'FAIL');
     assert.match(lineOf(r.stdout, '1 auth'), /answered 301/);
     assert.ok(t.fake.requests.every((q) => q.url.host === t.fake.host));
+  } finally {
+    t.done();
+  }
+});
+
+test('a 2-second link that still answers while the server clock is ahead fails', async () => {
+  const t = setup({ faults: ['accept-expired'] });
+  t.fake.skewMs = 3000;
+  try {
+    const r = await run(t, ['--env', t.env, '--only', 'presign']);
+    assert.equal(verdictOf(r.stdout, '5 presign'), 'FAIL');
+  } finally {
+    t.done();
+  }
+});
+
+test('a refused ListObjectVersions leaves check 9 and the cleanup unconfirmed, and the ledger still empties the prefix', async () => {
+  const t = setup({ faults: ['versions-501'] });
+  try {
+    const r = await run(t, ['--env', t.env]);
+    const prefix = /prefix (check-[0-9a-f]{12}\/)/.exec(r.stdout)[1];
+    assert.equal(verdictOf(r.stdout, '9 versions'), 'UNCONFIRMED');
+    assert.equal(verdictOf(r.stdout, 'cleanup'), 'UNCONFIRMED', r.stdout);
+    assert.match(lineOf(r.stdout, 'cleanup'), new RegExp(`ListObjectVersions answered 501 NotImplemented, so ${prefix} cannot be shown empty`));
+    assert.equal(t.fake.remaining(prefix), 0);
+    assert.equal(t.fake.names.size + t.fake.uploads.size, 0);
+  } finally {
+    t.done();
+  }
+});
+
+test('a 503 SlowDown is tried once more after its Retry-After, and the line says so', async () => {
+  const t = setup({ faults: ['slowdown-once'] });
+  try {
+    const start = t.fake.clock;
+    const r = await run(t, ['--env', t.env, '--only', 'put']);
+    assert.equal(verdictOf(r.stdout, '2 put'), 'PASS', r.stdout);
+    assert.match(r.stdout, /PUT 3 KiB .*: 200 in \d+ ms \(after one retry\)/);
+    assert.equal(t.fake.clock - start, 2000);
+  } finally {
+    t.done();
+  }
+});
+
+test('the statuses of check 6 are records: a bad signature answered 401 does not fail it', async () => {
+  const t = setup();
+  try {
+    const original = t.fake.transport;
+    t.fake.transport = async (req) => {
+      const res = await original(req);
+      return res.status === 403 && req.headers.origin ? { ...res, status: 401 } : res;
+    };
+    const r = await run(t, ['--env', t.env, '--only', 'cors']);
+    assert.equal(verdictOf(r.stdout, '6 cors'), 'PASS', r.stdout);
+    assert.match(r.stdout, /presigned GET with a bad signature: 401/);
   } finally {
     t.done();
   }
