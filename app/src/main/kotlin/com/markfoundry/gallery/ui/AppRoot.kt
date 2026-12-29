@@ -48,6 +48,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -155,10 +156,10 @@ import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.MotionTokens
 import com.markfoundry.gallery.ui.theme.Spacing
 import com.markfoundry.gallery.ui.theme.WidthClass
-import com.markfoundry.gallery.ui.viewer.ViewerOwner
 import com.markfoundry.gallery.ui.viewer.ViewerPop
 import com.markfoundry.gallery.ui.viewer.ViewerRestore
 import com.markfoundry.gallery.ui.viewer.ViewerScreen
+import com.markfoundry.gallery.ui.viewer.viewerOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -405,9 +406,13 @@ fun AppRoot(
     // says that item is gone (core-29). Only the confirmed library says so: the saved copy and a first build's first rows
     // may not hold the item yet, and the effect waits for them.
     val confirmed by vm.confirmedItems.collectAsStateWithLifecycle()
-    LaunchedEffect(session, route, items, confirmed) {
+    // The viewer on top shows only its own session (ViewerOwner): with another viewer's live (a tab's saved stack came back
+    // over a newer viewer, or a quick second Back) it has none, and leaves like one whose session ended.
+    // (Only for an entry still on the stack: a destroyed one's view models cannot be read.)
+    val top = backStack?.takeIf { route == Route.VIEWER && it.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED) }?.let { viewerOwner(it, vm) }
+    LaunchedEffect(session, backStack?.id, route, items, confirmed) {
         val saved = if (route == Route.VIEWER) runCatching { backStack?.savedStateHandle?.get<Long>(ViewerRestore.KEY) }.getOrNull() else null
-        when (val step = ViewerRestore.step(route == Route.VIEWER, session, vm.viewerOpened, saved, items, confirmed)) {
+        when (val step = ViewerRestore.step(route == Route.VIEWER, ViewerPop.shows(top?.held, session), vm.viewerOpened, saved, items, confirmed)) {
             is ViewerRestore.Step.Open -> {
                 val library = items ?: return@LaunchedEffect
                 val key = TimelineKey(settings)
@@ -705,7 +710,7 @@ private fun Routes(
                     val live by vm.viewer.collectAsStateWithLifecycle()
                     // Scoped to this route: it outlives a rotation, and when the route is popped by any way out (the arrow, a drag
                     // down, a system Back) it ends the route's session, so a viewer under this one never shows its photos.
-                    val owner = viewModel { ViewerOwner(vm::endViewer) }
+                    val owner = viewerOwner(entry, vm)
                     SideEffect { owner.claim(live) }
                     ViewerScreen(
                         vm, settings, onSettings, actions,

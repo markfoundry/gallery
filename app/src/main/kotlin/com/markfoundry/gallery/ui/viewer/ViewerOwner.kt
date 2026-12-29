@@ -1,6 +1,10 @@
 package com.markfoundry.gallery.ui.viewer
 
+import androidx.compose.runtime.Composable
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
+import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.ViewerSession
 
 /**
@@ -25,6 +29,10 @@ internal class ViewerOwner(private val end: (Long) -> Unit) : ViewModel() {
         held?.let(end)
     }
 }
+
+/** The owner of the viewer route [entry]: the route and the shell's restore effect get the same one. */
+@Composable
+internal fun viewerOwner(entry: NavBackStackEntry, vm: LibraryViewModel): ViewerOwner = viewModel(entry) { ViewerOwner(vm::endViewer) }
 
 internal object ViewerPop {
     /** What a route holds after it is drawn with [now]: what it held, else the opening of its first session. */

@@ -50,6 +50,10 @@ class ViewerOwnerTest {
         fun pop() = store.clear()
     }
 
+    /** What the shell's restore effect does for [route] on top: it reads the route's own session, as AppRoot does. */
+    private fun shellStep(route: ViewerRoute, live: ViewerSession?) =
+        ViewerRestore.step(onViewer = true, session = ViewerPop.shows(route.owner.held, live), openedBefore = true, savedId = grid[2].id, library = library, confirmed = library)
+
     @Test
     fun aRouteHoldsTheSessionItOpenedWithAndNeverALaterOne() {
         val a = ViewerSession(grid, 2, opening = 1)
@@ -122,15 +126,30 @@ class ViewerOwnerTest {
         assertNull("A's route, drawn while B slides in, keeps away from B's list", a.draw(shell.live))
         // A quick second Back: A's route is drawn before B's owner is cleared (the pop's transition still runs).
         assertNull("never B's photos in A's viewer", a.draw(shell.live))
+        assertEquals("and it leaves at once", ViewerRestore.Step.Leave, shellStep(a, shell.live))
         // System Back: the navigation host pops B's entry, so its owner is cleared.
         b.pop()
         assertNull(shell.live)
         // Back from the Map: A's route has no session, so the shell leaves it for the grid at once.
         assertNull(a.draw(shell.live))
-        assertEquals(
-            ViewerRestore.Step.Leave,
-            ViewerRestore.step(onViewer = true, session = shell.live, openedBefore = true, savedId = grid[2].id, library = library, confirmed = library),
-        )
+        assertEquals(ViewerRestore.Step.Leave, shellStep(a, shell.live))
+    }
+
+    @Test
+    fun aViewerWhoseSessionAnotherLiveViewerTookLeavesAtOnce() {
+        // Photos: A > Map; the rail's Library keeps that stack, A's route and owner with it. An album > C > Map; the rail's
+        // Photos brings A's stack back while C's route, kept in the Library stack, still holds the session. Back from the Map.
+        val shell = Shell()
+        shell.open(grid, 2)
+        val a = ViewerRoute(shell)
+        a.draw(shell.live)
+        shell.open(cluster, 0)
+        val c = ViewerRoute(shell)
+        c.draw(shell.live)
+        assertNull("not C's photos", a.draw(shell.live))
+        assertEquals("not the loading look until Back either", ViewerRestore.Step.Leave, shellStep(a, shell.live))
+        a.pop()
+        assertEquals("C's viewer keeps its own when its stack comes back", ViewerRestore.Step.Stay, shellStep(c, shell.live))
     }
 
     @Test
@@ -141,7 +160,7 @@ class ViewerOwnerTest {
         a.draw(shell.live)
         // The Map opened and closed over A: no viewer route was popped.
         assertEquals(grid, a.draw(shell.live)?.items)
-        assertEquals(ViewerRestore.Step.Stay, ViewerRestore.step(onViewer = true, session = shell.live, openedBefore = true, savedId = grid[2].id, library = library, confirmed = library))
+        assertEquals(ViewerRestore.Step.Stay, shellStep(a, shell.live))
     }
 
     @Test
@@ -151,9 +170,15 @@ class ViewerOwnerTest {
         assertTrue("the route is there", at >= 0)
         val open = root.indexOf('{', at)
         val route = root.substring(open, SourceScan.close(root, open) + 1)
-        assertTrue("scoped to the route's entry: $route", route.contains("viewModel { ViewerOwner(vm::endViewer) }"))
+        assertTrue("the route's owner: $route", route.contains("val owner = viewerOwner(entry, vm)"))
         assertTrue("claimed after the composition", route.contains("SideEffect { owner.claim(live) }"))
         assertTrue("the viewer gets the route's own session", route.contains("session = ViewerPop.shows(owner.held, live)"))
+        val owner = SourceScan.code(SourceScan.files().first { it.first == "ui/viewer/ViewerOwner.kt" }.second)
+        assertTrue("scoped to the route's entry", owner.contains("viewModel(entry) { ViewerOwner(vm::endViewer) }"))
+        // The shell's restore effect decides Stay or Leave from the top viewer's own session, not the app's.
+        assertTrue(root.contains("val top = backStack?.takeIf { route == Route.VIEWER && it.lifecycle.currentState.isAtLeast(Lifecycle.State.CREATED) }?.let { viewerOwner(it, vm) }"))
+        assertTrue(root.contains("ViewerRestore.step(route == Route.VIEWER, ViewerPop.shows(top?.held, session),"))
+        assertTrue("it runs again when one viewer replaces another on top", root.contains("LaunchedEffect(session, backStack?.id, route, items, confirmed)"))
         val viewer = SourceScan.code(SourceScan.files().first { it.first == "ui/viewer/ViewerScreen.kt" }.second)
         assertFalse("the viewer does not read the app's session for what it draws", viewer.contains("vm.viewer.collectAsState"))
         val library = SourceScan.code(SourceScan.files().first { it.first == "data/LibraryViewModel.kt" }.second)
