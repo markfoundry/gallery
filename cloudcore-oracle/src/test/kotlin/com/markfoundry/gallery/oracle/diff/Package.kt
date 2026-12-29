@@ -16,7 +16,7 @@ import java.io.OutputStream
  * The package's own classes (:cloudcore) as the subject: the Kotlin wrappers over Rust, which is the bridge the plan worries about. Only what a
  * host or the engines call is used. The streamed seal is `SealingOutputStream.fresh(out, master, kind, id, metaJson, expected)`, the one way the package seals a stream.
  */
-object Package : Containers, MetaBlocks, KeyMaker, Codes, Signer {
+object Package : Containers, MetaBlocks, Ranges, KeyMaker, Codes, Signer {
     override val name = "package (:cloudcore)"
 
     override fun seal(c: SealCase, salt: ByteArray?): ByteArray {
@@ -53,6 +53,16 @@ object Package : Containers, MetaBlocks, KeyMaker, Codes, Signer {
 
     override fun openMeta(master: ByteArray, id: ByteArray, headAndMeta: ByteArray): ByteArray =
         CloudFormat.openMeta(master, id, headAndMeta.copyOf(minOf(headAndMeta.size, CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL))))
+
+    /** The package plans and decrypts a window inside CloudRanged.read and CloudChunks.window (from the head); the chunk itself is CloudKeys.openChunk. */
+    override fun plan(size: Long, a: Long, b: Long): LongArray = throw Unsupported("the package plans a window inside its readers")
+
+    override fun decrypt(master: ByteArray, header: ByteArray, id: ByteArray, size: Long, a: Long, b: Long, answer: ByteArray): ByteArray =
+        throw Unsupported("the package decrypts a window inside its readers")
+
+    /** The one chunk opener of CloudChunks, CloudRanged and CloudSeal (kind 1): the counter and last flag from the index and the size, in Rust. */
+    override fun openChunk(master: ByteArray, header: ByteArray, id: ByteArray, size: Long, index: Long, sealedChunk: ByteArray): ByteArray =
+        keys(master) { it.openChunk(CloudFormat.KIND_ORIGINAL, id, header, size, index, sealedChunk) }
 
     private fun <T> keys(master: ByteArray, f: (CloudKeys) -> T): T = CloudKeys(master).let { k -> try { f(k) } finally { k.wipe() } }
 
