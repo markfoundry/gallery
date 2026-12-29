@@ -60,14 +60,15 @@ internal class OwnFiles(folders: Collection<File>, private val authority: String
 
         /**
          * This app's own private folders and file provider, from [context]. Reads the file system (it resolves links), so not on the main
-         * thread, and once for all the items of a request. The app's folders under `Android/data` and `Android/obb` are not in it: the app
-         * never uses them, and asking for them would create them.
+         * thread, and once for all the items of a request. The app's folder under `Android/data` is in it (only the log file is there,
+         * log/LogFile); `Android/obb` is not: the app never uses it, and asking for it would create it.
          */
         fun of(context: Context): OwnFiles {
             val app = context.applicationContext
             val folders = buildList {
                 decodeOrNull { add(app.dataDir) } // files, cache, databases, shared_prefs, no_backup, code_cache
                 decodeOrNull { add(app.createDeviceProtectedStorageContext().dataDir) }
+                decodeOrNull { app.getExternalFilesDir(null)?.let { add(it) } } // the log file's folder, on shared storage
             }
             return OwnFiles(folders, "${app.packageName}.fileprovider")
         }

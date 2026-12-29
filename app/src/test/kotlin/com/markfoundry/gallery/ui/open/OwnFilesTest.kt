@@ -138,6 +138,19 @@ class OwnFilesTest {
     }
 
     @Test
+    fun theLogFilesFolderOnSharedStorageIsTheAppsOwnToo() {
+        val withLog = OwnFiles(listOf(File("/data/user/0/$pkg"), File("/storage/emulated/0/Android/data/$pkg/files")), "$pkg.fileprovider")
+        for (path in listOf(
+            "/storage/emulated/0/Android/data/$pkg/files/logs/gallery-log-0.txt",
+            "/storage/emulated/0/android/data/$pkg/files/logs/gallery-log-1.txt",
+            "/storage/emulated/0/DCIM/../Android/data/$pkg/files/logs/gallery-log-0.txt",
+        )) assertTrue(path, withLog.rejectsFile(path))
+        // Another app's folder there, and the photos beside it, are not this app's.
+        assertFalse(withLog.rejectsFile("/storage/emulated/0/Android/data/other.app/files/a.jpg"))
+        assertFalse(withLog.rejectsFile("/storage/emulated/0/DCIM/Camera/a.jpg"))
+    }
+
+    @Test
     fun theAppsOwnFileProviderIsRejectedWhateverTheGrant() {
         assertTrue(own.rejects("content", "$pkg.fileprovider", "/vault/42"))
         assertTrue(own.rejects("CONTENT", "${pkg.uppercase()}.FILEPROVIDER", "/x"))
