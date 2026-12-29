@@ -140,6 +140,9 @@ fn a_videos_own_client_ends_alone_or_with_the_session() {
     assert_eq!(Err(CloudError::Stopped), video.list_page("x/", 1000, None));
     assert!(r.reads().list_page("x/", 1000, None).is_ok(), "the session's own client goes on");
     let (third, _) = r.new_reads().unwrap();
+    let gone = Arc::downgrade(&cancel);
+    drop((video, cancel));
+    assert!(gone.upgrade().is_none(), "a client cancelled alone is not kept by the session");
     let slow = format!("t/{}", "c".repeat(64));
     let key = slow.clone();
     rig.bucket.inject(1, Fault::Slow { ms: 20_000 }, move |s| s.key == key);
