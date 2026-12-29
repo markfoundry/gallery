@@ -1,0 +1,239 @@
+//! Kotlin RepositoryStampTest, RepoFilesTest, RepositoryForgetTest and the reasons of RepositoryTest: the stamp a phone's
+//! records already carry, the names a phone already holds, why nothing can start, and what Stop using takes.
+
+mod common;
+
+use gcb_engine::bucket::gateway::AccessKeys;
+use gcb_engine::destination::Destination;
+use gcb_engine::error::CloudWhy;
+use gcb_engine::entry::CloudEntry;
+use gcb_engine::ports::{BackupSource, PhoneRow, PhoneSide, Places, PortError, PublishedRow, RowState, SecretWrap, Store, View};
+use gcb_engine::repository::{Repository, files, prefix_clashes};
+use gcb_engine::setup::code::CloudCode;
+use gcb_engine::setup::secrets::CloudSecrets;
+use gcb_engine::testkit::{MemBucket, Rig, Spot};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+fn place() -> Destination {
+    Destination { host: "s3.example.com".to_owned(), bucket: "b".to_owned(), prefix: "phone/".to_owned(), region: "us-west-004".to_owned() }
+}
+
+fn kit() -> (Rig, Arc<Repository>) {
+    let rig = Rig::new(&MemBucket::new("s3.example.com", "b"));
+    *rig.spot.0.lock().unwrap() = Some(place());
+    let repo = Repository::new(rig.host.clone(), rig.spot.clone());
+    (rig, repo)
+}
+
+fn save(rig: &Rig, master: [u8; 32], target_id: &str) {
+    let access = AccessKeys { key_id: "id".to_owned(), sk: String::from("k").into() };
+    CloudSecrets::new(rig.keep.clone(), rig.wrap.clone()).save(&access, &CloudCode::of_secret(&[5; 16]), &master, target_id).unwrap();
+}
+
+fn bytes_1_to_32() -> [u8; 32] {
+    std::array::from_fn(|i| (i + 1) as u8)
+}
+
+/// `CloudKeys(bytes 1..32).stamp("cloud:s3.example.com/b/phone/")` on Kotlin `split/integ` df2affff.
+const MADE_BY_THE_TRUNK: &str = "c0852f9448fcce06da8cd441430aff01";
+
+#[test]
+fn the_stamp_of_a_fixed_key_and_place_is_the_string_the_kotlin_trunk_made() {
+    let (rig, repo) = kit();
+    save(&rig, bytes_1_to_32(), "cloud:s3.example.com/b/phone/");
+    assert_eq!(repo.stamp().as_deref(), Some(MADE_BY_THE_TRUNK));
+}
+
+#[test]
+fn no_stamp_when_nothing_could_start() {
+    let (rig, repo) = kit();
+    assert_eq!(repo.stamp(), None, "no secrets");
+    save(&rig, bytes_1_to_32(), "cloud:s3.example.com/b/");
+    assert_eq!(repo.stamp(), None, "kept for another place");
+    save(&rig, [0; 32], "cloud:s3.example.com/b/phone/");
+    assert_eq!(repo.stamp(), None, "a master key of zeros");
+    save(&rig, bytes_1_to_32(), "cloud:s3.example.com/b/phone/");
+    rig.consent.0.store(false, Ordering::SeqCst);
+    assert_eq!(repo.stamp(), None, "no consent");
+}
+
+#[test]
+fn every_local_name_is_the_string_a_phone_already_holds() {
+    let names = [
+        (files::SECRETS, "cloud-secrets.bin"),
+        (files::JOURNAL, "cloud-index.journal"),
+        (files::STATE, "cloud-state.json"),
+        (files::LIBRARY, "cloud-library"),
+        (files::RESTORE_QUEUE, "cloud-restore.json"),
+        (files::SHARES, "cloud-shares.json"),
+        (files::SHARE_SITE, "share-site.bin"),
+        (files::THUMBS, "cloud-thumbs"),
+        (files::OPEN, "cloud-open"),
+        (files::MEDIA, "cloud-media"),
+        (files::DEVICE_KEY, "photos_cloud_device"),
+    ];
+    for (actual, expected) in names {
+        assert_eq!(actual, expected);
+    }
+    let mut seen: Vec<&str> = names.iter().map(|n| n.0).collect();
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), names.len(), "no two share a name");
+    assert_eq!(gcb_engine::setup::secrets::FILE, files::SECRETS);
+}
+
+#[test]
+fn the_target_id_is_the_ledgers_string_and_the_region_is_not_in_it() {
+    assert_eq!(place().target_id(), "cloud:s3.example.com/b/phone/");
+    let root = Destination { prefix: String::new(), region: "auto".to_owned(), ..place() };
+    assert_eq!(root.target_id(), "cloud:s3.example.com/b/");
+    assert_eq!(Destination { region: "one".to_owned(), ..place() }.target_id(), Destination { region: "two".to_owned(), ..place() }.target_id());
+}
+
+#[test]
+fn why_nothing_can_start_is_said_in_order_without_a_request() {
+    let (rig, repo) = kit();
+    assert_eq!(repo.cannot_start(), Some(CloudWhy::NoSecrets));
+    save(&rig, bytes_1_to_32(), &place().target_id());
+    assert_eq!(repo.cannot_start(), None);
+    // Kept for another place, or a key of zeros: no secrets.
+    save(&rig, bytes_1_to_32(), "cloud:s3.example.com/b/");
+    assert_eq!(repo.cannot_start(), Some(CloudWhy::NoSecrets));
+    save(&rig, [0; 32], &place().target_id());
+    assert_eq!(repo.cannot_start(), Some(CloudWhy::NoSecrets));
+    save(&rig, bytes_1_to_32(), &place().target_id());
+    // A device key that is gone: no secrets, never a bucket error.
+    rig.wrap.lost.store(true, Ordering::SeqCst);
+    assert_eq!(repo.cannot_start(), Some(CloudWhy::NoSecrets));
+    rig.wrap.lost.store(false, Ordering::SeqCst);
+    // A folder with one of the backup's own names, at any depth, comes before the secrets.
+    *rig.spot.0.lock().unwrap() = Some(Destination { prefix: "phone/o/".to_owned(), ..place() });
+    assert_eq!(repo.cannot_start(), Some(CloudWhy::BadFolder));
+    // No consent comes before the folder; no destination before everything.
+    rig.consent.0.store(false, Ordering::SeqCst);
+    assert_eq!(repo.cannot_start(), Some(CloudWhy::NotAllowed));
+    *rig.spot.0.lock().unwrap() = None;
+    assert_eq!(repo.cannot_start(), Some(CloudWhy::WrongEndpoint));
+    assert!(rig.bucket.requests().is_empty(), "no request is made");
+}
+
+#[test]
+fn a_folder_clashes_when_any_part_is_one_of_the_repositorys_names() {
+    for bad in ["o/", "phone/o/", "a/k/b/", "repo.json/", "x/", "s/", "t/"] {
+        assert!(prefix_clashes(bad), "{bad}");
+    }
+    for ok in ["", "phone/", "photos/2024/", "oo/", "kk/repo/"] {
+        assert!(!prefix_clashes(ok), "{ok}");
+    }
+}
+
+/// A phone port that only records which rows were deleted.
+#[derive(Default)]
+struct Phone {
+    deleted: std::sync::Mutex<Vec<String>>,
+}
+
+impl PhoneSide for Phone {
+    fn sees_everything(&self) -> bool {
+        true
+    }
+    fn reads_originals(&self) -> bool {
+        true
+    }
+    fn library(&self) -> Vec<BackupSource> {
+        Vec::new()
+    }
+    fn same_size(&self, _size_bytes: u64) -> Vec<PhoneRow> {
+        Vec::new()
+    }
+    fn row(&self, _row: PhoneRow) -> Option<PhoneRow> {
+        None
+    }
+    fn hash(&self, _row: PhoneRow, _view: View) -> Result<Option<String>, PortError> {
+        Ok(None)
+    }
+    fn free_bytes(&self) -> u64 {
+        0
+    }
+    fn create(&self, _entry: CloudEntry) -> Result<String, PortError> {
+        Err(PortError::Full)
+    }
+    fn look(&self, _uri: String) -> RowState {
+        RowState::Gone
+    }
+    fn write_at(&self, _uri: String, _offset: u64, _bytes: Vec<u8>) -> Result<(), PortError> {
+        Err(PortError::Full)
+    }
+    fn keep_date(&self, _uri: String, _time_ms: i64) -> bool {
+        false
+    }
+    fn publish(&self, _uri: String) -> Result<PublishedRow, PortError> {
+        Err(PortError::Gone)
+    }
+    fn delete(&self, uri: String) {
+        self.deleted.lock().unwrap().push(uri);
+    }
+    fn sweep_untracked(&self, _tracked: Vec<String>, _waiting: Vec<CloudEntry>) {}
+}
+
+const KEEP_NAMES: [&str; 9] = [
+    "cloud-library/seg-1",
+    "cloud-restore.json",
+    "cloud-shares.json",
+    "cloud-shares.json.tmp",
+    "share-site.bin",
+    "share-site.bin.tmp",
+    "cloud-index.journal",
+    "cloud-state.json",
+    "cloud-state.json.tmp",
+];
+
+#[test]
+fn forget_local_takes_what_the_device_keeps_for_the_destination_and_leaves_the_keys_and_the_hosts_own() {
+    let (rig, repo) = kit();
+    save(&rig, bytes_1_to_32(), &place().target_id());
+    for n in KEEP_NAMES {
+        rig.keep.replace(n.to_owned(), vec![7; 3]).unwrap();
+    }
+    let cache_names = [format!("cloud-thumbs/s/{}", "a".repeat(64)), format!("cloud-open/{}/0", "b".repeat(32)), "cloud-media/s/x".to_owned()];
+    for n in &cache_names {
+        rig.cache.replace(n.clone(), vec![7; 3]).unwrap();
+    }
+    rig.keep.replace("vault/keys.json".to_owned(), vec![1]).unwrap();
+    rig.cache.replace("share/x.jpg".to_owned(), vec![1]).unwrap();
+    repo.forget_local(Arc::new(Phone::default()));
+    let left_keep: Vec<&str> = KEEP_NAMES.iter().copied().filter(|n| rig.keep.get(n).is_some()).collect();
+    assert!(left_keep.is_empty(), "{left_keep:?}");
+    assert!(cache_names.iter().all(|n| rig.cache.get(n).is_none()));
+    assert!(rig.keep.get(files::SECRETS).is_some(), "the keys stay");
+    assert!(rig.keep.get("vault/keys.json").is_some() && rig.cache.get("share/x.jpg").is_some(), "and the host's own files");
+    assert!(rig.log.all().is_empty(), "{:?}", rig.log.all());
+}
+
+#[test]
+fn forget_keys_takes_the_secrets_only_and_the_device_key_stays() {
+    let (rig, repo) = kit();
+    save(&rig, bytes_1_to_32(), &place().target_id());
+    rig.keep.replace("cloud-secrets.bin.tmp".to_owned(), vec![1]).unwrap();
+    for n in KEEP_NAMES {
+        rig.keep.replace(n.to_owned(), vec![7; 3]).unwrap();
+    }
+    assert_eq!(repo.cannot_start(), None);
+    repo.forget_keys();
+    assert!(rig.keep.get(files::SECRETS).is_none() && rig.keep.get("cloud-secrets.bin.tmp").is_none());
+    assert!(KEEP_NAMES.iter().all(|n| rig.keep.get(n).is_some()), "nothing else goes");
+    assert_eq!(repo.cannot_start(), Some(CloudWhy::NoSecrets));
+    assert_eq!(rig.wrap.open(rig.wrap.seal(vec![1, 2], b"test".to_vec()).unwrap(), b"test".to_vec()).unwrap(), vec![1, 2], "the device key still seals and opens");
+}
+
+#[test]
+fn the_destination_is_read_at_each_call() {
+    let (rig, repo) = kit();
+    save(&rig, bytes_1_to_32(), &place().target_id());
+    assert_eq!(repo.stamp().as_deref(), Some(MADE_BY_THE_TRUNK));
+    let spot: Arc<Spot> = rig.spot.clone();
+    *spot.0.lock().unwrap() = Some(Destination { prefix: "other/".to_owned(), ..place() });
+    assert_eq!(spot.destination().unwrap().prefix, "other/");
+    assert_eq!(repo.stamp(), None, "the secrets are for the place before");
+}

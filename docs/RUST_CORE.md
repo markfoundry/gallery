@@ -193,7 +193,10 @@ All plain objects handed out as `Arc`, `Send + Sync`, with interior mutability, 
   `BackupParts`.
 - `destination::Destination` (with `target_id`) and the typed-input checks (`endpoint_host`, `bucket_name`, `folder_prefix`,
   `region`).
-- `setup::bucket_setup::{BucketSetup, SetupAttempt, SetupKeys, Held, Found, Opened}`.
+- `setup::bucket_setup::{BucketSetup, SetupAttempt, SetupKeys, Held, Opened}` with Kotlin's steps (S2): `attempt(to, access) -> Option`,
+  `probe -> cloud_setup::Probe`, `new_keys`, `create(keys, live)`, `open(&CloudCode)` (the host parses the typed code first with
+  `setup::code::CloudCode::parse`, so a Vault code is told apart), `write_marker(keys, live)`, `held_before(keys)`, `keep(keys)`. The
+  skeleton's `look`/`make`/`save` are gone: `make` would have written before the code was confirmed (CLOUD_BACKUP.md section 6).
 - `library::visit::{LibraryVisit, LibraryHost}`, `library::rows::{LibraryState, LibraryRows, LibraryRow, PhonePlace,
   LibraryHealth}`, `ThumbResult`, `OpenResult`, `ChunkSource`.
 - `restore::job::{RestoreJob, RestoreState, RestoreRun}`.
