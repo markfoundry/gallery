@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.components
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,6 +32,27 @@ class GridMathTest {
         assertEquals(-1600f, GridMath.autoScrollSpeed(0f, top, bottom, 100f, 1600f))
         assertEquals(1600f, GridMath.autoScrollSpeed(2000f, top, bottom, 100f, 1600f))
         assertEquals(0f, GridMath.autoScrollSpeed(10f, 0f, 0f, 100f, 1600f))
+    }
+
+    @Test
+    fun aFingerHeldStillIsNotADrag() {
+        // Review 30 Dec: a long press wavers a pixel or two; only a move past the touch slop arms auto-scroll.
+        assertFalse(GridMath.pastSlop(2f, 3f, slop = 21f))
+        assertFalse(GridMath.pastSlop(0f, 21f, slop = 21f))
+        assertTrue(GridMath.pastSlop(0f, 22f, slop = 21f))
+        assertTrue(GridMath.pastSlop(-16f, -16f, slop = 21f))
+    }
+
+    @Test
+    fun autoScrollNeverRunsForwardPastItsEnd() {
+        assertEquals(30f, GridMath.autoScrollStep(30f, scrollPx = 0, endPx = 100))
+        // The last step takes only the room left, then nothing more while the finger stays at the edge.
+        assertEquals(10f, GridMath.autoScrollStep(30f, scrollPx = 90, endPx = 100))
+        assertEquals(0f, GridMath.autoScrollStep(30f, scrollPx = 100, endPx = 100))
+        // Already past it (scrolled into the Albums by hand): no forward step, and no pull back either.
+        assertEquals(0f, GridMath.autoScrollStep(30f, scrollPx = 150, endPx = 100))
+        // Backward is not limited here (the grid's own top stops it).
+        assertEquals(-30f, GridMath.autoScrollStep(-30f, scrollPx = 100, endPx = 100))
     }
 
     @Test

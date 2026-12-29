@@ -52,6 +52,12 @@ object GridOrder {
         if (geometry.bodyBottom < geometry.contentHeight) geometry.targetAt(startScroll(geometry, viewport, GridDirection.BOTTOM_UP)) else null
 
     /**
+     * The furthest a drag-select auto-scroll goes forward: the last line before the end content at the bottom of the
+     * view, in both directions (bottom-up that is the newest end), else the lazy grid's own end.
+     */
+    fun autoScrollEnd(geometry: GridGeometry, viewport: Int): Int = (geometry.bodyBottom - viewport).coerceIn(0, geometry.maxScroll(viewport))
+
+    /**
      * True when a fast scroller let go at [fraction] stays where it is instead of landing on a month: at the end of the
      * track of a TOP_DOWN grid with end content ([hasEnd]), which the user dragged there to reach. A BOTTOM_UP grid has
      * its end content past its newest end, so a release at the bottom lands on the newest photos.

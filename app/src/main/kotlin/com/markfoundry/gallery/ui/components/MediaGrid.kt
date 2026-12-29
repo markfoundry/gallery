@@ -317,6 +317,7 @@ fun MediaGrid(
             }
             touch.topEdge = padTopPx
             touch.bottomEdge = heightPx - padBottomPx
+            touch.viewport = viewportPx
             touch.haptics = haptics
             touch.dragSelect = settings.dragSelect
             touch.longPress = onLongPress
@@ -739,6 +740,11 @@ private class GridTouch(
     var settle: (Float) -> Job? = { null }
     override var topEdge = 0f
     override var bottomEdge = 0f
+    var viewport = 1
+
+    // Never past the last photo line: a finger held at the bottom does not carry the grid into the Albums.
+    override fun autoScrollStep(delta: Float): Float =
+        GridMath.autoScrollStep(delta, geometry.scrollOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset), GridOrder.autoScrollEnd(geometry, viewport))
 
     private var settling: Job? = null
     private var hitPinned = false

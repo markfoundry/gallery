@@ -113,6 +113,9 @@ internal interface GridTouchTarget {
     /** Content-area edges in grid coordinates, for auto-scroll. */
     val topEdge: Float
     val bottomEdge: Float
+
+    /** The part of an auto-scroll step of [delta] pixels the grid takes ([GridMath.autoScrollStep]). */
+    fun autoScrollStep(delta: Float): Float
 }
 
 /**
@@ -169,9 +172,12 @@ internal fun Modifier.selectionGestures(
         // Selecting by drag: take the pointer from the grid so it does not scroll under the finger.
         var pointer = down.position
         var autoScroll: Job? = null
+        // A finger held still where it pressed (it always wavers a pixel or two) never auto-scrolls: the selection
+        // toolbar coming in can put it in an edge zone without it moving.
+        var dragged = false
         fun speed() = GridMath.autoScrollSpeed(pointer.y, target.topEdge, target.bottomEdge, zonePx, maxSpeedPx)
         fun autoScrollIfAtEdge() {
-            if (autoScroll?.isActive == true || speed() == 0f) return
+            if (!dragged || autoScroll?.isActive == true || speed() == 0f) return
             // Runs only while the finger is in an edge zone; a finger resting there keeps extending the range.
             autoScroll = scope.launch {
                 var last = withFrameNanos { it }
@@ -179,7 +185,7 @@ internal fun Modifier.selectionGestures(
                     val v = speed()
                     if (v == 0f) break
                     val now = withFrameNanos { it }
-                    state.scrollBy(v * (now - last) / 1_000_000_000f)
+                    state.scrollBy(target.autoScrollStep(v * (now - last) / 1_000_000_000f))
                     last = now
                     val r = target.rowAt(pointer)
                     if (r >= 0) target.onDragTo(r)
@@ -193,6 +199,7 @@ internal fun Modifier.selectionGestures(
                 event.changes.forEach { it.consume() }
                 if (!change.pressed) break
                 pointer = change.position
+                if (!dragged) dragged = GridMath.pastSlop(pointer.x - down.position.x, pointer.y - down.position.y, viewConfiguration.touchSlop)
                 val r = target.rowAt(pointer)
                 if (r >= 0) target.onDragTo(r)
                 autoScrollIfAtEdge()

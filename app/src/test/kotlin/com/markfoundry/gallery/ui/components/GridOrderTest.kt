@@ -222,6 +222,43 @@ class GridOrderTest {
     }
 
     @Test
+    fun dragSelectAutoScrollStopsAtTheNewestPhotosWithoutAMemoryStrip() {
+        // Review 30 Dec: with no memory strip the top content is 0 high, so the newest line ends at the bottom of
+        // the view, in the auto-scroll band. A finger held there must not carry the grid on into the Albums.
+        val viewport = 1_000
+        val g = photosUp(top = 0)
+        val end = GridOrder.autoScrollEnd(g, viewport)
+        assertEquals(GridOrder.startScroll(g, viewport, up), end)
+        val newest = g.rowCount - 3
+        assertTrue(g.itemIndex(newest) >= 0)
+        assertTrue("the newest line is on screen at the end", g.topOf(newest) + g.height(newest) <= end + viewport)
+        assertTrue("the Albums are not", g.topOf(g.rowCount - 1) >= end + viewport)
+        // From the newest end (where the grid opens), held at the bottom edge for a while: it does not move.
+        var scroll = end
+        repeat(60) { scroll += GridMath.autoScrollStep(26.7f, scroll, end).toInt() }
+        assertEquals(end, scroll)
+        // From further up it runs down to the newest photos and stops there.
+        scroll = end - 500
+        repeat(60) { scroll += GridMath.autoScrollStep(26.7f, scroll, end).toInt() }
+        assertEquals(end, scroll)
+    }
+
+    @Test
+    fun dragSelectAutoScrollStopsAtTheOldestPhotosTopDown() {
+        // The same rule ends a top-down Photos grid's auto-scroll at its oldest line, short of the Albums after it.
+        val viewport = 1_000
+        val shown = RowsWithEnds(rows(library(days = 20, perDay = 6)), top = true, end = true, bottomUp = false)
+        val g = GridGeometry.build(shown, 4, 400, 4, 50, topPx = 120, endPx = 900)
+        val end = GridOrder.autoScrollEnd(g, viewport)
+        assertEquals(g.bodyBottom - viewport, end)
+        assertTrue(end < g.maxScroll(viewport))
+        assertEquals(0f, GridMath.autoScrollStep(26.7f, end, end))
+        // A grid without end content runs to its own end, as before.
+        val plain = geometry(library(days = 4, perDay = 6))
+        assertEquals(plain.maxScroll(300), GridOrder.autoScrollEnd(plain, 300))
+    }
+
+    @Test
     fun aShortBottomUpGridStartsAtTheTopWithItsEndContentBelow() {
         // A few photos and the Albums: the photos fit, so the grid starts at the top and the Albums follow.
         val shown = RowsWithEnds(rows(GridOrder.displayed(library(days = 1, perDay = 3), up)), top = false, end = true, bottomUp = true)
@@ -299,6 +336,15 @@ class GridOrderTest {
         assertEquals(1, Regex(Regex.escape(pin)).findAll(grid).count())
         // Being unable to scroll forward says nothing about where a grid is (it is also true when everything fits).
         assertFalse(grid.contains("canScrollForward"))
+        // Drag-select auto-scroll goes through the rule (review 30 Dec).
+        assertEquals(1, Regex(Regex.escape("GridMath.autoScrollStep(delta, geometry.scrollOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset), GridOrder.autoScrollEnd(geometry, viewport))")).findAll(grid).count())
+        assertEquals(1, Regex(Regex.escape("touch.viewport = viewportPx")).findAll(grid).count())
+        val gestures = SourceScan.code(File(SourceScan.main, "ui/components/GridGestures.kt"))
+        assertEquals(1, Regex(Regex.escape("state.scrollBy(target.autoScrollStep(")).findAll(gestures).count())
+        assertEquals(1, Regex("""state\.scrollBy\(""").findAll(gestures).count())
+        // Only a finger that has moved auto-scrolls: one held still in the band (the toolbar raised it) leaves the grid be.
+        assertEquals(1, Regex(Regex.escape("if (!dragged || autoScroll?.isActive == true || speed() == 0f) return")).findAll(gestures).count())
+        assertEquals(1, Regex(Regex.escape("if (!dragged) dragged = GridMath.pastSlop(pointer.x - down.position.x, pointer.y - down.position.y, viewConfiguration.touchSlop)")).findAll(gestures).count())
         // The start edge, the viewer's return and the tab tapped again all use the newest end the rule works out.
         assertEquals(1, Regex(Regex.escape("val newest = if (bottomUp) GridOrder.newestEnd(geometry, viewportPx) else null")).findAll(grid).count())
         assertEquals(1, Regex(Regex.escape("GridOrder.startScroll(geometry, viewportPx, GridDirection.BOTTOM_UP)")).findAll(grid).count())
