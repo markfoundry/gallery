@@ -8,7 +8,7 @@ SSM_PREFIX=/$STACK
 die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 say() { printf '%s\n' "$*"; }
 
-# Every AWS call goes through here, with the profile and the region spelled out. Nothing relies on a default.
+# Every AWS call goes through here, with the profile and the region spelled out. No call relies on a default.
 awsx() { aws --profile "$GALLERY_AWS_PROFILE" --region "$REGION" "$@"; }
 
 # Visible answer into REPLY_VALUE (a variable, because a $( ) subshell could not set it). A default may be offered.
