@@ -12,6 +12,7 @@ class DetailsWiringTest {
     private val info = SourceScan.code(File(SourceScan.main, "ui/viewer/InfoSheet.kt"))
     private val clip = SourceScan.code(File(SourceScan.main, "ui/viewer/CopyClip.kt"))
     private val chrome = SourceScan.code(File(SourceScan.main, "ui/viewer/ViewerChrome.kt"))
+    private val viewer = SourceScan.code(File(SourceScan.main, "ui/viewer/ViewerScreen.kt"))
 
     private fun lineWith(code: String, needle: String): String = code.lines().single { needle in it }
 
@@ -56,5 +57,12 @@ class DetailsWiringTest {
             ),
             click,
         )
+    }
+
+    @Test
+    fun aPageOpenedFromDetailsSavesTheHeightDetailsHadAndRestoresIt() {
+        assertTrue(viewer.contains("detailsBack = sheet.detent.ordinal"))
+        assertTrue(viewer.contains("SheetMath.comeBackTo(detailsBack)?.let { at ->"))
+        assertTrue(viewer.contains("sheet.open(at)"))
     }
 }

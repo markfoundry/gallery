@@ -73,6 +73,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -332,12 +333,12 @@ private fun ViewerContent(
 
     var chrome by rememberSaveable { mutableStateOf(true) }
     val sheet = remember { InfoSheetState() }
-    // A page opened from Details (a person) leaves the viewer under it; Back brings Details back as it was.
-    var detailsWasOpen by rememberSaveable { mutableStateOf(false) }
+    // A page opened from Details (a person) leaves the viewer under it; Back brings Details back at the height it had.
+    var detailsBack by rememberSaveable { mutableIntStateOf(SheetMath.Detent.CLOSED.ordinal) }
     LaunchedEffect(Unit) {
-        if (detailsWasOpen) {
-            detailsWasOpen = false
-            sheet.open()
+        SheetMath.comeBackTo(detailsBack)?.let { at ->
+            detailsBack = SheetMath.Detent.CLOSED.ordinal
+            sheet.open(at)
         }
     }
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
@@ -896,7 +897,7 @@ private fun ViewerContent(
                 // U07: not for an item in the trash.
                 onOpenPerson = if (current.expiresSec > 0) null else onOpenPerson?.let { open ->
                     { id ->
-                        detailsWasOpen = true
+                        detailsBack = sheet.detent.ordinal
                         open(id)
                     }
                 },

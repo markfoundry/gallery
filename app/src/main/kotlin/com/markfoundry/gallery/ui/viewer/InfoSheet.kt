@@ -138,9 +138,9 @@ internal class InfoSheetState {
 
     val isOpen: Boolean get() = detent != SheetMath.Detent.CLOSED || visible.value > 0.5f
 
-    fun open() {
+    fun open(at: SheetMath.Detent = SheetMath.Detent.HALF) {
         releaseVelocity = 0f
-        detent = SheetMath.Detent.HALF
+        detent = at
     }
 
     fun close() {
