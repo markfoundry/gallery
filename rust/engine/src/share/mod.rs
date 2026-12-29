@@ -6,11 +6,13 @@
 pub mod address;
 pub mod creator;
 pub mod expiry;
+pub mod gateway;
 pub mod link;
 pub mod links;
 pub mod list;
 pub mod org_json;
 pub mod registrar;
+pub mod site;
 
 /// Test stand-ins of the share half (the list's seal, a share service door).
 #[cfg(any(test, feature = "testkit"))]
