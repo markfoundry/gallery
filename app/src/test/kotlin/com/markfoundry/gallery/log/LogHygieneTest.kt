@@ -19,10 +19,17 @@ import org.junit.Test
 class LogHygieneTest {
     private val loggers = listOf("Log.v", "Log.d", "Log.i", "Log.w", "Log.e", "log")
 
+    /**
+     * Whole objects: a data class prints all its fields, the name and path of a photo included (`BackupSource` is "relative path plus name"), so none may be
+     * put into a line as it is. A field of one (`${item.id}`) is fine; `$item.id` is the whole object followed by text, so it is not.
+     */
+    private val objects = "item|items|source|sources|record|records|entry|entries|photo|photos|asset|assets|candidate|candidates|planned|config|folder|dir|document|doc|names|tags"
+
     /** Fields and calls that can hold what must not be logged. */
     private val risky = Regex(
-        """\.(message|localizedMessage|name|displayName|fileName|path|absolutePath|canonicalPath|uri|label|tags?|text|title|query|caption|address)\b""" +
-            """|\bUri\b|\$(e|x|t|ex|error|err|throwable|uri|path|name|file|tag|text|label|title|query|address)\b|\$\{(e|x|t|ex|error|err|throwable)\}""",
+        """\.(message|localizedMessage|name|displayName|fileName|path|absolutePath|canonicalPath|uri|label|tags?|text|title|query|caption|address|key|relativePath)\b""" +
+            """|\bUri\b|\$(e|x|t|ex|error|err|throwable|uri|path|name|file|tag|text|label|title|query|address)\b|\$\{(e|x|t|ex|error|err|throwable)\}""" +
+            """|\$($objects)\b|\$\{($objects)\}""",
     )
 
     /** file to the snippets it may log, with the reason. */
@@ -42,6 +49,17 @@ class LogHygieneTest {
             rel != "log/Log.kt" && Regex("""import\s+android\.util\.Log\b|android\.util\.Log\.|System\.(out|err)\b|printStackTrace\(|\bprintln\(|StrictMode""").containsMatchIn(lines(f))
         }.map { it.first }
         assertEquals("Import com.markfoundry.gallery.log.Log instead of android.util.Log, and never print to the console:", emptyList<String>(), bad)
+    }
+
+    @Test
+    fun theLogFileIsWrittenOnlyThroughTheAppsOwnLog() {
+        // Log.kt decides what a line says (no debug lines or throwable messages in release); a second door would bypass it.
+        val bad = SourceScan.files().filter { (rel, f) ->
+            !rel.startsWith("log/") && Regex("""\bLogFile\.append\(|\bLogFileWriter\(""").containsMatchIn(lines(f))
+        }.map { it.first }
+        assertEquals("Write to the log with com.markfoundry.gallery.log.Log, never to the log file itself:", emptyList<String>(), bad)
+        val inLog = lines(File("src/main/kotlin/com/markfoundry/gallery/log/Log.kt"))
+        for (level in listOf("V", "D", "I", "W", "E")) assertTrue(level, inLog.contains("LogFile.append('$level'"))
     }
 
     private fun messages(): List<Triple<String, Int, String>> = SourceScan.files().filter { it.first != "log/Log.kt" }.flatMap { (rel, f) ->
@@ -72,7 +90,8 @@ class LogHygieneTest {
     private val cloudSecrets = Regex("""\$\{?[A-Za-z0-9_.?!]*(secret|keyId|master|recovery|credentials|password|bucket|host|prefix|endpoint|code\b)[A-Za-z0-9_.?!]*""", RegexOption.IGNORE_CASE)
 
     private fun inCloudCode(rel: String) =
-        rel.startsWith("backup/cloud/") || rel.startsWith("ui/backup/") || rel.startsWith("net/Bucket") || rel == "backup/BackupWorker.kt" || rel == "domain/CloudConfig.kt"
+        rel.startsWith("backup/cloud/") || rel.startsWith("ui/backup/") || rel.startsWith("net/Bucket") || rel == "backup/BackupWorker.kt" || rel == "domain/CloudConfig.kt" ||
+            rel == "backup/BackupRunLog.kt" || rel == "backup/BackupWhy.kt" || rel == "backup/BackupPass.kt"
 
     @Test
     fun noCloudLogLineCarriesAKeyASecretTheCodeOrTheBucket() {
@@ -83,6 +102,8 @@ class LogHygieneTest {
         assertEquals("A cloud log line may say that something happened and its class, never what the key, the code or the bucket is:", emptyList<String>(), hits)
         // The cloud code does log (a run that cannot be used says why), so this scan has something to look at.
         assertTrue(messages().any { (rel, _, _) -> rel == "backup/BackupWorker.kt" })
+        // The lines of a run (its start, heartbeat, files, pauses and the retries of a request) are among what it reads.
+        for (file in listOf("backup/BackupRunLog.kt", "backup/BackupPass.kt", "backup/cloud/S3Client.kt")) assertTrue(file, messages().any { (rel, _, _) -> rel == file })
     }
 
     @Test
@@ -107,7 +128,14 @@ class LogHygieneTest {
         for (bad in listOf("""read ${'$'}{file.name}""", """failed: ${'$'}{e.message}""", """open ${'$'}uri""", """tag ${'$'}{tag.text}""", """x: ${'$'}e""")) {
             assertTrue(bad, risky.containsMatchIn(bad))
         }
-        for (fine in listOf("""id=${'$'}{item.id} (${'$'}{item.mime}) ${'$'}count items in ${'$'}ms ms""", """${'$'}{e.javaClass.simpleName}""")) {
+        // The key of a photo and its relative path are its folder and name; a whole object prints them with everything else.
+        for (bad in listOf(
+            """first ${'$'}{sources.first().key}""", """at ${'$'}{s.relativePath}""", """plan ${'$'}{plan.key}""",
+            """doing ${'$'}item""", """doing ${'$'}{item}""", """sources ${'$'}sources""", """sources ${'$'}{sources}""", """one ${'$'}{record}""", """dir ${'$'}dir""",
+        )) {
+            assertTrue(bad, risky.containsMatchIn(bad))
+        }
+        for (fine in listOf("""id=${'$'}{item.id} (${'$'}{item.mime}) ${'$'}count items in ${'$'}ms ms""", """${'$'}{e.javaClass.simpleName}""", """${'$'}{sources.size} files, ${'$'}{item.id}""")) {
             assertTrue(fine, !risky.containsMatchIn(fine))
         }
     }

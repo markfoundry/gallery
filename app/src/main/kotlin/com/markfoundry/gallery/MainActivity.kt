@@ -16,6 +16,7 @@ import com.markfoundry.gallery.data.AppLibraryIndex
 import com.markfoundry.gallery.icon.AppIconPolicy
 import com.markfoundry.gallery.icon.AppIconSwitcher
 import com.markfoundry.gallery.icon.Launcher
+import com.markfoundry.gallery.log.LogFile
 import com.markfoundry.gallery.settings.SettingsStore
 import com.markfoundry.gallery.ui.AppRoot
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
@@ -57,6 +58,8 @@ class MainActivity : ComponentActivity() {
             // statsblur: Settings > Privacy, "Hide app preview in recent apps", and while blurred folders are shown. The
             // Vault's reference-counted flag, so a vault screen closing never clears it.
             SecureAppWindow(settings.hideRecentsPreview)
+            // "Keep a log file": the writer asks the saved choice itself at start; a change made here is told to it.
+            SideEffect { LogFile.setEnabled(settings.keepLogFile) }
             // App icon (docs/ICON.md, "Light and dark"): the launcher entry the setting and the PHONE's theme want now. Only written down
             // here (uiMode is in configChanges, so a theme change reaches this without a restart); onStop applies it.
             val launcher = AppIconPolicy.target(settings.appIcon, isSystemInDarkTheme())

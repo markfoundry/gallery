@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.ImageSearch
 import androidx.compose.material.icons.outlined.Lock
@@ -217,6 +218,8 @@ fun readOnDevice(context: Context): OnDevice {
         PrivacyReport.Folder.NO_BACKUP -> context.noBackupFilesDir
         PrivacyReport.Folder.DATABASES -> context.getDatabasePath("x").parentFile ?: context.filesDir
         PrivacyReport.Folder.CACHE -> context.cacheDir
+        // Without shared storage the log is in files/logs (listed there too); the cache has no "logs", so this counts nothing twice.
+        PrivacyReport.Folder.EXTERNAL_FILES -> context.getExternalFilesDir(null) ?: context.cacheDir
     }
     fun bytes(s: PrivacyReport.Stored): Long {
         val dir = root(s.folder)
@@ -289,7 +292,7 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
     val d = data
     fun size(group: PrivacyReport.StoreGroup): String = d?.let { Formatter.formatShortFileSize(context, it.bytes[group] ?: 0L) } ?: "..."
     val open = ctx.actions.openRoute
-    val rows = 8
+    val rows = 9
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.groupItemGap)) {
         val faceBytes = d?.bytes?.get(PrivacyReport.StoreGroup.PEOPLE) ?: 0L
         val face = when {
@@ -349,14 +352,21 @@ fun OnDeviceRows(ctx: PageContext, flash: Boolean) {
             "Live Text", textWhy, segmentShape(5, rows), onClick = { ctx.actions.openPage(Page.LIVE_TEXT, null) },
             icon = Icons.Outlined.TextFields, trailingText = size(PrivacyReport.StoreGroup.LIVE_TEXT),
         )
+        // The log file (12-29): what the app did, kept on this phone; the switch and the two buttons are under "Log file" below.
+        val logWhy = when {
+            d == null -> "..."
+            (d.bytes[PrivacyReport.StoreGroup.LOG] ?: 0L) == 0L -> "Nothing logged. Counts, ids and reasons only, never file or place names"
+            else -> "What ${AppInfo.NAME} did, as counts, ids and reasons, never file or place names, and no error messages in a release build. A computer can read it over USB; other apps cannot"
+        }
+        InfoRow("Log file", logWhy, size(PrivacyReport.StoreGroup.LOG), Icons.Outlined.Description, segmentShape(6, rows), false)
         InfoRow(
             SETTINGS_AND_CHOICES, storedSummary(PrivacyReport.StoreGroup.CHOICES),
-            size(PrivacyReport.StoreGroup.CHOICES), Icons.Outlined.Tune, segmentShape(6, rows), false,
+            size(PrivacyReport.StoreGroup.CHOICES), Icons.Outlined.Tune, segmentShape(7, rows), false,
             onDetails = { details = PrivacyReport.StoreGroup.CHOICES },
         )
         InfoRow(
             TEMPORARY_COPIES, storedSummary(PrivacyReport.StoreGroup.TEMPORARY),
-            size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(7, rows), false,
+            size(PrivacyReport.StoreGroup.TEMPORARY), Icons.Outlined.ContentCopy, segmentShape(8, rows), false,
             onDetails = { details = PrivacyReport.StoreGroup.TEMPORARY },
         )
         Text(

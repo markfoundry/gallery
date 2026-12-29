@@ -287,6 +287,7 @@ private fun CardRow(card: CardEntry, shape: Shape, ctx: PageContext) {
         c.liveTextAbout -> LiveTextAboutCard(ctx, shape, flash)
         c.liveTextIndexCard -> LiveTextIndexRow(ctx, shape, flash)
         c.liveTextModel -> LiveTextModelRow(ctx, shape, flash)
+        c.logFile -> LogFileRow(shape, flash)
     }
 }
 

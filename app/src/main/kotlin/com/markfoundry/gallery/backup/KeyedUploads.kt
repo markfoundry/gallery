@@ -65,6 +65,8 @@ internal class KeyedUploads(
     private val hasher: ContentHasher? = null,
     /** [source] is recorded as held by the object at the ledger path given. */
     private val recordDuplicate: (BackupSource, String) -> Unit = { _, _ -> },
+    /** Milliseconds that only go up: how long each file took, for the log ([BackupControl.notes]). */
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
     /**
      * How one file's turn in a slot ended. [holder]: a duplicate of that object. [waitFor]: its twin of that hash is in flight. [claimed]: the hash
@@ -102,6 +104,9 @@ internal class KeyedUploads(
 
     private var end: BackupEnd? = null
     private var failure: Throwable? = null
+
+    /** When each file in flight was handed to a thread, by its plan position (the run's own thread only). */
+    private val startedAt = HashMap<Int, Long>()
 
     fun run(sources: List<BackupSource>): BackupEnd {
         val n = target.uploadsAtOnce.coerceIn(1, UploadSlots.MAX)
@@ -154,9 +159,12 @@ internal class KeyedUploads(
             current = s.name
             report(s.name, inFlightBytes())
             if (end == null && failure == null && !paused && tally.done < sources.size && !control.between()) {
+                val why = control.pausedFor()
+                val held = control.hold()
+                control.notes.paused(why, held)
                 when {
-                    control.pausedFor() in LET_FINISH -> paused = true
-                    control.hold() -> endWith(BackupEnd.VaultImportOpen)
+                    why in LET_FINISH -> paused = true
+                    held -> endWith(BackupEnd.VaultImportOpen)
                     else -> endWith(BackupEnd.Stopped)
                 }
             }
@@ -170,9 +178,15 @@ internal class KeyedUploads(
             val s = sources[e.index]
             // Its twins go again whatever became of it: they find its object, or are uploaded themselves.
             if (e.claimed != null && claims.remove(e.claimed, e.index)) waiting.remove(e.claimed)?.forEach(::putBack)
-            if (e.error != null) return fail(e.error)
+            val seconds = ((clock() - (startedAt.remove(e.index) ?: clock())) / 1000).coerceAtLeast(0)
+            fun noted(outcome: String) = control.notes.fileEnded(s.mediaId, s.sizeBytes, seconds, outcome)
+            if (e.error != null) {
+                noted(BackupRunNotes.FILE_ERROR)
+                return fail(e.error)
+            }
             if (e.there) {
                 // Found by its id at the destination (a lost ledger, or a kill before the ledger write): recorded, not written again.
+                noted(BackupRunNotes.FILE_ALREADY)
                 return counted(s) {
                     record(s)
                     tally.already++
@@ -192,17 +206,28 @@ internal class KeyedUploads(
             }
             when (val a = checkNotNull(e.attempt)) {
                 is Attempt.Copied -> counted(s) {
+                    noted(BackupRunNotes.FILE_COPIED)
                     record(s)
                     tally.copied++
                     tally.bytes += a.bytes
                 }
-                Attempt.Failed -> counted(s) { tally.failed++ }
+                Attempt.Failed -> counted(s) {
+                    noted(BackupRunNotes.FILE_FAILED)
+                    tally.failed++
+                }
                 Attempt.TooBig -> counted(s) {
+                    noted(BackupRunNotes.FILE_TOO_BIG)
                     tooBigFrom = minOf(tooBigFrom, s.sizeBytes)
                     leaveAlone(s)
                 }
-                Attempt.Stopped -> endWith(BackupEnd.Stopped)
-                Attempt.Held -> endWith(BackupEnd.VaultImportOpen)
+                Attempt.Stopped -> {
+                    noted(BackupRunNotes.FILE_STOPPED)
+                    endWith(BackupEnd.Stopped)
+                }
+                Attempt.Held -> {
+                    noted(BackupRunNotes.FILE_STOPPED)
+                    endWith(BackupEnd.VaultImportOpen)
+                }
             }
         }
 
@@ -214,6 +239,7 @@ internal class KeyedUploads(
                 val index = slots.take() ?: return
                 val slot = free.removeFirst()
                 val s = sources[index]
+                startedAt[index] = clock()
                 try {
                     pool.execute { ended.put(work(index, slot, s)) }
                 } catch (t: Throwable) {
@@ -241,6 +267,8 @@ internal class KeyedUploads(
                         report(current, bytes)
                     }
                 }
+                // The poll runs on while uploads stall, so a minute of nothing moving is still a line (the heartbeat asks the clock itself).
+                control.notes.heartbeat(tally.done, sources.size, tally.bytes + inFlightBytes(), inFlight)
             }
         } catch (t: Throwable) {
             fail(t)

@@ -176,11 +176,14 @@ object PrivacyReport {
         else -> "${allowedModels(consent)} models allowed"
     }
 
-    /** The app's own storage folders: `filesDir`, `noBackupFilesDir`, the SQLite `databases` folder and `cacheDir`. */
-    enum class Folder { FILES, NO_BACKUP, DATABASES, CACHE }
+    /**
+     * The app's own storage folders: `filesDir`, `noBackupFilesDir`, the SQLite `databases` folder and `cacheDir`, and
+     * [EXTERNAL_FILES], the app's own folder on shared storage (`Android/data/<package>/files`), where only the log file is.
+     */
+    enum class Folder { FILES, NO_BACKUP, DATABASES, CACHE, EXTERNAL_FILES }
 
     /** The rows of "On this phone only" (design 5.44). */
-    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH, MODELS, LIVE_TEXT }
+    enum class StoreGroup { PEOPLE, VAULT, INDEXES, CHOICES, TEMPORARY, SMART_SEARCH, MODELS, LIVE_TEXT, LOG }
 
     /** One file or folder the app keeps: [path] under [folder] (a trailing `*` is a name made at run time). */
     data class Stored(val group: StoreGroup, val folder: Folder, val path: String, val what: String)
@@ -205,7 +208,7 @@ object PrivacyReport {
         Stored(StoreGroup.CHOICES, Folder.FILES, "search_prefs.json", "Notes you closed in Search"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "memories.json", "Memories you hid and their covers"),
         Stored(StoreGroup.CHOICES, Folder.FILES, "onboarding.json", "Whether photo access was refused before"),
-        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share without location, or a cut-out PNG; the next such share removes any over a day old"),
+        Stored(StoreGroup.TEMPORARY, Folder.CACHE, "share", "Copies made to share without location, or a cut-out PNG, or the log file; the next such share removes any over a day old, and Clear log removes the log's"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "motion", "Motion Photo clips while they play, only the latest few"),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "edit-save-*", "An edit while it is saved, as a copy or over the original"),
         // Owner request 12-25: "Replace original", "Write to the file" and "Remove location" (OriginalBackups).
@@ -310,6 +313,13 @@ object PrivacyReport {
             StoreGroup.LIVE_TEXT, Folder.NO_BACKUP, "livetext",
             "The words Live Text found in your photos, as plain text, for each photo's id and when it last changed, and whether indexing is paused",
         ),
+        // The log file (12-29): what the app did, as counts, ids and reasons. In the app's own folder on shared storage so a computer can read it over USB.
+        Stored(
+            StoreGroup.LOG, Folder.EXTERNAL_FILES, "logs",
+            "The log file: what ${AppInfo.NAME} did, a line each, as counts, ids and reasons, never a file, folder or place name; a release build never writes an error's message, a debug build can. Two files, the last 2 MB in all. " +
+                "A computer can read them over USB or adb; other apps cannot",
+        ),
+        Stored(StoreGroup.LOG, Folder.FILES, "logs", "The log file, kept here instead when the app's own folder on shared storage is not available"),
     )
 
     /**

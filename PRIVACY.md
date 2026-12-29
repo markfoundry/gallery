@@ -29,7 +29,7 @@ This page matches what the app shows under **Settings > Privacy**. That page rea
 
 ## What Photos keeps on your phone
 
-All of it is in the app's private storage, which other apps cannot read. Android's backup and device-to-device transfer are turned off for every part of it. The folders are the app's own: `files`, `no_backup`, `databases` and `cache`.
+All of it is in the app's private storage, which other apps cannot read. Android's backup and device-to-device transfer are turned off for every part of it. The folders are the app's own: `files`, `no_backup`, `databases` and `cache`, and, for the log file only, `external`, the app's own folder on shared storage (`Android/data/<package>/files`): other apps cannot read it either, but a computer can, over USB or `adb`.
 
 **Indexes**
 
@@ -122,6 +122,14 @@ While Smart search is off and was never set up, none of these files exist.
 
 Settings > Privacy > Downloaded models lists each model with its size.
 
+**Log file** (on by default; Settings > Privacy > Log file, in Advanced)
+
+| File | Folder | What it holds |
+|---|---|---|
+| `logs/gallery-log-0.txt` and `logs/gallery-log-1.txt` | external, else files | What Photos did, one line each: the time, a level, the part of the app that said it and a message made of counts, ids and reasons (for example that a backup started with 120 files, paused for the battery or asked again after an HTTP 503). Never a file, folder, place, person or tag name, a path, an address, a key or text read from a photo: a test reads every log call of the app for them, and a release build never writes an error's message, only its class and place (a debug build can write the message, which can name a file; a release build is the one that ships). Two files of 1 MB at most, so the last 2 MB: when the first is full it becomes the second, and the old second goes |
+
+The log is for finding out why a long backup stopped, on this phone, by whoever holds it. It is written by a thread of its own and never waits for the disk; if the disk fails, the log turns itself off until the app starts again. Photos never sends it anywhere by itself: Share log hands a copy to the share sheet only when you tap it. The copy sits in `cache/share` until Clear log removes it, or until the next share made a day or more later does. Clear log deletes both files and every such copy. Turning Keep a log file off writes nothing more and deletes nothing.
+
 ## The only network use: model downloads and a cloud backup you set up
 
 Photos has the `INTERNET` permission for three reasons: to fetch model files that are too big to ship inside the app; only if you set it up and allow it, to back up encrypted copies to a bucket of your own and read them back from it (the cloud library and a restore; see `docs/CLOUD_BACKUP.md`); and to make the share links you ask for through that bucket and, only if you set one up and allow it, a share service of your own (`docs/WEB_SHARING.md`). Nothing else in the app opens a connection. All of it goes through one piece of code (`net/`), and a test fails if code anywhere else uses a network class or a networking library is added.
@@ -171,7 +179,7 @@ Making a link reads the headers of the chosen files from the bucket, then writes
 
 | File | Folder | What it holds |
 |---|---|---|
-| `share` | cache | Copies made to share without location, or a cut-out PNG; the next such share removes any over a day old |
+| `share` | cache | Copies made to share without location, or a cut-out PNG, or the log file; the next such share removes any over a day old, and Clear log removes the log's |
 | `motion` | cache | Motion Photo clips while they play, only the latest few |
 | `edit-save-*` | cache | An edit while it is saved, as a copy or over the original |
 | `originals` | no_backup | Exact copies of originals you replaced, or wrote a date or location change into, so Undo can put them back. Each is deleted after an hour, at the next start, or once a date change has checked out |
@@ -241,6 +249,7 @@ A few more things the app does to keep data in place:
 | Any downloaded model | Settings > Privacy > Downloaded models > Delete, or Delete all models. Nothing is deleted without a tap |
 | Which downloads you allowed | Settings > Privacy > Allow model downloads, turned off |
 | Recent searches | Settings > Privacy > Clear recent searches |
+| The log file | Settings > Privacy > Log file > Clear log (it also removes the copy made for sharing; turning Keep a log file off stops new lines and deletes none) |
 | The Vault | Vault settings > Delete Vault |
 | A cloud backup | Library > Back up photos > Stop using this bucket: Photos forgets the bucket, its key and the recovery code on this phone. It deletes nothing in the bucket (this version never deletes there), so delete the copies with your provider's own tools |
 | A share link | Library > Back up photos > Share links > Cancel link, for a live link made with your share service (Cancel all links ends every link it made). A link made without it cannot be cancelled early and works until its end, at most 7 days. Remove from list takes a link off this phone only |

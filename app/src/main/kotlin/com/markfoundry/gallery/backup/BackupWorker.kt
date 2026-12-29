@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.os.Build
 import com.markfoundry.gallery.log.Log
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
@@ -33,6 +34,8 @@ import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.ml.ScanPolicy
 import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.ui.models.DeviceConditions
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -166,6 +169,15 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val engine = BackupEngine(target, BackupStores.ledger(app), MediaStoreReader(app), config.arrangement)
         val vaultOpen = VaultImportHold.watcher(vaultDir)
         val updates = BackupThrottle(UPDATE_EVERY_MS)
+        // What the run says in the log (docs/CLOUD_BACKUP.md 13.15): the plan with the network and the charger, a line a minute, the pauses.
+        val runLog = BackupRunLog(
+            log = { Log.i(TAG, it) },
+            memory = Perf::memoryNumbers,
+            network = DeviceConditions.connection(app).name.lowercase(Locale.ROOT),
+            charging = if (Perf.isReady) Perf.deviceState().charging else null,
+            auto = auto,
+            systemStop = { if (isStopped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else null },
+        )
         // The pacer's stop test is the run's own and the Vault hold: photos moved into the Vault while it sleeps are not copied.
         val result = BackupPass.run(Perf.runner, job, { stop() || vaultOpen() }) { pacing ->
             engine.run(
@@ -184,16 +196,21 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     between = { pacing.between() },
                     // Why it said false, if the phone said pause: for uploads at once, only the battery's reasons let the files in flight finish.
                     pausedFor = { pacing.deferredFor },
+                    notes = runLog,
                 ),
             )
         }
-        Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, duplicates ${result.duplicates}, failed ${result.failed}, too big ${result.skipped}, lost ${result.lost}, damaged ${result.damaged}, remaining ${result.remaining}")
+        val changed = BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud }
+        // Why it ended, in the log's words (BackupWhy): the pacer's pause, else what WorkManager says stopped it, else a Stop or a change of destination.
+        val stoppedBy = if (isStopped && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) stopReason else null
+        val why = BackupWhy.ending(result.end, runLog.lastPause, stoppedBy, byUser = changed || (result.end == BackupEnd.Stopped && cancelledByUser()))
+        val systemStop = stoppedBy?.let { " systemStop=${BackupWhy.stopReasonName(it)}" }.orEmpty()
+        Log.i(TAG, "doWork: ended ${result.end}, copied ${result.copied}, already there ${result.alreadyThere}, duplicates ${result.duplicates}, failed ${result.failed}, too big ${result.skipped}, lost ${result.lost}, damaged ${result.damaged}, remaining ${result.remaining}, why=$why$systemStop, ${runLog.closing(result.bytes)}")
         val free = when (val end = result.end) {
             is BackupEnd.Refused -> end.free
             BackupEnd.DriveFull -> target.freeBytes()
             else -> null
         }
-        val changed = BackupStores.config(app).flow.value.let { it.treeUri != tree || it.cloudTarget != cloud }
         // A bucket keeps its own count of runs that could not reach it (reset by one that copied a file): WorkManager's attempt count grows
         // with every start of the work, whatever ended it, and says nothing of that.
         // A run that was stopped while it ended without the bucket says nothing of the bucket: it is not counted as one more that could not reach it.

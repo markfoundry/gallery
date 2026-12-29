@@ -24,7 +24,7 @@ Effective <effective date>. App by <developer name>.
 - <app name> keeps your photos on your phone, and sends copies only to a bucket of your own if you set up a cloud backup. It has no account, no ads and no analytics.
 - <app name> does not collect your data. It has no server of its own, so none of your data comes to us.
 - The app can connect to the internet for three reasons, all only when you choose. One is to download model files, so that features like Smart search can run on your phone; it sends none of your photos or data when it does. The other is a cloud backup that you set up yourself: your photos and videos are encrypted on your phone, with a code only you hold, and sent on an unmetered network (usually Wi-Fi) to a storage bucket you own at a provider you chose. We never receive them and cannot read them. Each backup request carries the key ID of your bucket's key, because the provider needs it to check the request; the application key itself is never sent. The folder name you give the backup is part of the address of each request, so the provider sees it (the network on the way does not: the connection is encrypted) and the app does not encrypt it. Keep anything private out of the folder name. The same backup is read back from your bucket when you browse it or restore from it; that sends nothing anywhere else. The third is the share links you make from that backup: each adds one more encrypted file to that bucket and gives whoever has the link the original files it holds; only if you also set up a share service of your own and allow it, the app sends that service the link's id, the ids of its items and when it ends.
-- What the app makes (indexes, settings, face groups, the Vault) is kept in the app's private storage on your phone. Android does not back it up, and uninstalling the app removes it. A cloud backup you set up is the one exception: besides the files it copies, it sends their thumbnails and an index of them (names, folders on the phone, file types, sizes, dates, dimensions, a fingerprint of each file, and whether its folder is one you blur), all encrypted on your phone first, and the bucket's address and the folder name you give it.
+- What the app makes (indexes, settings, face groups, the Vault) is kept in the app's private storage on your phone, and a log of what it did in the app's own folder on shared storage. Android does not back it up, and uninstalling the app removes it. A cloud backup you set up is the one exception: besides the files it copies, it sends their thumbnails and an index of them (names, folders on the phone, file types, sizes, dates, dimensions, a fingerprint of each file, and whether its folder is one you blur), all encrypted on your phone first, and the bucket's address and the folder name you give it.
 
 ## What the app can see on your phone
 
@@ -43,7 +43,7 @@ The app asks Android for these. You can see and change each one in Android Setti
 
 ## What the app keeps on your phone
 
-All of this is in the app's private storage. Other apps cannot read it. Android's cloud backup and phone-to-phone transfer are turned off for it.
+All of this, except the log file, is in the app's private storage. Other apps cannot read any of it. Android's cloud backup and phone-to-phone transfer are turned off for it.
 
 - **Indexes.** A copy of Android's photo list (names, folders, sizes, dates) for a quick start. Fingerprints (hashes) of photos, for finding duplicates and similar shots. The camera make, model and lens read from photos, for Stats. Where photos were taken, for the Map and Trips.
 - **Your choices.** Settings, pinned and hidden albums, albums you make, dates you set inside the app only, tags, star ratings and colour labels, recent searches, folders you blur.
@@ -51,6 +51,7 @@ All of this is in the app's private storage. Other apps cannot read it. Android'
 - **People (only if you turn it on).** See "Faces" below.
 - **Vault (only if you set it up).** See "The Vault" below.
 - **Share links (only if you make one).** The list of links you made (each whole link, when it was made and ends, how many photos and videos it holds, never a file name), encrypted, and your share site's address and owner token, sealed with a key held in the Android Keystore. Stop using this bucket removes both.
+- **A log file (on unless you turn it off).** What the app did, one line each: counts, ids and reasons, never a file, folder or place name, a path, an address or text read from a photo. It keeps the last 2 MB, in the app's own folder on shared storage (Android/data), which a computer connected over USB can read. The app never sends it anywhere: Share log hands a copy to the app you pick, only when you tap it. Clear log, under Settings > Privacy > Log file, deletes it, and turning Keep a log file off stops it.
 - **Short-lived working files.** Copies made while you share, edit, convert or move a photo. Backups of originals you replaced, so Undo works. These are deleted after an hour, at the next start, or when the job ends.
 
 Settings > Privacy in the app lists every file with its size.
@@ -139,6 +140,7 @@ Photos can carry the place they were taken. With the photo-location permission t
 | Downloaded model files | Settings > Privacy > Downloaded models > Delete, or Settings > Smart search > Remove model files |
 | Permission to download models | Settings > Privacy > Allow model downloads: off |
 | Recent searches | Settings > Privacy > Clear recent searches |
+| The log file | Settings > Privacy > Log file > Clear log |
 | The Vault | Vault settings > Delete Vault |
 | A cloud backup | Library > Back up photos > Stop using this bucket: the app forgets the bucket, its key and the recovery code on this phone. It deletes nothing in the bucket (this version never deletes there), so delete the copies with your provider's own tools |
 | A share link | Library > Back up photos > Share links > Cancel link, for a live link made with your share service (Cancel all links ends every link it made). A link made without it cannot be cancelled early and works until its end, at most 7 days. Remove from list takes a link off this phone only |

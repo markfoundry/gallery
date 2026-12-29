@@ -210,6 +210,22 @@ class PrivacyReportTest {
     }
 
     @Test
+    fun theLogFileIsListedWhereItIsWrittenAndSaysWhatItHoldsAndWhoCanReadIt() {
+        val log = PrivacyReport.stored.filter { it.group == PrivacyReport.StoreGroup.LOG }
+        // The app's folder on shared storage first, `files/logs` when that is not there: the folder name is the writer's own.
+        assertEquals(
+            listOf(PrivacyReport.Folder.EXTERNAL_FILES to com.markfoundry.gallery.log.LogFile.DIRECTORY, PrivacyReport.Folder.FILES to com.markfoundry.gallery.log.LogFile.DIRECTORY),
+            log.map { it.folder to it.path },
+        )
+        val what = log.first().what
+        for (w in listOf("counts, ids and reasons", "never a file, folder or place name", "never writes an error's message, a debug build can", "the last 2 MB", "over USB or adb", "other apps cannot")) assertTrue(w, what.contains(w))
+        // A share of the log is a copy in the cache's share folder, and that entry says so.
+        val share = PrivacyReport.stored.single { it.path == "share" }.what
+        assertTrue(share.contains("the log file"))
+        assertTrue("and that Clear log removes it, which the next share does only after a day", share.contains("Clear log removes the log's"))
+    }
+
+    @Test
     fun statesAreRead() {
         val rows = PrivacyReport.rows(merged).associateBy { it.kind }
         val full = PrivacyReport.Facts("FULL", setOf("android.permission.ACCESS_MEDIA_LOCATION"), canManageMedia = false)

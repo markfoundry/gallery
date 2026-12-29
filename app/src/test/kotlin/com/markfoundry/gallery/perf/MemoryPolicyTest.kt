@@ -17,6 +17,17 @@ class MemoryPolicyTest {
     )
 
     @Test
+    fun theLogSaysTheNumbersAPauseForMemoryWasDecidedOn() {
+        // The owner's phone while Android was killing apps: 1,700 MB available, the system's line at 500 MB (ours at 1,000 MB), swap 93% full.
+        assertEquals("availMb=1700 thresholdMb=500 lineMb=1000 swapUsedPct=93 systemLow=no trimLevel=0", MemoryPolicy.describe(s24(availMb = 1_700, swapUsedPercent = 93)))
+        // A pause that came from Android's trim alone has healthy numbers and says which level it was.
+        assertEquals("availMb=3000 thresholdMb=500 lineMb=1000 swapUsedPct=0 systemLow=no trimLevel=15", MemoryPolicy.describe(s24(availMb = 3_000), trimLevel = MemoryPolicy.TRIM_RUNNING_CRITICAL))
+        // No swap to speak of reads 0%, and the system's own flag is said.
+        val noSwap = MemoryPolicy.describe(s24(availMb = 300, low = true).copy(swapTotalBytes = 0, swapFreeBytes = 0))
+        assertEquals("availMb=300 thresholdMb=500 lineMb=1000 swapUsedPct=0 systemLow=yes trimLevel=0", noSwap)
+    }
+
+    @Test
     fun plentyOfFreeMemoryIsNoPressure() {
         assertEquals(MemoryPressure.NONE, MemoryPolicy.pressure(s24(availMb = 3_000)))
     }
@@ -190,5 +201,13 @@ class MemoryPolicyTest {
         // No swap lines (some kernels): swap is simply zero.
         val m = MemoryPolicy.parseMeminfo("MemTotal: 1000 kB\nMemAvailable: 500 kB")!!
         assertEquals(0L, m.swapTotalBytes)
+    }
+
+    @Test
+    fun theLogLineIsGivenTheTrimLevelTheLastReadingWasJudgedWith() {
+        val perf = java.io.File("src/main/kotlin/com/markfoundry/gallery/perf/Perf.kt").readText()
+        assertTrue(perf.contains("MemoryPolicy.describe(it, memory.lastTrim)"))
+        val guard = java.io.File("src/main/kotlin/com/markfoundry/gallery/perf/MemoryGuard.kt").readText()
+        assertTrue(guard.contains("lastTrim = trim"))
     }
 }

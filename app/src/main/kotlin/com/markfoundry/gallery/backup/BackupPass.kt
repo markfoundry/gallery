@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.backup
 
+import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.JobPriority
 import com.markfoundry.gallery.perf.Pacing
+import com.markfoundry.gallery.perf.Perf
 import com.markfoundry.gallery.perf.ScanJob
 import com.markfoundry.gallery.perf.ScanRunner
 
@@ -24,6 +26,7 @@ import com.markfoundry.gallery.perf.ScanRunner
 internal object BackupPass {
     /** The scan's name for the status line under the backup card and its saved pause. Unique among the scans. */
     const val JOB = "Backup"
+    private const val TAG = "PhotoBackup"
 
     /**
      * "Back up now" is [JobPriority.MANUAL] (more of the budget, 0.8 core); an automatic start is [JobPriority.AUTOMATIC] (0.4). Both are
@@ -31,8 +34,16 @@ internal object BackupPass {
      */
     fun job(auto: Boolean): ScanJob = ScanJob(JOB, if (auto) JobPriority.AUTOMATIC else JobPriority.MANUAL, unattended = true)
 
-    /** True when the phone says to leave it alone: nothing was touched, the line says why. Blocking, off the main thread. */
-    fun deferred(runner: ScanRunner, job: ScanJob, shouldStop: () -> Boolean): Boolean = runner.paced(job, shouldStop) { !it.mayStart() }
+    /**
+     * True when the phone says to leave it alone: nothing was touched, the line says why, and so does the log (docs/CLOUD_BACKUP.md 13.14: the
+     * reason, and for memory the numbers it was decided on), under [tag] (Free up space asks it too, and its line is not a backup's).
+     * Blocking, off the main thread.
+     */
+    fun deferred(runner: ScanRunner, job: ScanJob, shouldStop: () -> Boolean, tag: String = TAG): Boolean = runner.paced(job, shouldStop) {
+        val deferred = !it.mayStart()
+        if (deferred) Log.i(tag, "deferred: nothing was started, ${BackupWhy.pauseText(it.deferredFor, held = false, memory = Perf::memoryNumbers)}")
+        deferred
+    }
 
     /**
      * Runs [body] with the pacer and the status line; [shouldStop] must be the run's own stop test too, the Vault-import hold
