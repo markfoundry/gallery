@@ -24,6 +24,7 @@ import java.io.ByteArrayOutputStream
  */
 class Bindings(private val bytesOf: (String) -> ByteArray = { it.toByteArray(Charsets.UTF_8) }) : Containers, MetaBlocks, Ranges, KeyMaker, Codes, Signer {
     override val name = "bindings"
+    override val rawBindings = true
 
     private fun text(s: String) = String(bytesOf(s), Charsets.UTF_8)
     private fun Int.k() = toUByte()

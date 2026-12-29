@@ -8,6 +8,9 @@ package com.markfoundry.gallery.oracle.diff
  */
 interface Subject {
     val name: String
+
+    /** Only the raw UniFFI bindings: text crosses UniFFI with no Kotlin wrapper in front, so classes C2 and C3 ([Known.code]) apply. */
+    val rawBindings: Boolean get() = false
 }
 
 class Unsupported(why: String) : Exception(why)

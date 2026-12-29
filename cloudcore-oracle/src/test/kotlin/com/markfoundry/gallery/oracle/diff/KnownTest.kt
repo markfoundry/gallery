@@ -38,10 +38,13 @@ class KnownTest {
         assertEquals("S4", Known.presign(p.getValue("date with a letter"), same, "refused (Refused)")?.substringBefore(' '))
 
         // C1 (a Vault code with a CR) is fixed in Rust: the same answers are a difference again.
-        assertNull(Known.code("\r\nabc\r\n", Verdict.CHECKSUM, Verdict.VAULT))
-        assertEquals("C2", Known.code("ab\ud800c", "char:U+D800", "refused (MalformedInputException)")?.substringBefore(' '))
-        assertNull(Known.code("ab😀c", "char:U+D83D", "refused (MalformedInputException)"))
-        assertEquals("C3", Known.code("ab😀c", "char:U+D83D", "char:U+1F600")?.substringBefore(' '))
-        assertNull(Known.code("abc", "char:U+0041", "char:U+0042"))
+        assertNull(Known.code("\r\nabc\r\n", Verdict.CHECKSUM, Verdict.VAULT, rawBindings = true))
+        assertEquals("C2", Known.code("ab\ud800c", "char:U+D800", "refused (MalformedInputException)", rawBindings = true)?.substringBefore(' '))
+        assertNull(Known.code("ab😀c", "char:U+D83D", "refused (MalformedInputException)", rawBindings = true))
+        assertEquals("C3", Known.code("ab😀c", "char:U+D83D", "char:U+1F600", rawBindings = true)?.substringBefore(' '))
+        assertNull(Known.code("abc", "char:U+0041", "char:U+0042", rawBindings = true))
+        // Behind a Kotlin wrapper (the package after the swap) the same answers are differences: a pasted lone surrogate must not throw.
+        assertNull(Known.code("ab\ud800c", "char:U+D800", "refused (MalformedInputException)", rawBindings = false))
+        assertNull(Known.code("ab😀c", "char:U+D83D", "char:U+1F600", rawBindings = false))
     }
 }

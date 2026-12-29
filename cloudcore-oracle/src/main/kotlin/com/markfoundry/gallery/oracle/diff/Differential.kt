@@ -254,14 +254,14 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
 
     private fun codes(s: Codes, g: Gen, report: Report) {
         g.fixedTypedCodes(Oracle.format(g.bytes(16)), recovery(g.bytes(16)).text).forEachIndexed { i, typed ->
-            compare(report, "code parse (fixed)", g.seed, i, { "typed ${escape(typed)}" }, outcome { Oracle.parse(typed) }, outcome { s.parse(typed) }) { o, t -> Known.code(typed, o, t) }
+            compare(report, "code parse (fixed)", g.seed, i, { "typed ${escape(typed)}" }, outcome { Oracle.parse(typed) }, outcome { s.parse(typed) }) { o, t -> Known.code(typed, o, t, s.rawBindings) }
         }
         for (i in 0 until perFunction) {
             val code = g.bytes(16)
             val text = Oracle.format(code)
             compare(report, "code format", g.seed, i, { "code" }, Outcome.Value(text), outcome { s.format(code) })
             val typed = g.typedCode(text, recovery(g.bytes(16)).text)
-            compare(report, "code parse", g.seed, i, { "typed ${escape(typed)}" }, outcome { Oracle.parse(typed) }, outcome { s.parse(typed) }) { o, t -> Known.code(typed, o, t) }
+            compare(report, "code parse", g.seed, i, { "typed ${escape(typed)}" }, outcome { Oracle.parse(typed) }, outcome { s.parse(typed) }) { o, t -> Known.code(typed, o, t, s.rawBindings) }
         }
     }
 
