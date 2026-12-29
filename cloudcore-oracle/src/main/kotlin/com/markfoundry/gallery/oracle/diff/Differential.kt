@@ -25,6 +25,7 @@ class Report(val subject: String, val seeds: List<Long>) {
         append("$subject against the oracle, seeds ${seeds.joinToString(",")}: $total cases, ${differences.size} differences\n")
         for ((f, n) in cases) append("  $f: $n${skipped[f]?.let { ", skipped $it" } ?: ""}\n")
         for ((f, n) in skipped) if (f !in cases) append("  $f: skipped $n\n")
+        if (differences.isNotEmpty()) append("  differences by function: ${differences.groupingBy { it.function }.eachCount()}\n")
         for ((k, n) in known) append("  KNOWN $k: $n, first ${knownFirst.getValue(k)}\n")
         for (d in differences.take(60)) append("  DIFF $d\n")
         if (differences.size > 60) append("  ... ${differences.size - 60} more\n")

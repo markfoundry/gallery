@@ -95,6 +95,11 @@ object Tamper {
             else -> CloudFormat.KIND_THUMB
         }
         out.add(Tampered("opened as kind $other", other, c.ikm, c.id, sealed))
+        if (kind == CloudFormat.KIND_SHARE) {
+            // ShareSeal.open's own check: a link's key is 32 bytes, so one byte short or over is refused before anything opens.
+            out.add(Tampered("opened with a 31-byte S", kind, c.ikm.copyOf(31), c.id, sealed))
+            out.add(Tampered("opened with a 33-byte S", kind, c.ikm + byteArrayOf(0), c.id, sealed))
+        }
         return out
     }
 
