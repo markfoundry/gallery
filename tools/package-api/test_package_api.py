@@ -1,6 +1,7 @@
 """Checks for package_api.py: python3 -I -B tools/package-api/test_package_api.py (stdlib only, no files written)."""
 import importlib.util
 import os
+import re
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -119,6 +120,33 @@ class TreeTest(unittest.TestCase):
 
     def test_both_modules_are_read(self):
         self.assertEqual({"cloudcore", "cloudcore-jdk"}, {d.module for d in self.decls})
+
+    def test_every_package_name_the_app_imports_is_on_the_host_list(self):
+        # The app compiles against the package and names no marker, so each import of a package declaration is something a host may
+        # call: one missing from the list, or held back, is a reading of the sources this script gets wrong. Which imports are the
+        # package's is found by a plain text search for top-level declarations, not by the parser under test.
+        listed = {d.file.rsplit("/", 1)[0].replace("/", ".") + "." + d.path: d.marked for d in self.decls if not d.path.endswith("()")}
+        top = re.compile(r"(?m)^(?:@\S+\s+)*(?:[a-z]+\s+)*(?:class|interface|object|fun|val|var|typealias)\s+(?:<[^>]*>\s*)?(?:[\w?]+\.)?(\w+)")
+        tops = set()
+        for module in api.MODULES:
+            base = api.ROOT / module / api.MAIN
+            for f in base.rglob("*.kt"):
+                pkg = f.parent.relative_to(base).as_posix().replace("/", ".")
+                tops |= {(pkg, m.group(1)) for m in top.finditer(f.read_text(encoding="utf-8"))}
+        seen, bad = 0, []
+        for src in ("app/src/main", "app/src/debug"):
+            for f in sorted((api.ROOT / src).rglob("*.kt")):
+                for imp in re.findall(r"(?m)^import\s+(com\.markfoundry\.gallery\.[\w.]+)", f.read_text(encoding="utf-8")):
+                    segs = imp.split(".")
+                    at = next((i for i in range(len(segs) - 1, 0, -1) if (".".join(segs[:i]), segs[i]) in tops), None)
+                    if at is None:
+                        continue
+                    seen += 1
+                    known = [p for p in (".".join(segs[: k + 1]) for k in range(at, len(segs))) if p in listed]
+                    if ".".join(segs[: at + 1]) not in listed or listed[known[-1]]:
+                        bad.append(f"{f.relative_to(api.ROOT)}: {imp}")
+        self.assertEqual([], bad)
+        self.assertGreater(seen, 100)
 
     def test_the_page_is_current(self):
         page = (api.ROOT / api.PAGE).read_text(encoding="utf-8")
