@@ -325,10 +325,10 @@ A stream that needs another variant adds it in its own commit with a line here. 
 
 No async runtime. Kotlin coroutines and executors map to std threads:
 
-- **Backup uploads** (BucketBackupTarget's parallel uploads, `BackupOptions.uploads`, default 4): `BackupEngine::run` opens a
-  `std::thread::scope`, starts that many workers over the shared `&BucketBackupTarget`, and feeds them files through one
-  `Mutex<VecDeque>` (or an `mpsc` channel). `UploadSlots` (a `Mutex` + `Condvar`) keeps the memory budget; `ThrottleGate` (an
-  atomic deadline) holds every worker after a 429 or 503. The scope ends only when every worker has, so no thread outlives a run.
+- **Backup uploads** (BucketBackupTarget's parallel uploads, `BackupOptions.uploads`, default 3, at most 4): `BackupEngine::run`
+  opens a `std::thread::scope`, starts that many workers over the shared `&BucketBackupTarget`, and feeds them files through one
+  channel. `UploadSlots` (a plain struct the run's thread owns, as Kotlin's) keeps the memory budget; `ThrottleGate` (an atomic
+  deadline) holds every worker after a 429 or 503. The scope ends only when every worker has, so no thread outlives a run.
 - **A stop** is the run's `Cancel`: workers check it between files and parts, the door it watches ends the call in flight, the
   `Clock` wait returns early. The run ends `BackupEnd::Stopped` and leaves the journal and state consistent.
 - **A library visit** reads the index on one `std::thread::spawn` thread the visit owns (Kotlin's `CoroutineScope` + `Job`);
@@ -472,24 +472,27 @@ What the facade gives a host, all over `Repository::new(Arc<Host>, Arc<dyn Place
 
 - Setup: `setup()` (`BucketSetup`: `attempt`, `probe`, `new_keys`, `create`, `open`, `write_marker`, `held_before`, `keep`).
 - State: `destination`, `cannot_start`, `stamp`, `ready`, `secrets`, `forget_keys`, `forget_local(PhoneSide)`.
-- Backup: `back_up(BackupParts, BackupOptions, Cancel)` (the worker's one call) and `backup_target`. `BackupParts` carries the
-  worker's `Control` and `RunNotes`.
+- Backup: `back_up(BackupParts, BackupOptions, Cancel) -> Option<BackupResult>` (the worker's one call; `None`: a run is going,
+  nothing was done or saved) and `backup_target`. `BackupParts` carries the worker's `Control` and `RunNotes` (S3 traits in
+  `backup/engine.rs`, not `ports.rs`); `RunNotes::file_ended` names a file by its media id.
 - Library: `library(LibraryHost)` (`LibraryVisit`: the list, details, thumbnails, originals, and share links through `make`),
   `reader(link, cancel)`, `saved_copies`, `sweep_saved`, `sweep_open`, `clear_saved_copies`.
 - Restore: `restore(LibraryHost)` (`RestoreJob`: `open`, `begin_in`, `run`, `continue_now`, the queue operations).
 - Share list and service: `links(ShareDoors)` (`ShareLinks`).
-- One run at a time: `back_up` and `RestoreJob::run` take the process's one flag (`restore::engine::process_running()`, Kotlin
-  `BackupRunning.global`). A backup that finds a run going sends nothing, writes no ending and answers `Held` (Kotlin's worker
-  returns with nothing done); a restore that finds one pauses as `PausedBackup`. Tests that back up through `Repository` run
-  one at a time in their file. The host asks `Repository::run_idle(timeout_ms)` where the app asks
-  `BackupRunning.global.awaitIdle` (Free up space, the albums, the worker's stop): a run of the engine enters only the
-  engine's flag, never Kotlin's.
+- One run at a time: `back_up`, `RestoreJob::run` and the host's own runs take the process's one flag
+  (`restore::engine::process_running()`, Kotlin `BackupRunning.global`). A backup that finds a run going sends nothing, writes
+  no ending and answers `None` (Kotlin's worker returns with no outcome); a restore that finds one pauses as `PausedBackup`.
+  The host's own runs (an album's move, a Kotlin drive run) take it with `Repository::try_enter_run() -> Option<Arc<RunGuard>>`
+  and leave with `RunGuard::leave()` (once: a second leave, or the drop after it, lets nothing go). Free up space and the
+  worker's stop ask `Repository::run_idle(timeout_ms)`. The app's `BackupRunning.global` must become these calls: an engine run
+  never enters Kotlin's flag. Tests that back up through `Repository` run one at a time in their file.
 
 `tests/integration_roundtrip.rs` drives the whole path through the facade: setup with new keys over an empty folder, a backup
 of a three-chunk file and a small one, the visit's list, a restore of the big one onto a new phone (byte for byte) and a
 share link of the small one; then the bucket Kotlin wrote (`vectors/repo`) joined with its code, listed in Kotlin's order,
 added to by a Rust backup, listed again, and both a Kotlin-sealed and a Rust-sealed original restored. A third test runs a
-restore from inside a backup and a backup from inside a restore. Seam mutations caught: the journal's segment write skipped
+restore from inside a backup and a backup from inside a restore, a fourth the host's own run against both, a fifth the run
+notes' media ids. Seam mutations caught: the journal's segment write skipped
 (S3), a segment dropped from the index listing (S4), the stamp taken of the bucket in place of the target id (S2), the entry
 line's version (S2 codec against S4's reader), and `back_up` without the run flag.
 
@@ -498,7 +501,8 @@ Not ported, across the engine:
 - The drive half of the backup (S3): `FileBackupTarget`, `BackupLayout`'s drive names, `DrivePresence`; no drive port.
 - `SealedStore`'s per-object reads and writes (S2) and what reads through it (S4): saved copies, kept heads, `headAgain`,
   `HeadMayBeOld`, `onPhone` for thumbnails and originals. `Store` has no write at an offset.
-- The library's "already on this phone" marks: `RepoParts::phone_marks` answers `None` (S4, S5).
+- The library's "already on this phone" marks: S5's `restore::marks` gives `PhoneMarks`; S4's `RepoParts::phone_marks` still
+  answers `None` until it is wired.
 - `LazyVideo` (a video that outlives its session); interrupting the player's thread (the host closes the handle).
 - `vault/RecoveryCode.kt` (Vault only); `jdk/JdkTransport.kt` (the host's `Transport`).
 - A Kotlin read of a Rust-written bucket: needs gradle; only Rust reading Kotlin's buckets is tested here.
@@ -511,5 +515,45 @@ Differences from Kotlin that remain:
 - A Vault code pasted with a `\r` is `VaultCode` in Rust and `BadChecksum` in Kotlin (`RecoveryCode.normalize` keeps `\r`).
 - `Repository::reader`'s caller `Cancel` ends every call of the session but does not close it or wipe its key (Kotlin closes
   with the scope's `Job`): the host calls `close()`, as `LibraryVisit` does.
-- A second `back_up` during a run answers `Held` where Kotlin's worker returns without an outcome.
+- A body the engine wants a part of is capped by the request (`HttpRequest::max_body`); the host's `Transport` must stop
+  reading there. Kotlin closed the stream itself.
 - S1's three client departures (section 9) and S3's MemBucket limits (S3's list above).
+
+### Review A (05:00): what was fixed, what is left
+
+Fixed on `feat/rust-s2`, each with a test that fails without it:
+
+- P2-1: `back_up` answers `None` when a run is going, never the Vault's `Held` (which the app shows as an unfinished import
+  and its auto rule retries).
+- P2-2: `try_enter_run` / `RunGuard` give the host's own runs the engine's one flag (above).
+- P2-3: `max_body` on every ranged and capped GET (section 3); the gateway refuses a longer body, so a server that ignores
+  `Range` costs the host at most one byte past the range, not a whole video.
+- P3-4: a multipart upload id is kept before the state write. P3-5: `file_ended` gets the media id. P3-7: `S3Client::list` and
+  `list_uploads` refuse a token they gave before and stop at 10,000 pages (`BadAnswer`). P3-8: the key object is compared in
+  constant time; `CloudSecrets::save` wipes its copies of the code and key and hands the plaintext over without another copy;
+  a saved key of another length loads as none (tested). P3-9: `keep` checks and copies the keys under one lock, and an
+  attempt's own stop is the last thing asked before a write (tested: a stop during the page's check writes nothing).
+- Doc: section 5's upload default (3) and `UploadSlots`.
+
+Left, with the reason:
+
+- P3-1 (part buffers about twice the budget): the part path's buffer handling is S3's and needs a measured fix (a fixed buffer
+  sent by reference and no clone per try); the 13.11 test counts nominal sizes, so it needs an allocation count first.
+- P3-2 (a discarded upload not aborted after the user's Stop): the urgent abort needs a client whose door the run's `Cancel`
+  does not watch; a design change in `backup/target.rs` and `Repository::client`, for S3.
+- P3-3 (a halt does not cut a part in flight): `Call` carries a whole body; slices need a streamed body across `Transport`.
+- P3-6 (panics): see below.
+- P3-8, the rest: `load`'s parsed `Value` tree and `CloudCode::text`'s `String` are not wiped (`gcb_core::json` and the
+  host's text); stack copies of `code.secret()`.
+- P3-10 (saved copies at index level): `SealedStore` per object is not ported (above). P3-11 (U+2028): an owner decision.
+
+Panics in the shipped library. `rust/Cargo.toml`'s release profile is `panic = "abort"` (wasm, iOS, the host binary,
+`checks/toolchain.sh`). The Android library is built by `rust/build-libs.sh` (R1, `feat/rust-ffi`, `split/rust-wire`), which sets
+`CARGO_PROFILE_RELEASE_PANIC=unwind` for both of its libraries; E1's `gcb-ffi` (`feat/rust-e1`) depends on `gcb-engine`, so the
+engine is linked into `libgcb_ffi.so` with unwinding. There, a panic in an exported call is caught by UniFFI and reaches Kotlin
+as its internal exception; a foreign callback that throws on a port method with no `Result` makes UniFFI's adapter panic,
+which unwinds through the engine (its `EndGuard`, `Inside` and `RunGuard` drops run) to that same catch. A panic on a thread
+the engine spawned ends that thread only (`thread::scope` hands it to the run's thread; a visit's thread is joined and its
+end ignored). Not yet: no test drives a throwing callback through the shipped library (R1's notes: the path is not
+exercised), and an iOS or wasm build aborts. Needed: a host test in E1's harness that a throwing `ThumbnailMaker`, `Ledger`,
+`Clock`, `Log` or `Consent` call ends the call with an error, and the iOS build given the same unwind setting.
