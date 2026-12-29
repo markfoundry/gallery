@@ -19,10 +19,17 @@ import org.junit.Test
 class LogHygieneTest {
     private val loggers = listOf("Log.v", "Log.d", "Log.i", "Log.w", "Log.e", "log")
 
+    /**
+     * Whole objects: a data class prints all its fields, the name and path of a photo included (`BackupSource` is "relative path plus name"), so none may be
+     * put into a line as it is. A field of one (`${item.id}`) is fine; `$item.id` is the whole object followed by text, so it is not.
+     */
+    private val objects = "item|items|source|sources|record|records|entry|entries|photo|photos|asset|assets|candidate|candidates|planned|config|folder|dir|document|doc|names|tags"
+
     /** Fields and calls that can hold what must not be logged. */
     private val risky = Regex(
-        """\.(message|localizedMessage|name|displayName|fileName|path|absolutePath|canonicalPath|uri|label|tags?|text|title|query|caption|address)\b""" +
-            """|\bUri\b|\$(e|x|t|ex|error|err|throwable|uri|path|name|file|tag|text|label|title|query|address)\b|\$\{(e|x|t|ex|error|err|throwable)\}""",
+        """\.(message|localizedMessage|name|displayName|fileName|path|absolutePath|canonicalPath|uri|label|tags?|text|title|query|caption|address|key|relativePath)\b""" +
+            """|\bUri\b|\$(e|x|t|ex|error|err|throwable|uri|path|name|file|tag|text|label|title|query|address)\b|\$\{(e|x|t|ex|error|err|throwable)\}""" +
+            """|\$($objects)\b|\$\{($objects)\}""",
     )
 
     /** file to the snippets it may log, with the reason. */
@@ -121,7 +128,14 @@ class LogHygieneTest {
         for (bad in listOf("""read ${'$'}{file.name}""", """failed: ${'$'}{e.message}""", """open ${'$'}uri""", """tag ${'$'}{tag.text}""", """x: ${'$'}e""")) {
             assertTrue(bad, risky.containsMatchIn(bad))
         }
-        for (fine in listOf("""id=${'$'}{item.id} (${'$'}{item.mime}) ${'$'}count items in ${'$'}ms ms""", """${'$'}{e.javaClass.simpleName}""")) {
+        // The key of a photo and its relative path are its folder and name; a whole object prints them with everything else.
+        for (bad in listOf(
+            """first ${'$'}{sources.first().key}""", """at ${'$'}{s.relativePath}""", """plan ${'$'}{plan.key}""",
+            """doing ${'$'}item""", """doing ${'$'}{item}""", """sources ${'$'}sources""", """sources ${'$'}{sources}""", """one ${'$'}{record}""", """dir ${'$'}dir""",
+        )) {
+            assertTrue(bad, risky.containsMatchIn(bad))
+        }
+        for (fine in listOf("""id=${'$'}{item.id} (${'$'}{item.mime}) ${'$'}count items in ${'$'}ms ms""", """${'$'}{e.javaClass.simpleName}""", """${'$'}{sources.size} files, ${'$'}{item.id}""")) {
             assertTrue(fine, !risky.containsMatchIn(fine))
         }
     }
