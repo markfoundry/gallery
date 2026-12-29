@@ -201,8 +201,8 @@ export function purgeOf(c) {
     const since = min(...read.filter((x) => !replaced.has(x.seq) && x.lines.some(holds)).map((x) => x.modified));
     const listed = (name) => c.versions[name] ?? [];
     const o = listed(`o/${id}`);
-    const th = listed(`t/${id}`);
-    if ([...o, ...th].some((x) => !x.marker && BigInt(x.modified) >= since)) {
+    const th = (c.recheck ?? {})[`t/${id}`] ?? listed(`t/${id}`);
+    if ([...o, ...listed(`t/${id}`), ...th].some((x) => !x.marker && BigInt(x.modified) >= since)) {
       out.kept.push(id);
       continue;
     }
@@ -324,9 +324,9 @@ function checkMarkers(file) {
 }
 
 function checkPurge(cases) {
-  const keys = ['name', 'phone', 'bucket', 'marker', 'segments', 'versions', 'relist', 'expect'];
+  const keys = ['name', 'phone', 'bucket', 'marker', 'segments', 'versions', 'recheck', 'relist', 'expect'];
   each('purge.json', cases, (c) => {
-    if (!keysOk('purge.json', c, keys, keys.filter((k) => k !== 'relist'))) return;
+    if (!keysOk('purge.json', c, keys, keys.filter((k) => k !== 'recheck' && k !== 'relist'))) return;
     if (![c.phone, c.bucket].every((x) => WHOLE.test(x))) fail('purge.json', c, 'phone and bucket must be decimal strings');
     compare('purge.json', c, c.expect, purgeOf(c));
   });

@@ -1,5 +1,5 @@
 {
-  "about": "What a format 2 purge erases (docs/CLOUD_DELETE.md section 6.1): the phone and bucket clocks (the purge clock is the earlier), the marker text, the segments in listing order with the provider's last-modified time of each x/ object, the version listing of o/ and t/ (id null on a bucket without versions; marker true for a delete marker), and relist, t/<id> listed again after its versions were erased. expect: erase (name and version, in order), kept (condition 4), gone (no data version of the original left) and paused (marker, index or null). Integers are decimal strings. Written by hand.",
+  "about": "What a format 2 purge erases (docs/CLOUD_DELETE.md section 6.1): the phone and bucket clocks (the purge clock is the earlier), the marker text, the segments in listing order with the provider's last-modified time of each x/ object, the version listing of o/ and t/ (id null on a bucket without versions; marker true for a delete marker), recheck, t/<id> listed again (a HEAD on a bucket without versions) just before it is erased, which condition 4 is applied to and whose versions are erased when it is given, and relist, t/<id> listed again after its versions were erased. expect: erase (name and version, in order), kept (condition 4), gone (no data version of the original left) and paused (marker, index or null). Integers are decimal strings. Written by hand.",
   "cases": [
     {
       "name": "a due id is erased: its thumbnail versions, then its original versions",
@@ -368,6 +368,82 @@
       "versions": {"o/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":"o1","modified":"900","marker":false}],"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":"t1","modified":"800","marker":false}]},
       "relist": {"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[]},
       "expect": {"erase":[{"name":"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"t1"},{"name":"o/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"o1"}],"kept":[],"gone":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"paused":null}
+    },
+    {
+      "name": "a thumbnail version written after the first listing, found by the check before the erase, keeps the id and erases nothing",
+      "phone": "200000000",
+      "bucket": "200000000",
+      "marker": "{\"gcb\":2,\"check\":\"x\",\"r\":0}",
+      "segments": [
+        {"modified": "1000", "lines": [
+            "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+            "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+          ]},
+        {"modified": "5000", "lines": [
+            "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+            "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+          ]}
+      ],
+      "versions": {"o/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":"o1","modified":"900","marker":false}],"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":"t1","modified":"800","marker":false}]},
+      "recheck": {"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":"t1","modified":"800","marker":false},{"id":"t9","modified":"9000","marker":false}]},
+      "expect": {"erase":[],"kept":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"gone":[],"paused":null}
+    },
+    {
+      "name": "an unversioned bucket: a thumbnail written after the first listing, found by the check before the erase, keeps the id",
+      "phone": "200000000",
+      "bucket": "200000000",
+      "marker": "{\"gcb\":2,\"check\":\"x\",\"r\":0}",
+      "segments": [
+        {"modified": "1000", "lines": [
+            "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+            "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+          ]},
+        {"modified": "5000", "lines": [
+            "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+            "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+          ]}
+      ],
+      "versions": {"o/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":null,"modified":"900","marker":false}],"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":null,"modified":"800","marker":false}]},
+      "recheck": {"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":null,"modified":"9000","marker":false}]},
+      "expect": {"erase":[],"kept":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"gone":[],"paused":null}
+    },
+    {
+      "name": "a check before the erase that finds only the listed versions lets the erase go on",
+      "phone": "200000000",
+      "bucket": "200000000",
+      "marker": "{\"gcb\":2,\"check\":\"x\",\"r\":0}",
+      "segments": [
+        {"modified": "1000", "lines": [
+            "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+            "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+          ]},
+        {"modified": "5000", "lines": [
+            "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+            "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+          ]}
+      ],
+      "versions": {"o/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":"o1","modified":"900","marker":false}],"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":"t1","modified":"800","marker":false}]},
+      "recheck": {"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":"t1","modified":"800","marker":false}]},
+      "expect": {"erase":[{"name":"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"t1"},{"name":"o/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"o1"}],"kept":[],"gone":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"paused":null}
+    },
+    {
+      "name": "a delete marker found by the check before the erase does not keep the id, and is erased too",
+      "phone": "200000000",
+      "bucket": "200000000",
+      "marker": "{\"gcb\":2,\"check\":\"x\",\"r\":0}",
+      "segments": [
+        {"modified": "1000", "lines": [
+            "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+            "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}"
+          ]},
+        {"modified": "5000", "lines": [
+            "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+            "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":200,\"pa\":300}"
+          ]}
+      ],
+      "versions": {"o/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":"o1","modified":"900","marker":false}],"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":"t1","modified":"800","marker":false}]},
+      "recheck": {"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa":[{"id":"t1","modified":"800","marker":false},{"id":"m3","modified":"9000","marker":true}]},
+      "expect": {"erase":[{"name":"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"t1"},{"name":"t/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"m3"},{"name":"o/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"o1"}],"kept":[],"gone":["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],"paused":null}
     },
     {
       "name": "an unversioned bucket: erased by name",

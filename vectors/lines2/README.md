@@ -23,10 +23,11 @@ writer writes, what a marker says, and what a purge erases. Plaintext only: no s
   `alreadyLive` or `noEntry` (section 3.7).
 - `markers.json` (26 + 7): `cases`, each `{name, text, verdict, ...}`: `accepted` (with `version`, and `r`, the raise time, null when it is missing or not an integer of 0 or
   more), `newer` (refused, never written over) or `damaged` (with `says`: 1, 2 or null). `repairs`, each `{name, says, saved, raises, write}`: the version a repair writes.
-- `purge.json` (25): `cases`, each `{name, phone, bucket, marker, segments, versions, expect}` and sometimes `relist`. The purge clock is the earlier of `phone` and
+- `purge.json` (29): `cases`, each `{name, phone, bucket, marker, segments, versions, expect}` and sometimes `recheck` or `relist`. The purge clock is the earlier of `phone` and
   `bucket`. `segments` are `{modified, lines}` (the provider's last-modified time of the `x/` object) or null; `versions` maps `o/<id>` and `t/<id>` to their listed versions
-  `{id, modified, marker}` (`id` null on a bucket without versions, `marker` true for a delete marker); `relist` is `t/<id>` listed again after its versions were erased.
-  `expect` is `erase` (`{name, version}` in the order sent), `kept` (ids kept by condition 4 or by the second listing), `gone` (ids with no data version of the original
+  `{id, modified, marker}` (`id` null on a bucket without versions, `marker` true for a delete marker); `recheck` is `t/<id>` listed again (a `HEAD` on a bucket without versions) just before its erase: condition 4 is applied to it too, and when it is given
+  its versions are the ones erased; `relist` is `t/<id>` listed again after its versions were erased.
+  `expect` is `erase` (`{name, version}` in the order sent), `kept` (ids kept by condition 4, by the check before the erase or by the listing after it), `gone` (ids with no data version of the original
   left) and `paused` (`marker`, `index` or null). Section 6.1.
 - `repo-format2.json`: `vectors/repo` read by format 2 rules. That bucket stays byte for byte as version 1 made it; a format 2 reader takes the values named here
   (`stats.badLines` 4) in place of those of `vectors/repo/expected.json`, and every other value from that file. `why` names the one line that reads differently.
