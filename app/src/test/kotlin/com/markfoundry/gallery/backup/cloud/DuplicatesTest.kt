@@ -421,18 +421,20 @@ class DuplicatesTest {
 
     @Test
     fun aKeyThatAnotherFileTakesOverIsNeverAnsweredByWhatWasReadOfTheFirst() {
-        // A photo and a file of the same folder, name, size and time on a card: alone, the photo's key is its path; with the card in, each key
-        // gets its library id (BackupSources.withOwnKeys). The photo is a copy of what the bucket holds; the card's file is not.
-        val a = phone.add(1, size = 1500)
-        engine(skipping(), MemoryLedger()).run(listOf(a))
-        val photo = phone.add(5, name = "IMG_same.jpg", path = "DCIM/", size = 1500).also { phone.put(5, phone.content(1)) }
-        assertEquals(1, engine(skipping()).run(listOf(photo)).duplicates)
-        val card = phone.add(6, name = "IMG_same.jpg", path = "DCIM/", size = 1500, modifiedMs = photo.modifiedMs)
-        val both = listOf(photo.copy(key = photo.key + "#5"), card.copy(key = card.key + "#6"))
-        val r = engine(skipping()).run(both)
-        assertEquals(1, r.duplicates)
+        // A file alone under its key is read for its hash and its upload fails; another phone then stores its bytes. A different file comes to
+        // have that key with the same size and time (a file of the same folder and name copied in, its time kept): it is read for itself.
+        val first = phone.add(5, name = "IMG_same.jpg", path = "DCIM/", size = 1500)
+        val failing = AtomicBoolean(true)
+        rig.server.inject(times = 1000, fault = Fault.Status(500, "InternalError")) { failing.get() && it.method == "PUT" && it.key == "o/" + rig.idOf(first) }
+        assertEquals(1, engine(skipping()).run(listOf(first)).failed)
+        failing.set(false)
+        engine(rig.target(contents = null), MemoryLedger()).run(listOf(twin(7, first, path = "Pictures/")))
+        val other = phone.add(6, name = "IMG_same.jpg", path = "DCIM/", size = 1500, modifiedMs = first.modifiedMs)
+        assertEquals(first.key, other.key)
+        val r = engine(skipping()).run(listOf(other))
+        assertEquals(0, r.duplicates)
         assertEquals(1, r.copied)
-        assertArrayEquals(phone.content(6), rig.openOriginal(rig.idOf(both[1])))
+        assertArrayEquals(phone.content(6), rig.openOriginal(rig.idOf(other)))
     }
 
     @Test

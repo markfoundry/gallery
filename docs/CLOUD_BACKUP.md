@@ -1481,7 +1481,7 @@ index rules are those of sections 3 to 5. A drive is not touched.
 
 **The switch.** "Skip files already backed up" on the cloud destination page, under "Only while charging": **on by default** (`CloudConfig.skipDuplicates`, `true` when the saved settings have no such key), with one line, "Only identical files are
 skipped: one whose exact bytes are in the bucket already is not sent again." While it is on and the app does not have the Photo locations
-permission, a second line says "Copies from your other phone will not be recognised until you allow Photo locations in the app's settings."
+permission, a second line says "Copies from your other phone will not be matched until you allow Photo locations in the app's settings."
 (`CloudText.duplicatesSummary`). "Change" keeps it with the other rules a new setup keeps. Off, a run reads no list and hashes nothing: every
 file goes as before.
 
@@ -1569,7 +1569,8 @@ three uploads unless said; `LibraryContentsTest`, `ContentIdsTest`, `DuplicateOn
 - a file touched after the plan was made; a file written over while it is hashed (in place with the same size and time, and a minute newer), while it waits for its twin (in place,
   and bigger and newer), between its hash and its upload (the uploading twin, in place: its twin is uploaded under its own id), after a failed
   upload, and after it was recorded as a duplicate: never taken for the old bytes, hashed again;
-- a key another file takes over (a card with a file of the same folder, name, size and time): each is read for itself;
+- a key another file takes over (the same folder, name, size and time, after the first file's upload failed and another phone stored its
+  bytes): the new file is read for itself;
 - without Photo locations: two copies on the phone make one object holding the blanked copy, a third is skipped the next run, and an original
   stored by a phone with the permission is not matched;
 - a lost ledger: read and hashed again, the same duplicates found, no new object and no new `PUT`;
@@ -1589,7 +1590,11 @@ review, eighteen on the build as it is: no generation compare after the read, no
 without its generation, a twin's waiters recorded as its duplicates once it is copied (the review's F2), no Photo locations line, no lost-own-id
 check, no lost-object check, no "whole" check, no `HEAD` without a listing, no Stop in the hash loop, no claim, waiters never put back, no in-run
 map, a duplicate row naming its own id, a lost row believed, the switch ignored, a list not read now used, Free up space letting a bucket
-through. All eighteen are caught; the size and time compare only once the test of a file touched after the plan was added. Checks that could
+through. All eighteen are caught; the size and time compare only once the test of a file touched after the plan was added. Two more stand for
+what was removed or never built: a hash kept across runs and trusted on size and time (the first build's rule), run against each of the four
+tests of a file read again (after a loss, after a failed upload and a rewrite, a key another file takes over, the weekly loss), fails each one
+alone; and this run's uploads looked up by the hash asked about rather than the one sent (the review's other F2 refactor) fails the test of the
+uploading twin written over. Checks that could
 never change an outcome were removed: the hasher's originals check and the engine's (the same bytes are hashed either way now), a lost object
 among this run's uploads (whole by their commit's `HEAD`), and a plan check before the read (the one after it decides).
 
