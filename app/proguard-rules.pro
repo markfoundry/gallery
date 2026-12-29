@@ -10,3 +10,13 @@
     public static int v(...);
     public static int d(...);
 }
+
+# The Rust format layer reaches its native library through JNA (:cloudcore-rust). JNA's native side finds com.sun.jna classes and fields by
+# name, and reads the bindings' structures (@Structure.FieldOrder), callbacks and native methods by reflection and by name: renamed or
+# stripped, the first call on a phone fails, and a debug build is not shrunk, so only a release build on a device would show it.
+-dontwarn java.awt.**
+# INTERIM (decision D1): JNA is not in the app yet, so R8 cannot see com.sun.jna. The commit that adds the aar deletes these two lines.
+-dontwarn com.sun.jna.**
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { public *; }
+-keep class com.markfoundry.sealedbucket.ffi.** { *; }

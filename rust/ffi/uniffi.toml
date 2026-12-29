@@ -1,0 +1,3 @@
+# The Kotlin package of the generated bindings: the package's final namespace, so the later rename leaves the file alone.
+[bindings.kotlin]
+package_name = "com.markfoundry.sealedbucket.ffi"
