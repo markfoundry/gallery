@@ -42,6 +42,7 @@ import com.markfoundry.gallery.log.Log
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -91,14 +92,16 @@ class AlbumHub internal constructor(
     private val scope: CoroutineScope,
     private val actions: () -> MediaActions,
     internal val messages: SnackbarHostState,
-    /** True while a backup runs: a folder merge waits for it (asked off the main thread). */
-    private val backupBusy: () -> Boolean,
+    /** True while backup work is running in WorkManager (asked off the main thread): a folder merge is refused then. */
+    private val backupWork: () -> Boolean,
     private val recentlyDeleted: RecentlyDeleted = OrganizeStores.recentlyDeleted,
     private val now: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     /** Moves and copies of many files: [actions] on the phone, a fake in tests. */
     private val files: () -> FolderFiles = actions,
     private val ids: AlbumIdJournal = AlbumIdJournal.shared,
+    /** The backup's run lock: a folder merge holds it for the whole move, so no backup run starts meanwhile. */
+    private val running: BackupRunning = BackupRunning.global,
 ) {
     /** The user's albums as shown; null until first worked out. */
     var mine: List<Album>? by mutableStateOf(null)
@@ -229,17 +232,26 @@ class AlbumHub internal constructor(
             return
         }
         scope.launch {
-            // A running backup would take some files under their old folder and then again under the new one.
-            if (withContext(Dispatchers.IO) { backupBusy() }) {
-                Log.i(TAG, "merge: refused, a backup is running")
-                notify(AlbumText.MERGE_BACKUP_RUNNING)
-                return@launch
+            // A backup run would take some files under their old folder and then again under the new one. The lock is held
+            // for the whole move, the system dialog and the return from it included, so a run that starts meanwhile (the
+            // automatic one when the app comes back to the front, or Back up now) ends at once (review 2, P2 3). It lives
+            // in memory, so it never outlives the process.
+            if (!running.tryEnter()) return@launch refusedForBackup()
+            try {
+                if (withContext(Dispatchers.IO) { backupWork() }) return@launch refusedForBackup()
+                Log.i(TAG, "merge: ${move.items.size} files to move")
+                // One system request for every file, as Move to folder asks; groups of 500 only when Android cannot take
+                // one (owner decision 29 Dec 2026: no merge-only splitting, which would mean a dialog per 500 files).
+                moveFiles(move.items, move.path, into, move = true, declined = AlbumText.NOTHING_MOVED)
+            } finally {
+                running.exit()
             }
-            Log.i(TAG, "merge: ${move.items.size} files to move")
-            // One system request for every file, as Move to folder asks; groups of 500 only when Android cannot take one
-            // (owner decision 29 Dec 2026: no merge-only splitting, which would mean a dialog per 500 files).
-            transfer(move.items, move.path, into, move = true, declined = AlbumText.NOTHING_MOVED)
         }
+    }
+
+    private fun refusedForBackup() {
+        Log.i(TAG, "merge: refused, a backup is running")
+        notify(AlbumText.MERGE_BACKUP_RUNNING)
     }
 
     /** Runs [op] on the store inside its lock and hands back what it said. */
@@ -274,32 +286,35 @@ class AlbumHub internal constructor(
         }
     }
 
+    /** Moves or copies [items] into [path] (shown as [name]) through [MediaActions], off the main thread ([moveFiles]). */
+    internal fun transfer(items: List<MediaItem>, path: String, name: String, move: Boolean) {
+        scope.launch { moveFiles(items, path, name, move) }
+    }
+
     /**
-     * Moves or copies [items] into [path] (shown as [name]) through [MediaActions]: off the main thread, a line with
-     * Cancel once it takes a while (design 5.6: over 50 items at once), then how it went; [declined] is said when the
-     * system dialog was declined (Move to folder says nothing then: the user knows).
+     * [transfer]'s work, returning once it ended: a line with Cancel once it takes a while (design 5.6: over 50 items at
+     * once), then how it went; [declined] is said when the system dialog was declined (Move to folder says nothing then:
+     * the user knows).
      */
-    internal fun transfer(items: List<MediaItem>, path: String, name: String, move: Boolean, declined: String? = null) {
+    private suspend fun moveFiles(items: List<MediaItem>, path: String, name: String, move: Boolean, declined: String? = null): Unit = coroutineScope {
         val stop = AtomicBoolean(false)
         val done = mutableIntStateOf(0)
-        scope.launch {
-            val live = launch {
-                if (items.size <= ActionEngine.CHUNK) delay(ActionEngine.SHOW_AFTER_MS)
-                // Not while the system dialog is still up: the first item moved says the work has started.
-                snapshotFlow { done.intValue }.first { it > 0 }
-                messages.currentSnackbarData?.dismiss()
-                val visuals = object : SnackbarVisuals {
-                    override val message: String get() = AlbumText.transferring(move, done.intValue, items.size, name)
-                    override val actionLabel: String = CANCEL
-                    override val withDismissAction: Boolean = false
-                    override val duration: SnackbarDuration = SnackbarDuration.Indefinite
-                }
-                if (messages.showSnackbar(visuals) == SnackbarResult.ActionPerformed) stop.set(true)
+        val live = launch {
+            if (items.size <= ActionEngine.CHUNK) delay(ActionEngine.SHOW_AFTER_MS)
+            // Not while the system dialog is still up: the first item moved says the work has started.
+            snapshotFlow { done.intValue }.first { it > 0 }
+            messages.currentSnackbarData?.dismiss()
+            val visuals = object : SnackbarVisuals {
+                override val message: String get() = AlbumText.transferring(move, done.intValue, items.size, name)
+                override val actionLabel: String = CANCEL
+                override val withDismissAction: Boolean = false
+                override val duration: SnackbarDuration = SnackbarDuration.Indefinite
             }
-            val outcome = files().transferAll(items, path, move, stop::get) { done.intValue = it }
-            live.cancel()
-            (AlbumText.transfer(outcome, move, name) ?: declined)?.let { notify(it) }
+            if (messages.showSnackbar(visuals) == SnackbarResult.ActionPerformed) stop.set(true)
         }
+        val outcome = files().transferAll(items, path, move, stop::get) { done.intValue = it }
+        live.cancel()
+        (AlbumText.transfer(outcome, move, name) ?: declined)?.let { notify(it) }
     }
 
     internal fun confirmVault(items: List<MediaItem>) = actions().moveToVault(items)
@@ -344,7 +359,7 @@ fun rememberAlbumHub(vm: LibraryViewModel, actions: MediaActions, messages: Snac
         val app = context.applicationContext
         AlbumHub(
             OrganizeStores.virtualAlbums(context), OrganizeStores.albumPrefs(context), scope, { latest.value }, messages,
-            backupBusy = { !BackupRunning.global.awaitIdle(0) || FreeUpScheduler.backupWorkRunning(app) },
+            backupWork = { FreeUpScheduler.backupWorkRunning(app) },
         )
     }
     LaunchedEffect(hub, vm) {

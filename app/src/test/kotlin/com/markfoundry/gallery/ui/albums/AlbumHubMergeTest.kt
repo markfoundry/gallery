@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.albums
 import androidx.compose.material3.SnackbarHostState
 import com.markfoundry.gallery.actions.FolderFiles
 import com.markfoundry.gallery.actions.FolderOutcome
+import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.convert.AlbumIdJournal
 import com.markfoundry.gallery.convert.AlbumRemap
 import com.markfoundry.gallery.convert.FileId
@@ -19,12 +20,16 @@ import com.markfoundry.gallery.domain.VirtualAlbums
 import com.markfoundry.gallery.settings.Look
 import java.io.File
 import java.util.concurrent.Executor
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -41,17 +46,24 @@ class AlbumHubMergeTest {
 
     private val t0 = OrganizeFixtures.now
     private val direct = Executor { it.run() }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private val thrown = mutableListOf<Throwable>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined + CoroutineExceptionHandler { _, e -> synchronized(thrown) { thrown += e } })
+    private val lock = BackupRunning()
     private val messages = SnackbarHostState()
     private var clock = 0L
     private val journal = AlbumIdJournal { clock }
     private val moves = mutableListOf<Triple<List<Long>, String, Boolean>>()
     private var outcome: ((List<MediaItem>) -> FolderOutcome) = { FolderOutcome(it, it.size) }
     private var busy = false
-    private val files = FolderFiles { items, folder, move, _, progress ->
-        synchronized(moves) { moves += Triple(items.map { it.id }, folder, move) }
+
+    /** What the file mover does once asked: by default all moved at once, as [outcome] says. */
+    private var during: suspend (List<MediaItem>, () -> Boolean, (Int) -> Unit) -> FolderOutcome = { items, _, progress ->
         progress(items.size)
         outcome(items)
+    }
+    private val files = FolderFiles { items, folder, move, stop, progress ->
+        synchronized(moves) { moves += Triple(items.map { it.id }, folder, move) }
+        during(items, stop, progress)
     }
 
     private val goa = VirtualAlbums.keyOf("goa")
@@ -72,7 +84,7 @@ class AlbumHubMergeTest {
         prefs = OrganizeStores.albumPrefsAt(File(tmp.root, "album_prefs.json"), direct)
         return AlbumHub(
             store, prefs, scope, { error("no MediaActions in a test") }, messages,
-            backupBusy = { busy }, now = { t0 + 100 }, newId = { names.removeFirst() }, files = { files }, ids = journal,
+            backupWork = { busy }, now = { t0 + 100 }, newId = { names.removeFirst() }, files = { files }, ids = journal, running = lock,
         )
     }
 
@@ -241,15 +253,89 @@ class AlbumHubMergeTest {
         assertTrue(moves.isEmpty())
     }
 
+    private fun mergeCameraIntoTrips(hub: AlbumHub) {
+        val folders = Albums.from(library)
+        hub.confirmMerge(folders.first { it.key == "DCIM/Camera/" }, folders.first { it.key == "Pictures/Trips/" }, folders)
+    }
+
     @Test
     fun aFolderMergeWaitsForARunningBackup() {
         busy = true
-        val hub = hub()
-        val folders = Albums.from(library)
-        hub.confirmMerge(folders.first { it.key == "DCIM/Camera/" }, folders.first { it.key == "Pictures/Trips/" }, folders)
+        mergeCameraIntoTrips(hub())
         await("the refusal") { said() != null }
         assertEquals("A backup is running. Try again when it has finished.", said())
         assertTrue(moves.isEmpty())
+        assertTrue("the lock is let go", lock.awaitIdle(0))
+    }
+
+    @Test
+    fun aFolderMergeIsRefusedWhileABackupRunHoldsTheLockAndLeavesItHeld() {
+        lock.enter()
+        mergeCameraIntoTrips(hub())
+        await("the refusal") { said() != null }
+        assertEquals("A backup is running. Try again when it has finished.", said())
+        assertTrue(moves.isEmpty())
+        assertFalse("the run's hold is the run's", lock.awaitIdle(0))
+        lock.exit()
+        assertTrue(lock.awaitIdle(0))
+    }
+
+    @Test
+    fun aFolderMergeHoldsTheBackupLockThroughTheSystemDialogUntilTheMoveEnds() {
+        // Review 2, P2 3: coming back from the system dialog can start an automatic backup; it must find the lock taken.
+        val dialog = CompletableDeferred<Unit>()
+        during = { items, _, progress ->
+            dialog.await()
+            progress(items.size)
+            FolderOutcome(items, items.size)
+        }
+        mergeCameraIntoTrips(hub())
+        await("the move to start") { moves.isNotEmpty() }
+        assertFalse("held while the dialog is up", lock.awaitIdle(0))
+        assertFalse("a backup run that starts now ends at once", lock.tryEnter())
+        dialog.complete(Unit)
+        await("the words") { said() != null }
+        assertEquals("Moved 2 items to Trips", said())
+        assertTrue("let go once the move ended", lock.awaitIdle(0))
+    }
+
+    @Test
+    fun theLockIsLetGoAfterACancel() {
+        during = { items, stop, progress ->
+            progress(1)
+            while (!stop()) delay(10)
+            FolderOutcome(items.take(1), items.size, stopped = true)
+        }
+        mergeCameraIntoTrips(hub())
+        await("the Cancel") { messages.currentSnackbarData?.visuals?.actionLabel == AlbumHub.CANCEL }
+        assertFalse(lock.awaitIdle(0))
+        messages.currentSnackbarData!!.performAction()
+        await("the words") { said()?.startsWith("Moved 1 of 2") == true }
+        assertTrue(lock.awaitIdle(0))
+    }
+
+    @Test
+    fun theLockIsLetGoAfterADeclineAFailureAndWhenTheScreenGoes() {
+        outcome = { FolderOutcome(emptyList(), it.size, declined = it.size) }
+        mergeCameraIntoTrips(hub())
+        await("the words") { said() == "Nothing moved" }
+        assertTrue("after a decline", lock.awaitIdle(0))
+
+        during = { _, _, _ -> throw IllegalStateException("the mover failed") }
+        mergeCameraIntoTrips(hub())
+        await("the failure") { synchronized(thrown) { thrown.isNotEmpty() } }
+        assertTrue("after a failure", lock.awaitIdle(0))
+
+        val dialog = CompletableDeferred<Unit>()
+        during = { items, _, _ ->
+            dialog.await()
+            FolderOutcome(items, items.size)
+        }
+        mergeCameraIntoTrips(hub())
+        await("the move to start") { moves.size == 3 }
+        assertFalse(lock.awaitIdle(0))
+        scope.cancel()
+        await("the lock let go when the screen went") { lock.awaitIdle(0) }
     }
 
     @Test
