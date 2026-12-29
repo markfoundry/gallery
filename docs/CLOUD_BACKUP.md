@@ -1915,3 +1915,25 @@ a throwable in release); all killed.
 
 **Not seen.** No emulator or phone was used: the row and its two buttons on the Privacy page, the share sheet with the log, `adb pull` of the real
 folder, and a night's run are untested by sight; nothing about how long a real 76 GB run writes is measured.
+
+### 13.11 The browser reader core
+
+A second reader of this format, in the browser (`web/viewer/`, plain ES modules, no dependency, no build step; its README has the module map).
+It is the core only: the recovery code, `repo.json` and `k`, the listing and merge of `x/`, thumbnails and ranged reads of originals, Signature V4
+over WebCrypto. It reads and never writes, and keeps every secret in memory only (WebCrypto keys that cannot be read back; the raw bytes are
+zeroed once imported). Its pages, share mode and service worker come later (`docs/WEB_SHARING.md`).
+
+- **It reads exactly what the phone reads.** The rules of sections 1 to 5 are ported from `CloudFormat`, `CloudEntry`, `StrictJson`, `CloudRepo`,
+  `CloudCode`, `IndexMerge` and `LibraryIndex`: the headers a kind may have (the chunk size from the kind, never the object), canonical lengths,
+  the counter and last flag of every chunk, the metadata block's zero padding, strict UTF-8 and strict JSON (a key twice, nesting past 16, a
+  whole number kept apart from `3.0`), types never coerced, the merge by id and the rows of one file with its older copies, the counts, the
+  listing caps (10,000 segments, 1,000 a page, 20,000 objects, a token given before or over 1 KiB), and a ranged read that must be a `206` with
+  exactly the `Content-Range` of section 12. A segment whose body is not its listed size is unreadable, as a saved copy is on the phone.
+- **Known answers come from the app's own code.** `WebFixturesTest` seals a small repository with a fixed key, code and salts (an original of
+  three chunks, its thumbnail, two segments with damaged, newer and rebuilt lines, a gap) into `web/test/fixtures`, with the merged rows and
+  range hashes the Kotlin code reads back, and fails when the committed files differ from what the code makes now; the node tests decrypt them.
+  An in-process bucket checks the Signature V4 of every request on its own.
+- **Where a browser differs.** A reader in a page cannot read a response's `Date` (it is not a header CORS exposes by default), so it does not
+  correct a skewed clock; it tries each request once; and `fetch` strips tabs around header values, so a `Content-Range` with a tab at an end
+  is accepted there though section 12 refuses it. `-0` reads as 0, as Android's parser reads it (the JVM's reads a fraction): section 5 does
+  not say which.
