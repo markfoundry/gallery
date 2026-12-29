@@ -49,7 +49,9 @@ fun ShareSite.facts(): SiteFacts = SiteFacts(viewer, host, hasToken, serviceRead
 
 /** The phone's links: the sealed list of the destination set up now ([ShareLinks.list]) and its sealed share site. */
 fun phoneLinksParts(context: Context): LinksParts {
-    val links = ShareStores.links(context)
+    val app = context.applicationContext
+    // Made at the first call, off the main thread: the page builds its parts while composing.
+    val links by lazy { ShareStores.links(app) }
     return object : LinksParts {
         override fun load(): LinksNow? = links.list { list ->
             val site = links.site()

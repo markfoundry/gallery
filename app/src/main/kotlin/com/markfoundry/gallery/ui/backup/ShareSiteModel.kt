@@ -37,7 +37,8 @@ interface SiteParts {
 /** The phone's share site over [ShareStores.links]: the site and its service are the destination's set up now, read at each call. */
 fun phoneSiteParts(context: Context): SiteParts {
     val app = context.applicationContext
-    val links = ShareStores.links(app)
+    // Made at the first call, off the main thread: the page builds its parts while composing.
+    val links by lazy { ShareStores.links(app) }
     return object : SiteParts {
         override fun targetId(): String? = CloudSession.destinationOf(CloudStores.config(app).flow.value)?.targetId
 
