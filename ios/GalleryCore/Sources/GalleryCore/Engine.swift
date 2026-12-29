@@ -71,13 +71,15 @@ public final class BackupEngine {
     private let state: CloudState
     private let index: IndexWriter
     private let marker: Int32
+    private let repair: MarkerRepair?
     var partSize: (Int64) -> Int64? = CloudParts.partSize
     var adoptAtMost = WeeklyCheck.adoptAtMost
 
-    /// [marker] is the version of `repo.json` the caller read and accepted before the run (1 or 2), kept as the format this device has seen.
+    /// [marker] is the version of `repo.json` the caller read and accepted before the run (1 or 2), kept as the format this device has seen. With [repair]
+    /// the run repairs the marker itself, after its index read and before any other write (docs/CLOUD_DELETE.md section 4).
     public init(
         keys: CloudKeys, bucket: Bucket, source: PhotoSource, store: FileStore, clock: Clock, stop: StopSignal, host: String, bucketName: String, prefix: String,
-        dateRuleMs: Int64? = nil, marker: Int32 = Int32(CloudFormat.version)
+        dateRuleMs: Int64? = nil, marker: Int32 = Int32(CloudFormat.version), repair: MarkerRepair? = nil
     ) throws {
         self.keys = keys
         self.bucket = bucket
@@ -86,6 +88,7 @@ public final class BackupEngine {
         self.stop = stop
         self.dateRuleMs = dateRuleMs
         self.marker = marker
+        self.repair = repair
         target = CloudKeys.targetId(host: host, bucket: bucketName, prefix: prefix)
         let stamp = keys.stamp(targetId: target)
         ledger = try Ledger(store: store)
@@ -124,6 +127,12 @@ public final class BackupEngine {
     private func steps(_ result: inout RunResult) throws {
         let now = clock.nowMs()
         try state.sawFormat(marker)
+        var view: IndexRead?
+        if let repair {
+            let fresh = try startOfRun { try index.read() }
+            try repairMarker(repair, fresh)
+            view = fresh
+        }
         try startOfRun {
             // Without flight records (W4) an upload a kill left cannot be finished: it is aborted, and the file starts again.
             for u in state.openUploads {
@@ -145,7 +154,6 @@ public final class BackupEngine {
         }
         let rows = ledger.rows(target)
         var listing: [String: Int64]?
-        var view: IndexRead?
         if state.reconciledAtMs == 0 || now - state.reconciledAtMs >= Self.reconcileEveryMs {
             do {
                 let found = try WeeklyCheck(bucket: bucket, keys: keys, index: index, state: state, clock: clock, adoptAtMost: adoptAtMost).run()
@@ -223,6 +231,18 @@ public final class BackupEngine {
         var unchanged = 0
         var missing = 0
         var removed = 0
+    }
+
+    /// The marker a repair after [read] writes, read back once: as in version 1 the read-back of a repair stops nothing (a caching proxy may answer the old
+    /// text for a while); only the raise before a first tombstone is a gate, and that is the removal's.
+    private func repairMarker(_ repair: MarkerRepair, _ read: IndexRead) throws {
+        guard let bytes = Marker.toWrite(repair.found, code: repair.code, saved: state.format, raises: read.raisesMarker, writerClockMs: repair.writerClock())
+        else { return }
+        try startOfRun {
+            try bucket.put("repo.json", bytes, tag: nil)
+            if try bucket.get("repo.json") != bytes { Log.warn("BackupEngine.repairMarker: the marker read back is not what was written") }
+        }
+        if case .accepted(let v, _, _) = Marker(bytes) { try state.sawFormat(v) }
     }
 
     /**

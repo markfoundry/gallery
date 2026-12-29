@@ -283,4 +283,51 @@ final class EngineDeleteTests: XCTestCase {
         _ = try engine(marker: 1).run()
         XCTAssertEqual(try CloudState(store: store, stamp: stamp).format, 2, "never lowered")
     }
+
+    // MARK: the marker repair after the index read
+
+    private let code = CloudCode(raw: Fixtures.fixed("engine delete code", 16))
+
+    private func engine(repairing found: [UInt8]?) throws -> BackupEngine {
+        let e = try BackupEngine(keys: CloudKeys(master: master), bucket: bucket, source: source, store: store, clock: clock, stop: StopSignal(), host: "s3.example.invalid",
+                                 bucketName: "b", prefix: "phone/", repair: MarkerRepair(found: found, code: code, writerClock: { 4242 }))
+        e.partSize = { _ in 1 << 20 }
+        return e
+    }
+
+    func testARepairWaitsForTheIndexReadAndWritesTheMarkerBeforeAnyOtherWrite() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        bucket.objects["repo.json"] = CloudRepo.repoJson(code)
+        // Another phone's line of v 2, and a journal entry of this phone's still to be uploaded.
+        try putSegment(seq: 2, ["{\"v\":2,\"k\":\"move\"}"])
+        let keys = CloudKeys(master: master)
+        try CloudJournal(store: store, keys: keys, stamp: stamp).append(try XCTUnwrap(try read().shown(id(a))))
+        let b = source.add("iPhone/IMG_2.jpg#bb", size: 6000)
+        world.log.removeAll()
+        XCTAssertEqual(try engine(repairing: bucket.objects["repo.json"]).run().uploaded, 1)
+        XCTAssertEqual(bucket.objects["repo.json"], CloudRepo.repoJson(code, version: 2, raisedAt: 4242))
+        let marker = try XCTUnwrap(at("PUT repo.json"))
+        XCTAssertLessThan(try XCTUnwrap(at("LIST x/")), marker, "the index is read first")
+        let writes = world.log.enumerated().filter { $0.element.hasPrefix("PUT ") && $0.element != "PUT repo.json" }.map(\.offset)
+        XCTAssertFalse(writes.isEmpty)
+        XCTAssertTrue(writes.allSatisfy { $0 > marker }, "no other write before it")
+        XCTAssertNotNil(at("PUT o/" + id(b)))
+        XCTAssertEqual(try CloudState(store: store, stamp: stamp).format, 2)
+    }
+
+    func testARepairWritesNothingOverARightMarkerOrANewerOneAndMendsAMissingOne() throws {
+        source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        for found in [CloudRepo.repoJson(code), Bytes.utf8("{\"gcb\":3}")] {
+            bucket.objects["repo.json"] = found
+            world.log.removeAll()
+            _ = try engine(repairing: found).run()
+            XCTAssertNil(at("PUT repo.json"), String(decoding: found, as: UTF8.self))
+            XCTAssertEqual(bucket.objects["repo.json"], found)
+        }
+        bucket.objects["repo.json"] = nil
+        _ = try engine(repairing: nil).run()
+        XCTAssertEqual(bucket.objects["repo.json"], CloudRepo.repoJson(code), "missing, nothing seen above 1: 1")
+    }
 }

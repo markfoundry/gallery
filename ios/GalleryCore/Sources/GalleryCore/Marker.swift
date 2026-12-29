@@ -63,3 +63,17 @@ public enum Marker: Equatable, Sendable {
         return CloudRepo.repoJson(code, version: version, raisedAt: version == 2 ? writerClockMs : nil)
     }
 }
+
+/// What a run needs to repair `repo.json` after its index read (docs/CLOUD_DELETE.md section 4): the marker as the caller found it before the run (nil:
+/// missing), the recovery code its check is made from, and the writer clock (the later of the phone's and the bucket's, section 2.1).
+public struct MarkerRepair {
+    public let found: [UInt8]?
+    public let code: CloudCode
+    public let writerClock: () -> Int64
+
+    public init(found: [UInt8]?, code: CloudCode, writerClock: @escaping () -> Int64) {
+        self.found = found
+        self.code = code
+        self.writerClock = writerClock
+    }
+}
