@@ -4,6 +4,7 @@ import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.CloudLibrary
 import com.markfoundry.gallery.backup.cloud.library.LibraryRows
 import com.markfoundry.gallery.backup.cloud.library.LibraryState
+import com.markfoundry.gallery.backup.cloud.library.MarksPending
 import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
 import com.markfoundry.gallery.data.DateSource
 import com.markfoundry.gallery.data.MediaItem

@@ -2,7 +2,9 @@ package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.library.LibraryKit
+import com.markfoundry.gallery.backup.cloud.library.MadeLink
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
+import com.markfoundry.gallery.backup.cloud.library.ShareMaker
 import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
 import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
 import com.markfoundry.gallery.backup.cloud.share.ServiceWhy

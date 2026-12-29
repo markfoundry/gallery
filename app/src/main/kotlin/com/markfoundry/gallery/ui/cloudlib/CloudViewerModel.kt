@@ -72,15 +72,8 @@ data class ViewerFacts(
 }
 
 object CloudViewerModel {
-    /** The list the viewer reads its facts from: whatever list the library has now (saved, partial or complete). */
-    fun rowsOf(state: LibraryState): LibraryRows? = when (state) {
-        LibraryState.Idle -> null
-        is LibraryState.Reading -> state.rows
-        is LibraryState.Ready -> state.rows
-        is LibraryState.Offline -> state.rows
-        is LibraryState.NeedsMeteredOk -> state.rows
-        is LibraryState.Refused -> state.rows
-    }
+    /** The list the viewer reads its facts from: whatever list the library has now (saved, partial or complete; the package's [LibraryState.rows]). */
+    fun rowsOf(state: LibraryState): LibraryRows? = state.rows
 
     /**
      * The notice for a failure to open (a photo, or a video that stopped), or null when nothing is to be said ([OpenWhy.CLOSED]: the viewer was left).

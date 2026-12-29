@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1522 declarations a host may call (1495 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
+1551 declarations a host may call (1524 in `cloudcore`, 27 in `cloudcore-jdk`); 23 held back.
 
 ## What a host may call
 
@@ -647,32 +647,28 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `CloudLibrary.originals` | val | `OriginalOpener` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `CloudLibrary.clearSaved` | fun | `fun clearSaved()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState` | sealed interface | `interface LibraryState` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.rows` | val | `LibraryRows?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Idle` | data object | `object Idle : LibraryState` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Reading` | data class | `class Reading(...) : LibraryState` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Reading()` | constructor | `Reading(val done: Int, val total: Int, val rows: LibraryRows?, val savedAtMs: Long = 0)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Reading()` | constructor | `Reading(val done: Int, val total: Int, override val rows: LibraryRows?, val savedAtMs: Long = 0)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Reading.done` | val | `Int` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Reading.total` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Reading.rows` | val | `LibraryRows?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Reading.savedAtMs` | val | `Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Ready` | data class | `class Ready(...) : LibraryState` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Ready()` | constructor | `Ready(val rows: LibraryRows, val health: LibraryHealth, val savedAtMs: Long, val fresh: Boolean)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Ready.rows` | val | `LibraryRows` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Ready()` | constructor | `Ready(override val rows: LibraryRows, val health: LibraryHealth, val savedAtMs: Long, val fresh: Boolean)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Ready.health` | val | `LibraryHealth` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Ready.savedAtMs` | val | `Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Ready.fresh` | val | `Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Offline` | data class | `class Offline(...) : LibraryState` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Offline()` | constructor | `Offline(val rows: LibraryRows?, val savedAtMs: Long)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Offline.rows` | val | `LibraryRows?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Offline()` | constructor | `Offline(override val rows: LibraryRows?, val savedAtMs: Long)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Offline.savedAtMs` | val | `Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.NeedsMeteredOk` | data class | `class NeedsMeteredOk(...) : LibraryState` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.NeedsMeteredOk()` | constructor | `NeedsMeteredOk(val estimateBytes: Long, val rows: LibraryRows?, val savedAtMs: Long = 0)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.NeedsMeteredOk()` | constructor | `NeedsMeteredOk(val estimateBytes: Long, override val rows: LibraryRows?, val savedAtMs: Long = 0)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.NeedsMeteredOk.estimateBytes` | val | `Long` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.NeedsMeteredOk.rows` | val | `LibraryRows?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.NeedsMeteredOk.savedAtMs` | val | `Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Refused` | data class | `class Refused(...) : LibraryState` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Refused()` | constructor | `Refused(val why: CloudWhy, val rows: LibraryRows? = null, val savedAtMs: Long = 0)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Refused()` | constructor | `Refused(val why: CloudWhy, override val rows: LibraryRows? = null, val savedAtMs: Long = 0)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Refused.why` | val | `CloudWhy` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Refused.rows` | val | `LibraryRows?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `LibraryState.Refused.savedAtMs` | val | `Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `PhonePlace` | sealed interface | `interface PhonePlace` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudLibraryApi.kt` | `PhonePlace.Here` | data class | `class Here(...) : PhonePlace` |
@@ -893,6 +889,39 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryRestoreList.kt` | `ListUnreachable` | class | `class ListUnreachable(...) : IOException("...")` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryRestoreList.kt` | `ListUnreachable()` | constructor | `ListUnreachable(val why: OpenWhy)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryRestoreList.kt` | `ListUnreachable.why` | val | `OpenWhy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryOpen` | sealed interface | `interface LibraryOpen` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryOpen.Ready` | class | `class Ready(...) : LibraryOpen` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryOpen.Ready()` | constructor | `Ready(val reader: CloudReader, val share: ShareTools? = null)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryOpen.Ready.reader` | val | `CloudReader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryOpen.Ready.share` | val | `ShareTools?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryOpen.Cannot` | class | `class Cannot(...) : LibraryOpen` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryOpen.Cannot()` | constructor | `Cannot(val why: CloudWhy)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryOpen.Cannot.why` | val | `CloudWhy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MarksPending` | class | `class MarksPending(...) : LibraryRows` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MarksPending()` | constructor | `MarksPending(private val rows: LibraryRows)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryParts` | interface | `interface LibraryParts` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryParts.open` | fun | `fun open(scope: CoroutineScope): LibraryOpen` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryParts.index` | fun | `fun index(reader: CloudReader): LibraryIndex` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryParts.thumbs` | fun | `fun thumbs(reader: CloudReader, takenOf: (String) -> Long?): ThumbStore` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryParts.originals` | fun | `fun originals(reader: CloudReader, sizeOf: (String) -> Long?): CloudOriginals` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryParts.match` | fun | `fun match(reader: CloudReader): LocalMatch?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryParts.forgetSaved` | fun | `fun forgetSaved()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryParts.clearSavedCopies` | fun | `fun clearSavedCopies()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryParts.shareList` | fun | `fun shareList(keys: CloudKeys, stamp: String): ShareList?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit` | class | `class LibraryVisit(...) : CloudLibrary, ShareMaker` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit()` | constructor | `LibraryVisit(private val parts: LibraryParts, private val log: CoreLog = CoreLog.None, private val now: () -> Long = System::currentTimeMillis)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit.meteredAllowed` | var | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit.screenStarted` | fun | `fun screenStarted()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit.screenStopped` | fun | `fun screenStopped()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit.end` | fun | `fun end()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit.RECHECK_MS` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `ShareMaker` | interface | `interface ShareMaker` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `ShareMaker.entries` | fun | `fun entries(ids: List<String>): List<CloudEntry>?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `ShareMaker.make` | fun | `fun make(request: ShareRequest, service: ShareRegistrar?, failed: ShareRegistrationFailed?, progress: (Int, Int) -> Unit, stop: () -> Boolean): MadeLink` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MadeLink` | class | `class MadeLink(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MadeLink()` | constructor | `MadeLink(val created: ShareCreated, val listed: Boolean)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MadeLink.created` | val | `ShareCreated` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `MadeLink.listed` | val | `Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/PackedRows.kt` | `PackedRows` | class | `class PackedRows internal constructor(...) : LibraryRows` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/PackedRows.kt` | `PackedRows.withOnPhone` | fun | `fun withOnPhone(onPhone: Collection<String>): PackedRows` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/PackedRows.kt` | `PackedRows.memoryBytes` | val | `Long` |
@@ -1566,3 +1595,4 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Utf8.kt` | `Utf8` | object | `object Utf8` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Utf8.kt` | `Utf8.strict` | fun | `fun strict(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size - offset): String?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.withKeys` | fun | `fun <T> withKeys(block: (CloudKeys) -> T): T` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit.WARM_ID` | val | `(inferred)` |

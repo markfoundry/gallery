@@ -47,8 +47,8 @@ import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.ui.cloudlib.CloudLibraryWiring
-import com.markfoundry.gallery.ui.cloudlib.LibraryOpen
-import com.markfoundry.gallery.ui.cloudlib.LibraryParts
+import com.markfoundry.gallery.backup.cloud.library.LibraryOpen
+import com.markfoundry.gallery.backup.cloud.library.LibraryParts
 import com.markfoundry.gallery.ui.cloudlib.PhoneLibraryParts
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.vault.Rng
@@ -61,7 +61,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 
 /**
- * The integration harness (cloud phase 2, docs/CLOUD_BACKUP.md 13.6): the **real** Cloud library ([com.markfoundry.gallery.ui.cloudlib.BucketLibrary]
+ * The integration harness (cloud phase 2, docs/CLOUD_BACKUP.md 13.6): the **real** Cloud library ([com.markfoundry.gallery.backup.cloud.library.LibraryVisit]
  * with the real index, thumbnails and originals) and the **real** restore (scheduler, worker, engine, phone port) over a bucket of synthetic
  * photos and a video sealed on this phone with the real format ([MemBucket], no network), reached from the real Back up page. [seed] keeps a
  * destination as setup keeps one (a host under `.invalid`, which never resolves, and a key made at run time); while its mark is there the

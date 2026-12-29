@@ -7,7 +7,10 @@ import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.LibraryBucket
 import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
 import com.markfoundry.gallery.backup.cloud.library.LibraryKit
+import com.markfoundry.gallery.backup.cloud.library.LibraryOpen
+import com.markfoundry.gallery.backup.cloud.library.LibraryParts
 import com.markfoundry.gallery.backup.cloud.library.LibraryState
+import com.markfoundry.gallery.backup.cloud.library.LibraryVisit
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.library.SegmentCache
 import com.markfoundry.gallery.backup.cloud.library.ThumbStore
@@ -70,7 +73,7 @@ class ShareMakerTest {
         override fun shareList(keys: CloudKeys, stamp: String) = ShareList(File(dir, ShareList.FILE), keys, stamp)
     }
 
-    private fun settled(library: BucketLibrary): LibraryState {
+    private fun settled(library: LibraryVisit): LibraryState {
         val end = System.currentTimeMillis() + 15_000
         while (true) {
             val s = library.state.value
@@ -84,7 +87,7 @@ class ShareMakerTest {
     fun aLinkIsMadeOverTheVisitsSessionAndKeptInTheListOfItsDestination() {
         val items = listOf(ShareKit.put(rig, 1), ShareKit.put(rig, 2, thumb = false))
         LibraryBucket.put(rig, LibraryKit.name(1), 1, items.map { it.entry })
-        val library = BucketLibrary(Parts())
+        val library = LibraryVisit(Parts())
         library.screenStarted()
         library.read(scope, allowMetered = false)
         assertTrue(settled(library) is LibraryState.Ready)

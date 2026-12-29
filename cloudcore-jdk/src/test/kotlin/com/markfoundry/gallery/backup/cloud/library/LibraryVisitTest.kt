@@ -1,26 +1,10 @@
-package com.markfoundry.gallery.ui.cloudlib
+package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
-import com.markfoundry.gallery.backup.cloud.library.CloudOriginals
-import com.markfoundry.gallery.backup.cloud.library.CloudReader
-import com.markfoundry.gallery.backup.cloud.library.LibraryBucket
-import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
-import com.markfoundry.gallery.backup.cloud.library.LibraryKit
-import com.markfoundry.gallery.backup.cloud.library.LibraryState
-import com.markfoundry.gallery.backup.cloud.library.Link
-import com.markfoundry.gallery.backup.cloud.library.OpenResult
-import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.library.PhonePlace
-import com.markfoundry.gallery.backup.cloud.library.SegmentCache
-import com.markfoundry.gallery.backup.cloud.library.SessionPhone
-import com.markfoundry.gallery.backup.cloud.library.ThumbResult
-import com.markfoundry.gallery.backup.cloud.library.ThumbStore
 import com.markfoundry.gallery.backup.cloud.restore.FakeRestorePhone
-import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
 import com.markfoundry.gallery.net.FakeS3Server.Fault
 import com.markfoundry.gallery.net.FakeS3Server.Stored
 import java.io.File
@@ -30,7 +14,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -48,7 +31,7 @@ import org.junit.rules.TemporaryFolder
  * parts; offline, mobile data, a bucket that did not answer, a refusal), the mobile-data tap (once a visit for the list and thumbnails, never for an
  * original), the "on this phone" marks, the session's life (closed when no screen of the visit is on), names on demand and Clear saved copies.
  */
-class BucketLibraryTest {
+class LibraryVisitTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
@@ -61,64 +44,18 @@ class BucketLibraryTest {
         rig.close()
     }
 
-    /** The phone's parts of a visit, over the rig: a reader per session (closed with its scope), the caches in a folder of the test's own. */
-    private inner class Parts(
-        @Volatile var link: Link = Link.UNMETERED,
-        @Volatile var refuse: CloudWhy? = null,
-        @Volatile var phone: FakeRestorePhone? = null,
-        val onPhone: Map<String, String> = emptyMap(),
-        /** The phone's own files by object id, as the engine's LocalCopies answers them; every question is recorded. */
-        val copies: Map<String, String> = emptyMap(),
-        /** The look at the phone for the marks comes back only once this is complete (a slow phone). */
-        val holdMatch: CompletableDeferred<Unit>? = null,
-        /** Every question to the phone's files blocks until this opens, as the engine's does while its first look runs (a slow phone). */
-        val slowPhone: java.util.concurrent.CountDownLatch? = null,
-        /** The session's first look at the phone throws this (a failure no one foresaw). */
-        val warmThrows: Throwable? = null,
-    ) : LibraryParts {
-        val readers = CopyOnWriteArrayList<CloudReader>()
-        val asked = CopyOnWriteArrayList<String>()
-        val dates = CopyOnWriteArrayList<(String) -> Long?>()
-        @Volatile var clearedCopies = 0
-        private val local = com.markfoundry.gallery.backup.cloud.library.LocalCopies { id ->
-            if (id == BucketLibrary.WARM_ID) warmThrows?.let { throw it }
-            slowPhone?.await()
-            asked += id
-            copies[id]
-        }
-
-        override fun open(scope: CoroutineScope): LibraryOpen {
-            refuse?.let { return LibraryOpen.Cannot(it) }
-            val r = rig.reader(link = { link })
-            r.closeWith(scope.coroutineContext.job)
-            readers += r
-            return LibraryOpen.Ready(r)
-        }
-
-        override fun index(reader: CloudReader) = LibraryIndex(reader, SegmentCache(File(dir, SegmentCache.ROOT), reader.stamp) { FREE }, privateFolder = { it == "Private/" })
-
-        override fun thumbs(reader: CloudReader, takenOf: (String) -> Long?): ThumbStore {
-            dates += takenOf
-            return ThumbStore(reader, File(dir, ThumbStore.DIR), freeBytes = { FREE }, takenOf = takenOf, phone = local)
-        }
-
-        override fun originals(reader: CloudReader, sizeOf: (String) -> Long?) = CloudOriginals(reader, File(dir, "cloud-open"), sizeOf, { FREE }, phone = local)
-
-        /** Tier B: the id a backup would give a library file now, here by name. */
-        override suspend fun match(reader: CloudReader): LocalMatch? {
-            holdMatch?.await()
-            return phone?.let { p -> SessionPhone({ p }, { emptyMap() }, { s -> onPhone[s.name] ?: "none" }, { "" }).match() }
-        }
-
-        override fun forgetSaved() {
-            File(dir, SegmentCache.ROOT).deleteRecursively()
-            ThumbStore.forget(File(dir, ThumbStore.DIR))
-        }
-
-        override fun clearSavedCopies() {
-            clearedCopies++
-        }
-    }
+    /** The phone's parts of a visit over the rig ([VisitParts]), with the caches in the test's own folder. */
+    @Suppress("FunctionName")
+    private fun Parts(
+        link: Link = Link.UNMETERED,
+        refuse: CloudWhy? = null,
+        phone: FakeRestorePhone? = null,
+        onPhone: Map<String, String> = emptyMap(),
+        copies: Map<String, String> = emptyMap(),
+        holdMatch: CompletableDeferred<Unit>? = null,
+        slowPhone: java.util.concurrent.CountDownLatch? = null,
+        warmThrows: Throwable? = null,
+    ) = VisitParts(rig, dir, link, refuse, phone, onPhone, copies, holdMatch, slowPhone, warmThrows)
 
     private fun scope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
 
@@ -138,7 +75,7 @@ class BucketLibraryTest {
     }
 
     /** The state a read ends in; [after]: a state that is still the one before this read does not count. */
-    private fun settled(library: BucketLibrary, after: LibraryState? = null, ms: Long = 15_000): LibraryState {
+    private fun settled(library: LibraryVisit, after: LibraryState? = null, ms: Long = 15_000): LibraryState {
         val end = System.currentTimeMillis() + ms
         while (true) {
             val s = library.state.value
@@ -160,7 +97,7 @@ class BucketLibraryTest {
     fun aFirstVisitReadsTheBucketAndIsReadyWithTheFilesOnThisPhoneMarked() {
         fill()
         val phone = FakeRestorePhone().apply { add("IMG_2.jpg", ByteArray(1002)) }
-        val library = BucketLibrary(Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2))))
+        val library = LibraryVisit(Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2))))
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         val s = ready(settled(library))
@@ -178,136 +115,18 @@ class BucketLibraryTest {
      * file on this phone then asks the phone first and the bucket nothing; one that is not on it asks the phone, then the bucket; once the marks are
      * known, each says so.
      */
-    @Test
-    fun aTileOfAFileOnThisPhoneAsksTheBucketNothingWhileTheMarksAreStillComing() {
-        fill()
-        for (n in 1..9) thumb(n)
-        val first = BucketLibrary(Parts())
-        first.screenStarted()
-        first.read(scope(), allowMetered = false)
-        ready(settled(first))
-        first.end()
-        val held = CompletableDeferred<Unit>()
-        val here = "content://media/external/images/media/2"
-        val phone = FakeRestorePhone().apply { add("IMG_2.jpg", ByteArray(1002)) }
-        val library = BucketLibrary(Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2)), copies = mapOf(LibraryKit.id(2) to here), holdMatch = held))
-        library.screenStarted()
-        library.read(scope(), allowMetered = false)
-        val end = System.currentTimeMillis() + 15_000
-        var rows = (library.state.value as? LibraryState.Reading)?.rows
-        while (rows == null || rows.size < 9) {
-            if (System.currentTimeMillis() > end) fail("the saved list was not drawn")
-            Thread.sleep(10)
-            rows = (library.state.value as? LibraryState.Reading)?.rows
-        }
-        val two = rows.indexOf(LibraryKit.id(2))
-        val three = rows.indexOf(LibraryKit.id(3))
-        assertNull("not known yet", CloudThumbs.phoneOf(rows, two))
-        fun tile(i: Int) = CloudThumb(rows.id(i), 64, rows.isPrivate(i), rows.isVideo(i), rows.hasThumb(i), 0, 0, phone = CloudThumbs.phoneOf(rows, i))
-        val gate = LaneGate(4)
-        val before = rig.server.requests("GET", "t/").size
-        assertEquals(TileAnswer.Phone(here), runBlocking { CloudThumbs.answer(tile(two), gate, { true }, library.thumbs, false) })
-        assertEquals("the file on this phone asked the bucket nothing", before, rig.server.requests("GET", "t/").size)
-        assertTrue(runBlocking { CloudThumbs.answer(tile(three), gate, { true }, library.thumbs, false) } is TileAnswer.Bucket)
-        assertEquals("the one that is not on it asked the bucket once", before + 1, rig.server.requests("GET", "t/").size)
-        held.complete(Unit)
-        val s = ready(settled(library))
-        assertEquals(true, CloudThumbs.phoneOf(s.rows, s.rows.indexOf(LibraryKit.id(2))))
-        assertEquals(false, CloudThumbs.phoneOf(s.rows, s.rows.indexOf(LibraryKit.id(3))))
-    }
-
     /** A first visit draws the list's parts as they come: those too are not known yet while the look at the phone is out, and a file on it asks the bucket nothing. */
-    @Test
-    fun aFirstVisitsPartsAreDrawnWithTheMarksNotKnownYet() {
-        fill(6)
-        val held = CompletableDeferred<Unit>()
-        val copies = (1..18).filter { it % 2 == 1 }.associate { LibraryKit.id(it) to "content://media/external/images/media/$it" }
-        val library = BucketLibrary(Parts(phone = FakeRestorePhone(), copies = copies, holdMatch = held))
-        library.screenStarted()
-        library.read(scope(), allowMetered = false)
-        val end = System.currentTimeMillis() + 15_000
-        var rows = (library.state.value as? LibraryState.Reading)?.rows
-        while (rows == null || rows.size == 0) {
-            if (System.currentTimeMillis() > end) fail("no part was drawn")
-            Thread.sleep(10)
-            rows = (library.state.value as? LibraryState.Reading)?.rows
-        }
-        for (i in 0 until rows.size) assertNull("row $i", CloudThumbs.phoneOf(rows, i))
-        val here = (0 until rows.size).first { copies.containsKey(rows.id(it)) }
-        val tile = CloudThumb(rows.id(here), 64, rows.isPrivate(here), rows.isVideo(here), rows.hasThumb(here), 0, 0, phone = CloudThumbs.phoneOf(rows, here))
-        val before = rig.server.requests("GET", "t/").size
-        assertEquals(TileAnswer.Phone(copies.getValue(rows.id(here))), runBlocking { CloudThumbs.answer(tile, LaneGate(4), { true }, library.thumbs, false) })
-        assertEquals(before, rig.server.requests("GET", "t/").size)
-        held.complete(Unit)
-        ready(settled(library))
-    }
-
     /** A slow first look at the phone holds a tile whose row is not known yet only for its time limit, and holds no thread while it waits. */
-    @Test
-    fun aTileWaitsForASlowLookAtThePhoneOnlyAWhile() {
-        fill()
-        thumb(3)
-        val slow = java.util.concurrent.CountDownLatch(1)
-        // The look ends by itself after 5 s at the latest, so a tile that waited for all of it fails below instead of never ending.
-        Thread {
-            Thread.sleep(5_000)
-            slow.countDown()
-        }.apply { isDaemon = true }.start()
-        try {
-            val library = BucketLibrary(Parts(slowPhone = slow))
-            library.screenStarted()
-            library.read(scope(), allowMetered = false)
-            val tile = CloudThumb(LibraryKit.id(3), 64, isPrivate = false, video = false, hasThumb = true, paper = 0, ink = 0, phone = null)
-            val started = System.nanoTime()
-            val answer = runBlocking { CloudThumbs.answer(tile, LaneGate(4), { true }, library.thumbs, false, waitMs = 200) }
-            assertTrue("the bucket's thumbnail after the wait: $answer", answer is TileAnswer.Bucket)
-            assertTrue("it did not wait for the look to end", System.nanoTime() - started < 3_000_000_000L)
-        } finally {
-            slow.countDown()
-        }
-    }
-
     /**
      * Review of 29 Dec: a first look at the phone that fails leaves the list's marks not known (not "none is on this phone"), so a tile of a file on
      * the phone still asks the phone and the bucket nothing; once the phone answers, the next read marks it.
      */
-    @Test
-    fun aFirstLookThatFailsLeavesTheMarksNotKnownUntilOneSucceeds() {
-        fill()
-        for (n in 1..9) thumb(n)
-        val here = "content://media/external/images/media/2"
-        val phone = FakeRestorePhone().apply {
-            add("IMG_2.jpg", ByteArray(1002))
-            libraryFails = true
-        }
-        val parts = Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2)), copies = mapOf(LibraryKit.id(2) to here))
-        val first = BucketLibrary(parts)
-        first.screenStarted()
-        first.read(scope(), allowMetered = false)
-        val s = ready(settled(first))
-        val two = s.rows.indexOf(LibraryKit.id(2))
-        assertNull("not known, not \"not on this phone\"", CloudThumbs.phoneOf(s.rows, two))
-        assertFalse("and no row says it is on the phone", (0 until s.rows.size).any(s.rows::onPhone))
-        val tile = CloudThumb(LibraryKit.id(2), 64, false, false, true, 0, 0, phone = CloudThumbs.phoneOf(s.rows, two))
-        val before = rig.server.requests("GET", "t/").size
-        assertEquals(TileAnswer.Phone(here), runBlocking { CloudThumbs.answer(tile, LaneGate(4), { true }, first.thumbs, false) })
-        assertEquals("the bucket was asked nothing for it", before, rig.server.requests("GET", "t/").size)
-        first.end()
-        phone.libraryFails = false
-        val second = BucketLibrary(parts)
-        second.screenStarted()
-        second.read(scope(), allowMetered = false)
-        val again = ready(settled(second))
-        assertEquals(true, CloudThumbs.phoneOf(again.rows, again.rows.indexOf(LibraryKit.id(2))))
-        assertEquals(false, CloudThumbs.phoneOf(again.rows, again.rows.indexOf(LibraryKit.id(3))))
-    }
-
     /** Review of 29 Dec: whatever the first look at the phone throws, the session goes on (its job is not cancelled, its reader not closed). */
     @Test
     fun aFirstLookThatThrowsAnythingDoesNotEndTheSession() {
         fill()
         val parts = Parts(warmThrows = IllegalStateException("unforeseen"))
-        val library = BucketLibrary(parts)
+        val library = LibraryVisit(parts)
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
@@ -329,7 +148,7 @@ class BucketLibraryTest {
                 return super.library()
             }
         }.apply { libraryFails = true }
-        val library = BucketLibrary(Parts(phone = phone))
+        val library = LibraryVisit(Parts(phone = phone))
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         val s = ready(settled(library))
@@ -344,7 +163,7 @@ class BucketLibraryTest {
             add("IMG_2.jpg", ByteArray(1002))
             libraryFails = true
         }
-        val library = BucketLibrary(Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2))))
+        val library = LibraryVisit(Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2))))
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
@@ -358,7 +177,7 @@ class BucketLibraryTest {
     fun infoFindsAFileRestoredAfterTheListWasRead() {
         fill()
         val phone = FakeRestorePhone()
-        val library = BucketLibrary(Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2))))
+        val library = LibraryVisit(Parts(phone = phone, onPhone = mapOf("IMG_2.jpg" to LibraryKit.id(2))))
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         val s = ready(settled(library))
@@ -373,13 +192,13 @@ class BucketLibraryTest {
     fun aSecondVisitShowsTheSavedListAtOnceThenChecksTheBucket() {
         fill()
         val parts = Parts()
-        val first = BucketLibrary(parts)
+        val first = LibraryVisit(parts)
         first.screenStarted()
         first.read(scope(), allowMetered = false)
         ready(settled(first))
         first.end()
         fill(4)
-        val second = BucketLibrary(parts)
+        val second = LibraryVisit(parts)
         second.screenStarted()
         val seenAtListing = CopyOnWriteArrayList<LibraryState>()
         rig.server.onRequest = { r -> if (r.method == "GET" && r.key.isEmpty() && r.param("list-type") == "2") seenAtListing += second.state.value }
@@ -395,14 +214,14 @@ class BucketLibraryTest {
     fun offlineShowsTheSavedListAndAsksNothing() {
         fill()
         val parts = Parts()
-        val first = BucketLibrary(parts)
+        val first = LibraryVisit(parts)
         first.screenStarted()
         first.read(scope(), allowMetered = false)
         val saved = ready(settled(first))
         first.end()
         parts.link = Link.NONE
         val before = requests()
-        val second = BucketLibrary(parts)
+        val second = LibraryVisit(parts)
         second.screenStarted()
         second.read(scope(), allowMetered = false)
         val s = settled(second) as LibraryState.Offline
@@ -411,7 +230,7 @@ class BucketLibraryTest {
         assertEquals("no request offline", before, requests())
         // No saved list at all: nothing to show.
         File(dir, SegmentCache.ROOT).deleteRecursively()
-        val third = BucketLibrary(parts)
+        val third = LibraryVisit(parts)
         third.screenStarted()
         third.read(scope(), allowMetered = false)
         assertNull((settled(third) as LibraryState.Offline).rows)
@@ -421,13 +240,13 @@ class BucketLibraryTest {
     fun aBucketThatDoesNotAnswerIsTryAgainWithTheSavedListAndARefusalShowsNothing() {
         fill()
         val parts = Parts()
-        val first = BucketLibrary(parts)
+        val first = LibraryVisit(parts)
         first.screenStarted()
         first.read(scope(), allowMetered = false)
         ready(settled(first))
         first.end()
         rig.server.inject(10, Fault.Status(503)) { it.method == "GET" && it.key.isEmpty() && it.param("list-type") == "2" }
-        val second = BucketLibrary(parts)
+        val second = LibraryVisit(parts)
         second.screenStarted()
         second.read(scope(), allowMetered = false)
         val unreachable = settled(second) as LibraryState.Refused
@@ -436,7 +255,7 @@ class BucketLibraryTest {
         second.end()
         // A key object that does not open to this phone's key: a different backup, and nothing of the list.
         rig.server.objects["k"] = Stored(CloudRepo.wrapMaster(CloudCode.generate(), CloudRepo.newMaster()), emptyMap())
-        val third = BucketLibrary(parts)
+        val third = LibraryVisit(parts)
         third.screenStarted()
         third.read(scope(), allowMetered = false)
         val refused = settled(third) as LibraryState.Refused
@@ -446,7 +265,7 @@ class BucketLibraryTest {
 
     @Test
     fun noSessionIsRefusedWithItsReason() {
-        val library = BucketLibrary(Parts(refuse = CloudWhy.NOT_ALLOWED))
+        val library = LibraryVisit(Parts(refuse = CloudWhy.NOT_ALLOWED))
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         assertEquals(LibraryState.Refused(CloudWhy.NOT_ALLOWED), settled(library))
@@ -464,7 +283,7 @@ class BucketLibraryTest {
         fill()
         for (n in 1..9) thumb(n)
         val parts = Parts(link = Link.METERED)
-        val library = BucketLibrary(parts)
+        val library = LibraryVisit(parts)
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         assertTrue(settled(library) is LibraryState.NeedsMeteredOk)
@@ -490,7 +309,7 @@ class BucketLibraryTest {
 
         // A new visit asks again.
         library.end()
-        val next = BucketLibrary(parts)
+        val next = LibraryVisit(parts)
         next.screenStarted()
         next.read(scope(), allowMetered = false)
         assertTrue(settled(next) is LibraryState.NeedsMeteredOk)
@@ -502,7 +321,7 @@ class BucketLibraryTest {
     fun theSessionClosesWhenNoScreenOfTheVisitIsOnAndANewOneReadsNamesFromTheSavedList() {
         fill()
         val parts = Parts()
-        val library = BucketLibrary(parts)
+        val library = LibraryVisit(parts)
         library.screenStarted() // the library
         library.read(scope(), allowMetered = false)
         ready(settled(library))
@@ -530,7 +349,7 @@ class BucketLibraryTest {
         fill()
         thumb(1)
         val parts = Parts()
-        val library = BucketLibrary(parts)
+        val library = LibraryVisit(parts)
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
@@ -558,7 +377,7 @@ class BucketLibraryTest {
     fun aViewerBeforeAnyListOfThisProcessKnowsTheSizesFromTheSavedList() {
         fill()
         val parts = Parts()
-        BucketLibrary(parts).apply {
+        LibraryVisit(parts).apply {
             screenStarted()
             read(scope(), allowMetered = false)
             ready(settled(this))
@@ -566,7 +385,7 @@ class BucketLibraryTest {
         }
         // The process ended with the viewer on top: a new visit, nothing read yet, the photo asked for at once.
         parts.link = Link.METERED
-        val library = BucketLibrary(parts)
+        val library = LibraryVisit(parts)
         library.screenStarted()
         assertEquals(LibraryState.Idle, library.state.value)
         val photo = runBlocking { library.originals.photo(LibraryKit.id(7), allowMetered = false) { _, _ -> } }
@@ -578,7 +397,7 @@ class BucketLibraryTest {
     fun aListCheckedAMomentAgoIsNotListedAgainWhenAScreenComesBack() {
         fill()
         var clock = 1_000_000L
-        val library = BucketLibrary(Parts()) { clock }
+        val library = LibraryVisit(Parts()) { clock }
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
@@ -586,7 +405,7 @@ class BucketLibraryTest {
         library.read(scope(), allowMetered = false)
         Thread.sleep(200)
         assertEquals(lists, LibraryBucket.lists(rig).size)
-        clock += BucketLibrary.RECHECK_MS + 1
+        clock += LibraryVisit.RECHECK_MS + 1
         library.read(scope(), allowMetered = false)
         val end = System.currentTimeMillis() + 10_000
         while (LibraryBucket.lists(rig).size == lists && System.currentTimeMillis() < end) Thread.sleep(10)
@@ -598,7 +417,7 @@ class BucketLibraryTest {
         fill()
         thumb(1)
         val parts = Parts()
-        val library = BucketLibrary(parts)
+        val library = LibraryVisit(parts)
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
@@ -618,7 +437,7 @@ class BucketLibraryTest {
     @Test
     fun clearSavedCopiesWithNoSessionClearsTheCopiesOfWhatWasOpened() {
         val parts = Parts(refuse = CloudWhy.NO_SECRETS)
-        val library = BucketLibrary(parts)
+        val library = LibraryVisit(parts)
         library.screenStarted()
         runBlocking { library.clearSaved() }
         assertEquals(1, parts.clearedCopies)
@@ -632,13 +451,13 @@ class BucketLibraryTest {
     fun theVisitAsksThePhonesOwnFileWarmsTheFirstQuestionAndPassesTheDates() {
         fill()
         val parts = Parts(copies = mapOf(LibraryKit.id(2) to "content://media/external/images/media/2"))
-        val library = BucketLibrary(parts)
+        val library = LibraryVisit(parts)
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         val s = ready(settled(library))
         val end = System.currentTimeMillis() + 5_000
         while (parts.asked.isEmpty() && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertEquals("warmed when the session opened, with no tile asked", listOf(BucketLibrary.WARM_ID), parts.asked.toList())
+        assertEquals("warmed when the session opened, with no tile asked", listOf(LibraryVisit.WARM_ID), parts.asked.toList())
         runBlocking {
             assertEquals("content://media/external/images/media/2", library.thumbs.onPhone(LibraryKit.id(2)))
             assertEquals("content://media/external/images/media/2", library.originals.onPhone(LibraryKit.id(2)))
@@ -655,7 +474,7 @@ class BucketLibraryTest {
     @Test
     fun namesAreReadWhenAsked() {
         fill()
-        val library = BucketLibrary(Parts())
+        val library = LibraryVisit(Parts())
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
@@ -666,5 +485,3 @@ class BucketLibraryTest {
         }
     }
 }
-
-private const val FREE = 1L shl 40

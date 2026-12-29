@@ -19,8 +19,11 @@ import androidx.navigation.NavController
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.library.LibraryParts
+import com.markfoundry.gallery.backup.cloud.library.LibraryVisit
 import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
+import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.Route
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +36,7 @@ import kotlinx.coroutines.withContext
  * one saved id ([CloudViewerStart]).
  */
 class CloudVisitModel(app: Application) : AndroidViewModel(app) {
-    val library = BucketLibrary(CloudLibraryWiring.parts(app))
+    val library = LibraryVisit(CloudLibraryWiring.parts(app), AppLog)
     // The sheet counts from the rows of this visit (sizes, kinds, on this phone); the entry only for an id they do not name.
     val restore: RestoreQueue = PhoneRestoreQueue(app, library::details) { CloudViewerModel.rowsOf(library.state.value) }
 
@@ -156,9 +159,9 @@ fun CloudViewerEntry(entry: NavBackStackEntry, nav: NavController, settings: App
     )
 }
 
-/** A screen of the visit is on while it is started: the visit's session closes when none is ([BucketLibrary.screenStopped]). */
+/** A screen of the visit is on while it is started: the visit's session closes when none is ([LibraryVisit.screenStopped]). */
 @Composable
-private fun CountedScreen(library: BucketLibrary) {
+private fun CountedScreen(library: LibraryVisit) {
     LifecycleStartEffect(library) {
         library.screenStarted()
         onStopOrDispose { library.screenStopped() }

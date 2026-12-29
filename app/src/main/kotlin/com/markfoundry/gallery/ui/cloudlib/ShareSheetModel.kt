@@ -1,15 +1,15 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.library.MadeLink
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
+import com.markfoundry.gallery.backup.cloud.library.ShareMaker
 import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
 import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
 import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
-import com.markfoundry.gallery.backup.cloud.share.ShareCreated
 import com.markfoundry.gallery.backup.cloud.share.ShareExpiry
 import com.markfoundry.gallery.backup.cloud.share.ShareFailed
 import com.markfoundry.gallery.backup.cloud.share.ShareManifest
-import com.markfoundry.gallery.backup.cloud.share.ShareRegistrar
 import com.markfoundry.gallery.backup.cloud.share.ShareRegistrationFailed
 import com.markfoundry.gallery.backup.cloud.share.ShareRequest
 import com.markfoundry.gallery.backup.cloud.share.ShareTier
@@ -26,22 +26,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/** What the share sheet asks of a Cloud library visit (docs/WEB_SHARING.md section 7). */
-interface ShareMaker {
-    /** The entries of [ids] that the bucket's list names, in order; null when the visit has no session now. */
-    suspend fun entries(ids: List<String>): List<CloudEntry>?
-
-    /**
-     * A link of [request] made over the visit's session, through [service] for tier 2; with [failed], the tier 1 link offered after that registration
-     * failed (a new id and `S`, a best-effort cancel of the failed one). Then its record goes in the list of links. Blocking: off the main thread. Throws
-     * what [com.markfoundry.gallery.backup.cloud.share.ShareCreator] throws.
-     */
-    fun make(request: ShareRequest, service: ShareRegistrar?, failed: ShareRegistrationFailed?, progress: (Int, Int) -> Unit, stop: () -> Boolean): MadeLink
-}
-
-/** A link that was made; [listed] false: it could not be added to Your links (the sheet says so). */
-class MadeLink(val created: ShareCreated, val listed: Boolean)
 
 /** The share site as the sheet needs it, never the token: the viewer's origin, and whether links go through the share service. */
 class SiteNow(val viewer: String, val serviceReady: Boolean)

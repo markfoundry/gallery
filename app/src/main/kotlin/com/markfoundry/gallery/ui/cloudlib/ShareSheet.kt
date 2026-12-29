@@ -46,6 +46,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.ShareStores
+import com.markfoundry.gallery.backup.cloud.library.ShareMaker
 import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.data.PrivateFoldersStore
 import com.markfoundry.gallery.ui.components.dot.LinearProgressIndicator

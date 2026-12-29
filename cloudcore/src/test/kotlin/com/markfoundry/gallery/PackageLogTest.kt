@@ -65,7 +65,7 @@ class PackageLogTest {
     fun theScanReadsTheLinesOfTheRunTheLibraryTheRestoreAndTheShares() {
         // An empty scan would pass for the wrong reason.
         val files = all().map { it.first }.toSet()
-        for (f in listOf("cloudcore/backup/cloud/S3Client.kt", "cloudcore/backup/cloud/BucketBackupTarget.kt", "cloudcore/backup/cloud/library/LibraryIndex.kt", "cloudcore/backup/cloud/restore/RestoreEngine.kt", "cloudcore/backup/cloud/share/ShareCreator.kt")) {
+        for (f in listOf("cloudcore/backup/cloud/S3Client.kt", "cloudcore/backup/cloud/BucketBackupTarget.kt", "cloudcore/backup/cloud/library/LibraryIndex.kt", "cloudcore/backup/cloud/library/LibraryVisit.kt", "cloudcore/backup/cloud/restore/RestoreEngine.kt", "cloudcore/backup/cloud/share/ShareCreator.kt")) {
             assertTrue("$f: $files", f in files)
         }
         assertTrue("${all().size} calls", all().size >= 25)

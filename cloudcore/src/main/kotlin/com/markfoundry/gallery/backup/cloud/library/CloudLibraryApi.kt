@@ -41,30 +41,35 @@ interface CloudLibrary {
 
 /** What the library screen shows. [LibraryRows] in a state are the list to draw (the saved one, or what has arrived so far); null: nothing to draw. */
 sealed interface LibraryState {
+    /** The list this state shows now (saved, partial or complete), or null: what a viewer reads its facts from. */
+    val rows: LibraryRows?
+
     /** Nothing asked yet. */
-    data object Idle : LibraryState
+    data object Idle : LibraryState {
+        override val rows: LibraryRows? get() = null
+    }
 
     /**
      * Reading the list of the bucket: [done] of [total] parts (index segments) fetched; [total] is 0 while the bucket's own listing is read.
      * With [rows] the saved list is shown meanwhile ("Checking for new items"); without, "Reading the list of the bucket: N of M parts".
      * Select and Restore stay off until [Ready].
      */
-    data class Reading(val done: Int, val total: Int, val rows: LibraryRows?, val savedAtMs: Long = 0) : LibraryState
+    data class Reading(val done: Int, val total: Int, override val rows: LibraryRows?, val savedAtMs: Long = 0) : LibraryState
 
     /** The list is complete for this visit. [fresh]: it was checked against the bucket now; false: the saved one (the check could not be made). Empty rows: the empty state. */
-    data class Ready(val rows: LibraryRows, val health: LibraryHealth, val savedAtMs: Long, val fresh: Boolean) : LibraryState
+    data class Ready(override val rows: LibraryRows, val health: LibraryHealth, val savedAtMs: Long, val fresh: Boolean) : LibraryState
 
     /** No network: the list saved on this phone at [savedAtMs], or null ("Connect to the internet to see what is in the bucket"). */
-    data class Offline(val rows: LibraryRows?, val savedAtMs: Long) : LibraryState
+    data class Offline(override val rows: LibraryRows?, val savedAtMs: Long) : LibraryState
 
     /** On mobile data and not allowed this visit: nothing is fetched. [estimateBytes] is about what the list costs (0: not known). */
-    data class NeedsMeteredOk(val estimateBytes: Long, val rows: LibraryRows?, val savedAtMs: Long = 0) : LibraryState
+    data class NeedsMeteredOk(val estimateBytes: Long, override val rows: LibraryRows?, val savedAtMs: Long = 0) : LibraryState
 
     /**
      * The bucket cannot be used for [why] (the v1 reasons: a different backup, a newer format, the key, endpoint or clock, no such bucket, could not
      * reach it, connections off). [rows] is the saved list only when it is still this backup's (could not reach the bucket); never for a refused repository.
      */
-    data class Refused(val why: CloudWhy, val rows: LibraryRows? = null, val savedAtMs: Long = 0) : LibraryState
+    data class Refused(val why: CloudWhy, override val rows: LibraryRows? = null, val savedAtMs: Long = 0) : LibraryState
 }
 
 /** Info's "On this phone: yes, in DCIM/Camera / in Trash / not found / not checked". */
