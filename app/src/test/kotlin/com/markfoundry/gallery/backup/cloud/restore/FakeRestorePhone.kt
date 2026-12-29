@@ -2,10 +2,6 @@ package com.markfoundry.gallery.backup.cloud.restore
 
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.Fingerprint
-import com.markfoundry.gallery.data.DateSource
-import com.markfoundry.gallery.data.MediaItem
-import com.markfoundry.gallery.domain.Albums
-import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.BackupSource
 import java.io.ByteArrayInputStream
 import java.io.IOException
@@ -15,9 +11,9 @@ import kotlin.random.Random
 
 /**
  * The phone's library in memory, as MediaStore would answer a restore: rows with their bytes (and, for a photo with a location, the
- * redacted view an app without location access gets), Trash, and every read counted. The backup keys come from the real
- * [BackupSelection.sources] over the rows, never from anything the restore worked out. Hidden pending rows hold what was written and
- * what of it was synced; [crash] is a kill (what was not synced is not what was written), and every publish keeps the bytes it showed.
+ * redacted view an app without location access gets), Trash, and every read counted. The backup keys come from [sources], the app's
+ * selection rule over the rows, never from anything the restore worked out. Hidden pending rows hold what was written and what of it
+ * was synced; [crash] is a kill (what was not synced is not what was written), and every publish keeps the bytes it showed.
  */
 open class FakeRestorePhone : PhoneSide {
     class Item(var row: PhoneRow, var bytes: ByteArray, var redacted: ByteArray?, val mime: String)
@@ -72,19 +68,22 @@ open class FakeRestorePhone : PhoneSide {
         it.row = it.row.copy(generation = it.row.generation + 1)
     }
 
-    fun mediaItems(): List<MediaItem> = items.values.map { i ->
-        val r = i.row
-        MediaItem(
-            id = r.mediaId, isVideo = r.video, mime = i.mime, name = r.name, takenMs = r.takenMs, dateSource = DateSource.TAKEN, sizeBytes = r.sizeBytes,
-            width = 0, height = 0, durationMs = 0, bucket = r.relativePath.trimEnd('/').substringAfterLast('/'), relativePath = r.relativePath, favorite = false,
-            expiresSec = if (r.trashed) 1_800_000_000L else 0, modifiedSec = r.modifiedMs / 1000, untyped = r.untyped,
-        )
-    }
-
-    /** What a backup of every folder takes now: the real selection rule. */
+    /**
+     * What a backup of every folder takes now, built as the app's `BackupSelection.sources` builds it from the library (an app test,
+     * RestorePhoneSelectionTest, holds the two to the same values): nothing from Trash and no negative id, whole seconds, the date taken
+     * else the modified time, and a key two files share becomes "key#id" for both.
+     */
     fun sources(): List<BackupSource> {
-        val all = mediaItems()
-        return BackupSelection.sources(all, all.mapTo(HashSet()) { Albums.keyOf(it) })
+        val out = items.values.filter { !it.row.trashed && it.row.mediaId >= 0 }.map { i ->
+            val r = i.row
+            val modifiedMs = r.modifiedMs / 1000 * 1000
+            BackupSource(
+                key = r.relativePath + r.name, name = r.name, relativePath = r.relativePath, sizeBytes = r.sizeBytes, modifiedMs = modifiedMs,
+                dateMs = if (r.takenMs > 0) r.takenMs else maxOf(modifiedMs, 0L), mediaId = r.mediaId, mime = i.mime, untyped = r.untyped,
+            )
+        }
+        val shared = out.groupingBy { it.key }.eachCount().filterValues { it > 1 }.keys
+        return out.map { if (it.key in shared) it.copy(key = "${it.key}#${it.mediaId}") else it }
     }
 
     override fun seesEverything() = everything
