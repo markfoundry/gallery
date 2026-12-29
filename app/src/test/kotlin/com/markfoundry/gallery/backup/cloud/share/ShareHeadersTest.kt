@@ -152,4 +152,17 @@ class ShareHeadersTest {
         for (i in 0..2) assertNull("thumbnail $i", (got.getValue(items[i].entry.id) as ItemHeaders.Salts).thumb)
         assertArrayEquals("a whole one is kept", rig.objectBytes(t[3]).copyOfRange(8, 24), (got.getValue(items[3].entry.id) as ItemHeaders.Salts).thumb)
     }
+
+    @Test
+    fun aReadThatFailsAsTheStopLandsIsTheStop() {
+        val a = ShareKit.put(rig, 1, thumb = false)
+        val stopped = AtomicBoolean()
+        rig.server.onRequest = { if (it.key.startsWith("o/")) stopped.set(true) }
+        rig.server.inject(1, FakeS3Server.Fault.Status(403, "AccessDenied")) { it.key.startsWith("o/") }
+        try {
+            rig.reader().use { r -> ShareHeaders.read(r.newReads(), listOf(a.entry)) { stopped.get() } }
+            fail("a link was made")
+        } catch (_: InterruptedIOException) {
+        }
+    }
 }
