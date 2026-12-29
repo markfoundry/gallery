@@ -127,6 +127,18 @@ hidden when the cluster's photos are less than a pixel apart at the deepest zoom
 inside the entry with the normal `MediaGrid` (selection, share, trash with Undo and the rest through `MediaActions`).
 Pages keep their own back stack; the view, the page and the selected dot survive rotation.
 
+## Show on map (from a photo's details)
+
+A tap on the location row of the viewer's details sheet opens the Map on that photo's place (route `map/at/{lat}/{lon}`,
+`MapEntry(focus = ...)`; the viewer stays under it, so Back returns to the photo, and a long press on the row still
+copies). The first view is centred on the place at 100 dp per degree (`MapSizes.focusScalePerDegree`, a city and what is
+round it, with the land dots still at full strength) and counts as the person's own move, so places read later do not pull
+the map away. The dot that holds the photo is ringed at every zoom (`ClusterLevel.indexAt`, the same cell rule as the
+grouping); a video, whose place the map does not read, has no dot, and the map is still centred on its place. The route's
+numbers are written with `Float.toString` (never the phone's decimal comma) and read back with a range check; anything that is
+not a place opens no focus. The row does not go to the map for a photo of a hidden album, of a blurred folder that is not
+shown, or in Trash (`MapFocus.offer`, deciding with `MapHub.hiddenFor`, the same rule that builds the map): a snackbar says so.
+
 ## Accessibility
 
 The canvas has a content description; zoom in, zoom out and show-all are labelled 48 dp buttons; with TalkBack or another touch-exploration
@@ -143,7 +155,7 @@ the shipped one, share of land), `MapViewTest` (projection both ways, pan, zoom 
 `withPoints`, the builder's counts and the no-location list, concurrent builds, budgets), `MapDotsTest` (dot size,
 labels, coordinates, dates), `MapHitTest` (a tap after a level change, slop, a 50k tap budget), `LabelCacheTest`,
 `MapHubTest` (hidden albums, no permission, reuse, dropping the last build), `MapAccessTest` (the places TalkBack is
-offered). `tools/test_land_mask.py` (`python3 -B tools/test_land_mask.py`) checks the rasteriser: a vertex on a row
+offered), `MapFocusTest` (the `map/at` route, what the row may open, the focus view). `tools/test_land_mask.py` (`python3 -B tools/test_land_mask.py`) checks the rasteriser: a vertex on a row
 centre is counted once.
 
 Budgets (`MapPerf.kt` explains how they are set). Measured on the development machine, JIT warm, then given about 10x:
