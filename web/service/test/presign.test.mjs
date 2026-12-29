@@ -21,9 +21,8 @@ test('reproduces the presigned URL of the S3 documentation exactly', () => {
 test('path style, a dotted bucket, an odd prefix: matches the independent Python computation (test/vectors.py)', () => {
   const presign = createPresigner({
     endpoint: 's3.us-west-004.backblazeb2.com', region: 'us-west-004', bucket: 'my.bucket', prefix: 'Mon Album!/été/',
-    getCredentials: () => ({ keyId: akid, secret: sak }),
   });
-  const url = presign(`o/${'ab'.repeat(32)}`, at('2026-12-29T10:30:00Z'), 600);
+  const url = presign(`o/${'ab'.repeat(32)}`, at('2026-12-29T10:30:00Z'), 600, { keyId: akid, secret: sak });
   assert.equal(url, 'https://s3.us-west-004.backblazeb2.com/my.bucket/Mon%20Album%21/%C3%A9t%C3%A9/o/'
     + `${'ab'.repeat(32)}?X-Amz-Algorithm=AWS4-HMAC-SHA256`
     + '&X-Amz-Credential=' + akid + '%2F20261229%2Fus-west-004%2Fs3%2Faws4_request&X-Amz-Date=20261229T103000Z'
@@ -60,11 +59,11 @@ test('a URL lives min(600 s, what the share has left rounded down), never under 
   assert.equal(urlSeconds(now + 1, now), 1);
 });
 
-test('the presigner reads the credentials at each call, so a rotated key is used', () => {
-  let creds = { keyId: akid, secret: sak };
-  const presign = createPresigner({ endpoint: 'h.example', region: 'r', bucket: 'b', prefix: '', getCredentials: () => creds });
-  const a = presign('s/' + 'a'.repeat(32), 0, 60);
-  creds = { keyId: `${akid}2`, secret: sak };
-  assert.notEqual(presign('s/' + 'a'.repeat(32), 0, 60), a);
-  assert.ok(a.includes(`/b/s/${'a'.repeat(32)}?`));
+test('the presigner signs with the credentials of each call, so a rotated key is used', () => {
+  const presign = createPresigner({ endpoint: 'h.example', region: 'r', bucket: 'b', prefix: '' });
+  const key = `s/${'a'.repeat(32)}`;
+  const a = presign(key, 0, 60, { keyId: akid, secret: sak });
+  assert.notEqual(presign(key, 0, 60, { keyId: `${akid}2`, secret: sak }), a);
+  assert.notEqual(presign(key, 0, 60, { keyId: akid, secret: `${sak}2` }), a);
+  assert.ok(a.startsWith(`https://h.example/b/${key}?`));
 });

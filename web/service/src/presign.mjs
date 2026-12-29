@@ -41,10 +41,8 @@ export function urlSeconds(expMs, nowMs) {
   return Math.max(1, Math.min(600, Math.floor((expMs - nowMs) / 1000)));
 }
 
-/** Builds the presigner the handler uses: path style `https://<endpoint>/<bucket>/<prefix><key>`. */
-export function createPresigner({ endpoint, region, bucket, prefix, getCredentials }) {
-  return (key, nowMs, expires) => {
-    const { keyId, secret } = getCredentials();
-    return presignGet({ host: endpoint, path: `/${bucket}/${prefix}${key}`, region, keyId, secret, nowMs, expires });
-  };
+/** Builds the presigner the handler uses: path style `https://<endpoint>/<bucket>/<prefix><key>`, credentials given per call. */
+export function createPresigner({ endpoint, region, bucket, prefix }) {
+  return (key, nowMs, expires, { keyId, secret }) =>
+    presignGet({ host: endpoint, path: `/${bucket}/${prefix}${key}`, region, keyId, secret, nowMs, expires });
 }
