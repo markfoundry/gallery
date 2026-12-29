@@ -10,12 +10,16 @@ import com.markfoundry.gallery.backup.MemoryPhone
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.gallery.net.BucketCall
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketDoor
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.FakeS3Server
+import com.markfoundry.gallery.net.HttpResponse
 import com.markfoundry.gallery.net.LoopbackNet
+import com.markfoundry.gallery.net.NetError
 import java.io.File
+import java.io.IOException
 import java.time.ZoneId
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
@@ -56,9 +60,15 @@ class RepositoryTest {
         door.also { opened += it }
     }
 
-    /** A door that keeps whether it was cancelled. */
-    private class Watched(private val door: BucketDoor) : BucketDoor by door {
+    /** A door that keeps whether it was cancelled; its first [drops] requests break off as a dropped connection would. */
+    private class Watched(private val door: BucketDoor, drops: Int) : BucketDoor by door {
+        private val left = AtomicInteger(drops)
         @Volatile var cancelled = false
+
+        override fun send(call: BucketCall): HttpResponse {
+            if (left.getAndUpdate { maxOf(0, it - 1) } > 0) throw NetError.Unreachable(IOException("dropped"))
+            return door.send(call)
+        }
 
         override fun cancel() {
             cancelled = true
@@ -69,8 +79,8 @@ class RepositoryTest {
     /** Every door [watchedDoors] gave, in order. */
     private val watched = CopyOnWriteArrayList<Watched>()
 
-    /** As [doors], each door [Watched]; the [failAt]th asked for (from 1) throws, or is none when [none]. */
-    private fun watchedDoors(failAt: Int = 0, none: Boolean = false): BucketDoors {
+    /** As [doors], each door [Watched] (its first [drops] requests dropped); the [failAt]th asked for (from 1) throws, or is none when [none]. */
+    private fun watchedDoors(drops: Int = 0, failAt: Int = 0, none: Boolean = false): BucketDoors {
         val inner = doors()
         val asked = AtomicInteger()
         return BucketDoors { to, access ->
@@ -78,7 +88,7 @@ class RepositoryTest {
             when {
                 n == failAt && none -> null
                 n == failAt -> throw IllegalStateException("the host's doors")
-                else -> inner.open(to, access)?.let { Watched(it).also(watched::add) }
+                else -> inner.open(to, access)?.let { Watched(it, drops).also(watched::add) }
             }
         }
     }
@@ -257,6 +267,33 @@ class RepositoryTest {
             "prepare: " to "the list's saved segments", "read: no list now" to "the list",
         )
         for ((start, who) in from) assertTrue("$who: ${log.lines}", log.lines.any { it.startsWith(start) })
+    }
+
+    @Test
+    fun aRunUploadsThreeFilesAtOnceUnlessItIsGivenAnotherNumberAndNeverMoreThanFour() {
+        save()
+        fun atOnce(made: Repository.Target) = ready(made).let { target -> target.uploadsAtOnce.also { target.release() } }
+        assertEquals("the default (docs/CLOUD_BACKUP.md 13.11)", 3, atOnce(repository().backupTarget(parts) { false }))
+        // 2 is neither the default nor the target's own (1), so the number reaches the target only if it is passed on.
+        assertEquals("the number given", 2, atOnce(repository().backupTarget(parts, BackupOptions(uploads = 2, skipDuplicates = false)) { false }))
+        assertEquals("four at most", 4, atOnce(repository().backupTarget(parts, BackupOptions(uploads = 9, skipDuplicates = false)) { false }))
+        assertEquals("one at least", 1, atOnce(repository().backupTarget(parts, BackupOptions(uploads = 0, skipDuplicates = false)) { false }))
+    }
+
+    @Test
+    fun aRunsClientTriesARequestFiveTimesAndTheListsTwice() {
+        save()
+        val log = RecordingLog()
+        // Every door's first request breaks off: each client logs its number of tries ("retry 1 of 5", docs/CLOUD_BACKUP.md 13.15).
+        fun triesSaid(options: BackupOptions, id: Long): Set<String> {
+            log.lines.clear()
+            val target = ready(Repository(Host(keep, tmp.newFolder(), wrap, watchedDoors(drops = 1), consent, log)) { place }.backupTarget(parts, options) { false })
+            assertEquals(BackupEnd.Complete, engine(target).run(listOf(phone.add(id))).end)
+            target.release()
+            return log.lines.mapNotNull { Regex("""retry 1 of (\d+),""").find(it)?.groupValues?.get(1) }.toSet()
+        }
+        assertEquals("the run's client alone", setOf("5"), triesSaid(BackupOptions(skipDuplicates = false), 1))
+        assertEquals("and the list's", setOf("5", "2"), triesSaid(BackupOptions(), 2))
     }
 
     @Test
