@@ -151,10 +151,12 @@ test('the public function cannot write the table, whatever it is asked', async (
   for (let i = 0; i < 3; i += 1) {
     await h.pub('GET', `/api/shares/${id}`);
     await h.pub('POST', `/api/shares/${id}/urls`, { body: JSON.stringify({ keys: [objKey(1)] }) });
-    await h.pub('PUT', `/api/shares/${id}`, { body: '{}' });
-    await h.pub('DELETE', `/api/shares/${id}`);
-    await h.pub('DELETE', '/api/shares');
+    for (const [method, path] of [['PUT', `/api/shares/${id}`], ['DELETE', `/api/shares/${id}`], ['DELETE', '/api/shares'], ['PUT', `/api/owner/shares/${id}`], ['DELETE', '/api/owner/shares']]) {
+      const res = await h.pub(method, path, { body: '{}', headers: { 'x-gallery-owner': h.token } });
+      assert.equal(res.status, 404, `${method} ${path}`);
+    }
   }
   assert.equal(writes().length, before);
+  assert.deepEqual(h.denied, [], 'it never even tried a write that its role would refuse');
   assert.equal((await h.pub('GET', `/api/shares/${id}`)).status, 200, 'and the share is still live');
 });

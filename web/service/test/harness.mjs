@@ -16,10 +16,13 @@ export const objKey = (n = 1) => `o/${hex(n, 64)}`;
 export const thumbKey = (n = 1) => `t/${hex(n, 64)}`;
 export const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
-/** The table as a role sees it: a command outside `allowed` is refused like IAM would. */
-export function limited(send, allowed) {
+/** The table as a role sees it: a command outside `allowed` is refused like IAM would (and noted in `denied`). */
+export function limited(send, allowed, denied = []) {
   return async (name, input) => {
-    if (!allowed.includes(name)) throw Object.assign(new Error('not allowed'), { name: 'AccessDeniedException' });
+    if (!allowed.includes(name)) {
+      denied.push(name);
+      throw Object.assign(new Error('not allowed'), { name: 'AccessDeniedException' });
+    }
     return send(name, input);
   };
 }
@@ -36,9 +39,10 @@ export function harness({ send } = {}) {
   });
   const logs = [];
   const log = (line) => logs.push(line);
+  const denied = []; // commands a function tried that its role does not grant
   const publicApp = createApp({
     routes: publicRoutes({
-      store: createReadStore({ table: 'shares', send: limited(table, ['GetItem']) }),
+      store: createReadStore({ table: 'shares', send: limited(table, ['GetItem'], denied) }),
       presign: createPresigner({ endpoint: 's3.test.example', region: 'test-1', bucket: 'bkt', prefix: 'pre/' }),
     }),
     originSecret: origin,
@@ -46,7 +50,7 @@ export function harness({ send } = {}) {
     now, log,
   });
   const ownerApp = createApp({
-    routes: ownerRoutes({ store: createWriteStore({ table: 'shares', send: limited(table, ['PutItem', 'UpdateItem']) }) }),
+    routes: ownerRoutes({ store: createWriteStore({ table: 'shares', send: limited(table, ['GetItem', 'PutItem', 'UpdateItem'], denied) }) }),
     originSecret: origin,
     prepare: createSecrets({ send: ssm.send, prefix: '/stk', params: { ownerHash: 'owner-token-sha256' }, now }).get,
     now, log,
@@ -72,7 +76,7 @@ export function harness({ send } = {}) {
     if (res.status !== 201) throw new Error(`setup failed: ${res.status}`);
     return id;
   }
-  return { clock, token, origin, db, ssm, logs, pub, own, ownRaw, json, create, seen };
+  return { clock, token, origin, db, ssm, logs, denied, pub, own, ownRaw, json, create, seen };
 }
 
 export const query = (url) => Object.fromEntries(new URL(url).searchParams);

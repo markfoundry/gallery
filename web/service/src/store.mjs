@@ -5,13 +5,23 @@ export const CFG_ID = '_cfg';
 
 const lost = (err) => err?.name === 'ConditionalCheckFailedException';
 
+const readItem = (table, send, id) => send('GetItem', { TableName: table, Key: { id: { S: id } }, ConsistentRead: true });
+
+/** Shares made at or before this time are cancelled. 0 when no cancel-all was ever made; a damaged row cancels everything. */
+async function readRevokedBefore(table, send) {
+  const { Item } = await readItem(table, send, CFG_ID);
+  const value = Item?.revokedBefore;
+  if (!value) return 0;
+  const n = Number(value.N);
+  return Number.isSafeInteger(n) ? n : Number.POSITIVE_INFINITY;
+}
+
 /** What the public function uses: reads only (its IAM role has GetItem and nothing else on the table). */
 export function createReadStore({ table, send }) {
-  const read = (id) => send('GetItem', { TableName: table, Key: { id: { S: id } }, ConsistentRead: true });
   return {
     /** The share, or null. Strongly consistent, so a revoke is seen at once. */
     async get(id) {
-      const { Item } = await read(id);
+      const { Item } = await readItem(table, send, id);
       if (!Item) return null;
       const exp = Number(Item.exp?.N);
       const created = Number(Item.created?.N);
@@ -19,20 +29,16 @@ export function createReadStore({ table, send }) {
       return { exp, created, revoked: Item.revoked?.BOOL !== false, keys: new Set(Item.keys?.SS ?? []) };
     },
 
-    /** Shares made at or before this time are cancelled. 0 when no cancel-all was ever made; a damaged row cancels everything. */
-    async revokedBefore() {
-      const { Item } = await read(CFG_ID);
-      const value = Item?.revokedBefore;
-      if (!value) return 0;
-      const n = Number(value.N);
-      return Number.isSafeInteger(n) ? n : Number.POSITIVE_INFINITY;
-    },
+    revokedBefore: () => readRevokedBefore(table, send),
   };
 }
 
 /** What the owner function uses: writes. */
 export function createWriteStore({ table, send }) {
   return {
+    /** The cancel-all time, read so that a new share is never made at or before it (see the put_share route). */
+    revokedBefore: () => readRevokedBefore(table, send),
+
     /** Stores a new share; false if the id exists, even revoked or expired. */
     async create({ id, exp, keys, created }) {
       const Item = { id: { S: id }, exp: { N: String(exp) }, revoked: { BOOL: false }, keys: { SS: keys }, created: { N: String(created) } };

@@ -141,6 +141,32 @@ test('cancel all with a lagging clock never moves the time back', async () => {
   await h.own('DELETE', '/api/owner/shares');
   h.clock.t = START;
   assert.equal((await h.own('DELETE', '/api/owner/shares')).status, 204);
-  const id = await h.create({ n: 9 });
-  assert.equal((await h.pub('GET', `/api/shares/${id}`)).status, 404, 'made before the first cancel time: still cancelled');
+  assert.equal((await h.pub('GET', `/api/shares/${shareId(9)}`)).status, 404);
+});
+
+test('a share is never made at or before the cancel-all time: the owner is told to retry, nothing is stored', async () => {
+  const h = harness();
+  h.clock.t = START + 100_000;
+  await h.own('DELETE', '/api/owner/shares');
+  const id = shareId(9);
+  const put = () => h.own('PUT', `/api/owner/shares/${id}`, { body: JSON.stringify({ exp: 0, keys: [`s/${id}`] }) });
+  for (const t of [START, START + 99_999, START + 100_000]) {
+    h.clock.t = t;
+    const res = await put();
+    assert.equal(res.status, 503, `clock ${t - START}`);
+    assert.deepEqual(h.json(res), { error: 'retry' });
+  }
+  assert.equal(h.db.calls.filter((c) => c.name === 'PutItem' && c.input.Item.id.S === id).length, 0, 'no row was written');
+  h.clock.t = START + 100_001;
+  assert.equal((await put()).status, 201, 'a clock past the cancel time makes shares again');
+  assert.equal((await h.pub('GET', `/api/shares/${id}`)).status, 200);
+});
+
+test('with no cancel-all ever made, a share is made at any time, and a damaged settings row refuses every new share', async () => {
+  const h = harness();
+  h.clock.t = 1;
+  assert.equal((await h.own('PUT', `/api/owner/shares/${shareId(3)}`, { body: JSON.stringify({ exp: 0, keys: [`s/${shareId(3)}`] }) })).status, 201);
+  h.db.rows.set('_cfg', { id: { S: '_cfg' }, revokedBefore: { S: 'damaged' } });
+  const res = await h.own('PUT', `/api/owner/shares/${shareId(4)}`, { body: JSON.stringify({ exp: 0, keys: [`s/${shareId(4)}`] }) });
+  assert.equal(res.status, 503);
 });

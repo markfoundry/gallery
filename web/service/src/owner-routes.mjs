@@ -18,6 +18,9 @@ export function ownerRoutes({ store }) {
       async run({ id, body, nowMs }) {
         const share = parseShare(body, id, nowMs);
         if (!share) return invalid();
+        // This container's clock is at or behind the one that cancelled everything: the new share would be born cancelled.
+        // The app tries again (with a new id) a moment later.
+        if (nowMs <= (await store.revokedBefore())) return reply(503, { error: 'retry' });
         return (await store.create({ id, exp: share.exp, keys: share.keys, created: nowMs })) ? reply(201, { ok: true }) : reply(409, { error: 'exists' });
       },
     },
