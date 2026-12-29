@@ -14,11 +14,12 @@ import { layout, tiles, visible } from '../viewer/app/vlist.js';
 import { countWords, describeEnd, formatSize, GONE, KNOWN, monthLabel, say } from '../viewer/app/words.js';
 
 const lib = fileURLToPath(new URL('../viewer/lib/', import.meta.url));
+const app = fileURLToPath(new URL('../viewer/app/', import.meta.url));
 
 test('every why the reader can throw has plain words, and no sentence is technical, capitalised wrongly or uses a dash', () => {
   const whys = new Set();
-  for (const f of readdirSync(lib)) {
-    const text = readFileSync(lib + f, 'utf8');
+  for (const f of [...readdirSync(lib).map((n) => lib + n), ...readdirSync(app).map((n) => app + n)]) {
+    const text = readFileSync(f, 'utf8');
     for (const [, why] of text.matchAll(/new ViewerError\('([a-z-]+)'/g)) whys.add(why);
     if (/\bdamaged\(/.test(text)) whys.add('damaged');
   }

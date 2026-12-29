@@ -65,7 +65,7 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `share.js` | `openShare`: a link to thumbnails and originals, with no key leaving the module |
 | `dates.js` | a date as a page can show it: one a JavaScript date cannot hold (nanoseconds, before 1970) is "not known", never a failure |
 | `signals.js` | a request's time limit and its cancellation (a cancelled read stops fetching and decrypting) |
-| `stream.js` | what the service worker answers `/_m/` with: ranges, bounded windows, the locked headers, a download that errors on failure |
+| `stream.js` | what the service worker answers `/_m/` with: ranges, one-chunk reads (at most two ahead, cancelled when the request is dropped), the locked headers, a download that errors on failure |
 
 ## Pages, worker and look
 
@@ -77,7 +77,7 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `app/items.js` | the library's list from its entries: dates that cannot be shown sit with the undated, at the end |
 | `app/libview.js`, `app/vlist.js` | the library's virtual list and its arithmetic (thousands of items, month headers) |
 | `app/lightbox.js` | the lightbox: photo (thumbnail, then the original), video, Download, arrows and Esc, focus kept inside |
-| `app/media.js`, `app/bridge.js`, `app/plan.js` | getting a file to the screen or disk: the service worker when there is one, a Blob otherwise (up to 200 MB) |
+| `app/media.js`, `app/bridge.js`, `app/plan.js` | getting a file to the screen or disk: the service worker when there is one (the page answers its asks, `reset` forgets every address), a Blob otherwise (up to 200 MB) |
 | `app/thumbs.js`, `app/loader.js` | thumbnails as object URLs, six at a time, taken back when scrolled past |
 | `app/words.js`, `app/dom.js`, `app/local.js` | the plain words and formats, element building without `innerHTML`, the local test switch |
 | `sw.js` | answers `/_m/<token>` only: asks the page for bytes, never holds a key, never answers from a cache |

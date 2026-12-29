@@ -5,19 +5,23 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
-import { attachment, lockedHeaders, mediaResponse, parseRange, tokenOf, WINDOW } from '../viewer/lib/stream.js';
+import { chunkSize, KIND } from '../viewer/lib/container.js';
+import { askTimeout, attachment, CHUNK, lockedHeaders, mediaResponse, parseRange, READ_AHEAD, tokenOf, WINDOW } from '../viewer/lib/stream.js';
 
 const N = 10 * 2 ** 20 + 123;
 const plain = randomBytes(N);
 const reads = [];
-const reader = (data = plain, failAt = Infinity) => async (from, to) => {
+const signals = [];
+const reader = (data = plain, failAt = Infinity) => async (from, to, signal) => {
   reads.push([from, to]);
+  signals.push(signal);
   if (reads.length >= failAt) throw new Error('the page could not read');
   return new Uint8Array(data.subarray(from, to + 1));
 };
 const meta = (over = {}) => ({ size: N, mime: 'video/mp4', name: 'clip.mp4', ...over });
 const ask = (over = {}) => {
   reads.length = 0;
+  signals.length = 0;
   return mediaResponse({ meta: meta(over.meta), read: reader(over.data, over.failAt), ...over, meta: meta(over.meta) });
 };
 const bodyOf = async (r) => Buffer.from(await r.arrayBuffer());
@@ -89,6 +93,86 @@ test('windows: Safari\'s bytes=0-1 is two bytes with its own Content-Range and C
   assert.deepEqual(await bodyOf(r), plain.subarray(5000000, 5000000 + WINDOW));
 });
 
+test('every read asked of the page lies inside one chunk: a seek costs the rest of its chunk first, then whole chunks, and no chunk is asked for twice', async () => {
+  assert.equal(CHUNK, chunkSize(KIND.ORIGINAL), 'the worker\'s chunk is the container\'s');
+  const seek = 5_000_000;
+  const r = await ask({ rangeHeader: `bytes=${seek}-` });
+  assert.deepEqual(await bodyOf(r), plain.subarray(seek, seek + WINDOW));
+  assert.deepEqual(reads[0], [seek, 5 * CHUNK - 1], 'the first read ends where its chunk ends');
+  for (const [i, [a, b]] of reads.entries()) {
+    assert.equal(Math.floor(a / CHUNK), Math.floor(b / CHUNK), `read ${i} stays in one chunk`);
+    if (i > 0) assert.equal(a, reads[i - 1][1] + 1, 'and they follow one another');
+  }
+  assert.equal(new Set(reads.map(([a]) => Math.floor(a / CHUNK))).size, reads.length, 'no chunk twice');
+  assert.equal(reads.at(-1)[1], seek + WINDOW - 1);
+  const small = await ask({ rangeHeader: 'bytes=100-199' });
+  assert.deepEqual(await bodyOf(small), plain.subarray(100, 200));
+  assert.deepEqual(reads, [[100, 199]], 'a range inside one chunk is one read of just those bytes');
+});
+
+test('the answer is streamed: at most two reads are ahead of the browser, none are asked of a browser that stops, and the first bytes need only one chunk', async () => {
+  const gates = [];
+  let running = 0;
+  let most = 0;
+  const slow = (from, to) => new Promise((resolve) => {
+    running++;
+    most = Math.max(most, running);
+    gates.push(() => { running--; resolve(new Uint8Array(plain.subarray(from, to + 1))); });
+  });
+  const pending = mediaResponse({ meta: meta(), download: true, read: slow });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(gates.length, 1, 'the answer waits for one chunk only, not for a window');
+  gates.shift()();
+  const r = await pending;
+  assert.equal(r.status, 200);
+  const reader = r.body.getReader();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(gates.length, READ_AHEAD, 'two are asked ahead of the browser, and no more');
+  const first = await reader.read();
+  assert.equal(first.value.length, CHUNK);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(gates.length, READ_AHEAD, 'the browser stopped reading, so no more were asked');
+  assert.equal(READ_AHEAD, 2);
+  const got = [first.value.length];
+  while (got.reduce((a, b) => a + b) < N) {
+    while (gates.length > 0) gates.shift()();
+    const next = await reader.read();
+    got.push(next.value.length);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(running <= READ_AHEAD, `${running} reads at once`);
+  }
+  assert.equal(most, READ_AHEAD);
+  assert.equal(got.reduce((a, b) => a + b), N);
+  assert.equal((await reader.read()).done, true, 'and it ends cleanly');
+});
+
+test('a browser that drops the request cancels the reads that are going: the page is told through the signal, and nothing more is asked', async () => {
+  const r = await ask({ download: true });
+  const reader = r.body.getReader();
+  await reader.read();
+  await new Promise((resolve) => setImmediate(resolve));
+  const asked = reads.length;
+  assert.ok(asked >= 2 && signals.every((s) => s === signals[0]) && signals[0].aborted === false);
+  await reader.cancel();
+  assert.equal(signals[0].aborted, true, 'every read in flight carries the one signal, now aborted');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads.length, asked, 'no read after the cancel');
+  // The request's own signal ends a read that is still going before the answer is made.
+  const request = new AbortController();
+  let seen;
+  const never = (from, to, signal) => new Promise((resolve, reject) => { seen = signal; signal.addEventListener('abort', () => reject(signal.reason)); });
+  const pending = mediaResponse({ meta: meta(), download: true, read: never, signal: request.signal });
+  await new Promise((resolve) => setImmediate(resolve));
+  request.abort(new Error('gone'));
+  assert.equal((await pending).status, 502);
+  assert.equal(seen.aborted, true);
+});
+
+test('the time a page is given for a read grows with the read: 15 s and a second more for every 32 KiB', () => {
+  assert.deepEqual([1, 32_768, 32_769, CHUNK, 4 * CHUNK].map(askTimeout), [16_000, 16_000, 17_000, 47_000, 143_000]);
+  assert.ok(askTimeout(CHUNK) > askTimeout(1000));
+});
+
 test('a window that reaches the end is cut to it (the last chunk), a suffix is the tail, one past the end is 416', async () => {
   let r = await ask({ rangeHeader: `bytes=${N - 100}-` });
   assert.deepEqual([r.status, r.headers.get('content-range'), r.headers.get('content-length')], [206, `bytes ${N - 100}-${N - 1}/${N}`, '100']);
@@ -110,7 +194,7 @@ test('a download is the whole file, streamed in order with its Content-Length, a
   let r = await ask({ download: true, meta: { name: 'Holiday é.mp4' } });
   assert.deepEqual([r.status, r.headers.get('content-length'), r.headers.get('content-disposition'), r.headers.has('content-range')], [200, String(N), "attachment; filename*=UTF-8''Holiday%20%C3%A9.mp4", false]);
   assert.deepEqual(await bodyOf(r), plain);
-  assert.ok(reads.length >= 2 && reads.every(([from, to], i) => to - from < 8 * 2 ** 20 && (i === 0 ? from === 0 : from === reads[i - 1][1] + 1)));
+  assert.ok(reads.length >= 2 && reads.every(([from, to], i) => Math.floor(from / CHUNK) === Math.floor(to / CHUNK) && (i === 0 ? from === 0 : from === reads[i - 1][1] + 1)));
   r = await ask({ download: true, rangeHeader: 'bytes=1000-' });
   assert.deepEqual([r.status, r.headers.get('content-range'), r.headers.get('content-length')], [206, `bytes 1000-${N - 1}/${N}`, String(N - 1000)]);
   assert.deepEqual(await bodyOf(r), plain.subarray(1000));
@@ -123,7 +207,7 @@ test('a download that fails after it started errors its stream, delivers what ca
   const stream = r.body.getReader();
   const first = await stream.read();
   assert.equal(first.done, false);
-  assert.equal(first.value.length, 8 * 2 ** 20);
+  assert.equal(first.value.length, CHUNK, 'a chunk comes before the failure');
   await assert.rejects(() => stream.read(), /could not read/);
   await assert.rejects(() => stream.read(), /could not read/, 'it stays failed: it never turns into a clean end');
   // A page that answers with the wrong number of bytes is a failure too, never a shorter file.
@@ -174,4 +258,13 @@ test('a file name with a line break is refused wherever it would be used, and an
   assert.equal((await ask({ meta: { name: 'a\nb', mime: 'text/html' } })).status, 400, 'forced to an attachment, so the name is used');
   const inline = await ask({ rangeHeader: 'bytes=0-1', meta: { name: 'a\nb' } });
   assert.equal(inline.status, 206);
+});
+
+test('a very long file name is no reason to refuse a video, only to refuse to name a download', async () => {
+  const name = `${'x'.repeat(2000)}.mp4`;
+  assert.equal(attachment(name), null);
+  assert.equal(attachment('x'.repeat(1024)).startsWith('attachment;'), true);
+  const inline = await ask({ rangeHeader: 'bytes=0-1', meta: { name } });
+  assert.deepEqual([inline.status, inline.headers.get('content-disposition')], [206, 'inline']);
+  assert.equal((await ask({ download: true, meta: { name } })).status, 400);
 });

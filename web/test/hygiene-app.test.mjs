@@ -83,6 +83,13 @@ test('each page preloads exactly the modules its script loads (one round trip, n
   assert.deepEqual([...closure('sw.js')].sort(), ['lib/stream.js', 'lib/types.js', 'sw.js'], 'the worker loads its response builder and the type list, and nothing that decrypts');
 });
 
+test('both pages forget the files the worker could ask for when they are left', () => {
+  for (const f of ['app/boot-share.js', 'app/boot-library.js']) {
+    assert.match(code(f), /import \{ reset \} from '\.\/media\.js';/, f);
+    assert.match(code(f), /addEventListener\('pagehide', reset\);/, f);
+  }
+});
+
 test('the committed viewer-config.json is empty on purpose, so a viewer nobody set up opens no link', () => {
   assert.deepEqual(JSON.parse(read('viewer-config.json')), { host: '', bucket: '', prefix: '' });
 });
