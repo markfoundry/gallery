@@ -6,9 +6,12 @@ import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
 import { parseCode } from '../viewer/lib/code.js';
+import { importIkm } from '../viewer/lib/hkdf.js';
+import { openKeyObject } from '../viewer/lib/repo.js';
 import { openLibrary } from '../viewer/lib/library.js';
 import { FakeS3 } from './fake-s3.mjs';
 import { expected, loadBucket, refusal, sha256 } from './helpers.mjs';
+import { seal } from './seal.mjs';
 
 // Fake key values, made at run time.
 const keyId = `key${randomBytes(6).toString('hex')}`;
@@ -191,4 +194,41 @@ test('a dropped connection or a redirect is a bucket that cannot be reached', as
   const s3 = bucket();
   const e = await refusal(() => open(s3, { fetch: () => Promise.reject(new TypeError('redirect')) }));
   assert.equal(e.why, 'unreachable');
+});
+
+test('the listing stops at 10,000 segments, at 20,000 objects and at a token too long to be one, and says it is not whole', async () => {
+  const s3 = bucket();
+  const page = (keys, token) => `<ListBucketResult><IsTruncated>${token !== null}</IsTruncated>${keys.map((k) => `<Contents><Key>phone/x/${k}</Key><Size>5</Size></Contents>`).join('')}${token === null ? '' : `<NextContinuationToken>${token}</NextContinuationToken>`}</ListBucketResult>`;
+  const hex = (n) => n.toString(16).padStart(32, '0');
+  let pages = 0;
+  s3.listing = (prefix, token) => (prefix === 'phone/x/' ? page(Array.from({ length: 1000 }, (_, i) => hex(pages * 1000 + i)), `p${++pages}`) : null);
+  const many = await open(s3);
+  assert.deepEqual([many.damage.cut, many.damage.segments, many.damage.unreadable, pages], [true, 10_000, 10_000, 11]);
+  pages = 0;
+  s3.listing = (prefix) => (prefix === 'phone/x/' ? page(Array.from({ length: 1000 }, (_, i) => `.s${i}`), `p${++pages}`) : null);
+  const strays = await open(s3);
+  assert.deepEqual([strays.damage.cut, strays.damage.strays, pages], [true, 20_000, 20]);
+  s3.listing = (prefix) => (prefix === 'phone/x/' ? page(['.a'], 't'.repeat(1025)) : null);
+  const before = s3.requests.length;
+  assert.equal((await open(s3)).damage.cut, true);
+  assert.equal(s3.requests.slice(before).filter((r) => r.key === null).length, 1);
+});
+
+test('a segment that is not its listed size, or sends more than a segment can be, is unreadable and ends nothing', async () => {
+  const [a] = expected.segments.map((s) => s.name);
+  const s3 = bucket({ extra: { [`x/${'3'.repeat(32)}`]: new Uint8Array(5 * 2 ** 20) } });
+  // The listing says 300 bytes for a real segment (a size a segment can have) and 40 for one of 5 MiB.
+  const xml = s3.list({ 'list-type': '2', prefix: 'phone/x/' }).replace(/(<Key>phone\/x\/[0-9a-f]+<\/Key><Size>)\d+/g, (m, k) => (k.includes(a) ? `${k}300` : k.includes('3'.repeat(32)) ? `${k}40` : m));
+  s3.listing = (prefix) => (prefix === 'phone/x/' ? xml : null);
+  const lib = await open(s3);
+  assert.deepEqual([lib.damage.unreadable, lib.damage.segments], [2, 3]);
+});
+
+test('a thumbnail larger than any of ours is not opened, though it is a good one', async () => {
+  const code = await parseCode(expected.code);
+  const master = Buffer.from(await openKeyObject(await importIkm(code.secret), fixtures.get('k')));
+  const big = seal(master, 2, Buffer.from(original.id, 'hex'), randomBytes(256 * 1024));
+  assert.ok(big.length > 256 * 1024);
+  const lib = await open(bucket({ extra: { [`t/${original.id}`]: big } }));
+  assert.equal((await refusal(() => lib.thumbnail(original.id))).why, 'damaged');
 });

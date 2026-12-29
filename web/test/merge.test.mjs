@@ -43,6 +43,8 @@ test('a segment another one replaces is not read, its lines are not counted, and
   assert.deepEqual([stats.gaps, stats.badLines, stats.maxSeq, stats.unreadable], [0, 0, 3, 0]);
   assert.equal(mergeSegments(all.slice(0, 2)).entries.length, 2);
   assert.equal(mergeSegments([all[1]]).stats.gaps, 1);
+  // The numbers a compacted segment stands in for are no gaps even when those segments are gone from the bucket.
+  assert.deepEqual(mergeSegments([seg(3, [merged], [1, 2])]).stats.gaps, 0);
 });
 
 test('a segment that replaces only itself is still read', () => {

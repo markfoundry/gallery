@@ -65,3 +65,10 @@ test('a 404 that names no such bucket is told apart, and a refusal keeps its S3 
   const skew = await refusal(() => rangedGet(answer(403, null, xml('RequestTimeTooSkewed')).send, 0, 9, 10));
   assert.deepEqual([skew.why, skew.detail], ['refused', 'RequestTimeTooSkewed']);
 });
+
+test('nothing is read from a 200: the whole object a server sends when it ignores Range', async () => {
+  let pulls = 0;
+  const body = new ReadableStream({ pull(c) { pulls++; c.enqueue(new Uint8Array(1000)); } }, { highWaterMark: 0 });
+  const e = await refusal(() => rangedGet(async () => new Response(body, { status: 200 }), 0, 9, 1000));
+  assert.deepEqual([e.why, pulls], ['bad-answer', 0]);
+});
