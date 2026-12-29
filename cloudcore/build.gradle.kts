@@ -40,8 +40,10 @@ dependencies {
 }
 
 // The signer, code and vector tests compare the committed vectors with what the code makes: a changed vector must run them again.
+// The package's own guards (PackageLogTest, PackageTextTest) read the JDK module's files too: a change there runs them again.
 tasks.test {
     inputs.files("../vectors").withPropertyName("vectors")
+    inputs.files("../cloudcore-jdk/src", "../cloudcore-jdk/build.gradle.kts").withPropertyName("jdkSources")
 }
 
 // The Kotlin JVM plugin puts its scripting compiler plugin (for .kts script sources) on every compilation's plugin classpath. This module
