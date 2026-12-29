@@ -27,4 +27,8 @@ enum Fixtures {
 /// The repository's `vectors/` folder itself (see its README), read from the source tree.
 enum Vectors {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../vectors").standardizedFileURL
+
+    static func json(_ path: String) throws -> [String: Any] {
+        try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent(path))) as! [String: Any]
+    }
 }

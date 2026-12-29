@@ -78,6 +78,33 @@ final class RecoveryCodeTests: XCTestCase {
         XCTAssertFalse(String(describing: a).contains(a.groups[0]))
     }
 
+    /// The shared vectors (`vectors/code`, made by the Android app's parsers): the same texts written, and the same verdict for every typing.
+    func testTheSharedCodeVectorsAreWrittenReadAndRefusedAsOnAndroid() throws {
+        let v = try Vectors.json("code/codes.json")
+        XCTAssertEqual(v["alphabet"] as? String, "0123456789ABCDEFGHJKMNPQRSTVWXYZ")
+        for c in v["codes"] as! [[String: String]] {
+            let raw = try XCTUnwrap(Bytes.fromHex(c["raw"]!))
+            XCTAssertEqual(CloudCode(raw: raw).text, c["text"])
+            XCTAssertEqual(VaultCode.text(raw), c["vault"])
+            XCTAssertEqual(CloudCode.parse(c["text"]!), .ok(raw))
+            XCTAssertEqual(CloudCode.parse(c["vault"]!), .vaultCode)
+        }
+        for t in v["typed"] as! [[String: String]] {
+            XCTAssertEqual(CloudCode.parse(t["text"]!), .ok(try XCTUnwrap(Bytes.fromHex(t["raw"]!))), t["text"]!.debugDescription)
+        }
+        for r in v["refused"] as! [[String: Any]] {
+            let want: CloudCode.Parsed
+            switch r["why"] as! String {
+            case "checksum": want = .badChecksum
+            case "length": want = .wrongLength(r["count"] as! Int)
+            case "character": want = .badCharacter((r["char"] as! String).unicodeScalars.first!)
+            case "vault": want = .vaultCode
+            default: return XCTFail("unknown verdict \(r["why"]!)")
+            }
+            XCTAssertEqual(CloudCode.parse(r["text"] as! String), want, (r["text"] as! String).debugDescription)
+        }
+    }
+
     /// The spec's bit order: `raw || check` as one bit string, most significant bit first. Sixteen zero bytes start with 25 zeros (125 bits / 5).
     func testTheTextIsTheBitsMostSignificantFirst() {
         let code = CloudCode(raw: [UInt8](repeating: 0, count: 16))
