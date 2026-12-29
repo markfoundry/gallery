@@ -31,9 +31,9 @@ import com.markfoundry.gallery.domain.AlbumMember
 import com.markfoundry.gallery.domain.AlbumMerge
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.RecentlyDeleted
-import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.domain.VirtualAlbum
 import com.markfoundry.gallery.domain.VirtualAlbums
+import com.markfoundry.gallery.log.Log
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
