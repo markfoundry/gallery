@@ -102,6 +102,21 @@ class FolderTransferTest {
     }
 
     @Test
+    fun aLargeFolderMergeMovesFileByFileInGroupsWithProgressAndCancelKeepsWhatMoved() = runBlocking {
+        // b46: merging a folder into another is this same move of every file in the source folder.
+        val folder = (1L..1_200L).map { item(it, path = "Pictures/Old/", bucket = "Old") }
+        val port = FakePort(canManage = false, maxAsk = 500)
+        val seen = mutableListOf<Int>()
+        val out = FolderTransfer(port, Dispatchers.Unconfined).move(folder, trips, stop = { (seen.lastOrNull() ?: 0) >= 700 }, progress = { seen += it })
+        assertEquals("never one request too big to make", listOf(500, 500), port.dialogs.map { it.size })
+        assertEquals((1L..700L).toList(), port.moved)
+        assertEquals((1..700).toList(), seen)
+        assertTrue(out.stopped)
+        assertEquals(700, out.done.size)
+        assertEquals(1_200, out.total)
+    }
+
+    @Test
     fun aRequestThatCannotBeShownSaysSoInsteadOfLookingDeclined() = runBlocking {
         val port = FakePort(canManage = false, cannotAsk = true)
         val out = FolderTransfer(port, Dispatchers.Unconfined).move(items, trips)
