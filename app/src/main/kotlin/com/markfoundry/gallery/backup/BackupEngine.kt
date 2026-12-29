@@ -35,6 +35,8 @@ class BackupControl(
     val hold: () -> Boolean = { false },
     val between: () -> Boolean = { true },
     val pausedFor: () -> Reason? = { null },
+    /** What the run says in the log besides its progress (the plan, a heartbeat, a file that took long, a pause); nothing by default. */
+    val notes: BackupRunNotes = BackupRunNotes.None,
 )
 
 /** Why a run ended. */
@@ -188,14 +190,18 @@ class BackupEngine(
                 keyed?.planned(toCopy.size, records.size)
             }
             val needed = toCopy.sumOf { it.source.sizeBytes }
+            control.notes.planned(toCopy.size, needed, keyed?.uploadsAtOnce?.coerceIn(1, UploadSlots.MAX) ?: 1)
             val space = BackupSpace.check(needed, if (toCopy.isEmpty()) null else target.freeBytes())
             if (space is BackupSpace.Refused) return BackupResult(BackupEnd.Refused(space.needed, space.free), 0, 0, 0, 0, jobs.size)
             // What the plainly new files that are not written yet still need; a file that was taken for a copy already there
             // and turns out to be another picture needs room too, which the first check could not count.
             var stillNeeded = needed
 
-            fun report(current: String, partial: Long = 0) =
+            fun report(current: String, partial: Long = 0) {
                 control.progress(BackupProgress(t.done, jobs.size, t.bytes + partial, needed, current))
+                // A drive copies one file at a time; a bucket's uploads say it from their own loop (KeyedUploads).
+                if (keyed == null) control.notes.heartbeat(t.done, jobs.size, t.bytes + partial, 1)
+            }
 
             fun leaveAlone(s: BackupSource) {
                 ledger.skip(target.id, BackupSkip(s.key, s.sizeBytes, s.modifiedMs, BackupSkip.TOO_BIG, now()))
@@ -215,10 +221,11 @@ class BackupEngine(
             }
 
             // Asked after a file, unless it was the last one (nothing is left to wait for, and a stop there would only repeat the run).
-            fun goOn(index: Int): BackupEnd? = when {
-                index >= jobs.lastIndex || control.between() -> null
-                control.hold() -> BackupEnd.VaultImportOpen
-                else -> BackupEnd.Stopped
+            fun goOn(index: Int): BackupEnd? {
+                if (index >= jobs.lastIndex || control.between()) return null
+                val held = control.hold()
+                control.notes.paused(control.pausedFor(), held)
+                return if (held) BackupEnd.VaultImportOpen else BackupEnd.Stopped
             }
 
             for ((index, job) in jobs.withIndex()) {

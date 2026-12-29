@@ -83,7 +83,8 @@ class LogHygieneTest {
     private val cloudSecrets = Regex("""\$\{?[A-Za-z0-9_.?!]*(secret|keyId|master|recovery|credentials|password|bucket|host|prefix|endpoint|code\b)[A-Za-z0-9_.?!]*""", RegexOption.IGNORE_CASE)
 
     private fun inCloudCode(rel: String) =
-        rel.startsWith("backup/cloud/") || rel.startsWith("ui/backup/") || rel.startsWith("net/Bucket") || rel == "backup/BackupWorker.kt" || rel == "domain/CloudConfig.kt"
+        rel.startsWith("backup/cloud/") || rel.startsWith("ui/backup/") || rel.startsWith("net/Bucket") || rel == "backup/BackupWorker.kt" || rel == "domain/CloudConfig.kt" ||
+            rel == "backup/BackupRunLog.kt" || rel == "backup/BackupWhy.kt" || rel == "backup/BackupPass.kt"
 
     @Test
     fun noCloudLogLineCarriesAKeyASecretTheCodeOrTheBucket() {
@@ -94,6 +95,8 @@ class LogHygieneTest {
         assertEquals("A cloud log line may say that something happened and its class, never what the key, the code or the bucket is:", emptyList<String>(), hits)
         // The cloud code does log (a run that cannot be used says why), so this scan has something to look at.
         assertTrue(messages().any { (rel, _, _) -> rel == "backup/BackupWorker.kt" })
+        // The lines of a run (its start, heartbeat, files, pauses and the retries of a request) are among what it reads.
+        for (file in listOf("backup/BackupRunLog.kt", "backup/BackupPass.kt", "backup/cloud/S3Client.kt")) assertTrue(file, messages().any { (rel, _, _) -> rel == file })
     }
 
     @Test
