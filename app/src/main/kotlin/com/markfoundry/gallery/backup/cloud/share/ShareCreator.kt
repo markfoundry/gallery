@@ -9,6 +9,7 @@ import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.BucketCredentials
+import com.markfoundry.gallery.net.ShareAddress
 import com.markfoundry.gallery.net.SigV4
 import java.io.IOException
 import java.time.Instant
@@ -72,10 +73,7 @@ class ShareCreator(
 ) {
     /** [progress] is told how many of the items' headers are read so far, of how many (500 items are up to 1,000 reads), from the reading threads. */
     fun create(request: ShareRequest, progress: (done: Int, total: Int) -> Unit = { _, _ -> }, stop: () -> Boolean = { false }): ShareCreated {
-        val items = request.items.distinctBy { it.id }
-        require(items.size in 1..ShareManifest.MAX_ITEMS) { "1 to 500 items" }
-        require(request.expiry.allows(request.tier)) { "that time is not for this tier" }
-        require(request.tier == ShareTier.PRESIGNED || registrar != null) { "no share service" }
+        val items = checked(request)
         val stopped = { stop() || reader.closed }
         reader.gate(request.allowMetered)?.let { throw ShareFailed(it) }
         reader.checkRefusal()?.let { (why, refused) -> throw ShareFailed(why, refused) }
@@ -120,13 +118,38 @@ class ShareCreator(
         return create(request, progress, stop)
     }
 
+    /**
+     * The chosen items, once, after every check of what was asked: all of them run before any request, so a link is never half made (written, or
+     * registered) for a reason the sheet could have known. An [IllegalArgumentException] is a sheet's bug, never the owner's.
+     */
+    private fun checked(request: ShareRequest): List<CloudEntry> {
+        val items = request.items.distinctBy { it.id }
+        require(items.size in 1..ShareManifest.MAX_ITEMS) { "1 to 500 items" }
+        require(request.expiry.allows(request.tier)) { "that time is not for this tier" }
+        require(request.tier == ShareTier.PRESIGNED || registrar != null) { "no share service" }
+        require(ShareAddress.viewer(request.viewer) == request.viewer) { "the viewer's address is not in its checked form" }
+        require(request.title == null || request.title.length <= ShareManifest.MAX_TITLE) { "the title is too long" }
+        require(request.tier == ShareTier.SERVICE || signsObjects()) { "the bucket's signing facts make no address of an object" }
+        return items
+    }
+
+    /** Whether [signing] presigns an address of an object of this bucket (a folder prefix without its slash, or a host that is not one, would not). */
+    private fun signsObjects(): Boolean = try {
+        ShareAddress.isObjectUrl(presigned(PROBE, STAMP.format(Instant.EPOCH), 1), PROBE)
+    } catch (_: IllegalArgumentException) {
+        false
+    }
+
+    private fun presigned(name: String, amzDate: String, life: Long): String =
+        SigV4.presign(signing.credentials, signing.region, signing.host, signing.bucket, signing.prefix + name, amzDate, life).url
+
     private fun make(request: ShareRequest, items: List<CloudEntry>, salts: Map<String, ItemHeaders>, id: ShareId, s: ByteArray, stopped: () -> Boolean): ShareCreated {
         // One moment for every address and for the manifest's own times, to the second (a signature's date has no milliseconds).
         val at = ShareExpiry.second(now())
         val endMs = request.expiry.endMs(at)
         val life = (request.expiry.durationMs ?: 0L) / 1000
         val amzDate = STAMP.format(Instant.ofEpochMilli(at))
-        fun url(name: String) = SigV4.presign(signing.credentials, signing.region, signing.host, signing.bucket, signing.prefix + name, amzDate, life).url
+        fun url(name: String) = presigned(name, amzDate, life)
         val presigned = request.tier == ShareTier.PRESIGNED
         val manifest = reader.withKeys { keys -> manifest(items, salts, keys, at, endMs, request.title, if (presigned) ::url else null) }
         val sealed = try {
@@ -187,6 +210,9 @@ class ShareCreator(
 
     private companion object {
         const val TAG = "ShareCreator"
+
+        /** A manifest's name that no link has, to try the signing facts with. */
+        val PROBE = ShareId.PREFIX + "0".repeat(2 * ShareId.BYTES)
         val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
     }
 }

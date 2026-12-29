@@ -51,8 +51,8 @@ class ShareCreatorTest {
     @After
     fun close() = rig.close()
 
-    private fun creator(reader: CloudReader = rig.reader(), service: ShareRegistrar? = registrar) =
-        ShareCreator(reader, { name, bytes -> rig.s3().put(name, bytes) }, ShareSigning(rig.server.credentials, rig.server.region, "127.0.0.1:${rig.server.port}", rig.server.bucket, rig.prefix), service, { at }, rng)
+    private fun creator(reader: CloudReader = rig.reader(), service: ShareRegistrar? = registrar, prefix: String = rig.prefix) =
+        ShareCreator(reader, { name, bytes -> rig.s3().put(name, bytes) }, ShareSigning(rig.server.credentials, rig.server.region, "127.0.0.1:${rig.server.port}", rig.server.bucket, prefix), service, { at }, rng)
 
     private fun request(items: List<ShareKit.Item>, expiry: ShareExpiry = Fixed.HOUR_1, tier: ShareTier = ShareTier.PRESIGNED, allowMetered: Boolean = false) =
         ShareRequest(items.map { it.entry }, expiry, tier, viewer, allowMetered = allowMetered)
@@ -296,6 +296,10 @@ class ShareCreatorTest {
             "no end in tier 1" to { creator().create(request(listOf(a), Fixed.NEVER)) },
             "30 days in tier 1" to { creator().create(request(listOf(a), Fixed.DAYS_30)) },
             "tier 2 without a service" to { creator(service = null).create(request(listOf(a), tier = ShareTier.SERVICE)) },
+            "a viewer typed, not checked (tier 2)" to { creator().create(ShareRequest(listOf(a.entry), Fixed.DAY_1, ShareTier.SERVICE, "https://Viewer.example/")) },
+            "a viewer typed, not checked (tier 1)" to { creator().create(ShareRequest(listOf(a.entry), Fixed.DAY_1, ShareTier.PRESIGNED, "viewer.example")) },
+            "a title over its cap" to { creator().create(ShareRequest(listOf(a.entry), Fixed.DAY_1, ShareTier.SERVICE, viewer, "t".repeat(ShareManifest.MAX_TITLE + 1))) },
+            "a folder prefix without its slash" to { creator(prefix = "phone").create(request(listOf(a))) },
         )) {
             try {
                 block()
@@ -304,6 +308,7 @@ class ShareCreatorTest {
             }
         }
         assertEquals(before, rig.server.requests.size)
+        assertTrue("nothing registered", registrar.made.isEmpty())
         failed(OpenWhy.NEEDS_METERED) { creator(rig.reader(link = { Link.METERED })).create(request(listOf(a))) }
         failed(OpenWhy.OFFLINE) { creator(rig.reader(link = { Link.NONE })).create(request(listOf(a))) }
         assertEquals("nothing is asked on mobile data without the tap", before, rig.server.requests.size)
