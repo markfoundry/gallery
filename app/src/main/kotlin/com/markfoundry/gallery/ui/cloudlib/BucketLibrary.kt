@@ -5,6 +5,14 @@ import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.ShareStores
+import com.markfoundry.gallery.backup.cloud.share.ShareCreator
+import com.markfoundry.gallery.backup.cloud.share.ShareFailed
+import com.markfoundry.gallery.backup.cloud.share.ShareList
+import com.markfoundry.gallery.backup.cloud.share.ShareRegistrar
+import com.markfoundry.gallery.backup.cloud.share.ShareRegistrationFailed
+import com.markfoundry.gallery.backup.cloud.share.ShareRequest
+import com.markfoundry.gallery.backup.cloud.share.ShareTools
 import com.markfoundry.gallery.backup.cloud.library.ChunkSource
 import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
@@ -34,6 +42,7 @@ import com.markfoundry.gallery.data.PrivateFoldersStore
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.vault.Rng
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
@@ -55,7 +64,8 @@ import kotlinx.coroutines.withContext
 
 /** A read-only session of the destination for one visit, or why there is none (no key, connections off, a destination that is not valid). */
 sealed interface LibraryOpen {
-    class Ready(val reader: CloudReader) : LibraryOpen
+    /** [share]: what links are made with over this session; null where links cannot be made (a test's parts). */
+    class Ready(val reader: CloudReader, val share: ShareTools? = null) : LibraryOpen
     class Cannot(val why: CloudWhy) : LibraryOpen
 }
 
@@ -89,6 +99,9 @@ interface LibraryParts {
 
     /** "Clear saved copies", the copies of what was opened (docs/CLOUD_BACKUP.md 13.9), with or without a session. Blocking. */
     fun clearSavedCopies()
+
+    /** The list of links of the destination stamped [stamp], with [keys] (the caller's own copy, wiped after); null where links are not kept. */
+    fun shareList(keys: CloudKeys, stamp: String): ShareList? = null
 }
 
 /**
@@ -113,7 +126,7 @@ interface LibraryParts {
 class BucketLibrary(
     private val parts: LibraryParts,
     private val now: () -> Long = System::currentTimeMillis,
-) : CloudLibrary {
+) : CloudLibrary, ShareMaker {
     private val _state = MutableStateFlow<LibraryState>(LibraryState.Idle)
     override val state: StateFlow<LibraryState> = _state.asStateFlow()
 
@@ -142,7 +155,7 @@ class BucketLibrary(
     private val sizes = ConcurrentHashMap<String, Long>()
 
     /** [looked]: the session's first look at the phone (its library and the ledger), asked when it opened; "on this phone" questions wait for it. */
-    private class Session(val reader: CloudReader, val job: Job, val index: LibraryIndex, val thumbs: ThumbStore, val originals: CloudOriginals, val looked: Job) {
+    private class Session(val reader: CloudReader, val job: Job, val index: LibraryIndex, val thumbs: ThumbStore, val originals: CloudOriginals, val looked: Job, val share: ShareTools?) {
         /** The index holds a list to read names from (a read of this session, or the saved list). */
         @Volatile var primed = false
         val priming = Mutex()
@@ -210,7 +223,7 @@ class BucketLibrary(
                         Log.w(TAG, "session: the first look at the phone failed, ${e.javaClass.simpleName}")
                     }
                 }
-                Session(r, job, index, thumbs, parts.originals(r, ::sizeOf), looked).also { session = it }
+                Session(r, job, index, thumbs, parts.originals(r, ::sizeOf), looked, opened.share).also { session = it }
             }
         }
     }
@@ -377,6 +390,33 @@ class BucketLibrary(
         }
     }
 
+    // ------------------------------------------------------------------------------------------------------------- share links
+
+    override suspend fun entries(ids: List<String>): List<CloudEntry>? = withContext(Dispatchers.IO) {
+        val s = session() ?: return@withContext null
+        ids.mapNotNull { entryOf(s, it) }
+    }
+
+    override fun make(request: ShareRequest, service: ShareRegistrar?, failed: ShareRegistrationFailed?, progress: (Int, Int) -> Unit, stop: () -> Boolean): MadeLink {
+        val s = session() ?: whyNot().let { throw ShareFailed(it.first, it.second) }
+        val tools = s.share ?: throw ShareFailed(OpenWhy.CLOSED)
+        val creator = ShareCreator(s.reader, tools.writer, tools.signing, service, now, Rng::bytes)
+        val made = if (failed == null) creator.create(request, progress, stop) else creator.fallBack(failed, request, progress, stop)
+        // The link is made: a list that cannot take it leaves the link working and the sheet says so (Copy it now).
+        val listed = try {
+            val keys = s.reader.withMaster { CloudKeys(it) }
+            try {
+                parts.shareList(keys, s.reader.stamp)?.add(made.record) != null
+            } finally {
+                keys.wipe()
+            }
+        } catch (e: IOException) {
+            Log.w(TAG, "make: the link could not be listed, ${e.javaClass.simpleName}")
+            false
+        }
+        return MadeLink(made, listed)
+    }
+
     /** The date taken of [id] from the rows on screen; null when they do not name it or do not know it. */
     private fun takenOf(id: String): Long? {
         val rows = CloudViewerModel.rowsOf(_state.value) ?: return null
@@ -528,7 +568,7 @@ class PhoneLibraryParts(context: Context) : LibraryParts {
     private val app = context.applicationContext
 
     override fun open(scope: CoroutineScope): LibraryOpen = when (val made = CloudSession.reader(app, scope) { DeviceLink.now(app) }) {
-        is CloudSession.ReaderMade.Ready -> LibraryOpen.Ready(made.reader)
+        is CloudSession.ReaderMade.Ready -> LibraryOpen.Ready(made.reader, made.share)
         is CloudSession.ReaderMade.Cannot -> LibraryOpen.Cannot(made.why)
     }
 
@@ -549,6 +589,8 @@ class PhoneLibraryParts(context: Context) : LibraryParts {
     }
 
     override fun clearSavedCopies() = CloudCaches.clearSavedCopies(app)
+
+    override fun shareList(keys: CloudKeys, stamp: String): ShareList = ShareList(ShareStores.listFile(app), keys, stamp)
 
     companion object {
         /** The library's saved list of [stamp]'s destination (`no_backup/cloud-library`), measured against that folder's own free space. */

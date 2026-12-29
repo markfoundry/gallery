@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.WifiOff
@@ -111,6 +112,8 @@ fun CloudLibraryScreen(
     meteredAllowed: Boolean = false,
     // The tiles and the chip this visit showed last, for the first frame after the viewer.
     lastTiles: LastTiles? = null,
+    // Share link (docs/WEB_SHARING.md section 7) over the selection; null where links cannot be made.
+    sharing: ShareSheetParts? = null,
 ) {
     val scope = rememberCoroutineScope()
     val hostNow = rememberUpdatedState(host)
@@ -141,6 +144,8 @@ fun CloudLibraryScreen(
     var asking by remember { mutableStateOf<List<String>?>(null) }
     // The item whose Info a tile's TalkBack action opened, and whether it was private then.
     var info by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    // The ids a link is being made of (the share sheet reads them).
+    var sharingIds by remember { mutableStateOf<List<String>?>(null) }
     val restoreState by restore.state.collectAsStateWithLifecycle()
     val cardShown = restoreState.status != RestoreStatus.IDLE
     val card: @Composable () -> Unit = {
@@ -187,7 +192,10 @@ fun CloudLibraryScreen(
                 { asking = tiles.restorable(selection.ids) },
                 enabled = page.selectEnabled && count > 0,
             ),
-            actions = emptyList(),
+            // Only items in the bucket have a link: the same ones Restore takes (a row the last check found missing is left out).
+            actions = listOfNotNull(
+                sharing?.let { ToolbarAction(ShareWords.TITLE, Icons.Outlined.Link, { sharingIds = tiles.restorable(selection.ids) }, enabled = page.selectEnabled && count > 0) },
+            ),
         )
     }
 
@@ -381,6 +389,19 @@ fun CloudLibraryScreen(
                 selectMode = false
             },
         )
+    }
+    sharingIds?.let { ids ->
+        if (sharing != null) {
+            ShareSheet(
+                sharing, ids,
+                onDismiss = {
+                    sharingIds = null
+                    selection.clear()
+                    selectMode = false
+                },
+                onOpenBackup = nav.openBackup,
+            )
+        }
     }
     if (savedSheet) {
         SavedCopiesSheet(
