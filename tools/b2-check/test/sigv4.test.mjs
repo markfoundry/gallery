@@ -54,7 +54,7 @@ test('a path style presigned address with a space and a dotted bucket matches th
 });
 
 test('encoding keeps only unreserved characters, header values are trimmed, and a bad date or no host is refused', () => {
-  assert.equal(uriEncode('/a b/c$d/€', true), '/a%20b/c%24d/%E2%82%AC');
+  assert.equal(uriEncode('/a b/c$d/\u20ac', true), '/a%20b/c%24d/%E2%82%AC');
   assert.equal(uriEncode('a/b+c*='), 'a%2Fb%2Bc%2A%3D');
   const one = (v) => signHeaders({ ...base, method: 'GET', path: '/', headers: { Host: host, 'x-amz-meta-a': v } }).signature;
   assert.equal(one('  a   b '), one('a b'));

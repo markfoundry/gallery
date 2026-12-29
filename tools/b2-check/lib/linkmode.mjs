@@ -40,7 +40,12 @@ export async function saveLink({ env, env2, o, transport, now, random, io }) {
 /** `--probe-link`: one GET of the saved address; `learn(secrets)` teaches the redactor its signature and key id first. */
 export async function probeLink({ o, transport, uid, io, learn }) {
   const url = readSecretFile(o.probeLink, 'the --probe-link file', uid).split('\n')[0].trim();
-  const u = allowedUrl(url);
+  let u;
+  try {
+    u = allowedUrl(url);
+  } catch (e) {
+    throw new Refusal(`the --probe-link file: ${e.message}`);
+  }
   const sig = u.searchParams.get('X-Amz-Signature');
   if (!sig) throw new Refusal('the --probe-link file holds no presigned address');
   learn({ secrets: [sig], keyIds: [(u.searchParams.get('X-Amz-Credential') ?? '').split('/')[0]] });
