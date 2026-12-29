@@ -11,6 +11,7 @@ pub mod hash;
 pub mod index;
 pub mod json;
 pub mod keys;
+pub mod repo;
 pub mod share;
 pub mod sigv4;
 
@@ -25,7 +26,7 @@ pub enum Error {
     Damaged(&'static str),
     /// An AES-GCM tag that does not verify: a wrong key, a changed byte, a chunk out of place or cut.
     Tag,
-    /// Made by a newer version of the format (a manifest's `sv` above 1).
+    /// Made by a newer version of the format (a manifest's `sv` above 1, a marker's `gcb` above 2).
     Newer,
     /// A caller's mistake: an argument out of range, a stream of another length than promised.
     Refused(&'static str),
