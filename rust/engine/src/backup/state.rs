@@ -68,25 +68,9 @@ fn strings(o: &Value, key: &str) -> Option<Vec<String>> {
     }
 }
 
-/// A JSON string as Android's `JSONStringer` writes it: `"`, `\` and `/` escaped, the five short escapes, other controls as `\u00xx`.
+/// A JSON string as Android's `JSONStringer` writes it (`entry::quote`, shared with the entry codec).
 pub(crate) fn push_json_string(out: &mut String, s: &str) {
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' | '\\' | '/' => {
-                out.push('\\');
-                out.push(c);
-            }
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\u{c}' => out.push_str("\\f"),
-            c if u32::from(c) <= 0x1f => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
+    out.push_str(&crate::entry::quote(s));
 }
 
 fn push_strings(out: &mut String, items: &[String]) {
