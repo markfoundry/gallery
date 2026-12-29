@@ -569,8 +569,8 @@ internal const val STACK_TRAILING_FROM_SCALE = 1.5f
 internal fun stacksTrailing(fontScale: Float): Boolean = fontScale >= STACK_TRAILING_FROM_SCALE
 
 /** What a tap on the folder row and on the location row says it does (TalkBack: "double tap to ..."). */
-private const val SHOW_IN_FOLDER = "Show in folder"
-private const val SHOW_ON_MAP = "Show on map"
+internal const val SHOW_IN_FOLDER = "Show in folder"
+internal const val SHOW_ON_MAP = "Show on map"
 
 /** Tap ([clickLabel]: show in folder, show on map) and long press (copy) on a details row, or nothing. */
 @OptIn(ExperimentalFoundationApi::class)

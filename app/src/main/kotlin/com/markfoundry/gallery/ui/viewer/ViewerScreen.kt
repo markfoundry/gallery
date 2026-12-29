@@ -884,7 +884,8 @@ private fun ViewerContent(
                 onMoveToVault = { lift.photoChanging(current); actions.moveToVault(listOf(current)) }, // vault3
                 onAddToAlbum = albumHub?.let { hub -> { hub.addToAlbum(listOf(current)) } }, // albums3
                 onShowInFolder = onShowInFolder?.let { open -> { open(Albums.keyOf(current)) } },
-                onShowOnMap = onShowOnMap?.let { open ->
+                // Like Remove, not for an item in the trash (the map has none); offer() still refuses it.
+                onShowOnMap = onShowOnMap?.takeIf { current.expiresSec <= 0 }?.let { open ->
                     { lat, lon ->
                         // The map leaves hidden albums, blurred folders and Trash off: the row says so instead of going there.
                         val hidden = OrganizeStores.albumPrefs(context).flow.value.hidden
