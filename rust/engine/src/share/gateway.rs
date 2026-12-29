@@ -72,7 +72,8 @@ pub struct ShareGateway {
     pub transport: Arc<dyn Transport>,
     pub consent: Arc<dyn ShareConsent>,
     pub claim: Arc<dyn ClaimSource>,
-    pub user_agent: String,
+    /// The host's fixed `User-Agent`; `None` when its transport sets its own.
+    pub user_agent: Option<String>,
 }
 
 impl ShareDoor for ShareGateway {
@@ -92,7 +93,9 @@ impl ShareDoor for ShareGateway {
         if body.is_some() {
             headers.push(Header::new("Content-Type", JSON));
         }
-        headers.push(Header::new("User-Agent", &self.user_agent));
+        if let Some(ua) = &self.user_agent {
+            headers.push(Header::new("User-Agent", ua));
+        }
         let r = self.transport.send(HttpRequest { method, url: self.policy.url(&path), headers, body })?;
         if (300..=399).contains(&r.status) {
             return Err(NetError::HttpStatus { code: r.status });

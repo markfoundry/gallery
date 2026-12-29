@@ -7,9 +7,9 @@
 //! `LinkFiles` holds the work with the destination's id and master key passed in, so it is tested before S1's `target_id` and
 //! S2's `CloudSecrets` land; `ShareLinks` only finds those two and delegates.
 
-use crate::ports::{Log, Method, NetError, PortError, Rng, ShareAnswer, ShareDoor, ShareDoors, Store};
+use crate::ports::{Log, PortError, Rng, ShareDoors, Store};
 use crate::repository::Repository;
-use crate::share::gateway::allowed;
+use crate::share::gateway::{ClaimSource, ShareConsent, ShareGateway, SharePolicy};
 use crate::share::list::{self, ListSeal, ShareList};
 use crate::share::registrar::ServiceRegistrar;
 use crate::share::site::{ShareSite, ShareSiteStore};
@@ -26,35 +26,22 @@ pub struct LinkFiles {
     pub seal: Arc<dyn ListSeal>,
 }
 
-/// The host's door with the site's rules in front of it: one of the four owner calls, and the site's consent for this very host
-/// read again before every request, so withdrawing it stops the next one.
-struct SiteDoor {
-    inner: Arc<dyn ShareDoor>,
+/// The site's consent and claim, read again from the sealed file for every request: withdrawing the consent, removing the claim
+/// or changing the host stops the very next one.
+struct SiteNow {
     sites: Arc<ShareSiteStore>,
     target_id: String,
 }
 
-impl ShareDoor for SiteDoor {
-    fn host(&self) -> String {
-        self.inner.host()
+impl ShareConsent for SiteNow {
+    fn allows(&self, host: &str) -> bool {
+        self.sites.load(&self.target_id).is_some_and(|s| s.consents(host))
     }
+}
 
-    fn send(&self, method: Method, path: String, body: Option<Vec<u8>>) -> Result<ShareAnswer, NetError> {
-        if !allowed(method, &path, body.as_deref()) {
-            return Err(NetError::BadUrl);
-        }
-        let site = self.sites.load(&self.target_id);
-        if !site.as_ref().is_some_and(|s| s.consents(&self.inner.host())) {
-            return Err(NetError::ConsentRequired);
-        }
-        if !site.is_some_and(|s| s.has_claim()) {
-            return Err(NetError::BadRequestHeader { header: crate::share::gateway::OWNER_HEADER.to_owned() });
-        }
-        self.inner.send(method, path, body)
-    }
-
-    fn cancel(&self) {
-        self.inner.cancel();
+impl ClaimSource for SiteNow {
+    fn claim(&self) -> Option<Zeroizing<String>> {
+        self.sites.load(&self.target_id)?.claim_text()
     }
 }
 
@@ -92,14 +79,18 @@ impl LinkFiles {
     }
 
     /// A new registrar for one operation on the share service of the site saved now (its stop ends it for good), over a door of
-    /// its own. `None` when there is no site, it has no claim, or the host may not use its address.
+    /// its own: the engine's gateway over the host's connection. `None` when there is no site, it has no claim, or the host may
+    /// not use its address.
     pub fn service(&self, target_id: &str, doors: &dyn ShareDoors) -> Option<ServiceRegistrar> {
         let saved = self.sites.load(target_id)?;
         if !saved.has_claim() {
             return None;
         }
-        let inner = doors.open(saved.host())?;
-        let door = SiteDoor { inner, sites: self.sites.clone(), target_id: target_id.to_owned() };
+        let host = saved.host();
+        let policy = SharePolicy::for_site(&host)?;
+        let transport = doors.open(host)?;
+        let now = Arc::new(SiteNow { sites: self.sites.clone(), target_id: target_id.to_owned() });
+        let door = ShareGateway { policy, transport, consent: now.clone(), claim: now, user_agent: None };
         Some(ServiceRegistrar::new(Arc::new(door), self.log.clone()))
     }
 

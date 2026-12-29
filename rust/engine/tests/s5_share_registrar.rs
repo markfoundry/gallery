@@ -200,7 +200,7 @@ fn gate() -> Gate {
     let transport = Arc::new(FakeTransport::default());
     let consent = Arc::new(Switch(AtomicBool::new(true)));
     let held = Arc::new(Held(Mutex::new(Some(claim(3)))));
-    let door = ShareGateway { policy: SharePolicy::for_site("share.example").unwrap(), transport: transport.clone(), consent: consent.clone(), claim: held.clone(), user_agent: "Gallery/1".to_owned() };
+    let door = ShareGateway { policy: SharePolicy::for_site("share.example").unwrap(), transport: transport.clone(), consent: consent.clone(), claim: held.clone(), user_agent: Some("Gallery/1".to_owned()) };
     Gate { transport, consent, held, door }
 }
 

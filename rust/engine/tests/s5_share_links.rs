@@ -3,8 +3,8 @@
 //! live count, and the forget that takes both files. Claims are built at runtime.
 
 use gcb_core::share::Tier;
-use gcb_engine::ports::{Method, ShareDoor, ShareDoors, Store};
-use gcb_engine::share::fakes::{FakeDoor, HashSeal};
+use gcb_engine::ports::{HttpRequest, Method, NetError, Response, ShareDoors, Store, Transport};
+use gcb_engine::share::fakes::HashSeal;
 use gcb_engine::share::link::ShareId;
 use gcb_engine::share::links::LinkFiles;
 use gcb_engine::share::list::{self, ShareRecord};
@@ -27,16 +27,31 @@ fn files() -> (Arc<MemStore>, LinkFiles) {
     (keep, f)
 }
 
+/// The host's socket: answers 204 and keeps what it was sent.
+#[derive(Default)]
+struct Wire {
+    sent: Mutex<Vec<HttpRequest>>,
+}
+
+impl Transport for Wire {
+    fn send(&self, request: HttpRequest) -> Result<Response, NetError> {
+        self.sent.lock().unwrap().push(request);
+        Ok(Response { status: 204, ..Response::default() })
+    }
+
+    fn cancel_all(&self) {}
+}
+
 #[derive(Default)]
 struct Doors {
     asked: Mutex<Vec<String>>,
-    door: Mutex<Option<Arc<FakeDoor>>>,
+    wire: Mutex<Option<Arc<Wire>>>,
 }
 
 impl ShareDoors for Doors {
-    fn open(&self, host: String) -> Option<Arc<dyn ShareDoor>> {
+    fn open(&self, host: String) -> Option<Arc<dyn Transport>> {
         self.asked.lock().unwrap().push(host);
-        self.door.lock().unwrap().clone().map(|d| d as Arc<dyn ShareDoor>)
+        self.wire.lock().unwrap().clone().map(|w| w as Arc<dyn Transport>)
     }
 }
 
@@ -78,9 +93,8 @@ fn the_service_goes_through_a_door_of_its_own_only_with_a_claim_and_the_sites_co
     f.save_site(&ShareSite::new("https://share.example", Some(&mine), "share.example", TARGET).unwrap()).unwrap();
     assert!(f.service(TARGET, &doors).is_none(), "the host may not use that address");
     assert_eq!(doors.asked.lock().unwrap().clone(), vec!["share.example".to_owned()]);
-    let door = Arc::new(FakeDoor::new("share.example"));
-    door.answer(204, "").answer(204, "");
-    *doors.door.lock().unwrap() = Some(door.clone());
+    let wire = Arc::new(Wire::default());
+    *doors.wire.lock().unwrap() = Some(wire.clone());
     let r = f.service(TARGET, &doors).unwrap();
     let id = ShareId::parse(&"ab".repeat(16)).unwrap();
     r.cancel(&id).unwrap();
@@ -90,8 +104,10 @@ fn the_service_goes_through_a_door_of_its_own_only_with_a_claim_and_the_sites_co
     assert_eq!(r.cancel(&id), Err(ServiceWhy::NotAllowed));
     f.save_site(&site.with_consent(true).with_claim(None).unwrap()).unwrap();
     assert_eq!(r.cancel(&id), Err(ServiceWhy::NoClaim), "a removed claim stops the next request");
-    assert_eq!(door.sent().len(), 1);
-    assert_eq!(door.sent()[0].method, Method::Delete);
+    let sent = wire.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1, "nothing reached the socket without consent or a claim");
+    assert_eq!((sent[0].method, sent[0].url.as_str()), (Method::Delete, format!("https://share.example/api/owner/shares/{}", id.hex()).as_str()));
+    assert!(sent[0].headers.iter().any(|h| h.name == "X-Gallery-Owner" && h.value == mine), "the claim read from the site, in its header only");
     f.forget();
     assert!(keep.get(site::FILE).is_none() && f.site(TARGET).is_none(), "the site goes with Stop using");
     assert_eq!(r.cancel(&id), Err(ServiceWhy::NotAllowed));
