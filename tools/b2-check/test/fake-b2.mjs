@@ -109,7 +109,7 @@ export class FakeB2 {
   versionsXml(prefix, q) {
     const all = [];
     for (const [k, vs] of [...this.names].filter(([k]) => k.startsWith(prefix)).sort()) for (const v of [...vs].reverse()) all.push({ k, v });
-    if (this.faults.has('foreign-version')) all.push({ k: 'photos/keep.jpg', v: { id: 'keep-1', marker: false } });
+    if (this.faults.has('foreign-version')) for (const k of ['photos/keep.jpg', `${prefix}../photos/keep.jpg`, `${prefix}./x`]) all.push({ k, v: { id: 'keep-1', marker: false } });
     const at = q.has('key-marker') ? all.findIndex((x) => x.k === q.get('key-marker') && x.v.id === q.get('version-id-marker')) + 1 : 0;
     const page = all.slice(at, at + (this.versionPage ?? 1000));
     const more = at + page.length < all.length;

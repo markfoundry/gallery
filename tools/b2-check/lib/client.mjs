@@ -14,6 +14,10 @@ export const MAX_UPLOAD = 12 * 1024 * 1024;
 /** What a check prefix looks like; anything else is never used for a write or a delete. */
 export const PREFIX_RULE = /^check-[0-9a-f]{12}\/$/;
 
+/** True when `key` is a name under `prefix` that no address can move out of it (no `.` or `..` segment, no empty one). */
+export const insidePrefix = (prefix, key) =>
+  typeof key === 'string' && key.startsWith(prefix) && key.length > prefix.length && !key.slice(prefix.length).split('/').some((s) => s === '' || s === '.' || s === '..');
+
 /**
  * A client for `env` that may touch only `prefix`. `transport` sends, `now()` is the signing clock (ms), `signal` stops it.
  * Each call answers `{ status, headers, body, ms, date }`, `date` being the wall-clock midpoint of the call.
@@ -24,7 +28,7 @@ export function makeClient({ env, prefix, transport, now = Date.now, signal = nu
 
   const guard = ({ method, key, query, rootRead }) => {
     if (key !== null) {
-      if (typeof key !== 'string' || !key.startsWith(prefix) || key.length === prefix.length) throw new GuardError('refused: a name outside the check prefix');
+      if (!insidePrefix(prefix, key)) throw new GuardError('refused: a name outside the check prefix');
       return;
     }
     if (method !== 'GET') throw new GuardError('refused: a bucket-level write');
@@ -57,6 +61,7 @@ export function makeClient({ env, prefix, transport, now = Date.now, signal = nu
     const path = key === null ? `/${env.bucket}` : `/${env.bucket}/${key}`;
     const qs = canonicalQuery(query);
     const url = `https://${env.endpoint}${uriEncode(path, true)}${qs ? `?${qs}` : ''}`;
+    if (new URL(url).pathname !== uriEncode(path, true)) throw new GuardError('refused: a name the address would change');
     const base = { host: env.endpoint, ...headers };
     const signed = auth === 'none' ? base : signHeaders({ keyId: env.keyId, secret: env.secret, region: env.region, method, path, query, headers: base, payloadHash: payloadHash ?? sha256Hex(body ?? ''), date: amzDate(now()) }).headers;
     return send({ method, url, headers: { ...signed, ...unsigned }, body });

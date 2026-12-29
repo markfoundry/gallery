@@ -2,6 +2,7 @@
 // marker under the check prefix, then prove from the listings that nothing is left. A name a listing gives that is outside the
 // prefix is left alone and counted; the client refuses it too.
 
+import { insidePrefix } from '../client.mjs';
 import { blocks, first } from '../xml.mjs';
 import { codeOf, finding } from './common.mjs';
 import { listVersions } from './misc.mjs';
@@ -15,7 +16,7 @@ async function openUploads(client, prefix) {
 export async function cleanup(client) {
   const prefix = client.prefix;
   const f = finding();
-  const mine = (i) => typeof i.key === 'string' && i.key.startsWith(prefix) && i.key.length > prefix.length;
+  const mine = (i) => insidePrefix(prefix, i.key);
   let foreign = 0;
   let denied = null;
   for (let round = 0; round < 3; round++) {
