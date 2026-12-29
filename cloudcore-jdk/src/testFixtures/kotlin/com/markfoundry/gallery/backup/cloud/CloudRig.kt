@@ -29,7 +29,7 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
     val targetId: String get() = com.markfoundry.gallery.backup.BackupTargetIds.cloud("127.0.0.1", server.bucket, prefix)
 
     /**
-     * A read-only session of this bucket, made as `CloudSession.reader` makes one: every client with a transport of its own (a cancel is for good, and
+     * A read-only session of this bucket, made as `Repository.reader` makes one: every client with a transport of its own (a cancel is for good, and
      * must not end the rig's other clients) and the tries the reader asks for, and **copies** of the keys and the code (the reader wipes its own).
      */
     fun reader(

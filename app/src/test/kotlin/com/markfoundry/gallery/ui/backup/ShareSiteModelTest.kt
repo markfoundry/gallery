@@ -1,11 +1,14 @@
 package com.markfoundry.gallery.ui.backup
 
+import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
 import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
 import com.markfoundry.gallery.backup.cloud.share.ShareSite
+import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.net.FakeShareService
 import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.ShareGateway
+import com.markfoundry.gallery.vault.FakeDeviceKey
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,7 +19,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /**
  * The share site page's rules (docs/WEB_SHARING.md section 7): the address is the site's own origin and a token has the service's shape; nothing is
@@ -56,6 +61,27 @@ class ShareSiteModelTest {
     private fun ShareSite.copy() = ShareSite(viewer, tokenText(), consentHost, targetId)
 
     private fun model(parts: Parts) = ShareSiteModel(parts, scope, Dispatchers.Unconfined).also { it.load() }
+
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test
+    fun thePhonesPartsGiveTheSiteAndTheServiceOfTheDestinationAskedOnly() {
+        // The phone's parts over the app's repository, with doors to the fake service. A page that read the destination before another was
+        // set up asks for the old one: it gets neither the new destination's site nor its service.
+        val config = CloudConfig(host = "s3.example.com", region = "r1", bucket = "photos", prefix = "phone", consentHost = "s3.example.com", consentBucket = "photos")
+        val links = CloudSession.repository({ config }, tmp.newFolder(), tmp.newFolder(), FakeDeviceKey()).links { h, c, t ->
+            ShareGateway(LoopbackNet.sharePolicy("127.0.0.1", service.port), LoopbackNet.transport(), { c.allows(h) }, t, FakeShareService.AGENT)
+        }
+        val parts = siteParts({ links }) { CloudSession.destinationOf(config)?.targetId }
+        val now = checkNotNull(parts.targetId())
+        parts.save(ShareSite("https://viewer.example", owner, "viewer.example", now))
+        val before = "cloud:s3.example.com/old/phone/"
+        assertNull("another destination's site", parts.load(before))
+        assertNull("another destination's service", parts.registrar(before))
+        assertEquals(owner, parts.load(now)?.tokenText())
+        checkNotNull(parts.registrar(now)).ping()
+        assertEquals(1, service.requests.size)
+    }
 
     @Test
     fun theAddressIsTheSitesOwnOriginAndATokenHasTheServicesShape() {

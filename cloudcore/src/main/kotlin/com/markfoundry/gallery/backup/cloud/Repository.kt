@@ -6,10 +6,16 @@ import com.markfoundry.gallery.backup.cloud.library.LibraryContents
 import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.SegmentCache
+import com.markfoundry.gallery.backup.cloud.share.ShareSigning
+import com.markfoundry.gallery.backup.cloud.share.ShareTools
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketCredentials
+import com.markfoundry.gallery.net.BucketDoor
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 
 /** What a run needs of the device besides the bucket: thumbnails, the private-folder rule, and the network now (for its read of the list). */
 class BackupParts(val thumbnails: ThumbnailMaker, val isPrivate: (BackupSource) -> Boolean, val link: () -> Link)
@@ -43,6 +49,10 @@ class Repository internal constructor(
             saved?.wipe()
         }
     }
+
+    // ---- the links this device made and the share site
+    /** The list of links and the share site of the destination, with [doors] to the share service. Holds no key, as this does not. */
+    fun links(doors: ShareDoors): ShareLinks = ShareLinks(host, destination, load, doors)
 
     /** The stamp the device's records of this key and place carry, or null when nothing could start from what is saved. */
     fun stamp(): String? {
@@ -144,6 +154,71 @@ class Repository internal constructor(
     /** A client of [to] over a new door of its own, so a cancel closes only its connections; null when the host may not reach [to]. */
     private fun client(to: Destination, access: () -> BucketCredentials, stop: () -> Boolean, maxTries: Int = 5): S3Client? =
         host.doors.open(to, access)?.let { S3Client(it, to.prefix, stop, maxTries = maxTries, log = host.log) }
+
+    // ---- stage C: the read-only session of the screens and the restore (not host API: LibraryVisit and RestoreJob open it; internal in stage F)
+
+    sealed interface Reader {
+        /** [share]: what links are made with over this session (docs/WEB_SHARING.md section 7), from the same saved secrets. */
+        class Ready(val reader: CloudReader, val share: ShareTools) : Reader
+        class Cannot(val why: CloudWhy) : Reader
+    }
+
+    /**
+     * A read-only session of the destination for a screen (the cloud library, the viewer) or the restore job: the reasons not to start of a run
+     * ([whyNot], then no door to that place), its own clients with [CloudReader.INTERACTIVE_TRIES] tries per request, each over a new door of its own,
+     * and [link] for the network rule. It is **closed when [scope] ends** (the open connection closes and the keys are wiped). Nothing it loaded
+     * outlives a reason or a throw. Reads the saved files: off the main thread.
+     */
+    fun reader(scope: CoroutineScope, link: () -> Link): Reader {
+        val job = requireNotNull(scope.coroutineContext[Job]) { "a reader is closed with its scope, which needs a Job" }
+        val to = destination()
+        val saved = load()
+        // The session's own client is made with the reader: its door is opened first, so a place the host may not reach is a reason and not a throw.
+        val first = AtomicReference<BucketDoor?>(null)
+        var keys: CloudKeys? = null
+        var made: CloudReader? = null
+        try {
+            whyNot(to, host.consent, saved)?.let {
+                saved?.wipe()
+                return Reader.Cannot(it)
+            }
+            checkNotNull(to)
+            checkNotNull(saved)
+            val access = BucketCredentials(saved.keyId, saved.secret)
+            first.set(host.doors.open(to) { access } ?: run {
+                saved.wipe()
+                return Reader.Cannot(CloudWhy.WRONG_ENDPOINT)
+            })
+            keys = CloudKeys(saved.master)
+            saved.master.fill(0) // CloudKeys holds its own copy
+            val stamp = keys.stamp(to.targetId)
+            val reader = CloudReader(
+                makeClient = { stop, tries -> S3Client(first.getAndSet(null) ?: checkNotNull(host.doors.open(to) { access }), to.prefix, stop, maxTries = tries, log = host.log) },
+                keys = keys, code = saved.code, stamp = stamp, targetId = to.targetId, link = link,
+                lostIds = CloudState(File(host.keep, RepoFiles.STATE), stamp).lostIds(),
+                log = host.log,
+            )
+            made = reader
+            reader.closeWith(job)
+            // A link's one write (the manifest) goes through a client of its own that ends with the session. A destination's host has no port
+            // (BucketEndpoint), so it is the Host header the door sends and the one a link's addresses are signed for.
+            val share = ShareTools(
+                writer = { name, bytes -> checkNotNull(client(to, { access }, { reader.closed }, maxTries = CloudReader.INTERACTIVE_TRIES)).put(name, bytes) },
+                signing = ShareSigning(access, to.region, to.host, to.bucket, to.prefix),
+            )
+            return Reader.Ready(reader, share)
+        } catch (t: Throwable) {
+            // The session's close ends its clients and wipes its keys and code; before there is one, each piece is given up here.
+            if (made != null) {
+                made.close()
+            } else {
+                saved?.wipe()
+                keys?.wipe()
+                first.getAndSet(null)?.cancel()
+            }
+            throw t
+        }
+    }
 
     companion object {
         /**
