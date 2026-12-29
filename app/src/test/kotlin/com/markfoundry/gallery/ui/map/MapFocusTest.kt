@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.map
 
 import androidx.compose.ui.unit.Density
+import com.markfoundry.gallery.data.LocationTable
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.testItem
@@ -33,7 +34,7 @@ class MapFocusTest {
 
     @Test
     fun aPlaceIsARouteThatReadsBackAsTheSamePlace() {
-        for ((lat, lon) in listOf(delhi, -33.8688 to 151.2093, 0.0 to 0.0, 90.0 to 180.0, -90.0 to -180.0, 0.00001 to -0.00002, 64.1466 to -21.9426)) {
+        for ((lat, lon) in listOf(delhi, -33.8688 to 151.2093, 0.0 to 0.5, 90.0 to 180.0, -90.0 to -180.0, 0.00001 to -0.00002, 64.1466 to -21.9426)) {
             val at = MapFocus.of(lat, lon)!!
             val path = at.path()
             assertTrue(path, path.matches(Regex("""map/at/-?[0-9.E-]+/-?[0-9.E-]+""")))
@@ -49,8 +50,9 @@ class MapFocusTest {
     }
 
     @Test
-    fun whatIsNotAPlaceIsNotAnRoute() {
-        for ((lat, lon) in listOf(Double.NaN to 0.0, 0.0 to Double.NaN, Double.POSITIVE_INFINITY to 0.0, 0.0 to Double.NEGATIVE_INFINITY, 90.1 to 0.0, -90.1 to 0.0, 0.0 to 180.1, 0.0 to -180.1, 1e9 to 1e9)) {
+    fun whatIsNotAPlaceHasNoFocus() {
+        // 0,0 is what many apps write for "no fix" (MediaFormat.validLocation), so it is not a place to open the map on either.
+        for ((lat, lon) in listOf(0.0 to 0.0, Double.NaN to 0.0, 0.0 to Double.NaN, Double.POSITIVE_INFINITY to 0.0, 0.0 to Double.NEGATIVE_INFINITY, 90.1 to 0.0, -90.1 to 0.0, 0.0 to 180.1, 0.0 to -180.1, 1e9 to 1e9)) {
             assertNull("$lat, $lon", MapFocus.of(lat, lon))
         }
     }
@@ -64,6 +66,8 @@ class MapFocusTest {
         assertNull(MapFocus.parse("NaN", "0"))
         assertNull(MapFocus.parse("91", "0"))
         assertNull(MapFocus.parse("0", "181"))
+        assertNull(MapFocus.parse("0", "0"))
+        assertNull(MapFocus.parse("0.0", "-0.0"))
         assertNull(MapFocus.parse("1,5", "2,5"))
         assertEquals(MapFocus(-12.5f, 77.25f), MapFocus.parse("-12.5", "77.25"))
     }
@@ -100,15 +104,24 @@ class MapFocusTest {
     }
 
     @Test
-    fun theRowAndTheMapAgreeOnWhatIsLeftOff() {
+    fun theRowGoesWhereverTheMapHasTheDot() {
+        // The map is built the way the screen builds it (rememberMapData); the row offers the place exactly when the dot is there.
+        MapHub.reset()
         val hidden = setOf("Pictures/Private/")
         val folders = PrivateFolders(keys = setOf("Pictures/Diary/"))
-        val left = MapHub.hiddenFor(hidden, folders)
-        for (path in listOf("DCIM/Camera/", "Pictures/Private/", "Pictures/Diary/", "Download/")) {
-            val item = inFolder(testItem(5), path)
-            val offered = MapFocus.offer(item, delhi.first, delhi.second, hidden, folders) is MapFocus.Offer.Open
-            assertEquals(path, path !in left, offered)
+        val paths = listOf("DCIM/Camera/", "Pictures/Private/", "Pictures/Diary/", "Download/")
+        val items = paths.mapIndexed { i, path -> inFolder(testItem(i + 10L, modifiedSec = 10), path) }
+        val table = LocationTable.of(items.associate { it.id to LocationTable.Entry(10, delhi.first.toFloat(), delhi.second.toFloat()) })
+        for (shown in listOf(folders, folders.reveal(true))) {
+            val data = MapHub.build(items, MapHub.hiddenFor(hidden, shown), table, canRead = true, previous = null)
+            val onTheMap = data.points.ids.toSet()
+            assertEquals(if (shown.revealed) 3 else 2, onTheMap.size)
+            for (item in items) {
+                val offered = MapFocus.offer(item, delhi.first, delhi.second, hidden, shown) is MapFocus.Offer.Open
+                assertEquals("${item.relativePath} revealed ${shown.revealed}", item.id in onTheMap, offered)
+            }
         }
+        MapHub.reset()
     }
 
     @Test
@@ -127,7 +140,7 @@ class MapFocusTest {
     fun theWordsAreShortAndPlain() {
         for (say in listOf(MapFocus.IN_TRASH, MapFocus.LEFT_OFF, MapFocus.NOT_A_PLACE)) {
             assertTrue(say, say.length < 60)
-            assertFalse(say, say.contains('—') || say.contains('–'))
+            assertFalse(say, say.contains('\u2014') || say.contains('\u2013'))
         }
     }
 
