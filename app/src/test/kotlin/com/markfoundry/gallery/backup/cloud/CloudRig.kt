@@ -72,9 +72,11 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         s3: S3Client = s3(),
         keys: CloudKeys = this.keys,
         adoptAtMost: Int = 500,
+        /** Files uploaded at once: one, as before parallel uploads, unless a test asks for more. */
+        uploads: Int = 1,
     ): BucketBackupTarget {
         val state = state()
-        return BucketBackupTarget(s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery, adoptAtMost)
+        return BucketBackupTarget(s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery, adoptAtMost, uploads)
     }
 
     override fun close() = server.close()
@@ -108,6 +110,40 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
     fun indexEntries(): List<CloudEntry> = index().readAll()
 
     fun segments(): List<String> = server.objects.keys.filter { it.startsWith(prefix + "x/") }.sorted()
+
+    /** Every entry of every segment as written, not merged: an id twice is there twice. */
+    fun segmentEntries(): List<CloudEntry> = segments().flatMap { key ->
+        val id = CloudIndex.segmentId(key.removePrefix(prefix + "x/"))!!
+        CloudEntry.parseSegment(CloudSeal.open(master, CloudFormat.KIND_INDEX, id, objectBytes(key.removePrefix(prefix))))!!.entries
+    }
+
+    /** What the journal on the phone holds now, read the way [CloudIndex] reads it (a record that does not open is passed over). Safe while another thread appends. */
+    fun journalEntries(): List<CloudEntry> {
+        val bytes = if (journal.isFile) journal.readBytes() else return emptyList()
+        val key = keys.journal()
+        val ad = "gcb1/journal/".toByteArray()
+        val out = ArrayList<CloudEntry>()
+        var at = 0
+        while (at + 4 <= bytes.size) {
+            val n = java.nio.ByteBuffer.wrap(bytes, at, 4).int
+            val plain = if (n in 1..64 * 1024 && at + 4 + n <= bytes.size) {
+                try {
+                    com.markfoundry.gallery.vault.Gcm.open(key, bytes.copyOfRange(at + 4, at + 4 + n), ad)
+                } catch (_: java.security.GeneralSecurityException) {
+                    null
+                }
+            } else {
+                null
+            }
+            if (plain == null) {
+                at++
+                continue
+            }
+            CloudEntry.fromJson(String(plain, Charsets.UTF_8))?.let(out::add)
+            at += 4 + n
+        }
+        return out
+    }
 
     fun objectKeys(): List<String> = server.objects.keys.filter { it.startsWith(prefix + "o/") }.sorted()
 }

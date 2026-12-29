@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.KeyedTarget
 import com.markfoundry.gallery.backup.TargetEntry
 import com.markfoundry.gallery.backup.TargetFile
 import com.markfoundry.gallery.backup.TargetFileTooBig
+import com.markfoundry.gallery.backup.UploadSlots
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.SigV4
@@ -27,10 +28,11 @@ class CloudDestination(val host: String, val bucket: String, val prefix: String)
 
 /**
  * A backup destination in an S3-compatible bucket, behind [com.markfoundry.gallery.backup.BackupTarget]
- * (docs/CLOUD_BACKUP.md): each file is encrypted on the phone as it streams out, uploaded in parts (one buffered at a time),
+ * (docs/CLOUD_BACKUP.md): each file is encrypted on the phone as it streams out, uploaded in parts (one buffered per upload),
  * given an id worked out from its key, size and modified time, and listed in the encrypted index. It never deletes anything
  * from the bucket. A bucket that cannot be used ends the run ([CloudUnavailable], [CloudFull]); a file that fails alone
- * fails alone.
+ * fails alone. Up to [uploads] files are uploaded at once (13.11): every upload has its own key, stream and part buffer, and
+ * what they share (the client, the index, the state, [lostIds]) is safe to use from several threads.
  */
 class BucketBackupTarget(
     private val s3: S3Client,
@@ -46,6 +48,8 @@ class BucketBackupTarget(
     private val flushEvery: Int = CloudIndex.FLUSH_EVERY,
     /** Objects no entry names that one check adopts at most; the check is not marked done while more are left. */
     private val adoptAtMost: Int = MAX_ADOPTED,
+    /** Files uploaded at once (13.11); the cloud destination's choice, read when the run starts. */
+    uploads: Int = 1,
 ) : KeyedTarget {
     override val id: String = BackupTargetIds.cloud(destination.host, destination.bucket, destination.prefix)
 
@@ -62,15 +66,37 @@ class BucketBackupTarget(
 
     override fun delete(dir: List<String>, name: String): Boolean = false
 
+    override val uploadsAtOnce: Int = uploads.coerceIn(1, UploadSlots.MAX)
+
+    /** The parts of the uploads in flight: [MIN_PART] each for every file under about 75 GB (13.11). */
+    override val uploadMemoryBudget: Long = uploadsAtOnce.toLong() * MIN_PART
+
+    /** The part buffer one upload of [source] holds; a file too big for its parts holds none (it is refused before it reads a byte). */
+    override fun uploadMemory(source: BackupSource): Long =
+        partSize(CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, source.sizeBytes)).takeIf { it <= MAX_PART }?.toLong() ?: 0L
+
+    override fun halt(on: Boolean) = s3.halt(on)
+
     /** Ids and sizes found by one listing of `o/` (a reconcile, or a first run with no ledger row at all): answers "already there" without one request per file. */
-    private var listing: Map<String, Long>? = null
-    private var partBuffer = ByteArray(0)
+    @Volatile private var listing: Map<String, Long>? = null
+
+    /** Part buffers of [MIN_PART] that uploads gave back, for the next ones: never more than run at once. Guarded by itself. */
+    private val spareParts = ArrayDeque<ByteArray>()
+
+    private fun takePart(capacity: Int): ByteArray =
+        if (capacity > MIN_PART) ByteArray(capacity) else synchronized(spareParts) { spareParts.removeFirstOrNull() } ?: ByteArray(MIN_PART)
+
+    private fun giveBack(buffer: ByteArray) {
+        // A larger part (a file over about 75 GB) goes with its file: holding 64 MiB for the rest of the run is not worth a later allocation.
+        if (buffer.size != MIN_PART) return
+        synchronized(spareParts) { if (spareParts.size < uploadsAtOnce) spareParts.addLast(buffer) }
+    }
 
     /**
      * Ids the index lists whose object is missing or the wrong length, and not written again by this run. What the last check found stays
-     * here from the start, so a run that ends before it checks (a stop, a hold) neither forgets it nor says "nothing is lost".
+     * here from the start, so a run that ends before it checks (a stop, a hold) neither forgets it nor says "nothing is lost". Uploads at once remove from it.
      */
-    private val lostIds = HashSet<String>(state.lostIds())
+    private val lostIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply { addAll(state.lostIds()) }
 
     /** Index segments that cannot be read, or numbers no segment carries: files may be missing from the list with them. */
     private var damagedSegments = state.damagedSegments()
@@ -384,13 +410,19 @@ class BucketBackupTarget(
         private val etags = ArrayList<Pair<Int, String>>()
         private var filled = 0
         private var closed = false
-        private val buf: ByteArray
+
+        /** This upload's own part buffer, taken at the first byte and given back when the file is done with ([release]). */
+        private var held: ByteArray? = null
+        private val buf: ByteArray get() = held ?: takePart(capacity).also { held = it }
+
+        private fun release() {
+            held?.let(::giveBack)
+            held = null
+        }
 
         private val sealing: SealingOutputStream
 
         init {
-            if (partBuffer.size < capacity) partBuffer = ByteArray(maxOf(capacity, MIN_PART))
-            buf = partBuffer
             val master = keys.master()
             val fresh = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
             val block = try {
@@ -476,6 +508,7 @@ class BucketBackupTarget(
                     state.remove(objectName, upload)
                 }
                 closed = true
+                release()
                 val head = s3.head(objectName)
                 if (head == null || head.length != total) throw IOException("the stored object is not the length it should be")
                 index.add(entry.copy(sha256 = CloudKeys.hex(sha.digest()), atMs = now()))
@@ -495,6 +528,7 @@ class BucketBackupTarget(
                 }
             }
             closed = true
+            release()
             // The file's own key and the chunk that was held in memory are zeroed, and nothing more is sealed with them.
             sealing.close()
         }
@@ -562,6 +596,9 @@ class BucketBackupTarget(
 
     companion object {
         const val MIN_PART = 8 * 1024 * 1024
+
+        /** Files a run uploads at once unless the destination says otherwise (13.11). */
+        const val DEFAULT_UPLOADS = 3
         const val MAX_PARTS = 9000
         const val MAX_PART = 64 * 1024 * 1024
         private const val BREAKER = 3

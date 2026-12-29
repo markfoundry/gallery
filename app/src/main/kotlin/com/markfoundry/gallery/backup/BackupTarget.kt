@@ -107,7 +107,8 @@ interface TargetFile {
  * A target that names each file by what it is, not by a folder and a name: a bucket files a photo under an id worked out from
  * the file's key, size and modified time ([com.markfoundry.gallery.backup.cloud.BucketBackupTarget]). The engine then does not
  * list folders or claim names for it: it asks [alreadyHas] (a lookup by id) for a file the ledger has no row for, hands the
- * source to [startFile] and records [pathFor] in the ledger. Everything else of a run is the same as for a drive.
+ * source to [startFile] and records [pathFor] in the ledger, and it may upload [uploadsAtOnce] files at once ([KeyedUploads]): [alreadyHas],
+ * [startFile] and the [TargetFile]s it makes are then called from several threads, one file each. Everything else of a run is the same as for a drive.
  */
 interface KeyedTarget : BackupTarget {
     /** Starts the upload of [source]; the target works out the id. Throws [TargetFileTooBig] for a file its parts cannot hold. */
@@ -158,6 +159,21 @@ interface KeyedTarget : BackupTarget {
 
     /** The worker is done with this target for good: it zeroes the keys it holds. The target is not used again. Must not throw. */
     fun release() {}
+
+    /** Files the engine may upload at once ([KeyedUploads]); 1: one at a time. Never more than [UploadSlots.MAX]. */
+    val uploadsAtOnce: Int get() = 1
+
+    /** What one upload of [source] holds in memory while it runs (a bucket: its part buffer). */
+    fun uploadMemory(source: BackupSource): Long = 0
+
+    /** What the uploads in flight may hold together: a file that would pass it waits ([UploadSlots]). */
+    val uploadMemoryBudget: Long get() = Long.MAX_VALUE
+
+    /**
+     * The engine ended the run while uploads were in flight (the pacer, the Vault hold, a run-ending answer to another upload): with [on] true every
+     * request in flight ends as a Stop would; false once every upload has ended, so the end of the run ([finishRun]) still reaches the destination.
+     */
+    fun halt(on: Boolean) {}
 }
 
 /** Reads a file of this phone. Null when it cannot be read now. Backup only ever reads. */

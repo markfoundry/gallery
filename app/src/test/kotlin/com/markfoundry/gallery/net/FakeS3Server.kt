@@ -20,7 +20,8 @@ import javax.crypto.spec.SecretKeySpec
  * sent, the signed headers as received, the real SHA-256 of the body against `x-amz-content-sha256`), so a signer that agrees
  * with itself but not with S3 fails here. Supports path-style PUT, HEAD, GET (with `Range`), DELETE, ListObjectsV2, multipart
  * (create, part, complete, abort, list uploads), keeps `x-amz-meta-*`, and can inject faults: any status with an error code, a
- * dropped connection, a slow answer, a redirect. Every request it saw is in [requests].
+ * dropped connection, a slow answer, a redirect. Every request it saw is in [requests]. It answers requests at once, each on a thread of its own, and
+ * counts the most it was answering at one time ([mostAtOnce]).
  */
 class FakeS3Server(
     val bucket: String = "photos-test",
@@ -147,7 +148,14 @@ class FakeS3Server(
     private val rules = CopyOnWriteArrayList<Rule>()
     private val socket = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "fake-s3").apply { isDaemon = true } }
-    private var nextUpload = 1
+    private val nextUpload = java.util.concurrent.atomic.AtomicInteger(1)
+    private val answering = java.util.concurrent.atomic.AtomicInteger()
+
+    /**
+     * The most requests this server was answering at one time: a request counts from the moment it was read whole until just before its answer is written (a
+     * client cannot send its next request before then), so what a test's [onRequest] holds back counts too.
+     */
+    val mostAtOnce = java.util.concurrent.atomic.AtomicInteger()
     val port: Int get() = socket.localPort
     val credentials: BucketCredentials get() = BucketCredentials(keyId, secret)
 
@@ -175,23 +183,40 @@ class FakeS3Server(
 
     private fun handle(client: Socket) {
         client.use { c ->
+            var counted = false
+            fun answered() {
+                if (counted) answering.decrementAndGet()
+                counted = false
+            }
             try {
                 val seen = read(c.getInputStream()) ?: return
+                counted = true
+                mostAtOnce.accumulateAndGet(answering.incrementAndGet()) { a, b -> maxOf(a, b) }
                 requests += seen
                 onRequest?.invoke(seen)
-                val rule = rules.firstOrNull { it.times > 0 && it.match(seen) }
-                if (rule != null) rule.times--
+                val rule = synchronized(rules) { rules.firstOrNull { it.times > 0 && it.match(seen) }?.also { it.times-- } }
                 when (val f = rule?.fault) {
                     Fault.Drop -> return
                     is Fault.Slow -> {
                         Thread.sleep(f.ms)
-                        write(c, answer(seen), seen.method == "HEAD")
+                        val reply = answer(seen)
+                        answered()
+                        write(c, reply, seen.method == "HEAD")
                     }
-                    is Fault.Status -> write(c, fail(f), seen.method == "HEAD")
-                    null -> write(c, answer(seen), seen.method == "HEAD")
+                    is Fault.Status -> {
+                        answered()
+                        write(c, fail(f), seen.method == "HEAD")
+                    }
+                    null -> {
+                        val reply = answer(seen)
+                        answered()
+                        write(c, reply, seen.method == "HEAD")
+                    }
                 }
             } catch (_: Exception) {
                 // The client went away: nothing to do.
+            } finally {
+                answered()
             }
         }
     }
@@ -299,6 +324,7 @@ class FakeS3Server(
         listOf("ETag" to etag) + encryptionHeaders.toList()
 
     /** What a write stores: what arrived, except for the bad writes a test asked for (one byte more). */
+    @Synchronized
     private fun storedBody(b: ByteArray): ByteArray {
         if (storesWrong) return b + 0
         if (storesWrongCount > 0) {
@@ -315,6 +341,7 @@ class FakeS3Server(
     }
 
     /** What a write answers as its ETag: the right one, except for the bad answers a test asked for. */
+    @Synchronized
     private fun answeredEtag(b: ByteArray): String {
         if (randomEtags) return "\"" + hex(MessageDigest.getInstance("SHA-256").digest(b + (randoms++).toString().toByteArray())).take(32) + "\""
         if (wrongEtags) return etag(b + 1)
@@ -392,7 +419,7 @@ class FakeS3Server(
         val uploadId = r.param("uploadId")
         return when {
             r.method == "POST" && r.has("uploads") -> {
-                val id = "upload-${nextUpload++}"
+                val id = "upload-${nextUpload.getAndIncrement()}"
                 uploads[id] = Upload(key, nowMs, metaOf(r))
                 Reply(200, listOf("Content-Type" to "application/xml"), "<?xml version=\"1.0\"?><InitiateMultipartUploadResult><Bucket>$bucket</Bucket><Key>${escape(key)}</Key><UploadId>$id</UploadId></InitiateMultipartUploadResult>".toByteArray())
             }
