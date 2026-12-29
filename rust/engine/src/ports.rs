@@ -7,11 +7,18 @@ use std::sync::Arc;
 
 // ------------------------------------------------------------------------------------------------------------ the bucket
 
-/// One HTTP header (UniFFI has no tuples). Names compare without case.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One HTTP header (UniFFI has no tuples). Names compare without case. `Debug` shows the name and the value's length only:
+/// a value may be a signature or the share claim.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Header {
     pub name: String,
     pub value: String,
+}
+
+impl std::fmt::Debug for Header {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Header").field("name", &self.name).field("value_bytes", &self.value.len()).finish()
+    }
 }
 
 impl Header {
