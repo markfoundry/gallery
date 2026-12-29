@@ -59,6 +59,7 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `manifest.js` | a share manifest (kind 5): opened with `S`, strict, the type allow-list |
 | `service.js` | the share service's public calls (tier 2): the manifest's address and the items' addresses |
 | `share.js` | `openShare`: a link to thumbnails and originals, with no key leaving the module |
+| `stream.js` | what the service worker answers `/_m/` with: ranges, bounded windows, the locked headers, a download that errors on failure |
 
 ## Seams for later
 
