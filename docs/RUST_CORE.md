@@ -110,8 +110,8 @@ traits need: the `ffi` crate declares a mirror trait per port with `#[uniffi::ex
 | `Transport` | BucketTransport, JdkTransport | `send(HttpRequest)`, `cancel_all`. The only port that opens a socket: on Android the app's `net/` code. |
 | `Consent` | BucketConsent | `allows(host, bucket)`, asked before every call. |
 | `ShareDoor` | ShareDoor | `host`, `send(method, path, body)`, `cancel`. |
-| `Clock` | (System.currentTimeMillis, Thread.sleep) | `now_ms`, `sleep_ms(ms, &Cancel)`. Waiting is a port so a back-off costs a test nothing. |
-| `Rng` | SecureRandom | `fill(&mut [u8])`. Fresh keys may also come from `gcb_core::random`; tests use `SeqRng`. |
+| `Clock` | (System.currentTimeMillis, Thread.sleep) | `now_ms`, `sleep_ms(ms, Arc<Cancel>)`. Waiting is a port so a back-off costs a test nothing. |
+| `Rng` | SecureRandom | `bytes(len) -> Vec<u8>`. Fresh keys may also come from `gcb_core::random`; tests use `SeqRng`. |
 | `Log` | CoreLog | `d`, `i`, `w` with a tag and a message: ids, counts and kinds, never a key, a path or a name. |
 | `Store` | `Host.keep`, `Host.cache` + RepoFiles | `read`, `read_range`, `replace` (atomic), `append` (the journal), `delete`, `list(prefix) -> [name, size, modified]`, `touch`, `free_bytes`, `locate`. Two instances: keep and cache. |
 | `SecretWrap` | SecretWrap | `seal(plain, ad)`, `open(sealed, ad)`. |

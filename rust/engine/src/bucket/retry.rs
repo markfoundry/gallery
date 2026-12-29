@@ -26,12 +26,12 @@ impl ThrottleGate {
     }
 
     /// Waits until the gate opens; false when stopped.
-    pub fn pass(&self, clock: &dyn Clock, cancel: &Cancel) -> bool {
+    pub fn pass(&self, clock: &dyn Clock, cancel: &std::sync::Arc<Cancel>) -> bool {
         todo!("S1: ThrottleGate.pass")
     }
 }
 
 /// Runs `call` until it works, fails for good, or the tries are used up.
-pub fn with_tries<T>(tries: &Tries, clock: &dyn Clock, cancel: &Cancel, call: impl FnMut() -> Result<T, CloudError>) -> Result<T, CloudError> {
+pub fn with_tries<T>(tries: &Tries, clock: &dyn Clock, cancel: &std::sync::Arc<Cancel>, call: impl FnMut() -> Result<T, CloudError>) -> Result<T, CloudError> {
     todo!("S1: S3Client retry loop")
 }

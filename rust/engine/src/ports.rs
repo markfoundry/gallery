@@ -178,13 +178,14 @@ pub struct ShareAnswer {
 /// Wall time and waiting. Waiting is a port so a retry's back-off costs a test nothing.
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> i64;
-    /// Waits `ms` or until `cancel` fires; false when it was cancelled.
-    fn sleep_ms(&self, ms: u64, cancel: &crate::cancel::Cancel) -> bool;
+    /// Waits `ms` or until `cancel` fires; false when it was cancelled. The `Cancel` crosses UniFFI as an object.
+    fn sleep_ms(&self, ms: u64, cancel: Arc<crate::cancel::Cancel>) -> bool;
 }
 
 /// Random bytes: salts, codes, keys, upload order.
 pub trait Rng: Send + Sync {
-    fn fill(&self, out: &mut [u8]) -> Result<(), PortError>;
+    /// `len` fresh random bytes.
+    fn bytes(&self, len: u32) -> Result<Vec<u8>, PortError>;
 }
 
 /// Where log lines go (Kotlin `CoreLog`): ids, counts and kinds, never a key, a path, a name or where the bucket is.

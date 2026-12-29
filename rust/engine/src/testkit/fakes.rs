@@ -5,7 +5,7 @@ use crate::cancel::Cancel;
 use crate::ports::{Clock, Consent, Log, PortError, Rng, Store, StoreEntry};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// A `Store` in memory, with a room limit and a switch that makes every write fail (a full or broken disk).
 #[derive(Default)]
@@ -140,7 +140,7 @@ impl Clock for ManualClock {
         self.now.load(Ordering::SeqCst)
     }
 
-    fn sleep_ms(&self, ms: u64, cancel: &Cancel) -> bool {
+    fn sleep_ms(&self, ms: u64, cancel: Arc<Cancel>) -> bool {
         if cancel.is_cancelled() {
             return false;
         }
@@ -157,13 +157,14 @@ pub struct SeqRng {
 }
 
 impl Rng for SeqRng {
-    fn fill(&self, out: &mut [u8]) -> Result<(), PortError> {
+    fn bytes(&self, len: u32) -> Result<Vec<u8>, PortError> {
+        let mut out = vec![0u8; len as usize];
         for chunk in out.chunks_mut(32) {
             let n = self.n.fetch_add(1, Ordering::SeqCst);
             let block = gcb_core::hash::sha256(&n.to_le_bytes());
             chunk.copy_from_slice(&block[..chunk.len()]);
         }
-        Ok(())
+        Ok(out)
     }
 }
 
