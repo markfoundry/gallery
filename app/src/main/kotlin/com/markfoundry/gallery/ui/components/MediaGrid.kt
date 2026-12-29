@@ -387,6 +387,11 @@ fun MediaGrid(
                 )
                 if (wasAtEnd && plan == null) plan = GridPlan.End
             }
+            // And a top-down grid at its far end stays there when its padding changes (the last real layout says where it is).
+            val laidOut = placement.lastViewport.takeIf { lastGeometry != null }
+            if (plan == null && rows.isNotEmpty() && !zoom.pinching && GridOrder.keepsFarEnd(shownDirection, laidOut, viewportPx, !state.canScrollForward)) {
+                plan = GridPlan.End
+            }
             if (returning[0]) {
                 returning[0] = false
                 opened.value = false

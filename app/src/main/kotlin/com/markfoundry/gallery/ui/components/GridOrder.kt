@@ -50,6 +50,16 @@ object GridOrder {
     fun staysAtFarEnd(fraction: Float, direction: GridDirection, hasEnd: Boolean): Boolean =
         hasEnd && if (direction == GridDirection.BOTTOM_UP) fraction <= 0f else fraction >= 1f
 
+    /**
+     * True when a TOP_DOWN grid that was at its far end ([atFarEnd]: it could not scroll forward in its last layout) goes
+     * back there for a new [viewport]. A padding that changed (an edge-swipe Back, where the bar's clearance comes after
+     * the grid; a toolbar) then leaves the Photos tab's Albums in reach. [lastViewport] is null until the grid has been
+     * laid out in this visit: coming back, it has no layout yet and cannot scroll, which is not being at the end.
+     * BOTTOM_UP grids keep their newest end instead.
+     */
+    fun keepsFarEnd(direction: GridDirection, lastViewport: Int?, viewport: Int, atFarEnd: Boolean): Boolean =
+        direction == GridDirection.TOP_DOWN && lastViewport != null && viewport != lastViewport && atFarEnd
+
     /** True when scrolled to the start edge: the top, or for BOTTOM_UP the bottom end. */
     fun isAtStart(geometry: GridGeometry, scrollPx: Int, viewport: Int, direction: GridDirection): Boolean =
         if (direction == GridDirection.BOTTOM_UP) scrollPx >= geometry.maxScroll(viewport) - END_SLACK else scrollPx <= 0

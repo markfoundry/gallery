@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.components
 
+import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.bestTimeMs
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Grouping
@@ -8,6 +9,7 @@ import com.markfoundry.gallery.settings.Granularity
 import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.syntheticLibrary
 import com.markfoundry.gallery.testItem
+import java.io.File
 import java.time.ZoneId
 import java.util.Locale
 import org.junit.Assert.assertEquals
@@ -211,5 +213,29 @@ class GridOrderTest {
         assertFalse(GridOrder.staysAtFarEnd(0.01f, up, hasEnd = true))
         assertFalse(GridOrder.staysAtFarEnd(1f, down, hasEnd = false))
         assertFalse(GridOrder.staysAtFarEnd(0f, up, hasEnd = false))
+    }
+
+    @Test
+    fun aTopDownGridAtItsFarEndStaysThereWhenItsPaddingChanges() {
+        // Back from a pushed screen by an edge swipe: the bar's clearance arrives after the grid's first layout (review tabs-a P2-1).
+        assertTrue(GridOrder.keepsFarEnd(down, lastViewport = 1_800, viewport = 1_540, atFarEnd = true))
+        assertTrue("a toolbar going away too", GridOrder.keepsFarEnd(down, lastViewport = 1_540, viewport = 1_800, atFarEnd = true))
+        // Short of the end, with the same viewport, or bottom-up (its newest end has a pin of its own): left alone.
+        assertFalse(GridOrder.keepsFarEnd(down, lastViewport = 1_800, viewport = 1_540, atFarEnd = false))
+        assertFalse(GridOrder.keepsFarEnd(down, lastViewport = 1_540, viewport = 1_540, atFarEnd = true))
+        assertFalse(GridOrder.keepsFarEnd(up, lastViewport = 1_800, viewport = 1_540, atFarEnd = true))
+        // Coming back the grid has no layout yet, so it cannot scroll forward: that is not being at the end.
+        assertFalse(GridOrder.keepsFarEnd(down, lastViewport = null, viewport = 1_540, atFarEnd = true))
+    }
+
+    @Test
+    fun theGridPinsItsFarEndFromItsLastRealLayout() {
+        val grid = SourceScan.code(File(SourceScan.main, "ui/components/MediaGrid.kt"))
+        assertTrue(grid.contains("val laidOut = placement.lastViewport.takeIf { lastGeometry != null }"))
+        val pin = Regex("""if \(plan == null && rows\.isNotEmpty\(\) && !zoom\.pinching && GridOrder\.keepsFarEnd\(shownDirection, laidOut, viewportPx, !state\.canScrollForward\)\) \{\s*plan = GridPlan\.End""")
+        assertEquals(1, pin.findAll(grid).count())
+        // Before the viewer's return, which keeps the photo it ended on in view, and after the bottom-up pin.
+        val at = pin.find(grid)!!.range.first
+        assertTrue(at > grid.indexOf("if (wasAtEnd && plan == null) plan = GridPlan.End") && at < grid.indexOf("if (returning[0]) {"))
     }
 }
