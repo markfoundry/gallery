@@ -2,9 +2,10 @@ package com.markfoundry.gallery.backup.cloud
 
 /**
  * The vectors' JSON: two spaces of indent, keys in the order given, a list of objects one object a line, and every character outside printable ASCII
- * escaped, so the bytes are the same from every JDK and no editor can change a letter's normal form.
+ * escaped, so the bytes are the same from every JDK and no editor can change a letter's normal form. A fixture, so the vector writers of
+ * this module and of a host app's tests share it.
  */
-internal object VectorJson {
+object VectorJson {
     fun write(v: Any?, indent: String = ""): String = when (v) {
         null -> "null"
         is String -> quote(v)

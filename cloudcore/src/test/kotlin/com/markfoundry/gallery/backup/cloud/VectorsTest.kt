@@ -15,7 +15,7 @@ import org.junit.Test
  * The SigV4 and recovery code vectors (`vectors/sigv4`, `vectors/code`, see `vectors/README.md`), made by this app's own signer and code parser so Kotlin
  * stays the source of truth; every other port reads them. **It fails when the committed files are not what the code makes now** (or are missing). The
  * published and independently computed signatures are also held as literals by [com.markfoundry.gallery.net.SigV4Test] and `SigV4PresignTest`, so a
- * signer bug cannot be written into the file as truth. To make them again: `WRITE_VECTORS=1 ./gradlew :app:testDebugUnitTest --tests '*VectorsTest*' --rerun`.
+ * signer bug cannot be written into the file as truth. To make them again: `WRITE_VECTORS=1 ./gradlew :cloudcore:test --tests '*VectorsTest*' --rerun`.
  */
 class VectorsTest {
     private val root = File("../vectors")
@@ -97,7 +97,7 @@ class VectorsTest {
             Presign("seven days and a percent sign", app, "fixture", "us-west-004", d26, b2, "/my.bucket/50% off*/t/x", 604_800),
         )
         return linkedMapOf(
-            "about" to "Made by VectorsTest (app/src/test) with the app's SigV4. A signer's id and value are lists of parts: join them. url is the presigned address in base64url.",
+            "about" to "Made by VectorsTest (cloudcore/src/test) with the app's SigV4. A signer's id and value are lists of parts: join them. url is the presigned address in base64url.",
             "signers" to signers.mapValues { (_, v) -> linkedMapOf("id" to v.first, "value" to v.second) },
             "header" to header.map { h ->
                 val s = SigV4.sign(credentials(h.signer), h.region, h.method, h.path, h.query, linkedMapOf(*h.headers.toTypedArray()), h.payload, h.date)
@@ -127,7 +127,7 @@ class VectorsTest {
 
     /** What the app's parser says of [text]: the verdict every port must give. */
     private fun verdict(text: String): Map<String, Any?> = when (val p = CloudCode.parse(text)) {
-        is CloudCode.Parsed.Ok -> linkedMapOf("text" to text, "raw" to CloudKeys.hex(CoreKit.codeBytes(p.code)))
+        is CloudCode.Parsed.Ok -> linkedMapOf("text" to text, "raw" to CloudKeys.hex(p.code.secret))
         is CloudCode.Parsed.WrongLength -> linkedMapOf("text" to text, "why" to "length", "count" to p.characters)
         is CloudCode.Parsed.BadCharacter -> linkedMapOf("text" to text, "why" to "character", "char" to p.char.toString())
         CloudCode.Parsed.BadChecksum -> linkedMapOf("text" to text, "why" to "checksum")
@@ -148,7 +148,7 @@ class VectorsTest {
         val read = typed.map(::verdict)
         check(read.all { it.containsKey("raw") }) { "every typing is read" }
         return linkedMapOf(
-            "about" to "Made by VectorsTest (app/src/test) with the app's CloudCode and the Vault's RecoveryCode. raw is the 16-byte secret in hex.",
+            "about" to "Made by VectorsTest (cloudcore/src/test) with the app's CloudCode and the Vault's RecoveryCode. raw is the 16-byte secret in hex.",
             "alphabet" to RecoveryCode.ALPHABET,
             "codes" to raws.mapIndexed { i, raw -> linkedMapOf("raw" to CloudKeys.hex(raw), "text" to texts[i], "vault" to vault(raw).text) },
             "typed" to read,
