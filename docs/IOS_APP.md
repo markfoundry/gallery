@@ -362,9 +362,10 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
   bucket is made due **before** `k` is written again (`CloudState.folderWiped`: Kotlin's `clearReconciled` and `restartSequence`), and the engine, made after this
   check, runs it in the same run: every file the bucket lacks is sent again at once instead of being believed "backed up before" for up to a week.
 - **Stop using** (and "Forget the saved key", which setup offers when the key of another place is kept and `choices.json` is gone) first cancels the uploads this
-  iPhone began and did not finish (one try each, from the state's list; the first unreachable answer ends the tries), then forgets in the order of
-  `CLOUD_BACKUP.md` section 8. Its words say how many were cancelled, or that they stay in the bucket, billed, until the other phone's first backup to this
-  folder clears them a day or more later, or the owner deletes them.
+  iPhone began and did not finish (one try each, from the state's list, over any network as setup's requests are; one already gone is done, one this key may
+  not cancel stays and the next is tried, the first unreachable answer ends the tries), then forgets in the order of `CLOUD_BACKUP.md` section 8. Its words say
+  how many were cancelled, or that they stay in the bucket, billed, until the other phone's first backup to this folder clears them a day or more later, or the
+  owner deletes them.
 - **The real-Keychain test** uses its own service (`com.markfoundry.gallery.cloud.test`) and deletes only that: run on the iPhone it can never touch the saved
   key and code. Swift copies of the master key (in `CloudSecrets`, `CloudKeys` and the engine) are not wiped where Kotlin wipes its arrays: a Swift array is
   copied on write, so a wipe reaches only one copy. The Keychain's own bytes are zeroed after use, and setup's answer no longer carries the master key out of
@@ -565,14 +566,14 @@ open ones; each fix has a test.
 - **P3s not done**: a test feeding iPhone-written bytes to the Kotlin reader (needs the JVM side); the 24-hour abort timed by the bucket's clock rather than the
   phone's (both apps would change); an iCloud download begun on Wi-Fi going on over mobile data (an export's network permission is set when it starts); tests of
   `includeHiddenAssets`, the file protection class and the reveal's lock (simulator limits).
-- **Tests**: `swift test` in `ios/GalleryCore`, 188 tests, 1 skipped, 0 failures. The app's tests are now 142 (118 before), **not run on the simulator**: from
+- **Tests**: `swift test` in `ios/GalleryCore`, 188 tests, 1 skipped, 0 failures. The app's tests are now 145 (118 before), **not run on the simulator**: from
   29 Dec about 14:40 this Mac's session could not reach `CoreSimulatorService` ("Unable to lookup ... in the bootstrap"), so `xcodebuild` and `simctl` failed for
-  every call. Instead the app's non-screen sources and their tests were copied into a throwaway macOS package and run with `swift test`: 131 run, 1 skipped,
+  every call. Instead the app's non-screen sources and their tests were copied into a throwaway macOS package and run with `swift test`: 134 run, 1 skipped,
   3 failed, and the 3 are that session's limits, not the code (type lookups answered nil, so two MIME types came back empty, and a package has no app bundle
   for the home-screen name); the free-space query answered 0 there, so it was read as unknown. Not run: `PartUploadsTests`, `SystemPhotoLibraryTests` and the
-  real-Keychain test (it would use the Mac's own Keychain). Eleven mutations of the fixes (the hook not run or run after `k`, a missing field that throws, the
-  cancel after the state is gone, consent asked once, a run without a rule, the room note ignored, forget from any page, tries after an unreachable answer, no
-  rule asked, setup held to Wi-Fi) each turned its test red. The app and its tests were type-checked with `swiftc` for the simulator (Swift 6, no warnings) at
+  real-Keychain test (it would use the Mac's own Keychain). Fourteen mutations of the fixes (the hook not run or run after `k`, a missing field that throws, the
+  cancel after the state is gone, consent asked once, a run without a rule, the room note ignored, forget from any page, tries after an unreachable answer, a
+  refused cancel ending the tries or counted as done, no rule asked, setup or Stop using held to Wi-Fi) each turned its test red. The app and its tests were type-checked with `swiftc` for the simulator (Swift 6, no warnings) at
   every commit, and the Release device build without `DEBUG`. Run the test command of 9.1 on the simulator before relying on them.
 - **Not seen**: the "What to back up" choice in setup and on Back up, "Forget the saved key", the Stop using outcome and the burst line (samples `coderule`,
   `norule`, `another`, `stopped`, and `backup` for the burst line).
