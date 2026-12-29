@@ -1,0 +1,10 @@
+# The oracle's sources: git blob id at 44c47874, path. Written by copy.py; never edit by hand.
+1ce428d219f307cdf275525f8f56c34cd8b2c4d5 backup/cloud/CloudFormat.kt
+f5e275a96554fb9731746a7cd72743c446c8689e backup/cloud/CloudCrypto.kt
+a2e0dfc0ebd65852bfca26245cca1d516a022901 backup/cloud/CloudEntry.kt
+53c62539e42bbd517d4cb746bff6b2cbe73e9a44 backup/cloud/CloudCode.kt
+6f6248cbb10f7d21cd92f816e9183704aaaaec26 backup/cloud/SealedBucketInternal.kt
+8ffd1d8d54d737f71b4893d3cc54cb6cf4af4a0c backup/cloud/StrictJson.kt
+70412bcc7a7777568ee9df9f29ab3a2a412e2182 backup/cloud/Utf8.kt
+80c89888ed7016ca2f12e93298e328d3195c5612 net/SigV4.kt
+e2da6deb877c173f90ee85cdde4c9c3e0b813fd4 vault/RecoveryCode.kt
