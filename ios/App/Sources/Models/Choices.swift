@@ -9,8 +9,12 @@ import GalleryCore
  * so an update never forgets the destination, the consent or a rule.
  */
 struct Choices: Codable, Equatable {
-    /// 1 Dec 2026, a placeholder until the owner types the day the other phone took over (O9).
-    static let defaultDateRuleMs: Int64 = 1_796_083_200_000
+    /// What to back up (O9). Nil until the user chose: setup asks, and a run waits for the answer. There is no default date.
+    enum DateRule: Codable, Equatable {
+        case everything
+        /// Items added from the start of that day (the iPhone's own calendar) on; older ones are left out.
+        case addedFrom(Int64)
+    }
 
     var host = ""
     var region = ""
@@ -18,8 +22,7 @@ struct Choices: Codable, Equatable {
     var prefix = ""
     var consentHost = ""
     var consentBucket = ""
-    var dateRuleOn = true
-    var dateRuleMs = Choices.defaultDateRuleMs
+    var dateRule: DateRule?
     var wifiOnly = true
     var chargingOnly = true
     var keepScreenOn = false
@@ -40,8 +43,7 @@ struct Choices: Codable, Equatable {
         prefix = v(.prefix, d.prefix)
         consentHost = v(.consentHost, d.consentHost)
         consentBucket = v(.consentBucket, d.consentBucket)
-        dateRuleOn = v(.dateRuleOn, d.dateRuleOn)
-        dateRuleMs = v(.dateRuleMs, d.dateRuleMs)
+        dateRule = try? c.decodeIfPresent(DateRule.self, forKey: .dateRule)
         wifiOnly = v(.wifiOnly, d.wifiOnly)
         chargingOnly = v(.chargingOnly, d.chargingOnly)
         keepScreenOn = v(.keepScreenOn, d.keepScreenOn)
@@ -58,7 +60,11 @@ struct Choices: Codable, Equatable {
 
     var address: BucketAddress? { configured ? BucketAddress(host: host, bucket: bucket, prefix: prefix, region: region) : nil }
 
-    var dateRule: Int64? { dateRuleOn ? dateRuleMs : nil }
+    /// The engine's date rule: nil backs up everything.
+    var dateRuleMs: Int64? {
+        if case let .addedFrom(ms) = dateRule { return ms }
+        return nil
+    }
 
     mutating func use(_ a: BucketAddress) {
         (host, region, bucket, prefix) = (a.host, a.region, a.bucket, a.prefix)
@@ -79,14 +85,16 @@ struct Choices: Codable, Equatable {
         var stopped = false
         var ended: String?
         var hiddenLeftOut = 0
+        var burstLeftOut = 0
 
-        init(_ r: RunResult, atMs: Int64, hiddenLeftOut: Int) {
+        init(_ r: RunResult, atMs: Int64, hiddenLeftOut: Int, burstLeftOut: Int = 0) {
             self.atMs = atMs
             (uploaded, alreadyThere, unchanged, skippedByDate, notOnThisPhone) = (r.uploaded, r.alreadyThere, r.unchanged, r.skippedByDate, r.notOnThisPhone)
             (needsRoom, needsRoomLargest, tooBig, failed, lost, damaged) = (r.needsRoom, r.needsRoomLargest, r.tooBig, r.failed, r.lost, r.damaged)
             stopped = r.stopped
             ended = r.ended?.rawValue
             self.hiddenLeftOut = hiddenLeftOut
+            self.burstLeftOut = burstLeftOut
         }
 
         init(from decoder: Decoder) throws {
@@ -99,6 +107,7 @@ struct Choices: Codable, Equatable {
             stopped = v(.stopped, false)
             ended = try? c.decodeIfPresent(String.self, forKey: .ended)
             hiddenLeftOut = v(.hiddenLeftOut, 0)
+            burstLeftOut = v(.burstLeftOut, 0)
         }
 
         var result: RunResult {

@@ -11,12 +11,13 @@ final class SampleWork: BackupWork, @unchecked Sendable {
     private var held: Choices
     let target: String?
 
-    init(configured: Bool = true) {
+    init(configured: Bool = true, rule: Choices.DateRule? = .addedFrom(1_796_083_200_000)) {
         var c = Choices()
         if configured { c.use(BucketAddress(host: "s3.eu-central-003.backblazeb2.com", bucket: "family-photos", prefix: "phone/", region: "eu-central-003")) }
+        c.dateRule = rule
         var r = RunResult()
         (r.uploaded, r.alreadyThere, r.unchanged, r.skippedByDate, r.notOnThisPhone, r.needsRoom, r.needsRoomLargest) = (128, 3, 2_046, 14_210, 7, 1, 4_300_000_000)
-        c.lastRun = configured ? Choices.LastRun(r, atMs: Int64(Date().timeIntervalSince1970 * 1000) - 3_600_000, hiddenLeftOut: 12) : nil
+        c.lastRun = configured ? Choices.LastRun(r, atMs: Int64(Date().timeIntervalSince1970 * 1000) - 3_600_000, hiddenLeftOut: 12, burstLeftOut: 9) : nil
         held = c
         target = configured ? c.address?.targetId : nil
     }
@@ -25,7 +26,7 @@ final class SampleWork: BackupWork, @unchecked Sendable {
     func save(_ c: Choices) throws { lock.withLock { held = c } }
     func savedTarget() -> String? { target }
     func look(_ form: CloudForm.Checked, stop: StopSignal) throws -> SetupFlow.Look { .existing }
-    func adopt(_ form: CloudForm.Checked, code: CloudCode, look: SetupFlow.Look, stop: StopSignal) throws -> SetupFlow.Opened { .wrongCode }
+    func adopt(_ form: CloudForm.Checked, code: CloudCode, look: SetupFlow.Look, rule: Choices.DateRule, stop: StopSignal) throws -> Adopted { .wrongCode }
     func run(stop: StopSignal) -> Result<Choices.LastRun, Problem> {
         while !stop.requested { Thread.sleep(forTimeInterval: 0.2) }
         var r = RunResult()
@@ -34,7 +35,7 @@ final class SampleWork: BackupWork, @unchecked Sendable {
     }
     /// Made from bytes at run time: no code-shaped text is written in the tree.
     func recoveryCode() -> String? { CloudCode(raw: (0..<16).map { UInt8($0 * 17 & 0xFF) }).text }
-    func forget() throws {}
+    func forget() throws -> Forgotten { .remain(2) }
 }
 
 final class QuietNotifications: Notifications {
@@ -85,13 +86,17 @@ enum Samples {
         case "consent": SetupView(model: setup { $0.test() }) {}
         case "code": SetupView(model: setup { m in m.test(); if case let .consent(c) = m.phase { m.phase = .code(c, .existing); m.code = "7G2K"; m.codeProblem = Words.Code.length(4) } }) {}
         case "message": SetupView(model: setup { $0.phase = .message(Problem(Words.Setup.emptyTitle, Words.Setup.emptyBody)) }) {}
+        case "another": SetupView(model: setup { $0.phase = .message(.anotherBucket) }) {}
+        case "coderule": SetupView(model: setup { m in m.test(); if case let .consent(c) = m.phase { m.phase = .code(c, .existing); m.rule = .addedFrom(1_796_083_200_000) } }) {}
         case "backup": BackupView(model: app()) {}
+        case "norule": BackupView(model: app(SampleWork(rule: nil))) {}
         case "running": BackupView(model: running()) {}
         case "noaccess": BackupView(model: app(access: .limited)) {}
         case "settings": SettingsView(model: app()) {}
         case "recovery": RecoveryCodeView(model: app())
         case "recoveryshown": RecoveryCodeView(model: app(), code: SampleWork().recoveryCode())
         case "stopusing": StopUsingView(model: app())
+        case "stopped": StopUsingView(model: app(), outcome: .remain(2))
         case "signing": SigningView(model: app())
         case "privacy": PrivacyView()
         default: Text(name)

@@ -25,7 +25,7 @@ struct BackupView: View {
                 } else {
                     Button(Words.Backup.now) { Task { await model.backUpNow() } }
                         .buttonStyle(PrimaryButtonStyle())
-                        .disabled(model.access != .full)
+                        .disabled(!model.canBackUp)
                         .listRowInsets(EdgeInsets())
                         .listRowBackground(Color.clear)
                         .accessibilityIdentifier("backup-now-btn")
@@ -33,14 +33,14 @@ struct BackupView: View {
             } footer: {
                 Text(Words.Backup.whileOpen)
             }
+            Section {
+                DateRuleChoice(rule: Binding(get: { model.choices.dateRule }, set: { r in model.update { $0.dateRule = r } }))
+            } header: {
+                Text(Words.DateRule.title)
+            } footer: {
+                if model.choices.dateRule == nil { Text(Words.DateRule.choose) }
+            }
             Section(Words.Backup.rules) {
-                SwitchRow(title: Words.Backup.dateRule, summary: Words.Backup.dateRuleSummary, isOn: bind(\.dateRuleOn))
-                if model.choices.dateRuleOn {
-                    DatePicker(Words.Backup.dateRule, selection: dateRule, displayedComponents: .date)
-                        .labelsHidden()
-                        .frame(minHeight: 44)
-                        .accessibilityLabel(Words.Backup.dateRule)
-                }
                 SwitchRow(title: Words.Backup.wifiOnly, summary: Words.Backup.wifiOnlySummary, isOn: bind(\.wifiOnly))
                 SwitchRow(title: Words.Backup.charging, summary: Words.Backup.chargingSummary, isOn: bind(\.chargingOnly))
                 if Self.showsDuplicates {
@@ -104,10 +104,5 @@ struct BackupView: View {
 
     private func bind(_ key: WritableKeyPath<Choices, Bool>) -> Binding<Bool> {
         Binding(get: { model.choices[keyPath: key] }, set: { v in model.update { $0[keyPath: key] = v } })
-    }
-
-    private var dateRule: Binding<Date> {
-        Binding(get: { Date(timeIntervalSince1970: Double(model.choices.dateRuleMs) / 1000) },
-                set: { d in model.update { $0.dateRuleMs = Int64(Calendar.current.startOfDay(for: d).timeIntervalSince1970 * 1000) } })
     }
 }

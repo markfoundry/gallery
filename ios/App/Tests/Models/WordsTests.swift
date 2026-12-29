@@ -72,10 +72,10 @@ final class WordsTests: XCTestCase {
         r.unchanged = 1200
         r.skippedByDate = 3
         r.notOnThisPhone = 2
-        let w = Words.run(r, hiddenLeftOut: 1, dateRuleMs: Choices.defaultDateRuleMs, locale: gb, calendar: utc)
+        let w = Words.run(r, hiddenLeftOut: 1, burstLeftOut: 4, dateRuleMs: 1_796_083_200_000, locale: gb, calendar: utc)
         XCTAssertEqual(w, Words.RunWords(title: "Backed up", lines: [
             "1 file copied", "1,200 files backed up before", "3 items added before 1 Dec 2026 left out", "2 items are in iCloud, not on this iPhone",
-            "1 hidden item is not backed up",
+            "1 hidden item is not backed up", "4 photos of bursts are not backed up: only the photo each burst shows is",
         ], isProblem: false))
     }
 
@@ -109,6 +109,19 @@ final class WordsTests: XCTestCase {
         XCTAssertEqual(Words.size(999_000, locale: gb), "999.0 KB")
         XCTAssertEqual(Words.size(1_500_000, locale: gb), "1.5 MB")
         XCTAssertEqual(Words.size(2_000_000_000, locale: gb), "2.0 GB")
+    }
+
+    /// O9: nothing on any page says the older items are on the other phone unless the user chose that rule, whose own words say it.
+    func testNoWordClaimsTheOtherPhoneHoldsTheOlderItems() throws {
+        let words = try XCTUnwrap(try sources().first { $0.name == "Words.swift" }).text
+        XCTAssertFalse(words.contains("already on your other phone"))
+        XCTAssertTrue(Words.DateRule.fromSummary.contains("For when your other phone already holds the older ones"))
+    }
+
+    func testStopUsingSaysWhatBecameOfTheUnfinishedUploads() {
+        XCTAssertEqual(Words.StopUsing.outcome(.cancelled(1)), "The 1 unfinished upload it had begun was cancelled in the bucket.")
+        XCTAssertTrue(Words.StopUsing.outcome(.remain(2)).hasPrefix("2 unfinished uploads it had begun stay in the bucket: it could not be reached"))
+        XCTAssertFalse(Words.StopUsing.body("b on h").contains("a day later"), "no promise the app cannot keep")
     }
 
     func testTheLastRunSaysTodayOrItsDay() {

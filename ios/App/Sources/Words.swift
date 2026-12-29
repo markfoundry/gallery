@@ -74,7 +74,10 @@ enum Words {
         static let notEmptyBody = "\(name) uses only a folder that holds its own backup, so it never mixes with files that are not its own. Type the folder name your other phone uses."
         static let doneTitle = "This iPhone now backs up to the bucket"
         static let anotherBucketTitle = "Another bucket is in use"
-        static let anotherBucketBody = "This backup already goes to another bucket or folder. Setting up this one would remove that bucket's key and recovery code from this iPhone, and only the recovery code you wrote down can open the old backup. Go back and use Stop using first: it asks before it removes them."
+        static let anotherBucketBody = "This iPhone already keeps the key and recovery code of another bucket or folder. Setting up this one would remove them from this iPhone, and only the recovery code you wrote down can open the old backup. Forget them first if you mean to."
+        static let forgetSaved = "Forget the saved key"
+        static let forgetSavedConfirm = "Forget the key and recovery code of the other bucket?"
+        static let forgetSavedBody = "\(name) removes them from this iPhone, with its notes of what was copied there. Nothing in that bucket is deleted. Without your written copy of the code that backup cannot be opened again."
         static let back = "Back"
         static let couldNotKeep = "Could not keep the key on this iPhone"
         static let couldNotKeepBody = "Nothing was set up. Try again."
@@ -86,6 +89,8 @@ enum Words {
         static func length(_ n: Int) -> String { "The code has 32 characters (8 groups of 4). You typed \(n)." }
         static func character(_ c: Unicode.Scalar) -> String { "\"\(Character(c))\" is not used in a code." }
         static let notThisBackup = "That is not the recovery code of this backup."
+        static let keyMissingTitle = "The key file of this backup is missing"
+        static let keyMissingBody = "The folder holds the backup's marker but not its key file, so no recovery code can be checked against it. Your other phone writes the key file again at its next backup. Then try again here."
         static let emptyKeyTitle = "This backup cannot be used"
         static let emptyKeyBody = "Its key is empty (an earlier setup was cut short), so nothing in it can be used, and any file that was already uploaded to it is readable by anyone who can read the bucket. Delete those objects in the bucket (with your provider's own tools), or choose another, empty folder, and set up a new backup."
 
@@ -127,8 +132,6 @@ enum Words {
         static let never = "Not backed up yet"
         static let libraryChanged = "Your library changed since the last backup."
         static let rules = "When to back up"
-        static let dateRule = "Only back up items added after"
-        static let dateRuleSummary = "Older items are already on your other phone."
         static let wifiOnly = "Only on Wi-Fi"
         static let wifiOnlySummary = "Backups use Wi-Fi only. Turn this off to use mobile data as well."
         static let charging = "Only while charging"
@@ -145,6 +148,18 @@ enum Words {
         }
     }
 
+    /// What to back up (O9): asked in setup, with no date chosen for the user.
+    enum DateRule {
+        static let title = "What to back up"
+        static let everything = "Back up everything"
+        static let everythingSummary = "Every photo and video on this iPhone."
+        static let from = "Only items added from a day on"
+        static let fromSummary = "For when your other phone already holds the older ones. Items added before that day are left out."
+        static let day = "Added from"
+        static let choose = "Choose what to back up."
+        static let notChosen = (title: "Choose what to back up", body: "Choose between everything and items added from a day on, under What to back up. Nothing was sent.")
+    }
+
     /// How a run's end reads: a title, and a line for each count that is not zero.
     struct RunWords: Equatable {
         let title: String
@@ -152,7 +167,7 @@ enum Words {
         let isProblem: Bool
     }
 
-    static func run(_ r: RunResult, hiddenLeftOut: Int, dateRuleMs: Int64?, locale: Locale = .current, calendar: Calendar = .current) -> RunWords {
+    static func run(_ r: RunResult, hiddenLeftOut: Int, burstLeftOut: Int = 0, dateRuleMs: Int64?, locale: Locale = .current, calendar: Calendar = .current) -> RunWords {
         var lines: [String] = []
         if r.uploaded > 0 { lines.append(count(r.uploaded, "file copied", "files copied", locale: locale)) }
         if r.alreadyThere > 0 { lines.append(count(r.alreadyThere, "file was in the bucket already", "files were in the bucket already", locale: locale)) }
@@ -167,6 +182,9 @@ enum Words {
             lines.append((r.needsRoom == 1 ? "1 item needs" : "\(count(r.needsRoom, "", "items", locale: locale)) need") + " more free space on this iPhone" + largest)
         }
         if hiddenLeftOut > 0 { lines.append(hiddenLeftOut == 1 ? "1 hidden item is not backed up" : "\(count(hiddenLeftOut, "", "hidden items", locale: locale)) are not backed up") }
+        if burstLeftOut > 0 {
+            lines.append((burstLeftOut == 1 ? "1 photo of a burst is" : "\(count(burstLeftOut, "", "photos of bursts", locale: locale)) are") + " not backed up: only the photo each burst shows is")
+        }
         if r.tooBig > 0 { lines.append(r.tooBig == 1 ? "1 file is too big for a bucket" : "\(count(r.tooBig, "", "files", locale: locale)) are too big for a bucket") }
         if r.failed > 0 { lines.append((r.failed == 1 ? "1 file" : count(r.failed, "", "files", locale: locale)) + " could not be copied. Back up now tries again.") }
         if let loss = LossWords.of(lost: r.lost, damaged: r.damaged) { lines.append(loss.title) }
@@ -241,10 +259,23 @@ enum Words {
         static let cancel = "Cancel"
 
         static func body(_ destination: String) -> String {
-            "\(name) forgets \(destination) on this iPhone: its key, the recovery code and the master key, the notes of what was copied, what was waiting to be added to the bucket's index, and the record of uploads it had begun. Nothing else is deleted on this iPhone, and nothing in the bucket. Uploads it had begun and not finished stay in the bucket until your other phone's next backup clears them, a day later. Without your written copy of the code the backup cannot be opened again."
+            "\(name) forgets \(destination) on this iPhone: its key, the recovery code and the master key, the notes of what was copied, what was waiting to be added to the bucket's index, and the record of uploads it had begun. First it asks the bucket to cancel the uploads it had begun and not finished. Nothing else is deleted on this iPhone, and nothing in the bucket. Without your written copy of the code the backup cannot be opened again."
         }
 
         static let couldNot = "Could not forget the bucket: the iPhone has no room. Free up some space and try again."
+        static let doneTitle = "This iPhone no longer uses the bucket"
+        static let done = "Done"
+
+        /// What became of the uploads this iPhone had begun and not finished.
+        static func outcome(_ f: Forgotten) -> String {
+            switch f {
+            case .noneOpen: return "No upload was left unfinished in the bucket."
+            case let .cancelled(n): return n == 1 ? "The 1 unfinished upload it had begun was cancelled in the bucket." : "The \(n) unfinished uploads it had begun were cancelled in the bucket."
+            case let .remain(n):
+                return (n == 1 ? "1 unfinished upload it had begun stays" : "\(n) unfinished uploads it had begun stay")
+                    + " in the bucket: it could not be reached to cancel them. Your provider bills them as storage until your other phone clears them, at its first backup to this folder a day or more later, or until you delete them with your provider's own tools."
+            }
+        }
     }
 
     // MARK: signing
@@ -275,11 +306,11 @@ enum Words {
             "No account, no ads, no analytics, no crash reports. The only outside party this iPhone talks to for \(name) is the storage provider you chose, which gets the backup you set up, encrypted.",
         ]
         static let sentTitle = "What goes to the bucket"
-        static let sent = "Each photo and video, encrypted on this iPhone with the backup's own key, a thumbnail of each, and an index of them (names, folders, file types, sizes, dates, dimensions and a fingerprint of each file), encrypted too. Your provider can see the key ID and the folder name, how many files there are, the exact size of each and when each was written, and your IP address. The application key and the recovery code are never sent. \(name) never deletes anything in the bucket."
+        static let sent = "Each photo and video, encrypted on this iPhone with the backup's own key, a thumbnail of each, and an index of them (names, folders, file types, sizes, dates, dimensions and a fingerprint of each file), encrypted too. Your provider can see the key ID and the folder name, how many files there are, the exact size of each and when each was written, and your IP address. The application key and the recovery code are never sent. \(name) never deletes a copy in the bucket: it only cancels uploads that were begun and never finished, which would otherwise be billed."
         static let connectsTitle = "Where it connects"
-        static let connects = "Only to the address you allowed, over https on port 443. Any other address is refused before anything is sent. When iOS sends a part of a large file in the background it may follow a redirect without asking the app; the answer is then checked, and one from another address ends the backup. iCloud downloads are Apple's own and happen only with their switch on."
+        static let connects = "Only to the address you allowed, over https on port 443, and only while this app is open. Any other address is refused before anything is sent, and a redirect is never followed. iCloud downloads are Apple's own and happen only with their switch on."
         static let keptTitle = "What stays on this iPhone"
-        static let kept = "The bucket's key, the recovery code and the backup's key are in this iPhone's Keychain, readable after the first unlock so a backup can run while the iPhone is locked, and never moved to another device or to iCloud Keychain. The notes of what was copied and what waits to be added to the bucket's index are files of the app's own, left out of the iPhone's own backups. Deleting the app removes them."
+        static let kept = "The bucket's key, the recovery code and the backup's key are in this iPhone's Keychain, readable after the first unlock, and never moved to another device or to iCloud Keychain. The notes of what was copied and what waits to be added to the bucket's index are files of the app's own, left out of the iPhone's own backups. Deleting the app removes them."
         static let photosTitle = "Your photo library"
         static let photos = "\(name) only reads your library: it never changes or deletes a photo. It asks for access to all photos, since a backup of a hand-picked few would leave new photos out without saying so."
     }

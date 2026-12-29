@@ -38,6 +38,12 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertFalse(s3.log.contains { $0.hasPrefix("PUT") })
     }
 
+    func testAMarkerWithNoKeyObjectIsSaidAsSuch() throws {
+        s3.put("phone/repo.json", CloudRepo.repoJson(backup.code))
+        XCTAssertEqual(try SetupFlow.look(client), .existing)
+        XCTAssertEqual(try SetupFlow.open(client, code: backup.code, look: .existing), .keyMissing, "not a wrong code: no code can be checked")
+    }
+
     func testAnotherCodeDoesNotOpenIt() throws {
         try backup.seed(s3)
         XCTAssertEqual(try SetupFlow.open(client, code: CloudCode(raw: [UInt8](repeating: 1, count: 16)), look: .existing), .wrongCode)

@@ -54,10 +54,61 @@ final class SetupModelTests: XCTestCase {
         model.test()
         await model.allow()
         model.code = code.text.lowercased().replacingOccurrences(of: "-", with: " ")
+        model.rule = .addedFrom(1_796_083_200_000)
         await model.continueWithCode()
         XCTAssertEqual(model.phase, .done)
         XCTAssertEqual(work.adoptedCode, code.raw)
+        XCTAssertEqual(work.adoptedRule, .addedFrom(1_796_083_200_000), "what to back up is kept with the place")
         XCTAssertEqual(model.code, "", "the typed code is not kept")
+    }
+
+    /// No date is chosen for the user: without a choice, Continue says so and nothing is kept.
+    func testWhatToBackUpMustBeChosenBeforeTheBackupIsOpened() async {
+        model.test()
+        await model.allow()
+        model.code = code.text
+        await model.continueWithCode()
+        XCTAssertNil(model.rule)
+        XCTAssertEqual(model.ruleProblem, Words.DateRule.choose)
+        XCTAssertNil(model.codeProblem)
+        XCTAssertFalse(work.calls.contains("adopt"))
+        model.rule = .everything
+        await model.continueWithCode()
+        XCTAssertEqual(model.phase, .done)
+        XCTAssertNil(model.ruleProblem)
+    }
+
+    func testAMissingKeyFileIsSaidAsSuch() async {
+        model.test()
+        await model.allow()
+        work.adoptAnswer = .success(.keyMissing)
+        model.code = code.text
+        model.rule = .everything
+        await model.continueWithCode()
+        XCTAssertEqual(model.phase, .message(Problem(Words.Code.keyMissingTitle, Words.Code.keyMissingBody)))
+    }
+
+    /// The other place's key kept: setup offers to forget it, and says what became of its unfinished uploads.
+    func testForgettingTheSavedKeyFromSetup() async {
+        work.lookAnswer = .failure(Problem.anotherBucket)
+        work.forgetAnswer = .remain(1)
+        model.test()
+        await model.allow()
+        XCTAssertEqual(model.phase, .message(.anotherBucket))
+        await model.forgetSaved()
+        XCTAssertEqual(model.phase, .message(Problem(Words.StopUsing.doneTitle, Words.StopUsing.outcome(.remain(1)))))
+        XCTAssertEqual(work.calls, ["look", "forget"])
+        await model.forgetSaved()
+        XCTAssertEqual(work.calls, ["look", "forget"], "only from that message")
+    }
+
+    func testAForgetWithNoRoomIsNotSaidToHaveWorked() async {
+        work.lookAnswer = .failure(Problem.anotherBucket)
+        work.forgetFails = true
+        model.test()
+        await model.allow()
+        await model.forgetSaved()
+        XCTAssertEqual(model.phase, .message(Problem(Words.StopUsing.title, Words.StopUsing.couldNot)))
     }
 
     func testACodeThatIsNotOneIsAnsweredWithoutARequest() async {
@@ -74,6 +125,7 @@ final class SetupModelTests: XCTestCase {
         await model.allow()
         work.adoptAnswer = .success(.wrongCode)
         model.code = code.text
+        model.rule = .everything
         await model.continueWithCode()
         XCTAssertEqual(model.phase, .code(checked, .existing))
         XCTAssertEqual(model.codeProblem, Words.Code.notThisBackup)
@@ -103,6 +155,16 @@ final class AppModelTests: XCTestCase {
         AppModel(work: work, access: access, askAccess: { .full }, reminder: SigningReminder(notifications: notes), signingExpiry: expiry) { [weak self] in
             self?.awake.append($0)
         }
+    }
+
+    func testABackupWaitsForWhatToBackUp() async {
+        var c = work.choices()
+        c.dateRule = nil
+        try? work.save(c)
+        let m = model()
+        XCTAssertFalse(m.canBackUp)
+        await m.backUpNow()
+        XCTAssertFalse(work.calls.contains("run"))
     }
 
     func testABackupNeedsFullAccess() async {
@@ -171,10 +233,13 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(m.hasDestination)
         let run = Task { await m.backUpNow() }
         await work.waitUntilStarted()
-        let ok = await m.forget()
+        work.forgetAnswer = .cancelled(2)
+        let outcome = await m.forget()
         await run.value
-        XCTAssertTrue(ok)
+        XCTAssertEqual(outcome, .cancelled(2))
         XCTAssertEqual(work.calls, ["run", "forget"])
+        XCTAssertTrue(m.hasDestination, "the page says the outcome first")
+        m.reload()
         XCTAssertFalse(m.hasDestination)
     }
 }

@@ -20,6 +20,9 @@ final class SetupModel {
     var phase: Phase = .form
     var code = ""
     var codeProblem: String?
+    /// What to back up, asked on the code step: nil until the user chooses (no date is chosen for them).
+    var rule: Choices.DateRule?
+    var ruleProblem: String?
     /// The field to scroll to and focus after Test connection found a problem.
     var focus: CloudField?
     private let work: BackupWork
@@ -70,22 +73,20 @@ final class SetupModel {
         }
     }
 
-    /// Continue: the typed code, with the forgiving rules (`CloudCode.normalize`), then the key object.
+    /// Continue: the typed code, with the forgiving rules (`CloudCode.normalize`), and what to back up; then the key object.
     func continueWithCode() async {
         guard case let .code(checked, look) = phase else { return }
         let parsed = CloudCode.parse(code)
-        guard case let .ok(raw) = parsed else {
-            codeProblem = Words.Code.problem(parsed)
-            return
-        }
-        codeProblem = nil
+        codeProblem = Words.Code.problem(parsed)
+        ruleProblem = rule == nil ? Words.DateRule.choose : nil
+        guard case let .ok(raw) = parsed, let rule else { return }
         phase = .opening(checked, look)
         stop = StopSignal()
         let (work, stop) = (work, stop)
-        let result = await Task.detached { () -> Result<SetupFlow.Opened, Error> in
+        let result = await Task.detached { () -> Result<Adopted, Error> in
             let typed = CloudCode(raw: raw)
             defer { typed.wipe() }
-            return Result { try work.adopt(checked, code: typed, look: look, stop: stop) }
+            return Result { try work.adopt(checked, code: typed, look: look, rule: rule, stop: stop) }
         }.value
         guard case .opening = phase else { return }
         switch result {
@@ -96,7 +97,20 @@ final class SetupModel {
             codeProblem = Words.Code.notThisBackup
             phase = .code(checked, look)
         case .success(.emptyKey): phase = .message(Problem(Words.Code.emptyKeyTitle, Words.Code.emptyKeyBody))
+        case .success(.keyMissing): phase = .message(Problem(Words.Code.keyMissingTitle, Words.Code.keyMissingBody))
         case let .failure(e): phase = e is Stopped ? .code(checked, look) : .message(Problem.of(e))
+        }
+    }
+
+    /// "Forget the saved key", offered when another place's key and code are kept (with `choices.json` gone, Stop using is out of reach): the same steps as
+    /// Stop using, after the user confirmed.
+    func forgetSaved() async {
+        guard case .message(.anotherBucket) = phase else { return }
+        let work = work
+        let result = await Task.detached { Result { try work.forget() } }.value
+        switch result {
+        case let .success(f): phase = .message(Problem(Words.StopUsing.doneTitle, Words.StopUsing.outcome(f)))
+        case .failure: phase = .message(Problem(Words.StopUsing.title, Words.StopUsing.couldNot))
         }
     }
 

@@ -41,11 +41,14 @@ enum SetupFlow {
         case ok(master: [UInt8])
         case wrongCode
         case emptyKey
+        /// A marker and no key object: no code can be checked here (the other phone writes `k` again at its next run).
+        case keyMissing
     }
 
     /// The master key the code opens. A folder whose marker is missing or damaged gets one, read back once (a proxy that answers the old text is not an error).
     static func open(_ repo: RepoAccess, code: CloudCode, look: Look) throws -> Opened {
-        guard let k = try repo.getKeyObject(), let master = try? CloudRepo.unwrapMaster(code, k) else { return .wrongCode }
+        guard let k = try repo.getKeyObject() else { return .keyMissing }
+        guard let master = try? CloudRepo.unwrapMaster(code, k) else { return .wrongCode }
         guard CloudRepo.usable(master) else { return .emptyKey }
         if look == .partial { try writeMarker(repo, code) }
         return .ok(master: master)

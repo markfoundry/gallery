@@ -14,6 +14,10 @@ final class BackupServiceTests: XCTestCase {
     private var files: ProtectedFileStore!
     private var service: BackupService!
     private let clock = FixedClock()
+    /// The network rule each transport was made with, in order.
+    private var wifiRules: [Bool] = []
+    /// 1 Dec 2026, a day the tests choose (the app never chooses one).
+    private let december: Int64 = 1_796_083_200_000
 
     private var form: CloudForm.Checked {
         CloudForm.Checked(address: address, keyId: String(repeating: "k", count: 25), appKey: String(repeating: "a", count: 31))
@@ -23,7 +27,10 @@ final class BackupServiceTests: XCTestCase {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         files = try ProtectedFileStore(folder: folder.appendingPathComponent("cloud", isDirectory: true))
         service = BackupService(files: files, keychain: KeychainStore(items: keychain), library: library, exports: folder.appendingPathComponent("exports", isDirectory: true),
-                                network: NetworkWatch(), clock: clock) { [s3] _, _, _, _ in s3 }
+                                network: NetworkWatch(), clock: clock) { [unowned self] _, _, wifi, _ in
+            wifiRules.append(wifi)
+            return s3
+        }
         try backup.seed(s3)
         let after = Date(timeIntervalSince1970: 1_799_000_000)  // Jan 2027, after the date rule
         library.shown = [Assets.asset("A/L0/001", [Assets.r(.photo, "IMG_0001.JPG", "public.jpeg")], added: after), Assets.photo("B/L0/001")]
@@ -34,53 +41,17 @@ final class BackupServiceTests: XCTestCase {
         try? FileManager.default.removeItem(at: folder)
     }
 
-    private func setUpOnTheBackup() throws {
+    private func setUpOnTheBackup(_ rule: Choices.DateRule = .addedFrom(1_796_083_200_000)) throws {
         XCTAssertEqual(try service.look(form, stop: StopSignal()), .existing)
-        XCTAssertEqual(try service.adopt(form, code: backup.code, look: .existing, stop: StopSignal()), .ok(master: backup.master))
+        XCTAssertEqual(try service.adopt(form, code: backup.code, look: .existing, rule: rule, stop: StopSignal()), .ok)
     }
-
-    private func objects() -> [String] { s3.keys.filter { $0.hasPrefix("phone/o/") } }
 
     /// The state the engine keeps for this place, read with the engine's own stamp.
     private func state() throws -> CloudState {
         try CloudState(store: files, stamp: CloudKeys(master: backup.master).stamp(targetId: address.targetId))
     }
 
-    private func setUpOnEverything() throws {
-        try setUpOnTheBackup()
-        var c = service.choices()
-        c.dateRuleOn = false
-        try service.save(c)
-    }
-
-    /// The review's probe: the folder emptied in the provider's page. The next run finds `k` gone, makes the check due before writing it again, and that same
-    /// run sends every file again instead of believing the ledger for a week.
-    func testAnEmptiedFolderIsBackedUpAgainInTheRunThatFindsItEmpty() throws {
-        try setUpOnEverything()
-        XCTAssertEqual(try service.run(stop: StopSignal()).get().uploaded, 2)
-        XCTAssertGreaterThan(try state().reconciledAtMs, 0, "the stamp used here reads the engine's own state")
-        s3.objects = [:]
-        clock.ms += 3_600_000
-        let r = try service.run(stop: StopSignal()).get()
-        XCTAssertEqual(r.uploaded, 2)
-        XCTAssertEqual(r.unchanged, 0)
-        XCTAssertEqual(objects().count, 2)
-        XCTAssertEqual(try CloudRepo.unwrapMaster(backup.code, try XCTUnwrap(s3.object("phone/k"))), backup.master)
-        XCTAssertEqual(s3.object("phone/repo.json"), CloudRepo.repoJson(backup.code))
-    }
-
-    /// A kill between recording the wiped folder and writing `k` again (here, a refused write) keeps the check due for the next run.
-    func testTheWipedFolderIsRecordedBeforeTheKeyObjectIsWritten() throws {
-        try setUpOnEverything()
-        _ = try service.run(stop: StopSignal()).get()
-        s3.objects = [:]
-        s3.fail = { $0 == "PUT phone/k" ? CloudFailure(.full) : nil }
-        clock.ms += 3_600_000
-        XCTAssertEqual(service.run(stop: StopSignal()), .failure(Problem(Words.ended(.full))))
-        XCTAssertEqual(try state().reconciledAtMs, 0)
-        s3.fail = nil
-        XCTAssertEqual(try service.run(stop: StopSignal()).get().uploaded, 2)
-    }
+    private func objects() -> [String] { s3.keys.filter { $0.hasPrefix("phone/o/") } }
 
     func testSetupKeepsTheSecretsInTheKeychainAndThePlaceWithItsConsentAndWritesNothing() throws {
         try setUpOnTheBackup()
@@ -96,7 +67,7 @@ final class BackupServiceTests: XCTestCase {
     }
 
     func testAWrongCodeKeepsNothing() throws {
-        XCTAssertEqual(try service.adopt(form, code: CloudCode(raw: [UInt8](repeating: 3, count: 16)), look: .existing, stop: StopSignal()), .wrongCode)
+        XCTAssertEqual(try service.adopt(form, code: CloudCode(raw: [UInt8](repeating: 3, count: 16)), look: .existing, rule: .everything, stop: StopSignal()), .wrongCode)
         XCTAssertNil(try KeychainStore(items: keychain).load())
         XCTAssertNil(service.choices().address)
     }
@@ -118,7 +89,7 @@ final class BackupServiceTests: XCTestCase {
     func testWithTheDateRuleOffEverythingGoes() throws {
         try setUpOnTheBackup()
         var c = service.choices()
-        c.dateRuleOn = false
+        c.dateRule = .everything
         try service.save(c)
         XCTAssertEqual(try service.run(stop: StopSignal()).get().uploaded, 2)
     }
@@ -177,7 +148,7 @@ final class BackupServiceTests: XCTestCase {
         XCTAssertFalse(try Ledger(store: files).rows(address.targetId).isEmpty)
         let again = AndroidBackup(code: CloudCode(raw: [UInt8](repeating: 4, count: 16)), master: [UInt8](repeating: 5, count: 32))
         try again.seed(s3)
-        XCTAssertEqual(try service.adopt(form, code: again.code, look: .existing, stop: StopSignal()), .ok(master: again.master))
+        XCTAssertEqual(try service.adopt(form, code: again.code, look: .existing, rule: .everything, stop: StopSignal()), .ok)
         XCTAssertTrue(try Ledger(store: files).rows(address.targetId).isEmpty)
         XCTAssertNil(try files.read(BackupService.journal))
     }
@@ -195,16 +166,118 @@ final class BackupServiceTests: XCTestCase {
         XCTAssertEqual(Problem.of(NetError.consentRequired), Problem(Words.ended(.notAllowed)))
     }
 
+    func testSetupKeepsWhatToBackUpWithThePlace() throws {
+        try setUpOnTheBackup(.everything)
+        XCTAssertEqual(service.choices().dateRule, .everything)
+    }
+
+    func testARunWaitsUntilWhatToBackUpIsChosen() throws {
+        try setUpOnTheBackup()
+        var c = service.choices()
+        c.dateRule = nil
+        try service.save(c)
+        let before = s3.log.count
+        XCTAssertEqual(service.run(stop: StopSignal()), .failure(Problem(Words.DateRule.notChosen)))
+        XCTAssertEqual(s3.log.count, before, "nothing is sent")
+    }
+
+    /// Setup's few requests go over any network; a run keeps to "Only on Wi-Fi".
+    func testSetupIsNotHeldToWiFiAndARunIs() throws {
+        try setUpOnTheBackup()
+        XCTAssertEqual(wifiRules, [false, false])
+        _ = service.run(stop: StopSignal())
+        XCTAssertEqual(wifiRules.last, true)
+    }
+
+    /// The review's probe: the folder emptied in the provider's page. The next run finds `k` gone, makes the check due before writing it again, and that same
+    /// run sends every file again instead of believing the ledger for a week.
+    func testAnEmptiedFolderIsBackedUpAgainInTheRunThatFindsItEmpty() throws {
+        try setUpOnTheBackup(.everything)
+        XCTAssertEqual(try service.run(stop: StopSignal()).get().uploaded, 2)
+        XCTAssertGreaterThan(try state().reconciledAtMs, 0, "the stamp used here reads the engine's own state")
+        s3.objects = [:]
+        clock.ms += 3_600_000
+        let r = try service.run(stop: StopSignal()).get()
+        XCTAssertEqual(r.uploaded, 2)
+        XCTAssertEqual(r.unchanged, 0)
+        XCTAssertEqual(objects().count, 2)
+        XCTAssertEqual(try CloudRepo.unwrapMaster(backup.code, try XCTUnwrap(s3.object("phone/k"))), backup.master)
+        XCTAssertEqual(s3.object("phone/repo.json"), CloudRepo.repoJson(backup.code))
+    }
+
+    /// A kill between recording the wiped folder and writing `k` again (here, a refused write) keeps the check due for the next run.
+    func testTheWipedFolderIsRecordedBeforeTheKeyObjectIsWritten() throws {
+        try setUpOnTheBackup(.everything)
+        _ = try service.run(stop: StopSignal()).get()
+        s3.objects = [:]
+        s3.fail = { $0 == "PUT phone/k" ? CloudFailure(.full) : nil }
+        clock.ms += 3_600_000
+        XCTAssertEqual(service.run(stop: StopSignal()), .failure(Problem(Words.ended(.full))))
+        XCTAssertEqual(try state().reconciledAtMs, 0)
+        s3.fail = nil
+        XCTAssertEqual(try service.run(stop: StopSignal()).get().uploaded, 2)
+    }
+
+    /// Consent is asked before every request of a run: withdrawn mid-run, the next request is not sent.
+    func testConsentWithdrawnDuringARunStopsTheNextRequest() throws {
+        try setUpOnTheBackup(.everything)
+        s3.onRequest = { [unowned self] line in
+            guard line.hasPrefix("PUT phone/t/") else { return }
+            var c = service.choices()
+            c.consentBucket = "other"
+            try? service.save(c)
+        }
+        let r = try service.run(stop: StopSignal()).get()
+        XCTAssertEqual(r.result.ended, .notAllowed)
+        XCTAssertFalse(s3.log.contains { $0.hasPrefix("PUT phone/o/") || $0.hasPrefix("POST phone/o/") }, "no object after the withdrawal")
+    }
+
+    func testStopUsingCancelsTheUploadsThisIPhoneBeganBeforeItForgetsAnything() throws {
+        try setUpOnTheBackup()
+        try state().addUpload("o/aa", "up9")
+        var stateThere: Bool?
+        s3.onRequest = { [unowned self] line in
+            if line.hasPrefix("DELETE") { stateThere = (try? files.read(BackupService.state)) != nil && (try? KeychainStore(items: keychain).load()) != nil }
+        }
+        XCTAssertEqual(try service.forget(), .cancelled(1))
+        XCTAssertTrue(s3.log.contains("DELETE phone/o/aa?uploadId"))
+        XCTAssertEqual(stateThere, true)
+        XCTAssertNil(try KeychainStore(items: keychain).load())
+    }
+
+    func testStopUsingWithTheBucketOutOfReachSaysTheUploadsStayAndForgetsAnyway() throws {
+        try setUpOnTheBackup()
+        try state().addUpload("o/aa", "up1")
+        try state().addUpload("o/bb", "up2")
+        s3.fail = { $0.hasPrefix("DELETE") ? NetError.unreachable : nil }
+        XCTAssertEqual(try service.forget(), .remain(2))
+        XCTAssertEqual(s3.log.filter { $0.hasPrefix("DELETE") }.count, 1, "one try, and the first unreachable answer ends the tries")
+        XCTAssertNil(try KeychainStore(items: keychain).load())
+        XCTAssertNil(try files.read(BackupService.state))
+    }
+
+    /// The other place's key kept with `choices.json` gone: forgetting from setup cannot reach that bucket, so it says the uploads stay.
+    func testForgettingASavedKeyWithNoChoicesSaysTheUploadsStay() throws {
+        try setUpOnTheBackup()
+        try state().addUpload("o/aa", "up1")
+        try files.remove(ChoicesStore.name)
+        XCTAssertThrowsError(try service.look(CloudForm.Checked(address: BucketAddress(host: address.host, bucket: "work", prefix: "", region: address.region),
+                                                                keyId: form.keyId, appKey: form.appKey), stop: StopSignal()))
+        XCTAssertEqual(try service.forget(), .remain(1))
+        XCTAssertNil(service.savedTarget())
+    }
+
     func testStopUsingForgetsTheRowsTheSecretsAndThePlaceButKeepsTheRules() throws {
         try setUpOnTheBackup()
         var c = service.choices()
         c.wifiOnly = false
         try service.save(c)
         _ = try service.run(stop: StopSignal()).get()
-        try service.forget()
+        XCTAssertEqual(try service.forget(), .noneOpen)
         XCTAssertTrue(try Ledger(store: files).rows(address.targetId).isEmpty)
         XCTAssertNil(try files.read(BackupService.journal))
         XCTAssertNil(try files.read(BackupService.state))
+        XCTAssertNil(try files.read(RoomNotes.name))
         XCTAssertNil(try KeychainStore(items: keychain).load())
         let after = service.choices()
         XCTAssertNil(after.address)

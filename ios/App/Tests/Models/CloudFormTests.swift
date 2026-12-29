@@ -98,54 +98,66 @@ final class ChoicesTests: XCTestCase {
         var c = Choices()
         c.use(address)
         c.wifiOnly = false
-        c.dateRuleOn = false
+        c.dateRule = .everything
         c.lastRun = Choices.LastRun(RunResult(), atMs: 1, hiddenLeftOut: 0)
         c.forgetDestination()
         XCTAssertNil(c.address)
         XCTAssertNil(c.lastRun)
         XCTAssertFalse(c.allowed)
         XCTAssertFalse(c.wifiOnly)
-        XCTAssertNil(c.dateRule)
+        XCTAssertEqual(c.dateRule, .everything)
     }
 
-    func testTheDefaultsAreTheSafeOnes() {
+    /// No date rule is chosen for the user (O9): a new install has none, and a run waits for one.
+    func testTheDefaultsAreTheSafeOnesAndNoDateIsChosen() {
         let c = Choices()
+        XCTAssertNil(c.dateRule)
+        XCTAssertNil(c.dateRuleMs)
         XCTAssertTrue(c.wifiOnly)
-        XCTAssertTrue(c.dateRuleOn)
         XCTAssertFalse(c.includeHidden)
         XCTAssertFalse(c.iCloudOriginals)
         XCTAssertFalse(c.reminderOn)
     }
 
+    private func store() throws -> (ProtectedFileStore, URL) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        return (try ProtectedFileStore(folder: folder), folder)
+    }
+
+    /// Every field set away from its default comes back: a field the decoder forgot would reset at every launch.
+    func testEveryChoiceSurvivesTheFile() throws {
+        let (files, folder) = try store()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var c = Choices()
+        c.use(address)
+        c.dateRule = .addedFrom(1_796_083_200_000)
+        (c.wifiOnly, c.chargingOnly, c.keepScreenOn, c.iCloudOriginals, c.includeHidden, c.reminderOn) = (false, false, true, true, true, true)
+        var r = RunResult()
+        (r.uploaded, r.alreadyThere, r.unchanged, r.skippedByDate, r.notOnThisPhone) = (1, 2, 3, 4, 5)
+        (r.needsRoom, r.needsRoomLargest, r.tooBig, r.failed, r.lost, r.damaged) = (6, 7, 8, 9, 10, 11)
+        r.stopped = true
+        r.ended = .full
+        c.lastRun = Choices.LastRun(r, atMs: 12, hiddenLeftOut: 13, burstLeftOut: 14)
+        try ChoicesStore(store: files).save(c)
+        XCTAssertEqual(ChoicesStore(store: files).load(), c)
+        XCTAssertEqual(c.lastRun?.result, r)
+    }
+
     /// A file written by another version (a field it lacks, one this version does not know) keeps every choice it has: an update never drops the destination.
     func testAFileOfAnotherVersionKeepsWhatItHas() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let (files, folder) = try store()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let files = try ProtectedFileStore(folder: folder)
-        let old = #"{"host":"s3.example.com","region":"auto","bucket":"b","prefix":"p/","consentHost":"s3.example.com","consentBucket":"b","wifiOnly":false,"later":42,"lastRun":{"atMs":5,"uploaded":3}}"#
+        let old = #"{"host":"s3.example.com","region":"auto","bucket":"b","prefix":"p/","consentHost":"s3.example.com","consentBucket":"b","dateRuleOn":true,"dateRuleMs":1,"wifiOnly":false,"later":42,"lastRun":{"atMs":5,"uploaded":3}}"#
         try files.replace(ChoicesStore.name, Array(old.utf8))
         let c = ChoicesStore(store: files).load()
         XCTAssertEqual(c.address, address)
         XCTAssertTrue(c.allowed)
         XCTAssertFalse(c.wifiOnly)
         XCTAssertTrue(c.chargingOnly, "a field the file lacks takes its default")
+        XCTAssertNil(c.dateRule, "an old date rule the user never saw is not kept: setup asks")
         XCTAssertEqual(c.lastRun?.uploaded, 3)
-    }
-
-    func testChoicesSurviveTheFileAndAnUnreadableFileIsNothingChosen() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let files = try ProtectedFileStore(folder: folder)
-        var c = Choices()
-        c.use(address)
-        var r = RunResult()
-        r.uploaded = 3
-        r.ended = .full
-        c.lastRun = Choices.LastRun(r, atMs: 5, hiddenLeftOut: 2)
-        try ChoicesStore(store: files).save(c)
-        XCTAssertEqual(ChoicesStore(store: files).load(), c)
-        XCTAssertEqual(c.lastRun?.result.ended, .full)
+        XCTAssertEqual(c.lastRun?.burstLeftOut, 0)
         try files.replace(ChoicesStore.name, [0x7B])
-        XCTAssertEqual(ChoicesStore(store: files).load(), Choices())
+        XCTAssertEqual(ChoicesStore(store: files).load(), Choices(), "a file that is not JSON at all is nothing chosen")
     }
 }

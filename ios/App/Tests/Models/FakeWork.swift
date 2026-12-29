@@ -9,16 +9,20 @@ final class FakeWork: BackupWork, @unchecked Sendable {
     private var saved = Choices()
     private var target: String?
     var lookAnswer: Result<SetupFlow.Look, Error> = .success(.existing)
-    var adoptAnswer: Result<SetupFlow.Opened, Error> = .success(.ok(master: [UInt8](repeating: 1, count: 32)))
+    var adoptAnswer: Result<Adopted, Error> = .success(.ok)
+    var forgetAnswer: Forgotten = .noneOpen
+    var forgetFails = false
     var runAnswer: Result<Choices.LastRun, Problem> = .success(Choices.LastRun(RunResult(), atMs: 1, hiddenLeftOut: 0))
     var holdUntilStopped = false
     private(set) var calls: [String] = []
     private(set) var adoptedCode: [UInt8]?
+    private(set) var adoptedRule: Choices.DateRule?
     private(set) var started = false
 
     init(configured: Bool = false) {
         if configured {
             saved.use(BucketAddress(host: "s3.example.com", bucket: "b", prefix: "p/", region: "auto"))
+            saved.dateRule = .everything
             target = "t"
         }
     }
@@ -42,9 +46,9 @@ final class FakeWork: BackupWork, @unchecked Sendable {
         return try lookAnswer.get()
     }
 
-    func adopt(_ form: CloudForm.Checked, code: CloudCode, look: SetupFlow.Look, stop: StopSignal) throws -> SetupFlow.Opened {
+    func adopt(_ form: CloudForm.Checked, code: CloudCode, look: SetupFlow.Look, rule: Choices.DateRule, stop: StopSignal) throws -> Adopted {
         note("adopt")
-        lock.withLock { adoptedCode = code.raw }
+        lock.withLock { (adoptedCode, adoptedRule) = (code.raw, rule) }
         hold(stop)
         return try adoptAnswer.get()
     }
@@ -63,11 +67,13 @@ final class FakeWork: BackupWork, @unchecked Sendable {
 
     func recoveryCode() -> String? { nil }
 
-    func forget() throws {
+    func forget() throws -> Forgotten {
         note("forget")
-        lock.withLock {
+        if forgetFails { throw CocoaError(.fileWriteOutOfSpace) }
+        return lock.withLock {
             target = nil
             saved.forgetDestination()
+            return forgetAnswer
         }
     }
 

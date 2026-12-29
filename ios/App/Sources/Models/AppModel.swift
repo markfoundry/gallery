@@ -36,7 +36,7 @@ final class AppModel {
     }
 
     var lastWords: Words.RunWords? {
-        choices.lastRun.map { Words.run($0.result, hiddenLeftOut: $0.hiddenLeftOut, dateRuleMs: choices.dateRule) }
+        choices.lastRun.map { Words.run($0.result, hiddenLeftOut: $0.hiddenLeftOut, burstLeftOut: $0.burstLeftOut, dateRuleMs: choices.dateRuleMs) }
     }
 
     var destination: String { Words.Backup.destination(bucket: choices.bucket, folder: String(choices.prefix.dropLast()), host: choices.host) }
@@ -62,9 +62,11 @@ final class AppModel {
         if !running { libraryChanged = true }
     }
 
-    /// Back up now: only with full access; the screen is kept on during the run when the user asked for it.
+    /// Back up now: only with full access and once what to back up was chosen; the screen is kept on during the run when the user asked for it.
+    var canBackUp: Bool { access == .full && choices.dateRule != nil }
+
     func backUpNow() async {
-        guard !running, access == .full else { return }
+        guard !running, canBackUp else { return }
         problem = nil
         running = true
         let stop = StopSignal()
@@ -107,13 +109,11 @@ final class AppModel {
 
     func recoveryCode() -> String? { work.recoveryCode() }
 
-    /// Stop using: a run that is going is stopped first; false when the iPhone had no room to forget it.
-    func forget() async -> Bool {
+    /// Stop using: a run that is going is stopped first; nil when the iPhone had no room to forget it. The page says the outcome, then calls [reload].
+    func forget() async -> Forgotten? {
         stopRun()
         while running { try? await Task.sleep(for: .milliseconds(100)) }
         let work = work
-        let ok = await Task.detached { (try? work.forget()) != nil }.value
-        reload()
-        return ok
+        return await Task.detached { try? work.forget() }.value
     }
 }

@@ -6,6 +6,7 @@ struct SetupView: View {
     let onDone: () -> Void
     @FocusState private var focused: CloudField?
     @State private var showKey = false
+    @State private var confirmForget = false
 
     var body: some View {
         Group {
@@ -151,6 +152,15 @@ struct SetupView: View {
                 }
             }
             Section {
+                DateRuleChoice(rule: $model.rule)
+            } header: {
+                Text(Words.DateRule.title)
+            } footer: {
+                if let p = model.ruleProblem {
+                    Label(p, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(Theme.danger).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Section {
                 if busy {
                     HStack { ProgressView(); Text(Words.Setup.testing) }.frame(minHeight: 44)
                 } else {
@@ -174,6 +184,19 @@ struct SetupView: View {
                 Button(Words.Setup.back) { model.back() }
                     .buttonStyle(PrimaryButtonStyle())
                     .accessibilityIdentifier("setup-message-back-btn")
+                if p == .anotherBucket {
+                    Button(Words.Setup.forgetSaved, role: .destructive) { confirmForget = true }
+                        .font(.headline)
+                        .foregroundStyle(Theme.danger)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityIdentifier("setup-forget-saved-btn")
+                        .confirmationDialog(Words.Setup.forgetSavedConfirm, isPresented: $confirmForget, titleVisibility: .visible) {
+                            Button(Words.Setup.forgetSaved, role: .destructive) { Task { await model.forgetSaved() } }
+                            Button(Words.StopUsing.cancel, role: .cancel) {}
+                        } message: {
+                            Text(Words.Setup.forgetSavedBody)
+                        }
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding()
