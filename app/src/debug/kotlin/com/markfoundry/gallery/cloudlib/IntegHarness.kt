@@ -19,9 +19,7 @@ import com.markfoundry.gallery.backup.cloud.BucketDoors
 import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.CloudIndex
 import com.markfoundry.gallery.backup.cloud.CloudKeys
-import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.HarnessKit
@@ -115,12 +113,12 @@ object IntegHarness {
         clean(c)
         val app = c.applicationContext
         val code: CloudCode = HarnessKit.newCode()
-        val master = CloudRepo.newMaster()
+        val master = HarnessKit.newMaster()
         val keys = CloudKeys(master)
         val root = bucketDir(app).also { it.mkdirs() }
         fun put(key: String, bytes: ByteArray) = File(root, key).also { it.parentFile?.mkdirs() }.writeBytes(bytes)
-        put("repo.json", CloudRepo.repoJson(code))
-        put("k", CloudRepo.wrapMaster(code, master))
+        put("repo.json", HarnessKit.repoJson(code))
+        put("k", HarnessKit.wrapMaster(code, master))
 
         val base = 1_748_779_200_000L // 1 June 2025, 12:00 UTC
         val entries = ArrayList<CloudEntry>()
@@ -166,7 +164,7 @@ object IntegHarness {
         for ((i, part) in entries.chunked(PER_SEGMENT).withIndex()) {
             val seq = i + 1
             val name = "%032x".format(seq)
-            put("x/$name", HarnessKit.seal(master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, CloudEntry.segment(seq, part)))
+            put("x/$name", HarnessKit.seal(master, CloudFormat.KIND_INDEX, HarnessKit.segmentId(name)!!, CloudEntry.segment(seq, part)))
         }
 
         // The destination, as setup keeps it: the secrets (a key made now, never a real one), the choices with the consent given.

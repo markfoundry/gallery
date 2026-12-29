@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1301 declarations a host may call (1274 in `cloudcore`, 27 in `cloudcore-jdk`); 357 held back.
+1273 declarations a host may call (1246 in `cloudcore`, 27 in `cloudcore-jdk`); 385 held back.
 
 ## What a host may call
 
@@ -287,21 +287,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudEntry.Segment.malformed` | val | `Int` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudEntry.parseSegment` | fun | `fun parseSegment(plain: ByteArray): Segment?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudEntry.merge` | fun | `fun merge(all: List<CloudEntry>): List<CloudEntry>` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo` | object | `object CloudRepo` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.newMaster` | fun | `fun newMaster(): ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.usable` | fun | `fun usable(master: ByteArray): Boolean` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.check` | fun | `fun check(code: CloudCode): String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.repoJson` | fun | `fun repoJson(code: CloudCode): ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo` | data class | `class Repo(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo()` | constructor | `Repo(val version: Int, val check: String?)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo.version` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo.check` | val | `String?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo.isFor` | fun | `fun isFor(code: CloudCode): Boolean` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.parseRepo` | fun | `fun parseRepo(bytes: ByteArray): Repo?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.markerVersion` | fun | `fun markerVersion(bytes: ByteArray): Int?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.isNewer` | fun | `fun isNewer(bytes: ByteArray): Boolean` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.wrapMaster` | fun | `fun wrapMaster(code: CloudCode, master: ByteArray): ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.unwrapMaster` | fun | `fun unwrapMaster(code: CloudCode, keyObject: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudWhy` | enum class | `class CloudWhy` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat` | object | `object CloudFormat` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.VERSION` | const val | `(inferred)` |
@@ -345,19 +330,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.wipe` | fun | `fun wipe()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.hex` | fun | `fun hex(bytes: ByteArray): String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.fromHex` | fun | `fun fromHex(text: String): ByteArray?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex` | class | `class CloudIndex(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex()` | constructor | `CloudIndex(private val s3: S3Client, private val keys: CloudKeys, private val journal: File?, private val state: CloudState = CloudState(null), private val r...` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.pendingCount` | fun | `fun pendingCount(): Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.add` | fun | `fun add(entry: CloudEntry)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.flush` | fun | `fun flush()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.read` | fun | `fun read(): IndexRead` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.readAll` | fun | `fun readAll(): List<CloudEntry>` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.seed` | fun | `fun seed(ids: Collection<String>)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.ensureIndexed` | fun | `fun ensureIndexed(entry: CloudEntry)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.segmentId` | fun | `fun segmentId(name: ByteArray): ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.segmentId` | fun | `fun segmentId(nameHex: String): ByteArray?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.SEGMENT` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.FLUSH_EVERY` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSecrets.kt` | `CloudSecrets` | class | `class CloudSecrets(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSecrets.kt` | `CloudSecrets()` | constructor | `CloudSecrets(private val file: File, private val deviceKey: SecretWrap)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSecrets.kt` | `CloudSecrets.Saved` | class | `class Saved(...)` |
@@ -1346,6 +1318,21 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCrypto.kt` | `Gcm.seal` | fun | `fun seal(key: ByteArray, plain: ByteArray, ad: ByteArray, random: SecureRandom = Rng.secure): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCrypto.kt` | `Gcm.open` | fun | `fun open(key: ByteArray, sealed: ByteArray, ad: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCrypto.kt` | `hkdfSha256` | fun | `fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo` | object | `object CloudRepo` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.newMaster` | fun | `fun newMaster(): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.usable` | fun | `fun usable(master: ByteArray): Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.check` | fun | `fun check(code: CloudCode): String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.repoJson` | fun | `fun repoJson(code: CloudCode): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo` | data class | `class Repo(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo()` | constructor | `Repo(val version: Int, val check: String?)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo.version` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo.check` | val | `String?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.Repo.isFor` | fun | `fun isFor(code: CloudCode): Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.parseRepo` | fun | `fun parseRepo(bytes: ByteArray): Repo?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.markerVersion` | fun | `fun markerVersion(bytes: ByteArray): Int?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.isNewer` | fun | `fun isNewer(bytes: ByteArray): Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.wrapMaster` | fun | `fun wrapMaster(code: CloudCode, master: ByteArray): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.unwrapMaster` | fun | `fun unwrapMaster(code: CloudCode, keyObject: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudFailure` | interface | `interface CloudFailure` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudFailure.why` | val | `CloudWhy` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudUnavailable` | class | `class CloudUnavailable(...) : TargetUnavailable("...", cause), CloudFailure` |
@@ -1386,6 +1373,19 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.duplicateSeqs` | val | `Int` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.strays` | val | `Int` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.badLines` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex` | class | `class CloudIndex(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex()` | constructor | `CloudIndex(private val s3: S3Client, private val keys: CloudKeys, private val journal: File?, private val state: CloudState = CloudState(null), private val r...` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.pendingCount` | fun | `fun pendingCount(): Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.add` | fun | `fun add(entry: CloudEntry)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.flush` | fun | `fun flush()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.read` | fun | `fun read(): IndexRead` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.readAll` | fun | `fun readAll(): List<CloudEntry>` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.seed` | fun | `fun seed(ids: Collection<String>)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.ensureIndexed` | fun | `fun ensureIndexed(entry: CloudEntry)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.segmentId` | fun | `fun segmentId(name: ByteArray): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.segmentId` | fun | `fun segmentId(nameHex: String): ByteArray?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.SEGMENT` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.FLUSH_EVERY` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.probe` | fun | `fun probe(s3: S3Client): Probe` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.create` | fun | `fun create(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.writeMarker` | fun | `fun writeMarker(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created` |

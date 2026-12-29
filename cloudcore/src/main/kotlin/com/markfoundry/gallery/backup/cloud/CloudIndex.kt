@@ -34,6 +34,7 @@ class IndexRead(
  * [flush] is asked every [FLUSH_EVERY] files and at the end of a run. The journal holds nothing readable (each entry is sealed with a key
  * made from the master key). [journal] null: no file (a test that does not need one).
  */
+@SealedBucketInternal
 class CloudIndex(
     private val s3: S3Client,
     private val keys: CloudKeys,

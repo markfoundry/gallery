@@ -23,6 +23,18 @@ object HarnessKit {
     fun restoreOpen(stamp: String, targetId: String, bucket: BucketReader, entryOf: (String) -> CloudEntry?, idOf: (BackupSource) -> String): RestoreOpen =
         RestoreOpen.Ready(RestoreSession(stamp, targetId, bucket, { RestoreList { entryOf(it) } }, idOf))
 
+    /** A new random master key, for a harness that seeds a bucket of its own ([CloudRepo.newMaster]). The caller wipes it. */
+    fun newMaster(): ByteArray = CloudRepo.newMaster()
+
+    /** The bucket's `repo.json` for [code] ([CloudRepo.repoJson]). */
+    fun repoJson(code: CloudCode): ByteArray = CloudRepo.repoJson(code)
+
+    /** The key object `k`: [master] sealed under [code] ([CloudRepo.wrapMaster]). */
+    fun wrapMaster(code: CloudCode, master: ByteArray): ByteArray = CloudRepo.wrapMaster(code, master)
+
+    /** The id an index segment named [nameHex] is sealed under, or null for a name that is not one ([CloudIndex.segmentId]). */
+    fun segmentId(nameHex: String): ByteArray? = CloudIndex.segmentId(nameHex)
+
     /** The key of one object from the master key and the salt of its header ([CloudFormat.objectKey]). The caller wipes it. */
     fun objectKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray = CloudFormat.objectKey(ikm, kind, id, salt)
 
