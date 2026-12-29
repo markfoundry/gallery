@@ -170,7 +170,7 @@ final class EngineTests: XCTestCase {
         source.add("iPhone/IMG_1.jpg#aa", size: 5000)
         source.add("iPhone/IMG_2.jpg#bb", size: 6000)
         _ = try engine().run()
-        try store.remove("ledger.jsonl")
+        store.files["ledger.jsonl"] = nil
         world.log.removeAll()
         let r = try engine().run()
         XCTAssertEqual(r.alreadyThere, 2)
@@ -205,7 +205,7 @@ final class EngineTests: XCTestCase {
         let other = CloudKeys(master: master).id(sourceKey: "someone else", size: 5000, modifiedMs: 0)
         // Same length each time: sealed for another id (it does not open as this file's), and sealed for this id with a block that names another time.
         for (sealedFor, mod) in [(other, Int64(0)), (mine, Int64(5))] {
-            try store.remove("ledger.jsonl")
+            store.files["ledger.jsonl"] = nil
             var fresh = try CloudFormat.fresh(master, kind: CloudFormat.kindOriginal, id: sealedFor)
             defer { fresh.wipe() }
             var e = try indexed()[0]

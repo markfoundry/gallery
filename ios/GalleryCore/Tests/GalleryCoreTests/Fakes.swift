@@ -42,11 +42,6 @@ final class MemoryStore: FileStore {
         try world.step("REPLACE \(name)")
         files[name] = bytes
     }
-
-    func remove(_ name: String) throws {
-        try world.step("REMOVE \(name)")
-        files[name] = nil
-    }
 }
 
 /// A bucket in memory that keeps a log of its requests and refuses what a real one must never be sent (a metadata tag outside `o/`).

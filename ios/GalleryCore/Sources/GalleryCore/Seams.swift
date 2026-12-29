@@ -7,7 +7,6 @@ public protocol FileStore: AnyObject {
     func append(_ name: String, _ bytes: [UInt8]) throws
     /// Puts [bytes] in place whole: written beside, made durable, renamed over, so a kill leaves the old file or the new one, never a mix.
     func replace(_ name: String, _ bytes: [UInt8]) throws
-    func remove(_ name: String) throws
 }
 
 /// One object of a listing: its name under the prefix and its length.
@@ -37,6 +36,8 @@ public protocol Bucket: AnyObject {
     /// The part's ETag.
     func uploadPart(_ key: String, uploadId: String, number: Int, _ bytes: [UInt8]) throws -> String
     func complete(_ key: String, uploadId: String, etags: [String]) throws
+    /// An upload the bucket no longer knows (`NoSuchUpload`, or any 4xx but 408 and 429: section 7) is gone and answers as done; only a busy or unreachable
+    /// bucket throws, and the id is then kept for the next run.
     func abort(_ key: String, uploadId: String) throws
 }
 

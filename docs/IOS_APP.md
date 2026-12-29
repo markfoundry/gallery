@@ -299,8 +299,9 @@ sessions "redirections will always be followed" and the delegate is not asked. S
 
 ### 4.7 The guarantees of section 7, when iOS can end the app at any time
 
-- **The entry follows the object** (per file, in one thread), and the ledger row follows the entry: a kill in between leaves an object no entry names, which the
-  weekly check adopts from its own block. Never an entry without its object.
+- **The entry follows the object** (per file, in one thread), and the ledger row follows the entry: a kill in between leaves an object no entry names. While the
+  file is still on the iPhone, the next run's lost-ledger look finds the object by its id and writes the entry (built, and covered by the kill test below); for a file
+  that is gone from the iPhone the weekly check is to adopt the object from its own block (not built yet, W2). Never an entry without its object.
 - **The journal** is the Kotlin one: records of a 4-byte length and a sealed entry, appended and made durable (`fsync`), read by sliding one byte at a time past
   anything that does not open, put in place whole when it is emptied (written beside, made durable, renamed). A kill mid-append loses at most the cut record.
 - **The ledger** is a file of rows, one JSON line each, appended and made durable; a torn last line is ignored; it is compacted by writing it whole beside itself and
@@ -320,8 +321,8 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
   with one `seq` are read and merged (section 5), so no entry is lost, but each collision is a "duplicate number" warning for good, and a gap can never be told from
   the other phone's numbers. The iPhone is to narrow the race (not built yet, W2): before each segment upload it lists `x/` and reads the first line of any segment it has not seen, and
   numbers from the highest plus one. Closing it needs a format decision (for example a writer id in the first line): the owner's, not this stage's.
-- **The weekly check adopts the other phone's fresh objects** (an object whose entry is still in that phone's journal): the rebuilt entry loses to the full one
-  when it arrives (section 5, `rb`). Harmless.
+- **The weekly check would adopt the other phone's fresh objects** (an object whose entry is still in that phone's journal; adoption is not built yet, W2): the
+  rebuilt entry loses to the full one when it arrives (section 5, `rb`). Harmless.
 - **Uploads are aborted across phones after 24 hours** (4.4). Harmless, slower.
 - The ids never collide: the keys start `iPhone/` and Android's never do.
 
@@ -397,7 +398,7 @@ All words UK spelling, no em dashes, the app's name from `AppInfo.name`, and the
 | Package | What it needs | Size |
 |---|---|---|
 | **W1 Core** (this stage) | format, crypto, strict JSON, recovery code, container, SigV4, id and tag, index entries and segments, journal, ledger, planner and engine over protocols, the profile parser; cross-implementation tests | L (done here) |
-| **W2 S3 request layer** (in the core) | requests built and signed, answers parsed (listings, uploads, errors, `Content-Range`), retries and back-off, the error classes of section 7, over a `Transport` protocol; tests with canned answers | M |
+| **W2 S3 request layer** (in the core) | requests built and signed, answers parsed (listings, uploads, errors, `Content-Range`), retries and back-off, the error classes and the ETag check of section 7, over a `Transport` protocol; the rest of the weekly check (adopting objects no entry names, losses kept on the phone, strays) and the segment race narrowing of 4.8; tests with canned answers | M |
 | **W3 Adapters** (app target) | PhotoKit source (enumeration, export, version, thumbnail), URLSession transport (ephemeral and background, re-signing, redirect check), Keychain store, file store with protection and backup exclusion, clock; the free-space rule of 4.1 in the engine | M |
 | **W4 Background engine hardening** | the flight records of 4.4 and part files, BGContinuedProcessingTask and BGProcessingTask wiring, expiration as Stop, relaunch for a part's end, the time budget of a background launch | M, needs the real phone to tune |
 | **W5 Screens** | setup (consent, form, recovery code), the Back up page (status, counts, words), Settings rows of section 7, "Show the recovery code", Stop using | L |
