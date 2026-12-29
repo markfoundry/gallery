@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1395 declarations a host may call (1368 in `cloudcore`, 27 in `cloudcore-jdk`); 267 held back.
+1380 declarations a host may call (1353 in `cloudcore`, 27 in `cloudcore-jdk`); 280 held back.
 
 ## What a host may call
 
@@ -809,16 +809,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `Found.NotHere` | data object | `object NotHere : Found` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `Found.NeedsDownload` | data object | `object NeedsDownload : Found` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `Found.CannotTell` | data object | `object CannotTell : Found` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `How` | enum class | `class How` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch` | class | `class LocalMatch(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch()` | constructor | `LocalMatch(private val phone: PhoneSide, records: Map<String, BackupRecord>, private val idOf: (BackupSource) -> String, private val cap: Int = CANDIDATES)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.isHereCheaply` | fun | `fun isHereCheaply(id: String): Boolean` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.place` | fun | `fun place(entry: CloudEntry, byContent: Boolean): PhonePlace` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.find` | fun | `fun find(entry: CloudEntry): Found` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.matchDownloaded` | fun | `fun matchDownloaded(entry: CloudEntry, sha256: String): Found` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.recorded` | fun | `fun recorded(record: BackupRecord)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.CANDIDATES` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.TRIES` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/PhoneSide.kt` | `PhoneRow` | data class | `class PhoneRow(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/PhoneSide.kt` | `PhoneRow()` | constructor | `PhoneRow(val mediaId: Long, val relativePath: String, val name: String, val sizeBytes: Long, val modifiedMs: Long, val generation: Long, val takenMs: Long, v...` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/PhoneSide.kt` | `PhoneRow.mediaId` | val | `Long` |
@@ -878,9 +868,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `BucketReader.gate` | fun | `fun gate(allowMetered: Boolean): OpenWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `BucketReader.head` | fun | `fun head(id: String, listedSize: Long): ChunkedObject` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `BucketReader.window` | fun | `fun window(obj: ChunkedObject, first: Long, count: Int, sink: (index: Long, plain: ByteArray, length: Int) -> Unit)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `ChunkBucket` | class | `class ChunkBucket(...) : BucketReader` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `ChunkBucket()` | constructor | `ChunkBucket(private val reader: CloudReader, private val reads: BucketReads = reader.reads)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `ChunkBucket.idOf` | fun | `fun idOf(source: BackupSource): String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `LedgerSide` | interface | `interface LedgerSide` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `LedgerSide.records` | fun | `fun records(): Map<String, BackupRecord>` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `LedgerSide.record` | fun | `fun record(record: BackupRecord)` |
@@ -968,8 +955,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `QueueData.needBytes` | val | `Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `QueueData.orphans` | val | `List<String>` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `QueueData.state` | fun | `fun state(): RestoreState` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `QueueGone` | class | `class QueueGone : IOException("...")` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `QueueGone()` | constructor | `QueueGone()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile` | class | `class RestoreQueueFile(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile()` | constructor | `RestoreQueueFile(private val file: File, private val stamp: String?, private val writer: (File, ByteArray) -> Unit = ::writeSynced)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `RestoreQueueFile.load` | fun | `fun load(): QueueData?` |
@@ -1682,5 +1667,18 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SegmentCache.kt` | `SegmentCache.MAX_SEGMENT` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SegmentCache.kt` | `SegmentCache.MIN_FREE_BYTES` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/SegmentCache.kt` | `SegmentCache.forget` | fun | `fun forget(root: File)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `How` | enum class | `class How` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch` | class | `class LocalMatch(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch()` | constructor | `LocalMatch(private val phone: PhoneSide, records: Map<String, BackupRecord>, private val idOf: (BackupSource) -> String, private val cap: Int = CANDIDATES)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.isHereCheaply` | fun | `fun isHereCheaply(id: String): Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.place` | fun | `fun place(entry: CloudEntry, byContent: Boolean): PhonePlace` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.find` | fun | `fun find(entry: CloudEntry): Found` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.matchDownloaded` | fun | `fun matchDownloaded(entry: CloudEntry, sha256: String): Found` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.recorded` | fun | `fun recorded(record: BackupRecord)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.CANDIDATES` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/LocalMatch.kt` | `LocalMatch.TRIES` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `ChunkBucket` | class | `class ChunkBucket(...) : BucketReader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `ChunkBucket()` | constructor | `ChunkBucket(private val reader: CloudReader, private val reads: BucketReads = reader.reads)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreEngine.kt` | `ChunkBucket.idOf` | fun | `fun idOf(source: BackupSource): String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreList.kt` | `RestoreList` | fun interface | `interface RestoreList` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreList.kt` | `RestoreList.entry` | fun | `fun entry(id: String): CloudEntry?` |
