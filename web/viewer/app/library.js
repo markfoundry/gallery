@@ -3,7 +3,7 @@
 
 import { loadConfig } from '../lib/config.js';
 import { openLibrary } from '../lib/library.js';
-import { endpointHost } from '../lib/s3.js';
+import { endpointHost } from '../lib/names.js';
 import { fill, h } from './dom.js';
 import { openLightbox } from './lightbox.js';
 import { libraryFetch } from './local.js';

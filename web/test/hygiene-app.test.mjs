@@ -14,6 +14,17 @@ const scripts = [...appFiles, 'sw.js'];
 const code = (p) => read(p).split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*\*)/.test(l)).join('\n');
 const readme = read('README.md');
 
+/** The files `entry` loads, itself included, by following its relative imports. */
+function closure(entry, seen = new Set()) {
+  if (seen.has(entry)) return seen;
+  seen.add(entry);
+  for (const [, from] of read(entry).matchAll(/^(?:import|export) .* from '([^']+)';$/gm)) {
+    const target = new URL(from, `file:///${entry}`).pathname.slice(1);
+    closure(target, seen);
+  }
+  return seen;
+}
+
 test('the screens and the worker build nothing from strings, run no string as code, and use no storage, cookie, beacon or socket', () => {
   const banned = /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval|localStorage|sessionStorage|indexedDB|openDatabase|cookie|sendBeacon|WebSocket|EventSource|XMLHttpRequest|importScripts|console)\b|new Function|\bimport\(|setTimeout\(\s*['"`]/;
   for (const f of scripts) assert.deepEqual(code(f).split('\n').filter((l) => banned.test(l)), [], f);
@@ -23,7 +34,7 @@ test('no address of any host is written in the scripts, the pages or the stylesh
   // The one address a script builds: the local test bucket on this machine, from the set-up file (app/local.js, on a page served from here only).
   const own = (f) => code(f).replace('`http://${bucketHost}${u.pathname}${u.search}`', '');
   for (const f of [...scripts, 'index.html', 'library.html', 'assets/viewer.css']) assert.doesNotMatch(own(f), /(?:https?|wss?|ftp):\/\/|\/\/[a-z0-9-]+\.[a-z]/i, f);
-  for (const f of ['index.html', 'library.html']) assert.doesNotMatch(read(f), /(src|href)="(?!app\/|assets\/|data:,)/, `${f} loads only its own files`);
+  for (const f of ['index.html', 'library.html']) assert.doesNotMatch(read(f), /(src|href)="(?!app\/|lib\/|assets\/|data:,)/, `${f} loads only its own files`);
 });
 
 test('the address bar is only ever touched once, to take the fragment out, and no script puts a secret in it', () => {
@@ -55,9 +66,21 @@ test('each page: UK English, a locked policy, no referrer, no index, one module 
     assert.equal(policy.some((d) => /unsafe|\*/.test(d)), false, f);
     assert.deepEqual([...text.matchAll(/<script\b[^>]*>/g)].map((m) => m[0]), [`<script type="module" src="app/boot-${f === 'index.html' ? 'share' : 'library'}.js">`]);
     assert.doesNotMatch(text, /<script[^>]*>\s*[^<\s]/);
-    assert.doesNotMatch(text, /\sstyle=|\son[a-z]+=|<style|<iframe|<object|<embed|<link[^>]+(?:preload|prefetch|preconnect)/i);
+    assert.doesNotMatch(text, /\sstyle=|\son[a-z]+=|<style|<iframe|<object|<embed|<link[^>]+(?:prefetch|preconnect|rel="preload")/i);
     assert.match(text, /<noscript>/);
   }
+});
+
+test('each page preloads exactly the modules its script loads (one round trip, not a chain), and the share page and the worker load no more than they need', () => {
+  for (const [page, boot] of [['index.html', 'app/boot-share.js'], ['library.html', 'app/boot-library.js']]) {
+    const preloaded = [...read(page).matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map((m) => m[1]).sort();
+    assert.deepEqual(preloaded, [...closure(boot)].filter((f) => f !== boot).sort(), `${page} preloads what ${boot} imports`);
+  }
+  const share = closure('app/boot-share.js');
+  for (const heavy of ['lib/s3.js', 'lib/sigv4.js', 'lib/xml.js', 'lib/merge.js', 'lib/index.js', 'lib/library.js', 'lib/repo.js', 'lib/code.js', 'app/library.js', 'app/libview.js', 'app/vlist.js']) {
+    assert.equal(share.has(heavy), false, `the share page does not load ${heavy}`);
+  }
+  assert.deepEqual([...closure('sw.js')].sort(), ['lib/stream.js', 'lib/types.js', 'sw.js'], 'the worker loads its response builder and the type list, and nothing that decrypts');
 });
 
 test('the committed viewer-config.json is empty on purpose, so a viewer nobody set up opens no link', () => {

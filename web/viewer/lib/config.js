@@ -5,7 +5,7 @@
 import { ViewerError } from './errors.js';
 import { parseStrict } from './json.js';
 import { folderPrefix } from './prefix.js';
-import { endpointHost, bucketName } from './s3.js';
+import { bucketName, endpointHost } from './names.js';
 import { readCapped } from './http.js';
 import { limited } from './signals.js';
 import { strictUtf8 } from './text.js';

@@ -1,11 +1,10 @@
 // Reading the bucket's index (docs/CLOUD_BACKUP.md section 5, the app's LibraryIndex): list `x/`, fetch the segments, open each
 // with its own name bound in, merge. Bounded whatever the bucket sends; nothing is skipped without being counted.
 
-import { concat } from './bytes.js';
 import { KIND, openSmall, plainLength } from './container.js';
 import { parseSegment } from './entry.js';
-import { fromHex } from './hex.js';
 import { mergeSegments } from './merge.js';
+import { segmentId } from './segname.js';
 
 const X = 'x/';
 const LIST_PAGE = 1000;
@@ -17,12 +16,6 @@ const MAX_TOKEN = 1024;
 /** The largest sealed segment fetched (256 entries are about 80 KB). */
 export const MAX_SEGMENT = 4 * 2 ** 20;
 const LANES = 4;
-
-/** What a segment's key and authentication bind: its 16 name bytes, then 16 zero bytes; null when the name is not 32 lower-case hex. */
-export function segmentId(name) {
-  const raw = name.length === 32 ? fromHex(name) : null;
-  return raw ? concat(raw, new Uint8Array(16)) : null;
-}
 
 /**
  * The segments under `x/` in the order the bucket lists them: `{ names: [{ name, size }], strays, cut }`. A stray (a name that is not

@@ -8,7 +8,7 @@ import { decryptRange, KIND, NO_ID, openOriginal, openSmall } from '../viewer/li
 import { parseSegment } from '../viewer/lib/entry.js';
 import { fromHex } from '../viewer/lib/hex.js';
 import { importIkm } from '../viewer/lib/hkdf.js';
-import { segmentId } from '../viewer/lib/index.js';
+import { segmentId } from '../viewer/lib/segname.js';
 import { mergeSegments } from '../viewer/lib/merge.js';
 import { checkOf, openKeyObject, parseRepo } from '../viewer/lib/repo.js';
 import { expected, loadBucket, memoryReader, refusal, sha256 } from './helpers.mjs';

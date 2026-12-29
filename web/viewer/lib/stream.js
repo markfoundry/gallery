@@ -2,7 +2,7 @@
 // asks the page for bytes. The worker never holds a key and never answers from a cache. Every response, errors included, is locked:
 // `Content-Security-Policy: default-src 'none'; sandbox`, `nosniff`, `no-store`, and a type from the allow-list only.
 
-import { typeClass } from './manifest.js';
+import { typeClass } from './types.js';
 
 /** The path the worker answers, and the longest window one inline answer holds (4 MiB, a few chunks). */
 export const MEDIA_PATH = '/_m/';

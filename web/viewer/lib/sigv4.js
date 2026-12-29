@@ -3,6 +3,7 @@
 
 import { utf8 } from './bytes.js';
 import { toHex } from './hex.js';
+import { encodePath, encodeQueryPart } from './uri.js';
 
 const subtle = globalThis.crypto.subtle;
 
@@ -11,21 +12,6 @@ export const EMPTY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca49
 
 /** Lower-case hex SHA-256 of `bytes`. */
 export const sha256Hex = async (bytes) => toHex(new Uint8Array(await subtle.digest('SHA-256', bytes)));
-
-function encode(text, keepSlash) {
-  let out = '';
-  for (const b of utf8(text)) {
-    const c = String.fromCharCode(b);
-    out += /[A-Za-z0-9\-._~]/.test(c) || (keepSlash && c === '/') ? c : '%' + b.toString(16).toUpperCase().padStart(2, '0');
-  }
-  return out;
-}
-
-/** The path as it is sent and signed: every byte but `A-Za-z0-9-._~` and `/` is `%XX`. */
-export const encodePath = (path) => encode(path, true);
-
-/** One name or value of a query: as `encodePath`, and `/` is encoded too. */
-export const encodeQueryPart = (text) => encode(text, false);
 
 /** `name=value` pairs, each part encoded, sorted by name and then value; a name with no value keeps its `=`. */
 export function canonicalQuery(pairs) {

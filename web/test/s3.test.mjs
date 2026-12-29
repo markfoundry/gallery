@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
-import { bucketClient, endpointHost } from '../viewer/lib/s3.js';
+import { endpointHost } from '../viewer/lib/names.js';
+import { bucketClient } from '../viewer/lib/s3.js';
 import { FakeS3 } from './fake-s3.mjs';
 import { refusal } from './helpers.mjs';
 

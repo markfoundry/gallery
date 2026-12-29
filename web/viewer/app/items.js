@@ -2,7 +2,7 @@
 // nanoseconds, a date before 1970) is listed with the files that have no date, at the end, so the months stay in one run each.
 
 import { dateOf } from '../lib/dates.js';
-import { typeClass } from '../lib/manifest.js';
+import { typeClass } from '../lib/types.js';
 
 /** The items of `entries` (from the library) for the list: `{ id, name, mime, kind, size, width, height, takenMs, hasThumb, private }`; `takenMs` is 0 when not known. */
 export function itemsOf(entries) {

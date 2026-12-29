@@ -7,7 +7,7 @@ import { test } from 'node:test';
 
 import { loadConfig, parseConfig } from '../viewer/lib/config.js';
 import { makePinner } from '../viewer/lib/pin.js';
-import { encodePath } from '../viewer/lib/sigv4.js';
+import { encodePath } from '../viewer/lib/uri.js';
 import { refusal } from './helpers.mjs';
 import { AT, presign } from './share-kit.mjs';
 

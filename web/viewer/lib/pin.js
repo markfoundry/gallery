@@ -5,7 +5,7 @@
 import { ViewerError } from './errors.js';
 import { isLoopback } from './config.js';
 import { amzDateMs } from './presigned.js';
-import { encodePath } from './sigv4.js';
+import { encodePath } from './uri.js';
 
 const QUERY = ['X-Amz-Algorithm', 'X-Amz-Credential', 'X-Amz-Date', 'X-Amz-Expires', 'X-Amz-SignedHeaders', 'X-Amz-Signature'];
 const refuse = () => new ViewerError('pin', 'This link is not for this viewer.');

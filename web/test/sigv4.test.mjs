@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { utf8 } from '../viewer/lib/bytes.js';
-import { amzDate, canonicalQuery, EMPTY_SHA256, encodePath, encodeQueryPart, sha256Hex, sign } from '../viewer/lib/sigv4.js';
+import { amzDate, canonicalQuery, EMPTY_SHA256, sha256Hex, sign } from '../viewer/lib/sigv4.js';
+import { encodePath, encodeQueryPart } from '../viewer/lib/uri.js';
 
 const keyId = 'AKIA' + 'IOSFODNN7EXAMPLE';
 const secret = ['wJalrXUtnFEMI', 'K7MDENG', 'bPxRfiCYEXAMPLEKEY'].join('/');

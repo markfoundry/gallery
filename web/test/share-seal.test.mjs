@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { decode } from '../viewer/lib/b64.js';
 import { KIND, objectLength, openSmall } from '../viewer/lib/container.js';
 import { importIkm } from '../viewer/lib/hkdf.js';
-import { segmentId } from '../viewer/lib/index.js';
+import { segmentId } from '../viewer/lib/segname.js';
 import { MAX_MANIFEST, openManifest } from '../viewer/lib/manifest.js';
 import { loadShareFixtures, refusal, sha256 } from './helpers.mjs';
 import { chunkOf, seal, split } from './seal.mjs';

@@ -6,8 +6,9 @@ import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
 import { decode } from '../viewer/lib/b64.js';
-import { MAX_ITEMS, MAX_MANIFEST, parseManifest, TYPES, typeClass } from '../viewer/lib/manifest.js';
+import { MAX_ITEMS, MAX_MANIFEST, parseManifest } from '../viewer/lib/manifest.js';
 import { makePinner } from '../viewer/lib/pin.js';
+import { TYPES, typeClass } from '../viewer/lib/types.js';
 import { loadShareFixtures, refusal } from './helpers.mjs';
 import { AT, presign } from './share-kit.mjs';
 

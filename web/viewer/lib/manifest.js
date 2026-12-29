@@ -8,24 +8,14 @@ import { decode } from './b64.js';
 import { dateOf } from './dates.js';
 import { ViewerError, damaged } from './errors.js';
 import { importIkm } from './hkdf.js';
-import { segmentId } from './index.js';
 import { parseStrict } from './json.js';
+import { segmentId } from './segname.js';
 import { strictUtf8 } from './text.js';
+import { typeClass } from './types.js';
 
 /** The most items a link holds, and the most a manifest's plaintext is (8 MiB). */
 export const MAX_ITEMS = 500;
 export const MAX_MANIFEST = 8 * 2 ** 20;
-
-/** The types the app writes, and the only ones shown inline; anything else is offered as a download (matched exactly, lower case). */
-export const TYPES = Object.freeze({
-  image: ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif', 'image/avif', 'image/gif'],
-  video: ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-matroska', 'video/3gpp'],
-});
-
-/** `'image'`, `'video'` or `'other'` for a type from a manifest: the exact strings above and nothing else (no case, no parameter, no prefix). */
-export function typeClass(mime) {
-  return TYPES.image.includes(mime) ? 'image' : TYPES.video.includes(mime) ? 'video' : 'other';
-}
 
 /**
  * The plaintext of the manifest `shareId` (32 lower-case hex) in `sealed`, opened with the link's `S` (32 bytes; the copy given is

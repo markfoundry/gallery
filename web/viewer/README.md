@@ -47,16 +47,20 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `prefix.js` | the folder prefix rule (and `s`, reserved for sharing) |
 | `http.js` | a body read to a cap, a status as a `ViewerError` |
 | `ranged.js` | a ranged GET that must be a `206` with exactly the `Content-Range` asked |
+| `uri.js` | how a path and a query are written in a signed address (the pin and the signed client both use it) |
 | `sigv4.js` | AWS Signature V4, header form, the real payload hash |
 | `xml.js` | a ListObjectsV2 page, read tolerantly and in linear time |
+| `names.js` | a bucket's host, name and region as typed, read as the app reads them |
 | `s3.js` | the signed bucket client: list, get to a cap, a Reader of one object |
+| `segname.js` | the bytes a segment's or a share's name binds into its key |
 | `index.js` | the listing of `x/` (bounded), the segments fetched and opened, the merge |
 | `library.js` | `openLibrary`: the owner's read path |
 | `link.js` | a share link's fragment (`#1.S.id.address`, `#2.S.id`), read exactly |
 | `presigned.js` | a Reader over presigned addresses: ranged reads, renewal near the end of an address |
 | `config.js` | `viewer-config.json` (`host`, `bucket`, `prefix`): the one bucket this viewer opens links for; fails closed |
 | `pin.js` | the pin: an address is used only when it is the pinned bucket's own address of the right object |
-| `manifest.js` | a share manifest (kind 5): opened with `S`, strict, the type allow-list |
+| `types.js` | the type allow-list (imports nothing: the worker has it too) |
+| `manifest.js` | a share manifest (kind 5): opened with `S`, strict |
 | `service.js` | the share service's public calls (tier 2): the manifest's address and the items' addresses |
 | `share.js` | `openShare`: a link to thumbnails and originals, with no key leaving the module |
 | `dates.js` | a date as a page can show it: one a JavaScript date cannot hold (nanoseconds, before 1970) is "not known", never a failure |
@@ -79,6 +83,11 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `sw.js` | answers `/_m/<token>` only: asks the page for bytes, never holds a key, never answers from a cache |
 | `assets/viewer.css` | the one stylesheet: light and dark, Persimmon `#CC4A1E`, system fonts, reduced motion |
 | `viewer-config.json` | `{"host","bucket","prefix"}`, written by the deploy; the committed copy is empty, so nothing opens |
+
+The share page loads only what it uses (no signed client, no listing, no merge), and both pages list their modules as `modulepreload`, so a
+visit is one round trip for all of them and not a chain of imports (a test keeps the list equal to what the script really imports). The
+worker loads two files besides itself. The pages and the worker expect to be served from the root of their host: `/_m/` is an absolute
+path, so under a sub-path the worker's scope would not cover it and every file would take the Blob way (up to 200 MB).
 
 Where the screens differ from a plain reading of the spec: the stylesheet is `assets/viewer.css` and the service README caches `assets/` for a
 year without a hashed name, so a changed stylesheet needs a new name (or `no-cache`); the config's third key is `prefix` (what the deploy
