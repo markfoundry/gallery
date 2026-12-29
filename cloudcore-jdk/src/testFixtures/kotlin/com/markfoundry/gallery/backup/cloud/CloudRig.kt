@@ -85,7 +85,7 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
     fun segmentCache(reader: com.markfoundry.gallery.backup.cloud.library.CloudReader) =
         com.markfoundry.gallery.backup.cloud.library.SegmentCache(File(dir, "cloud-library"), reader.stamp) { Long.MAX_VALUE }
 
-    /** What a run reads to skip files the bucket holds, as `CloudSession.target` wires it: the library's index over a session of its own. */
+    /** What a run reads to skip files the bucket holds, as `Repository.backupTarget` wires it: the library's index over a session of its own. */
     fun contents(link: () -> com.markfoundry.gallery.backup.cloud.library.Link = { com.markfoundry.gallery.backup.cloud.library.Link.UNMETERED }): com.markfoundry.gallery.backup.cloud.library.LibraryContents {
         val r = reader(link = link)
         return com.markfoundry.gallery.backup.cloud.library.LibraryContents(r, com.markfoundry.gallery.backup.cloud.library.LibraryIndex(r, segmentCache(r)))

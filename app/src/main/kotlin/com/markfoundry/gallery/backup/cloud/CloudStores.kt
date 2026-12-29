@@ -8,15 +8,13 @@ import com.markfoundry.gallery.backup.BackupOutcomes
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupTargetIds
+import com.markfoundry.gallery.backup.KeyedTarget
 import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
-import com.markfoundry.gallery.backup.cloud.library.LibraryContents
-import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
 import com.markfoundry.gallery.backup.cloud.library.Link
-import com.markfoundry.gallery.backup.cloud.library.SegmentCache
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
 import com.markfoundry.gallery.backup.cloud.share.ShareSigning
@@ -190,96 +188,56 @@ class AndroidThumbnails(context: Context) : ThumbnailMaker {
 }
 
 /**
- * Makes the pieces of a cloud run from what is saved. **The one place in the app that builds a [BucketGateway]**: with the
+ * Makes the pieces of a cloud run and of a session from what is saved. **The one place in the app that builds a [BucketGateway]** ([doors]): with the
  * destination's own policy ([BucketPolicy.forDestination]) and the real transport ([JdkTransport]); `NetworkOnlyInNetTest` pins it.
  */
 object CloudSession {
     /**
+     * The app's doors to a bucket: for each client a new gateway with the destination's own policy, a transport of its own (so a cancel closes only that
+     * client's connections) and [consent], asked before every request. Null for a host or bucket that is not a valid destination.
+     */
+    fun doors(consent: BucketConsent): BucketDoors = BucketDoors { to, access ->
+        BucketPolicy.forDestination(to.host, to.bucket)?.let { BucketGateway(it, JdkTransport(), consent, access, to.region) }
+    }
+
+    /**
      * An S3 client for [config] with [credentials], that asks [consent] before every request and tries each one up to [maxTries] times. Null when the
      * saved host or bucket is not a valid destination.
      */
-    fun client(config: CloudConfig, credentials: () -> BucketCredentials, consent: BucketConsent, stop: () -> Boolean = { false }, maxTries: Int = 5): S3Client? {
-        val policy = BucketPolicy.forDestination(config.host, config.bucket) ?: return null
-        return S3Client(BucketGateway(policy, JdkTransport(), consent, credentials, config.region), config.prefix, stop, maxTries = maxTries, log = AppLog)
-    }
+    fun client(config: CloudConfig, credentials: () -> BucketCredentials, consent: BucketConsent, stop: () -> Boolean = { false }, maxTries: Int = 5): S3Client? =
+        doors(consent).open(placeOf(config), credentials)?.let { S3Client(it, config.prefix, stop, maxTries = maxTries, log = AppLog) }
 
-    /** The client for [config] with the saved [secrets]; when there is none the **loaded key and recovery code are wiped** (nothing keeps them after the run cannot start). */
-    internal fun clientFor(config: CloudConfig, secrets: CloudSecrets.Saved, consent: BucketConsent, stop: () -> Boolean): S3Client? =
-        client(config, { BucketCredentials(secrets.keyId, secrets.secret) }, consent, stop).also {
-            if (it == null) {
-                secrets.master.fill(0)
-                secrets.code.wipe()
-            }
-        }
+    private fun placeOf(config: CloudConfig) = Destination(config.host, config.bucket, config.prefix, config.region)
+
+    /** The destination [config] saves, or null while its form was never filled in. */
+    internal fun destinationOf(config: CloudConfig): Destination? = if (config.configured) placeOf(config) else null
 
     sealed interface Made {
-        class Ready(val target: BucketBackupTarget) : Made
+        class Ready(val target: KeyedTarget) : Made
         class Cannot(val why: CloudWhy) : Made
     }
 
-    /** Why a run cannot start from what is saved, or null. Secrets that cannot be opened are their own reason: no request was made, so no bucket refused anything. */
-    internal fun cannotStart(config: CloudConfig, secrets: CloudSecrets.Saved?): CloudWhy? = when {
-        !config.configured -> CloudWhy.WRONG_ENDPOINT
-        !config.allowed -> CloudWhy.NOT_ALLOWED
-        // A folder name an older build let through (the form refuses it now): checked again on load, before anything is sent.
-        CloudFormat.prefixClashes(config.prefix) -> CloudWhy.BAD_FOLDER
-        secrets == null -> CloudWhy.NO_SECRETS
-        // The secrets are for another destination than the one saved (a process death between keeping them and writing the choices, or an older file): never used for this one.
-        secrets.targetId != BackupTargetIds.cloud(config.host, config.bucket, config.prefix) -> CloudWhy.NO_SECRETS
-        // A master key of zeros (a setup an older build left half made) opens nothing and protects nothing: it is as good as no key.
-        !CloudRepo.usable(secrets.master) -> CloudWhy.NO_SECRETS
-        else -> null
+    /** Why a run cannot start from [config] and the loaded [secrets], or null: the package's order ([Repository.whyNot]), with the consent [config] saves. */
+    internal fun cannotStart(config: CloudConfig, secrets: CloudSecrets.Saved?): CloudWhy? =
+        Repository.whyNot(destinationOf(config), { host, bucket -> config.consents(host, bucket) }, secrets)
+
+    /** The repository of the destination [config] saves: the choices are read at each call, and the consent again before every request. */
+    internal fun repository(config: () -> CloudConfig, keep: File, cache: File, wrap: SecretWrap): Repository {
+        val consent = BucketConsent { host, bucket -> config().consents(host, bucket) }
+        return Repository(Host(keep, cache, wrap, doors(consent), consent, AppLog)) { destinationOf(config()) }
     }
 
     /** The target of a run, from the saved choices and secrets; or why there is none. Consent is read again before every request, so withdrawing it stops the run. */
     fun target(context: Context, stop: () -> Boolean): Made {
         val app = context.applicationContext
-        val config = CloudStores.config(app).flow.value
-        val secrets = CloudStores.secrets(app).load()
-        cannotStart(config, secrets)?.let {
-            secrets?.master?.fill(0)
-            secrets?.code?.wipe()
-            return Made.Cannot(it)
+        val privateFolders by lazy { PrivateFoldersStore.of(app) }
+        val parts = BackupParts(AndroidThumbnails(app), { source -> privateFolders.flow.value.isMarked(source.relativePath) }, { DeviceLink.now(app) })
+        val options = BackupOptions(skipDuplicates = CloudStores.config(app).flow.value.skipDuplicates)
+        val repository = repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))
+        return when (val made = repository.backupTarget(parts, options, stop)) {
+            is Repository.Target.Ready -> Made.Ready(made.target)
+            is Repository.Target.Cannot -> Made.Cannot(made.why)
         }
-        checkNotNull(secrets)
-        val consent = BucketConsent { host, bucket -> CloudStores.config(app).flow.value.consents(host, bucket) }
-        val s3 = clientFor(config, secrets, consent, stop) ?: return Made.Cannot(CloudWhy.WRONG_ENDPOINT)
-        val keys = CloudKeys(secrets.master)
-        secrets.master.fill(0) // CloudKeys holds its own copy
-        val privateFolders = PrivateFoldersStore.of(app)
-        // The phone's records of this destination are stamped for this key and this place: a run that outlives a change of destination cannot leave its records for the next.
-        val stamp = keys.stamp(BackupTargetIds.cloud(config.host, config.bucket, config.prefix))
-        val state = CloudStores.state(app, stamp)
-        val target = BucketBackupTarget(
-            s3, keys, secrets.code, CloudIndex(s3, keys, CloudStores.journal(app), state, stamp = stamp), state,
-            AndroidThumbnails(app), { source -> privateFolders.flow.value.isMarked(source.relativePath) }, CloudDestination(config.host, config.bucket, config.prefix),
-            uploads = BucketBackupTarget.DEFAULT_UPLOADS,
-            contents = if (config.skipDuplicates) contentsFor(app, config, secrets, keys, stamp, consent, stop) else null,
-            log = AppLog,
-        )
-        return Made.Ready(target)
-    }
-
-    /**
-     * What a run reads to skip files the bucket holds ("Skip files already backed up", docs/CLOUD_BACKUP.md 13.14): the cloud library's index, with its saved list
-     * (`no_backup/cloud-library`, shared with the screens), over a read-only session of the run's own. The session has copies of the keys and the code (it wipes
-     * its own once it has read), and its requests stop with the run's.
-     */
-    private fun contentsFor(app: Context, config: CloudConfig, secrets: CloudSecrets.Saved, keys: CloudKeys, stamp: String, consent: BucketConsent, stop: () -> Boolean): LibraryContents {
-        val credentials = BucketCredentials(secrets.keyId, secrets.secret)
-        val master = keys.master()
-        val own = try {
-            CloudKeys(master)
-        } finally {
-            master.fill(0)
-        }
-        val reader = CloudReader(
-            makeClient = { s, tries -> checkNotNull(client(config, { credentials }, consent, { s() || stop() }, maxTries = tries)) },
-            keys = own, code = secrets.code.copy(), stamp = stamp, targetId = BackupTargetIds.cloud(config.host, config.bucket, config.prefix), link = { DeviceLink.now(app) },
-            log = AppLog,
-        )
-        val segments = SegmentCache(File(app.noBackupFilesDir, SegmentCache.ROOT), stamp, AppLog) { app.noBackupFilesDir.usableSpace }
-        return LibraryContents(reader, LibraryIndex(reader, segments, log = AppLog), AppLog)
     }
 
     sealed interface ReaderMade {

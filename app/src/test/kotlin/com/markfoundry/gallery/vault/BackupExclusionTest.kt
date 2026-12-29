@@ -57,6 +57,8 @@ class BackupExclusionTest {
             assertTrue("$name is not in noBackupFilesDir: $body", "noBackupFilesDir" in body && "filesDir," !in body.replace("noBackupFilesDir", ""))
         }
         assertTrue(stores.contains("File(context.applicationContext.filesDir, \"cloud.json\")"))
+        // A run's journal and state are made by the package's Repository under the folder the app gives it to keep its files in.
+        assertEquals(1, Regex(Regex.escape("repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir,")).findAll(stores).count())
         // Neither folder is a backed-up domain: every one is excluded above, and the provider shares none of them.
         val paths = File("src/main/res/xml/file_paths.xml").readText()
         assertTrue(!paths.contains("cloud") && !paths.contains("no_backup"))

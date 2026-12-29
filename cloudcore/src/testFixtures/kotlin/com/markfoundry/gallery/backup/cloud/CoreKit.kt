@@ -25,6 +25,13 @@ object CoreKit {
         return Repository(host, destination) { file.load()?.also { loads += it.master to it.code } }
     }
 
+    /** [RepoFiles] by the constant's name: a host that still names a destination's files itself checks them against the package's. */
+    val localNames: Map<String, String> = mapOf(
+        "SECRETS" to RepoFiles.SECRETS, "JOURNAL" to RepoFiles.JOURNAL, "STATE" to RepoFiles.STATE, "LIBRARY" to RepoFiles.LIBRARY,
+        "RESTORE_QUEUE" to RepoFiles.RESTORE_QUEUE, "SHARES" to RepoFiles.SHARES, "SHARE_SITE" to RepoFiles.SHARE_SITE,
+        "THUMBS" to RepoFiles.THUMBS, "OPEN" to RepoFiles.OPEN, "MEDIA" to RepoFiles.MEDIA, "DEVICE_KEY" to RepoFiles.DEVICE_KEY,
+    )
+
     /** [CloudFormat.withSalt]: a header and its key from a salt the test chooses. */
     fun withSalt(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): CloudFormat.Fresh = CloudFormat.withSalt(ikm, kind, id, salt)
 
