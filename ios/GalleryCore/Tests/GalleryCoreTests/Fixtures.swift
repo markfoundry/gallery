@@ -4,10 +4,9 @@ import XCTest
 @testable import GalleryCore
 
 /**
- * The Android app's own known answers, made by its format code with fixed keys, salts and ids (`WebFixturesTest.kt` on branch `feat/share-viewer`,
- * `WebShareFixturesTest.kt` on `feat/share-core`). `Fixtures/web` is a byte-for-byte copy of `web/test/fixtures` at feat/share-viewer 6ae39b5c and
- * `Fixtures/share` of `web/test/fixtures/share` at feat/share-core 5d39e298; those branches change other files too, so they were copied, not merged.
- * Once `web/test/fixtures` is in this tree, `FixtureCopyTests` holds the copy to it.
+ * The Android app's own known answers, made by its format code with fixed keys, salts and ids (`WebFixturesTest.kt`, `WebShareFixturesTest.kt`).
+ * `Fixtures/web` is a byte-for-byte copy of the repository's `vectors/repo` and `Fixtures/share` of `vectors/share`, bundled so the tests also run where
+ * the source tree is not at hand; `FixtureCopyTests` holds the copy to `vectors/`.
  */
 enum Fixtures {
     static let root = Bundle.module.url(forResource: "Fixtures", withExtension: nil)!
@@ -23,4 +22,9 @@ enum Fixtures {
 
     static let master = fixed("web-fixture master", 32)
     static var code: CloudCode { CloudCode(raw: fixed("web-fixture code", 16)) }
+}
+
+/// The repository's `vectors/` folder itself (see its README), read from the source tree.
+enum Vectors {
+    static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../vectors").standardizedFileURL
 }

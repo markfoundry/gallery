@@ -1,10 +1,11 @@
-// Shared by the tests: the fixtures the app's Kotlin code made (WebFixturesTest), and an in-memory Reader.
+// Shared by the tests: the vectors the app's Kotlin code made (vectors/, see its README), and an in-memory Reader.
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const root = fileURLToPath(new URL('./fixtures/', import.meta.url));
+const vectors = fileURLToPath(new URL('../../vectors/', import.meta.url));
+const root = `${vectors}repo/`;
 
 /** What the Kotlin code says the fixtures hold. */
 export const expected = JSON.parse(readFileSync(`${root}expected.json`, 'utf8'));
@@ -20,9 +21,9 @@ export function loadBucket() {
   return out;
 }
 
-/** What the Kotlin share code says its fixtures hold (web/test/fixtures/share), and the fixture bucket as a Map of full keys (`phone/...`) to bytes. */
+/** What the Kotlin share code says its fixtures hold (vectors/share), and the fixture bucket as a Map of full keys (`phone/...`) to bytes. */
 export function loadShareFixtures() {
-  const dir = fileURLToPath(new URL('./fixtures/share/', import.meta.url));
+  const dir = `${vectors}share/`;
   const said = JSON.parse(readFileSync(`${dir}expected.json`, 'utf8'));
   const objects = new Map();
   for (const f of readdirSync(`${dir}bucket`, { recursive: true, withFileTypes: true })) {
