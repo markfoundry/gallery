@@ -78,15 +78,25 @@ export function makeClient({ env, prefix, transport, now = Date.now, signal = nu
     }
   }
 
-  /** Notes what a write made: the version id of a PUT, a completed upload or a delete marker, and the id of a begun upload. */
+  /**
+   * Notes what a write made (the version id of a PUT, a completed upload or a delete marker, the id of a begun upload) and
+   * forgets what is gone (a version or upload deleted, or answered 404; an upload completed).
+   */
   function remember(method, key, query, r) {
-    if (key === null || r.status >= 300) return;
+    if (key === null) return;
     const q = new Map(query);
+    const at = (id) => `${key}\n${id}`;
+    if (method === 'DELETE' && (q.has('versionId') || q.has('uploadId'))) {
+      if (r.status < 300 || r.status === 404) (q.has('uploadId') ? ledger.uploads : ledger.versions).delete(at(q.get('uploadId') ?? q.get('versionId')));
+      return;
+    }
+    if (r.status >= 300) return;
+    if (method === 'POST' && q.has('uploadId')) ledger.uploads.delete(at(q.get('uploadId')));
     const vid = r.headers['x-amz-version-id'];
     const made = (method === 'PUT' && !q.has('partNumber')) || (method === 'POST' && q.has('uploadId')) || (method === 'DELETE' && !q.has('versionId') && !q.has('uploadId'));
-    if (vid && made) ledger.versions.set(`${key}\n${vid}`, { key, id: vid });
+    if (vid && made) ledger.versions.set(at(vid), { key, id: vid });
     const upload = method === 'POST' && q.has('uploads') ? first(r.body, 'UploadId') : null;
-    if (upload) ledger.uploads.set(`${key}\n${upload}`, { key, id: upload });
+    if (upload) ledger.uploads.set(at(upload), { key, id: upload });
   }
 
   /**

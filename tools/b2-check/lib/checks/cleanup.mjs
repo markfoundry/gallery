@@ -38,10 +38,8 @@ export async function cleanup(client) {
     let removed = 0;
     for (const i of todo) {
       const r = await client.request({ method: 'DELETE', key: i.key, query: [[i.upload ? 'uploadId' : 'versionId', i.id]] });
-      const gone = r.status === 204 || r.status === 200 || r.status === 404;
-      if (gone) (i.upload ? client.ledger.uploads : client.ledger.versions).delete(`${i.key}\n${i.id}`);
-      if (gone && r.status !== 404) removed++;
-      else if (!gone && !i.upload && r.status === 403) denied = codeOf(r);
+      if (r.status === 204 || r.status === 200) removed++;
+      else if (!i.upload && r.status === 403) denied = codeOf(r);
     }
     f.note(`round ${round + 1}: ${todo.length} versions, delete markers and open uploads found, ${removed} removed`);
     if (removed === 0) break;

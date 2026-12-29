@@ -16,6 +16,7 @@ const cases = [
   ['5 presign', ['ignore-range'], 'FAIL', /unsigned Range answered 200/],
   ['5 presign', ['wrong-total'], 'FAIL', /unsigned Range answered 206 with Content-Range bytes 10-99\/3073/],
   ['6 cors', ['cors-no-expose'], 'FAIL', /a page could not read Content-Range/],
+  ['6 cors', ['ignore-range'], 'UNCONFIRMED', /the presigned ranged GET answered 200, not 206/],
   ['7 multipart', ['lose-part'], 'FAIL', /joined object is 5242880 length, not 5345280/],
   ['7 multipart', ['ignore-range'], 'FAIL', /read across the part boundary answered 200/],
   ['7 multipart', ['foreign-upload'], 'FAIL', /showed 2 uploads/, 'FAIL'],
