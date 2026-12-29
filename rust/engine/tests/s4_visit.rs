@@ -1,0 +1,484 @@
+//! Kotlin `LibraryVisitTest`: one visit of the library screen over a test's parts (Kotlin `VisitParts`): the state it shows,
+//! mobile data, the session's life with the screens, Clear saved copies and names on demand.
+
+use gcb_engine::entry::CloudEntry;
+use gcb_engine::error::{CloudWhy, OpenWhy};
+use gcb_engine::library::index::LibraryIndex;
+use gcb_engine::library::originals::OpenResult;
+use gcb_engine::library::reader::CloudReader;
+use gcb_engine::library::rows::{LibraryState, Marks, PhonePlace};
+use gcb_engine::library::segments::SegmentCache;
+use gcb_engine::library::thumbs::ThumbResult;
+use gcb_engine::library::visit::{LibraryOpen, LibraryParts, LibraryVisit, OriginalOpener, PhoneMarks, SizeOf, TakenOf, ThumbSource, RECHECK_MS, WARM_ID};
+use gcb_engine::ports::{Link, Method, NoLog};
+use gcb_engine::testkit::s4::{entry, id, name, plain, LibRig};
+use gcb_engine::testkit::{Fault, ManualClock, MemStore};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+struct Seen {
+    readers: Mutex<Vec<Arc<CloudReader>>>,
+    asked: Mutex<Vec<String>>,
+    dates: Mutex<Vec<TakenOf>>,
+    cleared: AtomicUsize,
+    forgot: AtomicUsize,
+}
+
+struct Parts {
+    rig: Arc<LibRig>,
+    keep: Arc<MemStore>,
+    clock: Arc<ManualClock>,
+    refuse: Mutex<Option<CloudWhy>>,
+    /// The files the cheap tiers find on this phone; `None`: the phone cannot be asked.
+    here: Option<HashSet<String>>,
+    /// The phone's own files by object id.
+    copies: HashMap<String, String>,
+    seen: Arc<Seen>,
+}
+
+struct Thumbs {
+    reader: Arc<CloudReader>,
+    copies: HashMap<String, String>,
+    seen: Arc<Seen>,
+}
+
+impl ThumbSource for Thumbs {
+    fn jpeg(&self, _id: &str, allow_metered: bool) -> ThumbResult {
+        match self.reader.gate(allow_metered) {
+            Some(why) => ThumbResult::Unavailable { why, refused: None },
+            None => ThumbResult::Jpeg(vec![0xff, 0xd8]),
+        }
+    }
+
+    fn on_phone(&self, id: &str) -> Option<String> {
+        self.seen.asked.lock().unwrap().push(id.to_owned());
+        self.copies.get(id).cloned()
+    }
+}
+
+struct Originals {
+    reader: Arc<CloudReader>,
+    size_of: SizeOf,
+    copies: HashMap<String, String>,
+}
+
+impl OriginalOpener for Originals {
+    fn photo(&self, id: &str, allow_metered: bool, _progress: &mut dyn FnMut(u64, u64)) -> OpenResult {
+        let failed = |why| OpenResult::Failed { why, refused: None, need_bytes: 0 };
+        if (self.size_of)(id).is_none() {
+            return failed(OpenWhy::Missing);
+        }
+        match self.reader.gate(allow_metered) {
+            Some(why) => failed(why),
+            None => OpenResult::InMemory(vec![1, 2, 3]),
+        }
+    }
+
+    fn on_phone(&self, id: &str) -> Option<String> {
+        self.copies.get(id).cloned()
+    }
+}
+
+struct Here(HashSet<String>);
+
+impl PhoneMarks for Here {
+    fn is_here_cheaply(&self, id: &str) -> bool {
+        self.0.contains(id)
+    }
+
+    fn place(&self, entry: &CloudEntry) -> PhonePlace {
+        if self.0.contains(&entry.id) { PhonePlace::Here { folder: entry.folder.clone() } } else { PhonePlace::NotFound }
+    }
+}
+
+impl LibraryParts for Parts {
+    fn open(&self) -> LibraryOpen {
+        if let Some(why) = *self.refuse.lock().unwrap() {
+            return LibraryOpen::Cannot(why);
+        }
+        let r = self.rig.reader();
+        self.seen.readers.lock().unwrap().push(r.clone());
+        LibraryOpen::Ready(r)
+    }
+
+    fn index(&self, reader: &Arc<CloudReader>) -> LibraryIndex {
+        let cache = Arc::new(SegmentCache::new(self.keep.clone(), &reader.stamp, Arc::new(NoLog)));
+        LibraryIndex::new(reader.clone(), cache, Marks::Each(Arc::new(|f: &str| f == "Private/")), self.clock.clone(), Arc::new(NoLog))
+    }
+
+    fn thumbs(&self, reader: &Arc<CloudReader>, taken_of: TakenOf) -> Arc<dyn ThumbSource> {
+        self.seen.dates.lock().unwrap().push(taken_of);
+        Arc::new(Thumbs { reader: reader.clone(), copies: self.copies.clone(), seen: self.seen.clone() })
+    }
+
+    fn originals(&self, reader: &Arc<CloudReader>, size_of: SizeOf) -> Arc<dyn OriginalOpener> {
+        Arc::new(Originals { reader: reader.clone(), size_of, copies: self.copies.clone() })
+    }
+
+    fn phone_marks(&self, _reader: &Arc<CloudReader>) -> Option<Arc<dyn PhoneMarks>> {
+        self.here.clone().map(|h| Arc::new(Here(h)) as Arc<dyn PhoneMarks>)
+    }
+
+    fn forget_saved(&self) {
+        self.seen.forgot.fetch_add(1, Ordering::SeqCst);
+        SegmentCache::forget(&*self.keep);
+    }
+
+    fn clear_saved_copies(&self) {
+        self.seen.cleared.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+struct T {
+    rig: Arc<LibRig>,
+    keep: Arc<MemStore>,
+    clock: Arc<ManualClock>,
+}
+
+impl T {
+    fn new() -> T {
+        T { rig: Arc::new(LibRig::new()), keep: Arc::new(MemStore::new()), clock: Arc::new(ManualClock::new(1_000_000)) }
+    }
+
+    fn parts(&self, here: Option<HashSet<String>>, copies: HashMap<String, String>) -> Arc<Parts> {
+        Arc::new(Parts { rig: self.rig.clone(), keep: self.keep.clone(), clock: self.clock.clone(), refuse: Mutex::new(None), here, copies, seen: Arc::default() })
+    }
+
+    fn plain_parts(&self) -> Arc<Parts> {
+        self.parts(Some(HashSet::new()), HashMap::new())
+    }
+
+    fn visit(&self, parts: &Arc<Parts>) -> Arc<LibraryVisit> {
+        let v = LibraryVisit::with_parts(parts.clone(), self.clock.clone(), Arc::new(NoLog));
+        v.screen_started();
+        v
+    }
+
+    /// Segments of 3 files each; files 4 and 5 sit in a private folder.
+    fn fill(&self, segments: u32) {
+        for k in 1..=segments {
+            let es: Vec<_> = (0..3)
+                .map(|j| {
+                    let n = (k - 1) * 3 + j + 1;
+                    let mut e = entry(n);
+                    if (4..=5).contains(&n) {
+                        e.folder = "Private/".into();
+                    }
+                    e
+                })
+                .collect();
+            self.rig.put_segment(&name(k), &plain(k, &es, &[], &[]));
+        }
+    }
+
+    fn requests(&self) -> usize {
+        self.rig.bucket.requests().len()
+    }
+}
+
+/// The state a read ends in.
+fn settled(v: &LibraryVisit) -> LibraryState {
+    v.settle();
+    let s = v.state();
+    assert!(!matches!(s, LibraryState::Idle | LibraryState::Reading { .. }), "the visit did not settle: {s:?}");
+    s
+}
+
+fn ready(s: LibraryState) -> (gcb_engine::library::rows::LibraryRows, gcb_engine::library::rows::LibraryHealth, i64) {
+    match s {
+        LibraryState::Ready { rows, health, saved_at_ms, fresh } => {
+            assert!(fresh);
+            (rows, health, saved_at_ms)
+        }
+        other => panic!("not ready: {other:?}"),
+    }
+}
+
+#[test]
+fn a_first_visit_reads_the_bucket_and_is_ready_with_the_files_on_this_phone_marked() {
+    let t = T::new();
+    t.fill(3);
+    let library = t.visit(&t.parts(Some(HashSet::from([id(2)])), HashMap::new()));
+    library.refresh(false);
+    let (rows, health, _) = ready(settled(&library));
+    assert_eq!(9, rows.size());
+    assert!(health.complete());
+    let marked: Vec<String> = (0..rows.size()).filter(|i| rows.on_phone(*i)).map(|i| rows.id(i)).collect();
+    assert_eq!(vec![id(2)], marked, "the cheap tiers mark the one file the phone has");
+    assert!(rows.is_private(rows.index_of(&id(4)) as u32), "a private folder now blurs its tiles");
+    assert_eq!(0, t.rig.writes(), "browse writes nothing, ever");
+}
+
+#[test]
+fn a_phone_that_cannot_be_asked_marks_nothing() {
+    let t = T::new();
+    t.fill(3);
+    let library = t.visit(&t.parts(None, HashMap::new()));
+    library.refresh(false);
+    let (rows, ..) = ready(settled(&library));
+    assert_eq!(0, (0..rows.size()).filter(|i| rows.on_phone(*i)).count());
+    assert_eq!(PhonePlace::NotChecked, library.phone_place(&id(2)));
+}
+
+#[test]
+fn a_second_visit_shows_the_saved_list_at_once_then_checks_the_bucket() {
+    let t = T::new();
+    t.fill(3);
+    let parts = t.plain_parts();
+    let first = t.visit(&parts);
+    first.refresh(false);
+    ready(settled(&first));
+    first.end();
+    t.rig.put_segment(&name(4), &plain(4, &[entry(10), entry(11), entry(12)], &[], &[]));
+    let second = t.visit(&parts);
+    let seen: Arc<Mutex<Vec<LibraryState>>> = Arc::default();
+    let (s2, v2) = (seen.clone(), Arc::downgrade(&second));
+    t.rig.bucket.inject(1, Fault::Slow { ms: 1 }, move |r| {
+        if r.method == Method::Get && r.key.is_empty() && r.has("list-type")
+            && let Some(v) = v2.upgrade()
+        {
+            s2.lock().unwrap().push(v.state());
+        }
+        false
+    });
+    second.refresh(false);
+    let (rows, ..) = ready(settled(&second));
+    let seen = seen.lock().unwrap();
+    let Some(LibraryState::Reading { rows: Some(shown), saved_at_ms, .. }) = seen.first() else { panic!("not reading at the listing: {seen:?}") };
+    assert_eq!(9, shown.size(), "the saved list shows while the bucket is asked");
+    assert!(*saved_at_ms > 0, "and says when it was saved");
+    assert_eq!(12, rows.size(), "the new part merged in");
+}
+
+#[test]
+fn offline_shows_the_saved_list_and_asks_nothing() {
+    let t = T::new();
+    t.fill(3);
+    let parts = t.plain_parts();
+    let first = t.visit(&parts);
+    first.refresh(false);
+    let (_, _, saved_at) = ready(settled(&first));
+    first.end();
+    t.rig.link.set(Link::Offline);
+    let before = t.requests();
+    let second = t.visit(&parts);
+    second.refresh(false);
+    let LibraryState::Offline { rows: Some(rows), saved_at_ms } = settled(&second) else { panic!("not offline with rows") };
+    assert_eq!(9, rows.size());
+    assert_eq!(saved_at, saved_at_ms);
+    assert_eq!(before, t.requests(), "no request offline");
+    SegmentCache::forget(&*t.keep);
+    let third = t.visit(&parts);
+    third.refresh(false);
+    assert!(matches!(settled(&third), LibraryState::Offline { rows: None, .. }), "no saved list at all: nothing to show");
+}
+
+#[test]
+fn a_bucket_that_does_not_answer_is_try_again_with_the_saved_list_and_a_refusal_shows_nothing() {
+    let t = T::new();
+    t.fill(3);
+    let parts = t.plain_parts();
+    let first = t.visit(&parts);
+    first.refresh(false);
+    ready(settled(&first));
+    first.end();
+    t.rig.bucket.inject(10, Fault::status(503, "SlowDown"), |s| s.method == Method::Get && s.key.is_empty() && s.has("list-type"));
+    let second = t.visit(&parts);
+    second.refresh(false);
+    let LibraryState::Refused { why, rows: Some(rows), .. } = settled(&second) else { panic!("not refused with the saved list") };
+    assert_eq!(CloudWhy::NoConnection, why);
+    assert_eq!(9, rows.size(), "what is saved shows meanwhile");
+    second.end();
+    let other: [u8; 32] = core::array::from_fn(|i| i as u8 + 200);
+    t.rig.put("k", &gcb_core::container::seal_key_object(&t.rig.code, &other).unwrap());
+    let third = t.visit(&parts);
+    third.refresh(false);
+    assert!(matches!(settled(&third), LibraryState::Refused { why: CloudWhy::WrongCode, rows: None, .. }));
+}
+
+#[test]
+fn no_session_is_refused_with_its_reason() {
+    let t = T::new();
+    let parts = t.plain_parts();
+    *parts.refuse.lock().unwrap() = Some(CloudWhy::NotAllowed);
+    let library = t.visit(&parts);
+    library.refresh(false);
+    assert!(matches!(settled(&library), LibraryState::Refused { why: CloudWhy::NotAllowed, rows: None, .. }));
+    assert_eq!(0, t.requests(), "nothing is asked of a bucket the consent does not allow");
+    assert_eq!(ThumbResult::Unavailable { why: OpenWhy::Refused, refused: Some(CloudWhy::NotAllowed) }, library.thumbnail(&id(1), true));
+    assert_eq!(None, library.details(&id(1)));
+}
+
+#[test]
+fn on_mobile_data_nothing_is_fetched_until_the_tap_which_holds_for_the_list_and_thumbnails_but_never_for_an_original() {
+    let t = T::new();
+    t.fill(3);
+    t.rig.link.set(Link::Metered);
+    let parts = t.plain_parts();
+    let library = t.visit(&parts);
+    library.refresh(false);
+    assert!(matches!(settled(&library), LibraryState::NeedsMeteredOk { .. }));
+    assert_eq!(ThumbResult::Unavailable { why: OpenWhy::NeedsMetered, refused: None }, library.thumbnail(&id(1), false));
+    assert_eq!(0, t.requests(), "nothing at all is asked of the bucket before the tap");
+    library.refresh(true);
+    ready(settled(&library));
+    library.refresh(false);
+    assert!(matches!(settled(&library), LibraryState::Ready { .. }));
+    assert!(matches!(library.thumbnail(&id(2), false), ThumbResult::Jpeg(_)), "the tap holds for the thumbnails");
+    assert_eq!(OpenResult::Failed { why: OpenWhy::NeedsMetered, refused: None, need_bytes: 0 }, library.photo(&id(3), false, &mut |_, _| {}), "an original asks for its own tap");
+    library.end();
+    let next = t.visit(&parts);
+    next.refresh(false);
+    assert!(matches!(settled(&next), LibraryState::NeedsMeteredOk { .. }), "a new visit asks again");
+}
+
+#[test]
+fn the_session_closes_when_no_screen_of_the_visit_is_on_and_a_new_one_reads_names_from_the_saved_list() {
+    let t = T::new();
+    t.fill(3);
+    let parts = t.plain_parts();
+    let library = t.visit(&parts);
+    library.refresh(false);
+    ready(settled(&library));
+    library.screen_started();
+    library.screen_stopped();
+    let readers = || parts.seen.readers.lock().unwrap().clone();
+    assert!(!readers()[0].closed(), "the viewer keeps the session");
+    library.screen_stopped();
+    assert!(readers()[0].closed(), "no screen on: every request ends, the key is wiped");
+    library.screen_started();
+    let e = library.details(&id(5)).unwrap();
+    assert_eq!(2, readers().len());
+    assert_eq!(("IMG_5.jpg", "Private/"), (e.name.as_str(), e.folder.as_str()));
+    library.end();
+    assert!(readers().iter().all(|r| r.closed()));
+    assert_eq!(None, library.details(&id(5)), "nothing of an ended visit runs on");
+}
+
+#[test]
+fn no_new_session_opens_while_no_screen_of_the_visit_is_on() {
+    let t = T::new();
+    t.fill(3);
+    let parts = t.plain_parts();
+    let library = t.visit(&parts);
+    library.refresh(false);
+    ready(settled(&library));
+    library.screen_stopped();
+    assert!(parts.seen.readers.lock().unwrap()[0].closed());
+    let asked = t.requests();
+    assert_eq!(ThumbResult::Unavailable { why: OpenWhy::Closed, refused: None }, library.thumbnail(&id(1), false));
+    assert_eq!(OpenResult::Failed { why: OpenWhy::Closed, refused: None, need_bytes: 0 }, library.photo(&id(2), false, &mut |_, _| {}));
+    assert_eq!(None, library.details(&id(2)));
+    assert_eq!(1, parts.seen.readers.lock().unwrap().len(), "no session was opened and no key loaded");
+    assert_eq!(asked, t.requests(), "nothing was asked of the bucket");
+    assert!(matches!(library.state(), LibraryState::Ready { .. }), "what was shown stays");
+    library.screen_started();
+    assert!(matches!(library.thumbnail(&id(1), false), ThumbResult::Jpeg(_)), "the screen is back: a new session at the next need");
+    assert_eq!(2, parts.seen.readers.lock().unwrap().len());
+}
+
+#[test]
+fn a_viewer_before_any_list_of_this_process_knows_the_sizes_from_the_saved_list() {
+    let t = T::new();
+    t.fill(3);
+    let parts = t.parts(None, HashMap::new());
+    let first = t.visit(&parts);
+    first.refresh(false);
+    ready(settled(&first));
+    first.end();
+    t.rig.link.set(Link::Metered);
+    let library = t.visit(&parts);
+    assert!(matches!(library.state(), LibraryState::Idle));
+    let photo = library.photo(&id(7), false, &mut |_, _| {});
+    assert_eq!(OpenResult::Failed { why: OpenWhy::NeedsMetered, refused: None, need_bytes: 0 }, photo, "known from the saved list, so it asks for mobile data");
+    assert_eq!(PhonePlace::NotChecked, library.phone_place(&id(7)));
+}
+
+#[test]
+fn a_list_checked_a_moment_ago_is_not_listed_again_when_a_screen_comes_back() {
+    let t = T::new();
+    t.fill(3);
+    let library = t.visit(&t.plain_parts());
+    library.refresh(false);
+    ready(settled(&library));
+    let lists = t.rig.lists();
+    library.refresh(false);
+    library.settle();
+    assert_eq!(lists, t.rig.lists());
+    t.clock.advance(RECHECK_MS + 1);
+    library.refresh(false);
+    library.settle();
+    assert_eq!(lists + 1, t.rig.lists());
+}
+
+#[test]
+fn clear_saved_copies_forgets_the_list_and_the_next_read_fetches_everything() {
+    let t = T::new();
+    t.fill(3);
+    let parts = t.plain_parts();
+    let library = t.visit(&parts);
+    library.refresh(false);
+    ready(settled(&library));
+    let gets = t.rig.segment_gets();
+    library.clear_saved();
+    assert!(matches!(library.state(), LibraryState::Idle));
+    assert_eq!(1, parts.seen.cleared.load(Ordering::SeqCst), "the copies of what was opened go too");
+    assert!(t.keep.names().iter().all(|n| !n.starts_with("cloud-library/x/")));
+    library.refresh(false);
+    ready(settled(&library));
+    assert_eq!(gets + 3, t.rig.segment_gets());
+}
+
+#[test]
+fn clear_saved_copies_with_no_session_clears_the_copies_of_what_was_opened() {
+    let t = T::new();
+    let parts = t.plain_parts();
+    *parts.refuse.lock().unwrap() = Some(CloudWhy::NoSecrets);
+    let library = t.visit(&parts);
+    library.clear_saved();
+    assert_eq!(1, parts.seen.cleared.load(Ordering::SeqCst));
+    assert_eq!(1, parts.seen.forgot.load(Ordering::SeqCst), "the saved list goes all the same");
+}
+
+#[test]
+fn the_visit_asks_the_phones_own_file_warms_the_first_question_and_passes_the_dates() {
+    let t = T::new();
+    t.fill(3);
+    let parts = t.parts(Some(HashSet::new()), HashMap::from([(id(2), "content://media/2".to_owned())]));
+    let library = t.visit(&parts);
+    library.refresh(false);
+    let (rows, ..) = ready(settled(&library));
+    let end = Instant::now() + Duration::from_secs(5);
+    while parts.seen.asked.lock().unwrap().is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(vec![WARM_ID.to_owned()], *parts.seen.asked.lock().unwrap(), "warmed when the session opened, with no tile asked");
+    assert_eq!(Some("content://media/2".to_owned()), library.thumbnail_on_phone(&id(2)));
+    assert_eq!(Some("content://media/2".to_owned()), library.original_on_phone(&id(2)));
+    assert_eq!(None, library.thumbnail_on_phone(&id(3)));
+    let taken_of = parts.seen.dates.lock().unwrap()[0].clone();
+    assert_eq!(Some(rows.taken_ms(rows.index_of(&id(3)) as u32)), taken_of(&id(3)));
+    assert_eq!(None, taken_of(&id(99)), "an id the list does not name");
+    library.screen_stopped();
+    assert_eq!(None, library.thumbnail_on_phone(&id(2)), "no screen on: no session is opened to ask");
+}
+
+#[test]
+fn names_are_read_when_asked_and_info_says_where_a_file_is() {
+    let t = T::new();
+    t.fill(3);
+    let library = t.visit(&t.parts(Some(HashSet::from([id(6)])), HashMap::new()));
+    library.refresh(false);
+    ready(settled(&library));
+    for n in 1..=9 {
+        assert_eq!(format!("IMG_{n}.jpg"), library.details(&id(n)).unwrap().name);
+    }
+    assert_eq!(None, library.details(&id(99)));
+    assert!(library.older_copies(&id(1)).is_empty());
+    assert_eq!(PhonePlace::Here { folder: "DCIM/Camera/".into() }, library.phone_place(&id(6)));
+    assert_eq!(PhonePlace::NotFound, library.phone_place(&id(7)));
+    assert_eq!(PhonePlace::NotChecked, library.phone_place(&id(99)));
+}

@@ -11,8 +11,8 @@ use crate::bucket::gateway::AccessKeys;
 use crate::cancel::Cancel;
 use crate::destination::Destination;
 use crate::entry::repo;
-use crate::error::CloudWhy;
-use crate::library::reader::CloudReader;
+use crate::error::{CloudError, CloudWhy};
+use crate::library::reader::{CloudReader, MakeReads, ObjectReads, Page, RangedAnswer, ReaderParts};
 use crate::library::visit::{LibraryHost, LibraryVisit};
 use crate::ports::{
     BackupSource, Clock, Consent, Door, Ledger, LinkSource, Log, PhoneSide, Places, Rng, SecretWrap, ShareDoors, SourceReader, Store, ThumbnailMaker,
@@ -46,6 +46,9 @@ pub mod files {
 
 /// What the repository puts first in its folder (Kotlin `CloudFormat.TOP_NAMES`).
 const TOP_NAMES: [&str; 6] = ["o", "t", "x", "k", "s", "repo.json"];
+
+/// Tries per request of a screen's or a restore's session (Kotlin `CloudReader.INTERACTIVE_TRIES`).
+pub const INTERACTIVE_TRIES: u32 = 2;
 
 /// One new door per client, so a cancel closes only that client's calls; `None`: not a destination the host may reach.
 /// Engine side, as it returns a `Door`: `bucket::gateway::GatewayDoors` (over the host's `Transport`) ships, `testkit::MemDoors`
@@ -172,9 +175,38 @@ impl Repository {
         Arc::new(ShareLinks { repo: self.clone(), doors })
     }
 
-    /// A read-only session of the destination for a screen or the restore (Kotlin `reader`), closed with `cancel`.
-    pub fn reader(&self, _link: Arc<dyn LinkSource>, _cancel: Arc<Cancel>) -> Result<Arc<CloudReader>, CloudWhy> {
-        todo!("S2: builds S4's CloudReader::new(ReaderParts) once feat/rust-s4 builds with S1 and S2")
+    /// A read-only session of the destination for a screen or the restore (Kotlin `reader`): the reasons not to start of a
+    /// run, then no door to that place; its own clients with `INTERACTIVE_TRIES` tries, each over a new door. Closed with
+    /// `CloudReader::close` (every call ends, the keys are wiped); `cancel` (the caller's scope) also ends every call of
+    /// its clients at once.
+    pub fn reader(&self, link: Arc<dyn LinkSource>, cancel: Arc<Cancel>) -> Result<Arc<CloudReader>, CloudWhy> {
+        let Ready { to, saved, stamp } = self.ready()?;
+        // The session's first door is opened now, so a place the host may not reach is a reason and not a later failure.
+        let first = std::sync::Mutex::new(Some(self.host.doors.open(to.clone(), saved.access.clone()).ok_or(CloudWhy::WrongEndpoint)?));
+        let (host, place, access, outer) = (self.host.clone(), to.clone(), saved.access.clone(), cancel);
+        let make: MakeReads = Arc::new(move |cancel: Arc<Cancel>| -> Arc<dyn ObjectReads> {
+            let door = first.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take().or_else(|| host.doors.open(place.clone(), access.clone()));
+            match door {
+                Some(door) => {
+                    cancel.watch(door.clone());
+                    outer.watch(door.clone());
+                    Arc::new(S3Client::new(door, &place.prefix, host.clock.clone(), host.log.clone(), cancel).with_tries(INTERACTIVE_TRIES))
+                }
+                None => Arc::new(NoReads),
+            }
+        });
+        let lost_ids = crate::backup::state::CloudState::new(Some(self.host.keep.clone()), Some(stamp.clone())).lost_ids().into_iter().collect();
+        let Saved { code, master, .. } = saved;
+        Ok(CloudReader::new(ReaderParts {
+            make,
+            master,
+            code: zeroize::Zeroizing::new(*code.secret()),
+            stamp,
+            target_id: to.target_id(),
+            link,
+            lost_ids,
+            log: self.host.log.clone(),
+        }))
     }
 
     pub fn sweep_open(&self, cap: u64) {
@@ -266,4 +298,21 @@ pub(crate) fn delete_tree(store: &dyn Store, dir: &str) {
         }
     }
     let _ = store.delete(dir.to_owned());
+}
+
+/// The reads of a session whose later door the host would not give: every call is the place the host may not reach.
+struct NoReads;
+
+impl ObjectReads for NoReads {
+    fn list_page(&self, _prefix: &str, _max_keys: u32, _token: Option<&str>) -> Result<Page, CloudError> {
+        Err(CloudError::Unavailable(CloudWhy::WrongEndpoint))
+    }
+
+    fn get_limited(&self, _key: &str, _limit: u64) -> Result<Option<Vec<u8>>, CloudError> {
+        Err(CloudError::Unavailable(CloudWhy::WrongEndpoint))
+    }
+
+    fn get_ranged(&self, _key: &str, _from: u64, _to_inclusive: u64) -> Result<RangedAnswer, CloudError> {
+        Err(CloudError::Unavailable(CloudWhy::WrongEndpoint))
+    }
 }
