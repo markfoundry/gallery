@@ -151,6 +151,6 @@ object AudioAccess {
         else -> State.DENIED_FOREVER
     }
 
-    /** The Library row shows while audio cannot be listed yet (to ask) or when there is some; hidden at zero. */
+    /** The Utilities row shows while audio cannot be listed yet (to ask) or when there is some; hidden at zero. */
     fun showRow(granted: Boolean, count: Int?): Boolean = if (!granted) true else (count ?: 0) > 0
 }

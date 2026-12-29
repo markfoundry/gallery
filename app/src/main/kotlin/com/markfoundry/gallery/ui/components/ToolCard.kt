@@ -50,7 +50,7 @@ import com.markfoundry.gallery.ui.tour.tourTarget
 val LocalToolCardIsRow = compositionLocalOf { false }
 
 /**
- * A Library tool (People, Vault, Cleanup, Trash): a filled `surfaceContainer` card with a 40 dp icon well, a title and
+ * A Utilities tool (People, Vault, Cleanup, Trash): a filled `surfaceContainer` card with a 40 dp icon well, a title and
  * a live status line ("3 items", "Locked"), padded 12 x 14, pressing to 0.97 (design 6.5).
  * Dot (DESIGN-DOT 5): the Utilities tab draws its tools as [ToolGroup], so a tool card only shows under Cleanup there, next to its outlined
  * category rows: it is drawn the same way, an outline with no fill, the row's title and status type, and the chevron.
@@ -115,7 +115,7 @@ fun ToolCard(
     }
 }
 
-/** One Library tool for [ToolGroup]. */
+/** One Utilities tool for [ToolGroup]. */
 @Immutable
 data class Tool(val icon: ImageVector, val title: String, val status: String?, val onClick: () -> Unit, val target: TourTarget? = null)
 

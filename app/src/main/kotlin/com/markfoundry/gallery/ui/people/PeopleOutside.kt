@@ -222,7 +222,7 @@ private fun PersonChip(p: PersonSummary, face: FaceRef?, dot: Boolean, onOpen: (
 }
 
 /**
- * The Library tool card's People line (design 5.16) once People is on: "8 people", "Scanning 26%", "Models not
+ * The Utilities tool card's People line (design 5.16) once People is on: "8 people", "Scanning 26%", "Models not
  * installed". Null while People is off (the Utilities card says "Off" itself) or not known yet.
  */
 @Composable

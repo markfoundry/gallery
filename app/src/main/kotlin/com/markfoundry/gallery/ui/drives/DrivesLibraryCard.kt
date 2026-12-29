@@ -21,7 +21,7 @@ import kotlinx.coroutines.withContext
 /** How long the library has to be quiet before the card counts again. */
 private const val SETTLE_MS = 400L
 
-/** What the two Library tool cards say under "Drives" and "Back up". */
+/** What the two Utilities tool cards say under "Drives" and "Back up". */
 data class DrivesSummary(val drives: String, val backup: String)
 
 /**

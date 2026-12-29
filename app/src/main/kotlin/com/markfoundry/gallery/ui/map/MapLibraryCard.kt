@@ -26,7 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * The Library's Map entry (a row like Audio's, so Dot draws it as an outlined group of one): the name, what the map
+ * The Utilities tab's Map entry (a row like Audio's, so Dot draws it as an outlined group of one): the name, what the map
  * holds in one line ([MapText.libraryStatus]), and a little dot world with the photo dots on it. [data] is null while it
  * loads; the row works at once and the preview fills in.
  */

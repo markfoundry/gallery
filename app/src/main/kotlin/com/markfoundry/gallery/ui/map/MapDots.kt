@@ -105,7 +105,7 @@ object MapText {
         return if (a == b) a else "$a to $b"
     }
 
-    /** The Library card's second line: what the map holds, or why it holds nothing yet. */
+    /** The Utilities card's second line: what the map holds, or why it holds nothing yet. */
     fun libraryStatus(summary: MapSummary?, canRead: Boolean, locale: java.util.Locale = java.util.Locale.getDefault()): String = when {
         summary == null -> "Where your photos were taken"
         !canRead -> "Allow photo locations to see them here"

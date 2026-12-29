@@ -111,7 +111,7 @@ class MediaActions internal constructor(
      * encrypts and checks every item, and only then sends the verified originals to Trash in one batch through
      * [trash]: straight away with media management access, otherwise with one system dialog. Until the shell
      * opens the Vault from here (`rememberMediaActions(onOpenVault = ...)`), the items wait a few minutes for the
-     * Vault to be opened from Library, and a toast says so.
+     * Vault to be opened from Utilities or the end of Photos, and a toast says so.
      */
     fun moveToVault(items: List<MediaItem>) {
         if (items.isEmpty()) return

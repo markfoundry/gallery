@@ -205,7 +205,7 @@ enum class MergeBackup {
 object AlbumText {
     fun items(n: Int): String = SizeFormat.items(n)
 
-    /** The Library's "+" and the name dialog's title. */
+    /** All albums' "+" and the name dialog's title. */
     const val NEW_ALBUM = "New album"
 
     /** After an album was made with nothing in it yet ("+" in All albums): "Created Goa trip". */
