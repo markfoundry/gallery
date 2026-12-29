@@ -1,7 +1,12 @@
 //! CLOUD_BACKUP.md section 5: one file's metadata line, and an index segment (its first line, entries, damaged lines counted).
+//! CLOUD_DELETE.md sections 3.1 and 3.2: the same read by the format 2 rules, which add the tombstone line.
+//! `parse_line` and `parse_segment` stay the version 1 reader; `parse_line2` and `parse_segment2` are format 2's.
 
 use crate::json::{self, Value};
 use crate::{Error, Result};
+
+/// The newest line format this reader knows: a line whose `v` is above it is skipped.
+pub const LINE_MAX: i64 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -63,6 +68,11 @@ fn entry_of(o: &Value) -> core::result::Result<Line, Damage> {
     if int(o, "v")?.unwrap_or(1) > 1 {
         return Ok(Line::Newer);
     }
+    entry_fields(o).map(|e| Line::Entry(Box::new(e)))
+}
+
+/// The fields of a version 1 entry, `v` aside.
+fn entry_fields(o: &Value) -> core::result::Result<Entry, Damage> {
     let id = text(o, "id")?.filter(|s| is_id(s)).ok_or(Damage)?;
     let name = text(o, "n")?.ok_or(Damage)?;
     let size = int(o, "s")?.and_then(|n| u64::try_from(n).ok()).ok_or(Damage)?;
@@ -71,7 +81,7 @@ fn entry_of(o: &Value) -> core::result::Result<Line, Damage> {
     if sha256.as_deref() == Some("") {
         return Err(Damage);
     }
-    Ok(Line::Entry(Box::new(Entry {
+    Ok(Entry {
         id,
         name,
         folder: text(o, "d")?.unwrap_or_default(),
@@ -86,7 +96,7 @@ fn entry_of(o: &Value) -> core::result::Result<Line, Damage> {
         thumbnail: flag(o, "th")?.unwrap_or(false),
         at_ms: int(o, "at")?.unwrap_or(0),
         rebuilt: flag(o, "rb")?.unwrap_or(false),
-    })))
+    })
 }
 
 /// One metadata line: an entry, a newer format's line, or damage (not JSON, a required field missing, a field of the wrong type).
@@ -95,6 +105,52 @@ pub fn parse_line(line: &str) -> Line {
         Ok(o @ Value::Obj(_)) => entry_of(&o).unwrap_or(Line::Damaged),
         _ => Line::Damaged,
     }
+}
+
+/// A format 2 `del` line: the id was deleted from the backup at `at_ms`, and its objects may be erased once a purger's clock
+/// reaches `purge_after_ms` (`pa`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tombstone {
+    pub id: String,
+    pub at_ms: i64,
+    pub purge_after_ms: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Line2 {
+    Entry(Box<Entry>),
+    Tombstone(Tombstone),
+    /// A `v` above 2, or a `v` 2 line of a kind this reader does not know: skipped, never guessed at, not damage.
+    Newer,
+    /// Damage, a damaged tombstone included: it deletes nothing.
+    Damaged,
+}
+
+/// One content line by the format 2 rules (CLOUD_DELETE.md section 3.2), the first rule that fits deciding.
+pub fn parse_line2(line: &str) -> Line2 {
+    match json::parse(line) {
+        Ok(o @ Value::Obj(_)) => line2_of(&o).unwrap_or(Line2::Damaged),
+        _ => Line2::Damaged,
+    }
+}
+
+fn line2_of(o: &Value) -> core::result::Result<Line2, Damage> {
+    let v = int(o, "v")?.unwrap_or(1);
+    if v > LINE_MAX {
+        return Ok(Line2::Newer);
+    }
+    // A line without `v`, or with `v` 1, is never a tombstone: the version 1 rules decide, `k` ignored.
+    if v <= 1 {
+        return entry_fields(o).map(|e| Line2::Entry(Box::new(e)));
+    }
+    let Some(Value::Str(kind)) = o.get("k") else { return Err(Damage) };
+    if kind != "del" {
+        return Ok(Line2::Newer);
+    }
+    let id = text(o, "id")?.filter(|s| is_id(s)).ok_or(Damage)?;
+    let at_ms = int(o, "at")?.filter(|n| *n >= 0).ok_or(Damage)?;
+    let purge_after_ms = int(o, "pa")?.filter(|n| *n >= at_ms).ok_or(Damage)?;
+    Ok(Line2::Tombstone(Tombstone { id, at_ms, purge_after_ms }))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -117,8 +173,9 @@ fn seq_of(v: &Value) -> Option<u32> {
     }
 }
 
-/// A segment's plaintext. Unreadable (not UTF-8, or no `{"seg":1,"seq":N,...}` first line) is damage as a whole.
-pub fn parse_segment(bytes: &[u8]) -> Result<Segment> {
+/// A segment's number, the numbers it replaces and its content lines after the first. Unreadable (not UTF-8, or no
+/// `{"seg":1,"seq":N,...}` first line) is damage as a whole.
+fn open_segment(bytes: &[u8]) -> Result<(u32, Vec<u32>, impl Iterator<Item = &str>)> {
     let unreadable = Error::Damaged("an unreadable segment");
     let text = std::str::from_utf8(bytes).map_err(|_| unreadable)?;
     let mut lines = content_lines(text);
@@ -132,6 +189,12 @@ pub fn parse_segment(bytes: &[u8]) -> Result<Segment> {
         Some(Value::Arr(a)) => a.iter().map(seq_of).collect::<Option<_>>().ok_or(unreadable)?,
         Some(_) => return Err(unreadable),
     };
+    Ok((seq, replaces, lines))
+}
+
+/// A segment's plaintext by the version 1 rules (every `v` above 1 skipped).
+pub fn parse_segment(bytes: &[u8]) -> Result<Segment> {
+    let (seq, replaces, lines) = open_segment(bytes)?;
     let (mut entries, mut damaged) = (Vec::new(), 0);
     for l in lines {
         match parse_line(l) {
@@ -141,4 +204,30 @@ pub fn parse_segment(bytes: &[u8]) -> Result<Segment> {
         }
     }
     Ok(Segment { seq, replaces, entries, damaged })
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Segment2 {
+    pub seq: u32,
+    pub replaces: Vec<u32>,
+    /// In the order written: a tie between two entries goes to the one listed first.
+    pub entries: Vec<Entry>,
+    pub tombstones: Vec<Tombstone>,
+    /// Damaged lines, a damaged tombstone included (CLOUD_DELETE.md section 3.5).
+    pub damaged: usize,
+}
+
+/// A segment's plaintext by the format 2 rules, unreadable as [`parse_segment`] says.
+pub fn parse_segment2(bytes: &[u8]) -> Result<Segment2> {
+    let (seq, replaces, lines) = open_segment(bytes)?;
+    let mut s = Segment2 { seq, replaces, entries: Vec::new(), tombstones: Vec::new(), damaged: 0 };
+    for l in lines {
+        match parse_line2(l) {
+            Line2::Entry(e) => s.entries.push(*e),
+            Line2::Tombstone(t) => s.tombstones.push(t),
+            Line2::Damaged => s.damaged += 1,
+            Line2::Newer => {}
+        }
+    }
+    Ok(s)
 }
