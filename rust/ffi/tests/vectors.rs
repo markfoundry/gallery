@@ -157,6 +157,8 @@ fn a_share_item_and_both_manifests_open_with_the_links_keys() {
     let id = unhex(id_hex);
     let (o, t) = (read(&format!("share/bucket/phone/o/{id_hex}")), read(&format!("share/bucket/phone/t/{id_hex}")));
     let keys = Keys::new(b64::decode(s(&e, &["master"])).unwrap()).unwrap();
+    // The salts the app sealed with, read from the headers the keys are made from.
+    assert_eq!((&o[8..24], &t[8..24]), (&b64::decode(s(item, &["salt"])).unwrap()[..], &b64::decode(s(item, &["thumbSalt"])).unwrap()[..]));
     let ik = keys.item_keys(id.clone(), o[..24].to_vec(), Some(t[..24].to_vec())).unwrap();
     assert_eq!(b64::encode(&ik.original), s(item, &["ko"]));
     assert_eq!(b64::encode(ik.thumb.as_ref().unwrap()), s(item, &["kt"]));
@@ -179,6 +181,9 @@ fn a_share_item_and_both_manifests_open_with_the_links_keys() {
         let sk = b64::decode(s(x, &["s"])).unwrap();
         let plain = open_object(sk.clone(), 5, name_id(share_id), bytes.clone()).unwrap();
         assert_eq!(sha(&plain), s(x, &["manifestSha256"]), "{which}");
+        // K_s, the manifest's own key, from S and the header's salt.
+        assert_eq!(bytes[8..24], b64::decode(s(x, &["salt"])).unwrap()[..], "{which}");
+        assert_eq!(derive_key(sk.clone(), 5, name_id(share_id), bytes[..24].to_vec()).unwrap(), b64::decode(s(x, &["ks"])).unwrap(), "{which}");
         assert_eq!(open_object(sk, 5, vec![0; 32], bytes), Err(FfiError::Tag), "{which} under another name");
     }
 }
