@@ -51,8 +51,9 @@ pub trait ShareBucket: Send + Sync {
     fn gate(&self, allow_metered: bool) -> Option<OpenWhy>;
     /// The session's repository check, when it refused.
     fn refusal(&self) -> Option<(OpenWhy, Option<CloudWhy>)>;
-    /// `GET name` with `Range: bytes=from-to`. A 404 is `CloudError::Missing`.
-    fn get_range(&self, name: &str, from: u64, to: u64) -> Result<Ranged, CloudError>;
+    /// `GET name` with `Range: bytes=from-to`. A 404 is `CloudError::Missing`. `cancel` is the run's stop: it must end this read
+    /// at once (Kotlin's reads client of their own, cancelled with the run: a client made with this `Cancel`).
+    fn get_range(&self, name: &str, from: u64, to: u64, cancel: &Arc<Cancel>) -> Result<Ranged, CloudError>;
     fn put(&self, name: &str, bytes: Vec<u8>) -> Result<(), CloudError>;
     /// The master key for one use; `None` once the session is closed.
     fn master(&self) -> Option<Zeroizing<[u8; 32]>>;
@@ -456,7 +457,7 @@ impl ShareCreator {
     fn header(&self, name: &str, kind: u8, total: Option<u64>, cancel: &Arc<Cancel>) -> Result<Read, Refusal> {
         let mut tries = 0;
         loop {
-            match self.once(name, kind, total) {
+            match self.once(name, kind, total, cancel) {
                 Err(Refusal::Cloud(CloudError::Transient(e))) => {
                     tries += 1;
                     if tries >= TRIES {
@@ -472,9 +473,9 @@ impl ShareCreator {
     }
 
     /// The header of `name`, `Missing` when it is not there, or `Damaged`. `total` is the object's length when the index says it.
-    fn once(&self, name: &str, kind: u8, total: Option<u64>) -> Result<Read, Refusal> {
+    fn once(&self, name: &str, kind: u8, total: Option<u64>, cancel: &Arc<Cancel>) -> Result<Read, Refusal> {
         let last = HEADER as u64 - 1;
-        let answer = match self.bucket.get_range(name, 0, last) {
+        let answer = match self.bucket.get_range(name, 0, last, cancel) {
             Ok(a) => a,
             Err(CloudError::Missing) => return Ok(Read::Missing),
             Err(e) => return Err(Refusal::Cloud(e)),

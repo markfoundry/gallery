@@ -39,6 +39,7 @@ struct MapBucket {
     /// Called inside each read (a stop landing mid read).
     on_read: Mutex<Option<Box<dyn Fn() + Send>>>,
     on_put: Mutex<Option<Box<dyn Fn() + Send>>>,
+    hangs: AtomicBool,
 }
 
 impl MapBucket {
@@ -70,7 +71,7 @@ impl ShareBucket for MapBucket {
         *self.refusal.lock().unwrap()
     }
 
-    fn get_range(&self, name: &str, from: u64, to: u64) -> Result<Ranged, CloudError> {
+    fn get_range(&self, name: &str, from: u64, to: u64, cancel: &Arc<Cancel>) -> Result<Ranged, CloudError> {
         let at = self.now.fetch_add(1, Ordering::SeqCst) + 1;
         self.most.fetch_max(at, Ordering::SeqCst);
         std::thread::sleep(std::time::Duration::from_millis(3));
@@ -78,7 +79,14 @@ impl ShareBucket for MapBucket {
         if let Some(f) = self.on_read.lock().unwrap().as_ref() {
             f();
         }
+        // A read that hangs until the run's stop ends it (the door the stop cancels).
+        while self.hangs.load(Ordering::SeqCst) && !cancel.is_cancelled() {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         self.now.fetch_sub(1, Ordering::SeqCst);
+        if cancel.is_cancelled() {
+            return Err(CloudError::Stopped);
+        }
         if let Some(e) = self.faults.lock().unwrap().get_mut(name).and_then(VecDeque::pop_front) {
             return Err(e);
         }
@@ -419,6 +427,59 @@ fn a_stop_ends_the_creator_cleanly_at_every_step() {
     // A session closed under the keys is a stop too.
     k.bucket.closed.store(true, Ordering::SeqCst);
     assert_eq!(failed(k.creator().create(&req, &none, &Cancel::new())).why, OpenWhy::Closed);
+}
+
+#[test]
+fn a_stop_while_a_header_read_hangs_ends_the_creator_at_once_and_asks_no_more() {
+    let k = Kit::new([3; 32]);
+    let items: Vec<CloudEntry> = (1..=12).map(|n| k.put(n, 500, false).0).collect();
+    k.bucket.hangs.store(true, Ordering::SeqCst);
+    let stop = Cancel::new();
+    let s = stop.clone();
+    let stopper = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        s.cancel();
+    });
+    let f = failed(k.creator().create(&request(items, ShareExpiry::Fixed(Fixed::Day1), Tier::Presigned), &none, &stop));
+    stopper.join().unwrap();
+    assert_eq!(f.why, OpenWhy::Closed);
+    assert_eq!(k.bucket.asked.lock().unwrap().len(), 6, "the six reads that hung, and none after the stop");
+    assert!(k.bucket.puts.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_fallback_neither_waits_long_on_the_failed_service_nor_past_a_stop() {
+    struct Hanging(Registrar, AtomicBool);
+    impl ShareRegistrar for Hanging {
+        fn host(&self) -> String {
+            self.0.host()
+        }
+        fn register(&self, id: &ShareId, exp_ms: i64, keys: &[String]) -> Result<(), ServiceWhy> {
+            self.0.register(id, exp_ms, keys)
+        }
+        fn cancel(&self, _: &ShareId) -> Result<(), ServiceWhy> {
+            while !self.1.load(Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            Ok(())
+        }
+        fn cancel_all(&self) -> Result<(), ServiceWhy> {
+            Ok(())
+        }
+    }
+    let k = Kit::new([3; 32]);
+    let (a, _) = k.put(1, 3000, false);
+    let service = Arc::new(Hanging(Registrar::default(), AtomicBool::new(false)));
+    *service.0.fail.lock().unwrap() = Some(ServiceWhy::Unreachable);
+    let c = ShareCreator { registrar: Some(service.clone()), ..k.creator() };
+    let Err(CreateError::Registration(fail)) = c.create(&request(vec![a.clone()], ShareExpiry::Fixed(Fixed::Days30), Tier::Service), &none, &Cancel::new()) else { panic!() };
+    let before = k.clock.slept_ms.load(Ordering::SeqCst);
+    c.fall_back(&fail, &request(vec![a.clone()], ShareExpiry::Fixed(Fixed::Day1), Tier::Presigned), &none, &Cancel::new()).unwrap();
+    assert_eq!(k.clock.slept_ms.load(Ordering::SeqCst) - before, 2_000, "the cancel is given two seconds, no more");
+    let stop = Cancel::new();
+    stop.cancel();
+    assert_eq!(failed(c.fall_back(&fail, &request(vec![a], ShareExpiry::Fixed(Fixed::Day1), Tier::Presigned), &none, &stop)).why, OpenWhy::Closed, "nor past a stop");
+    service.1.store(true, Ordering::SeqCst);
 }
 
 #[test]
