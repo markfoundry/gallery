@@ -66,13 +66,17 @@ impl SharePolicy {
     }
 }
 
+/// The fixed `User-Agent` of every share service request (Kotlin `ShareStores.USER_AGENT`, `"${AppInfo.NAME}-share-links"`):
+/// never the host stack's own, which names the phone's model.
+pub const USER_AGENT: &str = "Photos-share-links";
+
 /// The share service door over the host's transport: one operation only, `cancel` ends it for good.
 pub struct ShareGateway {
     pub policy: SharePolicy,
     pub transport: Arc<dyn Transport>,
     pub consent: Arc<dyn ShareConsent>,
     pub claim: Arc<dyn ClaimSource>,
-    /// The host's fixed `User-Agent`; `None` when its transport sets its own.
+    /// The fixed `User-Agent` (`USER_AGENT` in the app); `None` only in tests whose transport sets its own.
     pub user_agent: Option<String>,
 }
 

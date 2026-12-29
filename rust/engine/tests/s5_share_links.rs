@@ -74,7 +74,7 @@ fn the_list_is_stamped_for_its_destination_and_counted_live() {
     assert_eq!(f.live_count("cloud:other/", Some(&MASTER), 0), None, "another destination's list is not known, never 0");
     assert_eq!(f.live_count(TARGET, None, 0), None, "no key here: not known");
     assert!(f.with_list(TARGET, &[0; 32], |_| ()).is_none(), "a master key of zeros is no key");
-    let back = f.with_list(TARGET, &MASTER, |l| l.all()).unwrap();
+    let back = f.with_list(TARGET, &MASTER, |l| l.all().unwrap()).unwrap();
     assert_eq!(back[0].link.as_str(), "https://v.example/#1.x", "Copy gives back exactly the link that was made");
     keep.replace(format!("{}.tmp", list::FILE), vec![1]).unwrap();
     keep.replace(format!("{}.tmp", site::FILE), vec![1]).unwrap();
@@ -108,6 +108,8 @@ fn the_service_goes_through_a_door_of_its_own_only_with_a_claim_and_the_sites_co
     assert_eq!(sent.len(), 1, "nothing reached the socket without consent or a claim");
     assert_eq!((sent[0].method, sent[0].url.as_str()), (Method::Delete, format!("https://share.example/api/owner/shares/{}", id.hex()).as_str()));
     assert!(sent[0].headers.iter().any(|h| h.name == "X-Gallery-Owner" && h.value == mine), "the claim read from the site, in its header only");
+    let agents: Vec<&str> = sent[0].headers.iter().filter(|h| h.name.eq_ignore_ascii_case("User-Agent")).map(|h| h.value.as_str()).collect();
+    assert_eq!(agents, vec![gcb_engine::share::gateway::USER_AGENT], "the app's fixed User-Agent, never the host stack's (review B S1)");
     f.forget();
     assert!(keep.get(site::FILE).is_none() && f.site(TARGET).is_none(), "the site goes with Stop using");
     assert_eq!(r.cancel(&id), Err(ServiceWhy::NotAllowed));
