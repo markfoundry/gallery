@@ -113,6 +113,24 @@ class CloudCodeTest {
         }
     }
 
+    /** A character outside the alphabet is named as it was typed, by its first UTF-16 unit: a lone surrogate (which cannot cross to the core) and an emoji too. */
+    @Test
+    fun aBadCharacterIsNamedByItsFirstUtf16UnitEvenALoneSurrogateOrAnEmoji() {
+        val text = CloudCode.generate().text
+        for ((typed, bad) in listOf(
+            text.replaceRange(5, 5, "\ud800") to '\ud800', text.replaceRange(5, 5, "\udc00") to '\udc00', text.replaceRange(5, 5, "\ud83d\ude00") to '\ud83d',
+            text + "\ud83d" to '\ud83d', text.replaceRange(5, 5, "\u0131") to '\u0131', "u" + text to 'U',
+        )) assertEquals(CloudCode.Parsed.BadCharacter(bad), CloudCode.parse(typed))
+    }
+
+    /** A Vault code is told apart when typed with plain line ends; pasted with Windows line ends it is a mistyped code, as the Vault's own reading keeps the `\r`. */
+    @Test
+    fun aVaultCodeWithWindowsLineEndsIsAMistypedCode() {
+        val bare = RecoveryCode.generate().text.replace("-", "").lowercase()
+        assertEquals(CloudCode.Parsed.VaultCode, CloudCode.parse(" \n$bare\n"))
+        assertEquals(CloudCode.Parsed.BadChecksum, CloudCode.parse(" \r\n$bare\r\n"))
+    }
+
     @Test
     fun twoCodesAreNeverTheSameAndTheCodeNeverPrintsItself() {
         val a = CloudCode.generate()

@@ -13,6 +13,8 @@ import com.markfoundry.gallery.backup.cloud.share.ShareExpiry.Fixed
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Stored
 import com.markfoundry.gallery.net.PlainGet
+import com.markfoundry.gallery.oracle.backup.cloud.CloudFormat as OracleFormat
+import com.markfoundry.gallery.oracle.backup.cloud.SealedBucketInternal as OracleInternal
 import java.io.IOException
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
@@ -114,7 +116,9 @@ class ShareCreatorTest {
         val part = PlainGet.get(video.urls!!.original, range = "bytes=$from-${length - 1}")
         assertEquals(206, part.code)
         val header = PlainGet.get(video.urls!!.original, range = "bytes=0-23").body
-        val opened = CloudFormat.gcm(Cipher.DECRYPT_MODE, video.original, CloudFormat.nonce(1, true), CloudFormat.aad(header, CloudKeys.fromHex(video.id)!!)).doFinal(part.body)
+        // Opened by the oracle (the old JCA code) with K_o alone, as a viewer would: not by the code that made the key.
+        @OptIn(OracleInternal::class)
+        val opened = OracleFormat.gcm(Cipher.DECRYPT_MODE, video.original, OracleFormat.nonce(1, true), OracleFormat.aad(header, CloudKeys.fromHex(video.id)!!)).doFinal(part.body)
         assertArrayEquals(b.plain.copyOfRange(1 shl 20, b.plain.size), opened)
         assertTrue("every presigned request passed the fake's own check", rig.server.requests.filter { it.has("X-Amz-Signature") }.all { it.signatureOk })
         assertFalse("the manifest names no folder", String(ShareCoreKit.openManifest(link.s(), link.id, got.body)).contains("DCIM"))

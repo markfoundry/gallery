@@ -4,7 +4,7 @@ import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.Gcm
 import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.Utf8
-import com.markfoundry.gallery.backup.cloud.hkdfSha256
+import com.markfoundry.gallery.backup.cloud.rust.RustShare
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -127,7 +127,7 @@ class ShareList @SealedBucketInternal constructor(
     private fun listKey(): ByteArray {
         val master = keys.master()
         try {
-            return hkdfSha256(master, ByteArray(32), "gcb1/shares".toByteArray(), 32)
+            return RustShare.sharesKey(master)
         } finally {
             master.fill(0)
         }

@@ -1,9 +1,8 @@
 package com.markfoundry.gallery.net
 
+import com.markfoundry.gallery.backup.cloud.rust.RustSigner
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 
 /** The key id and application key of a bucket. Never printed: [toString] says nothing. */
 class BucketCredentials(val keyId: String, val secret: String) {
@@ -13,10 +12,11 @@ class BucketCredentials(val keyId: String, val secret: String) {
 /**
  * AWS Signature Version 4 for S3, header form: a pure function of the request (method, host, path, query, headers, payload
  * hash) and the time, so it does not depend on how a bucket is addressed or which hosts are allowed. Path style and the real
- * payload hash are the caller's choice; the known-answer tests are the worked examples of the S3 documentation.
+ * payload hash are the caller's choice; the known-answer tests are the worked examples of the S3 documentation. The signing is the Rust
+ * core's ([RustSigner], S3 only); the checks of the arguments and the Map of header names stay here, so a call answers as it always did.
  */
 object SigV4 {
-    private const val ALGORITHM = "AWS4-HMAC-SHA256"
+    private val SPACES = Regex(" +")
     private val HEX = "0123456789abcdef".toCharArray()
 
     /** What is added to a request: the headers to send. [signature] is kept for the tests. */
@@ -39,29 +39,14 @@ object SigV4 {
         service: String = "s3",
     ): Signed {
         require(amzDate.length == 16 && amzDate[8] == 'T' && amzDate.endsWith("Z")) { "bad date" }
+        require(service == "s3") { "only s3 is signed" }
+        // A Map, as before: a name given twice in two cases is one, with its last value. Names are lower-cased and values trimmed here with
+        // Kotlin's own rules (Unicode lower case, Char.isWhitespace), so the core's ASCII lower case and its trim find nothing left to change.
         val all = LinkedHashMap<String, String>()
-        for ((k, v) in headers) all[k.lowercase()] = v
+        for ((k, v) in headers) all[k.lowercase()] = v.trim().replace(SPACES, " ")
         require("host" in all) { "host is signed" }
-        all["x-amz-date"] = amzDate
-        all["x-amz-content-sha256"] = payloadSha256
-        val names = all.keys.sorted()
-        val signedHeaders = names.joinToString(";")
-        val canonical = buildString {
-            append(method).append('\n')
-            append(encodePath(path)).append('\n')
-            append(canonicalQuery(query)).append('\n')
-            for (n in names) append(n).append(':').append(all.getValue(n).trim().replace(Regex(" +"), " ")).append('\n')
-            append('\n')
-            append(signedHeaders).append('\n')
-            append(payloadSha256)
-        }
-        val scope = scope(amzDate, region, service)
-        val signature = signature(credentials, amzDate, region, service, canonical)
-        val out = LinkedHashMap<String, String>()
-        out["x-amz-date"] = amzDate
-        out["x-amz-content-sha256"] = payloadSha256
-        out["Authorization"] = "$ALGORITHM Credential=${credentials.keyId}/$scope, SignedHeaders=$signedHeaders, Signature=$signature"
-        return Signed(out, signedHeaders, signature)
+        val s = RustSigner.sign(credentials.keyId, credentials.secret, region, method, path, query, all.toList(), payloadSha256, amzDate)
+        return Signed(s.headers.toMap(), s.signedHeaders, s.signature)
     }
 
     /** A presigned address and its signature (kept for the tests). */
@@ -82,36 +67,14 @@ object SigV4 {
     internal fun presignPath(credentials: BucketCredentials, region: String, host: String, path: String, amzDate: String, expiresSeconds: Long, method: String = "GET"): Presigned {
         require(expiresSeconds in 1..MAX_EXPIRES_S) { "a presigned address lives 1 second to 7 days" }
         require(path.startsWith("/")) { "a path starts with /" }
-        val query = listOf(
-            "X-Amz-Algorithm" to ALGORITHM,
-            "X-Amz-Credential" to "${credentials.keyId}/${scope(amzDate, region, "s3")}",
-            "X-Amz-Date" to amzDate,
-            "X-Amz-Expires" to expiresSeconds.toString(),
-            "X-Amz-SignedHeaders" to "host",
-        )
-        val signed = canonicalQuery(query)
-        val canonical = "$method\n${encodePath(path)}\n$signed\nhost:${host.trim()}\n\nhost\n$UNSIGNED_PAYLOAD"
-        val signature = signature(credentials, amzDate, region, "s3", canonical)
-        // The query as it was signed, then the signature: the address carries exactly the encoded text that went into the canonical request.
-        return Presigned("https://$host${encodePath(path)}?$signed&X-Amz-Signature=$signature", signature)
+        require(method == "GET") { "only GET is presigned" }
+        require(amzDate.length == 16 && amzDate[8] == 'T' && amzDate.endsWith("Z")) { "bad date" }
+        // The address carries exactly the encoded text that went into the canonical request: the query as it was signed, then the signature.
+        val p = RustSigner.presign(credentials.keyId, credentials.secret, region, host, path, amzDate, expiresSeconds)
+        return Presigned(p.address, p.signature)
     }
 
     const val UNSIGNED_PAYLOAD = "UNSIGNED-PAYLOAD"
-
-    private fun scope(amzDate: String, region: String, service: String): String {
-        require(amzDate.length == 16 && amzDate[8] == 'T' && amzDate.endsWith("Z")) { "bad date" }
-        return "${amzDate.substring(0, 8)}/$region/$service/aws4_request"
-    }
-
-    /** The hex signature of [canonical] (a canonical request) for [amzDate] in [region] and [service]; the signing key is wiped after. */
-    private fun signature(credentials: BucketCredentials, amzDate: String, region: String, service: String, canonical: String): String {
-        val day = amzDate.substring(0, 8)
-        val stringToSign = "$ALGORITHM\n$amzDate\n${scope(amzDate, region, service)}\n${sha256Hex(canonical.toByteArray(StandardCharsets.UTF_8))}"
-        val seed = ("AWS4" + credentials.secret).toByteArray(StandardCharsets.UTF_8)
-        var key = hmac(seed, day).also { seed.fill(0) }
-        for (part in listOf(region, service, "aws4_request")) key = hmac(key, part).also { key.fill(0) }
-        return hex(hmac(key, stringToSign)).also { key.fill(0) }
-    }
 
     /** The path as it is sent and signed: every byte but `A-Za-z0-9-._~` and `/` is `%XX`. */
     fun encodePath(path: String): String = encode(path, keepSlash = true)
@@ -143,9 +106,6 @@ object SigV4 {
         hex(MessageDigest.getInstance("SHA-256").also { it.update(bytes, off, len) }.digest())
 
     const val EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-
-    private fun hmac(key: ByteArray, data: String): ByteArray =
-        Mac.getInstance("HmacSHA256").also { it.init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(data.toByteArray(StandardCharsets.UTF_8))
 
     private fun hex(bytes: ByteArray): String {
         val c = CharArray(bytes.size * 2)
