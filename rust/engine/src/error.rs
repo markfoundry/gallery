@@ -31,6 +31,12 @@ pub enum CloudError {
     Transient(NetError),
     /// The object is not there (404 on an object key).
     Missing,
+    /// The bucket said no to this one call and nothing more (Kotlin's `S3Error` the callers weigh: a 400, 409 or 416, a 403
+    /// of an unknown code, a 404 of an upload, a 501): this call fails, the run goes on, the same call gets the same answer.
+    /// `code` is the S3 error code (`InvalidPart`, `NoSuchUpload`, `InvalidRange`), never its message.
+    Refused { status: u16, code: Option<String> },
+    /// The answer is longer than the call may read (Kotlin `S3Error` code `TooLarge`): nothing of it is used.
+    TooLarge,
     /// The answer broke a rule of S3 or of the format (a wrong length, a Content-Range of another object).
     BadAnswer(&'static str),
     /// The caller's own stop.
@@ -65,6 +71,8 @@ pub enum BackupEnd {
     Held,
     PhoneFull,
     ReadOnly,
+    /// The photos cannot be read (the host's permission is off): saved by the Kotlin ledger as `no_library`.
+    NoLibraryAccess,
     Cloud(CloudWhy),
 }
 
