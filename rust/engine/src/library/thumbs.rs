@@ -7,6 +7,7 @@
 //! mobile data). Not ported: `onPhone` (S5's phone copies). The eviction order duplicates Kotlin `CachePolicy.thumbsToEvict`,
 //! which S2 ports in `setup::caches`; one of the two should call the other once both land.
 
+use crate::cancel::Cancel;
 use crate::error::{CloudError, CloudWhy, OpenWhy};
 use crate::library::reader::{reason_of, CloudReader, OpenFail};
 use crate::library::rows::parse_id;
@@ -165,6 +166,12 @@ impl ThumbStore {
 
     /// Call only for a row whose `has_thumb` is true. A private row is the caller's to blur.
     pub fn jpeg(&self, id: &str, allow_metered: bool) -> ThumbResult {
+        self.jpeg_until(id, allow_metered, &Cancel::new())
+    }
+
+    /// `jpeg` for a tile that can scroll away: once `cancel` fired, a call that waited for a lane asks the bucket for nothing
+    /// (Kotlin's cancellable permit).
+    pub fn jpeg_until(&self, id: &str, allow_metered: bool, cancel: &Cancel) -> ThumbResult {
         // An id is a file name here: only an id's own form is ever used as one (or sent).
         let Some(raw) = parse_id(id) else { return ThumbResult::None };
         if self.reader.closed() {
@@ -183,6 +190,9 @@ impl ThumbStore {
         let metered = self.reader.link() == Link::Metered;
         let _lane = self.lanes.take();
         let _metered = metered.then(|| self.metered_lanes.take());
+        if cancel.is_cancelled() {
+            return ThumbResult::unavailable(OpenWhy::Closed);
+        }
         self.fetch(id, &raw)
     }
 
