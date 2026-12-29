@@ -565,9 +565,14 @@ open ones; each fix has a test.
 - **P3s not done**: a test feeding iPhone-written bytes to the Kotlin reader (needs the JVM side); the 24-hour abort timed by the bucket's clock rather than the
   phone's (both apps would change); an iCloud download begun on Wi-Fi going on over mobile data (an export's network permission is set when it starts); tests of
   `includeHiddenAssets`, the file protection class and the reveal's lock (simulator limits).
-- **Tests**: `swift test` in `ios/GalleryCore`, 188 tests, 1 skipped, 0 failures. The app's tests are now 142 (118 before), **not run**: from 29 Dec about 14:40
-  this Mac's session could not reach `CoreSimulatorService` ("Unable to lookup ... in the bootstrap"), so `xcodebuild` and `simctl` failed for every call. The app
-  and its tests were type-checked with `swiftc` for the simulator (Swift 6, no warnings) at every commit, and the Release device build without `DEBUG`. Run the
-  test command of 9.1 before relying on them.
+- **Tests**: `swift test` in `ios/GalleryCore`, 188 tests, 1 skipped, 0 failures. The app's tests are now 142 (118 before), **not run on the simulator**: from
+  29 Dec about 14:40 this Mac's session could not reach `CoreSimulatorService` ("Unable to lookup ... in the bootstrap"), so `xcodebuild` and `simctl` failed for
+  every call. Instead the app's non-screen sources and their tests were copied into a throwaway macOS package and run with `swift test`: 131 run, 1 skipped,
+  3 failed, and the 3 are that session's limits, not the code (type lookups answered nil, so two MIME types came back empty, and a package has no app bundle
+  for the home-screen name); the free-space query answered 0 there, so it was read as unknown. Not run: `PartUploadsTests`, `SystemPhotoLibraryTests` and the
+  real-Keychain test (it would use the Mac's own Keychain). Eleven mutations of the fixes (the hook not run or run after `k`, a missing field that throws, the
+  cancel after the state is gone, consent asked once, a run without a rule, the room note ignored, forget from any page, tries after an unreachable answer, no
+  rule asked, setup held to Wi-Fi) each turned its test red. The app and its tests were type-checked with `swiftc` for the simulator (Swift 6, no warnings) at
+  every commit, and the Release device build without `DEBUG`. Run the test command of 9.1 on the simulator before relying on them.
 - **Not seen**: the "What to back up" choice in setup and on Back up, "Forget the saved key", the Stop using outcome and the burst line (samples `coderule`,
   `norule`, `another`, `stopped`, and `backup` for the burst line).
