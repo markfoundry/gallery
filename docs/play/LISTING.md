@@ -146,7 +146,7 @@ Why not the Vault: Vault screens come out black in screenshots by design (`PRIVA
 | 1 | Photos tab: memories strip at the top, then the timeline under Today and Yesterday, floating bar | Classic, light | The first thing a user sees. A full, colourful grid of synthetic photos |
 | 2 | Viewer with the details sheet raised (date, camera, folder, file format) | Classic, dark | A landscape photo, details open, no GPS place text that names a real person's town: use a generic place |
 | 3 | Cut out subject: subject lifted from a synthetic scene, white sticker border, preview on a see-through background | Classic, light | The "sticker" feature with an ordinary object (a teapot, a houseplant), not a character |
-| 4 | Library: Map open, dot-matrix world, a few bright clusters | Dot, dark | The most distinctive screen and the Dot look |
+| 4 | Utilities: Map open, dot-matrix world, a few bright clusters | Dot, dark | The most distinctive screen and the Dot look |
 | 5 | Search with a word typed ("beach") and results from tags and Smart search | Classic, light | A grid of synthetic beach and coast pictures |
 | 6 | Editor: crop with the ratio chips, or Adjust with sliders | Minimal, light | A synthetic photo being edited, with the toolbar |
 | 7 | Cleanup overview: Duplicates, Similar shots, Large files, Save space JPG to HEIC with the estimate | Compact, light | Counts and sizes; all synthetic |

@@ -72,7 +72,7 @@ Test library: the owner's S24, 15,312 items (78.5 GB), 6,306 with no date taken.
 **Gestures batch (owner UX audit 29 Dec 2026).** Taps and long presses that used to do nothing now do the obvious thing; every new target has a role and a label.
 - Viewer details: the date and time lines open "Change date and time" (U01); a tap on a row copies it when the row has no action of its own (a long press on such a row is the same copy and is announced once), and a long press still copies where a tap does something else, such as Show in folder (U03, `rowTap`). Every copy is marked sensitive (`detailsClip`), so Android 13 and later and keyboards that honour the flag do not show a place or a path in their previews (the clipboard still holds the text); Copied is said by the app only below Android 13 and never queued behind another message. A tap on the viewer's title opens Details, never on a Trash item (U02). `DetailsGates` holds the Trash and offered rules for U01, U02 and U07.
 - Album page: the title block opens the album or folder details while the subtitle is still showing (U05). Stats: the Size row opens Large files (U06, `Route.cleanup`); a library with no file over the large limits opens an empty list, which says so.
-- Albums tab: a long press on a card in the Collections row opens the full album options; the pop-up with one entry is gone (U04). Unpinning from that sheet has no Undo, which the old pop-up had: the owner's call (not changed here). Long presses on a Collections card and on a recent search chip buzz through the Haptics setting (U11); the built-in long press tick is off at those sites and at the album tile, so there is one buzz.
+- Collections row (on the Photos tab since section 11): a long press on a card opens the full album options; the pop-up with one entry is gone (U04). Unpinning from that sheet has no Undo, which the old pop-up had: the owner's call (not changed here). Long presses on a Collections card and on a recent search chip buzz through the Haptics setting (U11); the built-in long press tick is off at those sites and at the album tile, so there is one buzz.
 - Details: a person chip opens that person's photos, read as the name (or "Unnamed person") then "Open photos", with a 48 dp target. Only when People is on, never on Trash items. Back from the person's page brings Details back at the height it had; an id that is gone closes the page and says "This person is no longer in People" on the screen Back lands on. A photo opened on the person's page takes the viewer's one session: Back from it returns to the person's page, and Back from there to the grid, not to the first photo, whichever way the photo is left (the arrow, a drag down or a system Back; `ViewerOwner`). A stack of sessions is a separate piece of work (U07).
 
 **Gestures (owner requests 29 Dec 2026).**
@@ -178,6 +178,22 @@ Still open
 1. Compose (chosen) or plain Views for a smaller APK? (Compose stays unless the APK size becomes a problem.)
 2. Icon and colour for the family (verdigris org tile stays; the app needs its own tile hue).
 3. Play policy for `MANAGE_MEDIA`: check whether a declaration is needed before M9 (unverified).
+
+## 11. Tabs (layout A, owner decision 29 Dec 2026)
+
+Three tabs: Photos | Utilities | Search. The labels come from `TabNames`; the route ids stay `photos`, `albums` and `search`, so a saved start tab still opens the same tab.
+
+- **Photos.** The timeline grid as before. After the oldest photo, in the same lazy grid, comes one more line (`Row.End`). The grid composes it, and so reads the albums, only when it is scrolled to or the album button is tapped. It holds:
+  - the end marker, "End of photos";
+  - **Albums**: a row of the first 10 albums, with the same tile, cover, count and long-press options sheet as before. See all opens **All albums** (route `albums/all`, with a back arrow): every album with Sort, New album, merge and the Hidden albums link;
+  - **Collections**: Memories, Favourites, Videos, Screenshots, Recently added and pinned albums;
+  - a short **Utilities** part with two rows. Vault shows only its lock state, never a count or a thumbnail. Trash shows its item count.
+
+  In a bottom-up grid the block is at the top, with the marker at its foot, next to the photos. Sections with nothing in them are left out, as the Library tab left them out. The top bar's album button (grid only, 48 dp, "Albums") goes to the block. It jumps with `scrollToItem` when the block is more than two screens away or motion is reduced, and animates when it is near. Let go at the far end, the fast scroller stays on the block.
+- **Utilities.** The old Library tab without its albums: every tool card in the same order (People, Vault, Cleanup, Trash, Tags, Stats, Drives, Back up), the blurred-folders row, Map and Audio, with Settings in the top bar. Vault and Trash are on both tabs on purpose.
+- **Search.** Unchanged.
+
+Code: `ui/library/PhotosEnd.kt` (the rules, unit-tested), `PhotosEndContent.kt`, `ui/albums/AllAlbumsScreen.kt` and `UtilitiesTab.kt`. `AlbumTiles.kt` and `AlbumOptionsHost.kt` give every album screen one tile and one options sheet.
 
 ## Sources
 

@@ -1,7 +1,7 @@
 # Map
 
 A dot-matrix world map of where the photos were taken: land as dim dots, every group of photos as a bright dot sized by
-how many it holds. No map tiles, no map library, no network. Opened from Library > Map (route `map`).
+how many it holds. No map tiles, no map library, no network. Opened from Utilities > Map (route `map`).
 
 Code: `ui/map/*`, `domain/MapClusters.kt`, `ui/theme/MapSizes.kt`, `tools/land_mask.py`, `assets/map/land_0p25.bin`.
 
@@ -15,7 +15,7 @@ Code: `ui/map/*`, `domain/MapClusters.kt`, `ui/theme/MapSizes.kt`, `tools/land_m
 | Clusters | Built from the above in memory, per zoom, when a zoom is first needed | Nothing: no cache file |
 
 The map adds no second EXIF pass and no file of its own, so `settings/PrivacyReport` and PRIVACY.md need no new entry.
-The only thing the map starts is the existing place index (when the Map screen opens, not when the Library card shows).
+The only thing the map starts is the existing place index (when the Map screen opens, not when the Utilities card shows).
 
 Hidden albums are left out of the map, the counts and the "No location" page, as everywhere. Photos in the Vault or the
 Trash are not in the library list the map reads.
@@ -94,7 +94,7 @@ lost: the counts of every level add up to the number of located photos (a test, 
 - A level is built outside any lock and published once (`AtomicReferenceArray`): a thread that wants another level never
   waits behind a build it did not ask for. Callers asking for the same level at the same moment may each build it (a few
   ms); they all get the one that was kept. The screens only ask from `Dispatchers.Default`.
-- `MapHub` keeps the newest result while a screen that draws from it is on (the Library card, the Map screen count
+- `MapHub` keeps the newest result while a screen that draws from it is on (the Utilities card, the Map screen count
   themselves in and out), so one opening while the other is open starts from it. The last screen to leave drops it: it
   holds the library's items and need not outlive them.
 

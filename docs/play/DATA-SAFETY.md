@@ -94,7 +94,7 @@ For each type on the form, what the app touches, and the answer. All are "not co
 | Personal info (name, email, address, phone, IDs, other) | Names of people the user types in People are stored, encrypted, on the phone. No account, no sign-up | No | Not collected |
 | Financial, Health and fitness, Messages, Contacts, Calendar | Not touched | n/a | Not collected |
 | Photos and videos | Reads the library, makes thumbnails, indexes, edits, converts, cuts out, scans for faces (People, opt-in) and for search (Smart search, opt-in), all on the phone | Only if the user chooses Share, copy to a folder, Vault export or a drive backup, which are user-initiated transfers (section 2), or sets up a cloud backup: the files, their thumbnails and an index of them (names, folders, types, sizes, dates, dimensions, a fingerprint, the private-folder flag), encrypted on the phone, to the user's own bucket (section 7). A share link the user makes gives whoever has it the original files from that bucket (user-initiated, section 6 note) | Not collected (the cloud backup and share links rows of section 7 are for the owner to re-confirm) |
-| Audio files > Music files | Library > Audio lists and plays the phone's audio | No | Not collected |
+| Audio files > Music files | Utilities > Audio lists and plays the phone's audio | No | Not collected |
 | Files and docs | Reads files the user picks (Smart search model files, Vault import) | No | Not collected |
 | App activity > In-app search history | Recent searches are stored in `recent_searches.json` on the phone | No | Not collected |
 | App activity > other | Settings, tags, ratings, hidden albums stored on the phone | No | Not collected |

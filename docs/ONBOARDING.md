@@ -92,7 +92,7 @@ Four stops, with a spotlight or a stage and one sentence each, a Skip at every s
 | Lift | press and hold a person, pet or object; plays on a sample picture drawn in the app, never on the person's photo | the Cutout model on the phone (allowed and still downloading is not enough: the gesture would do nothing) |
 | Zoom | pinch or double-tap to zoom, swipe down to close (the swipe is left out while "Swipe down to close" is off) | nothing |
 | Search | a spotlight on the Search tab | Smart search on and the CLIP model allowed or on the phone |
-| Vault | a spotlight on the Vault tool in Library | nothing |
+| Vault | a spotlight on the Vault tool in Utilities | nothing |
 
 The plan is worked out from what is true when the tour starts, not from the stored answer (`TourPlan.stopsNow`, read on a
 background thread when Take the tour is tapped and for the About line; nothing at app start). For the search tip consent is read
@@ -104,7 +104,7 @@ model changes it the next time.
   Close sets `tourOfferDismissed`. Any end of the tour (Done, Skip, Back) sets `tourSeen` and `tourOfferDismissed`.
 - **Replay:** Settings > About > Take the tour (`SettingsRegistry.Cards.takeTour`, found by search too). It goes to Photos and
   starts there.
-- **Targets:** the Search tab (floating bar, docked bar and rail) and the Vault tool (both Library layouts) report their bounds
+- **Targets:** the Search tab (floating bar, docked bar and rail) and the Vault tool (both Utilities layouts) report their bounds
   with `Modifier.tourTarget`. A target that is not on screen shows the card in the middle, without a spotlight.
 - **The lift stop describes press-and-hold, which lives on the unmerged branch `feat/subjectpick`.** Until that merges, the
   stop describes something this build does not do; keep `TourCopy.LIFT` and the branch in step. **`setupdl` therefore merges
