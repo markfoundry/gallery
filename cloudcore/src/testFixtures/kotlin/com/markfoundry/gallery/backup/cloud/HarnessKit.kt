@@ -1,6 +1,11 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.backup.cloud.library.ChunkedObject
+import com.markfoundry.gallery.backup.cloud.restore.BucketReader
+import com.markfoundry.gallery.backup.cloud.restore.RestoreList
+import com.markfoundry.gallery.backup.cloud.restore.RestoreOpen
+import com.markfoundry.gallery.backup.cloud.restore.RestoreSession
+import com.markfoundry.gallery.domain.BackupSource
 import javax.crypto.Cipher
 
 /**
@@ -10,6 +15,13 @@ import javax.crypto.Cipher
 object HarnessKit {
     /** A new random recovery code, for a harness that seeds a bucket of its own (a host is to get one through [SetupAttempt.newKeys]). */
     fun newCode(): CloudCode = CloudCode.generate()
+
+    /**
+     * An opened restore session over a harness's own [bucket], for `RestoreWiring.open` (a host's sessions are the package's own, [RestoreSession] has no
+     * public constructor): its list names an id through [entryOf], null when the list does not name it.
+     */
+    fun restoreOpen(stamp: String, targetId: String, bucket: BucketReader, entryOf: (String) -> CloudEntry?, idOf: (BackupSource) -> String): RestoreOpen =
+        RestoreOpen.Ready(RestoreSession(stamp, targetId, bucket, { RestoreList { entryOf(it) } }, idOf))
 
     /** The key of one object from the master key and the salt of its header ([CloudFormat.objectKey]). The caller wipes it. */
     fun objectKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray = CloudFormat.objectKey(ikm, kind, id, salt)

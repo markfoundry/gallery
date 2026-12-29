@@ -63,7 +63,7 @@ class Repository internal constructor(
         }
     }
 
-    // ---- the links this device made and the share site
+    // The links this device made and the share site.
     /** The list of links and the share site of the destination, with [doors] to the share service. Holds no key, as this does not. */
     fun links(doors: ShareDoors): ShareLinks = ShareLinks(host, destination, load, doors)
 
@@ -87,7 +87,7 @@ class Repository internal constructor(
         }
     }
 
-    // ---- stage D: the restore to the phone
+    // The restore to the phone.
 
     /**
      * The restore of this destination ([RestoreJob]): its queue in [Host.keep], and runs over [reader] sessions whose list is the library's index (its
@@ -194,8 +194,9 @@ class Repository internal constructor(
     private fun client(to: Destination, access: () -> BucketCredentials, stop: () -> Boolean, maxTries: Int = 5): S3Client? =
         host.doors.open(to, access)?.let { S3Client(it, to.prefix, stop, maxTries = maxTries, log = host.log) }
 
-    // ---- stage C: the read-only session of the screens and the restore (not host API: LibraryVisit and RestoreJob open it; internal in stage F)
+    // The read-only session of the screens and the restore: not host API ([library] and [restore] open it), held back for the package's tests.
 
+    @SealedBucketInternal
     sealed interface Reader {
         /** [share]: what links are made with over this session (docs/WEB_SHARING.md section 7), from the same saved secrets. */
         class Ready(val reader: CloudReader, val share: ShareTools) : Reader
@@ -208,6 +209,7 @@ class Repository internal constructor(
      * and [link] for the network rule. It is **closed when [scope] ends** (the open connection closes and the keys are wiped). Nothing it loaded
      * outlives a reason or a throw. Reads the saved files: off the main thread.
      */
+    @SealedBucketInternal
     fun reader(scope: CoroutineScope, link: () -> Link): Reader {
         val job = requireNotNull(scope.coroutineContext[Job]) { "a reader is closed with its scope, which needs a Job" }
         val to = destination()
@@ -259,14 +261,15 @@ class Repository internal constructor(
         }
     }
 
-    // ---- stage C2: the library visit and the caches of this device (Host.cache; the saved list in Host.keep)
+    // The library visit and the caches of this device (Host.cache; the saved list in Host.keep).
 
     private val caches = LibraryCaches(host)
 
     /** One visit of the cloud library and its viewer over [parts]: its sessions are [reader]'s, its caches this device's. */
     fun library(parts: LibraryHost): LibraryVisit = LibraryVisit(libraryParts(parts), host.log)
 
-    /** What [library] makes a visit of. Not host API: the app's debug harness wraps them (internal in stage F). */
+    /** What [library] makes a visit of. Not host API: held back for the package's tests. */
+    @SealedBucketInternal
     fun libraryParts(parts: LibraryHost): LibraryParts = caches.parts(parts, ::reader)
 
     /**
@@ -287,7 +290,13 @@ class Repository internal constructor(
     /** "Clear saved copies": every kept original goes (what is open now reads from the bucket); they are kept again from the next open. Blocking. */
     fun clearSavedCopies() = caches.clearSaved()
 
-    // ---- forget: Stop using, a new destination (the host stops its restore first and clears its own ledger rows)
+    /** "Clear saved copies" with no visit open: the saved list, the saved thumbnails and every kept original go, as a visit's own Clear does. Blocking. */
+    fun clearSaved() {
+        caches.forgetSaved()
+        caches.clearSaved()
+    }
+
+    // Forget: Stop using, a new destination (the host stops its restore first and clears its own ledger rows).
 
     /** The key, the code and the master key this device keeps for the destination go ([RepoFiles.SECRETS]); the device key behind [Host.wrap] stays. */
     fun forgetKeys() = CloudSecrets(File(host.keep, RepoFiles.SECRETS), host.wrap).clear()
@@ -319,11 +328,10 @@ class Repository internal constructor(
         /**
          * Why nothing can start from [to], [consent] and the secrets [saved] that were loaded, or null, in this order: no destination, no consent, a
          * folder with one of the backup's own names in it, then secrets that are missing, kept for another place or a master key of zeros. Secrets
-         * that cannot be opened are their own reason: no request was made, so no bucket refused anything. Transitional: public only while the app's
-         * `CloudSession.cannotStart` (its debug harness's session) still loads the secrets itself, and internal with [CloudSecrets] in stage F. A host must not load the
-         * secrets itself: [cannotStart] gives the same answer and wipes them.
+         * that cannot be opened are their own reason: no request was made, so no bucket refused anything. A host asks [cannotStart], which loads the
+         * secrets, gives this answer and wipes them.
          */
-        fun whyNot(to: Destination?, consent: BucketConsent, saved: CloudSecrets.Saved?): CloudWhy? = when {
+        internal fun whyNot(to: Destination?, consent: BucketConsent, saved: CloudSecrets.Saved?): CloudWhy? = when {
             to == null -> CloudWhy.WRONG_ENDPOINT
             !consent.allows(to.host, to.bucket) -> CloudWhy.NOT_ALLOWED
             // A folder name an older build let through (the form refuses it now): checked again on load, before anything is sent.

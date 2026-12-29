@@ -54,6 +54,12 @@ internal class LibraryCaches(private val host: Host) {
 
     fun clearSaved() = SealedStore.clearAll(media)
 
+    /** A visit's Clear: the saved list ([RepoFiles.LIBRARY]) and the saved thumbnails go; the kept originals are [clearSaved]'s. */
+    fun forgetSaved() {
+        File(host.keep, RepoFiles.LIBRARY).deleteRecursively()
+        ThumbStore.forget(thumbs)
+    }
+
     /** Stop using, a new destination: every kept thumbnail, every saved copy and everything open goes (a store still open writes nothing back). */
     fun forget() {
         ThumbStore.forget(thumbs)
@@ -95,10 +101,7 @@ internal class LibraryCaches(private val host: Host) {
          */
         override suspend fun match(reader: CloudReader): LocalMatch? = withContext(Dispatchers.IO) { session(reader).match() }
 
-        override fun forgetSaved() {
-            File(host.keep, RepoFiles.LIBRARY).deleteRecursively()
-            ThumbStore.forget(thumbs)
-        }
+        override fun forgetSaved() = this@LibraryCaches.forgetSaved()
 
         override fun clearSavedCopies() = clearSaved()
 

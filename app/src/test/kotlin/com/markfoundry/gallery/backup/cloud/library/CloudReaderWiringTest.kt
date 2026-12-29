@@ -10,7 +10,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
-/** How the session wires the reader's tries (the package's Repository.reader, which the app's CloudSession.reader calls with a Context, so both are read). */
+/** How the session wires the reader's tries (the package's Repository.reader, which the app's visit reaches through Repository.library with a Context, so both are read). */
 class CloudReaderWiringTest {
     @get:Rule val tmp = TemporaryFolder()
 
@@ -38,11 +38,11 @@ class CloudReaderWiringTest {
         val keys = com.markfoundry.gallery.backup.cloud.CloudKeys(rig.master)
         CloudReader({ stop, tries -> asked += tries; rig.s3() }, keys, rig.code.copy(), "s", "t", { Link.UNMETERED }).use { it.newReads() }
         assertEquals(listOf(2, 2), asked)
-        // The session is the package's Repository.reader (RepositoryReaderTest runs it); the app's half needs a Context, so both are read here.
+        // The session is the package's Repository.reader (RepositoryReaderTest runs it); the app's visit needs a Context, so both are read here.
         val made = body(code("backup/cloud/Repository.kt"), "reader")
         assertEquals("the tries the reader asks for reach each client's S3Client", 1, count(made, "to.prefix, stop, maxTries = tries, log = host.log)"))
         assertEquals("the reader is closed with the screen's scope", 1, count(made, "reader.closeWith(job)"))
-        val reader = body(code("backup/cloud/CloudStores.kt"), "reader")
-        assertEquals("the phone's session is the package's, over the run's repository (folders, key, consent)", 1, count(reader, "phoneRepository(context).reader(scope, link)"))
+        assertEquals("a visit's sessions are the repository's", 1, count(code("backup/cloud/Repository.kt"), "fun libraryParts(parts: LibraryHost): LibraryParts = caches.parts(parts, ::reader)"))
+        assertEquals("the phone's visit is the package's, over the run's repository (folders, key, consent)", 1, count(code("ui/cloudlib/PhoneLibrary.kt"), "CloudSession.phoneRepository(context).library(phoneLibraryHost(context))"))
     }
 }

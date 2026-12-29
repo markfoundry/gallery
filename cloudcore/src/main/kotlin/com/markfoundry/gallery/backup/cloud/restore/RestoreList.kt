@@ -1,9 +1,11 @@
 package com.markfoundry.gallery.backup.cloud.restore
 
 import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import java.io.IOException
 
-/** The bucket's list as a run reads it: names and folders come only from here, never from the queue. */
+/** The bucket's list as a run reads it: names and folders come only from here, never from the queue. Held back: the package makes it with each session. */
+@SealedBucketInternal
 fun interface RestoreList {
     /**
      * The entry of [id], or null **only when the complete list does not name it** (the item then fails as missing and its hidden row goes). A list

@@ -11,12 +11,9 @@ import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.KeyedTarget
 import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
-import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
-import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
-import com.markfoundry.gallery.backup.cloud.share.ShareTools
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.PrivateFoldersStore
 import com.markfoundry.gallery.data.drive.DriveGrants
@@ -27,7 +24,6 @@ import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.BucketConsent
-import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.JdkTransport
@@ -36,7 +32,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executor
-import kotlinx.coroutines.CoroutineScope
 
 /** The cloud destination's files: `files/cloud.json` (the choices and the consent) and, in `no_backup/`, the sealed secrets, the index journal and the state (open uploads, last check, segment number). */
 object CloudStores {
@@ -188,13 +183,6 @@ object CloudSession {
         BucketPolicy.forDestination(to.host, to.bucket)?.let { BucketGateway(it, JdkTransport(), consent, access, to.region) }
     }
 
-    /**
-     * An S3 client for [config] with [credentials], that asks [consent] before every request and tries each one up to [maxTries] times. Null when the
-     * saved host or bucket is not a valid destination.
-     */
-    fun client(config: CloudConfig, credentials: () -> BucketCredentials, consent: BucketConsent, stop: () -> Boolean = { false }, maxTries: Int = 5): S3Client? =
-        doors(consent).open(placeOf(config), credentials)?.let { S3Client(it, config.prefix, stop, maxTries = maxTries, log = AppLog) }
-
     private fun placeOf(config: CloudConfig) = Destination(config.host, config.bucket, config.prefix, config.region)
 
     /** The destination [config] saves, or null while its form was never filled in. */
@@ -205,12 +193,11 @@ object CloudSession {
         class Cannot(val why: CloudWhy) : Made
     }
 
-    /** Why a run cannot start from [config] and the loaded [secrets], or null: the package's order ([Repository.whyNot]), with the consent [config] saves. */
-    internal fun cannotStart(config: CloudConfig, secrets: CloudSecrets.Saved?): CloudWhy? =
-        Repository.whyNot(destinationOf(config), { host, bucket -> config.consents(host, bucket) }, secrets)
-
-    /** The repository of the destination [config] saves: the choices are read at each call, and the consent again before every request. */
-    internal fun repository(config: () -> CloudConfig, keep: File, cache: File, wrap: SecretWrap): Repository {
+    /**
+     * The repository of the destination [config] saves: the choices are read at each call, and the consent again before every request. [doors]: the
+     * app's own ([CloudSession.doors]); the debug harness gives doors to a bucket of its own.
+     */
+    internal fun repository(config: () -> CloudConfig, keep: File, cache: File, wrap: SecretWrap, doors: (BucketConsent) -> BucketDoors = ::doors): Repository {
         val consent = BucketConsent { host, bucket -> config().consents(host, bucket) }
         return Repository(Host(keep, cache, wrap, doors(consent), consent, AppLog)) { destinationOf(config()) }
     }
@@ -241,21 +228,4 @@ object CloudSession {
         val app = context.applicationContext
         return BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog))
     }
-
-    sealed interface ReaderMade {
-        /** [share]: what links are made with over this session (docs/WEB_SHARING.md section 7), from the same saved secrets. */
-        class Ready(val reader: CloudReader, val share: ShareTools) : ReaderMade
-        class Cannot(val why: CloudWhy) : ReaderMade
-    }
-
-    /**
-     * A read-only session of the destination for a screen (the cloud library, the viewer) or the restore job: the package's ([Repository.reader]) over
-     * the same saved choices, secrets and folders as a run, with [link] for the network rule. It is **closed when [scope] ends** (leaving the screen
-     * closes the open connection and wipes the keys). Reads the saved files: off the main thread.
-     */
-    fun reader(context: Context, scope: CoroutineScope, link: () -> Link): ReaderMade =
-        when (val made = phoneRepository(context).reader(scope, link)) {
-            is Repository.Reader.Ready -> ReaderMade.Ready(made.reader, made.share)
-            is Repository.Reader.Cannot -> ReaderMade.Cannot(made.why)
-        }
 }

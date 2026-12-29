@@ -38,11 +38,8 @@ import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.BucketReader
 import com.markfoundry.gallery.backup.cloud.restore.LedgerOf
 import com.markfoundry.gallery.backup.cloud.restore.RestoreEngine
-import com.markfoundry.gallery.backup.cloud.restore.RestoreList
-import com.markfoundry.gallery.backup.cloud.restore.RestoreOpen
 import com.markfoundry.gallery.backup.cloud.restore.RestoreQueueFile
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
-import com.markfoundry.gallery.backup.cloud.restore.RestoreSession
 import com.markfoundry.gallery.backup.cloud.restore.RestoreWiring
 import com.markfoundry.gallery.backup.cloud.restore.RowState
 import com.markfoundry.gallery.backup.cloud.restore.View
@@ -589,7 +586,7 @@ class RestoreHarnessActivity : ComponentActivity() {
         private fun worker(c: Context) {
             // The real worker, scheduler and notification over the harness's bucket and list (this process only: a new process opens the real one).
             RestoreWiring.open = { _, _, _ ->
-                RestoreOpen.Ready(RestoreSession(STAMP, TARGET, LocalBucket(dir(c), delayMs = 6_000), { RestoreList { entries(c)[it] } }, idOf()))
+                HarnessKit.restoreOpen(STAMP, TARGET, LocalBucket(dir(c), delayMs = 6_000), { entries(c)[it] }, idOf())
             }
             val all = listOf(newBig(c))
             RestoreScheduler.queueFile(c).delete()

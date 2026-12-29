@@ -31,7 +31,6 @@ import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.LibraryHost
-import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
@@ -266,9 +265,6 @@ internal object RestoreGate {
 
 /** How a run opens its session: the package's restore job of the phone's destination, or what the debug harness puts here (a local bucket). */
 object RestoreWiring {
-    /** The list over a session a host made itself (the debug harness's); until it is wired, such a session can name nothing and its run pauses. */
-    @Volatile var list: (Context, CloudReader) -> RestoreList = { _, _ -> RestoreList { throw IOException("no list is wired for the restore") } }
-
     @Volatile var open: (Context, CoroutineScope, () -> Link) -> RestoreOpen = ::openBucket
 
     /**

@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1644 declarations a host may call (1617 in `cloudcore`, 27 in `cloudcore-jdk`); 28 held back.
+1625 declarations a host may call (1598 in `cloudcore`, 27 in `cloudcore-jdk`); 42 held back.
 
 ## What a host may call
 
@@ -534,24 +534,14 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.stamp` | fun | `fun stamp(): String?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.restore` | fun | `fun restore(parts: LibraryHost): RestoreJob` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.backupTarget` | fun | `fun backupTarget(parts: BackupParts, options: BackupOptions = BackupOptions(), stop: () -> Boolean): Target` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader` | sealed interface | `interface Reader` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready` | class | `class Ready(...) : Reader` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready()` | constructor | `Ready(val reader: CloudReader, val share: ShareTools)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready.reader` | val | `CloudReader` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready.share` | val | `ShareTools` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot` | class | `class Cannot(...) : Reader` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot()` | constructor | `Cannot(val why: CloudWhy)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot.why` | val | `CloudWhy` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.reader` | fun | `fun reader(scope: CoroutineScope, link: () -> Link): Reader` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.library` | fun | `fun library(parts: LibraryHost): LibraryVisit` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.libraryParts` | fun | `fun libraryParts(parts: LibraryHost): LibraryParts` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.savedCopies` | fun | `fun savedCopies(cap: () -> Long): SavedCopies` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.sweepSaved` | fun | `fun sweepSaved(cap: () -> Long)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.sweepOpen` | fun | `fun sweepOpen(cap: () -> Long)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.clearSavedCopies` | fun | `fun clearSavedCopies()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.clearSaved` | fun | `fun clearSaved()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetKeys` | fun | `fun forgetKeys()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetLocal` | fun | `fun forgetLocal(phone: PhoneSide)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.whyNot` | fun | `fun whyNot(to: Destination?, consent: BucketConsent, saved: CloudSecrets.Saved?): CloudWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error` | class | `class S3Error(...) : IOException("...")` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error()` | constructor | `S3Error(val status: Int, val code: String?, val detail: String = "", val serverDateMs: Long? = null)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.status` | val | `Int` |
@@ -926,8 +916,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.clear` | fun | `fun clear()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.LANES` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryIndex.kt` | `LibraryIndex.IN_MEMORY_MAX` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryRestoreList.kt` | `LibraryRestoreList` | class | `class LibraryRestoreList(...) : RestoreList` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryRestoreList.kt` | `LibraryRestoreList()` | constructor | `LibraryRestoreList(private val index: LibraryIndex, private val allowMetered: Boolean)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryRestoreList.kt` | `ListUnreachable` | class | `class ListUnreachable(...) : IOException("...")` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryRestoreList.kt` | `ListUnreachable()` | constructor | `ListUnreachable(val why: OpenWhy)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryRestoreList.kt` | `ListUnreachable.why` | val | `OpenWhy` |
@@ -1151,16 +1139,11 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreFacts.kt` | `RestoreFacts.restoreQueued` | val | `Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreFacts.kt` | `RestoreFacts.chosen` | fun | `fun chosen(ids: List<String>, rows: LibraryRows?, details: suspend (String) -> CloudEntry?): List<Chosen>` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreFacts.kt` | `RestoreFacts.check` | fun | `fun check(chosen: List<Chosen>, f: RestoreFacts): RestoreCheck` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreSession` | class | `class RestoreSession(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreSession()` | constructor | `RestoreSession(val stamp: String, val targetId: String, val bucket: BucketReader, list: () -> RestoreList, val idOf: (BackupSource) -> String)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreSession` | class | `class RestoreSession internal constructor(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreSession.stamp` | val | `String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreSession.targetId` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreSession.bucket` | val | `BucketReader` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreSession.idOf` | val | `(BackupSource) -> String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreSession.list` | val | `RestoreList` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreOpen` | sealed interface | `interface RestoreOpen` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreOpen.Ready` | class | `class Ready(...) : RestoreOpen` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreOpen.Ready()` | constructor | `Ready(val session: RestoreSession)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreOpen.Ready` | class | `class Ready internal constructor(...) : RestoreOpen` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreOpen.Ready.session` | val | `RestoreSession` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreOpen.Cannot` | class | `class Cannot(...) : RestoreOpen` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreOpen.Cannot()` | constructor | `Cannot(val why: CloudWhy?)` |
@@ -1187,8 +1170,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.Run.NoQueue` | data object | `object NoQueue : Run` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.begin` | fun | `fun begin(items: List<Pair<String, Long>>, allowMetered: Boolean, phone: () -> PhoneSide): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreJob.kt` | `RestoreJob.run` | fun | `fun run(scope: CoroutineScope, stop: () -> RestoreStop?, onState: (RestoreState) -> Unit = {}): Run` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreList.kt` | `RestoreList` | fun interface | `interface RestoreList` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreList.kt` | `RestoreList.entry` | fun | `fun entry(id: String): CloudEntry?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `Step` | enum class | `class Step` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `Step.ended` | val | `Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreQueue.kt` | `QueuedItem` | data class | `class QueuedItem(...)` |
@@ -1687,10 +1668,24 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.create` | fun | `fun create(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.writeMarker` | fun | `fun writeMarker(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.open` | fun | `fun open(s3: S3Client, code: CloudCode): Opened` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader` | sealed interface | `interface Reader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready` | class | `class Ready(...) : Reader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready()` | constructor | `Ready(val reader: CloudReader, val share: ShareTools)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready.reader` | val | `CloudReader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready.share` | val | `ShareTools` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot` | class | `class Cannot(...) : Reader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot()` | constructor | `Cannot(val why: CloudWhy)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot.why` | val | `CloudWhy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.reader` | fun | `fun reader(scope: CoroutineScope, link: () -> Link): Reader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.libraryParts` | fun | `fun libraryParts(parts: LibraryHost): LibraryParts` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/StrictJson.kt` | `StrictJson` | object | `object StrictJson` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/StrictJson.kt` | `StrictJson.MAX_DEPTH` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/StrictJson.kt` | `StrictJson.isValid` | fun | `fun isValid(text: String): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Utf8.kt` | `Utf8` | object | `object Utf8` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Utf8.kt` | `Utf8.strict` | fun | `fun strict(bytes: ByteArray, offset: Int = 0, length: Int = bytes.size - offset): String?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/CloudReader.kt` | `CloudReader.withKeys` | fun | `fun <T> withKeys(block: (CloudKeys) -> T): T` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryRestoreList.kt` | `LibraryRestoreList` | class | `class LibraryRestoreList(...) : RestoreList` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryRestoreList.kt` | `LibraryRestoreList()` | constructor | `LibraryRestoreList(private val index: LibraryIndex, private val allowMetered: Boolean)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/library/LibraryVisit.kt` | `LibraryVisit.WARM_ID` | val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreList.kt` | `RestoreList` | fun interface | `interface RestoreList` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/restore/RestoreList.kt` | `RestoreList.entry` | fun | `fun entry(id: String): CloudEntry?` |

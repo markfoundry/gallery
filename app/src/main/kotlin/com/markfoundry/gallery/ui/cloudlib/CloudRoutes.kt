@@ -19,11 +19,9 @@ import androidx.navigation.NavController
 import com.markfoundry.gallery.backup.BackupScheduler
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.cloud.CloudStores
-import com.markfoundry.gallery.backup.cloud.library.LibraryParts
 import com.markfoundry.gallery.backup.cloud.library.LibraryVisit
 import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
-import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.Route
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +34,7 @@ import kotlinx.coroutines.withContext
  * one saved id ([CloudViewerStart]).
  */
 class CloudVisitModel(app: Application) : AndroidViewModel(app) {
-    val library = LibraryVisit(CloudLibraryWiring.parts(app), AppLog)
+    val library = CloudLibraryWiring.visit(app)
     // The sheet counts from the rows of this visit (sizes, kinds, on this phone); the entry only for an id they do not name.
     val restore: RestoreQueue = PhoneRestoreQueue(app, library::details) { CloudViewerModel.rowsOf(library.state.value) }
 
@@ -51,9 +49,9 @@ class CloudVisitModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-/** What a visit is made of: the phone's own parts. A debug harness puts its own here, as `RestoreWiring.open` takes one for the restore. */
+/** How a visit is made: the phone's own. A debug harness puts its own here (a repository over its own bucket), as `RestoreWiring.open` takes one for the restore. */
 object CloudLibraryWiring {
-    @Volatile var parts: (Context) -> LibraryParts = { phoneLibraryParts(it) }
+    @Volatile var visit: (Context) -> LibraryVisit = { phoneLibraryVisit(it) }
 }
 
 /** Whether the Cloud library is there at all: a bucket is the backup's destination and its key is on this phone. */
