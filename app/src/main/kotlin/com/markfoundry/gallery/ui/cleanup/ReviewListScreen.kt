@@ -329,8 +329,8 @@ private enum class ListState { LOADING, EMPTY, ITEMS }
 private const val THRESHOLDS = "Videos over 100 MB and photos over 15 MB show here."
 
 /**
- * The review grids' own Look: 3 columns on a phone held upright (two more on wider windows), no Magazine lead photo,
- * and screenshots fit inside their cells on `surfaceContainer` instead of being cropped (5.36).
+ * The review grids' own Look: 3 columns on a phone held upright (two more on wider windows), and screenshots fit
+ * inside their cells on `surfaceContainer` instead of being cropped (5.36).
  */
 @Composable
 private fun ReviewTokens(kind: CleanupKind, content: @Composable () -> Unit) {
@@ -342,7 +342,6 @@ private fun ReviewTokens(kind: CleanupKind, content: @Composable () -> Unit) {
             columns = if (wide) REVIEW_COLUMNS + 2 else REVIEW_COLUMNS,
             tileFit = kind == CleanupKind.SCREENSHOTS || tokens.tileFit,
             tileAspect = 1f,
-            sectionLead = false,
         )
     }
     CompositionLocalProvider(LocalLookTokens provides review, content = content)

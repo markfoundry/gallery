@@ -35,7 +35,7 @@ object LookPresets {
     private class Row(
         val columns: Int, val landscape: Int, val gap: Int, val corner: Int, val edge: Int,
         val shape: TileShape, val grouping: Granularity,
-        val header: HeaderStyle, val serif: Boolean, val sticky: Boolean, val lead: Boolean,
+        val header: HeaderStyle, val serif: Boolean, val sticky: Boolean,
         val videoBadge: Boolean, val favoriteBadge: Boolean, val badge: BadgeStyle,
         val density: UiDensity, val bar: NavBarStyle, val labels: NavLabels, val hideBars: Boolean, val memories: Boolean,
         val style: UiStyle = UiStyle.STANDARD,
@@ -47,7 +47,7 @@ object LookPresets {
             listOf(
                 Pin(columnsPortrait, r.columns), Pin(columnsLandscape, r.landscape), Pin(spacing, r.gap),
                 Pin(tileCorner, r.corner), Pin(gridEdge, r.edge), Pin(tileShape, r.shape), Pin(grouping, r.grouping),
-                Pin(headerStyle, r.header), Pin(headerSerif, r.serif), Pin(stickyHeaders, r.sticky), Pin(sectionLead, r.lead),
+                Pin(headerStyle, r.header), Pin(headerSerif, r.serif), Pin(stickyHeaders, r.sticky),
                 Pin(videoBadge, r.videoBadge), Pin(favoriteBadge, r.favoriteBadge), Pin(badgeStyle, r.badge),
                 Pin(density, r.density), Pin(navBarStyle, r.bar), Pin(navLabels, r.labels), Pin(hideBarsOnScroll, r.hideBars),
                 Pin(memoriesStrip, r.memories), Pin(uiStyle, r.style),
@@ -59,21 +59,21 @@ object LookPresets {
         preset(
             Look.CLASSIC, "Classic", "Rounded tiles, floating bar",
             Row(
-                4, 7, 3, 12, 4, TileShape.SQUARE, Granularity.DAY, HeaderStyle.STANDARD, false, true, false,
+                4, 7, 3, 12, 4, TileShape.SQUARE, Granularity.DAY, HeaderStyle.STANDARD, false, true,
                 true, true, BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.SELECTED, false, true,
             ),
         ),
         preset(
             Look.COMPACT, "Compact", "More per screen",
             Row(
-                5, 8, 1, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.COMPACT, false, true, false,
+                5, 8, 1, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.COMPACT, false, true,
                 true, true, BadgeStyle.PLAIN, UiDensity.COMPACT, NavBarStyle.DOCKED, NavLabels.ALWAYS, false, false,
             ),
         ),
         preset(
             Look.MINIMAL, "Minimal", "Almost no chrome",
             Row(
-                4, 7, 2, 2, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.OVERLINE, false, false, false,
+                4, 7, 2, 2, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.OVERLINE, false, false,
                 false, false, BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.NEVER, true, false,
             ),
         ),
@@ -81,7 +81,7 @@ object LookPresets {
         preset(
             Look.DOT, "Dot", "Black, white, one red. Dot-matrix dates",
             Row(
-                4, 7, 2, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.DOT, false, true, false,
+                4, 7, 2, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.DOT, false, true,
                 true, true, BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.SELECTED, false, false,
                 style = UiStyle.DOT,
             ),

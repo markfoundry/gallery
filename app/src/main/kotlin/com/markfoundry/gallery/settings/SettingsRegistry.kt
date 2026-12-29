@@ -193,6 +193,12 @@ object SettingsRegistry {
     val legacyKeys = setOf("videoAutoplay", "videoMute")
 
     /**
+     * Settings that were removed from the app. An older file or backup may still hold them: they are ignored, and a
+     * restore does not list them as skipped. `sectionLead` (the Lead photo, schema 6) went with the Magazine look.
+     */
+    val retiredKeys = setOf("sectionLead")
+
+    /**
      * Accent names by stored index (design 2.2; the theme's `AccentSeeds` has the colours, a test keeps the two in
      * step) and the order the picker shows them in: Persimmon, the default, first.
      */
@@ -290,11 +296,6 @@ object SettingsRegistry {
         "stickyHeaders", "Sticky headers", "The current date stays at the top while you scroll", Page.LOOK, false,
         listOf("sticky", "pinned", "headers", "date", "scroll"),
         { it.stickyHeaders }, { s, v -> s.copy(stickyHeaders = v) },
-    )
-    val sectionLead = ToggleSetting(
-        "sectionLead", "Lead photo", "The first photo of each section spans the full width", Page.LOOK, false,
-        listOf("lead", "hero", "large", "first photo", "magazine"),
-        { it.sectionLead }, { s, v -> s.copy(sectionLead = v) },
     )
     val videoBadge = ToggleSetting(
         "showVideoBadge", "Video badge", "A play mark and the length on videos", Page.LOOK, false,
@@ -704,7 +705,7 @@ object SettingsRegistry {
     val settings: List<Setting<*>> = listOf(
         settingsAdvanced,
         look, uiStyle, columnsPortrait, columnsLandscape, spacing, tileCorner, gridEdge, tileShape,
-        headerStyle, headerSerif, stickyHeaders, sectionLead, videoBadge, favoriteBadge, badgeStyle,
+        headerStyle, headerSerif, stickyHeaders, videoBadge, favoriteBadge, badgeStyle,
         density, navBarStyle, navLabels, hideBarsOnScroll, memoriesStrip,
         themeMode, amoled, dynamicColor, accent, neutralSurfaces, textScale, motion, haptics,
         grouping, sortKey, sortDescending, gridDirection, hideScreenshots, pinchToZoom, autoGroupingOnZoom, fastScroller, dragSelect, startTab,

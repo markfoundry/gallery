@@ -2,6 +2,7 @@ package com.markfoundry.gallery.settings
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class AppSettingsTest {
@@ -388,6 +389,16 @@ class AppSettingsTest {
         assertEquals(Look.CLASSIC, LookPresets.normalize(s).lookBase)
         // A look that is not even text.
         assertEquals(Look.CLASSIC, AppSettings.fromJson("""{"schemaVersion":6,"look":7,"lookBase":null}""").look)
+    }
+
+    @Test
+    fun theLeadPhotoSwitchOfAnOlderFileIsReadPastAndNeverWrittenAgain() {
+        for (version in listOf(5, 6)) {
+            val file = JSONObject(AppSettings(accent = 3).toJson()).put("schemaVersion", version).put("sectionLead", true).toString()
+            assertEquals("v$version", AppSettings(accent = 3), AppSettings.fromJson(file))
+        }
+        assertFalse(JSONObject(AppSettings().toJson()).has("sectionLead"))
+        assertFalse(JSONObject(AppSettings.fromJson(v5Magazine()).toJson()).has("sectionLead"))
     }
 
     @Test

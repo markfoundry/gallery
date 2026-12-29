@@ -211,8 +211,16 @@ class SettingsBackupTest {
         assertEquals(defaults.copy(themeMode = ThemeMode.DARK, accent = 3), r.settings)
         assertEquals(Look.CLASSIC, r.settings.look)
         assertEquals(listOf("Look: Magazine is no longer one of the looks, used Classic."), r.notes.filter { "Magazine" in it })
-        // Nothing says the value was unknown or kept.
+        // Nothing says the value was unknown or kept, and the Lead photo key every old backup holds is not reported as skipped.
         assertTrue(r.notes.none { "not a value" in it })
+        assertTrue(r.notes.none { "Skipped" in it || "sectionLead" in it })
+    }
+
+    @Test
+    fun aRetiredKeyIsSilentButAnUnknownOneIsStillReportedAsSkipped() {
+        val r = ok(SettingsBackup.parse("""{"settings":{"amoled":true,"sectionLead":true,"futureThing":1}}""", defaults))
+        assertEquals(listOf("Skipped 1 setting this version does not have: futureThing."), r.notes)
+        assertTrue(r.settings.amoled)
     }
 
     @Test

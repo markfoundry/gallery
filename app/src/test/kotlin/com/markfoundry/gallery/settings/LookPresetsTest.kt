@@ -34,7 +34,7 @@ class LookPresetsTest {
         assertEquals(
             setOf(
                 "columnsPortrait", "columnsLandscape", "spacingDp", "tileCornerDp", "gridEdgeDp", "tileShape", "grouping",
-                "headerStyle", "headerSerif", "stickyHeaders", "sectionLead", "showVideoBadge", "showFavoriteBadge",
+                "headerStyle", "headerSerif", "stickyHeaders", "showVideoBadge", "showFavoriteBadge",
                 "badgeStyle", "density", "navBarStyle", "navLabels", "hideBarsOnScroll", "showMemoriesStrip", "uiStyle",
             ),
             keys,
@@ -49,28 +49,28 @@ class LookPresetsTest {
         fun row(look: Look) = LookPresets.patch(look)(defaults.copy(look = Look.CUSTOM)).let {
             listOf(
                 it.columnsPortrait, it.columnsLandscape, it.spacingDp, it.tileCornerDp, it.gridEdgeDp, it.tileShape, it.grouping,
-                it.headerStyle, it.headerSerif, it.stickyHeaders, it.sectionLead, it.showVideoBadge, it.showFavoriteBadge,
+                it.headerStyle, it.headerSerif, it.stickyHeaders, it.showVideoBadge, it.showFavoriteBadge,
                 it.badgeStyle, it.density, it.navBarStyle, it.navLabels, it.hideBarsOnScroll, it.showMemoriesStrip, it.uiStyle,
             )
         }
         assertEquals(
-            listOf(4, 7, 3, 12, 4, TileShape.SQUARE, Granularity.DAY, HeaderStyle.STANDARD, false, true, false, true, true,
+            listOf(4, 7, 3, 12, 4, TileShape.SQUARE, Granularity.DAY, HeaderStyle.STANDARD, false, true, true, true,
                 BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.SELECTED, false, true, UiStyle.STANDARD),
             row(Look.CLASSIC),
         )
         assertEquals(
-            listOf(5, 8, 1, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.COMPACT, false, true, false, true, true,
+            listOf(5, 8, 1, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.COMPACT, false, true, true, true,
                 BadgeStyle.PLAIN, UiDensity.COMPACT, NavBarStyle.DOCKED, NavLabels.ALWAYS, false, false, UiStyle.STANDARD),
             row(Look.COMPACT),
         )
         assertEquals(
-            listOf(4, 7, 2, 2, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.OVERLINE, false, false, false, false, false,
+            listOf(4, 7, 2, 2, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.OVERLINE, false, false, false, false,
                 BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.NEVER, true, false, UiStyle.STANDARD),
             row(Look.MINIMAL),
         )
         // DESIGN-DOT 2.4.
         assertEquals(
-            listOf(4, 7, 2, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.DOT, false, true, false, true, true,
+            listOf(4, 7, 2, 0, 0, TileShape.SQUARE, Granularity.DAY, HeaderStyle.DOT, false, true, true, true,
                 BadgeStyle.PILL, UiDensity.COMFORTABLE, NavBarStyle.FLOATING, NavLabels.SELECTED, false, false, UiStyle.DOT),
             row(Look.DOT),
         )

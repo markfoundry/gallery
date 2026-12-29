@@ -117,7 +117,7 @@ object SettingsBackup {
 
         val notes = mutableListOf<String>()
         val version = o.optInt("schemaVersion", AppSettings.SCHEMA_VERSION)
-        val skipped = present.filter { it !in known && it !in SettingsRegistry.internalKeys }
+        val skipped = present.filter { it !in known && it !in SettingsRegistry.internalKeys && it !in SettingsRegistry.retiredKeys }
         val newer = version > AppSettings.SCHEMA_VERSION
         if (skipped.isNotEmpty()) {
             val names = skipped.take(3).joinToString(", ") + if (skipped.size > 3) " and ${skipped.size - 3} more" else ""

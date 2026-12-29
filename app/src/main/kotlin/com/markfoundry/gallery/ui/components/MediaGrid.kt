@@ -38,7 +38,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -52,10 +51,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.request.ImageRequest
@@ -78,7 +74,6 @@ import com.markfoundry.gallery.ui.theme.LocalWidthClass
 import com.markfoundry.gallery.ui.theme.isDot
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -225,9 +220,6 @@ fun MediaGrid(
     val checks = animateFloatAsState(if (selecting) 1f else 0f, motion.effects(), label = "checks")
     val measurer = rememberTextMeasurer()
     val badges = rememberTileBadges(tokens.showVideoBadge, showFavoriteBadge, tokens.badgeStyle, measurer, density.fontScale)
-    val leadStyle = remember(typography, tokens.headerSerif) {
-        typography.titleLarge.let { if (tokens.headerSerif) it.copy(fontFamily = FontFamily.Serif) else it }.copy(color = Color.White)
-    }
     val labels = remember(locale) { ScrollLabels(locale) }
     val press = remember(scope) { PressFeedback(scope) }
     val touch = remember(state, selection, zoom, press) { GridTouch(state, selection, zoom, press) }
@@ -272,9 +264,8 @@ fun MediaGrid(
         val startPx = with(density) { contentPadding.calculateStartPadding(layoutDirection).roundToPx() } + edgePx
         val endPx = with(density) { contentPadding.calculateEndPadding(layoutDirection).roundToPx() } + edgePx
         val innerPx = (widthPx - startPx - endPx).coerceAtLeast(1)
-        val lead = tokens.sectionLead && sections.dated
-        val geometry = remember(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect, lead) {
-            traced("GridGeometry.build") { GridGeometry.build(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect, lead) }
+        val geometry = remember(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect) {
+            traced("GridGeometry.build") { GridGeometry.build(rows, columns, innerPx, gapPx, headerPx, topPx, tokens.tileAspect) }
         }
         val padTop = contentPadding.calculateTopPadding()
         val padBottom = contentPadding.calculateBottomPadding()
@@ -485,7 +476,7 @@ fun MediaGrid(
                     when (rows[i]) {
                         Row.Top -> 0
                         is Row.Header -> 1
-                        is Row.Tile -> if (geometry.isLead(i)) 3 else 2
+                        is Row.Tile -> 2
                     }
                 },
             ) { index ->
@@ -510,21 +501,11 @@ fun MediaGrid(
                         val item = row.item
                         val id = item.id
                         val selected by remember(selection, id) { derivedStateOf { selection.contains(id) } }
-                        val isLead = geometry.isLead(index)
                         val tilePx = geometry.height(index)
-                        val thumbPx = GridMath.thumbBucket(max(if (isLead) innerPx else cellPx, tilePx))
+                        val thumbPx = GridMath.thumbBucket(maxOf(cellPx, tilePx))
                         // A source that does not know a video's length (the Cloud library's list has none) shows the badge without "0:00".
                         val duration = if (item.isVideo && (tileSource == null || item.durationMs > 0)) {
                             remember(item.durationMs, badges, tilePx >= roomyPx) { badges.durationLayout(item.durationMs, tilePx >= roomyPx) }
-                        } else {
-                            null
-                        }
-                        val leadText = if (isLead) {
-                            remember(item, leadStyle, sortKey, innerPx) {
-                                val ms = Grouping.dateOf(sortKey)?.invoke(item) ?: item.takenMs
-                                val room = (innerPx - with(density) { LEAD_PAD.roundToPx() } * 2).coerceAtLeast(1)
-                                LeadText(measurer.measure(sectionText.lead(ms), leadStyle, TextOverflow.Ellipsis, maxLines = 1, constraints = Constraints(maxWidth = room)))
-                            }
                         } else {
                             null
                         }
@@ -537,7 +518,6 @@ fun MediaGrid(
                             selected = selected,
                             badges = badges,
                             duration = duration,
-                            lead = leadText,
                             shared = tileShared,
                             modifier = animated,
                             blurred = privateFolders?.isBlurred(item) == true,

@@ -124,7 +124,6 @@ data class AppSettings(
     val headerStyle: HeaderStyle = HeaderStyle.STANDARD,
     val headerSerif: Boolean = false,
     val stickyHeaders: Boolean = true,
-    val sectionLead: Boolean = false,
     val badgeStyle: BadgeStyle = BadgeStyle.PILL,
     val density: UiDensity = UiDensity.COMFORTABLE,
     val navBarStyle: NavBarStyle = NavBarStyle.FLOATING,
@@ -227,7 +226,6 @@ data class AppSettings(
         .put("headerStyle", headerStyle.name)
         .put("headerSerif", headerSerif)
         .put("stickyHeaders", stickyHeaders)
-        .put("sectionLead", sectionLead)
         .put("badgeStyle", badgeStyle.name)
         .put("density", density.name)
         .put("navBarStyle", navBarStyle.name)
@@ -344,7 +342,6 @@ data class AppSettings(
             headerStyle = enumOr(o.optString("headerStyle"), d.headerStyle),
             headerSerif = o.optBoolean("headerSerif", d.headerSerif),
             stickyHeaders = o.optBoolean("stickyHeaders", d.stickyHeaders),
-            sectionLead = o.optBoolean("sectionLead", d.sectionLead),
             badgeStyle = enumOr(o.optString("badgeStyle"), d.badgeStyle),
             density = enumOr(o.optString("density"), d.density),
             navBarStyle = enumOr(o.optString("navBarStyle"), d.navBarStyle),
