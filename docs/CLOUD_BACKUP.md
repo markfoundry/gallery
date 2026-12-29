@@ -549,6 +549,15 @@ app. Its tests run in `cloudcore/`, and in `cloudcore-jdk/` where they need the 
 its internals goes through `ShareCoreKit` (core fixtures); `ShareKit` (jdk fixtures) puts sealed items in the fake bucket and opens a
 share as the viewer does. The same two guards keep both out of the app's main code.
 
+What a host app may call is what the two modules make public without `@SealedBucketInternal`: [PACKAGE_API.md](PACKAGE_API.md) lists it,
+made from the sources by `tools/package-api/package_api.py`. The marker holds back what only the package uses across its own modules
+(the cloud copy of AES-GCM and HKDF, `CloudSeal`, the metadata block's seal, the chunk primitives, a reader's keys, the strict UTF-8 and
+JSON readers, the `Content-Range` checks): using it is a compile error unless a source set opts in, and only the package's own do
+(`OptInGuardTest` keeps the app from naming it; the debug harnesses reach these through `HarnessKit`). The package keeps its rules in its
+own tests too, with no app file read: `PackageLogTest` (a `CoreLog` line carries counts, ids and reasons, read whole, past any comma),
+`PackageTextTest` (no em or en dash, UK spelling, no part of the phone maker's brand, no person's name) and, in `cloudcore-jdk/`,
+`JdkNetworkGuardTest` (only `JdkTransport` opens a connection, the plain-http hooks stay `internal` and only `LoopbackNet` reaches them).
+
 ## 11. Limits of version 1, and what is phase 2
 
 - No delete from the bucket. The browser and restore are phase 2 (section 13).
