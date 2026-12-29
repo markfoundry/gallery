@@ -56,6 +56,7 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `presigned.js` | a Reader over presigned addresses: ranged reads, renewal near the end of an address |
 | `config.js` | `viewer-config.json` (`host`, `bucket`, `prefix`): the one bucket this viewer opens links for; fails closed |
 | `pin.js` | the pin: an address is used only when it is the pinned bucket's own address of the right object |
+| `manifest.js` | a share manifest (kind 5): opened with `S`, strict, the type allow-list |
 
 ## Seams for later
 
