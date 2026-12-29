@@ -94,7 +94,8 @@ class CloudLibraryNav(
 /**
  * The Cloud library (design 1 A, route `cloud-library`): the bucket's list as the date-grouped grid the Vault uses, its thumbnails opened as tiles
  * scroll into view, a banner for the one thing that matters most (reading, offline, mobile data, a part of the list that cannot be read), and the
- * chips and selection that lead to Restore. It reads while it is on screen (start and stop of the lifecycle) and writes nothing.
+ * chips and selection that lead to Restore and Share link. It reads while it is on screen (start and stop of the lifecycle); the one thing it writes
+ * is a share link's manifest, when one is made ([ShareSheet]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

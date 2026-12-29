@@ -509,7 +509,7 @@ secret is a password field with a show toggle, never in a log (`LogHygieneTest`)
 - **Version 1 never deletes from the bucket.** A photo deleted on the phone stays in the bucket (and in the index).
 - No application key, password or code is sent: a request carries a signature (SigV4 sends no secret). **The `Authorization`
   header carries the key id** (the provider's name for the key, in clear, as in every S3 request), so the provider sees it;
-  the pages that say "it never sends an identifier" say this next to it. The recovery code never leaves the phone.
+  the pages that say "it never sends an identifier" say this next to it, and what a share link adds (13.13). The recovery code never leaves the phone.
 
 ## 10. Where the network code is
 
@@ -518,7 +518,8 @@ Only `net/` opens a connection (`NetworkOnlyInNetTest`). `HostPolicy` (the model
 DNS name with at least one dot (no IP address, no `localhost`), and it connects **only to the exact host saved with the
 destination**, after the user's consent for that host and that bucket. A changed host or bucket asks again; withdrawing
 the consent stops the very next request. It signs with AWS Signature Version 4 (`SigV4`), path style
-(`host/bucket/key`, which works with dotted bucket names), with the real payload hash.
+(`host/bucket/key`, which works with dotted bucket names), with the real payload hash. Share links' service has its own
+`ShareGateway`, with the same rules for the share site's host (13.13).
 
 ## 11. Limits of version 1, and what is phase 2
 
@@ -1423,3 +1424,64 @@ killed.
 **Not done here.** No screen, string, setting, gateway, consent or privacy text (P5). `ShareList` is not wired yet: P5 adds its file, its
 `PrivacyReport` row and its delete on Stop using together. Nothing was tried on a real bucket: B2's presigned reads and limits are section 11 of
 `WEB_SHARING.md`.
+
+### 13.13 Share on the phone
+
+P5 of `docs/WEB_SHARING.md` (sections 6 and 7): the share service client, the share site, the sheet, the links page and the privacy words. This
+section records what was built, what the JVM tests check and what was not seen.
+
+**What was built**
+
+- **`net/SharePolicy` and `net/ShareGateway`**: the rules of `BucketGateway` for the share service. https only, port 443, no user name, a DNS
+  name with a dot (no IP address, no `localhost`), **exactly** the host saved with the share site (it answers on the viewer's host), and only the
+  four owner calls (`GET /api/owner/ping`, `PUT` and `DELETE /api/owner/shares/<32 hex>`, `DELETE /api/owner/shares`). Consent for that host and
+  the owner token are read from the sealed site file **for every request**, so turning the service off, removing the token or changing the host
+  stops the next one. The token goes only in `X-Gallery-Owner` and must have the service's shape (`[A-Za-z0-9_-]{43}`). Fixed headers (a user
+  agent of its own, `Accept: application/json`, a type only with a body), no redirect followed (a 3xx is a failure), answers capped at 4 KiB,
+  bodies at 256 KiB, the transport's timeouts. `backup/cloud/ShareStores` is the one place that builds a `ShareGateway` (`NetworkOnlyInNetTest`).
+- **`ServiceRegistrar`** (the `ShareRegistrar` of the core): exact statuses (ping 200 with exactly `{"ok":true,"v":2}`, register 201, cancel
+  204), every other answer a plain `ServiceWhy` (not allowed, no token, unreachable, not a share service, token refused, id exists, invalid,
+  service error, stopped). **Nothing is tried again**: a lost answer to a `PUT` would come back as "exists". Logs say the call and the status only.
+- **The share site** (`ShareSite`, `ShareSiteStore`, `no_backup/share-site.bin`): the viewer's origin, the optional owner token, the host the user
+  allowed and the destination's id, in one file sealed by the bucket key's Keystore key with its own authenticated data. A site of another
+  destination reads as none; Stop using deletes it with the list of links (`cloud-shares.json`), and both are rows of Settings > Privacy.
+- **The sheet** (`ShareSheetModel`, `ShareWords`, `ShareSheet`): Share link in the Cloud library's selection bar and in the viewer's toolbar (a
+  lost or blurred page has none). The choices of section 7 (tier 2 only with a token and consent for the site's own host), the exact end in the
+  phone's time zone, the section 7 sentence on what the recipient gets, an optional title, private folders asked first with a count, more than
+  500 items said plainly, progress of the header reads with Stop, then the link with Copy (marked sensitive on the clipboard, the compat extra
+  before Android 13) and Share (`ACTION_SEND`). A failed registration **offers** a tier 1 link of at most 7 days that says it cannot be cancelled
+  early, with a new id and `S`; the failed one is wiped and cancelled once, best effort. The sheet is a secure window.
+- **Share links** (`ShareLinksModel`, `ShareLinksPage`, Back up photos > Share links, beside Saved copies): newest first, each with its kinds of
+  items, state, when it was made and ends; Copy link (the stored text), Cancel link only for a live tier 2 link of the service allowed now at its
+  own host (marked cancelled only after the 204), "Cannot be cancelled early, ends on ..." for tier 1, Remove from list (it says the link keeps
+  working), Cancel all links with a question that says how many still work. Stop using this bucket first says how many links still work (read
+  off the main thread before its question opens) and that it does not end them.
+- **The share site page** (`ShareSiteModel`, `ShareSitePage`): the address and the token (Show and Hide, never in saved state, a secure window);
+  a token saved for a host not allowed yet opens the consent sheet, which names the exact host and says what is sent, and Test connection comes
+  after it (and asks first when the service is off). The switch turns the service off at once.
+- **Privacy words**: the owner's sentence is kept word for word, with a clause next to it, as the key ID is: a share link puts one more encrypted
+  file in the bucket and goes only where the user sends it, and only with a share service of the user's own, its ids, its end and the owner token
+  go to that service. One paragraph (`PrivacyReport.SHARE_PARAGRAPH`) says what a link gives and to whom, what the provider and the service
+  learn and that a tier 1 link cannot be cancelled early, on the Privacy page and in `PRIVACY.md`, the README, both policies and
+  `DATA-SAFETY.md`. About's Network row (and the model download sheets) name the share service as a connection. The bucket's consent sheet says
+  the same switch lets the phone write a share link's file.
+
+**Core changes (additive).** `ShareCreator.create` and `fallBack` take a `progress(done, total)` before `stop`, fed by `ShareHeaders.read`'s
+count; `ShareTools` (the session's manifest writer and signing) is made by `CloudSession.reader` from the same secrets, so a link never reads
+the key again.
+
+**What the JVM tests check.** `ShareGatewayTest` (9: every header exactly, consent and token per request, no socket without either, redirects not
+followed, the answer cap, only the four calls, the policy's refusals, a stop), `ServiceRegistrarTest` (5: the exact body and a 409 not retried,
+every status, a dropped connection and a `PUT` not sent twice, logs with the call and the status only, tier 2 end to end with the creator and the
+fallback's cancel), `ShareSiteTest` (5), `ShareSheetModelTest` (11), `ShareWordsTest` (6), `ShareMakerTest` (1), `ShareLinksTextTest` (11),
+`ShareLinksModelTest` (6), `ShareSiteModelTest` (8), the forget test in `CloudStoresForgetTest`, the one-place test in `NetworkOnlyInNetTest`, the
+progress test in `ShareCreatorTest`, and the words in `PrivacyClaimsTest` (the clause on every line that makes the promise, the paragraph on
+every statement, the files, the delete row, the stale wordings of 29 Dec), `PrivacyReportTest`, `CloudTextTest`, `PrivacyLinksTest` and
+`ModelsTextTest`. The fake service (`FakeShareService`) is a `ServerSocket` on the loopback that checks every header of every request. Mutation-
+checked: 15 mutants (consent skipped, the token's shape, another host, 409 read as an error, Cancel link with the service off, marked before the
+204, Cancel all for another host, consent kept for another host or given to one the sheet did not name, a silent fallback, Stop using keeping
+the files or dropping its count, the clause and the paragraph gone); all killed.
+
+**Not seen.** No screen was run on an emulator or a phone in this round: the sheet in light and dark, the links page and the share site page at
+font scale 1.3, TalkBack's order and the 48 dp targets are checked only by reading the source (the wiring tests). Nothing was sent to a real
+share service or bucket. What only a real AWS account, bucket and browser can confirm is section 11 of `WEB_SHARING.md`.
