@@ -172,6 +172,8 @@ class RepositoryTest {
         assertNotEquals("the cancelled one is done with", BackupEnd.Complete, engine(one).run(listOf(phone.add(2))).end)
         one.release()
         two.release()
+        assertEquals(2, loads.size)
+        assertWiped("a cancelled run and the one beside it")
     }
 
     @Test
