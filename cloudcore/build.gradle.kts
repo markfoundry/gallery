@@ -27,6 +27,8 @@ kotlin {
 }
 
 dependencies {
+    // The Rust format layer behind its facade. `implementation`, never `api`: a host app must not see the generated bindings.
+    implementation(project(":cloudcore-rust"))
     // The library's reads are suspending and its state is a StateFlow (CloudLibraryApi), so a host builds on the same coroutines. The
     // -jvm coordinate: the plain one is not in the offline cache; the app resolves the same version.
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2")
@@ -38,6 +40,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }
+
+// Tests that reach the Rust library: JNA and the macOS build of libgcb_ffi are on the test path.
+apply(from = rootProject.file("gradle/rust-tests.gradle.kts"))
 
 // The signer, code and vector tests compare the committed vectors with what the code makes: a changed vector must run them again.
 // The package's own guards (PackageLogTest, PackageTextTest) read the JDK module's files and the API page too: a change there runs them again.

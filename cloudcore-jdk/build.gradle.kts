@@ -38,6 +38,9 @@ dependencies {
     testImplementation("org.json:json:20240303")
 }
 
+// The tests seal and open through the Rust library (the core's dependency): JNA and the macOS build of libgcb_ffi are on the test path.
+apply(from = rootProject.file("gradle/rust-tests.gradle.kts"))
+
 // The share vector test compares the committed share vectors with what the creator makes: a changed vector must run it again.
 tasks.test {
     inputs.files("../vectors").withPropertyName("vectors")
