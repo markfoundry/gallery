@@ -1,7 +1,6 @@
 // The known answers of WebFixturesTest (made by the app's own Kotlin format code), read back by the viewer's modules.
 
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
 import { test } from 'node:test';
 
 import { parseCode } from '../viewer/lib/code.js';
@@ -11,7 +10,7 @@ import { fromHex } from '../viewer/lib/hex.js';
 import { importIkm } from '../viewer/lib/hkdf.js';
 import { segmentId } from '../viewer/lib/index.js';
 import { mergeSegments } from '../viewer/lib/merge.js';
-import { checkOf, deriveIdKey, openKeyObject, parseRepo } from '../viewer/lib/repo.js';
+import { checkOf, openKeyObject, parseRepo } from '../viewer/lib/repo.js';
 import { expected, loadBucket, memoryReader, refusal, sha256 } from './helpers.mjs';
 
 const bucket = loadBucket();
@@ -77,20 +76,6 @@ test('the merge gives the rows, the older copies and the counts the app gives', 
   const { entries, stats } = mergeSegments(segs);
   assert.deepEqual(entries, expected.entries);
   assert.deepEqual(stats, expected.stats);
-});
-
-test('idKey is the one the app makes ids with', async () => {
-  const idKey = await deriveIdKey(await masterIkm());
-  const c = expected.idCheck;
-  const source = Buffer.from(c.source, 'utf8');
-  const u64 = (n) => {
-    const b = Buffer.alloc(8);
-    b.writeBigUInt64BE(BigInt(n));
-    return b;
-  };
-  const len = Buffer.from([source.length >> 8, source.length & 255]);
-  const id = createHmac('sha256', idKey).update(Buffer.concat([Buffer.from('gcb1/id'), len, source, u64(c.size), u64(c.modifiedMs)])).digest('hex');
-  assert.equal(id, c.id);
 });
 
 test('the key object binds an id field of 32 zero bytes', async () => {

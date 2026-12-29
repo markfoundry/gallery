@@ -76,6 +76,3 @@ export async function openKeyObject(codeIkm, bytes) {
     plain.fill(0);
   }
 }
-
-/** `idKey` = HKDF(M, 32 zero bytes, "gcb1/id"): what the phone makes an object's id with. A reader never needs it (ids are opaque). */
-export const deriveIdKey = (masterIkm) => hkdf(masterIkm, new Uint8Array(32), utf8('gcb1/id'));

@@ -11,15 +11,15 @@ import { strictUtf8 } from './text.js';
 
 const subtle = globalThis.crypto.subtle;
 
-export const KIND = Object.freeze({ ORIGINAL: 1, THUMB: 2, INDEX: 3, KEY: 4 });
+export const KIND = Object.freeze({ ORIGINAL: 1, THUMB: 2, INDEX: 3, KEY: 4, SHARE: 5 });
 export const HEADER = 24;
 export const TAG = 16;
 export const META_PLAIN = 2048;
 export const META_BLOCK = META_PLAIN + TAG;
 export const NO_ID = new Uint8Array(32);
 
-/** The chunk exponent each kind must carry; a kind that is not here is refused. A share manifest (kind 5) is one line: `5: 16`. */
-const CHUNK_LOG2 = Object.freeze({ 1: 20, 2: 16, 3: 16, 4: 16 });
+/** The chunk exponent each kind must carry; a kind that is not here is refused. A share manifest (kind 5) has the exponent of a segment. */
+const CHUNK_LOG2 = Object.freeze({ 1: 20, 2: 16, 3: 16, 4: 16, 5: 16 });
 
 /** The most a caller may ask of an original in one ranged read: 64 MiB (a window, not a whole 4 GiB video). */
 export const MAX_RANGE = 64 * 2 ** 20;
