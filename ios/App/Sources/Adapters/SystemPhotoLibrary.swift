@@ -23,11 +23,17 @@ enum PhotoAccess: Equatable {
 
 /// The PhotoKit side of the photo source: thin, every call blocks until PhotoKit answers.
 final class SystemPhotoLibrary: PhotoLibrary {
-    func assets(includeHidden: Bool) -> [AssetFacts] {
+    /// The library on this iPhone (shared albums are not backed up), one photo of each burst (`PHFetchOptions.includeAllBurstAssets` "Defaults to NO").
+    private static func listing(includeHidden: Bool, allBurstFrames: Bool = false) -> PHFetchOptions {
         let options = PHFetchOptions()
-        // The library on this iPhone: shared albums are not backed up.
         options.includeAssetSourceTypes = [.typeUserLibrary]
         options.includeHiddenAssets = includeHidden
+        options.includeAllBurstAssets = allBurstFrames
+        return options
+    }
+
+    func assets(includeHidden: Bool) -> [AssetFacts] {
+        let options = Self.listing(includeHidden: includeHidden)
         options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
         let fetched = PHAsset.fetchAssets(with: options)
         var out: [AssetFacts] = []
@@ -44,7 +50,7 @@ final class SystemPhotoLibrary: PhotoLibrary {
         if #available(iOS 26, *) { added = asset.addedDate }
         return AssetFacts(
             localId: asset.localIdentifier, created: asset.creationDate, modified: asset.modificationDate, added: added, width: asset.pixelWidth,
-            height: asset.pixelHeight, resources: resources
+            height: asset.pixelHeight, resources: resources, hidden: asset.isHidden
         )
     }
 
@@ -59,6 +65,11 @@ final class SystemPhotoLibrary: PhotoLibrary {
         options.includeAssetSourceTypes = [.typeUserLibrary]
         options.includeHiddenAssets = true
         return PHAsset.fetchAssets(in: hidden, options: options).count
+    }
+
+    /// Counted, not backed up: the frames of a burst beyond the one the library shows for it.
+    func burstFramesLeftOut(includeHidden: Bool) -> Int {
+        max(0, PHAsset.fetchAssets(with: Self.listing(includeHidden: includeHidden, allBurstFrames: true)).count - PHAsset.fetchAssets(with: Self.listing(includeHidden: includeHidden)).count)
     }
 
     private func asset(_ localId: String) -> PHAsset? {

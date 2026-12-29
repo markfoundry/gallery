@@ -84,6 +84,8 @@ final class WordsTests: XCTestCase {
         r.needsRoom = 2
         r.needsRoomLargest = 1_260_000_000
         XCTAssertEqual(Words.run(r, hiddenLeftOut: 0, dateRuleMs: nil, locale: gb).lines, ["2 items need more free space on this iPhone (the largest needs 1.3 GB)"])
+        r.needsRoomLargest = 0
+        XCTAssertEqual(Words.run(r, hiddenLeftOut: 0, dateRuleMs: nil, locale: gb).lines, ["2 items need more free space on this iPhone"], "no size made up when none is known")
     }
 
     func testAnEndedRunSaysWhatWasCopiedBeforeTheReason() {

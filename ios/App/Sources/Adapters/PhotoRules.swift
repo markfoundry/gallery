@@ -22,6 +22,8 @@ struct AssetFacts: Equatable {
     let width: Int
     let height: Int
     let resources: [ResourceFacts]
+    /// In the Hidden album: backed up only when the user asks, and then marked private so the readers blur it.
+    var hidden = false
 }
 
 /// An item and where its bytes are.
@@ -93,7 +95,7 @@ enum PhotoRules {
                 key: key(localId: asset.localId, filename: r.filename, type: r.type), name: name, mime: mime(r.uti), takenMs: ms(asset.created),
                 addedMs: ms(asset.added ?? asset.created), modifiedMs: edited ? ms(asset.modified) : 0,
                 width: Int32(clamping: r.width > 0 ? r.width : asset.width), height: Int32(clamping: r.height > 0 ? r.height : asset.height),
-                version: edited ? editVersion : originalVersion
+                version: edited ? editVersion : originalVersion, privateFolder: asset.hidden
             )
             return SourceItem(item: item, localId: asset.localId, type: r.type, edited: edited)
         }

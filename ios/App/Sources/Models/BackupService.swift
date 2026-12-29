@@ -145,7 +145,7 @@ final class BackupService: BackupWork, @unchecked Sendable {
             case .different: return .failure(Problem(Words.differentBackup))
             }
             let network = network
-            let source = try PhotoKitSource(library: library, room: VolumeFreeSpace(url: exports), folder: exports,
+            let source = try PhotoKitSource(library: library, room: VolumeFreeSpace(url: exports), notes: RoomNotes(store: files), folder: exports,
                                             choices: .init(includeHidden: c.includeHidden, iCloudOriginals: c.iCloudOriginals)) { network.isUnmetered }
             let keys = CloudKeys(master: s.master)
             defer { keys.wipe() }
@@ -184,6 +184,7 @@ final class BackupService: BackupWork, @unchecked Sendable {
         if let target = (try? keychain.load())?.target ?? c.address?.targetId { try Ledger(store: files).clear(target) }
         try files.remove(Self.journal)
         try files.remove(Self.state)
+        try files.remove(RoomNotes.name)
         try keychain.delete()
         var now = c
         now.forgetDestination()

@@ -6,6 +6,8 @@ import Photos
 protocol PhotoLibrary: AnyObject {
     func assets(includeHidden: Bool) -> [AssetFacts]
     func hiddenCount() -> Int
+    /// The frames of bursts a listing leaves out (it returns one photo of each burst), with the same rule for hidden assets.
+    func burstFramesLeftOut(includeHidden: Bool) -> Int
     /// Writes the resource's bytes to [file]. [network]: an original that lives only in iCloud may be downloaded for it.
     func write(localId: String, type: PHAssetResourceType, to file: URL, network: Bool) throws
     /// A small resource's bytes (the edit's recipe), nil when there is none or it is not on this iPhone.
@@ -25,7 +27,8 @@ enum PhotoKitError: Error, Equatable {
 /**
  * The photo library as the engine's `PhotoSource` (docs/IOS_APP.md sections 3 and 4.1). Hidden assets are left out and counted unless the user asks for them;
  * an original that lives only in iCloud is skipped (`notOnThisPhone`) unless "Download originals from iCloud over Wi-Fi" is on and the network is unmetered;
- * one export at a time, to a file named by a random id (never the photo's name) that is deleted when the engine closes it, under the room rule.
+ * one export at a time, to a file named by a random id (never the photo's name) that is deleted when the engine closes it, under the room rule. A file found too
+ * big for the free space is noted, and not exported again until that much is free.
  */
 final class PhotoKitSource: PhotoSource {
     struct Choices: Equatable {
@@ -35,17 +38,20 @@ final class PhotoKitSource: PhotoSource {
 
     private let library: PhotoLibrary
     private let room: FreeSpace
+    private let notes: RoomNotes
     private let folder: URL
     private let choices: Choices
     private let unmetered: () -> Bool
     private var places: [String: SourceItem] = [:]
     private var open = false
-    /// Hidden assets the last listing left out.
+    /// Hidden assets the last listing left out, and the frames of bursts it left out.
     private(set) var hiddenLeftOut = 0
+    private(set) var burstLeftOut = 0
 
-    init(library: PhotoLibrary, room: FreeSpace, folder: URL, choices: Choices, unmetered: @escaping () -> Bool) throws {
+    init(library: PhotoLibrary, room: FreeSpace, notes: RoomNotes, folder: URL, choices: Choices, unmetered: @escaping () -> Bool) throws {
         self.library = library
         self.room = room
+        self.notes = notes
         self.folder = folder
         self.choices = choices
         self.unmetered = unmetered
@@ -60,6 +66,7 @@ final class PhotoKitSource: PhotoSource {
 
     func items() throws -> [PhotoItem] {
         hiddenLeftOut = choices.includeHidden ? 0 : library.hiddenCount()
+        burstLeftOut = library.burstFramesLeftOut(includeHidden: choices.includeHidden)
         places = [:]
         var out: [PhotoItem] = []
         for asset in library.assets(includeHidden: choices.includeHidden) {
@@ -69,6 +76,7 @@ final class PhotoKitSource: PhotoSource {
                 out.append(s.item)
             }
         }
+        notes.keep(Set(places.keys))
         return out
     }
 
@@ -81,20 +89,28 @@ final class PhotoKitSource: PhotoSource {
     func export(_ item: PhotoItem) throws -> ExportedFile {
         guard !open else { throw PhotoKitError.exportStillOpen }
         guard let place = places[item.key] else { throw PhotoKitError.gone }
-        guard RoomRule.canStart(available: room.availableBytes()) else { throw PhotoSourceError.needsRoom(needs: RoomRule.margin) }
+        let free = room.availableBytes()
+        if let n = notes.note(item.key), let free, free < n.needs { throw PhotoSourceError.needsRoom(needs: n.exact ? n.needs : 0) }
+        guard RoomRule.canStart(available: free) else { throw PhotoSourceError.needsRoom(needs: 0) }
         let file = folder.appendingPathComponent(UUID().uuidString, isDirectory: false)
         do {
             try library.write(localId: place.localId, type: place.type, to: file, network: choices.iCloudOriginals && unmetered())
         } catch {
+            let written = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
             try? FileManager.default.removeItem(at: file)
-            throw Self.mapped(error)
+            let mapped = Self.mapped(error)
+            if case PhotoSourceError.needsRoom = mapped { notes.set(item.key, .init(needs: RoomRule.needed(size: written), exact: false)) }
+            throw mapped
         }
         let export = try TempExport(file) { [weak self] in self?.open = false }
         open = true
         guard RoomRule.fitsAfterExport(size: export.size, available: room.availableBytes()) else {
             export.close()
-            throw PhotoSourceError.needsRoom(needs: RoomRule.needed(size: export.size))
+            let needs = RoomRule.needed(size: export.size)
+            notes.set(item.key, .init(needs: needs, exact: true))
+            throw PhotoSourceError.needsRoom(needs: needs)
         }
+        notes.clear(item.key)
         return export
     }
 
@@ -103,13 +119,13 @@ final class PhotoKitSource: PhotoSource {
         return library.thumbnail(localId: place.localId, unadjusted: !place.edited, side: PhotoRules.thumbnailSide).map { [UInt8]($0) }
     }
 
-    /// `PHPhotosErrorNetworkAccessRequired` (`PHError.h`) is an original in iCloud only; a full disk is room; anything else fails the file.
+    /// `PHPhotosErrorNetworkAccessRequired` (`PHError.h`) is an original in iCloud only; a full disk is room (its size unknown); anything else fails the file.
     static func mapped(_ error: Error) -> Error {
         if error is PhotoKitError { return error }
         let e = error as NSError
         if e.domain == PHPhotosErrorDomain, e.code == PHPhotosError.Code.networkAccessRequired.rawValue { return PhotoSourceError.notOnThisPhone }
         if (e.domain == NSCocoaErrorDomain && e.code == NSFileWriteOutOfSpaceError) || (e.domain == NSPOSIXErrorDomain && e.code == Int(ENOSPC)) {
-            return PhotoSourceError.needsRoom(needs: RoomRule.margin)
+            return PhotoSourceError.needsRoom(needs: 0)
         }
         return PhotoKitError.exportFailed
     }

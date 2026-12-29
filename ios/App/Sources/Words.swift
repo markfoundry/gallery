@@ -162,7 +162,9 @@ enum Words {
         }
         if r.notOnThisPhone > 0 { lines.append(r.notOnThisPhone == 1 ? "1 item is in iCloud, not on this iPhone" : "\(count(r.notOnThisPhone, "", "items", locale: locale)) are in iCloud, not on this iPhone") }
         if r.needsRoom > 0 {
-            lines.append((r.needsRoom == 1 ? "1 item needs" : "\(count(r.needsRoom, "", "items", locale: locale)) need") + " more free space on this iPhone (the largest needs \(size(r.needsRoomLargest, locale: locale)))")
+            // The size is known only once a file was exported whole: a disk that filled during the export says nothing of it.
+            let largest = r.needsRoomLargest > 0 ? " (the largest needs \(size(r.needsRoomLargest, locale: locale)))" : ""
+            lines.append((r.needsRoom == 1 ? "1 item needs" : "\(count(r.needsRoom, "", "items", locale: locale)) need") + " more free space on this iPhone" + largest)
         }
         if hiddenLeftOut > 0 { lines.append(hiddenLeftOut == 1 ? "1 hidden item is not backed up" : "\(count(hiddenLeftOut, "", "hidden items", locale: locale)) are not backed up") }
         if r.tooBig > 0 { lines.append(r.tooBig == 1 ? "1 file is too big for a bucket" : "\(count(r.tooBig, "", "files", locale: locale)) are too big for a bucket") }
