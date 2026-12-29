@@ -124,6 +124,42 @@ class ParallelUploadsTest {
         }
     }
 
+    /** A consent that is withdrawn once: counts the yeses it gives, and keeps the count as it stood at the withdrawal. */
+    private class WithdrawableConsent : BucketConsent {
+        private val lock = Any()
+        private var withdrawn = false
+        private var yeses = 0
+        private var yesesBefore = -1
+
+        override fun allows(host: String, bucket: String) = synchronized(lock) { !withdrawn && ++yeses > 0 }
+
+        fun withdraw() {
+            synchronized(lock) {
+                if (!withdrawn) yesesBefore = yeses
+                withdrawn = true
+            }
+        }
+
+        /** The yeses given before the withdrawal (-1 while it has not come). */
+        val allowedBefore get() = synchronized(lock) { yesesBefore }
+
+        /** The yeses given in all. */
+        val allowed get() = synchronized(lock) { yeses }
+    }
+
+    /** What reaches [inner], counted at the door. The gateway asks consent on the same thread just before it sends, so each yes is one count here. */
+    private class CountingTransport(private val inner: BucketTransport, private val beforeSend: (BucketRequest) -> Unit = {}) : BucketTransport {
+        val sent = AtomicInteger()
+
+        override fun send(request: BucketRequest): HttpResponse {
+            sent.incrementAndGet()
+            beforeSend(request)
+            return inner.send(request)
+        }
+
+        override fun cancelAll() = inner.cancelAll()
+    }
+
     // ------------------------------------------------------------------------------------------------------ what goes up
 
     @Test
@@ -491,25 +527,49 @@ class ParallelUploadsTest {
     @Test
     fun consentWithdrawnMidRunEndsItAsNotAllowedAndNoRequestIsSentAfterIt() {
         val sources = (1L..8L).map { phone.add(it, size = 800) }
-        val lock = Any()
-        var withdrawn = false
-        var allowed = 0
-        var allowedBefore = -1
-        val consent = BucketConsent { _, _ -> synchronized(lock) { !withdrawn && ++allowed > 0 } }
-        val control = BackupControl(progress = { p ->
-            if (p.done == 2) synchronized(lock) {
-                if (!withdrawn) allowedBefore = allowed
-                withdrawn = true
-            }
-        })
+        val consent = WithdrawableConsent()
+        val wire = CountingTransport(live())
+        val control = BackupControl(progress = { p -> if (p.done == 2) consent.withdraw() })
         // Counts the requests its own consent let through: the list that "Skip files already backed up" reads asks the rig's, so it is off here.
-        val r = engine(rig.target(s3 = client(live(), consent = consent), uploads = 3, contents = null)).run(sources, control)
+        val r = engine(rig.target(s3 = client(wire, consent = consent), uploads = 3, contents = null)).run(sources, control)
         assertEquals(BackupEnd.Cloud(CloudWhy.NOT_ALLOWED), r.end)
-        assertTrue("withdrawn mid-run", allowedBefore > 0)
-        assertEquals("no request asked after the withdrawal was let through", allowedBefore, allowed)
-        assertEquals("and the bucket saw only those", allowedBefore, rig.server.requests.size)
+        assertTrue("withdrawn mid-run", consent.allowedBefore > 0)
+        assertNoRequestAfterWithdrawal(consent, wire)
         assertTrue("the files in flight may finish, no other: ${r.copied}", r.copied in 2..4)
         assertEquals(r.copied, ledger.records(rig.targetId).size)
+    }
+
+    @Test
+    fun aRequestCutOnItsWayOutAfterConsentNeverReachesTheBucketAndNoOtherIsSent() {
+        val sources = (1L..8L).map { phone.add(it, size = 800) }
+        val consent = WithdrawableConsent()
+        val halted = CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        // One thumbnail is let through and waits at the door until the run has halted its uploads: its body is cut at the first slice.
+        val wire = CountingTransport(live()) { q -> if (q.method == "PUT" && "/t/" in q.url && first.compareAndSet(true, false)) await(halted) }
+        val inner = rig.target(s3 = client(wire, consent = consent), uploads = 3, contents = null)
+        val watched = object : KeyedTarget by inner {
+            override fun halt(on: Boolean) {
+                inner.halt(on)
+                if (on) halted.countDown()
+            }
+        }
+        val control = BackupControl(progress = { p -> if (p.done == 2) consent.withdraw() })
+        val r = engine(watched).run(sources, control)
+        assertEquals(BackupEnd.Cloud(CloudWhy.NOT_ALLOWED), r.end)
+        assertTrue("withdrawn mid-run", consent.allowedBefore > 0)
+        assertNoRequestAfterWithdrawal(consent, wire)
+        assertTrue("the cut request never reached the bucket: it saw ${rig.server.requests.size} of ${wire.sent.get()}", rig.server.requests.size < wire.sent.get())
+    }
+
+    /**
+     * The count that is exact is the one at the door: a request let through before the withdrawal and halted on its way out is cut before the bucket
+     * has read it whole, so the bucket may see fewer than were let through, never more.
+     */
+    private fun assertNoRequestAfterWithdrawal(consent: WithdrawableConsent, wire: CountingTransport) {
+        assertEquals("no request was let through after the withdrawal", consent.allowedBefore, consent.allowed)
+        assertEquals("nothing left the app that was not let through before it", consent.allowedBefore, wire.sent.get())
+        assertTrue("the bucket saw ${rig.server.requests.size} of the ${wire.sent.get()} that left", rig.server.requests.size <= wire.sent.get())
     }
 
     @Test
