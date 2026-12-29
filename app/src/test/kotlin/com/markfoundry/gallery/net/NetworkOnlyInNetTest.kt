@@ -8,7 +8,8 @@ import org.junit.Test
 
 /**
  * The privacy promise in code: Photos has the internet permission only to download model files, and every connection is
- * opened in one place, `net/`. This scans every Kotlin, Java and script file of the app (main and debug) outside `net/`,
+ * opened in one place, `net/`. This scans every Kotlin, Java and script file of the app (main and debug, and the main sources
+ * of the cloud package, which ships inside it) outside `net/`,
  * with comments removed and strings kept, and fails when one names anything that opens or enables a connection, when a
  * platform reader (`MediaPlayer`, `setDataSource`) is used without a reviewed reason, when a player is built with
  * ExoPlayer's default source (which speaks http, udp and rtmp), when a web address is outside the catalogue, when a
@@ -20,6 +21,9 @@ class NetworkOnlyInNetTest {
     private val main = File("src/main/kotlin/com/markfoundry/gallery")
     private val mainJava = File("src/main/java")
     private val debug = File("src/debug/kotlin/com/markfoundry/gallery")
+
+    /** The cloud package's main sources: same packages, so their paths read as the app's. */
+    private val packageMain = com.markfoundry.gallery.SourceScan.packageMain
     private val net = "net/"
 
     /**
@@ -75,7 +79,11 @@ class NetworkOnlyInNetTest {
     internal fun violations(source: String): Set<String> =
         code(source).flatMap { (_, line) -> forbidden.filter { it in line } }.toSet()
 
-    private fun appSources(): List<Pair<String, File>> = SourceScan.sources(main) + SourceScan.sources(mainJava)
+    private fun appSources(): List<Pair<String, File>> {
+        // A missing root would make every scan below pass on nothing.
+        check(packageMain.isDirectory) { "run from the app module: ${packageMain.absolutePath}" }
+        return SourceScan.sources(main) + SourceScan.sources(mainJava) + SourceScan.sources(packageMain)
+    }
 
     @Test
     fun noClassThatOpensAConnectionIsUsedOutsideTheGateway() {
@@ -248,8 +256,9 @@ class NetworkOnlyInNetTest {
     fun noFileOfTheAppOtherThanCodeHoldsAWebAddress() {
         // Manifests, resources, assets and the baseline profile: nothing but XML namespace identifiers (which nothing fetches)
         // and the licence texts (which are prose). Network security configs are checked by ManifestPolicy.
-        val roots = listOf(File("src/main"), File("src/debug"))
-        val found = roots.filter { it.isDirectory }.flatMap { root ->
+        val roots = listOf(File("src/main"), File("src/debug"), File(com.markfoundry.gallery.SourceScan.packageModule, "src/main"))
+        for (r in roots) assertTrue("run from the app module: ${r.absolutePath}", r.isDirectory)
+        val found = roots.flatMap { root ->
             root.walkTopDown().filter { it.isFile && it.extension in setOf("xml", "txt", "json", "pro", "properties", "html", "js") }
                 .filterNot { it.relativeTo(root).invariantSeparatorsPath.startsWith("res/raw/licence_") }
                 .flatMap { f -> f.readLines().withIndex().flatMap { (i, line) -> address.findAll(line).map { it.value }.filter { a -> xmlNamespaces.none { a.startsWith(it) } }.map { "${f.path}:${i + 1}: $it" } } }

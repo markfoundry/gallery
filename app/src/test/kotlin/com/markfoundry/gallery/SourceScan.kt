@@ -9,11 +9,23 @@ import java.io.File
 object SourceScan {
     val main = File("src/main/kotlin/com/markfoundry/gallery")
 
-    /** Every main source file with its path under the package, `/` separated. */
+    /** The cloud package's core module, built in place until the package has a repository of its own. It ships inside the app. */
+    val packageModule = File("../cloudcore")
+
+    /** Its main sources. They keep the app's packages, so a path under this root reads as one under [main]. */
+    val packageMain = File(packageModule, "src/main/kotlin/com/markfoundry/gallery")
+
+    /** [main] and [packageMain]. Each must exist: a guard whose root went missing would pass on nothing. */
+    fun mainRoots(): List<File> = listOf(main, packageMain).onEach { check(it.isDirectory) { "run from the app module: ${it.absolutePath}" } }
+
+    /** Every main source file, the app's and the package's, with its path under the package, `/` separated. */
     fun files(): List<Pair<String, File>> {
-        check(main.isDirectory) { "run from the app module: ${main.absolutePath}" }
-        return main.walkTopDown().filter { it.isFile && it.extension == "kt" }
-            .map { it.relativeTo(main).invariantSeparatorsPath to it }.sortedBy { it.first }.toList()
+        val all = mainRoots().flatMap { root ->
+            root.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { it.relativeTo(root).invariantSeparatorsPath to it }.toList()
+        }
+        // A lookup by path takes the first match, so one path in both roots would hide a file.
+        check(all.map { it.first }.toSet().size == all.size) { "a path is in the app and in the package: ${all.groupBy { it.first }.filterValues { it.size > 1 }.keys}" }
+        return all.sortedBy { it.first }
     }
 
     /** The text with `//` comments and the contents of string literals' quotes left alone: only the comment tails go. */

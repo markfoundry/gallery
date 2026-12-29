@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui
 
+import com.markfoundry.gallery.SourceScan
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -51,15 +52,15 @@ class CopySpellingTest {
 
     /** "file:line: literal" for every US form in a copy string of the Kotlin sources under [prefixes]. */
     private fun inKotlin(under: (String) -> Boolean): List<String> =
-        main.walkTopDown().filter { it.isFile && it.extension == "kt" && it.relativeTo(main).invariantSeparatorsPath.let { p -> under(p) && p !in INTERNAL_FILES } }.flatMap { f ->
+        SourceScan.files().filter { (p, _) -> under(p) && p !in INTERNAL_FILES }.flatMap { (rel, f) ->
             f.readLines().withIndex().flatMap { (i, raw) ->
                 if (raw.trimStart().let { it.startsWith("*") || it.startsWith("/*") || it.startsWith("//") }) return@flatMap emptyList<String>()
                 literal.findAll(raw.substringBefore("//")).map { it.value.trim('"') }
                     .filter { isCopy(it) && it.lowercase() !in KEYWORDS && INTERNAL_PREFIXES.none(it::startsWith) }
                     .filter { usForm(it) != null }
-                    .map { "${f.relativeTo(main).invariantSeparatorsPath}:${i + 1}: $it" }.toList()
+                    .map { "$rel:${i + 1}: $it" }.toList()
             }
-        }.toList()
+        }
 
     private fun usForm(text: String): String? {
         var t = text

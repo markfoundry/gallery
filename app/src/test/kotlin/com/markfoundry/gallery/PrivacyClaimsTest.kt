@@ -24,6 +24,9 @@ class PrivacyClaimsTest {
     private val repo = File("..")
     private val main = File("src/main")
 
+    /** The Kotlin of the app and of the cloud package, which ships inside it (each root must exist). */
+    private fun kotlinSources(): List<File> = SourceScan.mainRoots().flatMap { r -> r.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
+
     private val sentence = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone."
 
     /** Pages the user or a reviewer reads. Dated review records (docs/REVIEW-*) say what main was at that commit and are not here. */
@@ -210,8 +213,8 @@ class PrivacyClaimsTest {
 
     @Test
     fun noSourceOrManifestOrBuildFileStillPromisesNoInternet() {
-        val files = File(main, "kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() +
-            listOf(File(main, "AndroidManifest.xml"), File("build.gradle.kts")) + File(main, "res").walkTopDown().filter { it.isFile && it.extension == "xml" }
+        val files = kotlinSources() + listOf(File(main, "AndroidManifest.xml"), File("build.gradle.kts"), File(SourceScan.packageModule, "build.gradle.kts")) +
+            File(main, "res").walkTopDown().filter { it.isFile && it.extension == "xml" }
         val bad = files.flatMap { hits(it.path, it.readText()) }
         assertTrue("Still says the app has no internet:\n" + bad.joinToString("\n"), bad.isEmpty())
     }
@@ -219,14 +222,15 @@ class PrivacyClaimsTest {
     @Test
     fun theTestsDoNotPinTheOldPromiseEither() {
         val own = "PrivacyClaimsTest.kt"
-        val bad = File("src/test").walkTopDown().filter { it.isFile && it.extension == "kt" && it.name != own }.flatMap { hits(it.path, it.readText()) }.toList()
+        val roots = listOf(File("src/test"), File(SourceScan.packageModule, "src/test"), File(SourceScan.packageModule, "src/testFixtures"))
+        for (r in roots) assertTrue("run from the app module: ${r.absolutePath}", r.isDirectory)
+        val bad = roots.flatMap { r -> r.walkTopDown().filter { it.isFile && it.extension == "kt" && it.name != own }.flatMap { hits(it.path, it.readText()) }.toList() }
         assertTrue("A test still pins the old promise:\n" + bad.joinToString("\n"), bad.isEmpty())
     }
 
     @Test
     fun noPageOrSourceStillSaysWhatReviewFoundTooStrongOrFalse() {
-        val sources = File(main, "kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() +
-            listOf(File(main, "AndroidManifest.xml")) + File(main, "res").walkTopDown().filter { it.isFile && it.extension == "xml" }
+        val sources = kotlinSources() + listOf(File(main, "AndroidManifest.xml")) + File(main, "res").walkTopDown().filter { it.isFile && it.extension == "xml" }
         val bad = documents.flatMap { staleHits(it, text(it).replace("&gt;", ">")) } + sources.flatMap { staleHits(it.path, it.readText(), page = false) }
         assertTrue("Wording that review 25 Dec found false or too strong:\n" + bad.joinToString("\n"), bad.isEmpty())
     }

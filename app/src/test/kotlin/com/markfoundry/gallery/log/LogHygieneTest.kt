@@ -177,6 +177,6 @@ class LogHygieneTest {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue(!manifest.contains("android:debuggable"))
         assertTrue(!manifest.contains("android:testOnly"))
-        assertTrue(!File("src/main/kotlin").walkTopDown().any { it.isFile && it.name.contains("Harness") })
+        assertTrue(!(listOf(File("src/main/kotlin")) + SourceScan.mainRoots()).any { r -> r.walkTopDown().any { it.isFile && it.name.contains("Harness") } })
     }
 }
