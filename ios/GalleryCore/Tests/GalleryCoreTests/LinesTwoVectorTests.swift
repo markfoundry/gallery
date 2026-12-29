@@ -120,4 +120,72 @@ final class LinesTwoVectorTests: XCTestCase {
             for (hash, ids) in c.holders ?? [:] { XCTAssertEqual(live.filter { $0.sha256 == hash }.map(\.id), ids, "\(c.name): holders of \(hash.prefix(4))") }
         }
     }
+
+    private struct Written: Decodable {
+        let kind: String
+        let at: String
+        let pa: String?
+        let n: String?
+        let h256: String?
+        let rb: Bool?
+    }
+
+    private struct Expect: Decodable {
+        let write: Written?
+        let skip: String?
+    }
+
+    private struct Seen: Decodable {
+        let at: String
+        let pa: String
+    }
+
+    private struct WriteCase: Decodable {
+        let name: String
+        let action: String
+        let id: String
+        let segments: [[String]?]
+        let phone: String
+        let bucket: String
+        let hold: Int64?
+        let seen: Seen?
+        let wrote: Seen?
+        let expect: Expect
+    }
+
+    /// Every case of `writes.json` through `FormatTwoWriter` over the case's index as `IndexRead` reads it.
+    func testEveryWriteCaseWritesWhatSection37Says() throws {
+        let all = try cases("writes.json", WriteCase.self)
+        XCTAssertFalse(all.isEmpty)
+        for c in all {
+            let read = try IndexRead.read(try listed(c.segments), master: master)
+            let phone = try XCTUnwrap(Int64(c.phone), c.name)
+            let w = FormatTwoWriter.clock(phone: phone, bucket: try XCTUnwrap(Int64(c.bucket), c.name))
+            let tomb = { (s: Seen?) in s.map { Tombstone(id: c.id, atMs: Int64($0.at)!, purgeAfterMs: Int64($0.pa)!) } }
+            let got: FormatTwoWriter.Write
+            switch c.action {
+            case "delete": got = FormatTwoWriter.delete(c.id, in: read, writerClock: w, holdDays: c.hold ?? 0, wrote: tomb(c.wrote))
+            case "eraseNow": got = FormatTwoWriter.eraseNow(c.id, in: read, writerClock: w, seen: try XCTUnwrap(tomb(c.seen), c.name))
+            case "putBack": got = FormatTwoWriter.putBack(c.id, in: read, writerClock: w)
+            case "upload":
+                let at = FormatTwoWriter.entryAt(c.id, in: read, writerClock: w, phone: phone)
+                XCTAssertEqual(at.map(String.init), c.expect.write?.at, c.name)
+                XCTAssertEqual(at == nil ? "atMax" : nil, c.expect.skip, c.name)
+                continue
+            default:
+                XCTFail("\(c.name): unknown action \(c.action)")
+                continue
+            }
+            switch got {
+            case .skip(let why): XCTAssertEqual(why.rawValue, c.expect.skip, c.name)
+            case .tombstone(let t):
+                XCTAssertEqual(["tombstone", String(t.atMs), String(t.purgeAfterMs), t.id], [c.expect.write?.kind, c.expect.write?.at, c.expect.write?.pa, c.id], c.name)
+            case .entry(let e):
+                let want = try XCTUnwrap(c.expect.write, c.name)
+                XCTAssertEqual(["entry", String(e.atMs), e.name, e.id], [want.kind, want.at, want.n, c.id], c.name)
+                XCTAssertEqual(e.sha256, want.h256, c.name)
+                XCTAssertEqual(e.rebuilt, want.rb, c.name)
+            }
+        }
+    }
 }
