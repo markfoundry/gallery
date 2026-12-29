@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.viewer
 
 import android.content.ClipData
+import android.os.Build
 import android.os.PersistableBundle
 import com.markfoundry.gallery.ui.cloudlib.ShareClip
 
@@ -12,3 +13,6 @@ internal fun detailsClip(label: String, value: String): ClipData =
     ClipData.newPlainText(label, value).apply {
         description.extras = PersistableBundle().apply { putBoolean(ShareClip.sensitiveKey(), true) }
     }
+
+/** Android 13 and later show their own "copied" preview, so the app's snackbar would be a second confirmation. */
+internal fun copyNeedsOwnMessage(sdk: Int): Boolean = sdk < Build.VERSION_CODES.TIRAMISU

@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.viewer
 
 import android.Manifest
+import android.os.Build
 import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -214,7 +215,7 @@ internal fun InfoSheet(
         haptics.perform(HapticFeedbackType.Confirm)
         scope.launch {
             clipboard.setClipEntry(ClipEntry(detailsClip(label, value)))
-            onMessage("Copied")
+            if (copyNeedsOwnMessage(Build.VERSION.SDK_INT)) onMessage("Copied")
         }
     }
 

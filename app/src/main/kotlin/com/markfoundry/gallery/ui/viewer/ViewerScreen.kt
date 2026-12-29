@@ -892,7 +892,8 @@ private fun ViewerContent(
                 onMoveToVault = { lift.photoChanging(current); actions.moveToVault(listOf(current)) }, // vault3
                 onAddToAlbum = albumHub?.let { hub -> { hub.addToAlbum(listOf(current)) } }, // albums3
                 onShowInFolder = onShowInFolder?.let { open -> { open(Albums.keyOf(current)) } },
-                onMessage = ::say,
+                // Only "Copied" comes this way: behind a 10 s Undo it would arrive when it no longer helps, so it is left out then.
+                onMessage = { message -> if (snackbars.currentSnackbarData == null) say(message) },
                 modifier = Modifier.align(Alignment.BottomCenter),
                 // U07: not for an item in the trash.
                 onOpenPerson = if (current.expiresSec > 0) null else onOpenPerson?.let { open ->
