@@ -1,0 +1,20 @@
+[package]
+name = "gcb-ffi"
+description = "Four calls of the format crate for Kotlin and Swift, through UniFFI when the uniffi feature is on"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "gcb_ffi"
+# lib: the Rust tests; cdylib: Android's .so (and the bindings generator reads it); staticlib: the iOS .a.
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[features]
+uniffi = ["dep:uniffi"]
+
+[dependencies]
+gcb-core = { workspace = true, features = ["os-random"] }
+zeroize.workspace = true
+uniffi = { workspace = true, optional = true, features = ["macro-scaffolding"] }
