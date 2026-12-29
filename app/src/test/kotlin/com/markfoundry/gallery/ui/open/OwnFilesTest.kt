@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.ui.open
 
+import android.content.Context
+import android.content.ContextWrapper
 import java.io.File
 import java.io.FileInputStream
 import java.nio.file.Files
@@ -169,5 +171,26 @@ class OwnFilesTest {
         assertEquals("/a", OwnFiles.normalized("/a/b/.."))
         assertEquals("/", OwnFiles.normalized("/../.."))
         assertEquals("/data/user/0/x", OwnFiles.normalized("/Data/User/0/X"))
+    }
+
+    /** A context that answers only what [OwnFiles.of] asks of the app: its folders and its package. */
+    private class Phone(private val data: String, private val shared: File?) : ContextWrapper(null) {
+        override fun getApplicationContext(): Context = this
+        override fun getPackageName(): String = "com.example.gallery"
+        override fun getDataDir(): File = File(data)
+        override fun createDeviceProtectedStorageContext(): Context = Phone("/data/user_de/0/com.example.gallery", null)
+        override fun getExternalFilesDir(type: String?): File? = shared
+    }
+
+    @Test
+    fun theGuardTheAppBuildsFromItsContextKnowsTheFolderOfTheLogToo() {
+        val appPkg = "com.example.gallery"
+        val guard = OwnFiles.of(Phone("/data/user/0/$appPkg", File("/storage/emulated/0/Android/data/$appPkg/files")))
+        assertTrue(guard.rejectsFile("/data/user/0/$appPkg/files/private_folders.json"))
+        assertTrue(guard.rejectsFile("/data/user_de/0/$appPkg/files/x"))
+        assertTrue("the log, which is on shared storage", guard.rejectsFile("/storage/emulated/0/Android/data/$appPkg/files/logs/gallery-log-0.txt"))
+        assertFalse(guard.rejectsFile("/storage/emulated/0/DCIM/Camera/a.jpg"))
+        // A phone with no shared storage has no such folder to refuse, and the others still stand.
+        assertTrue(OwnFiles.of(Phone("/data/user/0/$appPkg", null)).rejectsFile("/data/user/0/$appPkg/cache/a.jpg"))
     }
 }
