@@ -14,8 +14,8 @@ import com.markfoundry.gallery.data.ViewerSession
  * Back, a pop to the tab's root) and ends the session if it is still the route's. A rotation or a recreated activity keeps
  * the entry's view models, so it ends nothing (the entry's ON_DESTROY would, and the viewer coming back would find no session).
  * A route takes only the session opened for it (LibraryViewModel.pendingOpening): one drawn first later, such as a viewer of a
- * tab's saved stack after the process was killed, finds nothing waiting, holds nothing and draws nothing. A viewer whose
- * session has gone, or was never its own, leaves for the grid (ViewerRestore.step).
+ * tab's saved stack after the process was killed, finds nothing waiting and holds nothing; it draws the grid's loading look
+ * until the shell pops it. A viewer whose session has gone, or was never its own, leaves for the grid (ViewerRestore.step).
  */
 internal class ViewerOwner(private val take: (Long) -> Boolean, private val end: (Long) -> Unit) : ViewModel() {
     /** The opening of this route's session, once it has been drawn with one. */
