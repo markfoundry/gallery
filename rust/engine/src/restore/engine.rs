@@ -41,14 +41,12 @@ pub enum RepoCheck {
     Closed,
 }
 
-/// An original as its own authenticated block describes it: what `BucketReader::window` needs to open its chunks.
-/// `header` is the reader's own (the engine only reads `size`).
+/// An original as its own authenticated block describes it, as the engine needs it (the reader keeps the rest by id).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChunkedObject {
     pub id: String,
     /// The content length, from the block (authenticated, and equal to the list's).
     pub size: u64,
-    pub header: Vec<u8>,
 }
 
 impl ChunkedObject {
@@ -157,6 +155,13 @@ impl Running for RunFlag {
         let mut inside = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         *inside = inside.saturating_sub(1);
     }
+}
+
+/// The process's one backup flag (Kotlin `BackupRunning.global`): a restore run enters it, and the backup engine must enter
+/// the same one for the length of a run, so the two never go together (owner decision 8).
+pub fn process_running() -> Arc<RunFlag> {
+    static ONE: std::sync::OnceLock<Arc<RunFlag>> = std::sync::OnceLock::new();
+    ONE.get_or_init(Default::default).clone()
 }
 
 /// Why a run is asked to end now (Kotlin `RestoreStop`).

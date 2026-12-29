@@ -36,3 +36,8 @@ strip = true
 [profile.fast]
 inherits = "release"
 opt-level = 3
+
+# Tests seal and hash many MiB (a multipart upload needs files over 8 MiB): the RustCrypto dependencies are built optimised in
+# dev and test builds only (the workspace's own crates stay debug, the shipped profiles are untouched).
+[profile.dev.package."*"]
+opt-level = 3

@@ -546,7 +546,7 @@ impl BucketReader for FakeBucket {
             if size != listed_size {
                 return Err(ReadFailure { why: OpenWhy::Damaged, refused: None });
             }
-            Ok(ChunkedObject { id: id.to_owned(), size, header: Vec::new() })
+            Ok(ChunkedObject { id: id.to_owned(), size })
         })
     }
 
