@@ -16,6 +16,7 @@ testkit = []
 
 [dependencies]
 gcb-core = { workspace = true, features = ["os-random"] }
+aes-gcm.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]

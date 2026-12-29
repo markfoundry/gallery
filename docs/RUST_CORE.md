@@ -10,7 +10,7 @@ who owns which file.
 | Crate | What | Depends on |
 |---|---|---|
 | `gcb-core` (`rust/core`) | The format layer, sans-io: containers, keys, index lines, shares, SigV4, codes, hashes, strict JSON and base64. Unchanged by this work. | RustCrypto |
-| `gcb-engine` (`rust/engine`) | The engine: setup, backup, library, restore and share over host ports. std only, no async runtime, no network or file crate (`check-no-net.sh` covers it). | `gcb-core`, `zeroize` |
+| `gcb-engine` (`rust/engine`) | The engine: setup, backup, library, restore and share over host ports. std only, no async runtime, no network or file crate (`check-no-net.sh` covers it). | `gcb-core`, `zeroize`, `aes-gcm` (Kotlin `Gcm`: the journal's records and the share list, as S3 announced 02:38; already in Cargo.lock) |
 | `ffi` (`rust/ffi`) | The UniFFI layer: mirrors each engine port as a `with_foreign` trait and each facade as an exported object, adapting 1:1. Stays thin. | `gcb-core`, later `gcb-engine` |
 | `host`, `wasm`, `bindgen` | As before (interop binary, web reader, UniFFI generator). | `gcb-core` |
 
