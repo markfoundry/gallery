@@ -1,12 +1,16 @@
 package com.markfoundry.gallery.backup.cloud.share
 
 import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.vault.Gcm
+import com.markfoundry.gallery.vault.hkdfSha256
 import java.io.File
 import java.io.IOException
 import java.util.Base64
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -98,21 +102,57 @@ class ShareListTest {
     }
 
     @Test
-    fun anotherRepositorysOrPlacesListIsNotReadAndIsReplacedAtTheNextWrite() {
+    fun anotherRepositorysOrPlacesListIsNotReadNorWrittenOverUntilTheOwnerStartsOver() {
         list().add(record())
+        val kept = file.readBytes()
         val other = list(k = CloudKeys(ByteArray(32) { 9 }))
         assertTrue(other.all().isEmpty())
         assertTrue(other.unreadable())
+        assertNull("not known, never 0", other.liveCount(0))
+        try {
+            other.add(record())
+            fail("an unreadable list was written over")
+        } catch (_: ShareListUnreadable) {
+        }
+        assertArrayEquals(kept, file.readBytes())
         val place = list(st = keys.stamp("another-target"))
         assertTrue(place.all().isEmpty())
         assertTrue(place.unreadable())
-        val changed = file.readBytes().also { it[it.size / 2] = (it[it.size / 2].toInt() xor 1).toByte() }
+        val changed = kept.copyOf().also { it[it.size / 2] = (it[it.size / 2].toInt() xor 1).toByte() }
         file.writeBytes(changed)
         assertTrue("a changed byte", list().unreadable())
         assertTrue(list().all().isEmpty())
         val fresh = record()
-        list().add(fresh)
+        list().apply {
+            startOver()
+            assertFalse(unreadable())
+            assertEquals(0, liveCount(0))
+            add(fresh)
+        }
         assertEquals(listOf(fresh.id), list().all().map { it.id })
+    }
+
+    @Test
+    fun theFileIsSealedWithTheListsOwnKeyAndHoldsExactlyItsFields() {
+        val s1 = bytes(32)
+        val a = record(s = s1)
+        val b = record(ShareTier.SERVICE)
+        list().apply {
+            add(a)
+            add(b)
+        }
+        // HKDF(M, 32 zero bytes, "gcb1/shares"), the destination's stamp in the authenticated data: worked out here by hand.
+        val key = hkdfSha256(master, ByteArray(32), "gcb1/shares".toByteArray(), 32)
+        val o = JSONObject(String(Gcm.open(key, file.readBytes(), "gcb1/shares/$stamp".toByteArray()), Charsets.UTF_8))
+        assertEquals(setOf("v", "links"), o.keys().asSequence().toSet())
+        assertEquals(1, o.get("v"))
+        val links = o.getJSONArray("links")
+        val fields = setOf("id", "s", "tier", "c", "e", "photos", "videos", "link", "cancelled")
+        assertEquals(fields, links.getJSONObject(0).keys().asSequence().toSet())
+        assertEquals("tier 2 also its service's host", fields + "host", links.getJSONObject(1).keys().asSequence().toSet())
+        assertEquals(a.id.hex, links.getJSONObject(0).get("id"))
+        assertEquals(Base64.getUrlEncoder().withoutPadding().encodeToString(s1), links.getJSONObject(0).get("s"))
+        assertEquals(a.link, links.getJSONObject(0).get("link"))
     }
 
     @Test

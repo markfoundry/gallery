@@ -79,10 +79,12 @@ A share therefore reveals exactly the keys of the items chosen, with no re-encry
 ```
 
   `u` is present in tier 1 only (tier 2 asks the service for URLs). **The letters are not the index's** (`d` is a folder there, `t` a date): the manifest holds exactly these keys, never a folder, never `p`, and a test says so. `n` is the file name as the phone knows it: **a link gives whoever opens it the original files, with their names, dates and, for a photo that holds one, the place it was taken**
-  (the sheet says so). `sv` above 1 is refused with "this link was made by a newer version". At most **500 items** a link.
+  (the sheet says so). `sv` above 1 is refused with "this link was made by a newer version". At most **500 items** a link. Required: `sv`, `c`, `e`, `i` and, per item, `id`, `n`, `s`, `k`;
+  the rest may be left out. **A field that is `null` is not a field left out: it is damage**, whichever field it is (`"title":null`, `"tk":null`, `"u":null`, `"th":null`),
+  in the phone's reader and in the viewer's, so the two never read one text two ways. The writer never writes a `null`.
 - **The reserved name.** `s` joins `o`, `t`, `x`, `k`, `repo.json` as a name a folder prefix may not contain at any depth (a repository in `phone/s/` would put
   its shares where the one of `phone/` lists them). `CLOUD_BACKUP.md` section 1 and the prefix rule are updated with the code; a saved folder that has one is
-  refused when loaded, as for the others (no real bucket exists yet, so no saved name is hit). `s/` objects are never listed by a reader of version 1 and
+  refused when loaded, as for the others ("Set up this bucket again"). The phone of release 16 has a cloud library on a real bucket, so **its saved folder must be checked for a part named exactly `s` before release 17** (for example `phone/s/`); none is known. `s/` objects are never listed by a reader of version 1 and
   are not strays of `o/`, `t/` or `x/`.
 - **Manifests are never deleted by the app** (version 1 never deletes from a bucket, and B2 keeps versions anyway). Each is a few kilobytes. The README of the
   service says how to set a bucket lifecycle rule on `s/` if the owner wants them gone.
@@ -248,7 +250,7 @@ Abuse and cost: a leaked link can be fetched many times (egress from the provide
 ## 10. Numbers
 
 Items per link 500 (tier 1 and 2; at most 1001 keys a share). Header reads six at a time. Thumbnails in the viewer six at a time. Tier 2 URL life 10 minutes, at most 60 keys a call. Manifest at most 8 MiB. Default expiry 1 day.
-Tier 1 range 1 minute to 7 days; tier 2 range 1 minute to 10 years or none (the sheet offers up to 1 year and No expiry). The tier 2 link is about 112 characters, the tier 1 link about 700.
+Tier 1 range 1 minute to 7 days; tier 2 range 2 minutes to 10 years or none (the sheet offers up to 1 year and No expiry; 1 minute would end before the service's "now + 60 s", since the end counts from the second the link is made). The tier 2 link is about 112 characters, the tier 1 link about 700.
 
 ## 11. What only a real bucket, browser and AWS account can confirm (not done here)
 

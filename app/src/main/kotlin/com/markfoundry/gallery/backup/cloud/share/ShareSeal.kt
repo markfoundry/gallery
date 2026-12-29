@@ -21,6 +21,18 @@ internal object ShareSeal {
         return CloudSeal.seal(s, CloudFormat.KIND_SHARE, id.id32(), plain)
     }
 
+    /** [manifest] sealed for [id] with [s]; its keys and its text (which holds them) are wiped once sealed, or once that failed. */
+    fun sealManifest(s: ByteArray, id: ShareId, manifest: ShareManifest): ByteArray {
+        var plain: ByteArray? = null
+        try {
+            plain = manifest.toBytes()
+            return seal(s, id, plain)
+        } finally {
+            plain?.fill(0)
+            manifest.wipe()
+        }
+    }
+
     /**
      * The plaintext of the manifest [id] opened with [s]. [CloudCryptoException] for anything else: another kind or exponent, another name or `S`, a cut,
      * reordered or changed chunk, a wrong flag, or an object longer than the biggest manifest (refused before anything is opened).

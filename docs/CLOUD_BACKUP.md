@@ -1425,6 +1425,44 @@ killed.
 `PrivacyReport` row and its delete on Stop using together. Nothing was tried on a real bucket: B2's presigned reads and limits are section 11 of
 `WEB_SHARING.md`.
 
+**Review round (29 Dec).** An independent review found no P1 (no key, `S` or id leaks; both vectors reproduced on its own). What changed:
+
+- **Every check before any request** (`ShareCreator.checked`): the items, the time for the tier, a registrar for tier 2, the viewer's address in the
+  form `ShareAddress.viewer` gives, a title of at most `ShareManifest.MAX_TITLE` (200) characters, and signing facts that presign an address of an
+  object (a probe name, signed and checked as a link's would be). Before, a typed viewer address failed only after the `PUT` and the registration.
+- **Progress**: `create(request, progress, stop)` and `fallBack(failed, request, progress, stop)` tell `progress(done, total)` once per item whose
+  headers are read, from the reading threads (the same signature as P5's branch).
+- **Header reads**: the wait for each item polls the stop every 200 ms, and `ShareHeaders.read` cancels its own client when it ends, so a stop or a
+  failure lets go of a read in flight at once (a read that hung held the sheet for the transport's timeouts before). A failure that clears up by
+  itself (`CloudErrors.isTransient`: a 503, a dropped connection) is read again, 250 and 500 ms later, three reads in all, each of the client's two
+  tries; a refusal is asked once. A read that fails as the stop lands is the stop. A thumbnail shorter than a header, or of a length no thumbnail
+  has, goes without its key; one whose `Content-Range` total is too long for a number is an answer that cannot be used (the share fails in those
+  words, never with a crash). **Not closed**: a thumbnail cut inside its one chunk keeps a length a thumbnail can have (every length from 40 to
+  65,576 bytes is one), so its `K_t` is still given; the viewer's tag check finds it, and the viewer should then show no thumbnail rather than fail.
+- **The fallback** sends the cancel of the failed id on a thread of its own while the tier 1 link is made, checks the stop before any request, and
+  waits at most `ShareCreator.CANCEL_WAIT_MS` (2 s, a stop ends it) once the link is made; the cancel's answer never changes the outcome. A failed
+  registration keeps the items' header salts (never a key: a salt is in every object's header) and the destination's stamp; the fallback reads
+  only the items they do not cover, and reads them all for another destination.
+- **Tier 2 custom times start at 2 minutes** (`ShareExpiry.minMinutes`): a 1 minute end, counted from the second the link is made, falls before the
+  service's "now + 60 s".
+- **Wipes**: `ShareSeal.sealManifest` wipes the manifest's keys and its UTF-8 text once sealed, or once that failed; a manifest made part way
+  wipes the keys it has; the list wipes the copies of `S` it encodes and decodes.
+- **The list** (`ShareList`): a file that cannot be read is never written over. `liveCount` is null (not known, never 0, so Stop using cannot say no
+  link works), `add` throws `ShareListUnreadable` (an IOException), and only `startOver()`, the owner's choice, removes it. No `.bad` copy is
+  kept, so there is no other file to list. P5 keeps one instance a file, and gives it keys that stay whole while it is used (it asks for the master key at each read and write).
+- **Nulls**: a field that is `null` is damage, never absent (`WEB_SHARING.md` section 3); the viewer's reader must agree.
+- **The fake bucket** now signs a presigned path from the key, each part decoded and encoded again as S3 does, so a signer that spells a letter its
+  own way in both places fails; a third vector (a folder with `+`, `~`, spaces and accents) was computed with Python's `hmac` and its own encoder.
+
+New tests: the refusals before any request (viewer, title, prefix), progress, a stop while a read hangs (headers and creator, which also counts
+the reads asked), the client let go, the retries and the refusal asked once, the stop as a read fails, short thumbnails, the fallback (bounded,
+stop, salts reused or not), the tier 2 minimum, the manifest's wipe, the list's key worked out by hand and its exact fields, the unreadable list,
+nulls, the path from the key and the new vector, a total that is no number. The timing bounds leave room for a loaded machine (5 s for a stop,
+7 s for the fallback); the mutants they catch take 20 s. Counts now: `ShareSealTest` 11, `ShareManifestTest` 13, `ShareHeadersTest` 8, `ShareListTest` 7,
+`ShareCreatorTest` 14, `SigV4PresignTest` 6, `FakeS3ServerPresignTest` 6; the rest as above. Mutation-checked: 26 mutants of these fixes, 25 killed.
+The one left removes the creator's stop check after the header reads: the check before the `PUT` catches the same stop, so nothing differs but
+the work done.
+
 ### 13.13 Share on the phone
 
 P5 of `docs/WEB_SHARING.md` (sections 6 and 7): the share service client, the share site, the sheet, the links page and the privacy words. This

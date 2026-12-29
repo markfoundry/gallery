@@ -100,6 +100,16 @@ class ShareManifestTest {
     }
 
     @Test
+    fun aNullIsNeverAnAbsentFieldButDamage() {
+        val base = "\"id\":\"$idA\",\"n\":\"a.jpg\",\"s\":1,\"k\":\"${b64(key(1))}\""
+        damaged("a null title", one(top = "\"sv\":1,\"c\":5,\"e\":0,\"title\":null"))
+        for (field in listOf("m", "w", "h", "dt", "tk", "u")) damaged("a null $field", one(item = "$base,\"$field\":null"))
+        damaged("a null required field", one(item = "\"id\":\"$idA\",\"n\":null,\"s\":1,\"k\":\"${b64(key(1))}\""))
+        damaged("a null thumbnail address", one(item = "$base,\"u\":{\"o\":\"${url("o/$idA")}\",\"th\":null}"), ShareTier.PRESIGNED)
+        assertTrue("the same text without the nulls reads", read(one(item = base)) is Read.Ok)
+    }
+
+    @Test
     fun aNewerVersionIsSaidWhateverElseTheTextHolds() {
         assertSame(Read.Newer, read("{\"sv\":2}"))
         assertSame(Read.Newer, read("{\"sv\":2,\"i\":\"not a list\",\"c\":\"x\"}"))

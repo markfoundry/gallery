@@ -161,4 +161,24 @@ class ShareSealTest {
         assertFalse("an id never prints itself", ShareId.parse(good).toString().contains(good))
         assertTrue(ShareId.parse(good) == ShareId.parse(good))
     }
+
+    @Test
+    fun sealingAManifestWipesItsKeysWhetherItWasSealedOrNot() {
+        fun manifest(title: String?, k: ByteArray, t: ByteArray) =
+            ShareManifest(1_000, 0, title, listOf(ShareManifest.Item("ab".repeat(32), "a.jpg", "image/jpeg", 10, 1, 1, 0, k, t, null)))
+        val k = bytes(32)
+        val t = bytes(32)
+        val text = manifest(null, k.copyOf(), t.copyOf()).toBytes()
+        val sealed = ShareSeal.sealManifest(s, id, manifest(null, k, t))
+        assertTrue("K_o and K_t are wiped once sealed", (k + t).all { it == 0.toByte() })
+        assertArrayEquals(text, ShareSeal.open(s, id, sealed))
+        val k2 = bytes(32)
+        val t2 = bytes(32)
+        try {
+            ShareSeal.sealManifest(s, id, manifest("t".repeat(ShareSeal.MAX_PLAIN), k2, t2))
+            fail("a manifest over 8 MiB was sealed")
+        } catch (_: IllegalArgumentException) {
+        }
+        assertTrue("and when it could not be", (k2 + t2).all { it == 0.toByte() })
+    }
 }

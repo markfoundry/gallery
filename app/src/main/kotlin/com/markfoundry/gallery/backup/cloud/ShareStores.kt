@@ -75,10 +75,8 @@ object ShareStores {
             secrets?.code?.wipe()
             return 0
         }
-        return withList(config, secrets, file) { list, _ -> if (list.unreadable()) UNKNOWN else list.liveCount(nowMs) }?.takeIf { it != UNKNOWN }
+        return withList(config, secrets, file) { list, _ -> list.liveCount(nowMs) }
     }
-
-    private const val UNKNOWN = -1
 
     /**
      * The share service of the site saved for [targetId], or null when there is none, no token, or an address the app may not use. The consent and the

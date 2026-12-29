@@ -83,6 +83,9 @@ class ShareManifest(val createdMs: Long, val endMs: Long, val title: String?, va
         const val VERSION = 1
         const val MAX_ITEMS = 500
 
+        /** The longest optional title, in characters (the sheet's field holds no more): with 500 items it keeps a manifest far below 8 MiB. */
+        const val MAX_TITLE = 200
+
         /** Every key a manifest is written with, at the top, in an item and in its addresses. */
         val TOP_KEYS = setOf("sv", "c", "e", "title", "i")
         val ITEM_KEYS = setOf("id", "n", "m", "s", "w", "h", "dt", "k", "tk", "u")

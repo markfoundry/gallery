@@ -49,6 +49,7 @@ internal object ShareKit {
         @Volatile var fail: IOException? = null
         @Volatile var kept = false
         @Volatile var onRegister: () -> Unit = {}
+        @Volatile var onCancel: () -> Unit = {}
 
         override fun register(id: ShareId, expMs: Long, keys: List<String>) {
             onRegister()
@@ -61,6 +62,7 @@ internal object ShareKit {
         }
 
         override fun cancel(id: ShareId) {
+            onCancel()
             cancelled += id
         }
 

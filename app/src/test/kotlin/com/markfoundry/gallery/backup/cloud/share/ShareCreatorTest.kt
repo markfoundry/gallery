@@ -51,8 +51,8 @@ class ShareCreatorTest {
     @After
     fun close() = rig.close()
 
-    private fun creator(reader: CloudReader = rig.reader(), service: ShareRegistrar? = registrar) =
-        ShareCreator(reader, { name, bytes -> rig.s3().put(name, bytes) }, ShareSigning(rig.server.credentials, rig.server.region, "127.0.0.1:${rig.server.port}", rig.server.bucket, rig.prefix), service, { at }, rng)
+    private fun creator(reader: CloudReader = rig.reader(), service: ShareRegistrar? = registrar, prefix: String = rig.prefix) =
+        ShareCreator(reader, { name, bytes -> rig.s3().put(name, bytes) }, ShareSigning(rig.server.credentials, rig.server.region, "127.0.0.1:${rig.server.port}", rig.server.bucket, prefix), service, { at }, rng)
 
     private fun request(items: List<ShareKit.Item>, expiry: ShareExpiry = Fixed.HOUR_1, tier: ShareTier = ShareTier.PRESIGNED, allowMetered: Boolean = false) =
         ShareRequest(items.map { it.entry }, expiry, tier, viewer, allowMetered = allowMetered)
@@ -199,6 +199,10 @@ class ShareCreatorTest {
         rig.server.rangeShift = 1
         failed(OpenWhy.BAD_ANSWERS) { creator().create(request(listOf(a))) }
         rig.server.rangeShift = 0
+        // A thumbnail's total too long for any number: the bucket's answer cannot be used, said in words, never a crash.
+        rig.server.contentRangeTotal = { if (it.contains("/t/")) "9".repeat(20) else null }
+        failed(OpenWhy.BAD_ANSWERS) { creator().create(request(listOf(a))) }
+        rig.server.contentRangeTotal = { null }
         assertTrue(writes().isEmpty())
         rig.server.inject(5, FakeS3Server.Fault.Status(403, "AccessDenied")) { it.method == "PUT" }
         val e = failed(OpenWhy.REFUSED) { creator().create(request(listOf(a))) }
@@ -260,6 +264,26 @@ class ShareCreatorTest {
     }
 
     @Test
+    fun aStopWhileAHeaderReadHangsEndsTheCreatorAtOnceAndAsksNoMore() {
+        val items = (1..30).map { ShareKit.put(rig, it) }
+        val held = java.util.concurrent.CountDownLatch(1)
+        rig.server.onRequest = { if (it.key.contains("/o/")) held.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+        val started = System.nanoTime()
+        try {
+            failed(OpenWhy.CLOSED) { creator().create(request(items, tier = ShareTier.SERVICE)) { System.nanoTime() - started > 300_000_000 } }
+        } finally {
+            held.countDown()
+        }
+        val ms = (System.nanoTime() - started) / 1_000_000
+        // The bucket holds the read for 20 s; a busy machine gets room.
+        assertTrue("$ms ms: the stop waited for the bucket", ms < 5_000)
+        val asked = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
+        assertTrue("$asked header reads: only the items already started", asked <= 2 * ShareHeaders.LANES)
+        assertTrue(writes().isEmpty())
+        assertTrue(registrar.made.isEmpty())
+    }
+
+    @Test
     fun aRegistrationThatFailsWipesItsSAndTheFallbackIsANewTierOneLinkAfterACancel() {
         val a = ShareKit.put(rig, 1)
         registrar.fail = IOException("the service is down")
@@ -273,8 +297,10 @@ class ShareCreatorTest {
         }
         assertTrue("the failed S is wiped", given.single { it.size == 32 }.all { it == 0.toByte() })
         assertEquals("a stray manifest, never named by a link that was shown", setOf("phone/${failed.id.objectName}"), rig.server.objects.keys.filter { it.startsWith("phone/s/") }.toSet())
+        val heads = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
         val made = creator().fallBack(failed, request(listOf(a), Fixed.DAYS_7))
         assertEquals(listOf(failed.id), registrar.cancelled)
+        assertEquals("the failed run's salts are used again", heads, rig.server.requests.count { it.headers["range"] == "bytes=0-23" })
         assertNotEquals(failed.id, made.link.id)
         assertEquals(ShareTier.PRESIGNED, made.link.tier)
         rig.server.presignClockMs = { second + 1000 }
@@ -287,6 +313,52 @@ class ShareCreatorTest {
     }
 
     @Test
+    fun aFallbackNeitherWaitsLongOnTheFailedServiceNorPastAStop() {
+        val a = ShareKit.put(rig, 1)
+        val b = ShareKit.put(rig, 2)
+        registrar.fail = IOException("the service is down")
+        val failed = try {
+            creator().create(request(listOf(a), Fixed.DAYS_7, ShareTier.SERVICE))
+            throw AssertionError("a link was made")
+        } catch (e: ShareRegistrationFailed) {
+            e
+        }
+        val held = java.util.concurrent.CountDownLatch(1)
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        registrar.onCancel = {
+            asked.incrementAndGet()
+            held.await(20, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        try {
+            // A service that does not answer: the link is made and the wait for the cancel ends at its bound.
+            var started = System.nanoTime()
+            val made = creator().fallBack(failed, request(listOf(a), Fixed.DAYS_7))
+            val ms = (System.nanoTime() - started) / 1_000_000
+            assertTrue("$ms ms", ms in ShareCreator.CANCEL_WAIT_MS..ShareCreator.CANCEL_WAIT_MS + 5_000)
+            assertEquals(ShareTier.PRESIGNED, made.link.tier)
+            // A stop already given: no request, no wait, and the cancel is still sent.
+            val before = rig.server.requests.size
+            started = System.nanoTime()
+            failed(OpenWhy.CLOSED) { creator().fallBack(failed, request(listOf(a), Fixed.DAYS_7)) { true } }
+            assertTrue("a stop waited", (System.nanoTime() - started) / 1_000_000 < 3_000)
+            assertEquals(before, rig.server.requests.size)
+            val deadline = System.nanoTime() + 2_000_000_000
+            while (asked.get() < 2 && System.nanoTime() < deadline) Thread.sleep(10)
+            assertEquals("both cancels were sent", 2, asked.get())
+        } finally {
+            held.countDown()
+        }
+        // Salts of another destination are not used: every header is read again; the items the failed run did not read are read too.
+        registrar.onCancel = {}
+        val other = ShareRegistrationFailed(failed.id, IOException(), failed.salts, "another place")
+        val heads = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
+        creator().fallBack(other, request(listOf(a), Fixed.DAYS_7))
+        assertEquals(heads + 2, rig.server.requests.count { it.headers["range"] == "bytes=0-23" })
+        creator().fallBack(failed, request(listOf(a, b), Fixed.DAYS_7))
+        assertEquals("b alone", heads + 4, rig.server.requests.count { it.headers["range"] == "bytes=0-23" })
+    }
+
+    @Test
     fun whatTheSheetCannotAskIsRefusedBeforeAnyRequest() {
         val a = ShareKit.put(rig, 1)
         val before = rig.server.requests.size
@@ -296,6 +368,10 @@ class ShareCreatorTest {
             "no end in tier 1" to { creator().create(request(listOf(a), Fixed.NEVER)) },
             "30 days in tier 1" to { creator().create(request(listOf(a), Fixed.DAYS_30)) },
             "tier 2 without a service" to { creator(service = null).create(request(listOf(a), tier = ShareTier.SERVICE)) },
+            "a viewer typed, not checked (tier 2)" to { creator().create(ShareRequest(listOf(a.entry), Fixed.DAY_1, ShareTier.SERVICE, "https://Viewer.example/")) },
+            "a viewer typed, not checked (tier 1)" to { creator().create(ShareRequest(listOf(a.entry), Fixed.DAY_1, ShareTier.PRESIGNED, "viewer.example")) },
+            "a title over its cap" to { creator().create(ShareRequest(listOf(a.entry), Fixed.DAY_1, ShareTier.SERVICE, viewer, "t".repeat(ShareManifest.MAX_TITLE + 1))) },
+            "a folder prefix without its slash" to { creator(prefix = "phone").create(request(listOf(a))) },
         )) {
             try {
                 block()
@@ -304,6 +380,7 @@ class ShareCreatorTest {
             }
         }
         assertEquals(before, rig.server.requests.size)
+        assertTrue("nothing registered", registrar.made.isEmpty())
         failed(OpenWhy.NEEDS_METERED) { creator(rig.reader(link = { Link.METERED })).create(request(listOf(a))) }
         failed(OpenWhy.OFFLINE) { creator(rig.reader(link = { Link.NONE })).create(request(listOf(a))) }
         assertEquals("nothing is asked on mobile data without the tap", before, rig.server.requests.size)

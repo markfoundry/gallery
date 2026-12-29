@@ -12,14 +12,18 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
+/** The list of links is there and cannot be read: nothing is added to it (it is kept for the owner to decide). */
+class ShareListUnreadable : IOException("the list of links cannot be read")
+
 /**
  * The phone's list of the links it made (`no_backup/cloud-shares.json`, docs/WEB_SHARING.md section 7): one file **sealed** with a key made from the master
  * key, `HKDF(M, 32 zero bytes, "gcb1/shares")`, and stamped for its destination ([CloudKeys.stamp]) in the authenticated data, as the index journal is, so it
  * holds nothing readable and another repository's or place's list is not read as this one's. It is put in place whole: written beside, made durable, renamed
  * over, so a kill leaves the old list or the new one. Per link it keeps what [ShareRecord] holds, never a file name.
  *
- * A file that is there and does not open (another repository's, or damaged) reads as an empty list, [unreadable] says so, and it is replaced at the next write.
- * [sync] makes a write durable (a test interrupts it there).
+ * A file that is there and does not open (another repository's, or damaged) is **never written over**: [unreadable] says so, [all] is empty, [liveCount] is
+ * not known, [add] refuses ([ShareListUnreadable]), and only [startOver] (the owner's choice) removes it. [sync] makes a write durable (a test interrupts
+ * it there). One instance a file: the list is read once and kept, under this instance's lock.
  */
 class ShareList(
     private val file: File,
@@ -32,22 +36,32 @@ class ShareList(
 
     private var damaged = false
 
-    /** The file is there and does not open: what it held cannot be shown (the next write replaces it). */
+    /** The file is there and does not open: what it held cannot be shown, and nothing is added to it until [startOver]. */
     @Synchronized
     fun unreadable(): Boolean = loaded().let { damaged }
 
     @Synchronized
     fun all(): List<ShareRecord> = loaded().toList()
 
-    /** Links that still work at [nowMs]: what "Stop using this bucket" counts first. */
+    /** Links that still work at [nowMs]: what "Stop using this bucket" counts first. Null when the list cannot be read (not known, never 0). */
     @Synchronized
-    fun liveCount(nowMs: Long): Int = loaded().count { it.state(nowMs) == ShareState.LIVE }
+    fun liveCount(nowMs: Long): Int? = loaded().takeUnless { damaged }?.count { it.state(nowMs) == ShareState.LIVE }
 
+    /** Adds [record]; [ShareListUnreadable] when the file there cannot be read, which is kept as it is. */
     @Synchronized
     fun add(record: ShareRecord) {
         val list = loaded()
+        if (damaged) throw ShareListUnreadable()
         require(list.none { it.id == record.id }) { "that link is in the list" }
         save(list + record)
+    }
+
+    /** Removes the file, read or not (the owner chose to start a new list): the links it held are no longer listed, and keep working until they end. */
+    @Synchronized
+    fun startOver() {
+        if (file.exists() && !file.delete()) throw IOException("could not remove the list of links")
+        records = ArrayList()
+        damaged = false
     }
 
     /** The owner cancelled [id] (tier 2): it stays in the list as cancelled. False when it is not there or is a tier 1 link (which cannot be cancelled). */
@@ -125,7 +139,7 @@ class ShareList(
             "links",
             JSONArray(
                 list.map { r ->
-                    JSONObject().put("id", r.id.hex).put("s", ShareText.b64(r.s())).put("tier", r.tier.number).put("c", r.createdMs).put("e", r.endMs)
+                    JSONObject().put("id", r.id.hex).put("s", r.s().let { c -> try { ShareText.b64(c) } finally { c.fill(0) } }).put("tier", r.tier.number).put("c", r.createdMs).put("e", r.endMs)
                         .put("photos", r.photos).put("videos", r.videos).put("link", r.link).put("cancelled", r.cancelled)
                         .also { o -> r.serviceHost?.let { o.put("host", it) } }
                 },
@@ -139,23 +153,34 @@ class ShareList(
             val links = o.opt("links") as? JSONArray ?: return null
             (0 until links.length()).mapTo(ArrayList()) { i ->
                 val r = links.opt(i) as? JSONObject ?: return null
-                ShareRecord(
-                    id = ShareId.parse(r.opt("id") as? String ?: return null) ?: return null,
-                    s = ShareText.key(r.opt("s") as? String ?: return null) ?: return null,
-                    tier = ShareTier.of(r.opt("tier") as? Int ?: return null) ?: return null,
-                    createdMs = r.whole("c") ?: return null,
-                    endMs = r.whole("e") ?: return null,
-                    photos = r.opt("photos") as? Int ?: return null,
-                    videos = r.opt("videos") as? Int ?: return null,
-                    link = r.opt("link") as? String ?: return null,
-                    serviceHost = r.opt("host") as? String,
-                    cancelled = r.opt("cancelled") as? Boolean ?: return null,
-                )
+                val s = ShareText.key(r.opt("s") as? String ?: return null) ?: return null
+                try {
+                    record(r, s) ?: return null
+                } finally {
+                    // The record keeps its own copy.
+                    s.fill(0)
+                }
             }
         } catch (_: JSONException) {
             null
         } catch (_: IllegalArgumentException) {
             null
+        }
+
+        /** One link of an opened list, or null when a field is missing or of another type. */
+        private fun record(r: JSONObject, s: ByteArray): ShareRecord? {
+            return ShareRecord(
+                id = ShareId.parse(r.opt("id") as? String ?: return null) ?: return null,
+                s = s,
+                tier = ShareTier.of(r.opt("tier") as? Int ?: return null) ?: return null,
+                createdMs = r.whole("c") ?: return null,
+                endMs = r.whole("e") ?: return null,
+                photos = r.opt("photos") as? Int ?: return null,
+                videos = r.opt("videos") as? Int ?: return null,
+                link = r.opt("link") as? String ?: return null,
+                serviceHost = r.opt("host") as? String,
+                cancelled = r.opt("cancelled") as? Boolean ?: return null,
+            )
         }
 
         private fun JSONObject.whole(key: String): Long? = when (val x = opt(key)) {
