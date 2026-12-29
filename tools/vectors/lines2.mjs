@@ -1,5 +1,5 @@
 // A reference of the format 2 rules (docs/CLOUD_DELETE.md sections 3.2 to 3.7, 4 and 6.1) that checks every case of
-// vectors/lines2: lines.json, merge.json, writes.json, markers.json, purge.json, and repo-format2.json against vectors/repo. Node only, no
+// vectors/lines2: lines.json, merge.json, writes.json, markers.json, purge.json, putback.json, and repo-format2.json against vectors/repo. Node only, no
 // packages. The strict JSON, UTF-8, line splitting and the sealed objects come from the viewer's version 1 readers
 // (web/viewer/lib), which these rules build on; this file checks the format 2 rules, not that layer. Exits 1 when any case fails.
 //
@@ -160,14 +160,15 @@ export function writeOf(c) {
   if (c.action === 'eraseNow') {
     if (x.state === 'live') return { skip: 'putBackElsewhere' };
     if (!same(x.tombstone, c.seen)) return { skip: 'changed' };
-    if (x.state === 'due') return { skip: 'alreadyDue' };
+    if (x.state === 'due' && c.kept !== true) return { skip: 'alreadyDue' };
     const at = tombstoneAt(max(clock, x.tombstone.at + 1n));
     return at === null ? { skip: 'atMax' } : tombstone(at, at);
   }
   if (c.action === 'putBack') {
     if (x.state === 'live') return { skip: 'alreadyLive' };
     if (!same(x.tombstone, c.seen)) return { skip: 'changed' };
-    if (x.state === 'due' && c.kept !== true) return { skip: 'notHeld' };
+    // A due id is put back during the day the purge waits (no purge can have started on it), and after that only when this phone's purge kept it.
+    if (x.state === 'due' && clock - x.tombstone.pa >= DAY && c.kept !== true) return { skip: 'notHeld' };
     if (!x.entry) return { skip: 'noEntry' };
     const at = entryAt(max(clock, x.tombstone.at + 1n));
     if (at === null) return { skip: 'atMax' };
@@ -199,16 +200,20 @@ export function purgeOf(c) {
     const t = v.of.get(id).tombstone;
     const holds = (l) => l.verdict === 'tombstone' && l.id === id && l.at === t.at && l.pa === t.pa;
     const since = min(...read.filter((x) => !replaced.has(x.seq) && x.lines.some(holds)).map((x) => x.modified));
-    const listed = (name) => c.versions[name] ?? [];
+    // A version id "null" (S3 or MinIO without versions) is no version id.
+    const plain = (xs) => (xs ?? []).map((x) => (x.id === 'null' ? { ...x, id: null } : x));
+    const listed = (name) => plain(c.versions[name]);
+    // Times in whole seconds (a HEAD's Last-Modified has no milliseconds); equal is kept.
+    const late = (x) => !x.marker && BigInt(x.modified) / 1000n >= since / 1000n;
     const o = listed(`o/${id}`);
-    const th = (c.recheck ?? {})[`t/${id}`] ?? listed(`t/${id}`);
-    if ([...o, ...listed(`t/${id}`), ...th].some((x) => !x.marker && BigInt(x.modified) >= since)) {
+    const th = c.recheck?.[`t/${id}`] ? plain(c.recheck[`t/${id}`]) : listed(`t/${id}`);
+    if ([...o, ...listed(`t/${id}`), ...th].some(late)) {
       out.kept.push(id);
       continue;
     }
     for (const x of th) out.erase.push({ name: `t/${id}`, version: x.id });
-    const again = (c.relist ?? {})[`t/${id}`] ?? [];
-    if (again.some((x) => x.id === null || !th.some((y) => y.id === x.id))) {
+    const again = plain(c.relist?.[`t/${id}`]);
+    if (again.some((x) => !x.marker && (x.id === null || !th.some((y) => y.id === x.id)))) {
       out.kept.push(id);
       continue;
     }
@@ -216,6 +221,16 @@ export function purgeOf(c) {
     out.gone.push(id);
   }
   return out;
+}
+
+/** Section 5.2, step 4: what a put back does with its HEAD of `o/<id>` and `t/<id>`, before it writes and after its entry is written. */
+export function checkOf(c) {
+  const known = (status) => status === '200' || status === '404';
+  if (!known(c.o)) return 'retry';
+  if (c.o === '404') return c.left ? 'copyBack' : c.when === 'before' ? 'erased' : 'hide';
+  if (!known(c.t)) return 'retry';
+  if (c.t === '404') return 'emptyThumb';
+  return c.when === 'before' ? 'go' : 'done';
 }
 
 const SAYS = /["']gcb["']\s*[:=]>?\s*["']?\+?(\d{1,64})/;
@@ -353,6 +368,14 @@ async function checkRepo(file) {
   for (const w of file.why) compare('repo-format2.json', { name: w.line }, w.format2, classify(w.line).verdict);
   return 1;
 }
+function checkPutback(cases) {
+  const keys = ['name', 'when', 'o', 't', 'left', 'expect'];
+  each('putback.json', cases, (c) => {
+    if (!keysOk('putback.json', c, keys, keys)) return;
+    if (!['before', 'after'].includes(c.when) || typeof c.left !== 'boolean') fail('putback.json', c, 'when is before or after, left a boolean');
+    compare('putback.json', c, c.expect, { check: checkOf(c) });
+  });
+}
 
 async function main() {
   const files = [
@@ -361,6 +384,7 @@ async function main() {
     ['writes.json', (f) => (checkWrites(f.cases), f.cases.length)],
     ['markers.json', checkMarkers],
     ['purge.json', (f) => (checkPurge(f.cases), f.cases.length)],
+    ['putback.json', (f) => (checkPutback(f.cases), f.cases.length)],
     ['repo-format2.json', checkRepo],
   ];
   for (const [name, check] of files) {
