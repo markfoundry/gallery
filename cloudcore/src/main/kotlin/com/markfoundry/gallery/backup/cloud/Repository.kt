@@ -252,7 +252,7 @@ class Repository internal constructor(
          * Why nothing can start from [to], [consent] and the secrets [saved] that were loaded, or null, in this order: no destination, no consent, a
          * folder with one of the backup's own names in it, then secrets that are missing, kept for another place or a master key of zeros. Secrets
          * that cannot be opened are their own reason: no request was made, so no bucket refused anything. Transitional: public only while the app's
-         * screens' session and caches still load the secrets themselves, and internal with [CloudSecrets] in stage F. A host must not load the
+         * `CloudSession.cannotStart` (its debug harness's session) still loads the secrets itself, and internal with [CloudSecrets] in stage F. A host must not load the
          * secrets itself: [cannotStart] gives the same answer and wipes them.
          */
         fun whyNot(to: Destination?, consent: BucketConsent, saved: CloudSecrets.Saved?): CloudWhy? = when {

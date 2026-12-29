@@ -575,6 +575,23 @@ pinned by `RepoFilesTest`): a renamed one would leave a phone's key, journal or 
 `CloudSession.doors` (the policy of the saved host and bucket, a `BucketGateway`, a `JdkTransport`); a host without `cloudcore-jdk`
 implements `BucketDoor.send` itself and signs with `SigV4.sign`.
 
+**The library of a second host** (step 8 stage C). `Repository.library(LibraryHost)` is one visit of the cloud library and its viewer, a
+`LibraryVisit` (`backup/cloud/library/LibraryVisit.kt`, the app's `BucketLibrary` until step 8, its logic unchanged): the real `CloudLibrary`
+(`state`, `read`, `details`, `olderCopies`, `phonePlace`, `thumbs`, `originals`, `clearSaved`) and the share sheet's `ShareMaker`, with
+`screenStarted`, `screenStopped` and `end` for its session's life. `LibraryHost` (`backup/cloud/LibraryHost.kt`) is what a visit needs of the
+device besides `Host`: `link` (the network now), `phone` (its media library, a `PhoneSide`), `ledger` (what was backed up), `uriOf` (where a
+phone's file opens), `privateFolder` and `savedCap`, each read again when it is needed. Under it the package makes, from the host's folders,
+the session (`Repository.reader`: the run's reasons not to start in the run's order, a new door for each client, two tries a request, closed
+with its scope and wiped on a reason, on no door and on a throw), the saved list in `keep/cloud-library`, the thumbnails, saved copies and
+open originals under `cache` (`LibraryCaches`, the one place that makes them, so each measures the volume its files go to) and one look at
+the phone a session. The visit writes to `Host.log` under the tag `CloudLibrary`, as it did in the app. The caches have four calls of their
+own, for screens with no visit: `savedCopies(cap)` (the counts of the destination in use, `SavedCopies`; another key's copies go),
+`sweepSaved(cap)` after a new cap, `sweepOpen(cap)` at start and when the host comes back to the front (the host runs it on a thread of its
+own, one at a time), and `clearSavedCopies()`. All of it blocks or suspends as `CloudLibrary` says; nothing is a platform type.
+`Repository.libraryParts(LibraryHost)` and `Repository.reader` are public only for the app's debug harness and the app's own delegation
+(internal in stage F). The app gives `phoneLibraryHost` (`ui/cloudlib/PhoneLibrary.kt`) and keeps the cap setting (`CloudCaches.setCapBytes`,
+which writes `cloud.json`), the foreground sweep trigger and Stop using.
+
 ## 11. Limits of version 1, and what is phase 2
 
 - No delete from the bucket. The browser and restore are phase 2 (section 13).
@@ -690,7 +707,7 @@ confirm.
 
 ### 13.1 What was built
 
-- **A read-only session** (`library/CloudReader.kt`, made by `CloudSession.reader` for the screens and by `Repository`'s `contentsFor` for a backup
+- **A read-only session** (`library/CloudReader.kt`, made by `Repository.reader` for the screens and the restore (the app's `CloudSession.reader` calls it) and by `Repository`'s `contentsFor` for a backup
   run's list of what the bucket holds (13.14), both through the app's `CloudSession.doors`, the one place that builds a `BucketGateway`): the saved choices,
   secrets and the v1 reasons not to start, the consent read again before every request, **two tries per request** (`INTERACTIVE_TRIES`: one wait of
   a second or the bucket's `Retry-After`), the repository check once a session (`repo.json` newer than 1 refuses; `k` must open to this phone's
@@ -698,7 +715,7 @@ confirm.
   scope ends.
 - **Originals in chunks** (`library/CloudChunks.kt`): the 2,088-byte head once per file (its authenticated size must be the list's), then windows of
   whole chunks per ranged `GET`, each opened with its own counter and the last flag; only a `206` with exactly the `Content-Range` asked is read.
-- **Caches** (`library/CloudCaches.kt`): sealed thumbnails in `cache/cloud-thumbs` (64 MB, least recently seen out first, nothing new under 1 GB
+- **Caches** (the package's `LibraryCaches.kt` under `Host.cache` since step 8; the app's `library/CloudCaches.kt` keeps the cap, the sweep trigger and Stop using): sealed thumbnails in `cache/cloud-thumbs` (64 MB, least recently seen out first, nothing new under 1 GB
   free), what is open now decrypted in `cache/cloud-open` (deleted on close, swept on a thread at app start, removed by Stop using). Both are
   measured against the free space of the cache folder's volume. The library's saved list is `no_backup/cloud-library` (the index's segment cache).
 - **The restore** (`restore/`): a durable queue (`no_backup/cloud-restore.json`: object ids, steps, the hidden row's address and the bytes written,
@@ -820,8 +837,8 @@ whether the stale notification after a rerun happens on a phone, and whether the
 
 What wave 4 added on top of 13.1 to 13.5, and what it checked.
 
-- **The real library** (`ui/cloudlib/BucketLibrary.kt`): one visit of the Cloud library (its list and its viewer) over a session of
-  `CloudSession.reader`, with the index (`LibraryIndex` over the segment cache in `no_backup/cloud-library`, private folders read now), the
+- **The real library** (`backup/cloud/library/LibraryVisit.kt` in the package since step 8; the app's `BucketLibrary` before): one visit of the Cloud library (its list and its viewer) over a session of
+  `Repository.reader`, with the index (`LibraryIndex` over the segment cache in `no_backup/cloud-library`, private folders read now), the
   thumbnails (`ThumbStore`) and the originals (`CloudOriginals`). The session is closed when no screen of the visit is started (its keys are
   wiped) and opened again at the next need; the visit ends with the library's back stack entry. A second visit shows the saved list at once and
   then checks the bucket; a list checked less than a minute ago is not listed again when a screen comes back. The index's states map as the index
@@ -1094,12 +1111,12 @@ a video plays from memory and from the sealed copies, and needs no free space to
 - A private folder's file is its own copy like any other: the screens keep a private tile and page covered whatever the source, and the engine
   hands over only an address, never a picture.
 
-**Wiring** (`library/CloudCaches.kt`, `CloudStores`)
+**Wiring** (the package's `LibraryCaches.kt` behind `Repository.libraryParts` since step 8; the app's `library/CloudCaches.kt` and `CloudStores` before)
 
-- `CloudCaches.originals(context, reader, sizeOf)`, as the screens call it, hands the session's `CloudOriginals` the store of its stamp
+- A visit's `originals(reader, sizeOf)` hands the session's `CloudOriginals` the store of its stamp
   (`SealedStore.of`: one per stamp per process, so every screen and video shares what is open and what is kept) and the phone's copies;
-  `thumbs(context, reader, takenOf)` the same phone's copies and the rows' dates (none until the screens pass them). One `SessionPhone` a session,
-  made at the first question and holding the session only weakly, for the copies and, through `CloudCaches.localMatch`, for the library's marks and
+  `thumbs(reader, takenOf)` the same phone's copies and the rows' dates (none until the screens pass them). One `SessionPhone` a session,
+  made at the first question and holding the session only weakly, for the copies and, through the parts' `match`, for the library's marks and
   Info: one look at the ledger and then the library (a broken ledger fails before the library is read), every file's id and the copies' and marks'
   maps made on the reading thread. Only the very first look is waited for, and one that failed is not asked again for 20 seconds: the questions
   meanwhile answer at once, not known. Once it is 20 seconds old (`SessionPhone.FRESH_MS`, on a clock that only goes forward) a question still
@@ -1710,7 +1727,7 @@ section records what was built, what the JVM tests check and what was not seen.
   switch lets the phone write a share link's file.
 
 **Core changes (additive).** `ShareCreator.create` and `fallBack` take a `progress(done, total)` before `stop`, fed by `ShareHeaders.read`'s
-count; `ShareTools` (the session's manifest writer and signing) is made by `CloudSession.reader` from the same secrets, so a link never reads
+count; `ShareTools` (the session's manifest writer and signing) is made by `Repository.reader` from the same secrets, so a link never reads
 the key again. `feat/share-core` (13.12's review round) is merged in: its `ShareCreator` and `ShareHeaders` whole, `ShareList.liveCount` null
 for a list that cannot be read, `add` refusing one, `startOver`, and the creator checking every argument first.
 
