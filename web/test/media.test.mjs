@@ -223,3 +223,13 @@ test('Lock forgets every address the worker could be asked for, stops the keep-a
     mock.timers.reset();
   }
 });
+
+test('controlled says whether the worker is in charge of this page right now', async () => {
+  const media = await fresh('controlled');
+  Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true });
+  assert.equal(media.controlled(), false);
+  fakeWorker({ controlled: false });
+  assert.equal(media.controlled(), false);
+  fakeWorker({ controlled: true });
+  assert.equal(media.controlled(), true);
+});

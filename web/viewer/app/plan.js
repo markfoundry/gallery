@@ -23,3 +23,6 @@ export function planDownload({ size, worker }) {
 
 /** What to do when the worker's way failed (a hard reload bypasses the worker): the Blob way when the file fits, else `'too-big'`. */
 export const planAfterFailure = ({ size }) => (size <= BLOB_LIMIT ? 'blob' : 'too-big');
+
+/** Whether showing the file may need the worker at all: a photo that fits is always a Blob, so it never waits for one. */
+export const needsWorker = ({ kind, size }) => kind === 'video' || (kind === 'image' && size > BLOB_LIMIT);

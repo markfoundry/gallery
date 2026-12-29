@@ -56,3 +56,19 @@ test('touch targets are at least 44 px, form fields do not make a phone zoom, an
   assert.match(css, /\.sq \{[^}]*aspect-ratio: 1/);
   assert.match(css, /\.skeleton \{[^}]*animation: shimmer/);
 });
+
+test('a tile\'s caption never squeezes its Download, its row is made by the stylesheet (smaller on a phone), and the lightbox frame has the shape of the file', () => {
+  assert.match(css, /\.tile-line \.btn-quiet \{ flex-shrink: 0; \}/, 'the button keeps its size');
+  assert.match(css, /\.tile-name \{[^}]*flex: 1; min-width: 0;[^}]*text-overflow: ellipsis/, 'the name is what gives way, with an ellipsis');
+  assert.match(css, /\.tile \{[^}]*min-width: 128px;[^}]*flex-grow: calc\(var\(--r[^)]*\) \* 100\); flex-basis: calc\(var\(--r[^)]*\) \* var\(--row\)\)/);
+  assert.match(css, /--row: 160px/);
+  assert.match(css, /@media \(max-width: 560px\) \{ :root \{ --row: 100px; \}/, 'two or three tiles a row on a phone');
+  assert.match(css, /@container \(max-width: 170px\) \{[^}]*\.word \{ display: none;/, 'a narrow tile shows an arrow instead of the word');
+  assert.match(css, /\.lb-frame \{[^}]*aspect-ratio: var\(--ar\); width: min\(100cqw, calc\(100cqh \* var\(--ar\)\), calc\(var\(--w\) \* 1px\)\)/);
+  assert.match(css, /\.lb-img, \.lb-video \{[^}]*width: 100%; height: 100%; object-fit: contain/, 'what is shown fills the frame');
+  const shade = Number(/--shade: rgba\(\d+, \d+, \d+, ([0-9.]+)\)/.exec(css)[1]);
+  assert.ok(shade >= 0.98, 'the backdrop hides the page behind it');
+  assert.ok(Number(/prefers-color-scheme: dark\)[^}]*--shade: rgba\(\d+, \d+, \d+, ([0-9.]+)\)/.exec(css)[1]) >= 0.98);
+  assert.doesNotMatch(css, /\.lb-skeleton \{[^}]*opacity/, 'the loading box is dark, not a faded light one');
+  assert.match(css, /\.lb-detail \{(?![^}]*white-space: pre)/, 'the caption is not set in pre');
+});

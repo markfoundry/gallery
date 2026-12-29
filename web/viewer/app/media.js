@@ -61,6 +61,9 @@ export function reset() {
   registry.reset();
 }
 
+/** Whether this page is controlled by the worker right now (a video address that goes to the worker is answered). */
+export const controlled = () => Boolean(globalThis.navigator?.serviceWorker?.controller);
+
 /** A keep-alive every 20 seconds while a stream is open (an idle worker is stopped by the browser); gives the function that ends it. */
 function holdAlive() {
   streams++;

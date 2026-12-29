@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { itemsOf } from '../viewer/app/items.js';
 import { CANCELLED, makeLoader } from '../viewer/app/loader.js';
 import { makeThumbs } from '../viewer/app/thumbs.js';
-import { BLOB_LIMIT, planAfterFailure, planDownload, planView } from '../viewer/app/plan.js';
+import { BLOB_LIMIT, needsWorker, planAfterFailure, planDownload, planView } from '../viewer/app/plan.js';
 import { layout, tiles, visible } from '../viewer/app/vlist.js';
 import { countWords, describeEnd, formatSize, GONE, KNOWN, monthLabel, say } from '../viewer/app/words.js';
 
@@ -68,6 +68,10 @@ test('a date that cannot be shown reads as no date: words, the list and its layo
   assert.deepEqual(items.map((i) => i.kind), ['image', 'video', 'image', 'image', 'other', 'image']);
   const labels = layout(items, 360, { locale: 'en-GB', zone: 'UTC' }).rows.filter((r) => r.kind === 'header').map((r) => r.label);
   assert.deepEqual(labels, ['December 2026', 'No date'], 'one run of undated files, not one per file');
+});
+
+test('only a video, or a photo past the Blob limit, ever waits for the worker; a file that is not shown here does not', () => {
+  assert.deepEqual([{ kind: 'image', size: 5 }, { kind: 'image', size: BLOB_LIMIT }, { kind: 'image', size: BLOB_LIMIT + 1 }, { kind: 'video', size: 5 }, { kind: 'other', size: 5 * BLOB_LIMIT }].map(needsWorker), [false, false, true, true, false]);
 });
 
 test('showing and saving: a photo is a Blob, a video streams or (up to 200 MB) is a Blob, a type not allowed is download only', () => {

@@ -3,11 +3,7 @@
 
 import { CANCELLED } from './loader.js';
 import { h } from './dom.js';
-
-/** The width over height of an item, 4 to 3 when the manifest does not say. */
-export const ratioOf = (item) => (item.width > 0 && item.height > 0 ? Math.min(4, Math.max(0.25, item.width / item.height)) : 4 / 3);
-
-const label = (item) => (item.kind === 'video' ? 'Video' : item.kind === 'image' ? 'Photo' : (item.name.split('.').pop() ?? 'File').slice(0, 5).toUpperCase());
+import { kindLabel, ratioOf } from './shape.js';
 
 /**
  * Builds the tiles of `items` in a list. `open(index)` runs when a tile is chosen, `save(item)` when its Download is, `thumbs` is from
@@ -38,7 +34,7 @@ export function buildGrid({ items, thumbs, open, save, want = () => {} }) {
           jobs.delete(id);
           const holder = tile.querySelector('.tile-pic');
           holder.classList.remove('skeleton');
-          holder.append(h('span', { class: 'tile-kind' }, label(byId.get(id))));
+          holder.append(h('span', { class: 'tile-kind' }, kindLabel(byId.get(id))));
         });
       } else if (!entry.isIntersecting && jobs.has(id)) {
         jobs.get(id).cancel();
@@ -49,14 +45,14 @@ export function buildGrid({ items, thumbs, open, save, want = () => {} }) {
 
   items.forEach((item, index) => {
     const ratio = ratioOf(item);
-    const pic = h('span', { class: `tile-pic${item.hasThumb ? ' skeleton' : ''}` }, item.hasThumb ? null : h('span', { class: 'tile-kind' }, label(item)));
+    const pic = h('span', { class: `tile-pic${item.hasThumb ? ' skeleton' : ''}` }, item.hasThumb ? null : h('span', { class: 'tile-kind' }, kindLabel(item)));
     pic.style.aspectRatio = String(ratio);
     const tile = h('li', { class: `tile tile-${item.kind}`, 'data-id': item.id, 'data-thumb': item.hasThumb ? '1' : null },
       h('button', { type: 'button', class: 'tile-open', 'aria-label': `Open ${item.name}`, 'data-testid': 'share-tile-open-btn', onclick: () => open(index) }, pic),
       h('div', { class: 'tile-line' }, h('span', { class: 'tile-name', title: item.name }, item.name),
-        h('button', { type: 'button', class: 'btn-quiet', 'aria-label': `Download ${item.name}`, 'data-testid': 'share-tile-download-btn', onclick: () => save(item) }, 'Download')));
-    tile.style.flexGrow = String(Math.round(ratio * 100));
-    tile.style.flexBasis = `${Math.round(ratio * 160)}px`;
+        h('button', { type: 'button', class: 'btn-quiet', 'aria-label': `Download ${item.name}`, 'data-testid': 'share-tile-download-btn', onclick: () => save(item) }, h('span', { class: 'word' }, 'Download'))));
+    // The row's shape comes from the stylesheet (a bigger basis on a wide screen, a smaller one on a phone): the tile only says its ratio.
+    tile.style.setProperty('--r', String(ratio));
     list.append(tile);
     watcher.observe(tile);
   });

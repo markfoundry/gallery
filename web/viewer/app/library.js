@@ -79,7 +79,7 @@ function browse(root, lib, back, win) {
   const source = { original: (id) => lib.original(lib.entries.find((e) => e.id === id)) };
   const list = buildLibraryList({
     items, thumbs, revealed, win,
-    open: (index) => openLightbox({ items, index, source, thumbs, media, behind: root, shown: (item) => !item.private || revealed.has(item.id) }),
+    open: (index) => openLightbox({ items, index, source, thumbs, media, behind: root, shown: (item) => !item.private || revealed.has(item.id), reveal: (item) => list.reveal(item.id) }),
   });
   const lock = () => {
     list.stop();

@@ -53,7 +53,7 @@ for (const tier of [1, 2]) {
     assert.match(all(root, 'share-meta')[0].textContent, /^3 files\. Works until /);
     const tiles = all(root, 'tile');
     assert.deepEqual(tiles.map((t) => t.find((e) => e.classList.contains('tile-name'))[0].textContent), ['beach.jpg', 'clip.mov', 'notes.pdf']);
-    assert.deepEqual(tiles.map((t) => t.style.flexGrow), ['133', '56', '133']);
+    assert.deepEqual(tiles.map((t) => t.style['--r']), [String(4000 / 3000), String(1080 / 1920), String(4 / 3)], 'a tile says its shape, and the stylesheet makes the row');
     assert.equal(tiles[0].find((e) => e.classList.contains('tile-pic'))[0].style.aspectRatio, String(4000 / 3000), 'the room is kept from w and h');
     assert.equal(tiles[0].find((e) => e.tagName === 'IMG').length, 1, 'a thumbnail arrived');
     assert.equal(tiles[1].find((e) => e.tagName === 'IMG').length, 1);
@@ -325,4 +325,33 @@ test('library list: a private tile is blurred until it is tapped, the first tap 
   jobs[0].finish('blob:x');
   await settle(2);
   assert.equal(tiles[0].find((e) => e.tagName === 'IMG')[0].getAttribute('src'), 'blob:x');
+});
+
+test('library list: the lightbox can show a private tile (it is un-blurred at once, and stays so when the row is drawn again); a file with no picture shows its kind, and a video has the play mark', async () => {
+  const { list, opened, revealed, scrollTo } = listWorld(40);
+  list.relayout();
+  await settle(3);
+  const tile = (n) => all(list.element, 'library-tile-open-btn')[n];
+  assert.equal(tile(1).classList.contains('is-private'), true);
+  list.reveal('i1');
+  assert.deepEqual([tile(1).classList.contains('is-private'), tile(1).getAttribute('aria-label'), [...revealed]], [false, 'Open f1.jpg', ['i1']]);
+  tile(1).click();
+  assert.deepEqual(opened, [1], 'one tap opens it: it was shown from the lightbox');
+  await scrollTo(30_000);
+  await scrollTo(0);
+  assert.equal(tile(1).classList.contains('is-private'), false, 'still shown when the row comes back');
+  list.reveal('not-an-id');
+  list.stop();
+  list.reveal('i1');
+  const kinds = listWorld(3, { hasThumb: false, kind: 'video', name: 'clip.mp4' });
+  kinds.list.relayout();
+  await settle(3);
+  const first = all(kinds.list.element, 'library-tile-open-btn')[0];
+  assert.equal(first.find((e) => e.classList.contains('tile-kind'))[0].textContent, 'Video');
+  assert.equal(first.classList.contains('sq-video'), true, 'the play mark is drawn for a video');
+  const doc3 = listWorld(3, { hasThumb: false, kind: 'other', name: 'notes.pdf' });
+  doc3.list.relayout();
+  await settle(3);
+  const pdf = all(doc3.list.element, 'library-tile-open-btn')[0];
+  assert.deepEqual([pdf.find((e) => e.classList.contains('tile-kind'))[0].textContent, pdf.classList.contains('sq-video')], ['PDF', false]);
 });

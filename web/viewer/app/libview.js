@@ -3,27 +3,36 @@
 
 import { CANCELLED } from './loader.js';
 import { h } from './dom.js';
+import { kindLabel } from './shape.js';
 import { layout, visible } from './vlist.js';
 
 /**
- * The list of `items` (newest first; each `{ id, name, takenMs, hasThumb, private }`): `{ element, relayout(), stop() }`. `open(index)` runs when a
- * tile is chosen; `revealed` is the set of private ids tapped so far; `thumbs` is from `makeThumbs`. `win` is the window (scrolling and size).
+ * The list of `items` (newest first; each `{ id, name, kind, takenMs, hasThumb, private }`): `{ element, relayout(), reveal(id), stop() }`. `open(index)`
+ * runs when a tile is chosen; `revealed` is the set of private ids shown so far (a tap, or `reveal(id)` from the lightbox); `thumbs` is from
+ * `makeThumbs`. `win` is the window (scrolling and size). A file with no picture of its own shows its kind, and a video has the play mark.
  */
 export function buildLibraryList({ items, thumbs, open, revealed, win = globalThis }) {
   const element = h('div', { class: 'vl', 'data-testid': 'library-list' });
   const shown = new Map();
+  const drawn = new Map();
   let plan = null;
   let queued = false;
 
+  const unveil = (button, item) => {
+    button.classList.remove('is-private');
+    button.setAttribute('aria-label', `Open ${item.name}`);
+  };
+
   function tile(index) {
     const item = items[index];
-    const cover = h('span', { class: `sq${item.hasThumb ? ' skeleton' : ''}` });
-    const button = h('button', { type: 'button', class: `sq-btn${item.private && !revealed.has(item.id) ? ' is-private' : ''}`, 'aria-label': item.private && !revealed.has(item.id) ? 'Private item, tap to show' : `Open ${item.name}`, 'data-testid': 'library-tile-open-btn' }, cover);
+    const cover = h('span', { class: `sq${item.hasThumb ? ' skeleton' : ''}` }, item.hasThumb ? null : h('span', { class: 'tile-kind' }, kindLabel(item)));
+    const hidden = item.private && !revealed.has(item.id);
+    const button = h('button', { type: 'button', class: `sq-btn${item.kind === 'video' ? ' sq-video' : ''}${hidden ? ' is-private' : ''}`, 'aria-label': hidden ? 'Private item, tap to show' : `Open ${item.name}`, 'data-testid': 'library-tile-open-btn' }, cover);
+    drawn.set(item.id, { button, item });
     button.addEventListener('click', () => {
       if (item.private && !revealed.has(item.id)) {
         revealed.add(item.id);
-        button.classList.remove('is-private');
-        button.setAttribute('aria-label', `Open ${item.name}`);
+        unveil(button, item);
       } else open(index);
     });
     const job = item.hasThumb ? thumbs.load(item.id) : null;
@@ -32,7 +41,7 @@ export function buildLibraryList({ items, thumbs, open, revealed, win = globalTh
       cover.classList.remove('skeleton');
       if (url) cover.append(h('img', { src: url, alt: '', decoding: 'async' }));
     }, () => cover.classList.remove('skeleton'));
-    return { button, job };
+    return { button, job, id: item.id };
   }
 
   function row(r) {
@@ -41,17 +50,25 @@ export function buildLibraryList({ items, thumbs, open, revealed, win = globalTh
     el.style.height = `${r.height}px`;
     if (r.kind === 'header') {
       el.append(h('h2', {}, r.label));
-      return { el, jobs: [] };
+      return { el, jobs: [], ids: [] };
     }
     el.style.gridTemplateColumns = `repeat(${plan.columns}, ${plan.size}px)`;
     el.style.gap = `${plan.gap}px`;
     const jobs = [];
+    const ids = [];
     for (let i = r.from; i < r.to; i++) {
       const t = tile(i);
       jobs.push(t.job);
+      ids.push(t.id);
       el.append(t.button);
     }
-    return { el, jobs };
+    return { el, jobs, ids };
+  }
+
+  function letGo(r) {
+    for (const job of r.jobs) job?.cancel();
+    for (const id of r.ids) drawn.delete(id);
+    r.el.remove();
   }
 
   function draw() {
@@ -61,8 +78,7 @@ export function buildLibraryList({ items, thumbs, open, revealed, win = globalTh
     const [a, b] = visible(plan.rows, top, win.innerHeight);
     for (const [n, r] of shown) {
       if (n < a || n >= b) {
-        for (const job of r.jobs) job?.cancel();
-        r.el.remove();
+        letGo(r);
         shown.delete(n);
       }
     }
@@ -82,10 +98,7 @@ export function buildLibraryList({ items, thumbs, open, revealed, win = globalTh
   };
 
   function relayout() {
-    for (const r of shown.values()) {
-      for (const job of r.jobs) job?.cancel();
-      r.el.remove();
-    }
+    for (const r of shown.values()) letGo(r);
     shown.clear();
     plan = layout(items, Math.max(1, element.clientWidth || win.innerWidth - 32));
     element.style.height = `${plan.height}px`;
@@ -97,10 +110,15 @@ export function buildLibraryList({ items, thumbs, open, revealed, win = globalTh
   return {
     element,
     relayout,
+    reveal(id) {
+      revealed.add(id);
+      const tile = drawn.get(id);
+      if (tile) unveil(tile.button, tile.item);
+    },
     stop() {
       win.removeEventListener('scroll', schedule);
       win.removeEventListener('resize', relayout);
-      for (const r of shown.values()) for (const job of r.jobs) job?.cancel();
+      for (const r of shown.values()) letGo(r);
       shown.clear();
       element.replaceChildren();
     },

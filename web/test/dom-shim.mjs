@@ -55,11 +55,13 @@ class Text extends Node_ {
 }
 
 export class Element extends Node_ {
+  static canDecode = () => true;
+
   constructor(tag) {
     super();
     this.tagName = tag.toUpperCase();
     this.attrs = new Map();
-    this.style = {};
+    this.style = { setProperty(name, value) { this[name] = value; } };
     this.className = '';
     this.disabled = false;
     this.inert = false;
@@ -89,8 +91,9 @@ export class Element extends Node_ {
     if (this.tagName === 'A') document.downloads.push({ download: this.download, href: this.href });
     this.dispatch('click');
   }
+  /** Whether a picture can be drawn: a test can say that one cannot (`Element.canDecode = (el) => ...`), as a HEIC outside Safari. */
   decode() {
-    return Promise.resolve();
+    return Element.canDecode(this) ? Promise.resolve() : Promise.reject(new Error('cannot decode'));
   }
   find(test, out = []) {
     for (const c of this.children) if (c instanceof Element) (test(c) && out.push(c), c.find(test, out));
