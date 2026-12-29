@@ -3,6 +3,7 @@ package com.markfoundry.gallery.ui.albums
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupConfig
 import com.markfoundry.gallery.domain.OrganizeFixtures.item
 import com.markfoundry.gallery.domain.PrivateFolders
@@ -232,7 +233,7 @@ class MergeTargetsTest {
         assertEquals(listOf(1L, 3L), facts.joining.map { it.id })
         assertEquals(1, facts.held)
         assertEquals(1, facts.inTrash)
-        assertFalse("an album of your own moves no file, so the backup is not told about", facts.backup)
+        assertEquals("an album of your own moves no file, so the backup is not told about", MergeBackup.NONE, facts.backup)
         assertEquals("Merge 1 photo and 1 video from Goa into Family?", AlbumText.mergeTitle(facts.joining, facts.from, facts.into))
         assertEquals(
             listOf("Goa goes away, and the photos stay where they are.", "1 is already in Family.", "1 item in Trash comes along too."),
@@ -299,27 +300,70 @@ class MergeTargetsTest {
     }
 
     @Test
-    fun aFolderMergeSaysWhenABackupStoresTheFilesAgainAndWhenCloudCopiesStayUnblurred() {
-        val from = folder("DCIM/Camera/")
-        val into = folder("Pictures/Trips/")
-        val none = MergeFacts.of(from, into, AlbumPrefs(), PrivateFolders(), emptyList(), own, BackupConfig())
-        assertEquals("no backup set up: nothing to say", 1, AlbumText.mergeLines(none).size)
-        val drive = MergeFacts.of(from, into, AlbumPrefs(), PrivateFolders(setOf(into.key)), emptyList(), own, BackupConfig(treeUri = "content://tree"))
+    fun cameraIntoAFolderTheBackupDoesNotTakeIsNotToldItIsStoredAgain() {
+        // Review 2, P2 2 (probe probeCameraBackedUpIntoAFolderThatIsNotIsNotToldItIsStoredAgain): the backup takes Camera only.
+        val facts = MergeFacts.of(folder("DCIM/Camera/"), folder("Pictures/Trips/"), AlbumPrefs(), PrivateFolders(), emptyList(), VirtualAlbums(), BackupConfig(treeUri = "content://tree"))
+        assertFalse(AlbumText.mergeLines(facts).any { "stores the moved files again" in it })
+    }
+
+    @Test
+    fun neitherFolderBackedUpSaysNothingAboutTheBackup() {
+        // Review 2, P2 2 (probe probeNeitherFolderBackedUpSaysNothingAboutTheBackup).
+        val facts = MergeFacts.of(folder("Pictures/Screenshots/"), folder("Pictures/Trips/"), AlbumPrefs(), PrivateFolders(), emptyList(), VirtualAlbums(), BackupConfig(cloudTarget = "bucket"))
+        assertEquals(listOf("The files move into Trips. There is no Undo for a move."), AlbumText.mergeLines(facts))
+    }
+
+    private fun backupLines(from: String, into: String, config: BackupConfig, blur: PrivateFolders = PrivateFolders()) =
+        AlbumText.mergeLines(MergeFacts.of(folder(from), folder(into), AlbumPrefs(), blur, emptyList(), own, config))
+
+    private val both = setOf("DCIM/Camera/", "Pictures/Trips/")
+
+    @Test
+    fun aFolderMergeSaysTheBackupStoresTheFilesAgainOnlyWhereItFilesByFolder() {
+        val again = listOf("The files move into Trips. There is no Undo for a move.", "Your backup follows folders, so it stores the moved files again.")
+        assertEquals("the cloud keys each file by its folder", again, backupLines("DCIM/Camera/", "Pictures/Trips/", BackupConfig(cloudTarget = "bucket", albums = both)))
         assertEquals(
-            "a drive keeps no blur flag, so only the backup line",
-            listOf("The files move into Trips. There is no Undo for a move.", "Your backup follows folders, so it stores the moved files again."),
-            AlbumText.mergeLines(drive),
+            "a drive like on this phone",
+            again,
+            backupLines("DCIM/Camera/", "Pictures/Trips/", BackupConfig(treeUri = "content://tree", albums = both, arrangement = BackupArrangement.MIRROR)),
         )
-        val cloud = MergeFacts.of(from, into, AlbumPrefs(), PrivateFolders(setOf(into.key)), emptyList(), own, BackupConfig(cloudTarget = "bucket"))
+        assertEquals(
+            "a drive by date finds the same bytes in the same month and stores nothing new",
+            1,
+            backupLines("DCIM/Camera/", "Pictures/Trips/", BackupConfig(treeUri = "content://tree", albums = both)).size,
+        )
+        assertEquals("folder keys are matched as the backup matches them", again, backupLines("DCIM/Camera/", "Pictures/Trips/", BackupConfig(cloudTarget = "bucket", albums = setOf("dcim/camera", "Pictures/Trips"))))
+    }
+
+    @Test
+    fun aFolderMergeOutOfABackedUpFolderSaysTheFilesStopBeingBackedUp() {
+        assertEquals(
+            listOf("The files move into Trips. There is no Undo for a move.", "Trips is not in your backup, so the moved files stop being backed up."),
+            backupLines("DCIM/Camera/", "Pictures/Trips/", BackupConfig(cloudTarget = "bucket")),
+        )
+    }
+
+    @Test
+    fun aFolderMergeSaysNothingAboutTheBackupWhenNeitherFolderIsTakenOrOnlyTheTargetIs() {
+        val plain = listOf("The files move into Camera. There is no Undo for a move.")
+        assertEquals("no backup set up", plain, backupLines("Pictures/Screenshots/", "DCIM/Camera/", BackupConfig(albums = both)))
+        assertEquals("only the target taken: backed up as any new files are", plain, backupLines("Pictures/Screenshots/", "DCIM/Camera/", BackupConfig(cloudTarget = "bucket")))
+    }
+
+    @Test
+    fun cloudCopiesStayUnblurredIsSaidOnlyWhenTheSourceHasCopiesInTheCloud() {
+        val blurTrips = PrivateFolders(setOf("Pictures/Trips/"))
         assertEquals(
             listOf(
                 "The files move into Trips. There is no Undo for a move.",
+                "Trips is not in your backup, so the moved files stop being backed up.",
                 "Copies already in your cloud backup stay unblurred.",
-                "Your backup follows folders, so it stores the moved files again.",
             ),
-            AlbumText.mergeLines(cloud),
+            backupLines("DCIM/Camera/", "Pictures/Trips/", BackupConfig(cloudTarget = "bucket"), blurTrips),
         )
-        val bothBlurred = MergeFacts.of(from, into, AlbumPrefs(), PrivateFolders(setOf(from.key, into.key)), emptyList(), own, BackupConfig(cloudTarget = "bucket"))
-        assertEquals(2, AlbumText.mergeLines(bothBlurred).size)
+        assertEquals("a drive keeps no blur flag", 2, backupLines("DCIM/Camera/", "Pictures/Trips/", BackupConfig(treeUri = "content://tree"), blurTrips).size)
+        assertEquals("a source never backed up has no copies", 1, backupLines("Pictures/Screenshots/", "Pictures/Trips/", BackupConfig(cloudTarget = "bucket"), blurTrips).size)
+        val bothBlurred = PrivateFolders(setOf("DCIM/Camera/", "Pictures/Trips/"))
+        assertEquals("both blurred: nothing about the blur", 2, backupLines("DCIM/Camera/", "Pictures/Trips/", BackupConfig(cloudTarget = "bucket"), bothBlurred).size)
     }
 }

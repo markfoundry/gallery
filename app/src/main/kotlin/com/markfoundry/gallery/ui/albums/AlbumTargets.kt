@@ -8,7 +8,9 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.BackupConfig
+import com.markfoundry.gallery.domain.BackupSelection
 import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.VirtualAlbums
@@ -123,8 +125,8 @@ data class FolderMove(val items: List<MediaItem>, val path: String, val gone: Al
  * title counts ([joining]: for an album of the user's own the photos new to the target, not ones it holds already
  * ([held]) or ones in Trash; for a folder its files now), which album is hidden or blurred, how many of the source's
  * photos are in Trash ([inTrash]: a folder's stay behind, an own album's come along) or, for an album of the user's own,
- * not on this phone now ([missing]; each member is counted once), and whether a backup is set up
- * ([backup], [cloud]: it follows folders, so a folder merge changes what it stores).
+ * not on this phone now ([missing]; each member is counted once), and what a folder merge does to the backup ([backup];
+ * [cloudCopies]: the source's files have copies in a cloud backup).
  */
 data class MergeFacts(
     val own: Boolean,
@@ -138,8 +140,8 @@ data class MergeFacts(
     val intoBlurred: Boolean = false,
     val inTrash: Int = 0,
     val missing: Int = 0,
-    val backup: Boolean = false,
-    val cloud: Boolean = false,
+    val backup: MergeBackup = MergeBackup.NONE,
+    val cloudCopies: Boolean = false,
 ) {
     companion object {
         /** [source] and [target] as they are now, [albums] the user's own, [trashed] the Trash, [backup] the backup's settings. */
@@ -154,7 +156,21 @@ data class MergeFacts(
                 intoBlurred = blur.isMarked(target.key),
             )
             if (!source.virtual) {
-                return base.copy(joining = source.items, inTrash = trashed.count { Albums.keyOf(it) == source.key }, backup = backup.hasDestination, cloud = backup.isCloud)
+                // The folders the backup takes, matched as its own plan matches them (BackupSelection.sources).
+                val chosen = if (backup.hasDestination) backup.albums.mapTo(HashSet(), BackupSelection::normal) else emptySet()
+                val fromBacked = BackupSelection.normal(source.key) in chosen
+                val intoBacked = BackupSelection.normal(target.key) in chosen
+                return base.copy(
+                    joining = source.items,
+                    inTrash = trashed.count { Albums.keyOf(it) == source.key },
+                    backup = when {
+                        fromBacked && !intoBacked -> MergeBackup.LEFT_OUT
+                        // A drive "By date" finds the same bytes in the same month's folder and stores nothing new.
+                        fromBacked && (backup.isCloud || backup.arrangement == BackupArrangement.MIRROR) -> MergeBackup.STORED_AGAIN
+                        else -> MergeBackup.NONE
+                    },
+                    cloudCopies = fromBacked && backup.isCloud,
+                )
             }
             val holds = albums.byKey(target.key)?.members?.mapTo(HashSet()) { it.id } ?: emptySet()
             val bin = trashed.mapTo(HashSet()) { it.id }
@@ -170,6 +186,21 @@ data class MergeFacts(
             )
         }
     }
+}
+
+/** What a folder merge does to the backup, which takes folders ([BackupConfig.albums]; review 2, P2 2). */
+enum class MergeBackup {
+    /**
+     * Nothing to say: no backup, neither folder taken, only the target taken (the files are backed up as any new ones
+     * are), or both taken on a drive "By date".
+     */
+    NONE,
+
+    /** Both taken by a backup that files by folder (the cloud, a drive "Like on this phone"): the moved files are stored again. */
+    STORED_AGAIN,
+
+    /** The source is taken and the target is not: the moved files stop being backed up. */
+    LEFT_OUT,
 }
 
 /** Copy for album and folder actions (design 5.6 and 5.46). */
@@ -257,12 +288,17 @@ object AlbumText {
     }
 
     /**
-     * The merge confirm's lines: what happens, then each thing to know first. Photos of a hidden album that will show
-     * in a visible one, or of a blurred folder that will not be blurred, always get their own line; so does a backup
-     * that is set up (it follows folders: the moved files are stored again).
+     * The merge confirm's lines: what happens, what it does to the backup (second, so it is seen at a large font), then
+     * each thing to know first. Photos of a hidden album that will show in a visible one, or of a blurred folder that
+     * will not be blurred, always get their own line.
      */
     fun mergeLines(m: MergeFacts): List<String> = buildList {
         add(if (m.own) "${m.from} goes away, and the photos stay where they are." else "The files move into ${m.into}. There is no Undo for a move.")
+        when (m.backup) {
+            MergeBackup.STORED_AGAIN -> add("Your backup follows folders, so it stores the moved files again.")
+            MergeBackup.LEFT_OUT -> add("${m.into} is not in your backup, so the moved files stop being backed up.")
+            MergeBackup.NONE -> Unit
+        }
         if (m.held > 0) {
             add(
                 when {
@@ -278,14 +314,13 @@ object AlbumText {
         }
         if (m.fromBlurred && !m.intoBlurred) add("Thumbnails in ${m.from} are blurred. In ${m.into} they will not be.")
         // Old copies in the cloud keep the blur of the folder they were made in.
-        if (m.cloud && m.intoBlurred && !m.fromBlurred) add("Copies already in your cloud backup stay unblurred.")
+        if (m.cloudCopies && m.intoBlurred && !m.fromBlurred) add("Copies already in your cloud backup stay unblurred.")
         if (m.inTrash > 0) {
             val one = m.inTrash == 1
             add(if (m.own) "${items(m.inTrash)} in Trash ${if (one) "comes" else "come"} along too." else "${items(m.inTrash)} in Trash ${if (one) "stays" else "stay"} behind.")
         }
         // An album of the user's own only: a member on a memory card that is out, or gone from the phone.
         if (m.missing > 0) add("${items(m.missing)} not on this phone now ${if (m.missing == 1) "comes" else "come"} along too.")
-        if (m.backup) add("Your backup follows folders, so it stores the moved files again.")
     }
 
     /** After a merge of albums of the user's own, with Undo (design 5.26's "Merged with Asha"). */
