@@ -302,6 +302,11 @@ class ViewerOwnerTest {
             .associate { (path, file) -> path to Regex("""\b(closeViewer|endViewer)\b""").findAll(SourceScan.code(file)).map { it.value }.toList() }
             .filterValues { it.isNotEmpty() }
         assertEquals("the route's two, Open in's, and the owner's pop", mapOf("ui/AppRoot.kt" to List(3) { "closeViewer" }, "ui/viewer/ViewerOwner.kt" to listOf("endViewer")), ends)
+        // PLAN.md, Editor: View on a saved copy opens a viewer of its own, so Back from it leaves the edited photo's for the grid.
+        val editorAt = root.indexOf("screen(Route.EDITOR")
+        val editor = root.substring(editorAt, SourceScan.close(root, root.indexOf('{', SourceScan.close(root, editorAt + "screen".length))))
+        assertTrue(editor, editor.contains("vm.items.value?.firstOrNull { it.id == copy.id }?.let { open(listOf(it), 0) }"))
+        assertFalse(editor.contains("replaceViewer"))
         // LibraryViewModel's viewer calls are ViewerSessions', tested above.
         val vm = SourceScan.code(SourceScan.files().first { it.first == "data/LibraryViewModel.kt" }.second)
         for (call in listOf("val viewer: StateFlow<ViewerSession?> = sessions.session", "= sessions.open(items, index, restored)", "= sessions.replace(items, index)", "= sessions.close()", "= sessions.end(opening)", "get() = sessions.opened", "get() = sessions.pending", "= sessions.take(opening)", "sessions.keepOnly { it.id in ids || it.expiresSec > 0 }")) {

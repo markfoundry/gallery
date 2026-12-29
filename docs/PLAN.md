@@ -44,7 +44,7 @@ Test library: the owner's S24, 15,312 items (78.5 GB), 6,306 with no date taken.
 
 **P1 (v0.2 to v0.4)**
 - Virtual albums (one photo, many albums, nothing copied), smart albums (saved filters), pinned Collections shortcuts, Recent Days, ratings and Pick/Reject, swipe-cull triage.
-- Editor: crop/rotate/straighten, auto, light and colour, Looks with intensity, sharpen/vignette/markup; non-destructive stack with Revert; Save asks Save as copy (first) or Replace original, keeps EXIF.
+- Editor: crop/rotate/straighten, auto, light and colour, Looks with intensity, sharpen/vignette/markup; non-destructive stack with Revert; Save asks Save as copy (first) or Replace original, keeps EXIF. View on the saved message opens the copy in a viewer of its own, which takes the viewer's one session: Back from it goes to the grid, not to the photo that was edited (`ViewerOwner`; a stack of sessions is U07's separate piece of work).
 - Private vault (see section 5), uninstall warning, encrypted export.
 - Duplicates and similar (hash + dHash/pHash), blur and screenshot/receipt classification, storage cleanup.
 - Customization: 30 settings, Simple/Advanced, Looks presets (Classic, Compact, Minimal, Dot), per-folder looks, gesture map, settings backup/restore.
