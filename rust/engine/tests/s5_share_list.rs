@@ -57,7 +57,7 @@ fn what_is_added_is_read_back_by_the_next_list_of_the_same_file() {
     let l = k.list();
     l.add(a.clone()).unwrap();
     l.add(b.clone()).unwrap();
-    let back = k.list().all();
+    let back = k.list().all().unwrap();
     assert_eq!(back, vec![a, b], "every field, S included");
     assert_eq!(k.list().unreadable(), Ok(false));
 }
@@ -72,11 +72,11 @@ fn a_service_link_can_be_cancelled_a_tier_one_link_cannot_and_either_can_be_remo
     l.add(b.clone()).unwrap();
     assert_eq!(l.mark_cancelled(&a.id), Ok(false), "tier 1 cannot be cancelled");
     assert_eq!(l.mark_cancelled(&b.id), Ok(true));
-    assert_eq!(k.list().all().iter().map(|r| r.cancelled).collect::<Vec<_>>(), vec![false, true]);
-    assert_eq!(k.list().all()[1].state(0), ShareState::Cancelled);
+    assert_eq!(k.list().all().unwrap().iter().map(|r| r.cancelled).collect::<Vec<_>>(), vec![false, true]);
+    assert_eq!(k.list().all().unwrap()[1].state(0), ShareState::Cancelled);
     assert_eq!(k.list().remove(&a.id), Ok(true));
     assert_eq!(k.list().remove(&a.id), Ok(false));
-    assert_eq!(k.list().all().iter().map(|r| r.id.clone()).collect::<Vec<_>>(), vec![b.id.clone()]);
+    assert_eq!(k.list().all().unwrap().iter().map(|r| r.id.clone()).collect::<Vec<_>>(), vec![b.id.clone()]);
     assert_eq!(k.list().add(b), Err(ListError::Duplicate), "one id twice");
 }
 
@@ -119,27 +119,27 @@ fn another_repositorys_or_places_list_is_not_read_nor_written_over_until_the_own
     k.list().add(k.record(Tier::Presigned, 2_000)).unwrap();
     let kept = k.keep.get(FILE).unwrap();
     let other = k.list_of(&CloudKeys::new(&[9u8; 32]), &k.stamp);
-    assert!(other.all().is_empty());
+    assert!(other.all().unwrap().is_empty());
     assert_eq!(other.unreadable(), Ok(true));
     assert_eq!(other.live_count(0), None, "not known, never 0");
     assert_eq!(other.add(k.record(Tier::Presigned, 2_000)), Err(ListError::Unreadable), "an unreadable list was written over");
     assert_eq!(k.keep.get(FILE).unwrap(), kept);
     let place = k.list_of(&k.keys, &k.keys.stamp("another-target"));
-    assert!(place.all().is_empty());
+    assert!(place.all().unwrap().is_empty());
     assert_eq!(place.unreadable(), Ok(true));
     let mut changed = kept.clone();
     let mid = changed.len() / 2;
     changed[mid] ^= 1;
     k.keep.replace(FILE.to_owned(), changed).unwrap();
     assert_eq!(k.list().unreadable(), Ok(true), "a changed byte");
-    assert!(k.list().all().is_empty());
+    assert!(k.list().all().unwrap().is_empty());
     let fresh = k.record(Tier::Presigned, 2_000);
     let l = k.list();
     l.start_over().unwrap();
     assert_eq!(l.unreadable(), Ok(false));
     assert_eq!(l.live_count(0), Some(0));
     l.add(fresh.clone()).unwrap();
-    assert_eq!(k.list().all(), vec![fresh]);
+    assert_eq!(k.list().all().unwrap(), vec![fresh]);
 }
 
 #[test]
@@ -206,8 +206,90 @@ fn a_write_that_fails_leaves_the_old_list_whole() {
     assert!(matches!(k.list().add(k.record(Tier::Presigned, 2_000)), Err(ListError::Port(_))));
     k.keep.broken.store(false, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(k.keep.get(FILE).unwrap(), before);
-    assert_eq!(k.list().all(), vec![a.clone()]);
+    assert_eq!(k.list().all().unwrap(), vec![a.clone()]);
     let b = k.record(Tier::Presigned, 2_000);
     k.list().add(b.clone()).unwrap();
-    assert_eq!(k.list().all(), vec![a, b]);
+    assert_eq!(k.list().all().unwrap(), vec![a, b]);
+}
+
+/// A seal that cannot seal (GCM past its limit): `None`.
+struct NoSeal;
+
+impl list::ListSeal for NoSeal {
+    fn seal(&self, _: &[u8; 32], _: &[u8; 12], _: &[u8], _: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    fn open(&self, key: &[u8; 32], sealed: &[u8], ad: &[u8]) -> Option<zeroize::Zeroizing<Vec<u8>>> {
+        list::ListSeal::open(&HashSeal, key, sealed, ad)
+    }
+}
+
+#[test]
+fn a_list_that_cannot_be_sealed_is_not_written_never_in_clear() {
+    let k = Kit::new();
+    let a = k.record(Tier::Presigned, 2_000);
+    k.list().add(a.clone()).unwrap();
+    let before = k.keep.get(FILE).unwrap();
+    let l = ShareList::new(k.keep.clone(), &k.keys, &k.stamp, Arc::new(NoSeal), k.rng.clone());
+    assert_eq!(l.add(k.record(Tier::Service, 0)), Err(ListError::NotSealed));
+    assert_eq!(k.keep.get(FILE).unwrap(), before, "the file there is as it was");
+    let fresh = Kit::new();
+    let l = ShareList::new(fresh.keep.clone(), &fresh.keys, &fresh.stamp, Arc::new(NoSeal), fresh.rng.clone());
+    assert_eq!(l.add(fresh.record(Tier::Presigned, 2_000)), Err(ListError::NotSealed));
+    assert!(fresh.keep.get(FILE).is_none(), "no list in clear");
+    assert_eq!(k.list().all().unwrap(), vec![a]);
+}
+
+/// A kept folder whose reads fail now; every write is counted.
+struct ReadFails {
+    inner: Arc<MemStore>,
+    writes: std::sync::atomic::AtomicUsize,
+}
+
+impl Store for ReadFails {
+    fn read(&self, _: String) -> Result<Option<Vec<u8>>, gcb_engine::ports::PortError> {
+        Err(gcb_engine::ports::PortError::Failed { what: "read".to_owned() })
+    }
+    fn read_range(&self, _: String, _: u64, _: u64) -> Result<Option<Vec<u8>>, gcb_engine::ports::PortError> {
+        Err(gcb_engine::ports::PortError::Failed { what: "read".to_owned() })
+    }
+    fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), gcb_engine::ports::PortError> {
+        self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.replace(name, bytes)
+    }
+    fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), gcb_engine::ports::PortError> {
+        self.writes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.append(name, bytes)
+    }
+    fn delete(&self, name: String) -> Result<(), gcb_engine::ports::PortError> {
+        self.inner.delete(name)
+    }
+    fn list(&self, prefix: String) -> Result<Vec<gcb_engine::ports::StoreEntry>, gcb_engine::ports::PortError> {
+        self.inner.list(prefix)
+    }
+    fn touch(&self, name: String) -> Result<(), gcb_engine::ports::PortError> {
+        self.inner.touch(name)
+    }
+    fn free_bytes(&self) -> u64 {
+        u64::MAX
+    }
+    fn locate(&self, _: String) -> Option<String> {
+        None
+    }
+}
+
+#[test]
+fn a_kept_folder_that_cannot_be_read_shows_no_empty_list_and_nothing_is_written_over_it() {
+    let k = Kit::new();
+    let a = k.record(Tier::Presigned, 2_000);
+    k.list().add(a).unwrap();
+    let before = k.keep.get(FILE).unwrap();
+    let failing = Arc::new(ReadFails { inner: k.keep.clone(), writes: Default::default() });
+    let l = ShareList::new(failing.clone(), &k.keys, &k.stamp, Arc::new(HashSeal), k.rng.clone());
+    assert!(matches!(l.all(), Err(ListError::Port(_))), "not known, never 'no links'");
+    assert_eq!(l.live_count(0), None);
+    assert!(matches!(l.add(k.record(Tier::Service, 0)), Err(ListError::Port(_))));
+    assert!(matches!(l.remove(&ShareId::parse(&"ab".repeat(16)).unwrap()), Err(ListError::Port(_))));
+    assert_eq!(failing.writes.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing written over it");
+    assert_eq!(k.keep.get(FILE).unwrap(), before);
 }

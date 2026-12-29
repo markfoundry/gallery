@@ -97,7 +97,7 @@ impl LinkFiles {
         let policy = SharePolicy::for_site(&host)?;
         let transport = doors.open(host)?;
         let now = Arc::new(SiteNow { sites: self.sites.clone(), target_id: target_id.to_owned() });
-        let door = ShareGateway { policy, transport, consent: now.clone(), claim: now, user_agent: None };
+        let door = ShareGateway { policy, transport, consent: now.clone(), claim: now, user_agent: Some(crate::share::gateway::USER_AGENT.to_owned()) };
         Some(ServiceRegistrar::new(Arc::new(door), self.log.clone()))
     }
 

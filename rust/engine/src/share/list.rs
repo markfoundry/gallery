@@ -77,10 +77,14 @@ impl ShareRecord {
         }
     }
 
-    fn json(&self) -> String {
-        let mut o = Obj::new()
+    /// The record as written, wiped when it goes; sized once (escaping at most doubles a field, `\u00xx` aside) so a growing
+    /// buffer leaves no copy of the key.
+    fn json(&self) -> Zeroizing<String> {
+        let s = Zeroizing::new(gcb_core::b64::encode(&self.s[..]));
+        let host = self.service_host.as_deref().unwrap_or("");
+        let mut o = Obj::with_capacity(256 + 2 * s.len() + 6 * (self.link.len() + host.len()))
             .str("id", self.id.hex())
-            .str("s", &Zeroizing::new(gcb_core::b64::encode(&self.s[..])))
+            .str("s", &s)
             .int("tier", tier_number(self.tier))
             .int("c", self.created_ms)
             .int("e", self.end_ms)
@@ -91,7 +95,7 @@ impl ShareRecord {
         if let Some(h) = &self.service_host {
             o = o.str("host", h);
         }
-        o.end()
+        Zeroizing::new(o.end())
     }
 
     /// One link of an opened list, or `None` when a field is missing or of another type (never coerced).
@@ -121,7 +125,8 @@ impl ShareRecord {
 /// How the list's file is sealed and opened (Kotlin `Gcm`: a 12-byte nonce, the ciphertext, a 16-byte tag; AES-256-GCM with the
 /// authenticated data): `Gcm` ships, the tests may use `share::fakes::HashSeal`.
 pub trait ListSeal: Send + Sync {
-    fn seal(&self, key: &[u8; 32], nonce: &[u8; 12], plain: &[u8], ad: &[u8]) -> Vec<u8>;
+    /// `None` when it could not be sealed: the list is then not written at all, never in clear.
+    fn seal(&self, key: &[u8; 32], nonce: &[u8; 12], plain: &[u8], ad: &[u8]) -> Option<Vec<u8>>;
     /// `None` for a wrong key, a changed byte or the wrong `ad`.
     fn open(&self, key: &[u8; 32], sealed: &[u8], ad: &[u8]) -> Option<Zeroizing<Vec<u8>>>;
 }
@@ -131,15 +136,16 @@ pub trait ListSeal: Send + Sync {
 pub struct Gcm;
 
 impl ListSeal for Gcm {
-    fn seal(&self, key: &[u8; 32], nonce: &[u8; 12], plain: &[u8], ad: &[u8]) -> Vec<u8> {
+    fn seal(&self, key: &[u8; 32], nonce: &[u8; 12], plain: &[u8], ad: &[u8]) -> Option<Vec<u8>> {
         use aes_gcm::aead::AeadInOut;
         use aes_gcm::{Aes256Gcm, KeyInit};
-        let mut out = nonce.to_vec();
+        // The buffer holds the plaintext until it is encrypted in place: wiped when the seal fails.
+        let mut out = Zeroizing::new(nonce.to_vec());
         out.extend_from_slice(plain);
-        let tag = Aes256Gcm::new(key.into()).encrypt_inout_detached(nonce.into(), ad, (&mut out[12..]).into());
-        // A plaintext past GCM's 64 GiB limit is the only failure: the list is far below it.
-        out.extend_from_slice(&tag.map(|t| t.to_vec()).unwrap_or_default());
-        out
+        // A plaintext past GCM's 64 GiB limit is the only failure (the list is far below it): nothing is written then.
+        let tag = Aes256Gcm::new(key.into()).encrypt_inout_detached(nonce.into(), ad, (&mut out[12..]).into()).ok()?;
+        out.extend_from_slice(&tag);
+        Some(std::mem::take(&mut *out))
     }
 
     fn open(&self, key: &[u8; 32], sealed: &[u8], ad: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
@@ -167,6 +173,8 @@ pub enum ListError {
     Duplicate,
     /// The kept folder could not be read or written.
     Port(PortError),
+    /// The list could not be sealed: nothing was written (never the list in clear).
+    NotSealed,
 }
 
 struct Loaded {
@@ -213,9 +221,9 @@ impl ShareList {
     }
 
     fn save(&self, loaded: &mut Loaded, records: Vec<ShareRecord>) -> Result<(), ListError> {
-        let plain = Zeroizing::new(json(&records).into_bytes());
+        let plain = json(&records);
         let nonce: [u8; 12] = self.rng.bytes(12).map_err(ListError::Port)?.try_into().map_err(|_| ListError::Port(PortError::Failed { what: "random".to_owned() }))?;
-        let sealed = self.seal.seal(&self.key, &nonce, &plain, &self.ad);
+        let sealed = self.seal.seal(&self.key, &nonce, plain.as_bytes(), &self.ad).ok_or(ListError::NotSealed)?;
         self.keep.replace(FILE.to_owned(), sealed).map_err(ListError::Port)?;
         *loaded = Loaded { records, damaged: false };
         Ok(())
@@ -226,9 +234,10 @@ impl ShareList {
         self.with(|l| Ok(l.damaged))
     }
 
-    /// Every link listed; empty when the list cannot be read.
-    pub fn all(&self) -> Vec<ShareRecord> {
-        self.with(|l| Ok(l.records.clone())).unwrap_or_default()
+    /// Every link listed (none when the file there does not open: `unreadable` says so). `Err` when the kept folder could
+    /// not be read: what it holds is not known, so the screen says so and nothing is written over it (Kotlin throws).
+    pub fn all(&self) -> Result<Vec<ShareRecord>, ListError> {
+        self.with(|l| Ok(l.records.clone()))
     }
 
     /// Links that still work at `now_ms`: what "Stop using this bucket" counts first. `None` when the list cannot be read
@@ -282,15 +291,17 @@ impl ShareList {
     }
 }
 
-/// The plaintext of a list, as Android's `org.json` writes it.
-pub fn json(records: &[ShareRecord]) -> String {
-    Obj::new().int("v", 1).raw("links", &org_json::array(records.iter().map(ShareRecord::json))).end()
+/// The plaintext of a list, as Android's `org.json` writes it; every copy of it is wiped when it goes.
+pub fn json(records: &[ShareRecord]) -> Zeroizing<String> {
+    let each: Vec<Zeroizing<String>> = records.iter().map(ShareRecord::json).collect();
+    let links = Zeroizing::new(org_json::array(&each));
+    Zeroizing::new(Obj::with_capacity(links.len() + 32).int("v", 1).raw("links", &links).end())
 }
 
 /// The records of an opened list, or `None` when it is not one this version writes (it was authenticated, so that is another
 /// version's or a bug).
 pub fn parse(plain: &[u8]) -> Option<Vec<ShareRecord>> {
-    let o = json::parse_bytes(plain).ok()?;
+    let o = org_json::Wiped(json::parse_bytes(plain).ok()?);
     if o.get("v") != Some(&Value::Int(1)) {
         return None;
     }
@@ -310,7 +321,7 @@ mod tests {
     fn gcm_matches_kotlins_fixed_vector_from_webcrypto() {
         let k: [u8; 32] = core::array::from_fn(|i| i as u8);
         let nonce: [u8; 12] = core::array::from_fn(|i| 0xa0 + i as u8);
-        let sealed = Gcm.seal(&k, &nonce, b"sealed bucket", b"gcb1/test");
+        let sealed = Gcm.seal(&k, &nonce, b"sealed bucket", b"gcb1/test").unwrap();
         assert_eq!(hex(&sealed), "a0a1a2a3a4a5a6a7a8a9aaab957d1d4120af22dd1706ecb673d64fc43df573b7cf4741dc06b9c17c72");
         assert_eq!(Gcm.open(&k, &sealed, b"gcb1/test").unwrap().as_slice(), b"sealed bucket");
     }
@@ -318,7 +329,7 @@ mod tests {
     #[test]
     fn gcm_refuses_another_key_a_changed_byte_other_data_and_a_short_blob() {
         let k = [7u8; 32];
-        let sealed = Gcm.seal(&k, &[1; 12], b"data", b"ad");
+        let sealed = Gcm.seal(&k, &[1; 12], b"data", b"ad").unwrap();
         assert!(Gcm.open(&[8; 32], &sealed, b"ad").is_none());
         assert!(Gcm.open(&k, &sealed, b"other").is_none());
         let mut changed = sealed.clone();

@@ -10,13 +10,13 @@ use crate::library::rows::{self, LibraryRestoreList};
 use crate::ports::{BackupSource, PortError};
 use crate::restore::engine::{BucketReader, ChunkedObject, ListError, ReadFailure, RepoCheck, RestoreList, WindowError};
 use crate::restore::job::RestoreSession;
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-/// The real `BucketReader`. Each head is kept by id for the windows that follow it.
+/// The real `BucketReader`. Only the file in hand keeps its head, for the windows that follow it: the engine restores
+/// one file at a time and asks the head again for each, so a run of many files holds one head, never all of them.
 pub struct ChunkBucket {
     reader: Arc<CloudReader>,
-    heads: Mutex<HashMap<String, chunks::ChunkedObject>>,
+    head: Mutex<Option<(String, chunks::ChunkedObject)>>,
 }
 
 fn failure(e: ChunkError) -> ReadFailure {
@@ -25,11 +25,12 @@ fn failure(e: ChunkError) -> ReadFailure {
 
 impl ChunkBucket {
     pub fn new(reader: Arc<CloudReader>) -> ChunkBucket {
-        ChunkBucket { reader, heads: Mutex::new(HashMap::new()) }
+        ChunkBucket { reader, head: Mutex::new(None) }
     }
 
-    /// The id a backup gives `source` under this session's key (tier B of `LocalMatch`). Empty once the session is closed:
-    /// no file matches it, and the run's next request ends as the stop.
+    /// The id a backup gives `source` under this session's key (tier B of `LocalMatch`). Empty once the session is closed
+    /// (Kotlin throws there): no file matches it, and the run's next request ends as the stop, so the run still ends
+    /// Stopped and saved (tests/s5_restore_interop.rs, the closed session).
     pub fn id_of(&self, source: &BackupSource) -> String {
         self.reader
             .with_keys(|k| k.id(&source.key, source.size_bytes, source.modified_ms).map(|id| gcb_core::to_hex(&id)))
@@ -64,12 +65,12 @@ impl BucketReader for ChunkBucket {
         let fetch = self.fetch(id);
         let obj = chunks::head(&self.reader, id, listed_size, &*fetch).map_err(failure)?;
         let size = obj.size;
-        self.heads.lock().unwrap_or_else(PoisonError::into_inner).insert(id.to_owned(), obj);
+        *self.head.lock().unwrap_or_else(PoisonError::into_inner) = Some((id.to_owned(), obj));
         Ok(ChunkedObject { id: id.to_owned(), size })
     }
 
     fn window(&self, obj: &ChunkedObject, first: u64, count: u32, sink: &mut dyn FnMut(u64, &[u8]) -> Result<(), PortError>) -> Result<(), WindowError> {
-        let head = self.heads.lock().unwrap_or_else(PoisonError::into_inner).get(&obj.id).cloned();
+        let head = self.head.lock().unwrap_or_else(PoisonError::into_inner).as_ref().filter(|(id, _)| *id == obj.id).map(|(_, h)| h.clone());
         let head = head.ok_or(WindowError::Bucket(ReadFailure { why: OpenWhy::Damaged, refused: None }))?;
         let fetch = self.fetch(&obj.id);
         // CloudChunks hands every chunk of the window over; after a phone failure the rest are not written.

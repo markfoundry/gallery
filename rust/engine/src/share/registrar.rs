@@ -155,7 +155,7 @@ impl ShareRegistrar for ServiceRegistrar {
         if exp_ms < 0 || !(1..=MAX_KEYS).contains(&keys.len()) || keys.first() != Some(&id.object_name()) {
             return Err(ServiceWhy::Invalid);
         }
-        let body = Obj::new().int("exp", exp_ms).raw("keys", &org_json::array(keys.iter().map(|k| org_json::quoted(k)))).end();
+        let body = Obj::new().int("exp", exp_ms).raw("keys", &org_json::array(&keys.iter().map(|k| org_json::quoted(k)).collect::<Vec<_>>())).end();
         let a = self.call("register", Method::Put, format!("/api/owner/shares/{}", id.hex()), Some(body.into_bytes()))?;
         if a.status == 503 && is_retry(&a.body) {
             return Err(ServiceWhy::Retry);

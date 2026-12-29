@@ -427,3 +427,25 @@ fn a_queue_the_kotlin_core_wrote_in_any_key_order_reads_back() {
     keyless(&keep).continue_now().unwrap();
     assert_eq!(queue(&keep).load().unwrap().status, RestoreStatus::Going);
 }
+
+#[test]
+fn a_save_asks_only_whether_the_file_is_there_and_a_folder_that_cannot_be_read_is_an_error_not_a_removed_queue() {
+    let keep = Arc::new(MemStore::new());
+    let flaky = common::s5::Flaky::new(keep.clone());
+    let q = RestoreQueueFile::new(flaky.clone(), Some(stamp()));
+    let data = q.begin(&items(&[(1, 10), (2, 20)]), false).unwrap().unwrap();
+    let reads = flaky.reads.load(std::sync::atomic::Ordering::SeqCst);
+    // The step a run saves: no whole read of the file, one byte asked to see it is still there (review B R7).
+    q.save(&QueueData { status: RestoreStatus::Stopped, ..data.clone() }).unwrap();
+    assert_eq!(flaky.reads.load(std::sync::atomic::Ordering::SeqCst), reads, "the save read no whole file");
+    assert_eq!(flaky.ranges.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // The folder cannot be read now: the save says so, and does not take it for Clear.
+    flaky.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(q.save(&data), Err(QueueError::Port(_))), "not Gone");
+    assert!(matches!(q.read(), Err(PortError::Failed { .. })), "the queue may be there: not known");
+    // Forgetting it still deletes the file.
+    q.delete().unwrap();
+    flaky.fail.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert!(keep.get(FILE_NAME).is_none(), "deleted though it could not be read");
+    assert!(matches!(q.save(&data), Err(QueueError::Gone)));
+}

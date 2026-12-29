@@ -261,7 +261,15 @@ type Go = Result<(), Flow>;
 impl RestoreEngine {
     /// Runs the queue as far as it goes and answers the state it ended in. A queue that is not going is left as it is.
     pub fn run(&self) -> RestoreState {
-        let Some(data) = self.queue.load() else { return RestoreState::default() };
+        let data = match self.queue.read() {
+            Ok(Some(data)) => data,
+            Ok(None) => return RestoreState::default(),
+            // The kept folder could not be read now: the queue is still there, so the run pauses (unsaved), never ends.
+            Err(_) => {
+                self.log.w(TAG.into(), "run: the queue could not be read, paused".into());
+                return RestoreState { status: RestoreStatus::PausedSystem, ..RestoreState::default() };
+            }
+        };
         if data.status != RestoreStatus::Going {
             return data.state();
         }
@@ -526,11 +534,14 @@ impl Pass<'_> {
         phone.cut(uri.to_owned(), from).map_err(|e| Ok(on_phone(e)))?;
         let mut at = 0;
         while at < from {
-            let part = phone.read_at(uri.to_owned(), at, BUFFER.min(from - at)).map_err(|e| Ok(on_phone(e)))?;
+            let asked = BUFFER.min(from - at);
+            let mut part = phone.read_at(uri.to_owned(), at, asked).map_err(|e| Ok(on_phone(e)))?;
             if part.is_empty() {
                 // The kept part is shorter than it was.
                 return Err(Ok(Fail::NotWritten));
             }
+            // A host that answers more than was asked: only the asked bytes are the file's.
+            part.truncate(asked as usize);
             hasher.push(&part);
             at += part.len() as u64;
         }

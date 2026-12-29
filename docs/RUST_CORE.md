@@ -245,6 +245,10 @@ As landed (feat/rust-s5):
     to (`Cancel::chain`).
   - `LibraryVisit::make` (a minimal hook in S4's file: `LibraryParts::make` with a default) delegates to
     `share::session::make`, which lists the made link.
+- Port contracts (05:10, review B R5/R6, ports.rs): `PhoneSide::delete` removes only a hidden row of this app and refuses a
+  shown one, which stays (Android does; Clear passes restored files' addresses); `Store::replace` is whole, atomic and durable
+  once it answers; `Store::delete` of a missing name is fine. `tests/s5_contracts.rs` holds the fakes to them.
+- `Header`'s `Debug` (05:25, review B S7, ports.rs) prints the name and the value's length, never the value.
 - Owner decisions (04:00): the PhoneSide changes, `PausedSystem` for a ledger write error and the plain bools of
   `RestoreJob::check` are accepted. `share/org_json.rs` keeps Android's behaviour: U+2028 and U+2029 are written as they are,
   not escaped (S2's entry writer escapes them; every reader takes either spelling).

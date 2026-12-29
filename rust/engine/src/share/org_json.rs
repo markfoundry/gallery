@@ -4,6 +4,9 @@
 //! list, the share site, the restore queue) are written with it; they are read with `gcb_core::json`, which takes any order and
 //! either spelling of `/`.
 
+use gcb_core::json::Value;
+use zeroize::Zeroize;
+
 /// One JSON object, built in the order its keys are put.
 #[derive(Default)]
 pub struct Obj {
@@ -13,6 +16,11 @@ pub struct Obj {
 impl Obj {
     pub fn new() -> Obj {
         Obj::default()
+    }
+
+    /// An object of at most `bytes` written: the buffer never grows, so no copy of a secret it holds is left behind.
+    pub fn with_capacity(bytes: usize) -> Obj {
+        Obj { out: String::with_capacity(bytes) }
     }
 
     fn key(&mut self, key: &str) -> &mut String {
@@ -53,17 +61,48 @@ impl Obj {
     }
 }
 
-/// `[a,b,...]` of JSON values already written.
-pub fn array<I: IntoIterator<Item = String>>(values: I) -> String {
-    let mut out = String::from("[");
-    for (n, v) in values.into_iter().enumerate() {
+/// `[a,b,...]` of JSON values already written, in a buffer of exactly its length (it never grows, so leaves no copy).
+pub fn array<S: AsRef<str>>(values: &[S]) -> String {
+    let mut out = String::with_capacity(2 + values.iter().map(|v| v.as_ref().len() + 1).sum::<usize>());
+    out.push('[');
+    for (n, v) in values.iter().enumerate() {
         if n > 0 {
             out.push(',');
         }
-        out.push_str(&v);
+        out.push_str(v.as_ref());
     }
     out.push(']');
     out
+}
+
+/// A state file as read, whose strings (keys too) are wiped when it goes: a link's key or the site's claim may be among
+/// them. What `gcb_core::json` copies while it parses is not reached (as Kotlin's `String`s are not).
+pub struct Wiped(pub Value);
+
+impl std::ops::Deref for Wiped {
+    type Target = Value;
+
+    fn deref(&self) -> &Value {
+        &self.0
+    }
+}
+
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        wipe(&mut self.0);
+    }
+}
+
+fn wipe(v: &mut Value) {
+    match v {
+        Value::Str(s) | Value::Num(s) => s.zeroize(),
+        Value::Arr(a) => a.iter_mut().for_each(wipe),
+        Value::Obj(f) => f.iter_mut().for_each(|(k, v)| {
+            k.zeroize();
+            wipe(v);
+        }),
+        Value::Null | Value::Bool(_) | Value::Int(_) => {}
+    }
 }
 
 /// `text` as `JSONStringer` quotes it.
@@ -100,7 +139,7 @@ mod tests {
 
     #[test]
     fn keys_keep_their_order_and_strings_are_escaped_as_android_does() {
-        let o = Obj::new().int("v", 1).str("link", "https://v.example/#2.a\"b\\c").bool("x", false).raw("a", &array([quoted("p/q"), "7".to_owned()])).end();
+        let o = Obj::new().int("v", 1).str("link", "https://v.example/#2.a\"b\\c").bool("x", false).raw("a", &array(&[quoted("p/q"), "7".to_owned()])).end();
         assert_eq!(o, r#"{"v":1,"link":"https:\/\/v.example\/#2.a\"b\\c","x":false,"a":["p\/q",7]}"#);
         let mut s = String::new();
         string(&mut s, "\t\u{8}\n\r\u{c}\u{1}\u{1f} é");
@@ -108,5 +147,21 @@ mod tests {
         assert_eq!(Obj::new().end(), "{}");
         let back = gcb_core::json::parse(&o).unwrap();
         assert_eq!(back.get("link"), Some(&gcb_core::json::Value::Str("https://v.example/#2.a\"b\\c".to_owned())));
+    }
+
+    #[test]
+    fn a_read_state_file_has_every_string_wiped_when_it_goes() {
+        let mut v = gcb_core::json::parse(r#"{"s":"q1w2e3","n":1.5,"a":[{"k":"z9"}],"b":true}"#).unwrap();
+        wipe(&mut v);
+        assert_eq!(v, Value::Obj(vec![
+            (String::new(), Value::Str(String::new())),
+            (String::new(), Value::Num(String::new())),
+            (String::new(), Value::Arr(vec![Value::Obj(vec![(String::new(), Value::Str(String::new()))])])),
+            (String::new(), Value::Bool(true)),
+        ]));
+        assert_eq!(array::<&str>(&[]), "[]");
+        let a = array(&["1", "2"]);
+        assert_eq!(a, "[1,2]");
+        assert!(a.capacity() <= 6, "sized once, never grown");
     }
 }
