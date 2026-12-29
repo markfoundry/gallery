@@ -171,7 +171,7 @@ could ever be later than it, so it could never be undone. `vectors/lines2/writes
 - **"Erase now"** for a held id: a second tombstone with `at = max(W, the winning tombstone's at + 1)` and `pa = at`, written **only when the fresh view's winning
   tombstone is the one the user saw** (the queue row records it). When the id is live again it was put back on another device and nothing is written ("N items were put
   back on another device and were not erased"); when another tombstone wins, nothing is written either.
-- **Put back** of a held id: first **`t/<id>` is written again** (a `GET` of it and a `PUT` of the same bytes; a sealed empty thumbnail, kind 2, when the entry's `th` is
+- **Put back** of a held id, or of a due id that the last purge on this phone **kept** by condition 4 of section 6.1 (it records those ids in `cloud-state.json`): first **`t/<id>` is written again** (a `GET` of it and a `PUT` of the same bytes; a sealed empty thumbnail, kind 2, when the entry's `th` is
   false: readers follow `th`, so it is never read), so that the purge sees an object newer than the tombstone even if the index line is lost (section 6.1). Then **the entry
   shown** (section 3.3, with its merged `h256`) is written again as a plain version 1 line, every field as it was except `at = max(W, the winning tombstone's at + 1)`.
   An id with no entry cannot be put back; an id already live gets nothing.
@@ -202,7 +202,7 @@ clock. A version 1 reader refuses this marker whatever else it holds.
 **Reading it** (a format 2 reader; `vectors/lines2/markers.json`):
 
 1. When the text is strict UTF-8 and strict JSON, an object, and its `gcb` is a JSON integer: above 2 is **newer** (refused, never written over); 1 or 2 is **accepted**;
-   0 or less is **damaged**. For an accepted 2, `r` is a JSON integer of 0 or more, or else it is taken as "just raised" (the purge waits a day from the next write of it).
+   0 or less is **damaged**. For an accepted 2, `r` is a JSON integer of 0 or more, or else it is taken as "just raised": a removal or purge run that finds it writes the marker once with `r` by the writer clock, behind the same read-back gate, and the purge waits a day from then.
 2. Otherwise (it is not strict, or `gcb` is missing or not an integer) the reader looks for what the text **says**, as version 1's `CloudRepo.markerVersion` does: the
    digits after the first `"gcb"` or `'gcb'` and a `:`, `=` or `=>`, a quote or a `+` allowed before them. Saying 3 or more is **newer**, in any spelling (`{"gcb":"3"}`, a byte
    order mark before `{"gcb":3}`, `{"gcb":3.5}`). Anything else is **damaged**, and what it says (1 or 2) counts for the repair: `{"gcb":"2"}`, `{"gcb":2.5}`, a byte order mark before
@@ -221,7 +221,7 @@ clock. A version 1 reader refuses this marker whatever else it holds.
 - **A marker is never lowered.** A repair writes the highest version this device has seen for the repository: the `format` saved in its `cloud-state.json`, what the
   marker's text says, and 2 when the index holds **any line whose `v` is an integer of 2 or more** (a tombstone, a damaged one, an unknown kind, a `v` 3 line). Because of
   that last part, **a format 2 repair waits for the index read in the same run** (a setup's partial path lists `x/` and reads the segments first) and writes the marker in that
-  run before any other write. A repair that writes 2 writes `r` by the writer clock. Writing 2 over 2 is a no-op.
+  run before any other write. A repair that writes 2 writes `r` by the writer clock. Writing 2 over 2 is a no-op, unless the marker's `r` is missing or not valid (above).
 - **The code that writes it.** Version 1 writes the marker with `CloudFormat.VERSION` and compares it with that value in `isFor`: Kotlin `CloudRepo.repoJson` and
   `CloudRepo.Repo.isFor` (`CloudEntry.kt`), Swift `CloudRepo.swift`; they are called by the run's repair (`BucketBackupTarget`, Swift `SetupFlow` `beforeRun`), by the setup's
   partial path (`CloudSetup`, Swift `SetupFlow`) and by the setup's "already this repository" check. **`CloudFormat.VERSION` stays 1**, so each of these takes the version as an
@@ -326,7 +326,7 @@ The purge is a function of a fresh index and a fresh listing. It keeps no state.
    never passes the largest 64-bit integer). The day lets a put back that was queued while the item was held still arrive.
 4. **Every version of `o/<id>` and of `t/<id>` was written strictly before the segment that holds the winning tombstone**: each version's listed last-modified time is earlier
    than the listed last-modified time of that `x/` object (the earliest one, when the same line is in two). Both times are the provider's. When any version is as late or
-   later (a put back rewrote `t/<id>`, an upload after "Back up again" rewrote `o/<id>`), **the id is kept**: it stays in "Deleted from backup" and can be put back again. This
+   later (a put back rewrote `t/<id>`, an upload after "Back up again" rewrote `o/<id>`), **the id is kept**: the purge records it in `cloud-state.json`, and it stays in "Deleted from backup", where it can be put back again (section 13.1). This
    is what keeps a put back whose index line was lost: losing a segment leaves no gap when it was the highest-numbered one, or when another phone wrote a segment of the same
    number.
 5. The names are the prefix followed by `t/<id>` or `o/<id>`, with `<id>` 64 lower-case hex characters. `k`, `repo.json`, `x/` and `s/` cannot be reached by this code.
@@ -472,9 +472,9 @@ Delete 12 items                                   [heading]
 - After Delete: a snackbar "12 items deleted from the backup" with "Undo" (a cancel while the row is queued, a put back after). The same undo is in "Deleted from backup"
   while the items are held.
 
-**The held list ("Deleted from backup"):** a grid like the Trash screen. A held tile: thumbnail, "Erased in 12 days". A due tile: thumbnail, "Being erased", with no put back.
+**The held list ("Deleted from backup"):** a grid like the Trash screen. A held tile: thumbnail, "Erased in 12 days". A due tile: thumbnail, "Being erased", with no put back; a due item the last purge kept (section 6.1, condition 4): "Kept: put it back to restore it", with put back.
 An id whose details are not in the list is one tile, "1 item whose details are not in the list". Top line: "Items here are erased from your bucket after 30 days." Selection
-actions: "Put back in backup" (held items only), "Erase now". Overflow: "Erase all now". The erase confirm: "Erase 12 items from the bucket? This cannot be undone. 3 of them
+actions: "Put back in backup" (held items, and due items the purge kept), "Erase now". Overflow: "Erase all now". The erase confirm: "Erase 12 items from the bucket? This cannot be undone. 3 of them
 are not on this phone." Buttons Cancel / Erase; with a key known to be unable to erase it says instead "Hide 12 items in your bucket? They will still be stored." **Type to
 confirm, in one place only** (D6): "Erase now" or "Erase all now", when any chosen item has no copy on this phone, asks the user to type the number of items. Empty: "Nothing
 is waiting to be erased."
@@ -572,6 +572,7 @@ Each line here fails if the behaviour is removed, and each layer is mutated once
 - Tier 1 links cannot be cancelled; links made on another device are not known to this phone.
 - A device that is not updated loses access to the whole backup after the first delete (D2).
 - The purge lists every version under `o/` and `t/` each time it runs (about one request per 1,000 versions).
+- A phone whose clock is far ahead writes a far-future `at`, `pa` and `r`, which delays erasing for every device. That direction keeps photos, so it is a limit, not a hole.
 
 ## 17. Decisions, and the questions
 
