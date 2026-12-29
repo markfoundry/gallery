@@ -103,7 +103,7 @@ internal fun PhotosEndContent(
                     when (shows) {
                         AlbumsShow.TILES -> AlbumsRow(PhotosEnd.rowAlbums(arranged.visible), prefs::nameOf, prefs::isPinned, onOpenAlbum, onOptions)
                         AlbumsShow.PLACEHOLDERS -> AlbumsRowPlaceholder()
-                        AlbumsShow.ALL_HIDDEN, null -> HiddenAlbumsRow(arranged.hidden.size, onOpen = { onOpenRoute(Route.HIDDEN_ALBUMS) }, Modifier.padding(horizontal = Spacing.screenMargin))
+                        AlbumsShow.ALL_HIDDEN, null -> HiddenAlbumsRow(onOpen = { onOpenRoute(Route.HIDDEN_ALBUMS) }, Modifier.padding(horizontal = Spacing.screenMargin))
                     }
                 }
                 EndPart.COLLECTIONS -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.s)) {

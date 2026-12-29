@@ -51,7 +51,6 @@ import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.domain.AlbumSort
 import com.markfoundry.gallery.domain.Albums
-import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.Route
 import com.markfoundry.gallery.ui.components.EmptyState
@@ -168,7 +167,7 @@ fun AllAlbumsScreen(
                 }
             }
             if (arranged.hidden.isNotEmpty()) {
-                fullSpan("hidden") { HiddenAlbumsRow(arranged.hidden.size, onOpen = { onOpenRoute(Route.HIDDEN_ALBUMS) }, Modifier.padding(top = Spacing.s)) }
+                fullSpan("hidden") { HiddenAlbumsRow(onOpen = { onOpenRoute(Route.HIDDEN_ALBUMS) }, Modifier.padding(top = Spacing.s)) }
             }
         }
     }
@@ -179,11 +178,14 @@ fun AllAlbumsScreen(
 private fun LazyGridScope.fullSpan(key: String, content: @Composable () -> Unit) =
     item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { Box(itemMotion()) { content() } }
 
-/** "Hidden albums (3)": the way to the hidden ones (design 5.18), under All albums and the Photos tab's Albums. */
+/** The row's words: how many albums are hidden is not shown on Photos or All albums (review tabs-a P2-3). */
+internal const val HIDDEN_ALBUMS_ROW = "Hidden albums"
+
+/** The way to the hidden albums (design 5.18), under All albums and the Photos tab's Albums. */
 @Composable
-internal fun HiddenAlbumsRow(count: Int, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+internal fun HiddenAlbumsRow(onOpen: () -> Unit, modifier: Modifier = Modifier) {
     SegmentedListItem(
-        headline = "Hidden albums (${SizeFormat.count(count)})",
+        headline = HIDDEN_ALBUMS_ROW,
         shape = GalleryShape.l,
         icon = Icons.Outlined.VisibilityOff,
         onClick = onOpen,

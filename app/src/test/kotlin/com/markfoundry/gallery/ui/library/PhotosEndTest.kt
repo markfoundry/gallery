@@ -4,6 +4,7 @@ import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.testItem
+import com.markfoundry.gallery.ui.albums.HIDDEN_ALBUMS_ROW
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -101,5 +102,18 @@ class PhotosEndTest {
         assertEquals(1, Regex("""endContent = endContent""").findAll(code).count())
         assertEquals(1, Regex("""Content\.GRID -> MediaGrid\(""").findAll(code).count())
         assertEquals("Albums", ALBUMS_BUTTON)
+    }
+
+    @Test
+    fun theWayToHiddenAlbumsSaysNotHowManyThereAre() {
+        // Review tabs-a P2-3: the row is on the main timeline's page now, so it keeps the way in and drops the number.
+        assertEquals("Hidden albums", HIDDEN_ALBUMS_ROW)
+        val row = SourceScan.code(File(SourceScan.main, "ui/albums/AllAlbumsScreen.kt"))
+        assertTrue(row.contains("internal fun HiddenAlbumsRow(onOpen: () -> Unit, modifier: Modifier = Modifier) {\n    SegmentedListItem(\n        headline = HIDDEN_ALBUMS_ROW,"))
+        for (path in listOf("ui/albums/AllAlbumsScreen.kt", "ui/library/PhotosEndContent.kt")) {
+            val code = SourceScan.code(File(SourceScan.main, path))
+            assertEquals(path, 1, Regex("""HiddenAlbumsRow\(onOpen = \{ onOpenRoute\(Route\.HIDDEN_ALBUMS\) \}""").findAll(code).count())
+            assertTrue(path, !code.contains("Hidden albums ("))
+        }
     }
 }
