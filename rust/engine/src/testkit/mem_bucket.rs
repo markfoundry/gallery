@@ -381,7 +381,12 @@ impl MemDoor {
                 if (300..400).contains(&code) {
                     return Err(NetError::HttpStatus { code });
                 }
-                return Ok(self.finish(call.method, error(code, error_code.as_deref(), headers)));
+                let mut r = error(code, error_code.as_deref(), headers);
+                if (200..300).contains(&code) {
+                    // A 2xx carries its text as the body (S3's 200 with an `<Error>` in it).
+                    r.body = std::mem::take(&mut r.error_body);
+                }
+                return Ok(self.finish(call.method, r));
             }
             Some(Fault::Slow { ms }) => {
                 let mut left = ms;
