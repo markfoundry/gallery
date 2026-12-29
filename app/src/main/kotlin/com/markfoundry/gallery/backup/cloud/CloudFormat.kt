@@ -365,7 +365,8 @@ class CloudKeys(master: ByteArray) {
 
     internal fun objectKey(kind: Int, id: ByteArray, salt: ByteArray): ByteArray = live().let { CloudFormat.objectKey(master, kind, id, salt) }
 
-    internal fun master(): ByteArray = live().let { master.copyOf() }
+    /** A copy of the master key; the caller wipes it. */
+    fun master(): ByteArray = live().let { master.copyOf() }
 
     internal fun journal(): ByteArray = live().let { journalKey.copyOf() }
 

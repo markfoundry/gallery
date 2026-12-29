@@ -2,6 +2,7 @@ package com.markfoundry.gallery.vault
 
 import com.markfoundry.gallery.backup.cloud.Rng
 import com.markfoundry.gallery.backup.cloud.hkdfSha256
+import java.security.MessageDigest
 import java.security.SecureRandom
 
 /**
@@ -75,7 +76,7 @@ class RecoveryCode private constructor(internal val secret: ByteArray) {
         fun formatPartial(input: String): String = normalize(input).take(LENGTH).chunked(GROUP_SIZE).joinToString("-")
 
         private fun checksum(secret: ByteArray): ByteArray =
-            sha256().apply { update("pv1/recovery-check".toByteArray()); update(secret) }.digest().copyOf(CHECK_BYTES)
+            MessageDigest.getInstance("SHA-256").apply { update("pv1/recovery-check".toByteArray()); update(secret) }.digest().copyOf(CHECK_BYTES)
 
         private fun encode(bytes: ByteArray): String = buildString {
             var buffer = 0

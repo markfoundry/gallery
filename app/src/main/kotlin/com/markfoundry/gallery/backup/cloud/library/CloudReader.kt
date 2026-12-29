@@ -70,7 +70,7 @@ class BucketReads internal constructor(private val s3: S3Client, private val can
  * [close] (leaving the screen; [closeWith] ties it to a coroutine) ends every request at once and for good, and wipes the keys and the code.
  * Keys are only used inside [withKeys] / [withMaster], which a close waits for, so a key is never read while it is being wiped.
  */
-class CloudReader internal constructor(
+class CloudReader(
     /** A new client of the destination that asks `stop` before each request and wait, with that many tries. */
     private val makeClient: (stop: () -> Boolean, maxTries: Int) -> S3Client,
     private val keys: CloudKeys,
@@ -198,7 +198,7 @@ class CloudReader internal constructor(
     }
 
     /** [block] with a copy of the master key, wiped after. As [withKeys]. */
-    internal fun <T> withMaster(block: (ByteArray) -> T): T = withKeys { k ->
+    fun <T> withMaster(block: (ByteArray) -> T): T = withKeys { k ->
         val master = k.master()
         try {
             block(master)
