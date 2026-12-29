@@ -122,6 +122,7 @@ class RepositoryLibraryTest {
         val list = File(keep, "cloud-library/x").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(1)) }
         parts.forgetSaved()
         assertFalse(thumb.exists() || list.exists())
+        assertFalse("the folders go too, as the app's did", File(cache, "cloud-thumbs").exists() || File(keep, "cloud-library").exists())
         assertEquals("the thumbnails' clear is not the saved copies'", 1, repository.savedCopies(cap).items)
         repository.clearSavedCopies()
         assertEquals(SavedCopies(0, 0), repository.savedCopies(cap))
