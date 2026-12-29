@@ -1,19 +1,33 @@
 //! The engine's ports (`gcb_engine::ports`, docs/RUST_CORE.md section 3) as UniFFI foreign traits, so the Kotlin app (and
-//! later Swift) implements them: one `XPort` trait a port, flat records and enums that mirror the engine's field for field,
-//! and the adapter `ForeignX(Arc<dyn XPort>)` that is the engine's `X`. The engine's outcome enums (`CloudError`,
-//! `CloudWhy`, `BackupEnd`, ...) are mirrored too, for the facade calls that return them, and the run's `Cancel` is an
-//! object the host keeps and presses from any thread.
+//! later Swift) implements them: one `XPort` trait a port, records and enums that mirror the engine's field for field (with
+//! `From` both ways), and the adapter `ForeignX(Arc<dyn XPort>)` that is the engine's `X`. The engine's outcome enums
+//! (`CloudError`, `CloudWhy`, `BackupEnd`, ...) are mirrored for the facade calls that return them, and the run's `Cancel`
+//! is an object the host keeps and presses from any thread.
+//!
+//! Not mirrored, as a host never implements them: `Door` and `BucketDoors` (the engine's gateway over `TransportsPort`) and
+//! `ShareDoor` (the engine's share gateway over the `TransportPort` that `ShareDoorsPort` opens).
 //!
 //! Rules at this boundary, as in the rest of the crate: sizes, offsets, lengths and times are `i64` (Kotlin `Long`); a
-//! negative one from the host reads as 0 and an engine value past `i64::MAX` crosses as `i64::MAX`. Small counts and the
-//! picture sizes are `i32`. An error a host method declares is a typed variant; a host exception of another kind is
-//! `HostError::Failed` or `NetworkError::Unreachable`. A port method that returns no `Result` must not throw: UniFFI ends
-//! that call with a panic, which the phone library turns into an `InternalException` for the facade call it came from.
+//! negative one from the host reads as 0 and an engine value past `i64::MAX` crosses as `i64::MAX`. Counts and picture
+//! sizes are `i32`, the same way. An error a host method declares is a typed variant; an exception of another kind is
+//! `HostError::Failed` or `NetworkError::Unreachable`. A port method without a `Result` must not throw: UniFFI ends it
+//! with a panic of the facade call it came from (Kotlin `InternalException` with build-libs.sh's unwind).
 
 use crate::Field;
 use gcb_engine::cancel::Cancel as EngineCancel;
 use gcb_engine::ports as p;
 use std::sync::Arc;
+
+/// The engine's types under one name, for the conversion macros.
+mod engine {
+    pub use gcb_engine::destination::Destination;
+    pub use gcb_engine::entry::{CloudEntry, Fingerprint};
+    pub use gcb_engine::ports::*;
+}
+
+fn same<T>(v: T) -> T {
+    v
+}
 
 fn long(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
@@ -37,6 +51,56 @@ fn fields(headers: Vec<p::Header>) -> Vec<Field> {
 
 fn headers(fields: Vec<Field>) -> Vec<p::Header> {
     fields.into_iter().map(|f| p::Header { name: f.name, value: f.value }).collect()
+}
+
+fn each<A, B: From<A>>(v: Vec<A>) -> Vec<B> {
+    v.into_iter().map(B::from).collect()
+}
+
+/// A record of the engine mirrored field for field: `field: Type = to_engine / to_mirror`.
+macro_rules! record {
+    ($(#[$attr:meta])* $name:ident ~ $engine:ident { $($(#[$fattr:meta])* $field:ident: $ty:ty = $into:ident / $back:ident),* $(,)? }) => {
+        $(#[$attr])*
+        #[derive(Clone, PartialEq, Eq)]
+        #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+        pub struct $name {
+            $($(#[$fattr])* pub $field: $ty),*
+        }
+
+        impl From<$name> for engine::$engine {
+            fn from(v: $name) -> engine::$engine {
+                engine::$engine { $($field: $into(v.$field)),* }
+            }
+        }
+
+        impl From<engine::$engine> for $name {
+            fn from(v: engine::$engine) -> $name {
+                $name { $($field: $back(v.$field)),* }
+            }
+        }
+    };
+}
+
+/// A plain enum of the engine mirrored variant for variant, with `From` both ways.
+macro_rules! mirror {
+    ($(#[$attr:meta])* $name:ident ~ $engine:path { $($v:ident),* $(,)? }) => {
+        $(#[$attr])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+        pub enum $name { $($v),* }
+
+        impl From<$engine> for $name {
+            fn from(e: $engine) -> $name {
+                match e { $(<$engine>::$v => $name::$v),* }
+            }
+        }
+
+        impl From<$name> for $engine {
+            fn from(e: $name) -> $engine {
+                match e { $($name::$v => <$engine>::$v),* }
+            }
+        }
+    };
 }
 
 // --------------------------------------------------------------------------------------------------------- the stop
@@ -75,7 +139,7 @@ impl Cancel {
         self.0.clone()
     }
 
-    /// The engine's stop, handed to the host (a `Clock` wait returns early when it fires).
+    /// The engine's stop, handed to the host (a `ClockPort` wait returns early when it fires).
     pub fn of(cancel: Arc<EngineCancel>) -> Arc<Cancel> {
         Arc::new(Cancel(cancel))
     }
@@ -87,12 +151,14 @@ impl Cancel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Error))]
 pub enum HostError {
-    /// The device has no room.
+    /// The device has no room (for the phone's library: Kotlin `PhoneFull`).
     Full,
     /// The thing is gone (a file deleted under us, a key the Keystore lost).
     Gone,
     /// Anything else; `what` is a fixed word of the host's, never a path.
     Failed { what: String },
+    /// Photo-location access was taken back: `PhoneSidePort::hash` of the original view only.
+    NoLocationAccess,
 }
 
 impl core::fmt::Display for HostError {
@@ -116,6 +182,7 @@ impl From<HostError> for p::PortError {
             HostError::Full => p::PortError::Full,
             HostError::Gone => p::PortError::Gone,
             HostError::Failed { what } => p::PortError::Failed { what },
+            HostError::NoLocationAccess => p::PortError::NoLocationAccess,
         }
     }
 }
@@ -126,6 +193,7 @@ impl From<p::PortError> for HostError {
             p::PortError::Full => HostError::Full,
             p::PortError::Gone => HostError::Gone,
             p::PortError::Failed { what } => HostError::Failed { what },
+            p::PortError::NoLocationAccess => HostError::NoLocationAccess,
         }
     }
 }
@@ -203,45 +271,13 @@ impl From<p::NetError> for NetworkError {
     }
 }
 
-/// Kotlin `CloudWhy`: why the cloud destination cannot be used now; the page names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
-pub enum CloudWhy {
-    WrongKey,
-    NoBucket,
-    NoConnection,
-    NotAllowed,
-    Full,
-    WrongEndpoint,
-    WrongCode,
-    NewerFormat,
-    NoSecrets,
-    BadFolder,
-    Clock,
-    BadRepository,
-    UnverifiableEtag,
-}
-
-impl From<gcb_engine::error::CloudWhy> for CloudWhy {
-    fn from(w: gcb_engine::error::CloudWhy) -> CloudWhy {
-        use gcb_engine::error::CloudWhy as W;
-        match w {
-            W::WrongKey => CloudWhy::WrongKey,
-            W::NoBucket => CloudWhy::NoBucket,
-            W::NoConnection => CloudWhy::NoConnection,
-            W::NotAllowed => CloudWhy::NotAllowed,
-            W::Full => CloudWhy::Full,
-            W::WrongEndpoint => CloudWhy::WrongEndpoint,
-            W::WrongCode => CloudWhy::WrongCode,
-            W::NewerFormat => CloudWhy::NewerFormat,
-            W::NoSecrets => CloudWhy::NoSecrets,
-            W::BadFolder => CloudWhy::BadFolder,
-            W::Clock => CloudWhy::Clock,
-            W::BadRepository => CloudWhy::BadRepository,
-            W::UnverifiableEtag => CloudWhy::UnverifiableEtag,
-        }
+mirror!(
+    /// Kotlin `CloudWhy`: why the cloud destination cannot be used now; the page names it.
+    CloudWhy ~ gcb_engine::error::CloudWhy {
+        WrongKey, NoBucket, NoConnection, NotAllowed, Full, WrongEndpoint, WrongCode, NewerFormat, NoSecrets, BadFolder, Clock,
+        BadRepository, UnverifiableEtag,
     }
-}
+);
 
 /// What a bucket call ended in (the engine's `CloudError`): for facade calls that return one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -322,65 +358,45 @@ impl From<gcb_engine::error::BackupEnd> for BackupEnd {
     }
 }
 
-/// One plain enum of the engine mirrored variant for variant, with its conversion.
-macro_rules! mirror {
-    ($(#[$doc:meta])* $name:ident from $engine:path { $($v:ident),* $(,)? }) => {
-        $(#[$doc])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
-        pub enum $name { $($v),* }
-
-        impl From<$engine> for $name {
-            fn from(e: $engine) -> $name {
-                match e { $(<$engine>::$v => $name::$v),* }
-            }
-        }
-
-        impl From<$name> for $engine {
-            fn from(e: $name) -> $engine {
-                match e { $($name::$v => <$engine>::$v),* }
-            }
-        }
-    };
-}
-
 mirror!(
     /// Why a thumbnail, an original or a video chunk cannot be shown (Kotlin `OpenWhy`).
-    OpenWhy from gcb_engine::error::OpenWhy { Damaged, Missing, NoRoom, Offline, NeedsMetered, Unreachable, BadAnswers, Refused, Closed }
+    OpenWhy ~ gcb_engine::error::OpenWhy { Damaged, Missing, NoRoom, Offline, NeedsMetered, Unreachable, BadAnswers, Refused, Closed }
 );
 mirror!(
     /// Why one restore item did not land (Kotlin `RestoreWhy`).
-    RestoreWhy from gcb_engine::error::RestoreWhy { Damaged, Missing, NotWritten }
+    RestoreWhy ~ gcb_engine::error::RestoreWhy { Damaged, Missing, NotWritten }
 );
 mirror!(
     /// Why a restore cannot start (Kotlin `RestoreRefusal`).
-    RestoreRefusal from gcb_engine::error::RestoreRefusal { PartialAccess, NoLocationAccess, NoRoom, BackupRunning, RestoreRunning }
+    RestoreRefusal ~ gcb_engine::error::RestoreRefusal { PartialAccess, NoLocationAccess, NoRoom, BackupRunning, RestoreRunning }
 );
 mirror!(
-    /// Where a restore queue stands (Kotlin `RestoreStatus`).
-    RestoreStatus from gcb_engine::error::RestoreStatus { Idle, Going, PausedNetwork, PausedSystem, PausedBackup }
+    /// Where a restore queue stands (Kotlin `RestoreStatus`, every value).
+    RestoreStatus ~ gcb_engine::error::RestoreStatus {
+        Idle, Going, PausedNetwork, PausedSystem, PausedBackup, CannotTell, NoRoom, Stopped, Refused, BadAnswers, Done,
+    }
 );
 mirror!(
     /// Which network a restore may use (Kotlin `RestoreNetwork`).
-    RestoreNetwork from gcb_engine::error::RestoreNetwork { Offline, NeedsUnmetered }
+    RestoreNetwork ~ gcb_engine::error::RestoreNetwork { Offline, NeedsUnmetered }
 );
 mirror!(
     /// The HTTP method of a bucket or share request.
-    HttpMethod from p::Method { Get, Head, Put, Post, Delete }
+    HttpMethod ~ p::Method { Get, Head, Put, Post, Delete }
 );
 mirror!(
     /// How the phone is connected now (Kotlin `library.Link`).
-    Link from p::Link { Offline, Metered, Unmetered }
+    Link ~ p::Link { Offline, Metered, Unmetered }
 );
 mirror!(
     /// Which bytes of a row are hashed: as stored, or as the phone shows them with location removed (Kotlin `View`).
-    PhoneView from p::View { Original, Redacted }
+    PhoneView ~ p::View { Original, Redacted }
 );
 
 // --------------------------------------------------------------------------------------------------------- the network
 
-/// One plain HTTPS request, already signed by the gateway (Kotlin `BucketRequest`). The transport sends `Host` from the
-/// address, follows no redirect and adds no header but what its HTTP stack must.
+/// One plain HTTPS request, already signed by the engine's gateway (Kotlin `BucketRequest`). The transport sends `Host`
+/// from the address, follows no redirect and adds no header but what its HTTP stack must.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct BucketRequest {
@@ -424,7 +440,7 @@ impl From<p::Response> for BucketAnswer {
     }
 }
 
-/// The host's network (on Android the app's `net/` code): the only port that opens a socket.
+/// The host's network (on Android the app's `net/` code): the only code that opens a socket.
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
 pub trait TransportPort: Send + Sync {
     fn send(&self, request: BucketRequest) -> Result<BucketAnswer, NetworkError>;
@@ -444,7 +460,7 @@ impl p::Transport for ForeignTransport {
     }
 }
 
-/// A new transport for each door, so a door's cancel closes only its own client's connections.
+/// A new transport for each bucket door, so a door's cancel closes only its own client's connections.
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
 pub trait TransportsPort: Send + Sync {
     fn open(&self) -> Arc<dyn TransportPort>;
@@ -472,78 +488,35 @@ impl p::Consent for ForeignConsent {
     }
 }
 
-/// What the share service answered.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct ShareAnswer {
-    pub status: u16,
-    pub body: Vec<u8>,
-}
-
-/// The owner's share service (docs/WEB_SHARING.md section 6): JSON in, status and body out.
-#[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
-pub trait ShareDoorPort: Send + Sync {
-    fn host(&self) -> String;
-    fn send(&self, method: HttpMethod, path: String, body: Option<Vec<u8>>) -> Result<ShareAnswer, NetworkError>;
-    fn cancel(&self);
-}
-
-pub struct ForeignShareDoor(pub Arc<dyn ShareDoorPort>);
-
-impl p::ShareDoor for ForeignShareDoor {
-    fn host(&self) -> String {
-        self.0.host()
-    }
-
-    fn send(&self, method: p::Method, path: String, body: Option<Vec<u8>>) -> Result<p::ShareAnswer, p::NetError> {
-        self.0.send(method.into(), path, body).map(|a| p::ShareAnswer { status: a.status, body: a.body }).map_err(Into::into)
-    }
-
-    fn cancel(&self) {
-        self.0.cancel();
-    }
-}
-
-/// One new share door per use; `None`: not a service the host may reach.
+/// A new connection to the owner's share service per operation, the host's socket only: the engine's share gateway puts
+/// the consent, the owner calls and the owner claim in front of it. `None`: not a service the host may reach.
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
 pub trait ShareDoorsPort: Send + Sync {
-    fn open(&self, host: String) -> Option<Arc<dyn ShareDoorPort>>;
+    fn open(&self, host: String) -> Option<Arc<dyn TransportPort>>;
 }
 
 pub struct ForeignShareDoors(pub Arc<dyn ShareDoorsPort>);
 
 impl p::ShareDoors for ForeignShareDoors {
-    fn open(&self, host: String) -> Option<Arc<dyn p::ShareDoor>> {
-        self.0.open(host).map(|d| Arc::new(ForeignShareDoor(d)) as Arc<dyn p::ShareDoor>)
+    fn open(&self, host: String) -> Option<Arc<dyn p::Transport>> {
+        self.0.open(host).map(|t| Arc::new(ForeignTransport(t)) as Arc<dyn p::Transport>)
     }
 }
 
-/// A bucket folder (Kotlin `Destination`).
-#[derive(Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct Destination {
-    pub host: String,
-    pub bucket: String,
-    pub prefix: String,
-    pub region: String,
-}
+record!(
+    /// What the share service answered.
+    #[derive(Debug)]
+    ShareAnswer ~ ShareAnswer { status: u16 = same / same, body: Vec<u8> = same / same }
+);
 
-/// No part of the place, as the engine's own.
+record!(
+    /// A bucket folder (Kotlin `Destination`). Its `Debug` names no part of the place, as the engine's.
+    Destination ~ Destination { host: String = same / same, bucket: String = same / same, prefix: String = same / same, region: String = same / same }
+);
+
 impl core::fmt::Debug for Destination {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("Destination")
-    }
-}
-
-impl From<Destination> for gcb_engine::destination::Destination {
-    fn from(d: Destination) -> gcb_engine::destination::Destination {
-        gcb_engine::destination::Destination { host: d.host, bucket: d.bucket, prefix: d.prefix, region: d.region }
-    }
-}
-
-impl From<gcb_engine::destination::Destination> for Destination {
-    fn from(d: gcb_engine::destination::Destination) -> Destination {
-        Destination { host: d.host, bucket: d.bucket, prefix: d.prefix, region: d.region }
     }
 }
 
@@ -556,7 +529,7 @@ pub trait PlacesPort: Send + Sync {
 pub struct ForeignPlaces(pub Arc<dyn PlacesPort>);
 
 impl p::Places for ForeignPlaces {
-    fn destination(&self) -> Option<gcb_engine::destination::Destination> {
+    fn destination(&self) -> Option<engine::Destination> {
         self.0.destination().map(Into::into)
     }
 }
@@ -623,14 +596,11 @@ impl p::Log for ForeignLog {
 
 // --------------------------------------------------------------------------------------------------------- files
 
-/// A name in a store and what the cache sweeps need of it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct StoreEntry {
-    pub name: String,
-    pub size: i64,
-    pub modified_ms: i64,
-}
+record!(
+    /// A name in a store and what the cache sweeps need of it.
+    #[derive(Debug)]
+    StoreEntry ~ StoreEntry { name: String = same / same, size: i64 = size / long, modified_ms: i64 = same / same }
+);
 
 /// Named files in one folder of the device (Kotlin `Host.keep` or `Host.cache`): names flat or `dir/name`; `replace` is
 /// atomic; `append` writes one call whole or not at all.
@@ -671,7 +641,7 @@ impl p::Store for ForeignStore {
     }
 
     fn list(&self, prefix: String) -> Result<Vec<p::StoreEntry>, p::PortError> {
-        Ok(self.0.list(prefix)?.into_iter().map(|e| p::StoreEntry { name: e.name, size: size(e.size), modified_ms: e.modified_ms }).collect())
+        Ok(each(self.0.list(prefix)?))
     }
 
     fn touch(&self, name: String) -> Result<(), p::PortError> {
@@ -709,63 +679,32 @@ impl p::SecretWrap for ForeignSecretWrap {
 
 // --------------------------------------------------------------------------------------------------------- the phone's files
 
-/// A file of the phone's library a backup copies (Kotlin `domain.BackupSource`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct BackupSource {
-    pub key: String,
-    pub name: String,
-    pub relative_path: String,
-    pub size_bytes: i64,
-    pub modified_ms: i64,
-    pub taken_ms: i64,
-    pub mime: String,
-    pub width: i32,
-    pub height: i32,
-    pub uri: String,
-}
-
-impl From<BackupSource> for p::BackupSource {
-    fn from(s: BackupSource) -> p::BackupSource {
-        p::BackupSource {
-            key: s.key,
-            name: s.name,
-            relative_path: s.relative_path,
-            size_bytes: size(s.size_bytes),
-            modified_ms: s.modified_ms,
-            taken_ms: s.taken_ms,
-            mime: s.mime,
-            width: count(s.width),
-            height: count(s.height),
-            uri: s.uri,
-        }
+record!(
+    /// A file of the phone's library a backup copies (Kotlin `domain.BackupSource`).
+    #[derive(Debug)]
+    BackupSource ~ BackupSource {
+        key: String = same / same,
+        name: String = same / same,
+        relative_path: String = same / same,
+        size_bytes: i64 = size / long,
+        modified_ms: i64 = same / same,
+        taken_ms: i64 = same / same,
+        mime: String = same / same,
+        width: i32 = count / int,
+        height: i32 = count / int,
+        /// The host's own address of it (a content URI), passed back to `SourceReaderPort` as it is.
+        uri: String = same / same,
+        /// The library row's id (Kotlin `mediaId`).
+        media_id: i64 = same / same,
+        /// The row is in the Files table, not Images or Video (Kotlin `untyped`).
+        untyped: bool = same / same,
     }
-}
+);
 
-impl From<p::BackupSource> for BackupSource {
-    fn from(s: p::BackupSource) -> BackupSource {
-        BackupSource {
-            key: s.key,
-            name: s.name,
-            relative_path: s.relative_path,
-            size_bytes: long(s.size_bytes),
-            modified_ms: s.modified_ms,
-            taken_ms: s.taken_ms,
-            mime: s.mime,
-            width: int(s.width),
-            height: int(s.height),
-            uri: s.uri,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct FileStat {
-    pub size_bytes: i64,
-    pub modified_ms: i64,
-    pub generation: i64,
-}
+record!(
+    #[derive(Debug)]
+    FileStat ~ FileStat { size_bytes: i64 = size / long, modified_ms: i64 = same / same, generation: i64 = same / same }
+);
 
 /// Reads the phone's files for a backup, by range: at most `len` bytes from `offset`, empty at the end, `None` when gone.
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
@@ -782,7 +721,7 @@ impl p::SourceReader for ForeignSourceReader {
     }
 
     fn stat(&self, source: p::BackupSource) -> Option<p::FileStat> {
-        self.0.stat(source.into()).map(|s| p::FileStat { size_bytes: size(s.size_bytes), modified_ms: s.modified_ms, generation: s.generation })
+        self.0.stat(source.into()).map(Into::into)
     }
 }
 
@@ -802,59 +741,38 @@ impl p::ThumbnailMaker for ForeignThumbnailMaker {
 
 // --------------------------------------------------------------------------------------------------------- the ledger
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct BackupRecord {
-    pub key: String,
-    pub size_bytes: i64,
-    pub modified_ms: i64,
-    pub dest_path: String,
-    pub at_ms: i64,
-}
+record!(
+    #[derive(Debug)]
+    BackupRecord ~ BackupRecord {
+        key: String = same / same,
+        size_bytes: i64 = size / long,
+        modified_ms: i64 = same / same,
+        dest_path: String = same / same,
+        at_ms: i64 = same / same,
+    }
+);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct BackupSkip {
-    pub key: String,
-    pub size_bytes: i64,
-    pub modified_ms: i64,
-    pub reason: String,
-    pub at_ms: i64,
-}
+record!(
+    #[derive(Debug)]
+    BackupSkip ~ BackupSkip {
+        key: String = same / same,
+        size_bytes: i64 = size / long,
+        modified_ms: i64 = same / same,
+        reason: String = same / same,
+        at_ms: i64 = same / same,
+    }
+);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct BackupRun {
-    pub finished_ms: i64,
-    pub copied: i32,
-    pub bytes: i64,
-    pub failed: i32,
-    pub complete: bool,
-}
-
-fn record_in(r: BackupRecord) -> p::BackupRecord {
-    p::BackupRecord { key: r.key, size_bytes: size(r.size_bytes), modified_ms: r.modified_ms, dest_path: r.dest_path, at_ms: r.at_ms }
-}
-
-fn record_out(r: p::BackupRecord) -> BackupRecord {
-    BackupRecord { key: r.key, size_bytes: long(r.size_bytes), modified_ms: r.modified_ms, dest_path: r.dest_path, at_ms: r.at_ms }
-}
-
-fn skip_in(s: BackupSkip) -> p::BackupSkip {
-    p::BackupSkip { key: s.key, size_bytes: size(s.size_bytes), modified_ms: s.modified_ms, reason: s.reason, at_ms: s.at_ms }
-}
-
-fn skip_out(s: p::BackupSkip) -> BackupSkip {
-    BackupSkip { key: s.key, size_bytes: long(s.size_bytes), modified_ms: s.modified_ms, reason: s.reason, at_ms: s.at_ms }
-}
-
-fn run_in(r: BackupRun) -> p::BackupRun {
-    p::BackupRun { finished_ms: r.finished_ms, copied: count(r.copied), bytes: size(r.bytes), failed: count(r.failed), complete: r.complete }
-}
-
-fn run_out(r: p::BackupRun) -> BackupRun {
-    BackupRun { finished_ms: r.finished_ms, copied: int(r.copied), bytes: long(r.bytes), failed: int(r.failed), complete: r.complete }
-}
+record!(
+    #[derive(Debug)]
+    BackupRun ~ BackupRun {
+        finished_ms: i64 = same / same,
+        copied: i32 = count / int,
+        bytes: i64 = size / long,
+        failed: i32 = count / int,
+        complete: bool = same / same,
+    }
+);
 
 /// What was backed up from this phone, per destination (Kotlin `BackupLedger`); `target` is the destination's target id.
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
@@ -878,27 +796,27 @@ pub struct ForeignLedger(pub Arc<dyn LedgerPort>);
 
 impl p::Ledger for ForeignLedger {
     fn records(&self, target: String) -> Vec<p::BackupRecord> {
-        self.0.records(target).into_iter().map(record_in).collect()
+        each(self.0.records(target))
     }
 
     fn record(&self, target: String, record: p::BackupRecord) -> Result<(), p::PortError> {
-        self.0.record(target, record_out(record)).map_err(Into::into)
+        self.0.record(target, record.into()).map_err(Into::into)
     }
 
     fn last_run(&self, target: String) -> Option<p::BackupRun> {
-        self.0.last_run(target).map(run_in)
+        self.0.last_run(target).map(Into::into)
     }
 
     fn set_last_run(&self, target: String, run: p::BackupRun) {
-        self.0.set_last_run(target, run_out(run));
+        self.0.set_last_run(target, run.into());
     }
 
     fn skipped(&self, target: String) -> Vec<p::BackupSkip> {
-        self.0.skipped(target).into_iter().map(skip_in).collect()
+        each(self.0.skipped(target))
     }
 
     fn skip(&self, target: String, skip: p::BackupSkip) {
-        self.0.skip(target, skip_out(skip));
+        self.0.skip(target, skip.into());
     }
 
     fn last_finish(&self, target: String) -> Option<Vec<u8>> {
@@ -928,82 +846,62 @@ impl p::Ledger for ForeignLedger {
 
 // --------------------------------------------------------------------------------------------------------- the phone (restore)
 
-/// A file's entry in the index (the engine's `CloudEntry`), as a restore creates a row for it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct CloudEntry {
-    pub id: String,
-    pub name: String,
-    pub folder: String,
-    pub mime: String,
-    pub size: i64,
-    pub modified_ms: i64,
-    pub taken_ms: i64,
-    pub width: i32,
-    pub height: i32,
-    pub private_folder: bool,
-    pub sha256: Option<String>,
-    pub thumbnail: bool,
-    pub at_ms: i64,
-    pub rebuilt: bool,
-}
-
-impl From<gcb_engine::entry::CloudEntry> for CloudEntry {
-    fn from(e: gcb_engine::entry::CloudEntry) -> CloudEntry {
-        CloudEntry {
-            id: e.id,
-            name: e.name,
-            folder: e.folder,
-            mime: e.mime,
-            size: long(e.size),
-            modified_ms: e.modified_ms,
-            taken_ms: e.taken_ms,
-            width: e.width,
-            height: e.height,
-            private_folder: e.private_folder,
-            sha256: e.sha256,
-            thumbnail: e.thumbnail,
-            at_ms: e.at_ms,
-            rebuilt: e.rebuilt,
-        }
+record!(
+    /// A file's entry in the index (the engine's `CloudEntry`), as a restore creates a row for it.
+    #[derive(Debug)]
+    CloudEntry ~ CloudEntry {
+        id: String = same / same,
+        name: String = same / same,
+        folder: String = same / same,
+        mime: String = same / same,
+        size: i64 = size / long,
+        modified_ms: i64 = same / same,
+        taken_ms: i64 = same / same,
+        width: i32 = same / same,
+        height: i32 = same / same,
+        private_folder: bool = same / same,
+        sha256: Option<String> = same / same,
+        thumbnail: bool = same / same,
+        at_ms: i64 = same / same,
+        rebuilt: bool = same / same,
     }
-}
+);
 
-/// A row of the phone's media library (Kotlin `restore.PhoneRow`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct PhoneRow {
-    pub media_id: i64,
-    pub relative_path: String,
-    pub name: String,
-    pub size_bytes: i64,
-    pub modified_ms: i64,
-    pub uri: String,
-    pub trashed: bool,
-}
+record!(
+    /// The size and SHA-256 (hex) of some bytes.
+    #[derive(Debug)]
+    Fingerprint ~ Fingerprint { size: i64 = size / long, sha256: String = same / same }
+);
 
-fn row_in(r: PhoneRow) -> p::PhoneRow {
-    p::PhoneRow { media_id: r.media_id, relative_path: r.relative_path, name: r.name, size_bytes: size(r.size_bytes), modified_ms: r.modified_ms, uri: r.uri, trashed: r.trashed }
-}
+record!(
+    /// A row of the phone's media library (Kotlin `restore.PhoneRow`). `generation` is GENERATION_MODIFIED: a row read twice
+    /// the same was not written between.
+    #[derive(Debug)]
+    PhoneRow ~ PhoneRow {
+        media_id: i64 = same / same,
+        relative_path: String = same / same,
+        name: String = same / same,
+        size_bytes: i64 = size / long,
+        modified_ms: i64 = same / same,
+        generation: i64 = same / same,
+        taken_ms: i64 = same / same,
+        trashed: bool = same / same,
+        video: bool = same / same,
+        untyped: bool = same / same,
+    }
+);
 
-fn row_out(r: p::PhoneRow) -> PhoneRow {
-    PhoneRow { media_id: r.media_id, relative_path: r.relative_path, name: r.name, size_bytes: long(r.size_bytes), modified_ms: r.modified_ms, uri: r.uri, trashed: r.trashed }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-pub struct PublishedRow {
-    pub media_id: i64,
-    pub relative_path: String,
-    pub name: String,
-    pub size_bytes: i64,
-    pub modified_ms: i64,
-    pub key: String,
-}
-
-fn published_in(r: PublishedRow) -> p::PublishedRow {
-    p::PublishedRow { media_id: r.media_id, relative_path: r.relative_path, name: r.name, size_bytes: size(r.size_bytes), modified_ms: r.modified_ms, key: r.key }
-}
+record!(
+    #[derive(Debug)]
+    PublishedRow ~ PublishedRow {
+        media_id: i64 = same / same,
+        relative_path: String = same / same,
+        name: String = same / same,
+        size_bytes: i64 = size / long,
+        modified_ms: i64 = same / same,
+        key: String = same / same,
+    }
+);
 
 /// A restored file's row as it stands (Kotlin `RowState`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1014,33 +912,68 @@ pub enum RowState {
     Published { row: PublishedRow },
 }
 
-fn state_in(s: RowState) -> p::RowState {
-    match s {
-        RowState::Gone => p::RowState::Gone,
-        RowState::Pending { length } => p::RowState::Pending { length: size(length) },
-        RowState::Published { row } => p::RowState::Published { row: published_in(row) },
+impl From<RowState> for p::RowState {
+    fn from(s: RowState) -> p::RowState {
+        match s {
+            RowState::Gone => p::RowState::Gone,
+            RowState::Pending { length } => p::RowState::Pending { length: size(length) },
+            RowState::Published { row } => p::RowState::Published { row: row.into() },
+        }
     }
 }
 
-/// The phone's media library for a library visit and a restore (Kotlin `restore.PhoneSide`); a pending file is written by
-/// `write_at` calls (Kotlin `PendingFile`).
+impl From<p::RowState> for RowState {
+    fn from(s: p::RowState) -> RowState {
+        match s {
+            p::RowState::Gone => RowState::Gone,
+            p::RowState::Pending { length } => RowState::Pending { length: long(length) },
+            p::RowState::Published { row } => RowState::Published { row: row.into() },
+        }
+    }
+}
+
+/// The phone's media library for a library visit and a restore (Kotlin `restore.PhoneSide`). Every query answers for the
+/// library as it is now; an error is never taken for "not there". A hidden pending row's file (Kotlin `PendingFile`) is
+/// reached by its address between `open_pending` and `close_pending`, and the host keeps its own handle. A host that only
+/// shows the library answers the writing half with `HostError::Gone` (the engine's defaults); `HostError::Full` is
+/// Kotlin's `PhoneFull`.
 #[cfg_attr(feature = "uniffi", uniffi::export(with_foreign))]
 pub trait PhoneSidePort: Send + Sync {
+    /// Every item is visible to the app (not Android 14's partial photo access).
     fn sees_everything(&self) -> bool;
+    /// ACCESS_MEDIA_LOCATION is granted, so `hash` of `PhoneView::Original` reads a photo as the camera saved it.
     fn reads_originals(&self) -> bool;
-    fn library(&self) -> Vec<BackupSource>;
-    fn same_size(&self, size_bytes: i64) -> Vec<PhoneRow>;
-    fn row(&self, row: PhoneRow) -> Option<PhoneRow>;
-    /// The SHA-256 (hex) of the row's bytes as `view` shows them; `None` when it cannot be read.
-    fn hash(&self, row: PhoneRow, view: PhoneView) -> Result<Option<String>, HostError>;
+    /// Every library item a backup could take, keyed exactly as a backup keys it.
+    fn library(&self) -> Result<Vec<BackupSource>, HostError>;
+    /// Every row of exactly `size_bytes`, in Trash or not.
+    fn same_size(&self, size_bytes: i64) -> Result<Vec<PhoneRow>, HostError>;
+    /// The row of `row`'s item now, `None` when it has none any more.
+    fn row(&self, row: PhoneRow) -> Result<Option<PhoneRow>, HostError>;
+    /// The size and SHA-256 of the row's bytes as `view` shows them; `HostError::NoLocationAccess` when the original is
+    /// refused.
+    fn hash(&self, row: PhoneRow, view: PhoneView) -> Result<Fingerprint, HostError>;
+    /// Free bytes where restored files go now.
     fn free_bytes(&self) -> i64;
-    /// A pending row for `entry`, its address returned.
+    /// A new hidden pending row for `entry`, its address returned (saved before a byte is written, never logged).
     fn create(&self, entry: CloudEntry) -> Result<String, HostError>;
-    fn look(&self, uri: String) -> RowState;
+    /// What the row of `uri` is now.
+    fn look(&self, uri: String) -> Result<RowState, HostError>;
+    /// Opens the pending row of `uri` to read and write; false when it is gone or no longer pending.
+    fn open_pending(&self, uri: String) -> Result<bool, HostError>;
+    fn pending_length(&self, uri: String) -> Result<i64, HostError>;
+    /// Cuts the open pending file to `length` bytes.
+    fn cut(&self, uri: String, length: i64) -> Result<(), HostError>;
+    /// At most `len` bytes of the open pending file from `offset` (fewer at its end).
+    fn read_at(&self, uri: String, offset: i64, len: i64) -> Result<Vec<u8>, HostError>;
     fn write_at(&self, uri: String, offset: i64, bytes: Vec<u8>) -> Result<(), HostError>;
+    /// Makes what was written to the open pending file durable (fsync).
+    fn sync(&self, uri: String) -> Result<(), HostError>;
+    /// Closes the host's handle of `uri` (after `open_pending`, on every way out).
+    fn close_pending(&self, uri: String);
+    /// The hidden file gets the time `time_ms` just before its publish; false when the phone refused.
     fn keep_date(&self, uri: String, time_ms: i64) -> bool;
     fn publish(&self, uri: String) -> Result<PublishedRow, HostError>;
-    fn delete(&self, uri: String);
+    fn delete(&self, uri: String) -> Result<(), HostError>;
     fn sweep_untracked(&self, tracked: Vec<String>, waiting: Vec<CloudEntry>);
 }
 
@@ -1055,36 +988,60 @@ impl p::PhoneSide for ForeignPhoneSide {
         self.0.reads_originals()
     }
 
-    fn library(&self) -> Vec<p::BackupSource> {
-        self.0.library().into_iter().map(Into::into).collect()
+    fn library(&self) -> Result<Vec<p::BackupSource>, p::PortError> {
+        Ok(each(self.0.library()?))
     }
 
-    fn same_size(&self, size_bytes: u64) -> Vec<p::PhoneRow> {
-        self.0.same_size(long(size_bytes)).into_iter().map(row_in).collect()
+    fn same_size(&self, size_bytes: u64) -> Result<Vec<p::PhoneRow>, p::PortError> {
+        Ok(each(self.0.same_size(long(size_bytes))?))
     }
 
-    fn row(&self, row: p::PhoneRow) -> Option<p::PhoneRow> {
-        self.0.row(row_out(row)).map(row_in)
+    fn row(&self, row: p::PhoneRow) -> Result<Option<p::PhoneRow>, p::PortError> {
+        Ok(self.0.row(row.into())?.map(Into::into))
     }
 
-    fn hash(&self, row: p::PhoneRow, view: p::View) -> Result<Option<String>, p::PortError> {
-        self.0.hash(row_out(row), view.into()).map_err(Into::into)
+    fn hash(&self, row: p::PhoneRow, view: p::View) -> Result<engine::Fingerprint, p::PortError> {
+        Ok(self.0.hash(row.into(), view.into())?.into())
     }
 
     fn free_bytes(&self) -> u64 {
         size(self.0.free_bytes())
     }
 
-    fn create(&self, entry: gcb_engine::entry::CloudEntry) -> Result<String, p::PortError> {
+    fn create(&self, entry: engine::CloudEntry) -> Result<String, p::PortError> {
         self.0.create(entry.into()).map_err(Into::into)
     }
 
-    fn look(&self, uri: String) -> p::RowState {
-        state_in(self.0.look(uri))
+    fn look(&self, uri: String) -> Result<p::RowState, p::PortError> {
+        Ok(self.0.look(uri)?.into())
+    }
+
+    fn open_pending(&self, uri: String) -> Result<bool, p::PortError> {
+        self.0.open_pending(uri).map_err(Into::into)
+    }
+
+    fn pending_length(&self, uri: String) -> Result<u64, p::PortError> {
+        Ok(size(self.0.pending_length(uri)?))
+    }
+
+    fn cut(&self, uri: String, length: u64) -> Result<(), p::PortError> {
+        self.0.cut(uri, long(length)).map_err(Into::into)
+    }
+
+    fn read_at(&self, uri: String, offset: u64, len: u64) -> Result<Vec<u8>, p::PortError> {
+        self.0.read_at(uri, long(offset), long(len)).map_err(Into::into)
     }
 
     fn write_at(&self, uri: String, offset: u64, bytes: Vec<u8>) -> Result<(), p::PortError> {
         self.0.write_at(uri, long(offset), bytes).map_err(Into::into)
+    }
+
+    fn sync(&self, uri: String) -> Result<(), p::PortError> {
+        self.0.sync(uri).map_err(Into::into)
+    }
+
+    fn close_pending(&self, uri: String) {
+        self.0.close_pending(uri);
     }
 
     fn keep_date(&self, uri: String, time_ms: i64) -> bool {
@@ -1092,15 +1049,15 @@ impl p::PhoneSide for ForeignPhoneSide {
     }
 
     fn publish(&self, uri: String) -> Result<p::PublishedRow, p::PortError> {
-        self.0.publish(uri).map(published_in).map_err(Into::into)
+        Ok(self.0.publish(uri)?.into())
     }
 
-    fn delete(&self, uri: String) {
-        self.0.delete(uri);
+    fn delete(&self, uri: String) -> Result<(), p::PortError> {
+        self.0.delete(uri).map_err(Into::into)
     }
 
-    fn sweep_untracked(&self, tracked: Vec<String>, waiting: Vec<gcb_engine::entry::CloudEntry>) {
-        self.0.sweep_untracked(tracked, waiting.into_iter().map(Into::into).collect());
+    fn sweep_untracked(&self, tracked: Vec<String>, waiting: Vec<engine::CloudEntry>) {
+        self.0.sweep_untracked(tracked, each(waiting));
     }
 }
 
@@ -1123,10 +1080,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_negative_size_from_the_host_reads_as_nothing_and_a_huge_one_crosses_clamped() {
+    fn a_negative_size_from_the_host_reads_as_zero_and_a_huge_one_crosses_clamped() {
         assert_eq!((size(-1), size(7)), (0, 7));
         assert_eq!((long(u64::MAX), long(7)), (i64::MAX, 7));
         assert_eq!((int(u32::MAX), count(-5)), (i32::MAX, 0));
+        let run = BackupRun { finished_ms: 1, copied: -1, bytes: -2, failed: 3, complete: true };
+        assert_eq!(p::BackupRun::from(run), p::BackupRun { finished_ms: 1, copied: 0, bytes: 0, failed: 3, complete: true });
     }
 
     #[test]
@@ -1142,10 +1101,10 @@ mod tests {
         for e in [p::NetError::Stopped, p::NetError::BadRequestHeader { header: "h".into() }, p::NetError::BadAnswer { what: "w".into() }, p::NetError::HttpStatus { code: 307 }] {
             assert_eq!(p::NetError::from(NetworkError::from(e.clone())), e);
         }
-        for e in [p::PortError::Full, p::PortError::Gone, p::PortError::Failed { what: "x".into() }] {
+        for e in [p::PortError::Full, p::PortError::Gone, p::PortError::Failed { what: "x".into() }, p::PortError::NoLocationAccess] {
             assert_eq!(p::PortError::from(HostError::from(e.clone())), e);
         }
-        assert_eq!(RestoreStatus::from(gcb_engine::error::RestoreStatus::PausedBackup), RestoreStatus::PausedBackup);
+        assert_eq!(RestoreStatus::from(gcb_engine::error::RestoreStatus::BadAnswers), RestoreStatus::BadAnswers);
         assert_eq!(gcb_engine::error::OpenWhy::from(OpenWhy::NeedsMetered), gcb_engine::error::OpenWhy::NeedsMetered);
     }
 
