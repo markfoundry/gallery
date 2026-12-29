@@ -139,6 +139,7 @@ fun PersonScreen(
     onOpen: (List<MediaItem>, Int) -> Unit,
     onReview: () -> Unit,
     onBack: () -> Unit,
+    onGone: (String) -> Unit,
 ) {
     val motion = LocalMotion.current
     val version by controller.version.collectAsStateWithLifecycle()
@@ -151,10 +152,7 @@ fun PersonScreen(
     // After the last photo is removed from them, or a chip opened a person who was merged away since: the person is gone,
     // so leave and say why (design 5.25), rather than stay on an empty page.
     LaunchedEffect(loaded, answered, version) {
-        if (PeopleText.pageLeaves(answered, loaded != null) && controller.person(personId) == null) {
-            controller.notify("No photos left for this person")
-            onBack()
-        }
+        if (PeopleText.pageLeaves(answered, loaded != null) && controller.person(personId) == null) onGone(PeopleText.GONE)
     }
     val summary = loaded?.summary
     val photos = remember(loaded, library) {

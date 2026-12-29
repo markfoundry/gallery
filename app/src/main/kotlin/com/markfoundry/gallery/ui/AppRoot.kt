@@ -765,11 +765,13 @@ private fun Routes(
                         startKind = CleanupKind.fromRoute(entry.arguments?.getString("kind")), onOpen = open, onOpenFreeUp = { nav.navigate(Route.FREEUP) { launchSingleTop = true } },
                     )
                 }
+                // A person's page is the entry's only page: when it closes itself the entry's host goes with it, so it says why on the shell's.
+                val sayHere: (String) -> Unit = { message -> scope.launch { messages.showSnackbar(message) } }
                 screen(Route.PERSON, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"))
+                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"), sayOutside = sayHere)
                 }
                 screen(Route.PERSON_REVIEW, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
-                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"), openReview = true)
+                    PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }, initialPersonId = entry.arguments?.getLong("id"), openReview = true, sayOutside = sayHere)
                 }
                 for (route in listOf(Route.PEOPLE, Route.PEOPLE_CONSENT)) {
                     screen(route) { PeopleEntry(vm, settings, open, onBack = { nav.popBackStack() }) }

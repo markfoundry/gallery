@@ -32,6 +32,31 @@ class PersonChipWiringTest {
     }
 
     @Test
+    fun aPersonPageThatClosesPeopleSaysWhyOnTheShellsHost() {
+        // On person/{id} the page is People's only one: People's own host closes with it, so the message went unseen.
+        val screen = SourceScan.code(File(SourceScan.main, "ui/people/PersonScreen.kt"))
+        assertTrue(screen.contains("onGone(PeopleText.GONE)"))
+        assertFalse("no message of its own", screen.contains("notify("))
+        val entry = SourceScan.code(File(SourceScan.main, "ui/people/PeopleEntry.kt"))
+        val gone = entry.substringAfter("fun gone(message: String) {").substringBefore("\n    }")
+        assertTrue(gone, gone.contains("if (PeopleStack.pop(stack) != null) controller.notify(message) else sayOutside(message)"))
+        assertTrue(gone, gone.contains("pop()"))
+        assertTrue(entry.contains("onGone = ::gone"))
+        val root = SourceScan.code(File(SourceScan.main, "ui/AppRoot.kt"))
+        assertTrue(root.contains("val sayHere: (String) -> Unit = { message -> scope.launch { messages.showSnackbar(message) } }"))
+        for (route in listOf("screen(Route.PERSON,", "screen(Route.PERSON_REVIEW,")) {
+            val open = root.indexOf('{', SourceScan.close(root, root.indexOf(route) + "screen".length))
+            assertTrue(route, root.substring(open, SourceScan.close(root, open)).contains("sayOutside = sayHere"))
+        }
+    }
+
+    @Test
+    fun theWordsFitAPersonMergedAwayAsWellAsOneWithNoPhotosLeft() {
+        assertEquals("This person is no longer in People", PeopleText.GONE)
+        assertFalse("a merged person still has photos", PeopleText.GONE.contains("photo", ignoreCase = true))
+    }
+
+    @Test
     fun theShellOpensAPersonsPageOnceEvenOnADoubleTap() {
         val root = SourceScan.code(File(SourceScan.main, "ui/AppRoot.kt"))
         assertTrue(root.contains("onOpenPerson = { id -> nav.navigate(personRoute(id)) { launchSingleTop = true } }"))

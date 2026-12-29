@@ -59,6 +59,9 @@ object PeopleText {
     /** A person's page closes once it has asked for the person and nobody is there (before the first answer it only waits). */
     fun pageLeaves(answered: Boolean, found: Boolean): Boolean = answered && !found
 
+    /** Why it closed: true when their last photo was removed and when they were merged into someone else since. */
+    const val GONE = "This person is no longer in People"
+
     /** What a double tap on a person chip in Details does (TalkBack reads the name first); says nothing about how the group was made. */
     const val OPEN_PHOTOS = "Open photos"
 
