@@ -1,5 +1,5 @@
 // A reference of the format 2 rules (docs/CLOUD_DELETE.md sections 3.2 to 3.7, 4 and 6.1) that checks every case of
-// vectors/lines2: lines.json, merge.json, writes.json, markers.json, and repo-format2.json against vectors/repo. Node only, no
+// vectors/lines2: lines.json, merge.json, writes.json, markers.json, purge.json, and repo-format2.json against vectors/repo. Node only, no
 // packages. The strict JSON, UTF-8, line splitting and the sealed objects come from the viewer's version 1 readers
 // (web/viewer/lib), which these rules build on; this file checks the format 2 rules, not that layer. Exits 1 when any case fails.
 //
@@ -141,39 +141,81 @@ export function view(segments, now) {
 /** The live ids whose merged hash is `h256`, smallest first (ContentIds): a held or due id is never a holder. */
 const holdersOf = (v, h256) => v.live.filter((e) => e.h256 === h256).map((e) => e.id);
 
-/** Section 3.7: what a writer writes for `c.id` over the view of `c.segments` at the phone's and the bucket's clocks. */
+/** Section 3.7: what a writer writes for `c.id` over the view of `c.segments` by the writer clock, the bucket's (section 2.1). */
 export function writeOf(c) {
   const phone = BigInt(c.phone);
-  const clock = max(phone, BigInt(c.bucket));
+  const clock = BigInt(c.bucket);
   const x = view(c.segments, clock).of.get(c.id) ?? { state: 'live', entry: null, tombstone: null, latest: null, tombstones: [] };
-  const later = (at) => (at >= LONG_MAX ? null : at);
+  // A tombstone stops two below the largest Long, so that a put back after it still fits; an entry stops one below it.
+  const tombstoneAt = (at) => (at >= LONG_MAX - 1n ? null : at);
+  const entryAt = (at) => (at >= LONG_MAX ? null : at);
   const tombstone = (at, pa) => ({ write: { kind: 'tombstone', at: String(at), pa: String(pa) } });
-  const same = (t, w) => t && t.at === BigInt(w.at) && t.pa === BigInt(w.pa);
+  const same = (t, w) => Boolean(t && w) && t.at === BigInt(w.at) && t.pa === BigInt(w.pa);
   if (c.action === 'delete') {
     if (c.wrote && x.tombstones.some((t) => same(t, c.wrote))) return { skip: x.state === 'live' ? 'putBackElsewhere' : 'written' };
     if (x.state !== 'live') return { skip: 'alreadyDeleted' };
-    const at = later(x.latest === null ? clock : max(clock, x.latest + 1n));
+    const at = tombstoneAt(x.latest === null ? clock : max(clock, x.latest + 1n));
     return at === null ? { skip: 'atMax' } : tombstone(at, min(at + BigInt(c.hold) * DAY, LONG_MAX));
   }
   if (c.action === 'eraseNow') {
     if (x.state === 'live') return { skip: 'putBackElsewhere' };
     if (!same(x.tombstone, c.seen)) return { skip: 'changed' };
-    const at = later(max(clock, x.tombstone.at + 1n));
+    if (x.state === 'due') return { skip: 'alreadyDue' };
+    const at = tombstoneAt(max(clock, x.tombstone.at + 1n));
     return at === null ? { skip: 'atMax' } : tombstone(at, at);
   }
   if (c.action === 'putBack') {
     if (x.state === 'live') return { skip: 'alreadyLive' };
+    if (!same(x.tombstone, c.seen)) return { skip: 'changed' };
+    if (x.state === 'due' && c.kept !== true) return { skip: 'notHeld' };
     if (!x.entry) return { skip: 'noEntry' };
-    const at = later(max(clock, x.tombstone.at + 1n));
+    const at = entryAt(max(clock, x.tombstone.at + 1n));
     if (at === null) return { skip: 'atMax' };
     return { write: { kind: 'entry', at: String(at), n: x.entry.n, h256: x.entry.h256, rb: x.entry.rb } };
   }
   if (c.action === 'upload') {
     const last = x.tombstones.length ? max(...x.tombstones.map((t) => t.at)) : null;
-    const at = last === null ? phone : later(max(clock, last + 1n));
+    const at = last === null ? phone : entryAt(max(clock, last + 1n));
     return at === null ? { skip: 'atMax' } : { write: { kind: 'entry', at: String(at) } };
   }
   return { skip: `unknown action ${c.action}` };
+}
+
+/**
+ * Section 6.1: what a purge erases, by the purge clock (the earlier of the phone's and the bucket's). Per id: condition 4 over the data versions
+ * (a delete marker is no write of the object), then every listed `t/` version, then `t/<id>` listed again, then every listed `o/` version.
+ */
+export function purgeOf(c) {
+  const none = { erase: [], kept: [], gone: [] };
+  const clock = min(BigInt(c.phone), BigInt(c.bucket));
+  const m = markerOf(c.marker);
+  if (m.verdict !== 'accepted' || m.version !== 2 || m.r === null || clock < BigInt(m.r) || clock - BigInt(m.r) < DAY) return { ...none, paused: 'marker' };
+  const v = view(c.segments.map((x) => x && x.lines), clock);
+  if (Object.values(v.damage).some((n) => n > 0)) return { ...none, paused: 'index' };
+  const read = c.segments.map((x) => x && { ...segmentOf(x.lines.join('\n')), modified: BigInt(x.modified) }).filter((x) => x && x.lines);
+  const replaced = new Set(read.flatMap((x) => x.replaces.filter((n) => n !== x.seq)));
+  const out = { erase: [], kept: [], gone: [], paused: null };
+  for (const id of [...v.purgeable].sort()) {
+    const t = v.of.get(id).tombstone;
+    const holds = (l) => l.verdict === 'tombstone' && l.id === id && l.at === t.at && l.pa === t.pa;
+    const since = min(...read.filter((x) => !replaced.has(x.seq) && x.lines.some(holds)).map((x) => x.modified));
+    const listed = (name) => c.versions[name] ?? [];
+    const o = listed(`o/${id}`);
+    const th = (c.recheck ?? {})[`t/${id}`] ?? listed(`t/${id}`);
+    if ([...o, ...listed(`t/${id}`), ...th].some((x) => !x.marker && BigInt(x.modified) >= since)) {
+      out.kept.push(id);
+      continue;
+    }
+    for (const x of th) out.erase.push({ name: `t/${id}`, version: x.id });
+    const again = (c.relist ?? {})[`t/${id}`] ?? [];
+    if (again.some((x) => x.id === null || !th.some((y) => y.id === x.id))) {
+      out.kept.push(id);
+      continue;
+    }
+    for (const x of o) out.erase.push({ name: `o/${id}`, version: x.id });
+    out.gone.push(id);
+  }
+  return out;
 }
 
 const SAYS = /["']gcb["']\s*[:=]>?\s*["']?\+?(\d{1,64})/;
@@ -259,7 +301,7 @@ function checkMerge(cases) {
 }
 
 function checkWrites(cases) {
-  const allowed = ['name', 'action', 'id', 'segments', 'phone', 'bucket', 'hold', 'seen', 'wrote', 'expect'];
+  const allowed = ['name', 'action', 'id', 'segments', 'phone', 'bucket', 'hold', 'seen', 'wrote', 'kept', 'expect'];
   each('writes.json', cases, (c) => {
     if (!keysOk('writes.json', c, allowed, ['name', 'action', 'id', 'segments', 'phone', 'bucket', 'expect'])) return;
     if (![c.phone, c.bucket].every((x) => WHOLE.test(x))) fail('writes.json', c, 'phone and bucket must be decimal strings');
@@ -279,6 +321,15 @@ function checkMarkers(file) {
   const keys = ['name', 'says', 'saved', 'raises', 'write'];
   each('markers.json', file.repairs, (r) => keysOk('markers.json', r, keys, keys) && compare('markers.json', r, r.write, repairOf(r)));
   return file.cases.length + file.repairs.length;
+}
+
+function checkPurge(cases) {
+  const keys = ['name', 'phone', 'bucket', 'marker', 'segments', 'versions', 'recheck', 'relist', 'expect'];
+  each('purge.json', cases, (c) => {
+    if (!keysOk('purge.json', c, keys, keys.filter((k) => k !== 'recheck' && k !== 'relist'))) return;
+    if (![c.phone, c.bucket].every((x) => WHOLE.test(x))) fail('purge.json', c, 'phone and bucket must be decimal strings');
+    compare('purge.json', c, c.expect, purgeOf(c));
+  });
 }
 
 /** repo-format2.json: opens vectors/repo with its own recovery code and counts the bad lines by the format 2 rules. */
@@ -309,6 +360,7 @@ async function main() {
     ['merge.json', (f) => (checkMerge(f.cases), f.cases.length)],
     ['writes.json', (f) => (checkWrites(f.cases), f.cases.length)],
     ['markers.json', checkMarkers],
+    ['purge.json', (f) => (checkPurge(f.cases), f.cases.length)],
     ['repo-format2.json', checkRepo],
   ];
   for (const [name, check] of files) {

@@ -1,8 +1,8 @@
 {
-  "about": "What a format 2 writer writes for one id (docs/CLOUD_DELETE.md section 3.7): action delete, eraseNow, putBack or upload over the view of segments, at the phone's and the bucket's clocks; hold in days for a delete; seen is the winning tombstone the user saw (Erase now); wrote is the tombstone a delete row recorded before a kill. expect is write (the line's fields) or skip (a reason). Integers are decimal strings. Written by hand.",
+  "about": "What a format 2 writer writes for one id (docs/CLOUD_DELETE.md section 3.7): action delete, eraseNow, putBack or upload over the view of segments, at the phone's and the bucket's clocks (the writer clock is the bucket's); hold in days for a delete; seen is the winning tombstone the user saw (Erase now, put back); wrote is the tombstone a delete row recorded before a kill; kept says this phone's purge kept the due id. expect is write (the line's fields) or skip (a reason). Integers are decimal strings. Written by hand.",
   "cases": [
     {
-      "name": "delete: the later of the two clocks, held 30 days",
+      "name": "delete: the bucket clock, not a phone that is ahead",
       "action": "delete",
       "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "segments": [
@@ -11,8 +11,8 @@
           "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
         ]
       ],
-      "phone": "1000",
-      "bucket": "900",
+      "phone": "5000",
+      "bucket": "1000",
       "hold": 30,
       "expect": {"write":{"kind":"tombstone","at":"1000","pa":"2592001000"}}
     },
@@ -32,7 +32,7 @@
       "expect": {"write":{"kind":"tombstone","at":"1000","pa":"2592001000"}}
     },
     {
-      "name": "delete: an entry later than both clocks",
+      "name": "delete: an entry later than the bucket clock",
       "action": "delete",
       "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "segments": [
@@ -108,6 +108,51 @@
       "expect": {"write":{"kind":"tombstone","at":"9223372036854775001","pa":"9223372036854775807"}}
     },
     {
+      "name": "delete: a tombstone two below the largest 64-bit integer is written",
+      "action": "delete",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":9223372036854775804}"
+        ]
+      ],
+      "phone": "1000",
+      "bucket": "1000",
+      "hold": 0,
+      "expect": {"write":{"kind":"tombstone","at":"9223372036854775805","pa":"9223372036854775805"}}
+    },
+    {
+      "name": "delete: a tombstone one below the largest is refused (its put back must still fit)",
+      "action": "delete",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":9223372036854775805}"
+        ]
+      ],
+      "phone": "1000",
+      "bucket": "1000",
+      "hold": 0,
+      "expect": {"skip":"atMax"}
+    },
+    {
+      "name": "delete: a tombstone at the largest 64-bit integer is refused",
+      "action": "delete",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":9223372036854775806}"
+        ]
+      ],
+      "phone": "1000",
+      "bucket": "1000",
+      "hold": 0,
+      "expect": {"skip":"atMax"}
+    },
+    {
       "name": "delete: an entry at the largest 64-bit integer cannot be deleted",
       "action": "delete",
       "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -120,21 +165,6 @@
       "phone": "1000",
       "bucket": "1000",
       "hold": 30,
-      "expect": {"skip":"atMax"}
-    },
-    {
-      "name": "delete: a time of the largest 64-bit integer is refused (nothing could put it back)",
-      "action": "delete",
-      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "segments": [
-        [
-          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
-          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":9223372036854775806}"
-        ]
-      ],
-      "phone": "1000",
-      "bucket": "1000",
-      "hold": 0,
       "expect": {"skip":"atMax"}
     },
     {
@@ -236,7 +266,7 @@
       "expect": {"write":{"kind":"tombstone","at":"2001","pa":"2001"}}
     },
     {
-      "name": "Erase now: a clock later than the tombstone",
+      "name": "Erase now: a bucket clock later than the tombstone",
       "action": "eraseNow",
       "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "segments": [
@@ -249,10 +279,29 @@
           "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":500000000}"
         ]
       ],
-      "phone": "5000",
-      "bucket": "1500",
+      "phone": "1000",
+      "bucket": "5000",
       "seen": {"at":"2000","pa":"500000000"},
       "expect": {"write":{"kind":"tombstone","at":"5000","pa":"5000"}}
+    },
+    {
+      "name": "Erase now: a phone that is ahead changes nothing",
+      "action": "eraseNow",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":500000000}"
+        ]
+      ],
+      "phone": "9000",
+      "bucket": "1500",
+      "seen": {"at":"2000","pa":"500000000"},
+      "expect": {"write":{"kind":"tombstone","at":"2001","pa":"2001"}}
     },
     {
       "name": "Erase now: put back on another device since",
@@ -301,7 +350,7 @@
       "expect": {"skip":"changed"}
     },
     {
-      "name": "Erase now: a tombstone at the largest 64-bit integer",
+      "name": "Erase now: already due, nothing (it would put the erase off)",
       "action": "eraseNow",
       "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "segments": [
@@ -311,12 +360,31 @@
         ],
         [
           "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
-          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":9223372036854775807,\"pa\":9223372036854775807}"
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":2500}"
+        ]
+      ],
+      "phone": "3000",
+      "bucket": "3000",
+      "seen": {"at":"2000","pa":"2500"},
+      "expect": {"skip":"alreadyDue"}
+    },
+    {
+      "name": "Erase now: it would be one below the largest 64-bit integer",
+      "action": "eraseNow",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":9223372036854775805,\"pa\":9223372036854775805}"
         ]
       ],
       "phone": "5000",
       "bucket": "5000",
-      "seen": {"at":"9223372036854775807","pa":"9223372036854775807"},
+      "seen": {"at":"9223372036854775805","pa":"9223372036854775805"},
       "expect": {"skip":"atMax"}
     },
     {
@@ -335,6 +403,7 @@
       ],
       "phone": "1000",
       "bucket": "1000",
+      "seen": {"at":"2000","pa":"500000000"},
       "expect": {"write":{"kind":"entry","at":"2001","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111","rb":false}}
     },
     {
@@ -353,6 +422,7 @@
       ],
       "phone": "1000",
       "bucket": "9000",
+      "seen": {"at":"2000","pa":"500000000"},
       "expect": {"write":{"kind":"entry","at":"9000","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111","rb":false}}
     },
     {
@@ -375,6 +445,7 @@
       ],
       "phone": "1000",
       "bucket": "1000",
+      "seen": {"at":"2000","pa":"500000000"},
       "expect": {"write":{"kind":"entry","at":"2001","n":"a2.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111","rb":false}}
     },
     {
@@ -393,6 +464,7 @@
       ],
       "phone": "1000",
       "bucket": "1000",
+      "seen": {"at":"2000","pa":"500000000"},
       "expect": {"write":{"kind":"entry","at":"2001","n":"a","h256":null,"rb":true}}
     },
     {
@@ -415,7 +487,70 @@
       ],
       "phone": "1000",
       "bucket": "1000",
+      "seen": {"at":"2000","pa":"500000000"},
       "expect": {"skip":"alreadyLive"}
+    },
+    {
+      "name": "put back: erased on another device since (a later Erase now)",
+      "action": "putBack",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":500000000}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":3,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2500,\"pa\":2500}"
+        ]
+      ],
+      "phone": "1000",
+      "bucket": "1000",
+      "seen": {"at":"2000","pa":"500000000"},
+      "expect": {"skip":"changed"}
+    },
+    {
+      "name": "put back: a due id this phone's purge did not keep",
+      "action": "putBack",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":2500}"
+        ]
+      ],
+      "phone": "3000",
+      "bucket": "3000",
+      "seen": {"at":"2000","pa":"2500"},
+      "expect": {"skip":"notHeld"}
+    },
+    {
+      "name": "put back: a due id this phone's purge kept",
+      "action": "putBack",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":2000,\"pa\":2500}"
+        ]
+      ],
+      "phone": "3000",
+      "bucket": "3000",
+      "seen": {"at":"2000","pa":"2500"},
+      "kept": true,
+      "expect": {"write":{"kind":"entry","at":"3000","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111","rb":false}}
     },
     {
       "name": "put back: no entry to write",
@@ -429,7 +564,27 @@
       ],
       "phone": "1000",
       "bucket": "1000",
+      "seen": {"at":"2000","pa":"500000000"},
       "expect": {"skip":"noEntry"}
+    },
+    {
+      "name": "put back: after a tombstone two below the largest 64-bit integer",
+      "action": "putBack",
+      "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "segments": [
+        [
+          "{\"seg\":1,\"seq\":1,\"replaces\":[]}",
+          "{\"v\":1,\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"n\":\"a.jpg\",\"s\":10,\"at\":100,\"h256\":\"1111111111111111111111111111111111111111111111111111111111111111\"}"
+        ],
+        [
+          "{\"seg\":1,\"seq\":2,\"replaces\":[]}",
+          "{\"v\":2,\"k\":\"del\",\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"at\":9223372036854775805,\"pa\":9223372036854775805}"
+        ]
+      ],
+      "phone": "1000",
+      "bucket": "1000",
+      "seen": {"at":"9223372036854775805","pa":"9223372036854775805"},
+      "expect": {"write":{"kind":"entry","at":"9223372036854775806","n":"a.jpg","h256":"1111111111111111111111111111111111111111111111111111111111111111","rb":false}}
     },
     {
       "name": "put back: a tombstone at the largest 64-bit integer",
@@ -447,6 +602,7 @@
       ],
       "phone": "1000",
       "bucket": "1000",
+      "seen": {"at":"9223372036854775807","pa":"9223372036854775807"},
       "expect": {"skip":"atMax"}
     },
     {
