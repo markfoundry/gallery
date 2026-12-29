@@ -122,7 +122,8 @@ data class FolderMove(val items: List<MediaItem>, val path: String, val gone: Al
  * What the merge confirm has to say (b46): the kind ([own]: albums of the user's own), both names as shown, what the
  * title counts ([joining]: for an album of the user's own the photos new to the target, not ones it holds already
  * ([held]) or ones in Trash; for a folder its files now), which album is hidden or blurred, how many of the source's
- * photos are in Trash ([inTrash]: a folder's stay behind, an own album's come along), and whether a backup is set up
+ * photos are in Trash ([inTrash]: a folder's stay behind, an own album's come along) or, for an album of the user's own,
+ * not on this phone now ([missing]; each member is counted once), and whether a backup is set up
  * ([backup], [cloud]: it follows folders, so a folder merge changes what it stores).
  */
 data class MergeFacts(
@@ -136,6 +137,7 @@ data class MergeFacts(
     val fromBlurred: Boolean = false,
     val intoBlurred: Boolean = false,
     val inTrash: Int = 0,
+    val missing: Int = 0,
     val backup: Boolean = false,
     val cloud: Boolean = false,
 ) {
@@ -156,9 +158,16 @@ data class MergeFacts(
             }
             val holds = albums.byKey(target.key)?.members?.mapTo(HashSet()) { it.id } ?: emptySet()
             val bin = trashed.mapTo(HashSet()) { it.id }
-            val joining = source.items.filter { it.id !in holds }
-            val inTrash = albums.byKey(source.key)?.members.orEmpty().count { it.id in bin && it.id !in holds }
-            return base.copy(joining = joining, held = source.items.size - joining.size, inTrash = inTrash)
+            val shown = source.items.mapTo(HashSet()) { it.id }
+            val members = albums.byKey(source.key)?.members?.map { it.id } ?: shown.toList()
+            // Each member once (review 2, P3 2): held by the target, else shown and joining, else in Trash, else not here.
+            val away = members.filter { it !in holds && it !in shown }
+            return base.copy(
+                joining = source.items.filter { it.id !in holds },
+                held = members.count { it in holds },
+                inTrash = away.count { it in bin },
+                missing = away.count { it !in bin },
+            )
         }
     }
 }
@@ -257,7 +266,7 @@ object AlbumText {
         if (m.held > 0) {
             add(
                 when {
-                    m.joining.isEmpty() -> "${m.into} already has every photo in ${m.from}."
+                    m.joining.isEmpty() && m.inTrash == 0 && m.missing == 0 -> "${m.into} already has every photo in ${m.from}."
                     m.held == 1 -> "1 is already in ${m.into}."
                     else -> "${SizeFormat.count(m.held)} are already in ${m.into}."
                 },
@@ -274,6 +283,8 @@ object AlbumText {
             val one = m.inTrash == 1
             add(if (m.own) "${items(m.inTrash)} in Trash ${if (one) "comes" else "come"} along too." else "${items(m.inTrash)} in Trash ${if (one) "stays" else "stay"} behind.")
         }
+        // An album of the user's own only: a member on a memory card that is out, or gone from the phone.
+        if (m.missing > 0) add("${items(m.missing)} not on this phone now ${if (m.missing == 1) "comes" else "come"} along too.")
         if (m.backup) add("Your backup follows folders, so it stores the moved files again.")
     }
 

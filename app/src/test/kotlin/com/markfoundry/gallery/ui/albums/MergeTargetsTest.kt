@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.albums
 
+import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.BackupConfig
@@ -245,6 +246,56 @@ class MergeTargetsTest {
         val none = MergeFacts.of(both[0], both[1], AlbumPrefs(), PrivateFolders(), emptyList(), same, drive)
         assertEquals("Merge Goa into Family?", AlbumText.mergeTitle(none.joining, none.from, none.into))
         assertEquals("Family already has every photo in Goa.", AlbumText.mergeLines(none)[1])
+    }
+
+    /** Goa of [members] (shown are those in the library: [camera], [shot], [trip]) and Family of [family], as the confirm sees them. */
+    private fun ownFacts(members: List<MediaItem>, family: List<MediaItem>, trashed: List<MediaItem>): MergeFacts {
+        val albums = VirtualAlbums().create("goa", "Goa", members, 0).first.create("family", "Family", family, 0).first
+        val shown = albums.resolve(listOf(camera, shot, trip))
+        fun of(key: String) = shown.first { it.key == VirtualAlbums.keyOf(key) }
+        return MergeFacts.of(of("goa"), of("family"), AlbumPrefs(), PrivateFolders(), trashed, albums, BackupConfig())
+    }
+
+    @Test
+    fun everyPhotoIsSaidOnlyWhenNothingElseComesAlong() {
+        // Review 2, P3 2 (probe probeEveryPhotoHeldButTrashComesAlongIsNotSaidAsEveryPhoto).
+        val inTrash = item(14)
+        val facts = ownFacts(listOf(shot, inTrash), family = listOf(shot), trashed = listOf(inTrash))
+        assertEquals(
+            listOf("Goa goes away, and the photos stay where they are.", "1 is already in Family.", "1 item in Trash comes along too."),
+            AlbumText.mergeLines(facts),
+        )
+    }
+
+    @Test
+    fun membersNotOnThisPhoneNowAreCountedAndComeAlong() {
+        val away = listOf(item(15), item(16))
+        val facts = ownFacts(listOf(camera) + away, family = listOf(shot), trashed = emptyList())
+        assertEquals(2, facts.missing)
+        assertEquals("2 items not on this phone now come along too.", AlbumText.mergeLines(facts).last())
+        assertEquals("1 item not on this phone now comes along too.", AlbumText.mergeLines(facts.copy(missing = 1)).last())
+        val allAway = ownFacts(away, family = listOf(shot), trashed = emptyList())
+        assertEquals("Merge Goa into Family?", AlbumText.mergeTitle(allAway.joining, allAway.from, allAway.into))
+        assertFalse(AlbumText.mergeLines(allAway).any { "every photo" in it })
+    }
+
+    @Test
+    fun aTrashedPhotoTheTargetHoldsAlreadyIsCountedOnceAsHeld() {
+        val inTrash = item(14)
+        val facts = ownFacts(listOf(camera, inTrash), family = listOf(inTrash), trashed = listOf(inTrash))
+        assertEquals(0, facts.inTrash)
+        assertEquals(1, facts.held)
+        assertEquals(listOf("Goa goes away, and the photos stay where they are.", "1 is already in Family."), AlbumText.mergeLines(facts))
+    }
+
+    @Test
+    fun eachMemberOfTheSourceIsCountedOnceHeldJoiningInTrashOrNotHere() {
+        val inTrash = listOf(item(14), item(17))
+        val away = item(15)
+        val members = listOf(camera, shot, trip, away) + inTrash
+        val facts = ownFacts(members, family = listOf(shot, inTrash[0]), trashed = inTrash)
+        assertEquals(listOf(2, 2, 1, 1), listOf(facts.held, facts.joining.size, facts.inTrash, facts.missing))
+        assertEquals(members.size, facts.held + facts.joining.size + facts.inTrash + facts.missing)
     }
 
     @Test
