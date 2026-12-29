@@ -6,7 +6,7 @@ use gcb_engine::bucket::gateway::AccessKeys;
 use gcb_engine::library::chunks::{ChunkError, ChunkSource, CHUNK};
 use gcb_engine::library::rows::{LibraryRows, LibraryState, Marks, PhonePlace};
 use gcb_engine::library::visit::{LibraryHost, LibraryVisit};
-use gcb_engine::ports::{Method, Store};
+use gcb_engine::ports::{Clock, Method, Store};
 use gcb_engine::repository::Repository;
 use gcb_engine::setup::code::CloudCode;
 use gcb_engine::setup::secrets::CloudSecrets;
@@ -160,4 +160,29 @@ fn clear_saved_copies_with_no_session_forgets_the_saved_list_and_thumbnails() {
     v.clear_saved();
     assert!(w.rig.cache.list("cloud-thumbs/".to_owned()).unwrap().is_empty(), "the saved thumbnails go");
     assert!(w.rig.keep.list("cloud-library/".to_owned()).unwrap().is_empty(), "the saved list goes");
+}
+
+/// Review L11 (Kotlin `SealedStore.load`): the saved copies count only what the index names with its data and map both
+/// there; a file no line names goes, and the index is written again without the lines whose files went.
+#[test]
+fn saved_copies_count_only_what_is_kept_and_orphans_go() {
+    let w = W::new();
+    let now = w.rig.clock.now_ms();
+    let dir = "cloud-media/stamp-9";
+    let (a, b, c, d) = (id(1), id(2), id(3), id(4));
+    let put = |n: &str| w.rig.cache.replace(format!("{dir}/{n}"), vec![7; 10]).unwrap();
+    for n in [a.clone(), format!("{a}.map"), format!("{b}.map"), c.clone(), d.clone(), format!("{d}.map")] {
+        put(&n);
+    }
+    let line = |x: &str| format!("{x} {now} {now} 10 10\n");
+    w.rig.cache.replace(format!("{dir}/index"), format!("sealed-store 1\n{}{}{}", line(&a), line(&b), line(&c)).into_bytes()).unwrap();
+    let saved = gcb_engine::setup::caches::LibraryCaches::new(w.rig.host.clone()).saved_of("stamp-9", 1 << 30);
+    assert_eq!((1, 10), (saved.count, saved.bytes), "only the object whose data and map are both there");
+    let mut left: Vec<String> = w.rig.cache.list(format!("{dir}/")).unwrap().into_iter().map(|e| e.name).collect();
+    left.sort();
+    let mut want = vec![format!("{dir}/{a}"), format!("{dir}/{a}.map"), format!("{dir}/index")];
+    want.sort();
+    assert_eq!(want, left, "files no kept line names go");
+    let index = String::from_utf8(w.rig.cache.read(format!("{dir}/index")).unwrap().unwrap()).unwrap();
+    assert_eq!(format!("sealed-store 1\n{}", line(&a)), index, "the index is written again");
 }

@@ -231,12 +231,12 @@ impl LibraryCaches {
     /// objects that stay. Nothing is open here (the per-object store with its leases is not ported yet).
     fn sweep_stamp(&self, stamp: &str, cap: u64) -> Vec<policy::Kept> {
         let dir = format!("{}/{stamp}", files::MEDIA);
-        let kept = self.index_of(&dir);
+        let (kept, dirty) = self.index_of(&dir);
         let now = self.host.clock.now_ms();
         let saved: u64 = kept.iter().map(|(k, _)| k.bytes).sum();
         let plain: Vec<policy::Kept> = kept.iter().map(|(k, _)| k.clone()).collect();
         let gone: HashSet<String> = policy::to_evict(&plain, &HashSet::new(), policy::cap_for(cap, saved, self.free()), now).into_iter().collect();
-        if gone.is_empty() {
+        if gone.is_empty() && !dirty {
             return plain;
         }
         for id in &gone {
@@ -252,24 +252,41 @@ impl LibraryCaches {
         stay.into_iter().map(|(k, _)| k).collect()
     }
 
-    /// The index of a stamp's folder: each line's object and its object length; a line that is not one is skipped.
-    fn index_of(&self, dir: &str) -> Vec<(policy::Kept, u64)> {
-        let Ok(Some(bytes)) = self.host.cache.read(format!("{dir}/{SEALED_INDEX}")) else { return Vec::new() };
-        let Ok(text) = std::str::from_utf8(&bytes) else { return Vec::new() };
+    /// The index of a stamp's folder (Kotlin `SealedStore.load`): each line's object and its object length, only when its
+    /// data and map files are both there; a line that is not one is skipped. Files no kept line names go. `true` beside:
+    /// the index named what is not kept, so it is written again.
+    fn index_of(&self, dir: &str) -> (Vec<(policy::Kept, u64)>, bool) {
+        let files: HashSet<String> = self.host.cache.list(format!("{dir}/")).unwrap_or_default().into_iter().map(|e| e.name).collect();
+        let index = format!("{dir}/{SEALED_INDEX}");
+        let text = match self.host.cache.read(index.clone()) {
+            Ok(Some(bytes)) => String::from_utf8(bytes).unwrap_or_default(),
+            _ => String::new(),
+        };
         let mut lines = text.split('\n');
-        if lines.next() != Some(SEALED_INDEX_VERSION) {
-            return Vec::new();
-        }
-        lines
-            .filter_map(|line| {
-                let [id, taken, access, bytes, length] = line.split(' ').collect::<Vec<_>>()[..] else { return None };
-                if !gcb_core::index::is_id(id) {
-                    return None;
+        let mut listed = 0;
+        let mut kept = Vec::new();
+        if lines.next() == Some(SEALED_INDEX_VERSION) {
+            for line in lines {
+                if !line.is_empty() {
+                    listed += 1;
                 }
-                let kept = policy::Kept { id: id.to_owned(), taken_ms: taken.parse().ok()?, last_access_ms: access.parse().ok()?, bytes: bytes.parse().ok()? };
-                Some((kept, length.parse().ok()?))
-            })
-            .collect()
+                let [id, taken, access, bytes, length] = line.split(' ').collect::<Vec<_>>()[..] else { continue };
+                if !gcb_core::index::is_id(id) || !files.contains(&format!("{dir}/{id}")) || !files.contains(&format!("{dir}/{id}.map")) {
+                    continue;
+                }
+                let (Ok(taken_ms), Ok(last_access_ms), Ok(bytes), Ok(length)) = (taken.parse(), access.parse(), bytes.parse(), length.parse()) else { continue };
+                kept.push((policy::Kept { id: id.to_owned(), taken_ms, last_access_ms, bytes }, length));
+            }
+        }
+        let ids: HashSet<&str> = kept.iter().map(|(k, _)| k.id.as_str()).collect();
+        for f in &files {
+            let id = f.strip_prefix(&format!("{dir}/")).unwrap_or(f);
+            if *f != index && !ids.contains(id.strip_suffix(".map").unwrap_or(id)) {
+                let _ = self.host.cache.delete(f.clone());
+            }
+        }
+        let dirty = listed != kept.len();
+        (kept, dirty)
     }
 
     /// What a killed process left open goes (once a process), and every saved copy past its time.
