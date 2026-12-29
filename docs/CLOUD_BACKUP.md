@@ -1421,6 +1421,16 @@ while it is made).
 9. **Segments.** A segment is still uploaded once the journal holds 200 entries and at the end of the run, and the journal is emptied only after
    the upload (section 5).
 
+**What was checked.** JVM tests only: no phone, no emulator, no real bucket. The existing backup suite runs unchanged and green through the new
+code at N = 1 (the test rig's default). Run once with the rig at N = 3, all but three of its tests pass, and those three count what one file at a
+time does, not an invariant: a third file in flight finishes after consent is withdrawn at the second (each request still asks for consent before it
+is sent); a provider whose ETags tell nothing is tried by the files in flight, up to N of them with five tries each, before the run ends (one at a
+time it was one file; it is still never every file of the library); and three segments where one at a time wrote four (entries that arrive
+together share a segment; the numbers still run with no gap and none twice). Twenty mutations of the new code (a shared part buffer, no gate,
+no lane, no budget, a halt ignored or never lifted, the entry or the ledger row early, one disputed ETag, the journal unlocked, progress from an
+upload's thread, no wait for the uploads, the first end overwritten, a bug swallowed, a late file not recorded, one salt, the pacer after the last
+file, a bigger file tried, a throttle that holds nobody, a halted run still starting files) are each caught by a test.
+
 **What is not claimed.** No speed-up was measured: the fake bucket answers on the same machine. The gain on a phone depends on the uplink, the
 provider and the round-trip time, and only a run against a real bucket on the owner's connection can say it. A half-done file still restarts from
 zero after a cut (section 11).
