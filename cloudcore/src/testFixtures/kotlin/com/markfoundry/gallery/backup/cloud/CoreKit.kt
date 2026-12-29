@@ -4,8 +4,8 @@ import org.json.JSONObject
 
 /**
  * What tests outside this module read of the format that stays internal: the raw bytes of a code (to see them wiped), a header made
- * from a fixed salt, the keys of one object, and the strict readers of an index line, a segment header and the marker. Test fixtures,
- * so a release never holds them.
+ * from a fixed salt, the keys of one object, the strict readers of an index line, a segment header and the marker, and two counters of
+ * the bucket target. Test fixtures, so a release never holds them.
  */
 object CoreKit {
     /** The raw bytes behind [code]: tests check they are in use during a run and zeroed after it. */
@@ -35,6 +35,12 @@ object CoreKit {
 
     /** [CloudRepo.repoOf]: `repo.json` read strictly. */
     fun repoOf(o: JSONObject): CloudRepo.Repo? = CloudRepo.repoOf(o)
+
+    /** [BucketBackupTarget.strays]: the objects the last check counted whose names are not the ones the format makes. */
+    fun strays(target: BucketBackupTarget): BucketBackupTarget.Strays = target.strays
+
+    /** [BucketBackupTarget.mostPartBytes]: the most the part buffers came to at once (what 13.11 bounds). */
+    fun mostPartBytes(target: BucketBackupTarget): Long = target.mostPartBytes
 
     /** The format's own SHA-256 in hex. */
     fun sha256Hex(data: ByteArray, off: Int = 0, len: Int = data.size): String = com.markfoundry.gallery.backup.cloud.sha256Hex(data, off, len)

@@ -461,7 +461,7 @@ class ParallelUploadsTest {
         val r = engine(target).run(sources)
         assertEquals(BackupEnd.Complete, r.end)
         assertEquals(13, r.copied)
-        assertTrue("most part bytes ${target.mostPartBytes}", target.mostPartBytes in 1..3 * mib8)
+        assertTrue("most part bytes ${CoreKit.mostPartBytes(target)}", CoreKit.mostPartBytes(target) in 1..3 * mib8)
     }
 
     @Test

@@ -1,6 +1,6 @@
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.net.JdkKit
+import com.markfoundry.gallery.net.JdkTransport
 import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.NetError
 import java.io.IOException
@@ -88,17 +88,17 @@ class CloudErrorsTest {
         val failed = javax.net.ssl.SSLHandshakeException("handshake failed").also {
             it.initCause(java.security.cert.CertPathValidatorException("validation", java.security.cert.CertificateNotYetValidException("not yet valid")))
         }
-        assertTrue(JdkKit.certificateDatesWrong(failed))
+        assertTrue(JdkTransport.certificateDatesWrong(failed))
         val untrusted = javax.net.ssl.SSLHandshakeException("handshake failed").also { it.initCause(java.security.cert.CertPathValidatorException("Trust anchor for certification path not found.")) }
-        assertFalse("an untrusted certificate is not the clock", JdkKit.certificateDatesWrong(untrusted))
-        assertFalse("a dropped connection is not the clock", JdkKit.certificateDatesWrong(java.net.SocketException("reset")))
-        assertFalse("only a failed secure connection is", JdkKit.certificateDatesWrong(IOException("x", java.security.cert.CertificateExpiredException("expired"))))
+        assertFalse("an untrusted certificate is not the clock", JdkTransport.certificateDatesWrong(untrusted))
+        assertFalse("a dropped connection is not the clock", JdkTransport.certificateDatesWrong(java.net.SocketException("reset")))
+        assertFalse("only a failed secure connection is", JdkTransport.certificateDatesWrong(IOException("x", java.security.cert.CertificateExpiredException("expired"))))
         // What a failed request is made of, in the transport itself.
         val transport = LoopbackNet.transport()
-        assertTrue(JdkKit.failureOf(transport, failed) is NetError.CertificateDates)
-        assertTrue(JdkKit.failureOf(transport, java.net.SocketTimeoutException("read timed out")) is NetError.Unreachable)
+        assertTrue(transport.failureOf(failed) is NetError.CertificateDates)
+        assertTrue(transport.failureOf(java.net.SocketTimeoutException("read timed out")) is NetError.Unreachable)
         transport.cancelAll()
-        assertTrue("a closed transport's failure is a stop", JdkKit.failureOf(transport, java.net.SocketException("socket closed")) is com.markfoundry.gallery.net.RequestStopped)
+        assertTrue("a closed transport's failure is a stop", transport.failureOf(java.net.SocketException("socket closed")) is com.markfoundry.gallery.net.RequestStopped)
         val dates = NetError.CertificateDates(failed)
         assertFalse("trying again cannot help until the clock is set", dates.retryable)
         assertFalse(CloudErrors.isTransient(dates))

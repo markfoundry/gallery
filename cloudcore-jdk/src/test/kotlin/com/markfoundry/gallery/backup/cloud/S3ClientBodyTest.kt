@@ -1,11 +1,11 @@
 package com.markfoundry.gallery.backup.cloud
 
+import com.markfoundry.gallery.net.BodyStream
 import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.BucketGateway
 import com.markfoundry.gallery.net.BucketRequest
 import com.markfoundry.gallery.net.BucketTransport
 import com.markfoundry.gallery.net.HttpResponse
-import com.markfoundry.gallery.net.JdkKit
 import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.NetError
 import java.io.ByteArrayInputStream
@@ -34,7 +34,7 @@ class S3ClientBodyTest {
                 override fun read(): Int = throw error()
                 override fun read(b: ByteArray, off: Int, len: Int): Int = throw error()
             } else ByteArrayInputStream(bytes)
-            return HttpResponse(code, emptyMap(), JdkKit.bodyStream(raw))
+            return HttpResponse(code, emptyMap(), BodyStream(raw))
         }
     }
 
@@ -75,9 +75,9 @@ class S3ClientBodyTest {
         val broken = object : InputStream() {
             override fun read(): Int = throw IOException("socket closed")
         }
-        val cancelled = runCatching { JdkKit.bodyStream(broken) { true }.read() }.exceptionOrNull()
+        val cancelled = runCatching { BodyStream(broken) { true }.read() }.exceptionOrNull()
         assertTrue("a cancelled read is the caller's own end: $cancelled", cancelled is com.markfoundry.gallery.net.RequestStopped)
-        val other = runCatching { JdkKit.bodyStream(broken) { false }.read() }.exceptionOrNull()
+        val other = runCatching { BodyStream(broken) { false }.read() }.exceptionOrNull()
         assertTrue("a read that broke is a broken connection: $other", other is NetError.Unreachable)
     }
 
@@ -100,7 +100,7 @@ class S3ClientBodyTest {
     @Test
     fun theBodyStreamTurnsAnyFailureIntoABrokenConnection() {
         for (e in listOf(SocketTimeoutException("quiet"), java.net.SocketException("reset"), IOException("eof"))) {
-            val stream = JdkKit.bodyStream(object : InputStream() {
+            val stream = BodyStream(object : InputStream() {
                 override fun read(): Int = throw e
             })
             try {

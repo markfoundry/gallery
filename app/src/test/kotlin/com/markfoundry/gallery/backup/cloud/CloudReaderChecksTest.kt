@@ -78,7 +78,7 @@ class CloudReaderChecksTest {
         rig.nowMs += 8 * day
         val target = rig.target()
         engine(target).run(emptyList())
-        assertEquals(BucketBackupTarget.Strays(segments = 1, objects = strayNames.size, thumbnails = 2), target.strays)
+        assertEquals(BucketBackupTarget.Strays(segments = 1, objects = strayNames.size, thumbnails = 2), CoreKit.strays(target))
         assertEquals("only the real object is adopted", listOf(id), rig.indexEntries().map { it.id })
         assertTrue("a stray is never read: ${rig.server.requests.map { it.key }}", rig.server.requests("GET").none { it.key in strayNames || it.key.startsWith("t/") || it.key == "x/Readme" })
         // Nothing is wrong with the list: strays are a warning, not damage.
@@ -97,7 +97,7 @@ class CloudReaderChecksTest {
         val target = rig.target()
         engine(target).run(emptyList())
         assertTrue("the weekly check ran", rig.server.requests.any { it.param("prefix") == "o%2F" })
-        assertEquals(BucketBackupTarget.Strays(segments = 0, objects = 0, thumbnails = 0), target.strays)
+        assertEquals(BucketBackupTarget.Strays(segments = 0, objects = 0, thumbnails = 0), CoreKit.strays(target))
         assertTrue("s/ is never listed or read: ${rig.server.requests}", rig.server.requests.none { it.key.startsWith("s/") || it.param("prefix")?.startsWith("s") == true })
         assertEquals(listOf(rig.idOf(a)), rig.indexEntries().map { it.id })
         assertEquals(0, target.damagedCount())

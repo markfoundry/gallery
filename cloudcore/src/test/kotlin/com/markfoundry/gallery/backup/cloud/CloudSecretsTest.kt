@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.vault.FakeDeviceKey
 import java.io.File
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -14,7 +13,7 @@ import org.junit.rules.TemporaryFolder
 
 class CloudSecretsTest {
     @get:Rule val tmp = TemporaryFolder()
-    private val device = FakeDeviceKey()
+    private val device = FakeDeviceWrap()
     private fun secrets() = CloudSecrets(File(tmp.root, "no_backup/cloud-secrets.bin"), device)
 
     @Test
@@ -39,10 +38,9 @@ class CloudSecretsTest {
         val f = File(tmp.root, "no_backup/cloud-secrets.bin")
         secrets().save("old", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "t1")
         val before = f.readBytes()
-        val broken = object : com.markfoundry.gallery.vault.DeviceKey {
+        val broken = object : SecretWrap {
             override fun seal(plain: ByteArray, ad: ByteArray): ByteArray = throw java.security.ProviderException("the keystore is not available")
             override fun open(sealed: ByteArray, ad: ByteArray): ByteArray = throw java.security.ProviderException("the keystore is not available")
-            override fun delete() {}
         }
         try {
             CloudSecrets(f, broken).save("new", "new-secret", CloudCode.generate(), CloudRepo.newMaster(), "t2")
