@@ -25,7 +25,8 @@ dependencies {
     // Android has org.json built in; a plain JVM host adds the jar itself. Not shipped by this module.
     compileOnly("org.json:json:20240303")
 
-    testFixturesImplementation("org.json:json:20240303")
+    // Compile only, like the main code: a debug build that takes the fixtures uses the platform's org.json, and tests add the jar.
+    testFixturesCompileOnly("org.json:json:20240303")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

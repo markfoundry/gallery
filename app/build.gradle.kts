@@ -292,8 +292,10 @@ dependencies {
     implementation(project(":cloudcore-jdk"))
 
     testImplementation("junit:junit:4.13.2")
-    // The fake bucket and share service the cloud tests run against.
+    // The fake bucket and share service the cloud tests run against, and the loopback network of the tests and debug harnesses.
+    // Never in a release build.
     testImplementation(testFixtures(project(":cloudcore-jdk")))
+    debugImplementation(testFixtures(project(":cloudcore-jdk")))
     // org.json is a stub on the JVM; this real implementation is for tests only and is not shipped.
     testImplementation("org.json:json:20240303")
 }
