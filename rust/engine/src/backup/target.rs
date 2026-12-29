@@ -947,14 +947,52 @@ impl KeyedTarget for BucketBackupTarget {
     }
 }
 
-/// `Repository::backup_target` (Kotlin `Repository.backupTarget`): waits for S2's saved secrets and doors (`setup::secrets`).
+/// `Repository::backup_target` (Kotlin `Repository.backupTarget`): the reasons not to start, then a client over a door of
+/// its own (`WrongEndpoint` when the host may not reach the place), the run's keys, the state and the journal stamped for
+/// this key and place, and with `skip_duplicates` the library's list over a read-only session of the run's own. The loaded
+/// secrets are wiped on drop; the target holds its own copies.
 pub fn open(
-    _repo: &crate::repository::Repository,
-    _parts: crate::repository::BackupParts,
-    _options: crate::repository::BackupOptions,
-    _cancel: Arc<Cancel>,
+    repo: &crate::repository::Repository,
+    parts: crate::repository::BackupParts,
+    options: crate::repository::BackupOptions,
+    cancel: Arc<Cancel>,
 ) -> Result<BucketBackupTarget, CloudWhy> {
-    Err(CloudWhy::NoSecrets)
+    let crate::repository::Ready { to, saved, stamp } = repo.ready()?;
+    let client = repo.client(&to, &saved.access, cancel.clone(), crate::bucket::client::MAX_TRIES).ok_or(CloudWhy::WrongEndpoint)?;
+    let host = &repo.host;
+    let contents: Option<Arc<dyn ContentSource>> = if options.skip_duplicates {
+        match repo.reader(parts.link.clone(), cancel) {
+            Ok(reader) => {
+                let cache = Arc::new(crate::library::segments::SegmentCache::new(host.keep.clone(), &reader.stamp, host.log.clone()));
+                let index = crate::library::index::LibraryIndex::new(reader, cache, crate::library::rows::Marks::None, host.clock.clone(), host.log.clone());
+                Some(Arc::new(crate::library::rows::LibraryContents::new(index, host.log.clone())))
+            }
+            Err(why) => {
+                host.log.w("BucketBackupTarget".to_owned(), format!("open: no list for this run, why={why:?}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let private: HashSet<String> = parts.private_folders.into_iter().collect();
+    Ok(BucketBackupTarget::new(TargetParts {
+        client: Arc::new(client),
+        keys: Arc::new(RunKeys::new(&saved.master)),
+        code: Zeroizing::new(*saved.code.secret()),
+        keep: Some(host.keep.clone()),
+        stamp,
+        target_id: to.target_id(),
+        thumbnails: parts.thumbnails,
+        is_private: Arc::new(move |s: &BackupSource| private.contains(&s.relative_path)),
+        clock: host.clock.clone(),
+        rng: host.rng.clone(),
+        log: host.log.clone(),
+        uploads_at_once: options.uploads,
+        contents,
+        flush_every: FLUSH_EVERY,
+        adopt_at_most: MAX_ADOPTED,
+    }))
 }
 
 /// The defaults a phone's run uses (Kotlin's constructor defaults).
