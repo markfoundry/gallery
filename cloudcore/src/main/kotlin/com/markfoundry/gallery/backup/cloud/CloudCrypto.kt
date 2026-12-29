@@ -11,6 +11,7 @@ import javax.crypto.spec.SecretKeySpec
 // into the other, and both are held to the same known answers (CloudCryptoTest, CryptoTest).
 
 /** AES-256-GCM with a random 96-bit nonce for the key wrappers: `nonce || ciphertext || tag`. */
+@SealedBucketInternal
 object Gcm {
     private const val NONCE = 12
     private const val TAG_BITS = 128
@@ -34,6 +35,7 @@ object Gcm {
 }
 
 /** HKDF-SHA256 (RFC 5869). */
+@SealedBucketInternal
 fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray {
     require(length in 1..255 * 32)
     val mac = Mac.getInstance("HmacSHA256")

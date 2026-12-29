@@ -13,6 +13,7 @@ import com.markfoundry.gallery.backup.cloud.RangedAnswer
 import com.markfoundry.gallery.backup.cloud.S3Client
 import com.markfoundry.gallery.backup.cloud.S3Error
 import com.markfoundry.gallery.backup.cloud.S3Object
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.security.MessageDigest
@@ -192,6 +193,7 @@ class CloudReader(
     }
 
     /** [block] with this phone's keys. Throws [InterruptedIOException] when the session is closed; a close waits for it to end. No network inside. */
+    @SealedBucketInternal
     fun <T> withKeys(block: (CloudKeys) -> T): T = lock.read {
         if (closed) throw InterruptedIOException("the reader is closed")
         block(keys)

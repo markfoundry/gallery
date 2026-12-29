@@ -1,10 +1,11 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.backup.cloud.library.ChunkedObject
+import javax.crypto.Cipher
 
 /**
- * What a host app's debug harnesses read of the format that is not its API. Test fixtures, so only a debug build holds them, never a
- * release, and the format's internals stay internal.
+ * What a host app's debug harnesses read of the format that is not its API: internal members, and members marked [SealedBucketInternal],
+ * which a host app cannot opt in to. Test fixtures, so only a debug build holds them, never a release, and the debug code names no marker.
  */
 object HarnessKit {
     /** The key of one object from the master key and the salt of its header ([CloudFormat.objectKey]). The caller wipes it. */
@@ -20,4 +21,23 @@ object HarnessKit {
     fun headerOf(obj: ChunkedObject): ByteArray = obj.header
 
     fun saltOf(obj: ChunkedObject): ByteArray = obj.salt
+
+    /** A whole small object (a thumbnail, a segment) sealed as the writer seals it ([CloudSeal.seal]). */
+    fun seal(ikm: ByteArray, kind: Int, id: ByteArray, plain: ByteArray): ByteArray = CloudSeal.seal(ikm, kind, id, plain)
+
+    /** An original's metadata block for [json] ([CloudFormat.sealMeta]). */
+    fun sealMeta(ikm: ByteArray, id: ByteArray, header: ByteArray, json: ByteArray): ByteArray = CloudFormat.sealMeta(ikm, id, header, json)
+
+    /** The JSON of an original's metadata block, from its header and block ([CloudFormat.openMeta]). */
+    fun openMeta(ikm: ByteArray, id: ByteArray, headerAndMeta: ByteArray): ByteArray = CloudFormat.openMeta(ikm, id, headerAndMeta)
+
+    /** [bytes] as text when they are valid UTF-8, else null ([Utf8.strict]): what the library reads a block with. */
+    fun strictText(bytes: ByteArray): String? = Utf8.strict(bytes)
+
+    /** The associated data of an object's chunks ([CloudFormat.aad]). */
+    fun aad(header: ByteArray, id: ByteArray): ByteArray = CloudFormat.aad(header, id)
+
+    /** Chunk [index] of an object opened with its [key] and [aad]: [size] sealed bytes of [src] from [at]; [last] for the object's last chunk. */
+    fun openChunk(key: ByteArray, aad: ByteArray, index: Long, last: Boolean, src: ByteArray, at: Int, size: Int): ByteArray =
+        CloudFormat.gcm(Cipher.DECRYPT_MODE, key, CloudFormat.nonce(index, last), aad).doFinal(src, at, size)
 }

@@ -1,11 +1,8 @@
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.backup.cloud.CloudCode
-import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudRig
-import com.markfoundry.gallery.backup.cloud.CloudSeal
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
 import com.markfoundry.gallery.backup.cloud.library.CloudOriginals
@@ -137,7 +134,7 @@ class BucketLibraryTest {
 
     private fun thumb(n: Int) {
         val id = LibraryKit.id(n)
-        rig.server.objects["t/$id"] = Stored(CloudSeal.seal(rig.master, CloudFormat.KIND_THUMB, CloudKeys.fromHex(id)!!, byteArrayOf(0xFF.toByte(), 0xD8.toByte(), n.toByte())), emptyMap())
+        rig.server.objects["t/$id"] = Stored(rig.sealThumb(id, byteArrayOf(0xFF.toByte(), 0xD8.toByte(), n.toByte())), emptyMap())
     }
 
     /** The state a read ends in; [after]: a state that is still the one before this read does not count. */

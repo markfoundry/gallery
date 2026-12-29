@@ -30,7 +30,6 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.HarnessKit
 import com.markfoundry.gallery.backup.cloud.SealingOutputStream
-import com.markfoundry.gallery.backup.cloud.Utf8
 import com.markfoundry.gallery.backup.cloud.library.ChunkedObject
 import com.markfoundry.gallery.backup.cloud.library.CloudChunks
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
@@ -61,7 +60,6 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import javax.crypto.Cipher
 import kotlin.concurrent.thread
 import kotlin.random.Random
 import org.json.JSONArray
@@ -131,8 +129,8 @@ class RestoreHarnessActivity : ComponentActivity() {
             val idb = CloudKeys.fromHex(id)!!
             val header = b.copyOf(CloudFormat.HEADER)
             val salt = CloudFormat.parseHeader(header, CloudFormat.KIND_ORIGINAL)
-            val json = master().let { m -> CloudFormat.openMeta(m, idb, b.copyOf(CloudChunks.HEAD)).also { m.fill(0) } }
-            val block = Utf8.strict(json)?.let(CloudEntry::fromJson) ?: throw IOException("the block is not an entry")
+            val json = master().let { m -> HarnessKit.openMeta(m, idb, b.copyOf(CloudChunks.HEAD)).also { m.fill(0) } }
+            val block = HarnessKit.strictText(json)?.let(CloudEntry::fromJson) ?: throw IOException("the block is not an entry")
             if (block.size != listedSize || block.id != id) throw IOException("the block is another object's")
             return HarnessKit.chunkedObject(id, idb, header, salt, block.size, block)
         }
@@ -146,11 +144,11 @@ class RestoreHarnessActivity : ComponentActivity() {
             val m = master()
             val key = HarnessKit.objectKey(m, kind, HarnessKit.idOf(obj), HarnessKit.saltOf(obj))
             m.fill(0)
-            val aad = CloudFormat.aad(HarnessKit.headerOf(obj), HarnessKit.idOf(obj))
+            val aad = HarnessKit.aad(HarnessKit.headerOf(obj), HarnessKit.idOf(obj))
             for (i in first..last) {
                 val start = CloudFormat.chunkStart(kind, i)
                 val size = (minOf(obj.objectLength, start + CloudChunks.CHUNK + CloudFormat.TAG) - start).toInt()
-                val plain = CloudFormat.gcm(Cipher.DECRYPT_MODE, key, CloudFormat.nonce(i, i == obj.chunkCount - 1), aad).doFinal(b, start.toInt(), size)
+                val plain = HarnessKit.openChunk(key, aad, i, i == obj.chunkCount - 1, b, start.toInt(), size)
                 sink(i, plain, plain.size)
             }
             key.fill(0)
@@ -306,7 +304,7 @@ class RestoreHarnessActivity : ComponentActivity() {
             val m = master()
             val id = CloudKeys.fromHex(e.id)!!
             val fresh = CloudFormat.fresh(m, CloudFormat.KIND_ORIGINAL, id)
-            val block = CloudFormat.sealMeta(m, id, fresh.header, e.blockJson())
+            val block = HarnessKit.sealMeta(m, id, fresh.header, e.blockJson())
             m.fill(0)
             File(dir(c), "o/${e.id}").outputStream().buffered().use { out ->
                 SealingOutputStream(out, fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), plain.size.toLong()).apply {

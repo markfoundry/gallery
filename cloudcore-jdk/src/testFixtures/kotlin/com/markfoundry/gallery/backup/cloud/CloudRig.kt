@@ -116,6 +116,9 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
 
     fun openThumb(idHex: String): ByteArray = CloudSeal.open(master, CloudFormat.KIND_THUMB, CloudKeys.fromHex(idHex)!!, objectBytes("t/$idHex"))
 
+    /** A thumbnail's object for [idHex], sealed as the writer seals it (for a test that puts one in the bucket itself). */
+    fun sealThumb(idHex: String, plain: ByteArray): ByteArray = CloudSeal.seal(master, CloudFormat.KIND_THUMB, CloudKeys.fromHex(idHex)!!, plain)
+
     fun idOf(source: com.markfoundry.gallery.domain.BackupSource): String = CloudKeys.hex(keys.id(source.key, source.sizeBytes, source.modifiedMs))
 
     /** Every entry of every index segment now in the bucket. */
