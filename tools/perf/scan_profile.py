@@ -323,10 +323,10 @@ def cmd_people(label, seconds):
     reset_people()
     sh("logcat -c")
     start_app()
-    if not wait_tap("Library"):
-        sys.exit("scan_profile: no Library tab")
+    if not wait_tap("Utilities"):
+        sys.exit("scan_profile: no Utilities tab")
     if not wait_tap("People"):
-        sys.exit("scan_profile: no People card on the Library tab")
+        sys.exit("scan_profile: no People card on the Utilities tab")
     if not wait_tap("Scan now", tries=8):
         print("scan_profile: no Scan now button; the pass may start by itself", file=sys.stderr)
     sh("input keyevent HOME")

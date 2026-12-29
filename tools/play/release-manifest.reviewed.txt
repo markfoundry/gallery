@@ -5,7 +5,7 @@
 #
 # permission <name> [maxSdkVersion=N]
 #   Why each one is here: READ_MEDIA_* and READ_EXTERNAL_STORAGE (<= Android 12L): the library; READ_MEDIA_VISUAL_USER_SELECTED: partial access
-#   on Android 14+; READ_MEDIA_AUDIO: Library > Audio, asked for on opening it; ACCESS_MEDIA_LOCATION: GPS in EXIF is redacted without it;
+#   on Android 14+; READ_MEDIA_AUDIO: Utilities > Audio, asked for on opening it; ACCESS_MEDIA_LOCATION: GPS in EXIF is redacted without it;
 #   MANAGE_MEDIA: move to Trash and edit without a prompt per photo (special access, the user grants it); USE_BIOMETRIC: Vault unlock;
 #   FOREGROUND_SERVICE(_DATA_SYNC), WAKE_LOCK, POST_NOTIFICATIONS: the scans and downloads the user starts; INTERNET and ACCESS_NETWORK_STATE:
 #   model downloads the user agreed to, nothing else; DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION: added by androidx.core, signature level, ours.
