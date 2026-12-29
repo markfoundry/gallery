@@ -50,7 +50,7 @@ class Repository internal constructor(
         }
     }
 
-    // ---- stage E: the links this device made and the share site (design 2.6)
+    // ---- the links this device made and the share site
     /** The list of links and the share site of the destination, with [doors] to the share service. Holds no key, as this does not. */
     fun links(doors: ShareDoors): ShareLinks = ShareLinks(host, destination, load, doors)
 
