@@ -157,6 +157,12 @@ which ends a call in flight (`Gateway` calls `Transport::cancel_all`). Host call
 `OpenWhy`, `RestoreWhy`, `RestoreRefusal`, `RestoreStatus`, `RestoreNetwork`, plus `ports::NetError` and `ports::PortError`.
 A stream that needs another variant adds it in its own commit with a line here.
 
+- S5: `RestoreStatus` has all eleven Kotlin values (the queue file names them); `PortError::NoLocationAccess` (Kotlin
+  `NoLocationAccess`, from `PhoneSide::hash`); `PhoneRow` gains `generation`, `taken_ms`, `video`, `untyped` (no `uri`, as
+  Kotlin); `BackupSource` gains `media_id` and `untyped`; `PhoneSide` reads return `Result`, `hash` returns a `Fingerprint`, and
+  the pending file is `open_pending`, `pending_length`, `cut`, `read_at`, `write_at`, `sync`, `close_pending` (a resume cuts to
+  what was synced and hashes the kept part again from the phone). The writing half has default bodies.
+
 ## 5. Threading model
 
 No async runtime. Kotlin coroutines and executors map to std threads:
