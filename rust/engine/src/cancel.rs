@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 pub struct Cancel {
     stopped: AtomicBool,
     doors: Mutex<Vec<Arc<dyn Door>>>,
+    chained: Mutex<Vec<Arc<Cancel>>>,
 }
 
 impl Cancel {
@@ -23,6 +24,10 @@ impl Cancel {
         let doors = std::mem::take(&mut *self.doors.lock().unwrap_or_else(PoisonError::into_inner));
         for door in doors {
             door.cancel();
+        }
+        let chained = std::mem::take(&mut *self.chained.lock().unwrap_or_else(PoisonError::into_inner));
+        for other in chained {
+            other.cancel();
         }
     }
 
@@ -38,6 +43,18 @@ impl Cancel {
             door.cancel();
         } else {
             doors.push(door);
+        }
+    }
+
+    /// Cancels `other` with this stop (at once when the stop came already): a client made with a `Cancel` of its own, such as
+    /// `CloudReader::new_reads` gives, then ends with the run.
+    pub fn chain(&self, other: Arc<Cancel>) {
+        let mut chained = self.chained.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.is_cancelled() {
+            drop(chained);
+            other.cancel();
+        } else {
+            chained.push(other);
         }
     }
 }
