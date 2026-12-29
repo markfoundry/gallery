@@ -410,7 +410,7 @@ class BucketBackupTarget(
     override fun holderOf(source: BackupSource, sha256: String): String? {
         if (CloudKeys.hex(keys.id(source.key, source.sizeBytes, source.modifiedMs)) in lostIds) return null
         val size = source.sizeBytes
-        uploaded[sha256]?.let { (hex, s) -> if (s == size && hex !in lostIds) return "o/$hex" }
+        uploaded[sha256]?.let { (hex, s) -> if (s == size) return "o/$hex" }
         val expected = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, size)
         try {
             for ((hex, s) in byContent?.holders(sha256).orEmpty()) {

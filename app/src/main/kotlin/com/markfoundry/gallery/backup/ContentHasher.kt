@@ -8,8 +8,9 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The SHA-256 of a phone's file, read to find a copy already at the destination (docs/DEDUP.md sections 3 and 4). Only when the reader gives the
- * file's own bytes (never a view with its location blanked), streamed through the caller's buffer and cut short by [hash]'s stop at the next read.
+ * The SHA-256 of a phone's file, read to find a copy already at the destination (docs/DEDUP.md sections 3 and 4). Made only over a reader that
+ * gives the files' own bytes (never a view with the location blanked); streamed through the caller's buffer and cut short by [hash]'s stop at the
+ * next read.
  * A hash is trusted only for the size and modified time the plan gives the file: the bytes read must be that many, and the library must still give
  * the file that size and time once they are read. A hash kept from before (the ledger's, or this run's) is used only for that same size and time, and
  * only while the library still gives them; any other file is not hashed and goes as before. Each upload hashes on its own thread.
@@ -21,7 +22,7 @@ internal class ContentHasher(private val reader: SourceReader, kept: Map<String,
         /** [hash] is of the file as the plan has it; [fresh]: it was read now, and is for the ledger to keep. */
         class Known(val hash: BackupHash, val fresh: Boolean) : Result
 
-        /** Not hashed: the reader gives no originals, the library cannot say, the read failed, or the file is not the plan's any more. */
+        /** Not hashed: the library cannot say, the read failed, or the file is not the plan's any more. */
         data object Unknown : Result
 
         /** Stopped while it was read: the file is closed and nothing of it is kept. */
@@ -29,7 +30,6 @@ internal class ContentHasher(private val reader: SourceReader, kept: Map<String,
     }
 
     fun hash(s: BackupSource, buffer: ByteArray, stop: () -> Boolean): Result {
-        if (!reader.readsOriginals) return Result.Unknown
         known[s.key]?.takeIf { it.sizeBytes == s.sizeBytes && it.modifiedMs == s.modifiedMs }?.let {
             return if (unchanged(s)) Result.Known(it, fresh = false) else Result.Unknown
         }

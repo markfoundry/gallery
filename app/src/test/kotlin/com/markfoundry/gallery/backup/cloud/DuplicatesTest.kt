@@ -179,14 +179,37 @@ class DuplicatesTest {
         // The object goes (deleted in the provider's console); a week later the check finds it missing.
         rig.server.objects.remove("o/$idA")
         rig.nowMs += 8 * day
+        val opens = phone.opens.count { it == 2L }
         val r = engine(skipping()).run(listOf(b))
         assertEquals(BackupEnd.Complete, r.end)
         assertEquals("the row is not believed over the check", 1, r.copied)
+        assertEquals("its kept hash is used: read once, for the upload", opens + 1, phone.opens.count { it == 2L })
         assertEquals("the lost object is never taken as a copy again", 0, r.duplicates)
         val idB = rig.idOf(b)
         assertEquals("o/$idB", pathOf(b))
         assertArrayEquals(phone.content(2), rig.openOriginal(idB))
         assertEquals("what is still missing (the first phone's file) is still said", 1, r.lost)
+    }
+
+    @Test
+    fun aDuplicateWhoseObjectWasFoundLostStaysQueuedInTheRunsAfterTheCheckAndThatObjectIsNotAskedForAgain() {
+        val a = phone.add(1, size = 2400)
+        engine(skipping(), MemoryLedger()).run(listOf(a))
+        val idA = rig.idOf(a)
+        val b = twin(2, a)
+        assertEquals(1, engine(skipping()).run(listOf(b)).duplicates)
+        rig.server.objects.remove("o/$idA")
+        rig.nowMs += 8 * day
+        // The run of the check cannot read the file; the next one has no listing to go by, only what the check found.
+        phone.unreadable = setOf(2L)
+        assertEquals(1, engine(skipping()).run(listOf(b)).failed)
+        phone.unreadable = emptySet()
+        val heads = rig.server.requests("HEAD", "o/$idA").size
+        val r = engine(skipping()).run(listOf(b))
+        assertEquals("the row is still not believed", 1, r.copied)
+        assertEquals(0, r.duplicates)
+        assertEquals("o/" + rig.idOf(b), pathOf(b))
+        assertEquals("an object known lost is not looked at for a copy", heads, rig.server.requests("HEAD", "o/$idA").size)
     }
 
     @Test
@@ -265,6 +288,23 @@ class DuplicatesTest {
     }
 
     @Test
+    fun aFileEditedWhileItIsHashedIsNeverTakenForACopyOfWhatWasRead() {
+        val a = phone.add(1, size = 2048)
+        engine(skipping()).run(listOf(a))
+        val b = twin(2, a)
+        // The read has the old bytes (a's); the file is written over, same size, a minute newer, as it is read.
+        val once = AtomicBoolean(false)
+        val reader = Watched(phone) {
+            if (once.compareAndSet(false, true)) phone.edit(2, phone.content(2).copyOf().also { it[0] = (it[0] + 1).toByte() }, b.modifiedMs + 60_000)
+        }
+        val r = engine(skipping(), reader = reader).run(listOf(b))
+        assertEquals(0, r.duplicates)
+        assertEquals("it goes as before", 1, r.copied)
+        assertTrue("no hash of it is kept", ledger.hashes(rig.targetId).keys.none { it == b.key })
+        assertEquals("o/" + rig.idOf(b), pathOf(b))
+    }
+
+    @Test
     fun aDuplicateEditedLaterIsHashedAgainAndUploadedAsItIsNow() {
         val a = phone.add(1, size = 1500)
         engine(skipping()).run(listOf(a))
@@ -330,6 +370,9 @@ class DuplicatesTest {
                 rig.writeRepo()
                 val a = phone.add(1, size = 1200)
                 BackupEngine(rig.target(), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(a))
+                // The list was saved by an earlier read, and a later backup added a segment it has not seen: what was saved is not used alone.
+                rig.contents().read()
+                BackupEngine(rig.target(), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { clock++ }.run(listOf(phone.add(3, size = 700)))
                 val b = twin(2, a)
                 val contents = if (how == "offline") rig.contents(link = { Link.NONE }) else rig.contents()
                 if (how != "offline") rig.server.inject(times = 1000, fault = Fault.Status(500, "InternalError")) { it.method == "GET" && it.key.startsWith("x/") && !it.has("list-type") }
@@ -339,7 +382,7 @@ class DuplicatesTest {
                 assertEquals(how, BackupEnd.Complete, r.end)
                 assertEquals(1, r.copied)
                 assertEquals(0, r.duplicates)
-                assertEquals(2, rig.objectKeys().size)
+                assertEquals(3, rig.objectKeys().size)
                 assertEquals("read once, for the upload", opens + 1, phone.opens.size)
                 assertTrue(l.hashes(rig.targetId).isEmpty())
             }
