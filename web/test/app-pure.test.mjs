@@ -116,6 +116,38 @@ test('a task that is running when it is cancelled finishes, but its result is ne
   gone.cancel();
 });
 
+test('clear takes back what has not started, and a thumbnail that arrives afterwards leaves no address behind', async () => {
+  const loader = makeLoader(1);
+  let open;
+  const running = loader.enqueue(() => new Promise((resolve) => { open = () => resolve('late'); }));
+  const waiting = loader.enqueue(async () => 'never');
+  loader.clear();
+  assert.equal(await waiting.done, CANCELLED);
+  open();
+  assert.equal(await running.done, 'late', 'a running task finishes; whoever holds it was told by the caller');
+  const made = [];
+  const revoked = [];
+  const real = [URL.createObjectURL, URL.revokeObjectURL];
+  URL.createObjectURL = (blob) => (made.push(blob), `blob:x${made.length}`);
+  URL.revokeObjectURL = (url) => revoked.push(url);
+  try {
+    let arrive;
+    const thumbs = makeThumbs(() => new Promise((resolve) => { arrive = () => resolve(Buffer.from('jpeg')); }), { limit: 1 });
+    const inFlight = thumbs.load('a');
+    const queued = thumbs.load('b');
+    await wait();
+    thumbs.clear();
+    arrive();
+    assert.equal(await inFlight.done, CANCELLED);
+    assert.equal(await queued.done, CANCELLED);
+    assert.equal(made.length, 0, 'no object URL was made after Lock');
+    assert.equal(await thumbs.load('c').done, CANCELLED, 'and none is made for a late request');
+    assert.equal(thumbs.peek('a'), undefined);
+  } finally {
+    [URL.createObjectURL, URL.revokeObjectURL] = real;
+  }
+});
+
 const item = (n) => ({ takenMs: Date.UTC(2026, 11, 1) - n * 3_600_000 });
 
 test('the virtual list: tiles fill the width, months get headers, and what is on screen is found by search', () => {

@@ -44,6 +44,13 @@ export function makeLoader(limit = 6) {
         },
       };
     },
+    /** Takes back everything that has not started; what is running finishes and its result is dropped (`done` says `CANCELLED`). */
+    clear() {
+      for (const job of queue.splice(0)) {
+        job.cancelled = true;
+        job.drop();
+      }
+    },
     /** How many are waiting and how many are running (for tests and for a wait to end). */
     get state() {
       return { waiting: queue.length, running };

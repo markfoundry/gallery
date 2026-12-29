@@ -53,6 +53,8 @@ export function bucketClient({ endpoint, region, bucket, prefix, keyId, secret, 
     const path = `/${bucket}` + (key === null ? '' : `/${key}`);
     const q = canonicalQuery(query);
     const signed = await sign({ ...credentials, region, method, path, query, headers: { host, ...extra }, payloadSha256: EMPTY_SHA256, amzDate: amzDate(now()) });
+    // Signing takes a moment: a library locked in it must not send what it had begun.
+    if (!credentials) throw new ViewerError('closed', 'The library was closed.');
     try {
       return await fetch(`https://${host}${encodePath(path)}${q ? `?${q}` : ''}`, {
         method,

@@ -36,6 +36,15 @@ test('close refuses every later request, and makes none', async () => {
   assert.equal(s3.requests.length, 0);
 });
 
+test('a request that was being signed when the client was closed is never sent', async () => {
+  const s3 = new FakeS3({ keyId, secret: appKey });
+  const c = client(s3);
+  const pending = c.get('k', 10);
+  c.close();
+  assert.equal((await refusal(() => pending)).why, 'closed');
+  assert.equal(s3.requests.length, 0);
+});
+
 test('an endpoint is an https host name with a dot, and nothing else', () => {
   assert.equal(endpointHost(' HTTPS://S3.us-west-004.BackblazeB2.com/ '), 's3.us-west-004.backblazeb2.com');
   for (const bad of ['http://a.b', 'ftp://a.b', 'a.b:443', 'a.b/p', 'user@a.b', 'a', 'a..b', '-a.b', 'a-.b', '1.2.3.4', 'x.localhost', '[::1]', '', 'a b.c']) assert.equal(endpointHost(bad), null, bad);

@@ -147,6 +147,8 @@ export function installDom() {
   return { observers, doc };
 }
 
+/** Lets the page's promises run: `n` turns of the event loop and at least `n` ms (crypto work runs on other threads, which a busy machine delays). */
 export const settle = async (n = 30) => {
-  for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve));
+  const until = performance.now() + n;
+  for (let i = 0; i < n || performance.now() < until; i++) await new Promise((resolve) => setImmediate(resolve));
 };
