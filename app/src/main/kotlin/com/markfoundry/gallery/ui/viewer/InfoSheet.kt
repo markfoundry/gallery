@@ -66,6 +66,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -90,6 +91,7 @@ import com.markfoundry.gallery.data.Exif
 import com.markfoundry.gallery.data.MediaDetails
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.dot.AssistChip
 import com.markfoundry.gallery.ui.components.dot.DotSheetHandle
 import com.markfoundry.gallery.ui.components.dot.DotText
@@ -164,7 +166,7 @@ internal class InfoSheetState {
 
 /**
  * The details sheet (design 5.10): when, what file, which camera, where, which folder. Not modal: the pager stays live
- * behind it and every row follows the page. Long press a value to copy it.
+ * behind it and every row follows the page. Tap or long press a value to copy it (a row with its own tap, the folder, opens it).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -189,6 +191,7 @@ internal fun InfoSheet(
     val scope = rememberCoroutineScope()
     val motion = LocalMotion.current
     val clipboard = LocalClipboard.current
+    val haptics = LocalHaptics.current
     val locale = LocalConfiguration.current.locales[0]
     val is24h = DateFormat.is24HourFormat(context)
     val zone = ZoneId.systemDefault()
@@ -208,6 +211,7 @@ internal fun InfoSheet(
     }
 
     fun copy(label: String, value: String) {
+        haptics.perform(HapticFeedbackType.Confirm)
         scope.launch {
             clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, value)))
             onMessage("Copied")
@@ -570,20 +574,18 @@ internal const val STACK_TRAILING_FROM_SCALE = 1.5f
 
 internal fun stacksTrailing(fontScale: Float): Boolean = fontScale >= STACK_TRAILING_FROM_SCALE
 
-/** Tap (show in folder) and long press (copy) on a details row, or nothing. */
+/** Tap (show in folder, else copy) and long press (copy) on a details row, or nothing. */
 @OptIn(ExperimentalFoundationApi::class)
-private fun rowActions(onClick: (() -> Unit)?, onCopy: (() -> Unit)?): Modifier =
-    if (onClick != null || onCopy != null) {
-        Modifier.combinedClickable(
-            role = if (onClick != null) Role.Button else null,
-            onClickLabel = if (onClick != null) "Show in folder" else null,
-            onLongClickLabel = if (onCopy != null) "Copy" else null,
-            onClick = { onClick?.invoke() },
-            onLongClick = onCopy,
-        )
-    } else {
-        Modifier
-    }
+private fun rowActions(onClick: (() -> Unit)?, onCopy: (() -> Unit)?): Modifier {
+    val tap = rowTap(onClick, "Show in folder", onCopy) ?: return Modifier
+    return Modifier.combinedClickable(
+        role = Role.Button,
+        onClickLabel = tap.label,
+        onLongClickLabel = if (onCopy != null) COPY_LABEL else null,
+        onClick = tap.run,
+        onLongClick = onCopy,
+    )
+}
 
 private val HANDLE_W: Dp = ViewerSizes.handleWidth
 private val HANDLE_H: Dp = ViewerSizes.handleHeight
