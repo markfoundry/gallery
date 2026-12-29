@@ -75,6 +75,27 @@ test('a date that cannot be shown is a date not known, never damage: nanoseconds
   assert.equal(read([item()], { e: AT + 1000 }).end, AT + 1000);
 });
 
+test('a field that is JSON null is damage, as on the phone, at every level; an unknown key is never read, so a null there is nothing', async () => {
+  const top = ['sv', 'c', 'e', 'title', 'i'];
+  const inItem = ['id', 'n', 'm', 's', 'w', 'h', 'dt', 'k', 'tk', 'u'];
+  for (const key of top) await refused({ ...mani([item()]), [key]: null });
+  for (const key of inItem) await refused(mani([item({ [key]: null })]), 1).catch((e) => { throw new Error(`item ${key}: ${e.message}`); });
+  for (const key of ['o', 'th']) {
+    const id = idOf();
+    await refused(mani([item({ id, u: { o: sign(`o/${id}`), th: sign(`t/${id}`), [key]: null } })]), 1).catch((e) => { throw new Error(`address ${key}: ${e.message}`); });
+  }
+  await refused(mani([item({}, 2)].map((i) => ({ ...i, u: null }))), 2);
+  await refused(mani([item(), null]));
+  assert.equal(parseManifest(bytes({ ...mani([item({ extra: null })]), more: null }), 1, pin).items.length, 1, 'a key the viewer does not read is ignored, null or not');
+});
+
+test('the title is at most 200 characters', async () => {
+  assert.equal(parseManifest(bytes(mani([item()], { title: 'a'.repeat(200) })), 1, pin).title.length, 200);
+  assert.equal(parseManifest(bytes(mani([item()], { title: '\u{1F600}'.repeat(150) })), 1, pin).title, '\u{1F600}'.repeat(150), 'characters, not the halves of a pair');
+  await refused(mani([item()], { title: 'a'.repeat(201) }));
+  await refused(mani([item()], { title: '\u{1F600}'.repeat(201) }));
+});
+
 test('the caps: 1 to 500 items, and a manifest of at most 8 MiB', async () => {
   const many = (n) => mani(Array.from({ length: n }, () => item({ tk: undefined }, 2)));
   assert.equal(parseManifest(bytes(many(MAX_ITEMS)), 2, pin).items.length, 500);

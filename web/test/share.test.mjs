@@ -135,6 +135,19 @@ for (const tier of [1, 2]) {
     assert.deepEqual(Buffer.from(await (await share.original(share.items[0].id)).readAll()), photo);
   });
 
+  test(`tier ${tier}: a thumbnail cut short inside its one chunk, empty or changed is damaged for that item only: the share stays open and the others read`, async () => {
+    const w = makeWorld({ tier, items: sample().slice(0, 2) });
+    const key = `${w.prefix}t/${w.made[0].id}`;
+    const whole = w.s3.objects.get(key);
+    const share = await run(w);
+    for (const [name, bytes] of [['cut short', whole.subarray(0, whole.length - 5)], ['cut to the header', whole.subarray(0, 24)], ['empty', new Uint8Array(0)], ['changed', Buffer.from(whole).fill(7, whole.length - 20)]]) {
+      w.s3.objects.set(key, bytes);
+      assert.equal((await refusal(() => share.thumbnail(share.items[0].id))).why, 'damaged', name);
+    }
+    assert.deepEqual(Buffer.from(await share.thumbnail(share.items[1].id)), w.made[1].thumb, 'the other item has its thumbnail');
+    assert.deepEqual(Buffer.from(await (await share.original(share.items[0].id)).readAll()), photo, 'and this item still opens in full');
+  });
+
   test(`tier ${tier}: an original that is cut, longer, changed in a chunk or sealed with another key is damaged, never shown`, async () => {
     const make = () => makeWorld({ tier, items: [{ name: 'v.mp4', mime: 'video/mp4', bytes: video, thumb: null }] });
     const damage = async (change, why) => {

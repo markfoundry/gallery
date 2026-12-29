@@ -142,6 +142,26 @@ test('share mode: dates this page cannot show (nanoseconds) do not break the pag
   assert.match(all(doc.body, 'lb-detail')[0].textContent, /^1 of 3\W+3 KB$/, 'no date, and no gap where it would be');
 });
 
+test('share mode: a thumbnail that fails its check shows that tile as a placeholder and the share stays open, the file still opens in full', async () => {
+  const world = makeWorld({ tier: 1, items: sample() });
+  const key = `${world.prefix}t/${world.made[0].id}`;
+  world.s3.objects.set(key, world.s3.objects.get(key).subarray(0, 100));
+  globalThis.fetch = routed(world);
+  const root = fresh();
+  await startShare(root, page(world, world.fragment));
+  await settle();
+  const tiles = all(root, 'tile');
+  assert.equal(tiles.length, 3, 'every tile is there');
+  assert.equal(tiles[0].find((e) => e.tagName === 'IMG').length, 0, 'no picture for the cut thumbnail');
+  assert.equal(tiles[0].find((e) => e.classList.contains('tile-kind'))[0].textContent, 'Photo', 'the kind of file stands in');
+  assert.equal(tiles[0].find((e) => e.classList.contains('skeleton')).length, 0, 'and it is not left shimmering');
+  assert.equal(tiles[1].find((e) => e.tagName === 'IMG').length, 1, 'the other thumbnails arrived');
+  all(root, 'share-tile-open-btn')[0].click();
+  await settle();
+  assert.equal(all(doc.body, 'lb-img').length, 1, 'the photo itself opens');
+  assert.equal(all(doc.body, 'lb-note')[0]?.textContent ?? '', '');
+});
+
 test('share mode: a link that ended says one sentence; any other trouble says it in plain words; nothing technical is shown', async () => {
   const world = makeWorld({ tier: 2, items: sample() });
   world.service.live = false;
