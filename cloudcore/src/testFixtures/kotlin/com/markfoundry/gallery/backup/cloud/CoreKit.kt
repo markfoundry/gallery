@@ -9,7 +9,7 @@ import org.json.JSONObject
 /**
  * What tests outside this module read of the format that stays internal: the raw bytes of a code (to see them wiped), a header made
  * from a fixed salt, the keys of one object, the strict readers of an index line, a segment header and the marker, two counters of
- * the bucket target, the library index's caps and parse count, what a video's source holds, and what a repository loaded. Test fixtures,
+ * the bucket target, the library index's caps and parse count, what a video's source holds, what a repository loaded, and a setup's keys. Test fixtures,
  * so a release never holds them.
  */
 object CoreKit {
@@ -23,6 +23,24 @@ object CoreKit {
     fun watchedRepository(host: Host, destination: () -> Destination?, loads: MutableList<Pair<ByteArray, CloudCode>>): Repository {
         val file = CloudSecrets(java.io.File(host.keep, RepoFiles.SECRETS), host.wrap)
         return Repository(host, destination) { file.load()?.also { loads += it.master to it.code } }
+    }
+
+    /** A new random recovery code ([CloudCode.generate], which a host reaches only through [SetupAttempt.newKeys]). */
+    fun newCode(): CloudCode = CloudCode.generate()
+
+    /** The raw bytes behind [keys]' master key: tests check they are zeroed once the keys are discarded. */
+    fun masterOf(keys: SetupKeys): ByteArray = keys.master
+
+    /** Setup keys of [code] and [master] as they are (a key of zeros, a short one): what a host can never make itself. */
+    fun setupKeys(code: CloudCode, master: ByteArray): SetupKeys = SetupKeys(code, master)
+
+    /**
+     * A [BucketSetup] over [host] that records what it hands out: every [SetupKeys] its attempts make or copy goes in [made], and each load of the
+     * saved file in [loads] (the master key and the code), so a test sees them wiped after every result. The file is the one the public constructor reads.
+     */
+    fun watchedSetup(host: Host, made: MutableList<SetupKeys>, loads: MutableList<Pair<ByteArray, CloudCode>> = ArrayList()): BucketSetup {
+        val file = CloudSecrets(java.io.File(host.keep, RepoFiles.SECRETS), host.wrap)
+        return BucketSetup(host, { file.load()?.also { loads += it.master to it.code } }) { synchronized(made) { made += it } }
     }
 
     /** [RepoFiles] by the constant's name: a host that still names a destination's files itself checks them against the package's. */

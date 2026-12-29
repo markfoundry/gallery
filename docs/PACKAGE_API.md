@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1505 declarations a host may call (1478 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
+1533 declarations a host may call (1506 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
 
 ## What a host may call
 
@@ -214,6 +214,34 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.MAX_PART` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.RECONCILE_EVERY_MS` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.partSize` | fun | `fun partSize(objectLength: Long): Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup` | class | `class BucketSetup internal constructor(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup()` | constructor | `BucketSetup(host: Host)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup.attempt` | fun | `fun attempt(to: Destination, credentials: BucketCredentials, stop: () -> Boolean): SetupAttempt?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt` | class | `class SetupAttempt internal constructor(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.destination` | val | `Destination` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.cancel` | fun | `fun cancel()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.probe` | fun | `fun probe(): CloudSetup.Probe` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.newKeys` | fun | `fun newKeys(): SetupKeys` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.create` | fun | `fun create(keys: SetupKeys, live: () -> Boolean = { true }): CloudSetup.Created` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.open` | fun | `fun open(code: CloudCode): Opened` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.writeMarker` | fun | `fun writeMarker(keys: SetupKeys, live: () -> Boolean = { true }): CloudSetup.Created` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.heldBefore` | fun | `fun heldBefore(keys: SetupKeys): Held` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.keep` | fun | `fun keep(keys: SetupKeys)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.Opened` | sealed interface | `interface Opened` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.Opened.Ok` | class | `class Ok(...) : Opened` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.Opened.Ok()` | constructor | `Ok(val keys: SetupKeys)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.Opened.Ok.keys` | val | `SetupKeys` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.Opened.WrongCode` | data object | `object WrongCode : Opened` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.Opened.Failed` | class | `class Failed(...) : Opened` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.Opened.Failed()` | constructor | `Failed(val why: CloudWhy?, val cause: IOException)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.Opened.Failed.why` | val | `CloudWhy?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.Opened.Failed.cause` | val | `IOException` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupAttempt.Held` | enum class | `class Held` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupKeys` | class | `class SetupKeys internal constructor(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupKeys.code` | val | `CloudCode` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupKeys.usable` | val | `Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupKeys.copy` | fun | `fun copy(): SetupKeys?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `SetupKeys.discard` | fun | `fun discard()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode` | class | `class CloudCode private constructor(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode.groups` | val | `List<String>` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode.text` | val | `String` |
