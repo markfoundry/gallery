@@ -65,8 +65,9 @@ class Repository internal constructor(
     }
 
     /**
-     * The target of a run, or why there is none. The host's doors ask the consent before every request, so withdrawing it stops the run. Whatever
-     * throws on the way (a host's consent or doors, a file that cannot be read) leaves no loaded key and no door open.
+     * The target of a run, or why there is none. The host's doors must ask the consent again before every request (`BucketGateway` does; the
+     * package cannot make them), so that withdrawing it stops the run. Whatever throws on the way (a host's consent or doors, a file that cannot be
+     * read) leaves no loaded key and no door open.
      */
     fun backupTarget(parts: BackupParts, options: BackupOptions = BackupOptions(), stop: () -> Boolean): Target {
         val to = destination()
@@ -148,7 +149,9 @@ class Repository internal constructor(
         /**
          * Why nothing can start from [to], [consent] and the secrets [saved] that were loaded, or null, in this order: no destination, no consent, a
          * folder with one of the backup's own names in it, then secrets that are missing, kept for another place or a master key of zeros. Secrets
-         * that cannot be opened are their own reason: no request was made, so no bucket refused anything. For a host that loads the secrets itself.
+         * that cannot be opened are their own reason: no request was made, so no bucket refused anything. Transitional: public only while the app's
+         * screens' session and caches still load the secrets themselves, and internal with [CloudSecrets] in stage F. A host must not load the
+         * secrets itself: [cannotStart] gives the same answer and wipes them.
          */
         fun whyNot(to: Destination?, consent: BucketConsent, saved: CloudSecrets.Saved?): CloudWhy? = when {
             to == null -> CloudWhy.WRONG_ENDPOINT
