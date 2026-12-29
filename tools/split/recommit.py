@@ -27,7 +27,7 @@ TMP_BASE = Path(__file__).resolve().parents[2] / "tmp" / "recommit"
 
 VERBS = ("Add", "Fix", "Move", "Remove", "Rename", "Use")
 MAX_SUBJECT = 60
-DASHES = ("—", "–")
+DASHES = ("\u2014", "\u2013")
 # Built from parts so the tool's own files never hold the words they ban.
 BANNED_WORDS = re.compile(
     "|".join(("cla" + "ude", "anthr" + "opic", "co-" + "authored", "gener" + "ated")), re.I)

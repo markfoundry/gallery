@@ -229,8 +229,8 @@ class SubjectRules(unittest.TestCase):
         cases = {
             "Add " + "x" * 57: "longer than",
             "Add format spec.": "full stop",
-            "Add spec — and vectors": "dash",
-            "Add spec – and vectors": "dash",
+            "Add spec \u2014 and vectors": "dash",
+            "Add spec \u2013 and vectors": "dash",
             "Added format spec": "does not start",
             "Update format spec": "does not start",
             "add format spec": "does not start",
