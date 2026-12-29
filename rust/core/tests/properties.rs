@@ -2,7 +2,7 @@
 
 use gcb_core::format::{self, KIND_INDEX, KIND_KEY, KIND_ORIGINAL, KIND_SHARE, KIND_THUMB};
 use gcb_core::share::{Link, Manifest, Tier};
-use gcb_core::{b64, code, container, from_hex, index, json, sigv4, to_hex};
+use gcb_core::{b64, code, container, from_hex, index, json, repo, sigv4, to_hex, view};
 use proptest::prelude::*;
 
 /// Text made mostly of the characters these parsers care about, so the interesting branches are reached.
@@ -27,6 +27,21 @@ fn jsonish() -> impl Strategy<Value = String> {
         0..40,
     )
     .prop_map(|v| v.concat())
+}
+
+/// A segment's plaintext of entries and tombstones for three ids, with times at the edges of an i64, and some noise.
+fn segment2() -> impl Strategy<Value = String> {
+    let id = prop_oneof![Just('a'), Just('b'), Just('c')].prop_map(|c| c.to_string().repeat(64));
+    let time = || prop_oneof![0i64..6, Just(i64::MAX), Just(i64::MIN)];
+    let line = prop_oneof![
+        (id.clone(), time(), any::<bool>()).prop_map(|(id, at, rb)| format!("{{\"id\":\"{id}\",\"n\":\"x\",\"s\":1,\"at\":{at},\"rb\":{rb}}}")),
+        (id, time(), time()).prop_map(|(id, at, pa)| format!("{{\"v\":2,\"k\":\"del\",\"id\":\"{id}\",\"at\":{at},\"pa\":{pa}}}")),
+        jsonish(),
+    ];
+    (1u32..5, proptest::collection::vec(1u32..5, 0..2), proptest::collection::vec(line, 0..6)).prop_map(|(seq, replaces, lines)| {
+        let replaces = replaces.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+        format!("{{\"seg\":1,\"seq\":{seq},\"replaces\":[{replaces}]}}\n{}", lines.join("\n"))
+    })
 }
 
 proptest! {
@@ -99,6 +114,25 @@ proptest! {
         let _ = index::parse_line(&t);
         let _ = index::parse_segment(t.as_bytes());
         let _ = index::parse_segment(&raw);
+        let _ = index::parse_line2(&t);
+        let _ = view::view(&[index::parse_segment2(t.as_bytes()).ok(), index::parse_segment2(&raw).ok(), None], 0);
+    }
+
+    #[test]
+    fn markers_never_panic(t in jsonish(), raw in proptest::collection::vec(any::<u8>(), 0..80), digits in "[0-9]{0,80}") {
+        let _ = repo::read_marker(t.as_bytes());
+        let _ = repo::read_marker(&raw);
+        let _ = repo::marker_version(format!("{{'gcb'=>+{digits}").as_bytes());
+    }
+
+    /// Section 3.3: whether an id is live, held or due does not depend on the listing order (only which of two tied entries is shown).
+    #[test]
+    fn the_states_do_not_depend_on_the_listing_order(texts in proptest::collection::vec(segment2(), 0..5), now in prop_oneof![0i64..6, Just(i64::MAX), Just(i64::MIN)]) {
+        let mut segs: Vec<_> = texts.iter().map(|t| index::parse_segment2(t.as_bytes()).ok()).collect();
+        let states = |v: view::View| (v.live.into_iter().map(|e| e.id).collect::<Vec<_>>(), v.held, v.due, v.damage);
+        let before = states(view::view(&segs, now));
+        segs.reverse();
+        prop_assert_eq!(before, states(view::view(&segs, now)));
     }
 
     #[test]
