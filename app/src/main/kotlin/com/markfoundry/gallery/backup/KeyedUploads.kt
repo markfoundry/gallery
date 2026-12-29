@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup
 
 import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.gallery.perf.Reason
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -33,7 +34,7 @@ internal sealed interface Attempt {
  * thread, the one that calls [run], alone writes the ledger ([record], [leaveAlone]), counts into [tally], reports and asks the pacer
  * ([BackupControl.between]) after each file. The first end decides the run's ending and halts the uploads still in flight; [run] returns (or throws
  * what ended the run, for the engine to word) only once every upload has ended, and an upload that finished meanwhile is still recorded. A pause of
- * the pacer is no such end: no file starts after it, and the ones in flight finish.
+ * the pacer for the battery or the charger is no such end: no file starts after it, and the ones in flight finish.
  */
 internal class KeyedUploads(
     private val target: KeyedTarget,
@@ -57,8 +58,9 @@ internal class KeyedUploads(
     @Volatile private var halted = false
 
     /**
-     * The pacer said to leave the phone alone (hot, battery saver, a low battery, unplugged): no file starts any more, and the ones in flight
-     * finish, as a started file always did one at a time (cut, a long video would start again from its first byte next run).
+     * The pacer said to leave the phone alone for its battery (battery saver, a low battery, unplugged with "Only while charging"): no file starts
+     * any more, and the ones in flight finish, as a started file always did one at a time (cut, a long video would start again from its first
+     * byte next run). A hot phone or one short of memory is not left with uploads running: those pauses end them.
      */
     private var paused = false
 
@@ -103,8 +105,13 @@ internal class KeyedUploads(
             tally.done++
             current = s.name
             report(s.name, inFlightBytes())
-            // A "no" for a stop or the Vault hold ends every upload at the next dispatch, which asks for both; a pause only starts no new file.
-            if (end == null && failure == null && !paused && tally.done < sources.size && !control.between()) paused = true
+            if (end == null && failure == null && !paused && tally.done < sources.size && !control.between()) {
+                when {
+                    control.pausedFor() in LET_FINISH -> paused = true
+                    control.hold() -> endWith(BackupEnd.VaultImportOpen)
+                    else -> endWith(BackupEnd.Stopped)
+                }
+            }
         }
 
         fun handle(e: Ended) {
@@ -231,6 +238,9 @@ internal class KeyedUploads(
 
     private companion object {
         const val POLL_MS = 1_000L
+
+        /** The pauses whose uploads in flight may finish: they ask for the battery, not for a phone that is hot or short of memory. */
+        val LET_FINISH = setOf(Reason.BATTERY_SAVER, Reason.LOW_BATTERY, Reason.NOT_CHARGING)
         const val THREAD_NAME = "backup-upload"
     }
 }

@@ -25,6 +25,7 @@ import com.markfoundry.gallery.net.FakeS3Server.Fault
 import com.markfoundry.gallery.net.HttpResponse
 import com.markfoundry.gallery.net.JdkTransport
 import com.markfoundry.gallery.net.NetError
+import com.markfoundry.gallery.perf.Reason
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
@@ -438,7 +439,7 @@ class ParallelUploadsTest {
             // The clip's second part reaches the bucket only once the pacer has said to leave the phone alone.
             if (s.method == "PUT" && s.has("uploadId") && parts.incrementAndGet() == 2) await(asked)
         }
-        val r = engine(rig.target(uploads = 3)).run(listOf(clip) + photos, BackupControl(between = { asked.countDown(); false }))
+        val r = engine(rig.target(uploads = 3)).run(listOf(clip) + photos, BackupControl(between = { asked.countDown(); false }, pausedFor = { Reason.NOT_CHARGING }))
         assertEquals(BackupEnd.Stopped, r.end)
         assertEquals("the clip and the two photos in flight with it", 3, r.copied)
         assertEquals(0, r.failed)
@@ -448,6 +449,39 @@ class ParallelUploadsTest {
         assertTrue(ledger.records(rig.targetId).containsKey(clip.key))
         assertEquals("no file started after the pause", 3, rig.objectKeys().size)
         assertEquals(3, rig.indexEntries().size)
+        assertEquals(0, uploadThreads())
+    }
+
+    @Test
+    fun aHotPhoneEndsTheLongUploadInFlightAtOnce() {
+        val clip = video(1, size = 20 * mib)
+        val photos = (2L..5L).map { phone.add(it, size = 800) }
+        val inner = rig.target(uploads = 3)
+        val halted = CountDownLatch(1)
+        val watched = object : KeyedTarget by inner {
+            override fun halt(on: Boolean) {
+                inner.halt(on)
+                if (on) halted.countDown()
+            }
+        }
+        val parts = AtomicInteger()
+        val firstPart = CountDownLatch(1)
+        rig.server.onRequest = { s ->
+            if (s.method == "PUT" && s.has("uploadId")) {
+                // The pacer is asked once the clip is half way up, and its second part is answered only once the run has halted the uploads.
+                when (parts.incrementAndGet()) {
+                    1 -> firstPart.countDown()
+                    2 -> await(halted)
+                }
+            }
+        }
+        val r = engine(watched).run(listOf(clip) + photos, BackupControl(between = { await(firstPart); false }, pausedFor = { Reason.THERMAL }))
+        assertEquals(BackupEnd.Stopped, r.end)
+        assertEquals(0, r.failed)
+        assertTrue("no third part: ${parts.get()}", parts.get() in 1..2)
+        assertFalse("the clip was not finished", ("o/" + rig.idOf(clip)) in rig.objectKeys())
+        assertTrue("its upload was aborted", rig.server.uploads.isEmpty())
+        assertEquals(r.copied, ledger.records(rig.targetId).size)
         assertEquals(0, uploadThreads())
     }
 
