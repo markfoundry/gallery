@@ -37,6 +37,10 @@ aapt2="$tools_dir/aapt2"
 keytool="$JAVA_HOME/bin/keytool"
 bundletool() { "$here/bundletool.sh" "$@" 2>&1 | grep -v -e '^WARNING' -e '^INFO'; return "${PIPESTATUS[0]}"; }
 
+# The Rust format layer's native library, built from rust/ by Gradle (:cloudcore-rust) and packed by the app.
+rust_script="$root/rust/build-libs.sh"
+rust_built="$root/rust/target/libs/android/arm64-v8a/libgcb_ffi.so"   # where the script puts it without --out
+rust_name="lib/arm64-v8a/libgcb_ffi.so"
 aab="$root/app/build/outputs/bundle/release/app-release.aab"
 apk="$root/app/build/outputs/apk/release/app-release.apk"
 mapping="$root/app/build/outputs/mapping/release/mapping.txt"
@@ -94,6 +98,33 @@ if [ -f "$aab" ] && [ -f "$apk" ]; then
   abis_apk="$(unzip -Z1 "$apk" | sed -n 's|^lib/\([^/]*\)/.*|\1|p' | sort -u | tr '\n' ' ')"
   if [ "$abis_aab" = "arm64-v8a " ] && [ "$abis_apk" = "arm64-v8a " ]; then pass "ARM64 ONLY" "native code: arm64-v8a"; else fail "ARM64 ONLY" "aab: $abis_aab apk: $abis_apk"; fi
 
+  # ------------------------------------------------------------ the Rust library: one copy, aligned, built from this source, no way to a socket
+  aab_libs="$(unzip -Z1 "$aab")"   # a list in a variable: `unzip | grep -q` would fail under pipefail
+  apk_libs="$(unzip -Z1 "$apk")"
+  n_apk="$(grep -c -x "$rust_name" <<<"$apk_libs")"; n_aab="$(grep -c -x "base/$rust_name" <<<"$aab_libs")"
+  if [ "$n_apk" -ne 1 ] || [ "$n_aab" -ne 1 ]; then
+    fail "RUST LIB" "libgcb_ffi.so must be in the apk and the aab exactly once (apk $n_apk, aab $n_aab)"
+  elif ! grep -q "libgcb_ffi.so" <<<"$(python3 "$here/check-16kb.py" "$apk" "$aab" 2>&1 | grep '^PASS')"; then
+    fail "RUST LIB" "check-16kb.py does not list libgcb_ffi.so as aligned: the 16 KB lines above would not cover it"
+  else
+    ndk_bin="$(find "$sdk/ndk" -maxdepth 6 -type d -path '*prebuilt/*/bin' 2>/dev/null | sort -V | tail -1)"
+    shipped_sha="$(unzip -p "$apk" "$rust_name" | shasum -a 256 | cut -d' ' -f1)"
+    # What the phone can reach from this library: any socket, resolver or send/receive import would break the promise that only net/ opens a connection.
+    sockets="$(unzip -p "$apk" "$rust_name" > "$work/libgcb_ffi.so" && "$ndk_bin/llvm-nm" -D --undefined-only "$work/libgcb_ffi.so" 2>/dev/null | awk '{print $NF}' | sed 's/@.*//' | grep -E -x 'socket|connect|getaddrinfo|gethostbyname|send|sendto|recv|recvfrom|bind|listen|accept' | tr '\n' ' ')"
+    fresh_log="$work/rust-fresh.log"
+    if [ ! -x "$ndk_bin/llvm-nm" ]; then
+      fail "RUST LIB" "no NDK llvm-nm under $sdk/ndk: cannot read the library's imports"
+    elif [ -n "$sockets" ]; then
+      fail "RUST LIB" "libgcb_ffi.so imports $sockets"
+    elif ! "$rust_script" android > "$fresh_log" 2>&1; then
+      fail "RUST LIB" "a fresh build of the library failed, see tmp/verify/rust-fresh.log"
+    elif [ "$(shasum -a 256 "$rust_built" | cut -d' ' -f1)" != "$shipped_sha" ]; then
+      fail "RUST LIB" "the library in the apk (SHA-256 $shipped_sha) is not the one rust/ builds now ($(shasum -a 256 "$rust_built" | cut -d' ' -f1))"
+    else
+      pass "RUST LIB" "one libgcb_ffi.so, $(size_of "$work/libgcb_ffi.so") bytes, aligned, no socket import, equals a fresh build: SHA-256 $shipped_sha"
+    fi
+  fi
+
   # ------------------------------------------------------------ the splits a phone gets, and their sizes
   spec="$work/device-arm64.json"
   echo '{"supportedAbis":["arm64-v8a"],"supportedLocales":["en"],"deviceFeatures":[],"glExtensions":[],"screenDensity":420,"sdkVersion":36}' > "$spec"
@@ -119,11 +150,18 @@ if [ -f "$aab" ] && [ -f "$apk" ]; then
   else
     fail "MAPPING" "mapping.txt missing or not in the aab: R8 did not run"
   fi
-  if [ -s "$symbols" ]; then pass "NATIVE SYMBOLS" "native-debug-symbols.zip made"; else record "NATIVE SYMBOLS" WARN "no native-debug-symbols.zip"; fi
-  if [ -s "$mapping" ] && grep -q -E 'Harness|DebugFaceModels|VaultDebugActivity|TestOnlyNetworkHook' "$mapping"; then
-    fail "NO DEBUG CODE" "a debug-only class is in the release mapping"
+  if [ -s "$symbols" ]; then
+    # libgcb_ffi.so is built strip = true (rust/Cargo.toml), so the zip has no symbols for it and a crash frame inside it has no function name.
+    syms="$(unzip -Z1 "$symbols")"
+    if grep -q 'libgcb_ffi.so.sym' <<<"$syms"; then rust_syms="libgcb_ffi.so has its symbols too"; else rust_syms="none for libgcb_ffi.so (cargo strips it): a crash inside it shows no function names"; fi
+    pass "NATIVE SYMBOLS" "native-debug-symbols.zip made ($(grep -c '\.sym$' <<<"$syms") symbol files; $rust_syms)"
   else
-    pass "NO DEBUG CODE" "no harness or debug model class in the release"
+    record "NATIVE SYMBOLS" WARN "no native-debug-symbols.zip"
+  fi
+  if [ -s "$mapping" ] && grep -q -E 'Harness|DebugFaceModels|VaultDebugActivity|TestOnlyNetworkHook|Oracle|\.oracle\.' "$mapping"; then
+    fail "NO DEBUG CODE" "a debug-only class is in the release mapping (harness, debug model or the format oracle)"
+  else
+    pass "NO DEBUG CODE" "no harness, debug model or format oracle class in the release"
   fi
 
   # ------------------------------------------------------------ signing: the fingerprint only
