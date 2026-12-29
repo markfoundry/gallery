@@ -22,7 +22,7 @@ interface BucketDoor {
     fun cancel()
 }
 
-/** Whether the user allowed this host and bucket. Asked before every request, so withdrawing consent stops the very next one. */
+/** Whether the user allowed this host and bucket. A door must ask it before every request (`BucketGateway` does), so withdrawing consent stops the very next one. */
 fun interface BucketConsent {
     fun allows(host: String, bucket: String): Boolean
 }

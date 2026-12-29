@@ -73,34 +73,51 @@ class Repository internal constructor(
         }
     }
 
-    /** The target of a run, or why there is none. The host's doors ask the consent before every request, so withdrawing it stops the run. */
+    /**
+     * The target of a run, or why there is none. The host's doors must ask the consent again before every request (`BucketGateway` does; the
+     * package cannot make them), so that withdrawing it stops the run. Whatever throws on the way (a host's consent or doors, a file that cannot be
+     * read) leaves no loaded key and no door open.
+     */
     fun backupTarget(parts: BackupParts, options: BackupOptions = BackupOptions(), stop: () -> Boolean): Target {
         val to = destination()
         val saved = load()
-        whyNot(to, host.consent, saved)?.let {
+        var s3: S3Client? = null
+        var keys: CloudKeys? = null
+        var contents: LibraryContents? = null
+        try {
+            whyNot(to, host.consent, saved)?.let {
+                saved?.wipe()
+                return Target.Cannot(it)
+            }
+            checkNotNull(to)
+            checkNotNull(saved)
+            s3 = client(to, { BucketCredentials(saved.keyId, saved.secret) }, stop) ?: run {
+                // Nothing keeps the loaded key and code once the run cannot start.
+                saved.wipe()
+                return Target.Cannot(CloudWhy.WRONG_ENDPOINT)
+            }
+            keys = CloudKeys(saved.master)
+            saved.master.fill(0) // CloudKeys holds its own copy
+            // The device's records of this destination are stamped for this key and this place: a run that outlives a change of destination cannot leave its records for the next.
+            val stamp = keys.stamp(to.targetId)
+            val state = CloudState(File(host.keep, RepoFiles.STATE), stamp)
+            contents = if (options.skipDuplicates) contentsFor(to, saved, keys, stamp, parts.link, stop) else null
+            val target = BucketBackupTarget(
+                s3, keys, saved.code, CloudIndex(s3, keys, File(host.keep, RepoFiles.JOURNAL), state, stamp = stamp), state,
+                parts.thumbnails, parts.isPrivate, CloudDestination(to.host, to.bucket, to.prefix),
+                uploads = options.uploads,
+                contents = contents,
+                log = host.log,
+            )
+            return Target.Ready(target)
+        } catch (t: Throwable) {
+            // No target holds them: the loaded key and code, the run's keys and the list's session go, and every door opened is closed.
             saved?.wipe()
-            return Target.Cannot(it)
+            keys?.wipe()
+            contents?.close()
+            s3?.cancel()
+            throw t
         }
-        checkNotNull(to)
-        checkNotNull(saved)
-        val s3 = client(to, { BucketCredentials(saved.keyId, saved.secret) }, stop) ?: run {
-            // Nothing keeps the loaded key and code once the run cannot start.
-            saved.wipe()
-            return Target.Cannot(CloudWhy.WRONG_ENDPOINT)
-        }
-        val keys = CloudKeys(saved.master)
-        saved.master.fill(0) // CloudKeys holds its own copy
-        // The device's records of this destination are stamped for this key and this place: a run that outlives a change of destination cannot leave its records for the next.
-        val stamp = keys.stamp(to.targetId)
-        val state = CloudState(File(host.keep, RepoFiles.STATE), stamp)
-        val target = BucketBackupTarget(
-            s3, keys, saved.code, CloudIndex(s3, keys, File(host.keep, RepoFiles.JOURNAL), state, stamp = stamp), state,
-            parts.thumbnails, parts.isPrivate, CloudDestination(to.host, to.bucket, to.prefix),
-            uploads = options.uploads,
-            contents = if (options.skipDuplicates) contentsFor(to, saved, keys, stamp, parts.link, stop) else null,
-            log = host.log,
-        )
-        return Target.Ready(target)
     }
 
     /**
@@ -116,11 +133,19 @@ class Repository internal constructor(
         } finally {
             master.fill(0)
         }
-        val reader = CloudReader(
-            makeClient = { s, tries -> checkNotNull(client(to, { access }, { s() || stop() }, maxTries = tries)) },
-            keys = own, code = saved.code.copy(), stamp = stamp, targetId = to.targetId, link = link,
-            log = host.log,
-        )
+        val code = saved.code.copy()
+        val reader = try {
+            CloudReader(
+                makeClient = { s, tries -> checkNotNull(client(to, { access }, { s() || stop() }, maxTries = tries)) },
+                keys = own, code = code, stamp = stamp, targetId = to.targetId, link = link,
+                log = host.log,
+            )
+        } catch (t: Throwable) {
+            // Its client could not be made (the host's doors threw or gave none): no session holds the copies.
+            own.wipe()
+            code.wipe()
+            throw t
+        }
         val segments = SegmentCache(File(host.keep, RepoFiles.LIBRARY), stamp, host.log) { host.keep.usableSpace }
         return LibraryContents(reader, LibraryIndex(reader, segments, log = host.log), host.log)
     }
@@ -226,7 +251,9 @@ class Repository internal constructor(
         /**
          * Why nothing can start from [to], [consent] and the secrets [saved] that were loaded, or null, in this order: no destination, no consent, a
          * folder with one of the backup's own names in it, then secrets that are missing, kept for another place or a master key of zeros. Secrets
-         * that cannot be opened are their own reason: no request was made, so no bucket refused anything. For a host that loads the secrets itself.
+         * that cannot be opened are their own reason: no request was made, so no bucket refused anything. Transitional: public only while the app's
+         * screens' session and caches still load the secrets themselves, and internal with [CloudSecrets] in stage F. A host must not load the
+         * secrets itself: [cannotStart] gives the same answer and wipes them.
          */
         fun whyNot(to: Destination?, consent: BucketConsent, saved: CloudSecrets.Saved?): CloudWhy? = when {
             to == null -> CloudWhy.WRONG_ENDPOINT

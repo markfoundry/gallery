@@ -9,6 +9,9 @@ import java.io.File
 /** Where a backup lives. [targetId] is the ledger's id of it and the input of the stamp: its string must never change. */
 data class Destination(val host: String, val bucket: String, val prefix: String, val region: String) {
     val targetId: String get() = BackupTargetIds.cloud(host, bucket, prefix)
+
+    /** No part of the place, so a log line or message that prints a destination names no endpoint, bucket or folder. */
+    override fun toString() = "Destination"
 }
 
 /** One new door per client, so a cancel closes only that client's connections. Null: not a destination the host may reach. */
@@ -25,7 +28,7 @@ class Host(
     /** Seals the secrets file and the share site. */
     val wrap: SecretWrap,
     val doors: BucketDoors,
-    /** Read when a run is made ([CloudWhy.NOT_ALLOWED]); the host's doors ask it again before every request. */
+    /** Read when a run is made ([CloudWhy.NOT_ALLOWED]). A host's door must ask it again before every request (`BucketGateway` does): the package cannot make it. */
     val consent: BucketConsent,
     val log: CoreLog = CoreLog.None,
 )
