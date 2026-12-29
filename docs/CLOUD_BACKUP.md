@@ -544,8 +544,8 @@ harness reach them only through `LoopbackNet` in its test fixtures (with the fak
 those fixtures out of the app's main code and allows `LoopbackNet` in debug code only in `ml/ModelDownloadHarnessActivity.kt`.
 
 The share links' code (every file of `backup/cloud/share/`: the creator and its header reads, the manifest and its seal, the link, the
-list, the site and the share service's registrar) is built in `cloudcore/` too; `ShareStores` (a `Context` and the Keystore) stays in the
-app. Its tests run in `cloudcore/`, and in `cloudcore-jdk/` where they need the fake bucket or the fake share service. What they read of
+list, the site and the share service's registrar) is built in `cloudcore/` too, with `ShareLinks` over them; the app's `ShareStores` (a
+`Context`, the Keystore and the gateway) is its doors and its links over the phone's repository. Its tests run in `cloudcore/`, and in `cloudcore-jdk/` where they need the fake bucket or the fake share service. What they read of
 its internals goes through `ShareCoreKit` (core fixtures); `ShareKit` (jdk fixtures) puts sealed items in the fake bucket and opens a
 share as the viewer does. The same two guards keep both out of the app's main code.
 
@@ -573,6 +573,22 @@ wipes the rest. The host runs the engine itself (`BackupEngine(target, ledger, r
 pinned by `RepoFilesTest`): a renamed one would leave a phone's key, journal or queue behind without a word. The app's doors are
 `CloudSession.doors` (the policy of the saved host and bucket, a `BucketGateway`, a `JdkTransport`); a host without `cloudcore-jdk`
 implements `BucketDoor.send` itself and signs with `SigV4.sign`.
+
+**Share links for a second host.** `Repository.links(doors)` gives a `ShareLinks` (`backup/cloud/ShareLinks.kt`): the list of links this
+device made and the share site, both in `keep` under fixed names (`cloud-shares.json`, sealed with a key made from the master key and
+stamped for the destination; `share-site.bin`, sealed by `wrap`). It holds no key. `list(block)` makes the list's keys from the saved
+secrets for one call and wipes them, and what it loaded, after the block, a throw from it too; it is null when there is no destination or
+its key cannot be opened here (none, another place's, a master key of zeros). The bucket's consent is not asked: the list is on the
+device, and cancelling a link needs only the share service. `liveCount(nowMs)` is Stop using's count (0 without a list, null when it is
+there and cannot be read); `site()` and `saveSite(site)` read and write the site of the destination now; `forget()` removes both files and
+their temp files and needs no key. `service()` makes a new `ServiceRegistrar` for one operation over a new door from the host's
+`ShareDoors` (`open(host, consent, token)`, null for an address the host may not use), or is null without a site or a token; the consent
+and the token it hands the door read the sealed site again each time they are asked. **Asking that consent before every request and
+reading the token for each one is the door's duty**: the package cannot see what a second host's door sends, so a door that asked once
+would let a withdrawn consent through. The app's doors are `ShareStores.doors` (`SharePolicy.forSite`, a `ShareGateway`, a `JdkTransport`
+and the app's user agent), which ask both on every request. The package does not check that a door goes to the host it was opened for (a
+test's door to the fake service on 127.0.0.1 is opened for the site's host): that is the door's duty too. `ShareLinksTest` (7, in
+`cloudcore-jdk/`) holds all of this against the fake share service.
 
 ## 11. Limits of version 1, and what is phase 2
 
@@ -1663,8 +1679,8 @@ section records what was built, what the JVM tests check and what was not seen.
   stops the next one. The token goes only in `X-Gallery-Owner` and must have the service's shape (`[A-Za-z0-9_-]{43}`). Fixed headers (a user
   agent of its own, `Accept: application/json`, a type only with a body), no redirect followed (a 3xx is a failure), answers capped at 4 KiB,
   bodies at 256 KiB, the transport's timeouts and a 30 s deadline for the whole request (an answer that comes after it is refused: the JDK may
-  send a GET again on a new connection). `backup/cloud/ShareStores` is the one place that builds a `ShareGateway` (`NetworkOnlyInNetTest`),
-  and it gives the gateway its user agent (`ShareStores.USER_AGENT`, the app's name plus `-share-links`). The core sees the gateway only as a
+  send a GET again on a new connection). `backup/cloud/ShareStores` is the one place that builds a `ShareGateway` (`NetworkOnlyInNetTest`), a
+  new one for each operation (`ShareStores.doors`, the app's `ShareDoors`), and it gives the gateway its user agent (`ShareStores.USER_AGENT`, the app's name plus `-share-links`). The core sees the gateway only as a
   `ShareDoor` (`ServiceRegistrar`), and a bucket's as a `BucketDoor` (`S3Client`): the doors are the interfaces the cloud package asks the host for.
 - **`ServiceRegistrar`** (the `ShareRegistrar` of the core): exact statuses (ping 200 with exactly `{"ok":true,"v":2}`, register 201, cancel
   204), every other answer a plain `ServiceWhy` (not allowed, no token, unreachable, not a share service, token refused, id exists, invalid,
@@ -1718,8 +1734,8 @@ followed, the answer cap and an endless answer, only the four calls, the policy'
 `ServiceRegistrarTest` (6: the exact body and a 409 not retried, the exact retry answer,
 every status, a dropped connection and a `PUT` not sent twice, logs with the call and the status only, tier 2 end to end with the creator and the
 fallback's cancel), `ShareSiteTest` (5), `ShareSheetModelTest` (17), `ShareWordsTest` (7), `ShareMakerTest` (1), `ShareLinksTextTest` (12),
-`ShareLinksModelTest` (10), `ShareSiteModelTest` (8), `ShareStoresTest` (3: the list with the switch off, Stop using's count, consent and token
-read per request by the very lambdas the registrar is built with), the forget test in `CloudStoresForgetTest`, the one-place test in `NetworkOnlyInNetTest`, the
+`ShareLinksModelTest` (10), `ShareSiteModelTest` (8), `ShareStoresTest` (5: the list with the switch off, Stop using's count, consent and token
+read per request by the very lambdas the door is opened with, the user agent, the app's doors), `ShareLinksTest` (7: the package's links), the forget test in `CloudStoresForgetTest`, the one-place test in `NetworkOnlyInNetTest`, the
 progress test in `ShareCreatorTest`, and the words in `PrivacyClaimsTest` (the clause on every line that makes the promise, the paragraph on
 every statement, the files, the delete row, the stale wordings of 29 Dec), `PrivacyReportTest`, `CloudTextTest`, `PrivacyLinksTest` and
 `ModelsTextTest`. The fake service (`FakeShareService`) is a `ServerSocket` on the loopback that checks every header of every request. Mutation-
