@@ -4,6 +4,9 @@ import GalleryCore
 /**
  * What the app remembers that is not a secret (the Android `cloud.json` and the backup page's switches): where the backup goes, the consent the user gave for
  * that host and bucket, the rules, and how the last run ended. Kept in the file store (left out of the iPhone's own backups: the folder name is private).
+ *
+ * **Read field by field**: a field the file lacks (one added by a later version, or one this version dropped) takes its default and every other field is kept,
+ * so an update never forgets the destination, the consent or a rule.
  */
 struct Choices: Codable, Equatable {
     /// 1 Dec 2026, a placeholder until the owner types the day the other phone took over (O9).
@@ -24,6 +27,29 @@ struct Choices: Codable, Equatable {
     var includeHidden = false
     var reminderOn = false
     var lastRun: LastRun?
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = Choices()
+        func v<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T { (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback }
+        host = v(.host, d.host)
+        region = v(.region, d.region)
+        bucket = v(.bucket, d.bucket)
+        prefix = v(.prefix, d.prefix)
+        consentHost = v(.consentHost, d.consentHost)
+        consentBucket = v(.consentBucket, d.consentBucket)
+        dateRuleOn = v(.dateRuleOn, d.dateRuleOn)
+        dateRuleMs = v(.dateRuleMs, d.dateRuleMs)
+        wifiOnly = v(.wifiOnly, d.wifiOnly)
+        chargingOnly = v(.chargingOnly, d.chargingOnly)
+        keepScreenOn = v(.keepScreenOn, d.keepScreenOn)
+        iCloudOriginals = v(.iCloudOriginals, d.iCloudOriginals)
+        includeHidden = v(.includeHidden, d.includeHidden)
+        reminderOn = v(.reminderOn, d.reminderOn)
+        lastRun = try? c.decodeIfPresent(LastRun.self, forKey: .lastRun)
+    }
 
     var configured: Bool { !host.isEmpty && !bucket.isEmpty && !region.isEmpty }
 
@@ -63,6 +89,18 @@ struct Choices: Codable, Equatable {
             self.hiddenLeftOut = hiddenLeftOut
         }
 
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            func v<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T { (try? c.decodeIfPresent(T.self, forKey: key)) ?? fallback }
+            atMs = v(.atMs, 0)
+            (uploaded, alreadyThere, unchanged, skippedByDate, notOnThisPhone) = (v(.uploaded, 0), v(.alreadyThere, 0), v(.unchanged, 0), v(.skippedByDate, 0), v(.notOnThisPhone, 0))
+            (needsRoom, tooBig, failed, lost, damaged) = (v(.needsRoom, 0), v(.tooBig, 0), v(.failed, 0), v(.lost, 0), v(.damaged, 0))
+            needsRoomLargest = v(.needsRoomLargest, 0)
+            stopped = v(.stopped, false)
+            ended = try? c.decodeIfPresent(String.self, forKey: .ended)
+            hiddenLeftOut = v(.hiddenLeftOut, 0)
+        }
+
         var result: RunResult {
             var r = RunResult()
             (r.uploaded, r.alreadyThere, r.unchanged, r.skippedByDate, r.notOnThisPhone) = (uploaded, alreadyThere, unchanged, skippedByDate, notOnThisPhone)
@@ -74,7 +112,8 @@ struct Choices: Codable, Equatable {
     }
 }
 
-/// `choices.json` in the file store. One that cannot be read is taken as nothing chosen: setup asks again, and nothing secret is lost (that is in the Keychain).
+/// `choices.json` in the file store. One that cannot be read at all is taken as nothing chosen: setup asks again, and nothing secret is lost (that is in the
+/// Keychain).
 final class ChoicesStore {
     static let name = "choices.json"
     private let store: FileStore

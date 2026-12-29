@@ -117,6 +117,21 @@ final class ChoicesTests: XCTestCase {
         XCTAssertFalse(c.reminderOn)
     }
 
+    /// A file written by another version (a field it lacks, one this version does not know) keeps every choice it has: an update never drops the destination.
+    func testAFileOfAnotherVersionKeepsWhatItHas() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = try ProtectedFileStore(folder: folder)
+        let old = #"{"host":"s3.example.com","region":"auto","bucket":"b","prefix":"p/","consentHost":"s3.example.com","consentBucket":"b","wifiOnly":false,"later":42,"lastRun":{"atMs":5,"uploaded":3}}"#
+        try files.replace(ChoicesStore.name, Array(old.utf8))
+        let c = ChoicesStore(store: files).load()
+        XCTAssertEqual(c.address, address)
+        XCTAssertTrue(c.allowed)
+        XCTAssertFalse(c.wifiOnly)
+        XCTAssertTrue(c.chargingOnly, "a field the file lacks takes its default")
+        XCTAssertEqual(c.lastRun?.uploaded, 3)
+    }
+
     func testChoicesSurviveTheFileAndAnUnreadableFileIsNothingChosen() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
