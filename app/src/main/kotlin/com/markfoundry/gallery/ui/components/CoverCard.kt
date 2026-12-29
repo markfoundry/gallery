@@ -60,6 +60,7 @@ fun CoverCard(
     badge: String? = null,
     corner: Dp = Corners.l,
     aspectRatio: Float = 1f,
+    /** The caller ticks through LocalHaptics (the Haptics setting rules); the card's own long press stays silent. */
     onLongClick: (() -> Unit)? = null,
     /** What TalkBack calls the long press ("Album options"); null leaves it unnamed. */
     onLongClickLabel: String? = null,
@@ -79,7 +80,7 @@ fun CoverCard(
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .then(
                 if (onLongClick != null) {
-                    Modifier.combinedClickable(interaction, ripple(), role = Role.Button, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick)
+                    Modifier.combinedClickable(interaction, ripple(), role = Role.Button, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, hapticFeedbackEnabled = false, onClick = onClick)
                 } else {
                     Modifier.clickable(interaction, ripple(), role = Role.Button, onClick = onClick)
                 },
@@ -146,7 +147,7 @@ private fun DotCoverCard(
             .pressScale(interaction)
             .then(
                 if (onLongClick != null) {
-                    Modifier.combinedClickable(interaction, ripple(), role = Role.Button, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick)
+                    Modifier.combinedClickable(interaction, ripple(), role = Role.Button, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, hapticFeedbackEnabled = false, onClick = onClick)
                 } else {
                     Modifier.clickable(interaction, ripple(), role = Role.Button, onClick = onClick)
                 },

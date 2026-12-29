@@ -297,7 +297,7 @@ private fun RecentChip(query: String, onClick: () -> Unit, onRemove: () -> Unit)
                         Modifier.border(OrganizeSizes.hairline, MaterialTheme.colorScheme.outlineVariant, GalleryShape.m)
                     },
                 )
-                .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = openMenu, onLongClickLabel = "Remove")
+                .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = openMenu, onLongClickLabel = "Remove", hapticFeedbackEnabled = false)
                 .padding(horizontal = Spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.s),

@@ -487,7 +487,7 @@ private fun EmptyCollectionCard(title: String, icon: ImageVector, onClick: () ->
             .pressScale(interaction)
             .clip(GalleryShape.l)
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = onLongClick, onLongClickLabel = if (onLongClick != null) ALBUM_OPTIONS else null)
+            .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = onLongClick, onLongClickLabel = if (onLongClick != null) ALBUM_OPTIONS else null, hapticFeedbackEnabled = false)
             .semantics(mergeDescendants = true) { contentDescription = "$title, 0" },
     ) {
         // The icon takes what the label leaves; at very large font sizes the label needs the card, so the icon goes
@@ -615,7 +615,7 @@ private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () 
             .pressScale(interaction)
             // The cover's corner on top only: a large album corner would clip the count under the name.
             .clip(if (dot) RectangleShape else RoundedCornerShape(topStart = corner, topEnd = corner, bottomStart = Corners.s, bottomEnd = Corners.s))
-            .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = ALBUM_OPTIONS)
+            .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = ALBUM_OPTIONS, hapticFeedbackEnabled = false)
             .semantics(mergeDescendants = true) { contentDescription = Albums.describe(name, album.count, pinned, virtual = album.virtual) },
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainer)) {

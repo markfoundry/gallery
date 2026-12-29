@@ -584,6 +584,8 @@ private fun rowActions(onClick: (() -> Unit)?, onCopy: (() -> Unit)?): Modifier 
         onLongClickLabel = if (onCopy != null) COPY_LABEL else null,
         onClick = tap.run,
         onLongClick = onCopy,
+        // copy() ticks through LocalHaptics, so the Haptics setting rules.
+        hapticFeedbackEnabled = false,
     )
 }
 
