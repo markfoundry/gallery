@@ -18,6 +18,7 @@ internal class MapMetrics(density: Density) {
     val dotRing = MapSizes.dotRing.value * px
     val selectOffset = MapSizes.selectOffset.value * px
     val selectStroke = MapSizes.selectStroke.value * px
+    val markDash = MapSizes.markDash.value * px
     val tapSlop = MapSizes.tapSlop.value * px
     val fitPadding = MapSizes.fitPadding.value * px
 

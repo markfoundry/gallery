@@ -17,6 +17,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -60,7 +61,7 @@ internal fun MapCanvas(
     description: String,
     modifier: Modifier = Modifier,
     backdrop: Boolean = false,
-    /** The place the map was opened on from a photo's details: the dot that holds it is ringed at every zoom. */
+    /** The place the map was opened on from a photo's details: the dot that holds it has a dashed ring at every zoom. */
     mark: MapFocus? = null,
 ) {
     SideEffect { state.maxScale = metrics.maxScale }
@@ -87,6 +88,7 @@ internal fun MapCanvas(
         value = if (clusters == null) null else withContext(Dispatchers.Default) { clusters.level(zoomLevel) }
     }
     val levelNow by rememberUpdatedState(level)
+    val markDash = remember(metrics) { PathEffect.dashPathEffect(floatArrayOf(metrics.markDash, metrics.markDash)) }
     val marked = remember(level, mark) { if (mark == null) -1 else level?.indexAt(mark.lat, mark.lon) ?: -1 }
     val selectedNow by rememberUpdatedState(selected)
     val onClusterNow by rememberUpdatedState(onCluster)
@@ -170,8 +172,12 @@ internal fun MapCanvas(
                 if (lv.count[i] > 1 && pop > LABEL_FROM_POP) {
                     labels.of(lv.count[i])?.let { drawText(it, topLeft = Offset(centre.x - it.size.width / 2f, centre.y - it.size.height / 2f)) }
                 }
-                if ((chosen != null && chosen.z == lv.z && chosen.key == lv.keyOf(i)) || i == marked) {
-                    drawCircle(selectColor, r + metrics.selectOffset, centre, style = Stroke(metrics.selectStroke))
+                val isSelected = chosen != null && chosen.z == lv.z && chosen.key == lv.keyOf(i)
+                if (isSelected) drawCircle(selectColor, r + metrics.selectOffset, centre, style = Stroke(metrics.selectStroke))
+                if (i == marked) {
+                    // Dashed, and one ring further out on the dot that is also open: the solid ring is the sheet, the dashed one is the photo's place.
+                    val offset = if (isSelected) metrics.selectOffset + 3 * metrics.selectStroke else metrics.selectOffset
+                    drawCircle(selectColor, r + offset, centre, style = Stroke(metrics.selectStroke, pathEffect = markDash))
                 }
             }
         }

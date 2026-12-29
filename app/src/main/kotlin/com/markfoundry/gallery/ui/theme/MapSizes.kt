@@ -23,6 +23,8 @@ object MapSizes {
     /** The selected dot's outline: its distance from the dot and its stroke. */
     val selectOffset: Dp = 5.dp
     val selectStroke: Dp = 2.dp
+    /** The dashed ring of the place a photo's "Show on map" opened on: one dash and one gap are this long. */
+    val markDash: Dp = 5.dp
     /** A tap this far outside a dot still hits it. */
     val tapSlop: Dp = 10.dp
 
