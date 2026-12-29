@@ -14,9 +14,27 @@ use std::sync::Arc;
 pub struct BackupResult {
     pub end: BackupEnd,
     pub copied: u32,
-    pub bytes: u64,
+    /// Files that were at the destination already (a lost ledger, or a kill before the ledger was written).
+    pub already_there: u32,
     pub failed: u32,
+    pub bytes: u64,
+    /// Files not looked at when the run ended early.
+    pub remaining: u32,
+    /// Files the destination refuses for their size: left alone until they change.
     pub skipped: u32,
+    /// Files the index lists that the bucket no longer holds, not put right by this run.
+    pub lost: u32,
+    /// Index segments that cannot be read, or numbers no segment carries.
+    pub damaged: u32,
+    /// Files the bucket held the bytes of already, recorded as held by that object and not uploaded, and their size.
+    pub duplicates: u32,
+    pub duplicate_bytes: u64,
+}
+
+impl Default for BackupResult {
+    fn default() -> BackupResult {
+        BackupResult { end: BackupEnd::Complete, copied: 0, already_there: 0, failed: 0, bytes: 0, remaining: 0, skipped: 0, lost: 0, damaged: 0, duplicates: 0, duplicate_bytes: 0 }
+    }
 }
 
 /// What a run reports as it goes (Kotlin `BackupProgress`), read by the host from any thread.
