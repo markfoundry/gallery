@@ -138,7 +138,7 @@ class WebShareFixturesTest {
         files["bucket/${prefix}o/$idHex"] = original
         files["bucket/${prefix}t/$idHex"] = thumb
         val expected = linkedMapOf<String, Any?>(
-            "about" to "Made by WebShareFixturesTest (app/src/test, package backup.cloud.share) with the app's own code. To make them again, run that test with WRITE_VECTORS=1.",
+            "about" to "Made by WebShareFixturesTest (cloudcore-jdk/src/test, package backup.cloud.share) with the app's own code. To make them again, run that test with WRITE_VECTORS=1.",
             "bucket" to linkedMapOf("host" to host, "bucket" to bucket, "prefix" to prefix, "region" to region),
             "signing" to linkedMapOf("id" to signing.keyId, "value" to signing.secret, "amzDate" to "20261229T103000Z", "atMs" to at),
             "viewer" to viewer,

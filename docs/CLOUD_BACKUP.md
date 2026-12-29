@@ -542,6 +542,12 @@ harness reach them only through `LoopbackNet` in its test fixtures (with the fak
 `LibraryBucket`, which wire the core to them), and `NetworkOnlyInNetTest` keeps
 those fixtures out of the app's main code and allows `LoopbackNet` in debug code only in `ml/ModelDownloadHarnessActivity.kt`.
 
+The share links' code (every file of `backup/cloud/share/`: the creator and its header reads, the manifest and its seal, the link, the
+list, the site and the share service's registrar) is built in `cloudcore/` too; `ShareStores` (a `Context` and the Keystore) stays in the
+app. Its tests run in `cloudcore/`, and in `cloudcore-jdk/` where they need the fake bucket or the fake share service. What they read of
+its internals goes through `ShareCoreKit` (core fixtures); `ShareKit` (jdk fixtures) puts sealed items in the fake bucket and opens a
+share as the viewer does. The same two guards keep both out of the app's main code.
+
 ## 11. Limits of version 1, and what is phase 2
 
 - No delete from the bucket. The browser and restore are phase 2 (section 13).

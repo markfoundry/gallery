@@ -1,5 +1,5 @@
 {
-  "about": "Made by WebShareFixturesTest (app/src/test, package backup.cloud.share) with the app's own code. To make them again, run that test with WRITE_VECTORS=1.",
+  "about": "Made by WebShareFixturesTest (cloudcore-jdk/src/test, package backup.cloud.share) with the app's own code. To make them again, run that test with WRITE_VECTORS=1.",
   "bucket": {
     "host": "fixture.invalid",
     "bucket": "fixture-bucket",
