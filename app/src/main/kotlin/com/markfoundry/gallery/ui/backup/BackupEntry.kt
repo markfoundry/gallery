@@ -71,6 +71,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.state.ToggleableState
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -848,7 +849,7 @@ private fun StatusCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     IconWell(if (config.isCloud) Icons.Outlined.Cloud else Icons.Outlined.Backup, tone = WellTone.PRIMARY)
                     Column(Modifier.weight(1f)) {
-                        Text(config.destName.ifBlank { "Backup" }, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                        Text(config.destName.ifBlank { "Backup" }, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             if (config.isCloud) BackupPageText.cloudDestination(hasKey, cloud.allowed, cloud.chargingOnly) else BackupPageText.destination(dest.state, dest.freeBytes),
                             style = MaterialTheme.typography.bodyMedium,
