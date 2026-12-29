@@ -22,7 +22,7 @@ what was seen there is said where it is used; the simulator is still not the pho
 | O6 | Automatic background runs (a backup that goes on when the app is not open) | on, Wi-Fi only |
 | O7 | Part uploads in a background session follow redirects (section 4.6) | accepted, with the checks of 4.6 |
 | O8 | One folder (prefix) shared by both phones (section 4.8) | the same folder: one library |
-| O9 | "Only back up items added after" date | 1 Dec 2026 is a placeholder: the owner types the day the Samsung took over |
+| O9 | What to back up: everything, or items added from a day on | **decided: no default.** Setup asks for one of the two (the day picked and seen in a date picker), the Back up page shows which is in force, and no run starts before the choice |
 
 ## 1. Layout
 
@@ -125,7 +125,10 @@ stops on partial access. The Info.plist carries `NSPhotoLibraryUsageDescription`
 
 **Enumeration.** `PHAsset.fetchAssets(with:)` with `includeAssetSourceTypes = [.typeUserLibrary]` (the library on this iPhone; shared albums are not backed up),
 then `PHAssetResource.assetResources(for:)` per asset. Enumeration is cheap (no bytes are read); **exporting is the expensive call** and is made only for a file
-that is to be uploaded. Hidden assets: O4 (default: not fetched, and counted for the page). Whether "Recently Deleted" items are ever returned is unconfirmed,
+that is to be uploaded. Hidden assets: O4 (default: not fetched, and counted for the page); with "Back up hidden photos" on they go up with `p:true`, so the readers
+blur them. **Bursts**: `PHFetchOptions.h` says `includeAllBurstAssets` ("Whether hidden burst assets are included in fetch results") "Defaults to NO", so a listing has
+one photo of each burst; the other frames are not backed up and are **counted and said** ("N photos of bursts are not backed up: only the photo each burst shows
+is"): the count is a listing with every frame less the normal one, with the same hidden rule. Whether "Recently Deleted" items are ever returned is unconfirmed,
 needs the real phone.
 
 **One entry per resource.** The resource types (read in `PhotosTypes.h`) and what becomes of them:
@@ -200,7 +203,10 @@ Each step is made durable (section 4.4) before the next one relies on it.
    sealed parts exist together while it is sealed) plus 64 MiB. A file that does not fit is **left for later and counted**, not failed: "N items need more free
    space on this iPhone (the largest needs X GB)". The run goes on with the files that fit. Built in W3: the size is known only after the export, so the PhotoKit source
    asks twice, 64 MiB free before the export and the size plus 64 MiB still free after it (together, twice the size plus 64 MiB before), and a file that does not
-   fit ends as `PhotoSourceError.needsRoom` (the one core change of W3), which the engine counts in `RunResult.needsRoom` with the largest size.
+   fit ends as `PhotoSourceError.needsRoom` (the one core change of W3), which the engine counts in `RunResult.needsRoom` with the largest size. **The file is
+   noted** (`room.json`: its key and the space it needs), so the next press does not write a 5 GB video out again while the iPhone is as full: it is skipped until
+   that much is free, and forgotten once it fits or leaves the library. A disk that fills during the export says nothing of the file's size: what was written is
+   noted as the least it needs, and the page then gives no size rather than a made-up one.
 2. **Export** the resource to a temporary file (`PHAssetResourceManager.writeData(for:toFile:options:)`). Its length is the size; the id is made now:
    `HMAC(idKey, key, size, mod)`.
 3. **Already there?** As `CLOUD_BACKUP.md` section 7 (the lost ledger): an `o/<id>` of the right length whose own metadata block opens to this id, size and `mod`
@@ -336,7 +342,8 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
 - **The weekly check adopts the other phone's fresh objects** (an object whose entry is still in that phone's journal): the rebuilt entry loses to the full one
   when it arrives (section 5, `rb`). Harmless.
 - **Uploads are aborted across phones after 24 hours** (4.4). Harmless, slower.
-- The ids never collide: the keys start `iPhone/` and Android's never do.
+- The ids never collide: every iPhone key ends in `#` and 16 hex characters of a hash, which no Android key has. (Android keys can start `iPhone/`: a Samsung
+  with a top-level folder of that name, likely after a move, gives keys like `iPhone/IMG_0001.HEIC`; it is the ending that keeps them apart.)
 
 ## 5. Secrets
 
@@ -349,7 +356,19 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
 - **The normal first run adopts the existing backup**: endpoint, bucket, key ID, application key, the folder, then the Android app's recovery code, which opens `k`
   (`CLOUD_BACKUP.md` section 6, steps 2, 5 and 9). Nothing is written but a damaged or missing `repo.json` (never one that says it is newer). **A new repository is not made from the iPhone**
   (a decision of W5, for the owner to confirm): an empty folder is answered with words ("This iPhone adds to the backup your other phone makes. Set that one up
-  first"), a folder with other files is refused, and a newer format is refused. The iPhone adds to the backup the Android app makes.
+  first"), a folder with other files is refused, and a newer format is refused. The iPhone adds to the backup the Android app makes. A folder with the marker and
+  no `k` is answered with its own words (the other phone writes `k` again at its next run), never as a wrong code.
+- **Before each run**, a `k` that is gone means the folder was wiped or replaced: as `BucketBackupTarget.checkKeyObject` does, the check of the index against the
+  bucket is made due **before** `k` is written again (`CloudState.folderWiped`: Kotlin's `clearReconciled` and `restartSequence`), and the engine, made after this
+  check, runs it in the same run: every file the bucket lacks is sent again at once instead of being believed "backed up before" for up to a week.
+- **Stop using** (and "Forget the saved key", which setup offers when the key of another place is kept and `choices.json` is gone) first cancels the uploads this
+  iPhone began and did not finish (one try each, from the state's list; the first unreachable answer ends the tries), then forgets in the order of
+  `CLOUD_BACKUP.md` section 8. Its words say how many were cancelled, or that they stay in the bucket, billed, until the other phone's first backup to this
+  folder clears them a day or more later, or the owner deletes them.
+- **The real-Keychain test** uses its own service (`com.markfoundry.gallery.cloud.test`) and deletes only that: run on the iPhone it can never touch the saved
+  key and code. Swift copies of the master key (in `CloudSecrets`, `CloudKeys` and the engine) are not wiped where Kotlin wipes its arrays: a Swift array is
+  copied on write, so a wipe reaches only one copy. The Keychain's own bytes are zeroed after use, and setup's answer no longer carries the master key out of
+  the service.
 - **Files** the core writes (ledger, journal, state, flight records, temporary exports and parts) use `NSFileProtectionCompleteUntilFirstUserAuthentication`
   (`NSFileManager.h`, `NSURL.h`: readable after the first unlock even when the iPhone is locked, so a background run works) and are excluded from the iPhone's own
   backups with `NSURLIsExcludedFromBackupKey` (`NSURL.h`), as the Android app excludes every domain. Nothing in them is secret.
@@ -360,17 +379,26 @@ section 11 assumes **one phone per prefix**. What two writers do to it (a findin
   provisioning profile Xcode embeds in the app (`embedded.mobileprovision`). The profile is a signed CMS message and the iOS Security headers offer no CMS decoder,
   so the app takes the XML property list between `<?xml` and `</plist>` out of it and reads `ExpirationDate` with `PropertyListSerialization` (the parser is in
   `GalleryCore` and tested on a made-up profile). **With no profile** (a build from the App Store or TestFlight has none) the row and the reminder are left out.
-- **Settings shows "Signing ends on 5 Jan 2027"**, and a local notification (`UNUserNotificationCenter`, asked for once) is set for 10:00 **two days before**, and set
-  again at every launch (a refreshed build moves it).
+- **Settings shows "Signing ends on 5 Jan 2027"**. The reminder is **off until the user turns it on** (the one time notification permission is asked); while on,
+  a local notification (`UNUserNotificationCenter`) is set for 10:00 **two days before**, or, with less time left, for the next 10:00 before the end (none when no
+  10:00 is left), and set again at every launch (a refreshed build moves it). Its title is "Signing ends soon" and its body names the day.
 - **What the owner does each week:** connect the iPhone to the Mac (cable, or the same Wi-Fi once "Connect via network" is on in Xcode's Devices window), open
   `ios/App/Gallery.xcodeproj`, choose the iPhone and press Run. **Install over the top. Never delete the app first**: deleting it removes its data (the ledger, the
   journal) and may remove its Keychain items; the bucket is safe either way, and the next run would find every file by its id.
-- **`ios/tools/refresh.sh`** does the same from the Mac: `--dry-run` prints every command and runs none; `--run` checks that the iPhone is listed
-  (`xcrun devicectl list devices`), builds with `xcodebuild -project ... -scheme Gallery -destination id=<udid> -allowProvisioningUpdates build` (`man xcodebuild`:
-  "Allow xcodebuild to communicate with the Apple Developer website ... Requires a developer account to have been added in Xcode's Accounts preference pane"), and
-  installs with `xcrun devicectl device install app --device <udid> <Gallery.app>` (the `devicectl` arguments are unconfirmed: it was not run here). With no mode
-  flag it prints its usage and does nothing. **`ios/tools/com.markfoundry.gallery.refresh.plist`** is a `launchd` template that runs it daily at 21:00 while the Mac
-  is awake (it does nothing when the iPhone is not reachable); the owner fills in the script's and the log's paths and the iPhone's id and loads it himself. Only `bash -n`, the dry run and `plutil -lint` were run here.
+- **`ios/tools/refresh.sh`** does the same from the Mac, **from one named branch or commit** (`--ref`, required): it refuses a checkout with changes, prints the
+  full hash and subject it builds, and builds exactly that commit from `git archive` in a folder of its own. `--dry-run` prints every command, runs none and touches
+  no device; `--run` saves `xcrun devicectl list devices --json-output` to a file and goes on only when a device with **exactly** that UDID is listed with a
+  transport (an offline paired iPhone has none), builds the **Release** configuration with `xcodebuild -quiet -project ... -scheme Gallery -configuration Release
+  -destination id=<udid> -allowProvisioningUpdates build` (`man xcodebuild`: "Allow xcodebuild to communicate with the Apple Developer website ... Requires a
+  developer account to have been added in Xcode's Accounts preference pane"), and installs with `xcrun devicectl device install app --device <udid> <Gallery.app>`.
+  The JSON field names (`result.devices`, `hardwareProperties.udid`, `connectionProperties.transportType`) and the `devicectl` arguments are unconfirmed: devicectl
+  was never run here; the check was run on a made-up listing (`--devices-json`). With no mode flag it prints its usage and does nothing; an option with no value
+  says so. The scheme's Run action builds Release too, so "press Run" installs the same build (no Debug sample screens, the byte loops optimised): an owner
+  choice, since debugging from Xcode then needs the Debug configuration chosen by hand. **`ios/tools/com.markfoundry.gallery.refresh.plist`** is a `launchd`
+  template that runs it daily at 21:00 while the Mac is awake (it does nothing when the iPhone is not reachable); its log is under `~/Library/Logs`, readable by
+  the owner only (`Umask` 63), and gets only warnings and errors (`-quiet`). The owner fills in the script's path, the ref, the UDID and the log's path and loads
+  it himself. Only `bash -n`, dry runs (no ref, a bad ref, a dirty checkout, a missing value, a reachable, an offline and a partly matching device) and
+  `plutil -lint` were run here.
 
 ## 7. Settings and words
 
@@ -379,7 +407,7 @@ All words UK spelling, no em dashes, the app's name from `AppInfo.name`, and the
 | Row | Words | Notes |
 |---|---|---|
 | Destination | the bucket and folder, "Change" | as Android |
-| Only back up items added after | "Only back up items added after 1 Dec 2026" with a date picker; summary "Older items are already on your other phone." | `addedDate` on iOS 26 ("the date and time this asset was added to the photo library", `PHAsset.h`), `creationDate` below it (O9) |
+| What to back up | "Back up everything" / "Every photo and video on this iPhone." or "Only items added from a day on" / "For when your other phone already holds the older ones. Items added before that day are left out.", with "Added from" and a date picker (the start of that day in the iPhone's calendar); none chosen until the user chooses, in setup or here, and Back up now waits | `addedDate` on iOS 26 ("the date and time this asset was added to the photo library", `PHAsset.h`), `creationDate` below it, so below iOS 26 an old photo saved after the day is left out, and so is the edited render of an old photo (O9) |
 | Wi-Fi only | "Only on Wi-Fi" / "Backups use Wi-Fi only. Turn this off to use mobile data as well." (the ephemeral session leaves `waitsForConnectivity` at NO, so with only a cellular connection and cellular access off a task fails "immediately ... with an error (such as NSURLErrorNotConnectedToInternet)" rather than waiting, `NSURLSession.h`; the app maps that to "Could not reach the bucket". Unconfirmed, needs the real phone: check list, 18) | `allowsCellularAccess`, `allowsExpensiveNetworkAccess` off (`NSURLSession.h`) |
 | Only while charging | "Only while charging" / "For backups iOS starts by itself in the background, when it chooses. This version does not start those yet." | `requiresExternalPower`, from W4; until then the switch is kept and has no effect, and the words say so |
 | Keep the screen on | "Keep the screen on while backing up" / "Only while this app is open." | `isIdleTimerDisabled` |
@@ -388,7 +416,7 @@ All words UK spelling, no em dashes, the app's name from `AppInfo.name`, and the
 | Skip duplicates | "Skip files already backed up" / "Only files that are exactly the same are skipped." | **hidden until `DEDUP.md` is built** |
 | Signing | "Signing ends on 5 Jan 2027" / "Install it again from the Mac before then." | section 6, hidden with no profile |
 | Show the recovery code | "Asks for Face ID or your passcode first" | section 5 |
-| Stop using this bucket | as Android (`CloudText.FORGET_SUMMARY`), with "iPhone" for "phone" | |
+| Stop using this bucket | as Android (`CloudText.FORGET_SUMMARY`), with "iPhone" for "phone" | it cancels this iPhone's unfinished uploads first and then says how that went (section 5) |
 
 Every sentence the app shows is in `ios/App/Sources/Words.swift`; the table quotes it, and the file wins where they differ.
 
@@ -450,13 +478,16 @@ needs the phone is the check list below.
 10. Airplane mode mid-run, then back: the run ends as "could not reach the bucket" and goes on later; no part is lost.
 11. Leave the iPhone on the charger overnight with work left: a processing task ran (the page's last-run line).
 12. The Android app's Cloud library shows the iPhone's items under "iPhone" with their dates; the web viewer opens one.
-13. Low free space: a big video is left for later with its words, the small files go on.
-14. Settings, date rule: items added before the date are not uploaded.
+13. Low free space: a big video is left for later with its words, the small files go on; a second press does not write it out again (no wait, no heat).
+14. "What to back up": setup asks it; with "Only items added from a day on", items added before that day are not uploaded.
 15. VoiceOver on every page: each control is read with its words, and the recovery code is read as groups.
 16. "Show the recovery code" with Face ID and with the passcode; the app switcher's picture of the app does not show the code.
 17. Setup on the real bucket from a signed build: the Keychain item is kept (an unsigned simulator build cannot keep it), and a second press of Back up now finds
     everything unchanged.
 18. "Only on Wi-Fi" on, Wi-Fi off and mobile data on, press Back up now: which words appear (expected "Could not reach the bucket"), and nothing is sent.
+19. A burst of 10 photos: one is backed up and the page says 9 photos of bursts are not.
+20. Leave the app mid-upload of a big video, then Stop using: the page says the unfinished upload was cancelled, and the provider's page lists none.
+21. On a test folder only: empty it in the provider's page, press Back up now: every file is sent again in that run.
 
 ### 9.1 What W3 and W5 built, and what was seen (branch `feat/ios-app`)
 
@@ -511,5 +542,32 @@ passcode, so the page would ask for one; the revealed state was seen with a samp
 5. `feat/ios` (W2's request layer) was merged into `feat/ios-app`, so the app codes to the real `Transport`.
 6. The one change to the core: `PhotoSourceError.needsRoom` and `RunResult.needsRoom`, `needsRoomLargest` (commit f96452e1), so a file without room is left for
    later and counted rather than failed (4.1).
-7. The check before each run reads `repo.json` and `k` at every press (two small requests). Stop using does not abort uploads begun in the bucket; the other
-   phone's next backup clears them a day later, as its words say.
+7. The check before each run reads `repo.json` and `k` at every press (two small requests). Stop using cancels this iPhone's unfinished uploads when the bucket
+   can be reached and says plainly when it cannot (section 5).
+
+### 9.2 The review of 29 Dec and what changed
+
+A review of `feat/ios-app` at 32c3eab8 found 1 P1, 11 P2s and about 15 P3s; the format held (labels, fixtures byte-identical to Android). The owner decided the
+open ones; each fix has a test.
+
+- **Core** (`ios/GalleryCore`, four commits): `CloudState.folderWiped` for a `k` found gone (f202f8e1, P1); a key that may not list unfinished uploads gets none
+  and the run goes on, as on Android (d5580534); tests for the HEAD length check before an entry, an undated upload never aborted, a file adopted and found again,
+  adoption refusing an object not its block's length (4d699591, the four mutation survivors of the review, each now killed); `PhotoItem.privateFolder`, so a
+  hidden photo's entry carries `p:true` (53f81357). Swift's own `restartSequence` (the journal's, when the bucket has no segment) still keeps `damaged` and
+  `adoptFrom`: Kotlin's resets them there too, and doing so here broke the resumed adoption of `WeeklyCheckTests`. Not changed on either side; Android's may be worth a look.
+- **App**: P1 (the check due before `k` is written, tested with an emptied bucket and with a refused write of `k`); the date rule asked with no default (O9);
+  the real-Keychain test under its own service; the choices file read field by field (an old file keeps its destination and consent; its old date switch is not
+  carried over, since that date was never chosen); setup can forget another bucket's saved key; burst frames counted and said; a file too big for the room noted
+  and not exported again until it fits; Stop using cancels this iPhone's own unfinished uploads first; `refresh.sh` builds a named commit of a clean checkout in
+  Release after an exact UDID match. P3s done: setup off the Wi-Fi rule, a missing `k` said as such, hidden items `p:true`, the reminder's fallback, the Privacy
+  page's words, the doc's id claim, Keychain bytes zeroed, a Keychain update's accessibility tested, consent withdrawn mid-run tested, the watcher test kept to
+  the simulator.
+- **P3s not done**: a test feeding iPhone-written bytes to the Kotlin reader (needs the JVM side); the 24-hour abort timed by the bucket's clock rather than the
+  phone's (both apps would change); an iCloud download begun on Wi-Fi going on over mobile data (an export's network permission is set when it starts); tests of
+  `includeHiddenAssets`, the file protection class and the reveal's lock (simulator limits).
+- **Tests**: `swift test` in `ios/GalleryCore`, 188 tests, 1 skipped, 0 failures. The app's tests are now 142 (118 before), **not run**: from 29 Dec about 14:40
+  this Mac's session could not reach `CoreSimulatorService` ("Unable to lookup ... in the bootstrap"), so `xcodebuild` and `simctl` failed for every call. The app
+  and its tests were type-checked with `swiftc` for the simulator (Swift 6, no warnings) at every commit, and the Release device build without `DEBUG`. Run the
+  test command of 9.1 before relying on them.
+- **Not seen**: the "What to back up" choice in setup and on Back up, "Forget the saved key", the Stop using outcome and the burst line (samples `coderule`,
+  `norule`, `another`, `stopped`, and `backup` for the burst line).
