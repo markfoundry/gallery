@@ -20,6 +20,17 @@ export function loadBucket() {
   return out;
 }
 
+/** What the Kotlin share code says its fixtures hold (web/test/fixtures/share), and the fixture bucket as a Map of full keys (`phone/...`) to bytes. */
+export function loadShareFixtures() {
+  const dir = fileURLToPath(new URL('./fixtures/share/', import.meta.url));
+  const said = JSON.parse(readFileSync(`${dir}expected.json`, 'utf8'));
+  const objects = new Map();
+  for (const f of readdirSync(`${dir}bucket`, { recursive: true, withFileTypes: true })) {
+    if (f.isFile()) objects.set(`${f.parentPath}/${f.name}`.slice(`${dir}bucket/`.length), new Uint8Array(readFileSync(`${f.parentPath}/${f.name}`)));
+  }
+  return { said, objects, text: (name) => readFileSync(`${dir}${name}`, 'utf8').trim() };
+}
+
 /** Lower-case hex SHA-256. */
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 

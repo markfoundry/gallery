@@ -52,6 +52,7 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `s3.js` | the signed bucket client: list, get to a cap, a Reader of one object |
 | `index.js` | the listing of `x/` (bounded), the segments fetched and opened, the merge |
 | `library.js` | `openLibrary`: the owner's read path |
+| `link.js` | a share link's fragment (`#1.S.id.address`, `#2.S.id`), read exactly |
 
 ## Seams for later
 

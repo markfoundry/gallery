@@ -3,7 +3,8 @@
  * never holds a key, a code, a file name, a folder or an address.
  *
  * why: code, folder, endpoint, closed, missing, no-bucket, refused, unreachable, bad-answer, too-large, damaged,
- * newer-format, wrong-code, not-ours, no-key-object, unusable.
+ * newer-format, wrong-code, not-ours, no-key-object, unusable; and for share links: link (cannot be read), config (the viewer is
+ * not set up), pin (an address that is not this viewer's bucket), gone (ended, cancelled or never there), newer-link.
  */
 export class ViewerError extends Error {
   /** `detail` carries a fact for the screens (a refusal code, a typing problem), never a secret. */
