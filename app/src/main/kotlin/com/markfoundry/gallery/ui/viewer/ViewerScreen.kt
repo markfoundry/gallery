@@ -790,7 +790,7 @@ private fun ViewerContent(
                         colors = colors,
                         favorite = null, // the heart lives in the floating toolbar pill
                         // U02: the date at the top opens Details, where the photo's own details are (not for Trash, not while it is open).
-                        onTitle = if (offers(PageAction.DETAILS) && !trashItem && !sheet.isOpen) ({ sheet.open() }) else null,
+                        onTitle = if (DetailsGates.titleOpensDetails(offers(PageAction.DETAILS), trashItem, sheet.isOpen)) ({ sheet.open() }) else null,
                         menu = moreMenu(
                             item = current,
                             motionClip = motionPhotos.clipOf(current.id)?.takeIf { offers(PageAction.MOTION_COPY) },
@@ -896,14 +896,14 @@ private fun ViewerContent(
                 onMessage = { message -> if (snackbars.currentSnackbarData == null) say(message) },
                 modifier = Modifier.align(Alignment.BottomCenter),
                 // U07: not for an item in the trash.
-                onOpenPerson = if (current.expiresSec > 0) null else onOpenPerson?.let { open ->
+                onOpenPerson = if (!DetailsGates.personPageOpens(current.expiresSec > 0)) null else onOpenPerson?.let { open ->
                     { id ->
                         detailsBack = sheet.detent.ordinal
                         open(id)
                     }
                 },
                 // dates4: not for an item in the trash.
-                onEditDate = if (current.expiresSec > 0) null else ({ dateEditId = current.id }),
+                onEditDate = if (!DetailsGates.dateEditable(current.expiresSec > 0)) null else ({ dateEditId = current.id }),
                 onRemoveLocation = if (current.expiresSec > 0) null else ({ locationEditId = current.id }),
             )
         }
