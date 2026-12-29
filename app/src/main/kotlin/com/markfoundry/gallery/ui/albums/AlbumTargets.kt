@@ -6,7 +6,9 @@ import com.markfoundry.gallery.actions.FolderTransfer
 import com.markfoundry.gallery.actions.MediaFolders
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.Album
+import com.markfoundry.gallery.domain.AlbumPrefs
 import com.markfoundry.gallery.domain.Albums
+import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.domain.VirtualAlbums
 import com.markfoundry.gallery.domain.mediaSummary
@@ -54,6 +56,49 @@ object FolderTargets {
     /** True when a move had to leave Download/ or Documents/ out of [albums]. */
     fun leftOutForMove(albums: List<Album>, hidden: Set<String>): Boolean =
         albums.any { !it.virtual && it.key !in hidden && MediaFolders.anyType(it.path) }
+}
+
+/** Which albums "Merge into another album" offers (b46). */
+object MergeTargets {
+    /**
+     * In [albums] order, never [source] itself and never an album of the other kind: for an album of the user's own,
+     * their other albums; for a device folder, the other folders a move can go to ([MediaFolders.takes]: never the top
+     * of storage, Download/ or Documents/). Hidden ones are offered too (the confirm says so). Built-in collections, the
+     * Vault and Trash are never albums, so they are never a source or a target.
+     */
+    fun choices(source: Album, albums: List<Album>): List<Album> =
+        albums.filter { it.key != source.key && it.virtual == source.virtual && (it.virtual || MediaFolders.takes(it.path, move = true)) }
+
+    /** The options sheet offers the merge only when there is somewhere to merge into. */
+    fun offered(source: Album, albums: List<Album>): Boolean = choices(source, albums).isNotEmpty()
+}
+
+/**
+ * What the merge confirm has to say (b46): the kind ([own]: albums of the user's own), both names as shown, which of
+ * them is hidden or blurred, and how many of the source folder's files are in Trash (they stay behind).
+ */
+data class MergeFacts(
+    val own: Boolean,
+    val from: String,
+    val into: String,
+    val fromHidden: Boolean = false,
+    val intoHidden: Boolean = false,
+    val fromBlurred: Boolean = false,
+    val intoBlurred: Boolean = false,
+    val inTrash: Int = 0,
+) {
+    companion object {
+        fun of(source: Album, target: Album, prefs: AlbumPrefs, blur: PrivateFolders, trashed: List<MediaItem>) = MergeFacts(
+            own = source.virtual,
+            from = prefs.nameOf(source),
+            into = prefs.nameOf(target),
+            fromHidden = prefs.isHidden(source.key),
+            intoHidden = prefs.isHidden(target.key),
+            fromBlurred = blur.isMarked(source.key),
+            intoBlurred = blur.isMarked(target.key),
+            inTrash = if (source.virtual) 0 else trashed.count { Albums.keyOf(it) == source.key },
+        )
+    }
 }
 
 /** Copy for album and folder actions (design 5.6 and 5.46). */
@@ -113,6 +158,46 @@ object AlbumText {
         val leave = if (virtual) " They also leave their folders and your other albums." else ""
         return "$what$source. They are encrypted on this phone, and the originals go to Trash for ${Trash.RETENTION_DAYS} days.$leave"
     }
+
+    /** The options sheet's entry and the picker's title (b46). */
+    const val MERGE = "Merge into another album"
+
+    /** "24 photos and 3 videos", "1 photo", "3 videos": the merge confirm's counts. */
+    fun photosAndVideos(photos: Int, videos: Int): String {
+        fun n(count: Int, one: String) = "${SizeFormat.count(count)} $one${if (count == 1) "" else "s"}"
+        return when {
+            videos == 0 -> n(photos, "photo")
+            photos == 0 -> n(videos, "video")
+            else -> "${n(photos, "photo")} and ${n(videos, "video")}"
+        }
+    }
+
+    /** "Merge 24 photos and 3 videos from Goa into Trips?"; with nothing in [from] now, "Merge Goa into Trips?". */
+    fun mergeTitle(items: List<MediaItem>, from: String, into: String): String {
+        if (items.isEmpty()) return "Merge $from into $into?"
+        val videos = items.count { it.isVideo }
+        return "Merge ${photosAndVideos(items.size - videos, videos)} from $from into $into?"
+    }
+
+    /**
+     * The merge confirm's lines: what happens, then each thing to know first. Photos of a hidden album that will show
+     * in a visible one, or of a blurred folder that will not be blurred, always get their own line.
+     */
+    fun mergeLines(m: MergeFacts): List<String> = buildList {
+        add(if (m.own) "${m.from} goes away, and the photos stay where they are." else "The files move into ${m.into}. There is no Undo for a move.")
+        if (m.fromHidden && !m.intoHidden) add("${m.from} is hidden. These photos will show in ${m.into}${if (m.own) "" else " and in the timeline"}.")
+        if (m.intoHidden && !m.fromHidden) {
+            add(if (m.own) "${m.into} is hidden. You will find it in Hidden albums." else "${m.into} is hidden. These photos will leave the timeline and search.")
+        }
+        if (m.fromBlurred && !m.intoBlurred) add("Thumbnails in ${m.from} are blurred. In ${m.into} they will not be.")
+        if (m.inTrash > 0) add("${items(m.inTrash)} in Trash stay behind.")
+    }
+
+    /** After a merge of albums of the user's own, with Undo (design 5.26's "Merged with Asha"). */
+    fun merged(from: String, into: String): String = "Merged $from into $into"
+
+    /** The album was deleted while the confirm was up: nothing was done. */
+    fun mergeGone(name: String): String = "$name is no longer here. Nothing changed."
 
     /** A name for a new album: the photos' month or span ("December 2026"), made unique among the user's albums. */
     fun suggestName(items: List<MediaItem>, albums: VirtualAlbums, zone: ZoneId = ZoneId.systemDefault(), locale: Locale = Locale.getDefault()): String {
