@@ -257,10 +257,10 @@ Not ported (S5):
 - Open across streams:
   - The library's "already on this phone" marks: S4's `RepoParts::phone_marks` still answers `None`; S5's `SessionPhone`
     (`restore::local_match`) is the piece to give it, as Kotlin's `LibraryCaches.Parts.match` does.
-  - `Repository::back_up` does not enter `restore::engine::process_running()` yet (asked of S2, 04:28), so a backup can
+  - `Repository::back_up` does not enter `restore::engine::process_running()` yet (asked of S2, 04:15), so a backup can
     start beside a restore.
   - `tests/s5_restore_backup.rs` holds an ignored repro for S3: a fresh phone's first backup writes the same segment name as
-    another phone's, and a third phone no longer finds the first phone's file (STATUS 04:28 and 04:16).
+    another phone's, and a third phone no longer finds the first phone's file (STATUS 04:15 and 04:16).
 
 ## 3. Ports (`ports.rs`)
 

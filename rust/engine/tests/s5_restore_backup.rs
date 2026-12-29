@@ -420,10 +420,10 @@ impl Store for AfterRow {
 }
 
 /// Kotlin's tests keep one state file across phones (`rig.stateFile.delete()` only); here every phone is fresh. Held back
-/// for S3 (STATUS 04:25): the second phone's first segment takes the name of the first phone's, so a third phone no longer
+/// for S3 (STATUS 04:15): the second phone's first segment takes the name of the first phone's, so a third phone no longer
 /// finds the first phone's file in the bucket's list.
 #[test]
-#[ignore = "S3: a fresh phone's first index segment overwrites another phone's (STATUS 04:25)"]
+#[ignore = "S3: a fresh phone's first index segment overwrites another phone's (STATUS 04:15)"]
 fn a_phone_that_never_backed_up_here_keeps_the_other_phones_segments() {
     let b = Bucket::new();
     let first = b.phone();
