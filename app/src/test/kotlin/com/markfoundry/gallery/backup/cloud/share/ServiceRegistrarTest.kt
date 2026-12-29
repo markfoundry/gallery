@@ -38,7 +38,7 @@ class ServiceRegistrarTest {
     fun stop() = service.close()
 
     private fun registrar(token: String? = owner) = ServiceRegistrar(
-        ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { consent.get() }, { token }),
+        ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { consent.get() }, { token }, FakeShareService.AGENT),
         log = { logged += it },
     )
 

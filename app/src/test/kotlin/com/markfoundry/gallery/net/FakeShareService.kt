@@ -19,6 +19,11 @@ import org.json.JSONObject
  * `Accept` or a body without its type is answered 400 and named in [problems]. Faults can be injected ([fault]). The token is built at runtime by the test.
  */
 class FakeShareService(private val token: String) : AutoCloseable {
+    companion object {
+        /** The `User-Agent` the tests give the gateway, and the only one this service takes. */
+        const val AGENT = "test-share-links"
+    }
+
     class Seen(val method: String, val path: String, val headers: Map<String, String>, val body: ByteArray) {
         override fun toString() = "$method $path"
     }
@@ -141,7 +146,7 @@ class FakeShareService(private val token: String) : AutoCloseable {
     private fun headerProblems(req: Seen): String? {
         val h = req.headers
         for (bad in listOf("authorization", "cookie", "referer", "origin", "x-requested-with", "x-forwarded-for")) if (bad in h) return "sent $bad"
-        if (h["user-agent"] != ShareGateway.USER_AGENT) return "user agent ${h["user-agent"]}"
+        if (h["user-agent"] != AGENT) return "user agent ${h["user-agent"]}"
         if (h["accept"] != "application/json") return "accept ${h["accept"]}"
         if (req.body.isNotEmpty() && h["content-type"] != "application/json") return "content type ${h["content-type"]}"
         if (req.body.isEmpty() && "content-type" in h) return "a type without a body"

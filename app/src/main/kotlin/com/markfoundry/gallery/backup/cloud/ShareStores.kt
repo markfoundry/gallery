@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud
 
 import android.content.Context
+import com.markfoundry.gallery.AppInfo
 import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
 import com.markfoundry.gallery.backup.cloud.share.ShareList
@@ -19,6 +20,9 @@ import java.io.File
  * site's own policy ([SharePolicy.forSite]) and the real transport; `NetworkOnlyInNetTest` pins it.
  */
 object ShareStores {
+    /** The `User-Agent` of every request to the share service: the same bytes as before the gateway left the app. */
+    const val USER_AGENT = "${AppInfo.NAME}-share-links"
+
     fun site(context: Context): ShareSiteStore = ShareSiteStore(File(context.applicationContext.noBackupFilesDir, ShareSiteStore.FILE), KeystoreDeviceKey(CloudStores.KEY_ALIAS))
 
     fun listFile(context: Context): File = File(context.applicationContext.noBackupFilesDir, ShareList.FILE)
@@ -84,7 +88,7 @@ object ShareStores {
      * stops the next one. A registrar is for one operation (its Stop ends it for good).
      */
     fun registrar(context: Context, targetId: String): ServiceRegistrar? =
-        registrarOf(site(context), targetId, SharePolicy::forSite) { policy, consent, token -> ShareGateway(policy, JdkTransport(), consent, token) }
+        registrarOf(site(context), targetId, SharePolicy::forSite) { policy, consent, token -> ShareGateway(policy, JdkTransport(), consent, token, USER_AGENT) }
 
     /** [registrar] over [store]: [policyOf] the saved host, and [gateway] built with the per-request consent and token. */
     internal fun registrarOf(

@@ -6,7 +6,7 @@ import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.NetError
 import com.markfoundry.gallery.net.RequestStopped
 import com.markfoundry.gallery.net.ShareAnswer
-import com.markfoundry.gallery.net.ShareGateway
+import com.markfoundry.gallery.net.ShareDoor
 import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONException
@@ -52,12 +52,12 @@ enum class ServiceWhy {
 class ServiceFailed(val why: ServiceWhy) : IOException("the share service did not take the call: $why")
 
 /**
- * The owner calls of the share service (docs/WEB_SHARING.md section 6, API version 2) over [ShareGateway], the one way to it: [ping], [register], [cancel],
+ * The owner calls of the share service (docs/WEB_SHARING.md section 6, API version 2) over [ShareDoor], the one way to it: [ping], [register], [cancel],
  * [cancelAll]. Each expects exactly the status of the contract and maps anything else to a plain [ServiceFailed]. **Nothing is tried again**: a `PUT` whose
  * answer was lost would come back as "exists", so the caller decides (a new id, or a tier 1 link). Logs say the call and the status only, never the token,
  * an id or a key ([log] is the app's log; the tests read it).
  */
-class ServiceRegistrar(private val gateway: ShareGateway, private val log: (String) -> Unit = { Log.i(TAG, it) }) : ShareRegistrar {
+class ServiceRegistrar(private val gateway: ShareDoor, private val log: (String) -> Unit = { Log.i(TAG, it) }) : ShareRegistrar {
     override val host: String get() = gateway.host
 
     /** Ends the call that is waiting (Stop, Back) and refuses the ones after it. */

@@ -2,7 +2,7 @@ package com.markfoundry.gallery.backup.cloud.share
 
 import com.markfoundry.gallery.backup.cloud.SecretWrap
 import com.markfoundry.gallery.net.ShareAddress
-import com.markfoundry.gallery.net.ShareGateway
+import com.markfoundry.gallery.net.ShareDoor
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -23,7 +23,7 @@ class ShareSite(val viewer: String, token: String?, val consentHost: String, val
     private val token: ByteArray? = token?.toByteArray(Charsets.US_ASCII)
 
     init {
-        require(ShareAddress.viewer(viewer) == viewer && (token == null || ShareGateway.TOKEN.matches(token)))
+        require(ShareAddress.viewer(viewer) == viewer && (token == null || ShareDoor.TOKEN.matches(token)))
     }
 
     /** The host of the viewer and of the share service. */

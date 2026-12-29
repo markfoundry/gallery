@@ -8,7 +8,7 @@ import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
 import com.markfoundry.gallery.backup.cloud.share.ShareSite
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.ShareAddress
-import com.markfoundry.gallery.net.ShareGateway
+import com.markfoundry.gallery.net.ShareDoor
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -208,7 +208,7 @@ class ShareSiteModel(
                 viewer == null -> ShareLinksText.ADDRESS_BAD
                 else -> null
             }
-            val tokenProblem = if (t.isNotEmpty() && !ShareGateway.TOKEN.matches(t)) ShareLinksText.TOKEN_BAD else null
+            val tokenProblem = if (t.isNotEmpty() && !ShareDoor.TOKEN.matches(t)) ShareLinksText.TOKEN_BAD else null
             return if (viewer == null || tokenProblem != null) SiteCheck.Problems(addressProblem, tokenProblem) else SiteCheck.Ok(viewer, t.ifEmpty { null })
         }
 

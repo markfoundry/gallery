@@ -1,20 +1,11 @@
 package com.markfoundry.gallery.net
 
-import com.markfoundry.gallery.AppInfo
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
-
-/** Whether the user allowed the share service at [host]. Asked before every request, so withdrawing consent stops the very next one. */
-fun interface ShareConsent {
-    fun allows(host: String): Boolean
-}
-
-/** What the share service answered: the status and at most [ShareGateway.MAX_ANSWER] bytes of its body. Never logged. */
-class ShareAnswer(val code: Int, val body: ByteArray)
 
 /**
  * The share service gateway (docs/WEB_SHARING.md section 6, the owner calls): every request to the owner's share service goes through here, and the
@@ -29,36 +20,37 @@ class ShareAnswer(val code: Int, val body: ByteArray)
  *  5. An answer is read up to [MAX_ANSWER] bytes; a longer one is [NetError.BadAnswer]. A body sent is at most [MAX_BODY] bytes (the service's limit).
  *
  * The transport's timeouts hold (20 s to connect, 60 s for a read), and a whole request has [deadlineMs] (30 s): a service that answers a byte a minute
- * cannot hold a screen for days. [cancel] closes what is open and refuses what comes after: a transport is used for one operation only.
+ * cannot hold a screen for days. [cancel] closes what is open and refuses what comes after: a transport is used for one operation only. [userAgent]
+ * is the host's fixed `User-Agent`.
  */
 class ShareGateway(
     private val policy: SharePolicy,
     private val transport: BucketTransport,
     private val consent: ShareConsent,
     private val token: () -> String?,
+    private val userAgent: String,
     private val deadlineMs: Long = DEADLINE_MS,
-) {
+) : ShareDoor {
     // Set when the deadline closed the connection: the request is then "unreachable", not stopped by the user.
     @Volatile private var expired = false
 
-    val host: String get() = policy.host
+    override val host: String get() = policy.host
 
     /** Closes the connection that is open and refuses new ones (Stop, Back): a request that waits for a slow service ends at once. */
-    fun cancel() = transport.cancelAll()
+    override fun cancel() = transport.cancelAll()
 
-    /** The answer to [method] [path], with [body] (JSON) for a `PUT`. A 3xx is thrown; any other status is returned for the caller to read. */
     @Throws(NetError::class)
-    fun send(method: String, path: String, body: ByteArray? = null): ShareAnswer {
+    override fun send(method: String, path: String, body: ByteArray?): ShareAnswer {
         require(allowed(method, path, body)) { "not an owner call" }
         if (!consent.allows(policy.host)) throw NetError.ConsentRequired(CONSENT_ID)
-        val owner = token()?.takeIf { TOKEN.matches(it) } ?: throw NetError.BadRequestHeader(OWNER_HEADER)
+        val owner = token()?.takeIf { ShareDoor.TOKEN.matches(it) } ?: throw NetError.BadRequestHeader(OWNER_HEADER)
         val url = policy.url(path)
         policy.check(url)
         val headers = LinkedHashMap<String, String>()
         headers[OWNER_HEADER] = owner
         headers["Accept"] = JSON
         if (body != null) headers["Content-Type"] = JSON
-        headers["User-Agent"] = USER_AGENT
+        headers["User-Agent"] = userAgent
         val deadline = DEADLINES.schedule({
             expired = true
             transport.cancelAll()
@@ -105,8 +97,6 @@ class ShareGateway(
     }
 
     companion object {
-        const val USER_AGENT = "${AppInfo.NAME}-share-links"
-
         /** The longest a whole request may take, from the send to the last byte of the answer. */
         const val DEADLINE_MS = 30_000L
 
@@ -116,9 +106,6 @@ class ShareGateway(
         const val MAX_BODY = 256 * 1024
         private const val JSON = "application/json"
         private const val CONSENT_ID = "share"
-
-        /** The owner token as the service takes it: 256 random bits, base64url without padding (43 characters). */
-        val TOKEN = Regex("[A-Za-z0-9_-]{43}")
 
         private val SHARE = Regex("/api/owner/shares/[0-9a-f]{32}")
 
