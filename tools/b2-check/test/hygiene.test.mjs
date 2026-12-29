@@ -1,4 +1,4 @@
-// What the check's own files must hold, read from their sources: ASCII only (so no long dashes), small files, no dependency,
+// What the check's own files must hold, read from their sources: ASCII only (so no long dashes), small files, no brand word, no dependency,
 // no import of the app's or the viewer's code from the script (it tests B2, not them), and a doc comment on every export.
 
 import './no-network.mjs';
@@ -12,10 +12,11 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const files = readdirSync(root, { recursive: true }).filter((f) => /\.(mjs|md)$/.test(f)).map((f) => ({ f, text: readFileSync(join(root, f), 'utf8') }));
 const code = files.filter(({ f }) => f.endsWith('.mjs'));
 
-test('every file is ASCII and small', () => {
+test('every file is ASCII, small, and never writes the brand word', () => {
   assert.ok(files.length > 20);
   for (const { f, text } of files) {
     assert.ok(/^[\n\x20-\x7e]*$/.test(text), `${f} holds a character outside ASCII`);
+    assert.doesNotMatch(text, /\bNothing\b/, `${f} writes the brand word`);
     assert.ok(text.split('\n').length <= 250, `${f} is ${text.split('\n').length} lines`);
   }
 });

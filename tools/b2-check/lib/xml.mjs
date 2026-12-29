@@ -1,4 +1,4 @@
-// Just enough XML for S3 answers: the text of named elements and the blocks of a repeated one. Nothing read here is printed
+// Just enough XML for S3 answers: the text of named elements and the blocks of a repeated one. No text read here is printed
 // except an error code that passes a strict shape.
 
 const decode = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
