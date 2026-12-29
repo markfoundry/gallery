@@ -1,8 +1,12 @@
 package com.markfoundry.gallery.backup.cloud
 
+import com.markfoundry.gallery.log.LogFile
+import com.markfoundry.gallery.log.LogFileWriter
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Fault
+import java.io.File
 import java.io.InterruptedIOException
+import java.time.ZoneOffset
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -367,6 +371,59 @@ class S3ClientTest {
         client.put("o/y", ByteArray(10))
         // The fifth answer asked for 30 s too: another upload's request waits it out instead of running into it.
         assertTrue("waited ${rig.sleeps.sum() - 120_000} ms", rig.sleeps.sum() - 120_000 in 29_000..30_000)
+    }
+
+    /** The log file as the app has it while [block] runs: what a client wrote to the log, one line each. */
+    private fun logged(block: () -> Unit): List<String> {
+        val writer = LogFileWriter({ File(tmp.root, "log") }, { true }, {}, pid = 1, zone = ZoneOffset.UTC, flushEveryMs = 50)
+        LogFile.attach(writer)
+        try {
+            block()
+            assertTrue(writer.flush(5_000))
+            return File(tmp.root, "log/${LogFileWriter.CURRENT}").readLines().map { it.substringAfter("): ") }
+        } finally {
+            LogFile.attach(null)
+            writer.stop(2_000)
+        }
+    }
+
+    @Test
+    fun everyRetryIsLoggedWithItsStatusAndNumberAndNothingThatNamesTheBucketTheKeyOrTheAddress() {
+        rig.server.inject(times = 100, fault = Fault.Status(500, "InternalError", "a message that names the bucket")) { true }
+        val lines = logged {
+            try {
+                s3.head("o/secret-name")
+                fail("expected an error")
+            } catch (_: S3Error) {
+            }
+        }
+        assertEquals(
+            listOf(
+                "exec: HEAD will be tried again, status=500, retry 1 of 5, waiting 1 s",
+                "exec: HEAD will be tried again, status=500, retry 2 of 5, waiting 2 s",
+                "exec: HEAD will be tried again, status=500, retry 3 of 5, waiting 4 s",
+                "exec: HEAD will be tried again, status=500, retry 4 of 5, waiting 8 s",
+                "exec: HEAD failed for good, status=500, tries=5",
+            ),
+            lines,
+        )
+        for (private in listOf("secret-name", "pre/", "127.0.0.1", "InternalError", "names the bucket", rig.server.bucket)) assertFalse(private, lines.joinToString().contains(private))
+    }
+
+    @Test
+    fun aConnectionThatKeepsDroppingIsLoggedByTheClassOfWhatBrokeAndNotItsText() {
+        rig.server.inject(times = 100, fault = Fault.Drop) { true }
+        val lines = logged {
+            try {
+                s3.head("o/x")
+                fail("expected an error")
+            } catch (_: com.markfoundry.gallery.net.NetError) {
+            }
+        }
+        assertEquals(5, lines.size)
+        assertTrue(lines.first(), Regex("""exec: HEAD will be tried again, error=Unreachable cause=\w+, retry 1 of 5, waiting 1 s""").matches(lines.first()))
+        assertTrue(lines.last(), Regex("""exec: HEAD failed for good, error=Unreachable cause=\w+, tries=5""").matches(lines.last()))
+        assertFalse(lines.joinToString(), lines.joinToString().contains("127.0.0.1"))
     }
 
     @Test

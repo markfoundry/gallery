@@ -89,6 +89,8 @@ class S3Client(
             if (!urgent) pause(gate.leftMs())
             attempt++
             var wait = 0L
+            // What the log says if this try is not the last (docs/CLOUD_BACKUP.md 13.14): the answer's status, or the class of what broke. Never the address, the key or the answer's text.
+            var failure = ""
             // A provider can refuse two quick writes of one name: a second PUT of an object waits until a second has passed since the first.
             val plainPut = call.method == "PUT" && call.query.isEmpty()
             if (plainPut && !urgent) synchronized(putAt) { putAt[call.key ?: ""] }?.let { pause(it + MIN_REPUT_MS - now()) }
@@ -142,17 +144,22 @@ class S3Client(
                     if (counts) failures.incrementAndGet()
                     // This request gives up, but the bucket's last "slow down" still holds back the others, which would each run into it.
                     if (throttled) gate.hold(asked)
+                    Log.w("S3Client", "exec: ${call.method} failed for good, status=${error.status}, tries=$attempt")
                     throw error
                 }
+                failure = "status=${error.status}"
                 // The bucket asks for less: every request waits, this one too (and as long as another answer asked, if that is longer).
                 wait = if (throttled) maxOf(asked, gate.hold(asked)) else asked
             } catch (e: NetError) {
                 if (!e.retryable || attempt >= tries) {
                     if (e.retryable) failures.incrementAndGet()
+                    Log.w("S3Client", "exec: ${call.method} failed for good, ${classOf(e)}, tries=$attempt")
                     throw e
                 }
+                failure = classOf(e)
                 wait = maxOf(MIN_REPUT_MS, backoffMs(attempt))
             }
+            Log.w("S3Client", "exec: ${call.method} will be tried again, $failure, retry $attempt of $tries, waiting ${wait / 1000} s")
             pause(wait)
         }
     }
@@ -175,6 +182,9 @@ class S3Client(
     } catch (_: DateTimeParseException) {
         null
     }
+
+    /** `error=Unreachable cause=SocketTimeoutException`: the class of what broke and of what it was caused by, never its text (that can name the host). */
+    private fun classOf(e: NetError): String = "error=${e.javaClass.simpleName}" + (e.cause?.let { " cause=${it.javaClass.simpleName}" } ?: "")
 
     private fun retryAfterMs(r: HttpResponse): Long? = r.header("Retry-After")?.trim()?.toLongOrNull()?.takeIf { it in 0..MAX_WAIT_S }?.let { it * 1000 }
 
