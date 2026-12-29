@@ -24,6 +24,11 @@ class MemoryGuard(context: Context) {
     var lastSample: MemorySample? = null
         private set
 
+    /** The trim level that reading was judged with (0: none), for the same line. */
+    @Volatile
+    var lastTrim: Int = 0
+        private set
+
     /** [release] is called, on whatever thread Android trims on, when memory is short. It must be quick and thread-safe. */
     fun onShortage(release: () -> Unit) {
         releasers += release
@@ -62,7 +67,9 @@ class MemoryGuard(context: Context) {
             lowMemory = info.lowMemory, swapTotalBytes = proc?.swapTotalBytes ?: 0L, swapFreeBytes = proc?.swapFreeBytes ?: 0L,
         )
         lastSample = sample
-        return judge.judge(sample, trims.level(SystemClock.elapsedRealtime()))
+        val trim = trims.level(SystemClock.elapsedRealtime())
+        lastTrim = trim
+        return judge.judge(sample, trim)
     }
 
     private companion object {

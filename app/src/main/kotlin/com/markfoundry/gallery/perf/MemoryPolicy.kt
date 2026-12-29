@@ -46,11 +46,12 @@ object MemoryPolicy {
 
     /**
      * The numbers a memory pause was decided on, for the log: what is available, Android's own low-memory threshold, the line the policy
-     * measures against ([criticalLine]), swap in use as a percentage, and the system's flag. Counts only.
+     * measures against ([criticalLine]), swap in use as a percentage, the system's flag, and the last trim level Android sent (0 for none): a pause
+     * can come from a trim alone, with every number above healthy. Counts only.
      */
-    fun describe(sample: MemorySample): String =
+    fun describe(sample: MemorySample, trimLevel: Int = 0): String =
         "availMb=${mb(sample.availBytes)} thresholdMb=${mb(sample.thresholdBytes)} lineMb=${mb(criticalLine(sample))} " +
-            "swapUsedPct=${(swapUsed(sample) * 100).toInt()} systemLow=${if (sample.lowMemory) "yes" else "no"}"
+            "swapUsedPct=${(swapUsed(sample) * 100).toInt()} systemLow=${if (sample.lowMemory) "yes" else "no"} trimLevel=$trimLevel"
 
     private fun mb(bytes: Long): Long = bytes / (1024 * 1024)
 
