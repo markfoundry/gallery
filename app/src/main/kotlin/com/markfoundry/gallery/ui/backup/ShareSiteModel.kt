@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.ui.backup
 
 import android.content.Context
+import com.markfoundry.gallery.backup.cloud.CloudSession
+import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.ShareStores
 import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
 import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
@@ -32,13 +34,23 @@ interface SiteParts {
     fun registrar(targetId: String): ServiceRegistrar?
 }
 
+/** The phone's share site over [ShareStores.links]: the site and its service are the destination's set up now, read at each call. */
 fun phoneSiteParts(context: Context): SiteParts {
     val app = context.applicationContext
+    val links = ShareStores.links(app)
     return object : SiteParts {
-        override fun targetId(): String? = ShareStores.targetId(app)
-        override fun load(targetId: String): ShareSite? = ShareStores.site(app).load(targetId)
-        override fun save(site: ShareSite) = ShareStores.site(app).save(site)
-        override fun registrar(targetId: String): ServiceRegistrar? = ShareStores.registrar(app, targetId)
+        override fun targetId(): String? = CloudSession.destinationOf(CloudStores.config(app).flow.value)?.targetId
+
+        // The site of [targetId] only: a destination set up since then reads as none, as the store reads another destination's.
+        override fun load(targetId: String): ShareSite? {
+            val site = links.site() ?: return null
+            if (site.targetId == targetId) return site
+            site.wipe()
+            return null
+        }
+
+        override fun save(site: ShareSite) = links.saveSite(site)
+        override fun registrar(targetId: String): ServiceRegistrar? = links.service()
     }
 }
 

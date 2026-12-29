@@ -103,7 +103,7 @@ object CloudStores {
         RestoreScheduler.refresh(app)
         CloudCaches.forget(app)
         // The links this phone made and the share site are this destination's (docs/WEB_SHARING.md section 7): the links themselves keep working.
-        ShareStores.forget(app)
+        ShareStores.links(app).forget()
         journal(app).delete()
         File(journal(app).parentFile, STATE_FILE).delete()
         File(journal(app).parentFile, "$STATE_FILE.tmp").delete()

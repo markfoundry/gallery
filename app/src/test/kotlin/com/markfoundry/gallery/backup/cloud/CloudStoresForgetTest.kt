@@ -65,11 +65,16 @@ class CloudStoresForgetTest {
     /** The share site and the list of links (docs/WEB_SHARING.md section 7) are the destination's: they go with Stop using and with a new destination. */
     @Test
     fun theShareSiteAndTheListOfLinksGoWithTheDestination() {
-        assertTrue(body("private fun clearLocal(app: Context)").contains("ShareStores.forget(app)"))
+        fun count(text: String, needle: String) = Regex(Regex.escape(needle)).findAll(text).count()
+        assertEquals(1, count(body("private fun clearLocal(app: Context)"), "ShareStores.links(app).forget()"))
+        // The app's links are the phone's repository's: its no-backup folder (BackupExclusionTest) and its device key.
         val share = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/ShareStores.kt" }.second)
-        val forget = share.substring(share.indexOf("fun forget(context: Context)")).let { it.substring(0, SourceScan.close(it, it.indexOf('{')) + 1) }
-        for (step in listOf("site(context).clear()", "list.delete()", "File(list.parentFile, list.name + \".tmp\").delete()")) assertTrue(step, forget.contains(step))
-        assertTrue(share.contains("File(context.applicationContext.noBackupFilesDir, ShareList.FILE)"))
-        assertTrue(share.contains("File(context.applicationContext.noBackupFilesDir, ShareSiteStore.FILE)"))
+        assertEquals(1, count(share, "fun links(context: Context): ShareLinks = CloudSession.phoneRepository(context).links(doors)"))
+        // What goes is the package's to say (ShareLinksTest reads the files gone): the site with its temp file, the list and the list's temp file.
+        val links = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/ShareLinks.kt" }.second)
+        val forget = links.substring(links.indexOf("fun forget()")).let { it.substring(0, SourceScan.close(it, it.indexOf('{')) + 1) }
+        for (step in listOf("sites.clear()", "listFile.delete()", "File(host.keep, \"\${RepoFiles.SHARES}.tmp\").delete()")) assertEquals(step, 1, count(forget, step))
+        assertEquals(1, count(links, "File(host.keep, RepoFiles.SHARES)"))
+        assertEquals(1, count(links, "ShareSiteStore(File(host.keep, RepoFiles.SHARE_SITE), host.wrap)"))
     }
 }
