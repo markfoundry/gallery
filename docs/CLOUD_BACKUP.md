@@ -556,7 +556,8 @@ cloud copy of AES-GCM and HKDF, `CloudSeal`, the metadata block's seal, the chun
 readers, the `Content-Range` checks; since step 8 stage F also the bucket client (`S3Client` and its results and errors), a run's target
 (`BucketBackupTarget`, `CloudDestination`), the failure classes, the opening stream, ranged answers, the index read and the content ids; a
 visit's parts (the `LibraryVisit` constructor, `LibraryParts`, `LibraryOpen`, `Repository.reader` and `libraryParts`, the index, its saved
-list and rows, the originals, the chunk fetches, the phone's copies, the duplicate reader, `CloudReader`'s constructor and `withMaster`);
+list and rows, the thumbnails, the saved copies and what is open (`ThumbStore`, `SealedStore`, `ChunkCache`), the originals, the
+chunk fetches, the phone's copies, the duplicate reader, `CloudReader`'s constructor and `withMaster`);
 the restore's list, matching and bucket reads (`RestoreList`, `LibraryRestoreList`, `LocalMatch`, `ChunkBucket`); and the making of a link
 (`ShareCreator`, `ShareSigning`, `ShareTools`, the item headers, a `ShareList`'s constructor and `add`, `ServiceRegistrar`'s constructor).
 Using it is a compile error unless a source set opts in, and only the package's own do, with the app's unit tests file by file (a test opt-in
@@ -574,8 +575,7 @@ the backup's records and ends, the library's state, rows, thumbnails and origina
 and the site). The consent rule is one per facade: a setup's attempt asks `Host.consent` before every request itself; everything a
 `Repository` makes reads it when it is made and leaves every request to the door, which must ask it again (`BucketGateway` and
 `ShareGateway` do). Still public for the app or its debug harnesses, and held back in a later step: `CloudSecrets` (the Back up page reads
-the recovery code and the key's presence), `CloudState` (the backup status's lost ids), the cache folders' names (`ThumbStore`,
-`SealedStore`, `ChunkCache`, which the app's `CloudCaches` reads), `ShareManifest`'s limits, `ShareSiteStore.FILE`, `UploadSlots.SMALL_BELOW`,
+the recovery code and the key's presence), `CloudState` (the backup status's lost ids), `ShareManifest`'s limits, `ShareSiteStore.FILE`, `UploadSlots.SMALL_BELOW`,
 and what the restore harness builds its own engine from (`BucketReader`, `RestoreEngine`, `RestoreQueueFile` and its data, `LedgerOf`,
 `ChunkedObject`, `CloudChunks`, the format's `CloudKeys`, `CloudRepo`, `CloudIndex` and `SealingOutputStream`). The package keeps its rules in its
 own tests too, with no app file read: `PackageLogTest` (a `CoreLog` line carries counts, ids and reasons, read whole, past any comma),

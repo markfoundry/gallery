@@ -3,7 +3,6 @@ package com.markfoundry.gallery.backup.cloud.library
 import android.content.Context
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
-import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -13,12 +12,6 @@ import java.util.concurrent.atomic.AtomicInteger
  * of Stop using.
  */
 object CloudCaches {
-    fun thumbsRoot(context: Context): File = File(context.applicationContext.cacheDir, ThumbStore.DIR)
-
-    fun openRoot(context: Context): File = File(context.applicationContext.cacheDir, ChunkCache.DIR)
-
-    fun mediaRoot(context: Context): File = File(context.applicationContext.cacheDir, SealedStore.DIR)
-
     /** The owner's cap on the saved copies (one of [CachePolicy.CAP_CHOICES]), kept in `files/cloud.json`. */
     fun capBytes(context: Context): Long = CachePolicy.capOrDefault(CloudStores.config(context.applicationContext).flow.value.savedCapBytes)
 

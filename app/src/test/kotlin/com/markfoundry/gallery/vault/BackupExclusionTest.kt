@@ -51,8 +51,9 @@ class BackupExclusionTest {
     @Test
     fun theCloudKeyTheIndexJournalAndTheStateLiveInTheNoBackupFolderAndNothingSharesThem() {
         val stores = File("src/main/kotlin/com/markfoundry/gallery/backup/cloud/CloudStores.kt").readText()
-        // The three files that hold or belong to a key are made in noBackupFilesDir; only the choices (no key, no code) are in filesDir.
-        for (name in listOf("fun secrets(", "fun journal(", "fun state(")) {
+        // The files the app itself opens that hold or belong to a key are made in noBackupFilesDir; only the choices (no key, no code) are in
+        // filesDir. The index journal is the package's alone now (RepoFiles.JOURNAL under the folder below; RepoFilesTest pins the name).
+        for (name in listOf("fun secrets(", "fun state(")) {
             val body = stores.substringAfter(name).substringBefore("\n")
             assertTrue("$name is not in noBackupFilesDir: $body", "noBackupFilesDir" in body && "filesDir," !in body.replace("noBackupFilesDir", ""))
         }

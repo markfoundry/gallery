@@ -46,8 +46,6 @@ object CloudStores {
 
     fun secrets(context: Context): CloudSecrets = CloudSecrets(File(context.applicationContext.noBackupFilesDir, SECRETS_FILE), KeystoreDeviceKey(KEY_ALIAS))
 
-    fun journal(context: Context): File = File(context.applicationContext.noBackupFilesDir, JOURNAL_FILE)
-
     fun state(context: Context, stamp: String? = null): CloudState = CloudState(File(context.applicationContext.noBackupFilesDir, STATE_FILE), stamp)
 
     /** The ledger id of the bucket that is the backup's destination now, or null (a drive, or none). Opens a store: off the main thread. */
@@ -133,7 +131,6 @@ object CloudStores {
     }
 
     const val SECRETS_FILE = "cloud-secrets.bin"
-    const val JOURNAL_FILE = "cloud-index.journal"
     const val STATE_FILE = "cloud-state.json"
 
     /** The cloud library's saved list (`no_backup/cloud-library`, the index's segment cache): it is this destination's, and goes with it. */

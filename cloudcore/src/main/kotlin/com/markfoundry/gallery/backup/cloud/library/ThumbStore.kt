@@ -5,6 +5,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CoreLog
 import com.markfoundry.gallery.backup.cloud.S3Error
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -27,6 +28,7 @@ import kotlinx.coroutines.withContext
  * 404 is "none" for the rest of the visit. Requests go in at most [LANES] at once ([METERED_LANES] on mobile data, once allowed). Plain bytes never
  * touch the disk.
  */
+@SealedBucketInternal
 class ThumbStore(
     private val reader: CloudReader,
     /** `cache/cloud-thumbs`: one folder per stamp under it (another key or place: another folder, removed at first use). */

@@ -64,7 +64,6 @@ class CloudSessionWiringTest {
         // A setup that wrote one name and a run that read another would be a key that is gone, with no word of why.
         val names = CoreKit.localNames
         assertEquals(names.getValue("SECRETS"), CloudStores.SECRETS_FILE)
-        assertEquals(names.getValue("JOURNAL"), CloudStores.JOURNAL_FILE)
         assertEquals(names.getValue("STATE"), CloudStores.STATE_FILE)
         assertEquals(names.getValue("LIBRARY"), CloudStores.LIBRARY_DIR)
         assertEquals(names.getValue("DEVICE_KEY"), CloudStores.KEY_ALIAS)
