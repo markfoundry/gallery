@@ -325,6 +325,7 @@ pub fn open_target(
 /// stopped while it ended without the bucket is not one more that could not reach it.
 pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::BackupParts, options: crate::repository::BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
     let (ledger, reader, sources) = (parts.ledger.clone(), parts.reader.clone(), parts.sources.clone());
+    let (control, notes) = (parts.control.clone(), parts.notes.clone());
     let clock = repo.host.clock.clone();
     let target = match open_target(repo, parts, options, cancel.clone()) {
         Ok(t) => t,
@@ -338,7 +339,7 @@ pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::B
         }
     };
     let engine = BackupEngine { ledger: ledger.clone(), reader, clock: clock.clone() };
-    let result = engine.run(&target, &sources, &NoControl, &NoNotes, &cancel);
+    let result = engine.run(&target, &sources, &*control, &*notes, &cancel);
     let counted = if cancel.is_cancelled() && result.end == BackupEnd::Cloud(crate::error::CloudWhy::NoConnection) {
         BackupResult { end: BackupEnd::Stopped, ..result.clone() }
     } else {
