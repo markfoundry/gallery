@@ -121,6 +121,8 @@ android {
             it.inputs.file("src/main/res/xml/network_security_config.xml").withPropertyName("networkConfig")
             it.inputs.file("../tools/play/release-manifest.reviewed.txt").withPropertyName("reviewedManifest")
             it.inputs.files("../README.md", "../PRIVACY.md", "../NOTICE", "../site", "../docs").withPropertyName("claims")
+            // WebFixturesTest compares the web viewer's committed fixtures with what the format code makes: a changed fixture must run it again.
+            it.inputs.files("../web/test/fixtures").withPropertyName("webFixtures")
         }
     }
 }
