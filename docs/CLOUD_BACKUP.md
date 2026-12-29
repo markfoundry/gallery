@@ -1577,6 +1577,7 @@ object taken, in the runs after the check, and a saved list used when the new on
 added. Two more checks could never change an outcome (the hasher's own originals check, the engine makes none for such a reader; and a lost
 object among this run's uploads, which are whole by their commit's `HEAD`) and were removed.
 
-**What was not seen.** No phone, no emulator, no real bucket: the switch row was not seen on a screen, and no run against real files was made.
+**What was not seen.** No phone, no emulator, no real bucket: the switch row was not seen on a screen, no run against real files was made,
+and the ledger's upgrade to schema 3 (the new `hashes` table on a phone that has rows already) never ran, since the JVM tests have no SQLite.
 **No saving is claimed**: how many of the owner's files match (DEDUP.md section 7), how long hashing takes on a phone and how long a new phone's
 first read of a big list takes are known only after a real run.
