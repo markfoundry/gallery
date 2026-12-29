@@ -5,9 +5,9 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE:-$0}")" && pwd)
 . "$HERE/common.sh"
 
-# Content types are set by hand: the browser blocks a script served with the wrong one (nosniff), and `s3 sync` guesses.
-TYPES='html:text/html; charset=utf-8
-js:text/javascript; charset=utf-8
+# The content type of each kind of file the viewer may ship. It is set by hand: the browser blocks a script served with the wrong
+# one (nosniff), and the CLI guesses. A file of any other type inside the folders below stops the deploy.
+TYPES='js:text/javascript; charset=utf-8
 mjs:text/javascript; charset=utf-8
 css:text/css; charset=utf-8
 json:application/json; charset=utf-8
@@ -20,60 +20,95 @@ webp:image/webp
 ico:image/x-icon
 woff2:font/woff2
 txt:text/plain; charset=utf-8
-wasm:application/wasm'
+wasm:application/wasm
+html:text/html; charset=utf-8'
 NL='
 '
 
-# sync_tree SRC DEST CACHE_CONTROL [extra sync filters]: one pass per file type, each with its own content type.
-sync_tree() {
-  _src=$1; _dest=$2; _cache=$3; shift 3
-  while IFS=: read -r _ext _ctype; do
-    awsx s3 sync "$_src" "$_dest" --only-show-errors --delete --exclude '*' --include "*.$_ext" "$@" --content-type "$_ctype" --cache-control "$_cache"
-  done <<EOT
-$TYPES
-EOT
+# Exactly what the viewer ships, and nothing else: these folders, these top-level files, and viewer-config.json (written below).
+# dev/, tests, notes, a README and anything new that is not named here is never uploaded.
+# (Folders: assets, lib, app. Top-level files, pages last: sw.js, library.html, index.html, and the icons favicon.ico, favicon.svg,
+# favicon.png, apple-touch-icon.png. They are spelled out in the loops below.)
+
+content_type() {
+  _ext=${1##*.}
+  _line=$(printf '%s\n' "$TYPES" | sed -n "s/^$_ext://p")
+  [ -n "$_line" ] || die "unknown file type .$_ext ($1): add it to TYPES in deploy.sh"
+  printf '%s' "$_line"
 }
 
 need_profile
 
 VIEWER_DIR=${GALLERY_VIEWER_DIR:-$HERE/../viewer}
 [ -f "$VIEWER_DIR/index.html" ] || die "no viewer found: expected $VIEWER_DIR/index.html (set GALLERY_VIEWER_DIR to another folder)"
+
+# The list of files to upload, in the order to upload them: modules and styles first, the pages last, so that nobody gets a new
+# page with old modules. Files that are hidden, tests or notes are not part of the viewer, even inside these folders.
+make_work_dir
+: > "$WORK/files.txt"
+for _dir in assets lib app; do
+  [ -d "$VIEWER_DIR/$_dir" ] || continue
+  ( cd "$VIEWER_DIR" && find "$_dir" -type f ! -name '.*' ! -name '*.md' ! -name '*.test.*' | LC_ALL=C sort ) >> "$WORK/files.txt"
+done
+for _file in favicon.ico favicon.svg favicon.png apple-touch-icon.png sw.js library.html index.html; do
+  [ -f "$VIEWER_DIR/$_file" ] && printf '%s\n' "$_file" >> "$WORK/files.txt"
+done
 while IFS= read -r _file; do
-  _name=${_file##*/}
-  case $_name in *.*) ;; *) die "a viewer file without an extension: $_file" ;; esac
-  _ext=${_name##*.}
-  case "$NL$TYPES" in *"$NL$_ext:"*) ;; *) die "unknown file type .$_ext ($_file): add it to TYPES in deploy.sh" ;; esac
-done <<EOT
-$(find "$VIEWER_DIR" -type f ! -name '*.md' ! -name '.*')
-EOT
+  case ${_file##*/} in *.*) ;; *) die "a viewer file without an extension: $_file" ;; esac
+  content_type "$_file" >/dev/null
+done < "$WORK/files.txt"
+_left=$(cd "$VIEWER_DIR" && find . -type f | sed 's|^\./||' | LC_ALL=C sort | while IFS= read -r _f; do
+  [ "$_f" = viewer-config.json ] || grep -qxF -- "$_f" "$WORK/files.txt" || printf '%s\n' "$_f"
+done)
+if [ -n "$_left" ]; then say "Not uploaded (not part of what the viewer ships):"; printf '%s\n' "$_left" | sed 's/^/  /'; fi
 
 confirm_account
 
+stack_status
+# A stack that failed on its first deploy and was rolled back cannot be updated: it has to go.
+case $STATUS in
+  ROLLBACK_COMPLETE|ROLLBACK_FAILED|CREATE_FAILED|DELETE_FAILED|DELETE_IN_PROGRESS) die "stack $STACK is in state $STATUS and cannot be updated: run teardown.sh, then deploy again" ;;
+esac
+# Later deploys offer what the stack has now, so a typing slip does not silently re-pin the service. A stack that only has a failed
+# first changeset (REVIEW_IN_PROGRESS) has nothing yet.
+CURRENT=0
+if [ -n "$STATUS" ] && [ "$STATUS" != REVIEW_IN_PROGRESS ]; then CURRENT=1; fi
+current() { PARAM_VALUE=; if [ "$CURRENT" = 1 ]; then stack_param "$1"; fi; }
+
 say ""
 say "Step 1 of 6: settings (none of these is secret)"
-ask "B2 S3 endpoint host, for example s3.us-west-004.backblazeb2.com"
+current B2Endpoint
+ask "B2 S3 endpoint host, for example s3.us-west-004.backblazeb2.com" "$PARAM_VALUE"
 B2_ENDPOINT=$(printf '%s' "$REPLY_VALUE" | tr 'A-Z' 'a-z') # browsers send the host in lower case, and it is signed
 matches "$B2_ENDPOINT" '^[a-z0-9.-]+$' || die "that is not a host name"
-ask "B2 region" "$(printf '%s' "$B2_ENDPOINT" | sed -n 's/^s3\.\([a-z0-9-]*\)\.backblazeb2\.com$/\1/p')"
+current B2Region
+ask "B2 region" "${PARAM_VALUE:-$(printf '%s' "$B2_ENDPOINT" | sed -n 's/^s3\.\([a-z0-9-]*\)\.backblazeb2\.com$/\1/p')}"
 B2_REGION=$REPLY_VALUE
 matches "$B2_REGION" '^[a-z0-9-]+$' || die "that is not a region"
-ask "B2 bucket name"
+current B2Bucket
+ask "B2 bucket name" "$PARAM_VALUE"
 B2_BUCKET=$REPLY_VALUE
 matches "$B2_BUCKET" '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' || die "that is not a bucket name"
-ask "Folder prefix the phone uses in the bucket (empty, or ending in a slash)"
+current KeyPrefix
+ask "Folder prefix the phone uses in the bucket (empty, or ending in a slash)" "$PARAM_VALUE"
 KEY_PREFIX=$REPLY_VALUE
 valid_prefix "$KEY_PREFIX" || die "the prefix must be empty, or parts that end in a slash: no leading slash, backslash, quote or control character, no empty, . or .. part, no part named o, t, x, k, s or repo.json, at most 100 characters"
-ask "Hosts the viewer may load photos from" "*.backblazeb2.com"
+current BucketHost
+ask "Hosts the viewer may load photos from" "${PARAM_VALUE:-*.backblazeb2.com}"
 BUCKET_HOST=$REPLY_VALUE
 matches "$BUCKET_HOST" '^(\*\.)?[A-Za-z0-9.-]+$' || die "that is not a host pattern"
-ask "Email for a USD 5 a month budget warning (empty for none)"
+current AlarmEmail
+ask "Email for a USD 5 a month budget warning of the whole account (empty for none)" "$PARAM_VALUE"
 ALARM_EMAIL=$REPLY_VALUE
 matches "$ALARM_EMAIL" '^([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+)?$' || die "that is not an email address"
-ask "Reserved concurrency for the public function (empty for none; a new AWS account may refuse any)"
+current ReservedConcurrency
+ask "Reserved concurrency for the PUBLIC function (empty for none; a new AWS account may refuse any)" "$PARAM_VALUE"
 RESERVED=$REPLY_VALUE
 matches "$RESERVED" '^([1-9][0-9]{0,3})?$' || die "that is not a number"
-
-make_work_dir
+current OwnerReservedConcurrency
+ask "Reserved concurrency for the OWNER function, which keeps Cancel working in a flood (empty for none)" "$PARAM_VALUE"
+OWNER_RESERVED=$REPLY_VALUE
+matches "$OWNER_RESERVED" '^([1-9][0-9]{0,3})?$' || die "that is not a number"
 
 say ""
 say "Step 2 of 6: the B2 key (a READ-ONLY key limited to this one bucket AND this folder)"
@@ -110,33 +145,30 @@ fi
 
 say ""
 say "Step 4 of 6: packaging and deploying the stack (CloudFront takes about 5 to 15 minutes)"
-ARTIFACTS=$ARTIFACT_BUCKET_PREFIX-$ACCOUNT_ID-$REGION
-if ! awsx s3api head-bucket --bucket "$ARTIFACTS" >/dev/null 2>&1; then
-  awsx s3api create-bucket --bucket "$ARTIFACTS" --create-bucket-configuration "LocationConstraint=$REGION" >/dev/null
-  awsx s3api put-public-access-block --bucket "$ARTIFACTS" --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
-  awsx s3api put-bucket-encryption --bucket "$ARTIFACTS" --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+find_artifacts_bucket
+if [ -z "$ARTIFACTS" ]; then
+  make_artifacts_bucket
+else
+  awsx s3api head-bucket --bucket "$ARTIFACTS" --expected-bucket-owner "$ACCOUNT_ID" || die "the artifacts bucket is not in this account: stopping"
 fi
+# `package` has no --expected-bucket-owner option; the bucket was just checked, and its name cannot be guessed by anyone else.
 awsx cloudformation package --template-file "$HERE/template.yaml" --s3-bucket "$ARTIFACTS" --s3-prefix "$STACK" --use-json --output-template-file "$WORK/packaged.json" >/dev/null
 
 # The origin secret is made on the first deploy (or when rotating) and goes to CloudFormation in a 600 file, never a command line.
-# On later deploys it is left out, and CloudFormation keeps the stack's own value. A stack that only has a failed first changeset
-# (REVIEW_IN_PROGRESS) has no value to keep, so it counts as new.
-STATUS=$(awsx cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)
-case $STATUS in
-  ROLLBACK_COMPLETE|ROLLBACK_FAILED|CREATE_FAILED|DELETE_FAILED|DELETE_IN_PROGRESS) die "stack $STACK is in state $STATUS and cannot be updated: run teardown.sh, then deploy again" ;;
-esac
+# On later deploys it is left out, and CloudFormation keeps the stack's own value. A stack with only a failed first changeset has
+# no value to keep, so it counts as new.
 {
   printf '[{"ParameterKey":"BucketHost","ParameterValue":"%s"},{"ParameterKey":"B2Endpoint","ParameterValue":"%s"},' "$BUCKET_HOST" "$B2_ENDPOINT"
   printf '{"ParameterKey":"B2Region","ParameterValue":"%s"},{"ParameterKey":"B2Bucket","ParameterValue":"%s"},' "$B2_REGION" "$B2_BUCKET"
   printf '{"ParameterKey":"KeyPrefix","ParameterValue":"%s"},{"ParameterKey":"AlarmEmail","ParameterValue":"%s"},' "$KEY_PREFIX" "$ALARM_EMAIL"
-  printf '{"ParameterKey":"ReservedConcurrency","ParameterValue":"%s"}' "$RESERVED"
-  if [ -z "$STATUS" ] || [ "$STATUS" = REVIEW_IN_PROGRESS ] || [ "${GALLERY_ROTATE_ORIGIN:-}" = 1 ]; then
+  printf '{"ParameterKey":"ReservedConcurrency","ParameterValue":"%s"},{"ParameterKey":"OwnerReservedConcurrency","ParameterValue":"%s"}' "$RESERVED" "$OWNER_RESERVED"
+  if [ "$CURRENT" = 0 ] || [ "${GALLERY_ROTATE_ORIGIN:-}" = 1 ]; then
     printf ',{"ParameterKey":"OriginSecret","ParameterValue":"%s"}' "$(new_secret)"
   fi
   printf ']'
 } > "$WORK/params.json"
 awsx cloudformation deploy --template-file "$WORK/packaged.json" --stack-name "$STACK" --capabilities CAPABILITY_IAM --no-fail-on-empty-changeset \
-  --parameter-overrides "file://$WORK/params.json"
+  --tags "$STACK_TAG=true" --parameter-overrides "file://$WORK/params.json"
 rm -f "$WORK/params.json"
 
 say ""
@@ -145,14 +177,21 @@ VIEWER_BUCKET=$(stack_resource ViewerBucket)
 DISTRIBUTION=$(stack_resource Distribution)
 # The viewer pins itself to this bucket: a link for any other host, bucket or folder is refused.
 printf '{"host":"%s","bucket":"%s","prefix":"%s"}\n' "$B2_ENDPOINT" "$B2_BUCKET" "$KEY_PREFIX" > "$WORK/viewer-config.json"
-# Everything is no-cache (there is no build step, so no hashed names) except assets/.
-sync_tree "$VIEWER_DIR" "s3://$VIEWER_BUCKET/" "no-cache" --exclude 'assets/*' --exclude 'viewer-config.json' --exclude '*.md' --exclude '.*'
-if [ -d "$VIEWER_DIR/assets" ]; then
-  sync_tree "$VIEWER_DIR/assets" "s3://$VIEWER_BUCKET/assets/" "public, max-age=31536000, immutable"
-else
-  awsx s3 rm "s3://$VIEWER_BUCKET/assets/" --recursive --only-show-errors
-fi
+# Every file is no-cache: there is no build step and so no hashed names, and a changed file must reach the next visit. (Browsers
+# revalidate with the ETag, which costs a short answer for files this small.) The config goes first, the pages last.
 awsx s3 cp "$WORK/viewer-config.json" "s3://$VIEWER_BUCKET/viewer-config.json" --only-show-errors --content-type "application/json; charset=utf-8" --cache-control "no-cache"
+while IFS= read -r _file; do
+  awsx s3 cp "$VIEWER_DIR/$_file" "s3://$VIEWER_BUCKET/$_file" --only-show-errors --content-type "$(content_type "$_file")" --cache-control "no-cache"
+done < "$WORK/files.txt"
+# Whatever else is in the bucket (an old file, something an earlier deploy put there) is removed: the bucket holds the list and no more.
+_remote=$(awsx s3api list-objects-v2 --bucket "$VIEWER_BUCKET" --expected-bucket-owner "$ACCOUNT_ID" --query 'Contents[].Key' --output text)
+while IFS= read -r _key; do
+  [ -n "$_key" ] && [ "$_key" != None ] || continue
+  [ "$_key" != viewer-config.json ] || continue
+  grep -qxF -- "$_key" "$WORK/files.txt" || awsx s3 rm "s3://$VIEWER_BUCKET/$_key" --only-show-errors
+done <<EOT
+$(printf '%s' "$_remote" | tr '\t' '\n')
+EOT
 
 say ""
 say "Step 6 of 6: clearing the CloudFront cache"

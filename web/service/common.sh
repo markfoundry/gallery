@@ -111,4 +111,50 @@ confirm_account() {
 
 stack_resource() { awsx cloudformation describe-stack-resource --stack-name "$STACK" --logical-resource-id "$1" --query StackResourceDetail.PhysicalResourceId --output text; }
 
+# stack_status: StackStatus of this stack in STATUS, empty when there is no such stack. Any other error stops the script: a throttled
+# or refused call must never be read as "no stack" (deploy would then make a new origin secret).
+stack_status() {
+  if _out=$(awsx cloudformation describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>&1); then
+    STATUS=$_out
+  else
+    case $_out in
+      *"does not exist"*) STATUS= ;;
+      *) die "could not read stack $STACK: $_out" ;;
+    esac
+  fi
+}
+
+# stack_param NAME: that parameter's current value in the stack, in PARAM_VALUE (empty if there is none).
+stack_param() {
+  PARAM_VALUE=$(awsx cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Parameters[?ParameterKey=='$1'].ParameterValue | [0]" --output text 2>/dev/null || true)
+  if [ "$PARAM_VALUE" = None ]; then PARAM_VALUE=; fi
+}
+
+# The marker of a stack made by deploy.sh. teardown.sh deletes nothing without it.
+STACK_TAG=gallery-share-service
+
+# The Lambda code bucket. Its name ends in a random suffix that nobody can guess, so nobody can make it first in another account;
+# it is found again by that name prefix among OUR buckets plus a tag, and every call that takes --expected-bucket-owner passes it.
 ARTIFACT_BUCKET_PREFIX=gallery-share-artifacts
+
+# find_artifacts_bucket: ARTIFACTS is this stack's bucket, or empty. Needs ACCOUNT_ID.
+find_artifacts_bucket() {
+  ARTIFACTS=
+  _names=$(awsx s3api list-buckets --query "Buckets[?starts_with(Name, '$ARTIFACT_BUCKET_PREFIX-$ACCOUNT_ID-$REGION-')].Name" --output text) || die "could not list buckets"
+  while IFS= read -r _name; do
+    [ -n "$_name" ] && [ "$_name" != None ] || continue
+    _tag=$(awsx s3api get-bucket-tagging --bucket "$_name" --expected-bucket-owner "$ACCOUNT_ID" --query "TagSet[?Key=='$STACK_TAG'].Value | [0]" --output text 2>/dev/null || true)
+    if [ "$_tag" = "$STACK" ]; then ARTIFACTS=$_name; return 0; fi
+  done <<EOT
+$(printf '%s' "$_names" | tr '\t' '\n')
+EOT
+}
+
+# make_artifacts_bucket: a new private bucket, tagged with this stack's name.
+make_artifacts_bucket() {
+  ARTIFACTS=$ARTIFACT_BUCKET_PREFIX-$ACCOUNT_ID-$REGION-$(openssl rand -hex 6)
+  awsx s3api create-bucket --bucket "$ARTIFACTS" --create-bucket-configuration "LocationConstraint=$REGION" >/dev/null
+  awsx s3api put-bucket-tagging --bucket "$ARTIFACTS" --expected-bucket-owner "$ACCOUNT_ID" --tagging "TagSet=[{Key=$STACK_TAG,Value=$STACK}]"
+  awsx s3api put-public-access-block --bucket "$ARTIFACTS" --expected-bucket-owner "$ACCOUNT_ID" --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+  awsx s3api put-bucket-encryption --bucket "$ARTIFACTS" --expected-bucket-owner "$ACCOUNT_ID" --server-side-encryption-configuration '{"Rules":[{"ApplyServerSideEncryptionByDefault":{"SSEAlgorithm":"AES256"}}]}'
+}
