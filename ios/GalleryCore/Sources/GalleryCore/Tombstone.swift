@@ -28,14 +28,12 @@ public struct Tombstone: Equatable, Sendable {
      * Section 3.3, steps 2 to 4: for each id with a tombstone, the winning one (the greatest `at`, then the larger `pa`) when it is later than **every** entry of
      * the id, rebuilt ones included. A tie with an entry goes to the entry, so that id is not here and stays live.
      */
-    static func deciding(entries: [CloudEntry], tombstones: [Tombstone]) -> [String: Tombstone] {
-        var latest: [String: Int64] = [:]
-        for e in entries { latest[e.id] = max(latest[e.id] ?? e.atMs, e.atMs) }
-        var winners: [String: Tombstone] = [:]
-        for t in tombstones {
-            if let w = winners[t.id], w.atMs > t.atMs || (w.atMs == t.atMs && w.purgeAfterMs >= t.purgeAfterMs) { continue }
-            winners[t.id] = t
-        }
-        return winners.filter { id, t in latest[id].map { t.atMs > $0 } ?? true }
+    static func deciding(latestEntryAt latest: [String: Int64], tombstones: [String: [Tombstone]]) -> [String: Tombstone] {
+        tombstones.compactMapValues(winner).filter { id, t in latest[id].map { t.atMs > $0 } ?? true }
+    }
+
+    /// Section 3.3 step 2: the greatest `at`, then the larger `pa`.
+    static func winner(_ ts: [Tombstone]) -> Tombstone? {
+        ts.max { ($0.atMs, $0.purgeAfterMs) < ($1.atMs, $1.purgeAfterMs) }
     }
 }

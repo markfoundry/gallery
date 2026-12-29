@@ -171,7 +171,7 @@ public final class BackupEngine {
         }
         if let view {
             lost.subtract(view.deleted.keys)
-            if view.version2Lines > 0 { try state.sawFormat(2) }
+            if view.raisesMarker { try state.sawFormat(2) }
             // Every copied row whose object a tombstone decides moves, with the tombstone's time, whether its file is still on this phone or not.
             try ledger.markRemoved(target, deletedAt: rows.values.reduce(into: [:]) { m, r in if let t = view.deleted[r.id] { m[r.id] = t.atMs } })
         }

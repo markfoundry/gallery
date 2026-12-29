@@ -202,8 +202,8 @@ final class CloudEntryTests: XCTestCase {
         XCTAssertEqual(seg.malformed, 2, "a line of a newer format is skipped on purpose and is not damage")
     }
 
-    /// docs/CLOUD_DELETE.md sections 3.2 and 4 (its reading of Q17): a tombstone, an unknown kind and a damaged one each have `v` 2; `2.0` and 3 do not.
-    func testASegmentKeepsItsTombstonesAndCountsEveryLineWhoseVersionIsTheInteger2() {
+    /// docs/CLOUD_DELETE.md sections 3.2, 3.5 and 4: a tombstone, an unknown kind, a damaged tombstone and a `v` 3 line raise the marker; a `v` written 2.0 does not.
+    func testASegmentKeepsItsTombstonesAndCountsDamagedNewerAndMarkerRaisingLines() {
         let a = String(repeating: "a", count: 64)
         let tomb = "{\"v\":2,\"k\":\"del\",\"id\":\"\(a)\",\"at\":5,\"pa\":9}"
         let seg = CloudEntry.parseSegment(segment(
@@ -212,7 +212,9 @@ final class CloudEntryTests: XCTestCase {
         XCTAssertEqual(seg.entries, [entry()])
         XCTAssertEqual(seg.tombstones, [Tombstone(id: a, atMs: 5, purgeAfterMs: 9)])
         XCTAssertEqual(seg.malformed, 2, "the damaged tombstone and the version written 2.0")
-        XCTAssertEqual(seg.version2Lines, 3)
+        XCTAssertEqual(seg.damagedTombstones, 1)
+        XCTAssertEqual(seg.newer, 2)
+        XCTAssertEqual(seg.markerRaising, 4)
         XCTAssertEqual(CloudEntry.parseLine(tomb), .tombstone(Tombstone(id: a, atMs: 5, purgeAfterMs: 9)))
         XCTAssertNil(CloudEntry.fromJson(tomb), "a tombstone is not an entry")
     }

@@ -14,6 +14,7 @@ final class LinesTwoVectorTests: XCTestCase {
         let id: String?
         let at: String?
         let pa: String?
+        let tombstone: Bool?
     }
 
     private struct Shown: Decodable, Equatable {
@@ -23,16 +24,25 @@ final class LinesTwoVectorTests: XCTestCase {
         let h256: String?
     }
 
+    private struct EntryShown: Decodable, Equatable {
+        let at: String
+        let n: String
+        let h256: String?
+    }
+
     private struct Gone: Decodable, Equatable {
         let id: String
         let at: String
         let pa: String
+        let entry: EntryShown?
     }
 
     private struct Damage: Decodable, Equatable {
         let unreadable: Int
         let gaps: Int
         let badLines: Int
+        let damagedTombstones: Int
+        let newer: Int
     }
 
     private struct MergeCase: Decodable {
@@ -44,6 +54,7 @@ final class LinesTwoVectorTests: XCTestCase {
         let due: [Gone]
         let damage: Damage
         let purgeable: [String]
+        let raisesMarker: Bool
         let holders: [String: [String]]?
     }
 
@@ -65,7 +76,8 @@ final class LinesTwoVectorTests: XCTestCase {
                 XCTAssertEqual(c.verdict, "entry", c.name)
                 XCTAssertEqual(e.id, c.id, c.name)
             case .newer: XCTAssertEqual(c.verdict, "newer", c.name)
-            case .malformed: XCTAssertEqual(c.verdict, "damage", c.name)
+            case .malformed: XCTAssertEqual([c.verdict, String(c.tombstone ?? false)], ["damage", "false"], c.name)
+            case .damagedTombstone: XCTAssertEqual([c.verdict, String(c.tombstone ?? false)], ["damage", "true"], c.name)
             }
         }
     }
@@ -89,13 +101,21 @@ final class LinesTwoVectorTests: XCTestCase {
             let read = try IndexRead.read(try listed(c.segments), master: master)
             let live = read.live.sorted { $0.id < $1.id }
             XCTAssertEqual(live.map { Shown(id: $0.id, at: String($0.atMs), n: $0.name, h256: $0.sha256) }, c.live, c.name)
-            let gone = { (ts: [Tombstone]) in ts.map { Gone(id: $0.id, at: String($0.atMs), pa: String($0.purgeAfterMs)) } }
+            let gone = { (ts: [Tombstone]) in
+                ts.map { t in
+                    Gone(id: t.id, at: String(t.atMs), pa: String(t.purgeAfterMs), entry: read.shown(t.id).map { EntryShown(at: String($0.atMs), n: $0.name, h256: $0.sha256) })
+                }
+            }
             XCTAssertEqual(gone(read.held(at: now)), c.held, c.name)
             XCTAssertEqual(gone(read.due(at: now)), c.due, c.name)
-            XCTAssertEqual(Damage(unreadable: read.unreadable, gaps: read.gaps.count, badLines: read.badLines), c.damage, c.name)
-            // The index conditions of a purge (section 6.1): the due ids, and none when anything is damaged.
-            let whole = read.unreadable == 0 && read.gaps.isEmpty && read.badLines == 0
-            XCTAssertEqual(whole ? read.due(at: now).map(\.id) : [], c.purgeable, c.name)
+            let damage = Damage(
+                unreadable: read.unreadable, gaps: read.gaps.count, badLines: read.badLines, damagedTombstones: read.damagedTombstones, newer: read.newer
+            )
+            XCTAssertEqual(damage, c.damage, c.name)
+            XCTAssertEqual(read.raisesMarker, c.raisesMarker, c.name)
+            // The index conditions of a purge (section 6.1, 2 and 3; Swift has no purge): no damage and no newer line, and due for a whole day.
+            let paused = [damage.unreadable, damage.gaps, damage.badLines, damage.damagedTombstones, damage.newer].contains { $0 > 0 }
+            XCTAssertEqual(paused ? [] : read.due(at: now).filter { now - $0.purgeAfterMs >= 86_400_000 }.map(\.id), c.purgeable, c.name)
             // The core has no `ContentIds` yet: a holder is a live id whose merged hash it is.
             for (hash, ids) in c.holders ?? [:] { XCTAssertEqual(live.filter { $0.sha256 == hash }.map(\.id), ids, "\(c.name): holders of \(hash.prefix(4))") }
         }
