@@ -26,7 +26,9 @@ switches, checkboxes, radios, chips, progress, tonal buttons, snackbar host) ins
 | Edit date: option rows and their dialog | Material (allow-listed), owned by the save-options work | Code |
 | Editor: Adjust, Filters, Markup panels | Yes (white actions, capsule chips, outlined tabs, dotted ruler) | Emulator |
 | Editor: Crop panel | Yes | Code |
-| Library tab, now Utilities and All albums (LIBRARY, ALBUMS, SORT, captions, tools group, scrolled bar hairline) | Yes | Emulator, light and dark |
+| Library tab, before layout A (LIBRARY, ALBUMS, SORT, captions, tools group, scrolled bar hairline) | Yes | Emulator, light and dark |
+| Utilities tab and All albums (layout A) | Yes | Code |
+| Photos end block: end marker, Albums row, Collections, Utilities rows (layout A) | Yes (`DotHeading`, `dotCase`) | Code |
 | Album detail, hidden albums, collections, album sheets | Yes | Code |
 | Search tab (outlined field, chips, headings) | Yes | Emulator, dark |
 | Search filter sheet | Yes (kit `ModalBottomSheet`, chips) | Emulator, dark |

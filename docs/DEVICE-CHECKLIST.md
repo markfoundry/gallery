@@ -9,10 +9,11 @@ Build: main 8aa591f+ (release, compiled with `cmd package compile -m speed -f`).
 5. **Add to album / Move to folder / Copy to folder** on two or three photos. Undo works for Add to album.
 6. **Settings > App look:** Classic, Compact, Minimal, then **Dot** (there is no Magazine look any more: a phone that had it opens on Classic). Look at the grid, a photo, Settings, the Vault PIN pad in Dot. The shutter plays on pushed screens in Dot.
 7. **Fingerprint unlock in the Vault** (never run on a device): set a PIN, lock, unlock with the finger.
-8. **Samsung check (optional):** Utilities > Favorites count vs Samsung Gallery's favourites. Samsung's own hearts only show if Samsung mirrored them into MediaStore.
+8. **Samsung check (optional):** Photos > Collections (after the last photo) > Favourites count vs Samsung Gallery's favourites. Samsung's own hearts only show if Samsung mirrored them into MediaStore.
 9. **TalkBack once** on Photos and the viewer: reading order and tile actions.
 10. **Landscape** on Utilities and Settings: the rail should not double-pad the top bars.
 11. **A photo opened from a person's page** (People on): a photo > Details > a person chip > a photo on the person's page > Back (the person's page) > Back (the grid, never the first photo with the person's photos). Then open a person from a chip and remove their last photo from them, or merge them into someone else: the page closes and says "This person is no longer in People" once, on the screen Back lands on.
 12. **Edge-swipe Back** (predictive back) on the same path from the Map: a photo > Details > location row > the ringed dot > a photo > swipe Back three times (the Map's sheet takes one) and end on the grid. Each swipe should commit like the Back key (on the emulator the swipe started a peek that never committed).
+13. **Back to the end of Photos:** the album button > an album > Back, once with the arrow, once with the Back key and once with an edge swipe. Each time the Trash row should be the last thing above the bar, with no scroll needed.
 
 Known not done: People on a real photo (needs the model files), place names (needs GeoNames), Macrobenchmark (needs dependencies), the rail inset root-cause in AppRoot, Settings > App look first-open frame (180 preview tiles, 40-72 ms once).
