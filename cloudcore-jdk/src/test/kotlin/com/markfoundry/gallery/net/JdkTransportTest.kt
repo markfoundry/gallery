@@ -35,12 +35,17 @@ class JdkTransportTest {
         assertEquals("no request was made", 0, server.requests.size)
     }
 
-    /** A connection that is never opened: it counts its disconnects, each of which throws as the JDK's did under load. */
-    private class Throwing : HttpURLConnection(URL("http://127.0.0.1/")) {
+    /**
+     * A connection that is never opened: it counts its disconnects, each of which throws as the JDK's did under load, and notes whether the
+     * transport already took a failure for a Stop ([stopped]) when it was closed.
+     */
+    private class Throwing(private val stopped: () -> Boolean) : HttpURLConnection(URL("http://127.0.0.1/")) {
         var disconnects = 0
+        var stoppedFirst = false
 
         override fun disconnect() {
             disconnects++
+            stoppedFirst = stopped()
             throw NullPointerException("inside the JDK's disconnect")
         }
 
@@ -53,10 +58,11 @@ class JdkTransportTest {
     fun aStopClosesEveryConnectionEvenWhenTheirDisconnectThrowsAndTheThrowGoesNoFurther() {
         val transport = JdkTransport()
         // Every one throws, so a loop that stops at the first throw (or one catch around the whole loop) leaves the others open.
-        val connections = List(4) { Throwing() }
+        val connections = List(4) { Throwing { transport.failureOf(IOException("closed")) is RequestStopped } }
         transport.open += connections
         transport.cancelAll()
         assertEquals("each is disconnected once", List(4) { 1 }, connections.map { it.disconnects })
-        assertTrue("the stop holds for what fails after it", transport.failureOf(IOException("closed")) is RequestStopped)
+        // A read that the disconnect breaks is the caller's own Stop, not a connection to try again: the flag is set before any closes.
+        assertEquals("stopped before each close", List(4) { true }, connections.map { it.stoppedFirst })
     }
 }
