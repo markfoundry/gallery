@@ -44,8 +44,8 @@ class CloudSessionWiringTest {
 
     @Test
     fun theAppGivesTheRunItsNoBackupFolderTheSecretsKeyAndOneConsentForTheCheckAndTheDoors() {
-        val target = body(session, "target")
-        assertEquals(1, count(target, "repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))"))
+        assertEquals(1, count(body(session, "target"), "phoneRepository(app).backupTarget(parts, options, stop)"))
+        assertEquals(1, count(body(session, "phoneRepository"), "repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))"))
         assertEquals("the key the secrets are sealed with", 1, count(session, "CloudSecrets(File(context.applicationContext.noBackupFilesDir, SECRETS_FILE), KeystoreDeviceKey(KEY_ALIAS))"))
         val made = body(session, "repository")
         assertEquals("the consent the doors ask before every request is the one a run is checked against", 1, count(made, "Host(keep, cache, wrap, doors(consent), consent, AppLog)"))

@@ -17,7 +17,6 @@ import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
-import com.markfoundry.gallery.backup.cloud.share.ShareSigning
 import com.markfoundry.gallery.backup.cloud.share.ShareTools
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.PrivateFoldersStore
@@ -39,7 +38,6 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executor
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 
 /** The cloud destination's files: `files/cloud.json` (the choices and the consent) and, in `no_backup/`, the sealed secrets, the index journal and the state (open uploads, last check, segment number). */
 object CloudStores {
@@ -227,14 +225,19 @@ object CloudSession {
         return Repository(Host(keep, cache, wrap, doors(consent), consent, AppLog)) { destinationOf(config()) }
     }
 
+    /** The repository of the destination this phone saves: its no-backup folder, its cache folder and the Keystore key the secrets are sealed with. */
+    internal fun phoneRepository(context: Context): Repository {
+        val app = context.applicationContext
+        return repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))
+    }
+
     /** The target of a run, from the saved choices and secrets; or why there is none. Consent is read again before every request, so withdrawing it stops the run. */
     fun target(context: Context, stop: () -> Boolean): Made {
         val app = context.applicationContext
         val privateFolders by lazy { PrivateFoldersStore.of(app) }
         val parts = BackupParts(AndroidThumbnails(app), { source -> privateFolders.flow.value.isMarked(source.relativePath) }, { DeviceLink.now(app) })
         val options = BackupOptions(skipDuplicates = CloudStores.config(app).flow.value.skipDuplicates)
-        val repository = repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))
-        return when (val made = repository.backupTarget(parts, options, stop)) {
+        return when (val made = phoneRepository(app).backupTarget(parts, options, stop)) {
             is Repository.Target.Ready -> Made.Ready(made.target)
             is Repository.Target.Cannot -> Made.Cannot(made.why)
         }
@@ -247,41 +250,13 @@ object CloudSession {
     }
 
     /**
-     * A read-only session of the destination for a screen (the cloud library, the viewer) or the restore job: the same saved choices, secrets and
-     * reasons not to start as a run ([cannotStart]), its own clients with [CloudReader.INTERACTIVE_TRIES] tries per request, the consent read again before
-     * every request, and [link] for the network rule. It is **closed when [scope] ends** (leaving the screen closes the open connection and wipes the keys).
-     * Reads the saved files: off the main thread.
+     * A read-only session of the destination for a screen (the cloud library, the viewer) or the restore job: the package's ([Repository.reader]) over
+     * the same saved choices, secrets and folders as a run, with [link] for the network rule. It is **closed when [scope] ends** (leaving the screen
+     * closes the open connection and wipes the keys). Reads the saved files: off the main thread.
      */
-    fun reader(context: Context, scope: CoroutineScope, link: () -> Link): ReaderMade {
-        val job = requireNotNull(scope.coroutineContext[Job]) { "a reader is closed with its scope, which needs a Job" }
-        val app = context.applicationContext
-        val config = CloudStores.config(app).flow.value
-        val secrets = CloudStores.secrets(app).load()
-        val cannot = cannotStart(config, secrets) ?: if (BucketPolicy.forDestination(config.host, config.bucket) == null) CloudWhy.WRONG_ENDPOINT else null
-        if (cannot != null) {
-            secrets?.master?.fill(0)
-            secrets?.code?.wipe()
-            return ReaderMade.Cannot(cannot)
+    fun reader(context: Context, scope: CoroutineScope, link: () -> Link): ReaderMade =
+        when (val made = phoneRepository(context).reader(scope, link)) {
+            is Repository.Reader.Ready -> ReaderMade.Ready(made.reader, made.share)
+            is Repository.Reader.Cannot -> ReaderMade.Cannot(made.why)
         }
-        checkNotNull(secrets)
-        val consent = BucketConsent { host, bucket -> CloudStores.config(app).flow.value.consents(host, bucket) }
-        val credentials = BucketCredentials(secrets.keyId, secrets.secret)
-        val keys = CloudKeys(secrets.master)
-        secrets.master.fill(0) // CloudKeys holds its own copy
-        val targetId = BackupTargetIds.cloud(config.host, config.bucket, config.prefix)
-        val stamp = keys.stamp(targetId)
-        val reader = CloudReader(
-            makeClient = { stop, tries -> checkNotNull(client(config, { credentials }, consent, stop, maxTries = tries)) },
-            keys = keys, code = secrets.code, stamp = stamp, targetId = targetId, link = link,
-            lostIds = CloudStores.state(app, stamp).lostIds(),
-            log = AppLog,
-        )
-        reader.closeWith(job)
-        // A link's one write (the manifest) goes through a client of its own that ends with the session; its addresses are signed as the gateway sends a request.
-        val share = ShareTools(
-            writer = { name, bytes -> checkNotNull(client(config, { credentials }, consent, { reader.closed }, maxTries = CloudReader.INTERACTIVE_TRIES)).put(name, bytes) },
-            signing = ShareSigning(credentials, config.region, checkNotNull(BucketPolicy.forDestination(config.host, config.bucket)).hostHeader, config.bucket, config.prefix),
-        )
-        return ReaderMade.Ready(reader, share)
-    }
 }

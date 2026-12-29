@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1505 declarations a host may call (1478 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
+1522 declarations a host may call (1495 in `cloudcore`, 27 in `cloudcore-jdk`); 22 held back.
 
 ## What a host may call
 
@@ -480,6 +480,14 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.doors` | val | `BucketDoors` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.consent` | val | `BucketConsent` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Host.kt` | `Host.log` | val | `CoreLog` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/LibraryHost.kt` | `LibraryHost` | class | `class LibraryHost(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/LibraryHost.kt` | `LibraryHost()` | constructor | `LibraryHost(val link: () -> Link, val phone: () -> PhoneSide, val ledger: BackupLedger, val uriOf: (BackupSource) -> String, val privateFolder: (String) -> B...` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/LibraryHost.kt` | `LibraryHost.link` | val | `() -> Link` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/LibraryHost.kt` | `LibraryHost.phone` | val | `() -> PhoneSide` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/LibraryHost.kt` | `LibraryHost.ledger` | val | `BackupLedger` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/LibraryHost.kt` | `LibraryHost.uriOf` | val | `(BackupSource) -> String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/LibraryHost.kt` | `LibraryHost.privateFolder` | val | `(String) -> Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/LibraryHost.kt` | `LibraryHost.savedCap` | val | `() -> Long` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupParts` | class | `class BackupParts(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupParts()` | constructor | `BackupParts(val thumbnails: ThumbnailMaker, val isPrivate: (BackupSource) -> Boolean, val link: () -> Link)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `BackupParts.thumbnails` | val | `ThumbnailMaker` |
@@ -501,6 +509,15 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.cannotStart` | fun | `fun cannotStart(): CloudWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.stamp` | fun | `fun stamp(): String?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.backupTarget` | fun | `fun backupTarget(parts: BackupParts, options: BackupOptions = BackupOptions(), stop: () -> Boolean): Target` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader` | sealed interface | `interface Reader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready` | class | `class Ready(...) : Reader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready()` | constructor | `Ready(val reader: CloudReader, val share: ShareTools)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready.reader` | val | `CloudReader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready.share` | val | `ShareTools` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot` | class | `class Cannot(...) : Reader` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot()` | constructor | `Cannot(val why: CloudWhy)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot.why` | val | `CloudWhy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.reader` | fun | `fun reader(scope: CoroutineScope, link: () -> Link): Reader` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.whyNot` | fun | `fun whyNot(to: Destination?, consent: BucketConsent, saved: CloudSecrets.Saved?): CloudWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error` | class | `class S3Error(...) : IOException("...")` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error()` | constructor | `S3Error(val status: Int, val code: String?, val detail: String = "", val serverDateMs: Long? = null)` |
