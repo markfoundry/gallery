@@ -581,8 +581,9 @@ implements `BucketDoor.send` itself and signs with `SigV4.sign`.
 own stay the host's. Its queue operations need no key and no network (`state`, `stop`, `continueNow`, `retryFailed`, `pause`, and `clear`,
 which deletes the hidden rows the queue names before the file). A host with no gates of its own calls `begin(items, allowMetered, phone)`
 (false: the destination cannot be read now, or a queue of it has not ended; a queue another destination left is forgotten first) and
-`run(scope, stop, onState)`, which opens a read-only session in a child of `scope`, runs the engine over it and closes it before it
-returns, whichever way it ends (`Run.Ended`, `Run.Cannot(why)`, `Run.NoQueue`). The app has gates between opening and running (a run of an
+`run(scope, stop, onState)`, which opens a read-only session in a child of `scope`, runs the engine over it and ends it before it
+returns, whichever way it ends (`Run.Ended`, `Run.Cannot(why)`, `Run.NoQueue`); its keys are wiped a moment after, on the session's close
+thread. The app has gates between opening and running (a run of an
 older tap never enters; a run still ending is waited for), so it uses the halves those two are made of: `open(scope)` (through
 `RestoreWiring.open`, which the debug harnesses replace), `queued(session)` (its `allowMetered` goes into the stop), `run(session, stop,
 onState)` and `begin(session, items, allowMetered, phone)` inside the scheduler's restart. `run` never goes while a backup does

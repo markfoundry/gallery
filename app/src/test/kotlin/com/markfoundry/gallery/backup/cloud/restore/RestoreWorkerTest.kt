@@ -76,6 +76,8 @@ class RestoreWorkerTest {
         val steps = listOf("RestoreWiring.open(", "job.queued(session)", "RestoreScheduler.inside.awaitIdle(", "RestoreScheduler.enter(generation)", "job.run(")
         assertEquals("each step once", steps.map { 1 }, steps.map { restore.split(it).size - 1 })
         assertTrue("the engine runs only after the session, its queue and the gates", steps.map { restore.indexOf(it) }.zipWithNext().all { (a, b) -> a < b })
+        // Never while a backup runs: the job's own default (BackupRunning.global), never a flag of the worker's.
+        assertEquals(0, restore.split("running").size - 1)
     }
 
     @Test
@@ -86,7 +88,7 @@ class RestoreWorkerTest {
         val work = body("doWork")
         val gated = work.substring(work.indexOf("RestoreGate.begin(runAttemptCount)"), work.indexOf("return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }"))
         assertTrue("only when that notice shows", gated.contains("if (RestoreGate.staleNotice(RestoreNotifier.shownIds(app))) releaseStale(RestoreNotifier(app))"))
-        for (never in listOf("restore(", "RestoreWiring", "RestoreEngine", "job.", "goForeground(")) assertFalse(never, gated.contains(never))
+        for (never in listOf("restore(", "RestoreWiring", "RestoreEngine", "job", "goForeground(")) assertFalse(never, gated.contains(never))
         val release = body("releaseStale")
         assertTrue("the same id, a paused notice", release.contains("setForeground(notifier.info(RestoreNotices.paused()))"))
         assertTrue("a refusal leaves it as it was", release.contains("catch (e: IllegalStateException)") && release.contains("catch (e: SecurityException)"))
@@ -131,8 +133,8 @@ class RestoreWorkerTest {
     fun onlyATapMakesAQueueGoAgain() {
         // continueNow, retryFailed and begin are the taps' own; the card's look and every end of a run only ever pause or stop.
         for (call in listOf(".continueNow()", ".retryFailed()", ".begin(opened.session, items, allowMetered, phone)")) assertEquals(call, 1, worker.split(call).size - 1)
-        assertTrue(body("continueNow").contains("tap(app) { job(app).continueNow() }"))
-        assertTrue(body("retryFailed").contains("tap(app) { job(app).retryFailed() }"))
+        assertEquals(1, body("continueNow").split("tap(app) { job(app).continueNow() }").size - 1)
+        assertEquals(1, body("retryFailed").split("tap(app) { job(app).retryFailed() }").size - 1)
         assertTrue(worker.substring(worker.indexOf("fun begin(context"), worker.indexOf("fun continueNow(")).contains("restart(app) {"))
         val refresh = body("refresh")
         assertTrue("a queue nothing will run waits, paused by Android", refresh.contains("queue.pause(RestoreStatus.PAUSED_SYSTEM)"))
@@ -199,7 +201,7 @@ class RestoreWorkerTest {
         assertTrue(late > work.indexOf("RestoreGate.begin(runAttemptCount)") && late < work.indexOf("goForeground("))
         val gated = work.substring(late, work.indexOf("val notifier = RestoreNotifier(app)"))
         assertTrue(gated.contains("return ended { RestoreScheduler.pauseIfCurrent(app, generation, status) }"))
-        for (never in listOf("restore(", "RestoreWiring", "RestoreEngine", "job.", "setForeground")) assertFalse(never, gated.contains(never))
+        for (never in listOf("restore(", "RestoreWiring", "RestoreEngine", "job", "setForeground")) assertFalse(never, gated.contains(never))
         // The tap's time goes with every queued work, and nothing else.
         assertTrue(worker.contains(".setInputData(workDataOf(TAP_MS to tapMs, METERED to allowMetered))"))
     }
@@ -258,6 +260,7 @@ class RestoreWorkerTest {
     @Test
     fun clearRefusesWhenTheRunDidNotStopAndKeepsAQueueATapMadeMeanwhile() {
         val clear = body("clearNow")
+        assertEquals(1, clear.split("job(app).clear(phone())").size - 1)
         val forget = clear.indexOf("job(app).clear(phone())")
         assertTrue(clear.indexOf("if (!stopped) return false") in 0 until forget)
         val again = clear.indexOf("if (gen != generation) {")
@@ -277,7 +280,7 @@ class RestoreWorkerTest {
         assertTrue(gaveUp >= 0)
         val open = restart.indexOf('{', gaveUp)
         val branch = restart.substring(gaveUp, SourceScan.close(restart, open) + 1)
-        assertTrue(branch.contains("if (gen == generation) job(app).pause(RestoreStatus.PAUSED_SYSTEM)?.let { publish(it) }"))
+        assertEquals(1, branch.split("if (gen == generation) job(app).pause(RestoreStatus.PAUSED_SYSTEM)?.let { publish(it) }").size - 1)
         assertTrue("and it ends there", branch.trimEnd().removeSuffix("}").trimEnd().endsWith("return false"))
         assertTrue("nothing is changed or queued before", gaveUp < restart.indexOf("val q = change()") && gaveUp < restart.indexOf("enqueueUniqueWork"))
         // The worker: the same wait, then a pause, never an entry that would say a backup is going.

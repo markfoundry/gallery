@@ -138,14 +138,17 @@ class RestoreJob internal constructor(
     }
 
     /**
-     * [begin] for the stamp of now, over a session of its own that is closed before this returns. False: the destination cannot be read now, or a
-     * queue of it that has not ended is here.
+     * [begin] for the stamp of now, over a session of its own that is ended before this returns (its keys are wiped a moment after, on the
+     * session's close thread). False: the destination cannot be read now, or a queue of it that has not ended is here.
      */
     fun begin(items: List<Pair<String, Long>>, allowMetered: Boolean, phone: () -> PhoneSide): Boolean = within(CoroutineScope(Job())) { session ->
         session != null && begin(session, items, allowMetered, phone) != null
     }
 
-    /** One engine run over a read-only session that is closed when this returns (or [scope] ends first). Blocking. */
+    /**
+     * One engine run over a read-only session that is ended when this returns, or when [scope] ends first (its keys are wiped a moment after, on
+     * the session's close thread). Blocking.
+     */
     fun run(scope: CoroutineScope, stop: () -> RestoreStop?, onState: (RestoreState) -> Unit = {}, running: BackupRunning = BackupRunning.global): Run {
         var why: CloudWhy? = null
         return within(scope, { why = it }) { session ->
@@ -157,7 +160,7 @@ class RestoreJob internal constructor(
         }
     }
 
-    /** [block] over a session opened in a child of [scope] (null when it cannot be had, [cannot] told why), closed on every way out. */
+    /** [block] over a session opened in a child of [scope] (null when it cannot be had, [cannot] told why), ended on every way out. */
     private inline fun <T> within(scope: CoroutineScope, cannot: (CloudWhy?) -> Unit = {}, block: (RestoreSession?) -> T): T {
         val own = Job(scope.coroutineContext[Job])
         try {
