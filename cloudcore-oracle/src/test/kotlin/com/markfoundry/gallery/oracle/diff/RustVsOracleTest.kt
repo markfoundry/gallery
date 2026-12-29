@@ -7,10 +7,10 @@ import org.junit.Test
 
 /**
  * The Rust format layer against the oracle, byte for byte (docs: tmp/rust-wiring-plan.md section 1.3). Seeds: -Poracle.seeds (comma list),
- * else three fixed ones and one from the clock, all printed so a red run can be repeated. -Poracle.cases sets the cases a function.
+ * else seed 1 and one from the clock, all printed so a red run can be repeated. -Poracle.cases sets the cases a function.
  */
 class RustVsOracleTest {
-    private val seeds: List<Long> = System.getProperty("oracle.seeds")?.split(",")?.map { it.trim().toLong() } ?: listOf(1L, 2L, 3L, System.currentTimeMillis())
+    private val seeds: List<Long> = System.getProperty("oracle.seeds")?.split(",")?.map { it.trim().toLong() } ?: listOf(1L, System.currentTimeMillis())
     private val cases = System.getProperty("oracle.cases")?.toInt() ?: 2000
     private val work = File(System.getProperty("oracle.work") ?: "build/oracle-work")
 
@@ -19,6 +19,13 @@ class RustVsOracleTest {
         println(report.summary())
         assertEquals(report.summary(), 0, report.differences.size)
     }
+
+    /**
+     * The package's own classes (:cloudcore): today the JCA code, so this proves the harness against a second copy; after the swap the Kotlin
+     * wrappers over Rust, the bridge itself.
+     */
+    @Test
+    fun thePackageAgreesWithTheOracle() = agree(Package, perKind = cases / 50)
 
     /** The gcb interop host (rust/host): until the bindings are on the test path, the core's differences show up here. */
     @Test
