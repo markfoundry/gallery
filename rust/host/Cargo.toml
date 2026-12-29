@@ -10,5 +10,9 @@ publish.workspace = true
 name = "gcb"
 path = "src/main.rs"
 
+[features]
+# Lets a request carry its own salt (known-answer runs). The interop matrix builds with it: `--features fixed-salt --bin gcb`.
+fixed-salt = ["gcb-core/fixed-salt"]
+
 [dependencies]
-gcb-core = { workspace = true, features = ["os-random", "fixed-salt"] }
+gcb-core = { workspace = true, features = ["os-random"] }

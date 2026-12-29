@@ -1,9 +1,11 @@
 //! `gcb`: a host for the format crate, for the cross-port interop runs. It reads one JSON request on stdin (keys travel there,
 //! never in argv), does the file reads and writes the core does not do, and prints one JSON line. Keys are made by the caller.
 //!
-//! `{"op":"seal","kind":1-5,"ikm":b64,"id":hex64 | "name":hex32,"in":path,"out":path,"meta":text?,"salt":b64?}`
+//! `{"op":"seal","kind":1-5,"ikm":b64,"id":hex64 | "name":hex32,"in":path,"out":path,"meta":text?,"salt":b64?}` (`salt`: feature `fixed-salt`)
 //! `{"op":"open","kind":1-5,"ikm":b64 | "key":b64,"size":n?,"id"|"name","in":path,"out":path?}`
 //! `{"op":"sign","cases":[...]}` (header form, or presigned with `expires`), `{"op":"bench","mib":n}`
+//! A refusal is `{"ok":false,"error":"<Variant>(...)"}`; the exit code is always 0.
+//! Built for tools/vectors/check.sh with `cargo build --release --features fixed-salt --bin gcb` in rust/.
 
 use gcb_core::container::{self, Opener, Sealer};
 use gcb_core::format::{self, KIND_INDEX, KIND_ORIGINAL};
@@ -65,10 +67,13 @@ fn seal(v: &Value) -> Answer {
     let input = read(s(v, "in")?)?;
     let meta = opt(v, "meta").map(str::as_bytes);
     let mut sealer = match opt(v, "salt") {
+        #[cfg(feature = "fixed-salt")]
         Some(salt) => {
             let salt: [u8; 16] = b64::decode(salt).map_err(err)?.try_into().map_err(|_| "a salt is 16 bytes")?;
             Sealer::with_fixed_salt(&ikm, kind, &id, &salt, meta, Some(input.len() as u64))
         }
+        #[cfg(not(feature = "fixed-salt"))]
+        Some(_) => return Err("built without fixed-salt".into()),
         None => Sealer::fresh(&ikm, kind, &id, meta, Some(input.len() as u64)),
     }
     .map_err(err)?;
