@@ -3,6 +3,7 @@ package com.markfoundry.gallery.net
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 /**
@@ -102,6 +103,40 @@ class SigV4Test {
             val s = SigV4.sign(SigV4Vectors.signer(v, c), c.getString("region"), c.getString("method"), c.getString("path"), SigV4Vectors.pairs(c, "query"), headers, c.getString("payload"), c.getString("date"))
             assertEquals(c.getString("name"), c.getString("signedHeaders"), s.signedHeaders)
             assertEquals(c.getString("name"), c.getString("signature"), s.signature)
+        }
+    }
+
+    @Test
+    fun theThreeFieldsComeBackInOrderWithTheDateAndTheHashAsGiven() {
+        val s = SigV4.sign(credentials, "us-east-1", "GET", "/test.txt", emptyList(), mapOf("Host" to host), SigV4.EMPTY_SHA256, date)
+        assertEquals(listOf("x-amz-date", "x-amz-content-sha256", "Authorization"), s.headers.keys.toList())
+        assertEquals(date, s.headers["x-amz-date"])
+        assertEquals(SigV4.EMPTY_SHA256, s.headers["x-amz-content-sha256"])
+    }
+
+    /**
+     * Kotlin's reading of the request's text, kept over the Rust core: a header name lower-cased as Kotlin does it (Unicode, not ASCII only), a value
+     * trimmed of what `Char.isWhitespace` calls a space (U+001C to U+001F too), and a lone surrogate signed as the `?` that `toByteArray(UTF_8)` makes of it.
+     */
+    @Test
+    fun namesValuesAndALoneSurrogateAreSignedAsKotlinReadsThem() {
+        fun sig(path: String = "/b/k", query: List<Pair<String, String>> = emptyList(), headers: Map<String, String> = emptyMap()) =
+            SigV4.sign(credentials, "us-east-1", "PUT", path, query, mapOf("Host" to host) + headers, SigV4.EMPTY_SHA256, date)
+        val capital = sig(headers = mapOf("X-Amz-Meta-\u03a9" to "v"))
+        assertEquals(sig(headers = mapOf("x-amz-meta-\u03c9" to "v")).signature, capital.signature)
+        assertEquals("host;x-amz-content-sha256;x-amz-date;x-amz-meta-\u03c9", capital.signedHeaders)
+        assertEquals(sig(headers = mapOf("x-amz-meta-a" to "v")).signature, sig(headers = mapOf("x-amz-meta-a" to "\u001cv\u001f")).signature)
+        assertEquals(sig(path = "/b/?").signature, sig(path = "/b/\ud800").signature)
+        assertEquals(sig(query = listOf("p?" to "?")).signature, sig(query = listOf("p\udc00" to "\ud83d")).signature)
+        assertEquals(sig(headers = mapOf("x-amz-meta-a" to "?")).signature, sig(headers = mapOf("x-amz-meta-a" to "\ud800")).signature)
+    }
+
+    @Test
+    fun onlyS3IsSigned() {
+        try {
+            SigV4.sign(credentials, "us-east-1", "GET", "/", emptyList(), mapOf("Host" to host), SigV4.EMPTY_SHA256, date, "iam")
+            fail("another service was signed")
+        } catch (_: IllegalArgumentException) {
         }
     }
 

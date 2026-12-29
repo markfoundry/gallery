@@ -12,6 +12,10 @@ dependencies {
 
 tasks.withType<Test>().configureEach {
     dependsOn(":cloudcore-rust:hostLib", ":cloudcore-rust:jnaFromStudio")
+    // Studio's JNA classes on the test classpath. The app's tests need this in doFirst: the Android plugin drops the folder given to
+    // testRuntimeOnly above, and a classpath += made while configuring is overwritten by it too.
+    val jnaClasses = files(rustModule.dir("build/jna-studio"))
+    doFirst { classpath += jnaClasses }
     // The library the JVM loads: a changed one runs the tests again.
     inputs.file(rustModule.file("build/host/libgcb_ffi.dylib")).withPropertyName("rustHostLib")
     // INTERIM (D1): Studio's JNA native library, because the cached JNA jar has none for an arm64 Mac, and never a JNA found on the system.
