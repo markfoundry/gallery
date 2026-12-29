@@ -186,6 +186,13 @@ fn the_bucket_kotlin_wrote_is_joined_read_added_to_and_read_again() {
     let r = d.back_up(std::slice::from_ref(&added));
     assert_eq!((r.end, r.copied, r.failed), (BackupEnd::Complete, 1, 0));
     let added_id = d.id_of(&added);
+    // The run's state is pinned to Kotlin's stamp of this key and place, the one a restore's session reads under.
+    let stamp = gcb_core::keys::CloudKeys::new(&d.master()).stamp(&d.place().target_id());
+    let state = gcb_core::json::parse_bytes(&d.rig.keep.get(gcb_engine::backup::state::FILE).expect("the run's state")).unwrap();
+    assert_eq!(common::s4::text(&state, "stamp"), stamp);
+    let (session, reader) = d.repo.restore(d.host()).open().expect("a session");
+    reader.close();
+    assert_eq!(session.stamp, stamp);
     // Read again: Kotlin's rows and the new one.
     let (visit, rows) = d.visit();
     let now = ids(&rows);
