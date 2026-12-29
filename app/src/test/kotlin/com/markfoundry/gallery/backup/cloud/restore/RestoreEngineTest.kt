@@ -11,18 +11,19 @@ import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudUnavailable
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.CloudChunks
-import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.id
-import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.seal
+import com.markfoundry.gallery.backup.cloud.library.LibraryBucket
 import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
 import com.markfoundry.gallery.backup.cloud.library.LibraryKit
 import com.markfoundry.gallery.backup.cloud.library.LibraryRestoreList
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.ListUnreachable
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
-import com.markfoundry.gallery.backup.cloud.library.SegmentCache
+import com.markfoundry.gallery.backup.cloud.library.OriginalKit.id
+import com.markfoundry.gallery.backup.cloud.library.OriginalKit.seal
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
+import com.markfoundry.gallery.backup.cloud.library.SegmentCache
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.net.FakeS3Server.Fault
 import com.markfoundry.gallery.net.FakeS3Server.Stored
@@ -558,8 +559,8 @@ class RestoreEngineTest {
     fun theSavedListClearedWhileARestoreRunsPausesItAndKeepsTheHiddenRowNeverMissing() {
         val a = put(1, plain(500, 1))
         val b = put(2, plain(2 * c, 2))
-        LibraryKit.put(rig, LibraryKit.name(1), 1, listOf(a))
-        LibraryKit.put(rig, LibraryKit.name(2), 2, listOf(b))
+        LibraryBucket.put(rig, LibraryKit.name(1), 1, listOf(a))
+        LibraryBucket.put(rig, LibraryKit.name(2), 2, listOf(b))
         val root = File(tmp.newFolder(), SegmentCache.ROOT)
         fun list() = LibraryRestoreList(LibraryIndex(reader, SegmentCache(root, reader.stamp) { 1L shl 40 }), allowMetered = false)
         // b is part way: its hidden row is made, nothing synced yet.

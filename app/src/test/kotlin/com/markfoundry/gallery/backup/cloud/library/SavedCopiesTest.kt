@@ -2,8 +2,8 @@ package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudRig
-import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.id
-import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.seal
+import com.markfoundry.gallery.backup.cloud.library.OriginalKit.id
+import com.markfoundry.gallery.backup.cloud.library.OriginalKit.seal
 import com.markfoundry.gallery.net.FakeS3Server.Stored
 import java.io.ByteArrayOutputStream
 import java.io.File

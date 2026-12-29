@@ -23,7 +23,7 @@ class LibraryContentsTest {
 
     @Test
     fun everyHashIsTheOneTheIndexMergeOfVersionOneKeeps() {
-        LibraryKit.put(
+        LibraryBucket.put(
             rig, LibraryKit.name(1), 1,
             listOf(
                 e(1), e(2, sha = null), e(3, at = 5, sha = LibraryKit.sha("old 3")), e(4), e(5, sha = null, rebuilt = true),
@@ -31,7 +31,7 @@ class LibraryContentsTest {
                 e(6, name = "IMG_same.jpg"), e(7, name = "IMG_same.jpg"),
             ),
         )
-        LibraryKit.put(
+        LibraryBucket.put(
             rig, LibraryKit.name(2), 2,
             listOf(
                 // Written again for a file found again: no hash, which must not erase the one before.
@@ -43,8 +43,8 @@ class LibraryContentsTest {
             ),
         )
         // A segment another one replaces is not read: its hash never counts.
-        LibraryKit.put(rig, LibraryKit.name(3), 3, listOf(e(8)))
-        LibraryKit.put(rig, LibraryKit.name(4), 4, listOf(e(9)), replaces = listOf(3))
+        LibraryBucket.put(rig, LibraryKit.name(3), 3, listOf(e(8)))
+        LibraryBucket.put(rig, LibraryKit.name(4), 4, listOf(e(9)), replaces = listOf(3))
         val map = rig.contents().read()!!
         val merged = rig.index().read().entries.filter { it.sha256 != null }
         assertEquals("one map entry for each hashed entry of the bucket's merge, and no other", merged.size, map.size)
@@ -58,16 +58,16 @@ class LibraryContentsTest {
 
     @Test
     fun aSecondRunFetchesOnlyTheSegmentsThatAreNewAndEachReadClosesItsSession() {
-        for (k in 1..5) LibraryKit.put(rig, LibraryKit.name(k), k, listOf(e(k)))
+        for (k in 1..5) LibraryBucket.put(rig, LibraryKit.name(k), k, listOf(e(k)))
         assertEquals(5, rig.contents().read()!!.size)
-        assertEquals(5, LibraryKit.segmentGets(rig).size)
+        assertEquals(5, LibraryBucket.segmentGets(rig).size)
         rig.server.requests.clear()
         assertEquals(5, rig.contents().read()!!.size)
-        assertEquals("the saved copies answer", 0, LibraryKit.segmentGets(rig).size)
-        LibraryKit.put(rig, LibraryKit.name(6), 6, listOf(e(6)))
+        assertEquals("the saved copies answer", 0, LibraryBucket.segmentGets(rig).size)
+        LibraryBucket.put(rig, LibraryKit.name(6), 6, listOf(e(6)))
         rig.server.requests.clear()
         assertEquals(6, rig.contents().read()!!.size)
-        assertEquals(listOf("x/" + LibraryKit.name(6)), LibraryKit.segmentGets(rig).map { it.key })
+        assertEquals(listOf("x/" + LibraryKit.name(6)), LibraryBucket.segmentGets(rig).map { it.key })
         // The session is closed once it is read: nothing more can be asked through it.
         val reader = rig.reader()
         LibraryContents(reader, LibraryIndex(reader, rig.segmentCache(reader))).read()
@@ -76,7 +76,7 @@ class LibraryContentsTest {
 
     @Test
     fun aClosedSessionOrABucketThatRefusesGivesNoMap() {
-        LibraryKit.put(rig, LibraryKit.name(1), 1, listOf(e(1)))
+        LibraryBucket.put(rig, LibraryKit.name(1), 1, listOf(e(1)))
         val reader = rig.reader()
         reader.close()
         assertNull(LibraryContents(reader, LibraryIndex(reader, rig.segmentCache(reader))).read())

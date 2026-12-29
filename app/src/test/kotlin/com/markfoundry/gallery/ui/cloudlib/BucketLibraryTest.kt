@@ -10,6 +10,7 @@ import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.library.ChunkSourceException
 import com.markfoundry.gallery.backup.cloud.library.CloudOriginals
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
+import com.markfoundry.gallery.backup.cloud.library.LibraryBucket
 import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
 import com.markfoundry.gallery.backup.cloud.library.LibraryKit
 import com.markfoundry.gallery.backup.cloud.library.LibraryState
@@ -127,7 +128,7 @@ class BucketLibraryTest {
     /** [segments] segments of 3 files each; files 4 and 5 sit in a private folder. */
     private fun fill(segments: Int = 3) {
         for (k in 1..segments) {
-            LibraryKit.put(rig, LibraryKit.name(k), k, (0 until 3).map { j ->
+            LibraryBucket.put(rig, LibraryKit.name(k), k, (0 until 3).map { j ->
                 val n = (k - 1) * 3 + j + 1
                 LibraryKit.entry(n, folder = if (n in 4..5) "Private/" else "DCIM/Camera/")
             })
@@ -154,7 +155,7 @@ class BucketLibraryTest {
 
     private fun requests() = rig.server.requests.size
 
-    private fun writes() = LibraryKit.writes(rig)
+    private fun writes() = LibraryBucket.writes(rig)
 
     // ------------------------------------------------------------------------------------------------------------- state
 
@@ -584,15 +585,15 @@ class BucketLibraryTest {
         library.screenStarted()
         library.read(scope(), allowMetered = false)
         ready(settled(library))
-        val lists = LibraryKit.lists(rig).size
+        val lists = LibraryBucket.lists(rig).size
         library.read(scope(), allowMetered = false)
         Thread.sleep(200)
-        assertEquals(lists, LibraryKit.lists(rig).size)
+        assertEquals(lists, LibraryBucket.lists(rig).size)
         clock += BucketLibrary.RECHECK_MS + 1
         library.read(scope(), allowMetered = false)
         val end = System.currentTimeMillis() + 10_000
-        while (LibraryKit.lists(rig).size == lists && System.currentTimeMillis() < end) Thread.sleep(10)
-        assertEquals(lists + 1, LibraryKit.lists(rig).size)
+        while (LibraryBucket.lists(rig).size == lists && System.currentTimeMillis() < end) Thread.sleep(10)
+        assertEquals(lists + 1, LibraryBucket.lists(rig).size)
     }
 
     @Test
@@ -605,7 +606,7 @@ class BucketLibraryTest {
         library.read(scope(), allowMetered = false)
         ready(settled(library))
         runBlocking { assertTrue(library.thumbs.jpeg(LibraryKit.id(1), allowMetered = false) is ThumbResult.Jpeg) }
-        val gets = LibraryKit.segmentGets(rig).size
+        val gets = LibraryBucket.segmentGets(rig).size
         runBlocking { library.clearSaved() }
         assertEquals(LibraryState.Idle, library.state.value)
         assertEquals("the copies of what was opened go too", 1, parts.clearedCopies)
@@ -613,7 +614,7 @@ class BucketLibraryTest {
         assertTrue(File(dir, ThumbStore.DIR).walkTopDown().none { it.isFile })
         library.read(scope(), allowMetered = false)
         ready(settled(library))
-        assertEquals(gets + 3, LibraryKit.segmentGets(rig).size)
+        assertEquals(gets + 3, LibraryBucket.segmentGets(rig).size)
     }
 
     /** Review of 28 Dec, saved copies: with no session (the bucket cannot be used now) Clear saved copies clears the copies of what was opened too. */

@@ -5,11 +5,11 @@ import com.markfoundry.gallery.backup.MemoryLedger
 import com.markfoundry.gallery.backup.MemoryPhone
 import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudRepo
+import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudWhy
-import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.id
-import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.seal
+import com.markfoundry.gallery.backup.cloud.library.OriginalKit.id
+import com.markfoundry.gallery.backup.cloud.library.OriginalKit.seal
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.net.FakeS3Server.Fault
 import com.markfoundry.gallery.net.FakeS3Server.Stored

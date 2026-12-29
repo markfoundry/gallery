@@ -163,7 +163,7 @@ class CloudCachesTest {
         val rig = CloudRig(tmp.newFolder()).also { it.writeRepo() }
         try {
             val p = Random(3).nextBytes(3 * CloudChunks.CHUNK + 5)
-            rig.server.objects["o/" + id(1)] = Stored(CloudChunksTest.seal(rig.master, id(1), p), emptyMap())
+            rig.server.objects["o/" + id(1)] = Stored(OriginalKit.seal(rig.master, id(1), p), emptyMap())
             val online = rig.reader()
             val first = runBlocking { CloudCaches.originals(c, online) { p.size.toLong() }.photo(id(1), false) { _, _ -> } }
             assertArrayEquals(p, (first as OpenResult.InMemory).bytes)

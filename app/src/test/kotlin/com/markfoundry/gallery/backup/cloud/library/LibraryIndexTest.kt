@@ -54,12 +54,12 @@ class LibraryIndexTest {
 
     /** [segments] segments of [per] files each, numbered from [from]; the files of one segment are not in any other. */
     private fun fill(segments: Int, per: Int = 3, from: Int = 1) {
-        for (k in from until from + segments) LibraryKit.put(rig, LibraryKit.name(k), k, (0 until per).map { j -> LibraryKit.entry((k - 1) * per + j + 1) })
+        for (k in from until from + segments) LibraryBucket.put(rig, LibraryKit.name(k), k, (0 until per).map { j -> LibraryKit.entry((k - 1) * per + j + 1) })
     }
 
-    private fun gets() = LibraryKit.segmentGets(rig)
+    private fun gets() = LibraryBucket.segmentGets(rig)
 
-    private fun lists() = LibraryKit.lists(rig)
+    private fun lists() = LibraryBucket.lists(rig)
 
     private fun listedOnDisk(): Set<String> = File(root, "x").listFiles()?.map { it.name }?.toSet() ?: emptySet()
 
@@ -94,7 +94,7 @@ class LibraryIndexTest {
         val third = done(visit(index()))
         assertEquals(24, third.rows.size)
         assertEquals(setOf("x/" + LibraryKit.name(7), "x/" + LibraryKit.name(8)), gets().map { it.key }.toSet())
-        assertEquals(emptyList<Any>(), LibraryKit.writes(rig))
+        assertEquals(emptyList<Any>(), LibraryBucket.writes(rig))
     }
 
     @Test
@@ -103,7 +103,7 @@ class LibraryIndexTest {
         val idx = index()
         assertEquals(15, done(visit(idx)).rows.size)
         assertTrue(File(root, "x/" + LibraryKit.name(3)).exists())
-        LibraryKit.remove(rig, LibraryKit.name(3))
+        LibraryBucket.remove(rig, LibraryKit.name(3))
         rig.server.requests.clear()
         val again = done(visit(idx))
         assertEquals(12, again.rows.size)
@@ -119,18 +119,18 @@ class LibraryIndexTest {
         fill(3)
         val idx = index()
         done(visit(idx))
-        LibraryKit.put(rig, LibraryKit.name(2), 2, (100..105).map { LibraryKit.entry(it) })
+        LibraryBucket.put(rig, LibraryKit.name(2), 2, (100..105).map { LibraryKit.entry(it) })
         rig.server.requests.clear()
         val again = done(visit(idx))
         assertEquals(listOf("x/" + LibraryKit.name(2)), gets().map { it.key })
         assertEquals(3 + 6 + 3, again.rows.size)
-        assertArrayEquals("the new copy, as the bucket holds it", LibraryKit.bytesOf(rig, LibraryKit.name(2)), File(root, "x/" + LibraryKit.name(2)).readBytes())
+        assertArrayEquals("the new copy, as the bucket holds it", LibraryBucket.bytesOf(rig, LibraryKit.name(2)), File(root, "x/" + LibraryKit.name(2)).readBytes())
     }
 
     @Test
     fun aDamagedSegmentIsCountedKeptAsFetchedAndNotAskedForAgain() {
         fill(4)
-        val damaged = LibraryKit.bytesOf(rig, LibraryKit.name(2)).copyOf().also { it[it.size / 2] = (it[it.size / 2].toInt() xor 1).toByte() }
+        val damaged = LibraryBucket.bytesOf(rig, LibraryKit.name(2)).copyOf().also { it[it.size / 2] = (it[it.size / 2].toInt() xor 1).toByte() }
         rig.server.objects["x/" + LibraryKit.name(2)] = Stored(damaged, emptyMap())
         val idx = index()
         val first = done(visit(idx))
@@ -149,8 +149,8 @@ class LibraryIndexTest {
     fun aSegmentThatIsGoneWhenAskedForIsUnreadableAndAskedForAgainNextTime() {
         fill(3)
         val gone = LibraryKit.name(2)
-        val kept = LibraryKit.bytesOf(rig, gone)
-        rig.server.onRequest = { if (it.method == "GET" && it.key == "x/$gone") LibraryKit.remove(rig, gone) }
+        val kept = LibraryBucket.bytesOf(rig, gone)
+        rig.server.onRequest = { if (it.method == "GET" && it.key == "x/$gone") LibraryBucket.remove(rig, gone) }
         val idx = index()
         val first = done(visit(idx))
         assertEquals(6, first.rows.size)
@@ -195,7 +195,7 @@ class LibraryIndexTest {
         fill(4)
         done(visit(index()))
         // The bucket no longer lists segment 4, and its listing never ends (every page is the first one, with the same token).
-        LibraryKit.remove(rig, LibraryKit.name(4))
+        LibraryBucket.remove(rig, LibraryKit.name(4))
         for (n in 1..1001) rig.server.objects["x/stray%04d".format(n)] = Stored(ByteArray(10), emptyMap())
         rig.server.listGoesRound = true
         rig.server.requests.clear()
@@ -300,7 +300,7 @@ class LibraryIndexTest {
         assertEquals(4, v.health.unreadable)
         assertEquals("only names of a size a segment can have are asked for", 2 + possible, gets().size)
         // A segment saved before that the bucket now lists with such a size: the saved copy is of another object, and is not read for it.
-        LibraryKit.put(rig, LibraryKit.name(20), 20, listOf(LibraryKit.entry(60)))
+        LibraryBucket.put(rig, LibraryKit.name(20), 20, listOf(LibraryKit.entry(60)))
         assertEquals(7, done(visit(index())).rows.size)
         rig.server.objects["x/" + LibraryKit.name(20)] = Stored(ByteArray(17), emptyMap())
         val after = done(visit(index()))
@@ -334,7 +334,7 @@ class LibraryIndexTest {
         done(visit(index()))
         // Three new segments; one of them cannot be had now; segment 2 left the bucket.
         fill(3, from = 4)
-        LibraryKit.remove(rig, LibraryKit.name(2))
+        LibraryBucket.remove(rig, LibraryKit.name(2))
         rig.server.inject(times = 2, fault = Fault.Status(503)) { it.method == "GET" && it.key == "x/" + LibraryKit.name(5) }
         val failed = visit(index())
         val unreachable = failed as? LibraryIndex.Visit.Unreachable ?: throw AssertionError("not unreachable: ${failed.javaClass.simpleName}")
@@ -419,7 +419,7 @@ class LibraryIndexTest {
         val v = visit(index())
         assertEquals(CloudWhy.NOT_ALLOWED, (v as? LibraryIndex.Visit.Refused)?.why)
         assertTrue("no more than the ones in flight: ${gets().size}", gets().size <= 3 + LibraryIndex.LANES)
-        assertEquals(emptyList<Any>(), LibraryKit.writes(rig))
+        assertEquals(emptyList<Any>(), LibraryBucket.writes(rig))
         // Allowed again: the visit goes on from what is saved.
         rig.consent = true
         rig.server.onRequest = null
@@ -514,7 +514,7 @@ class LibraryIndexTest {
         rig.server.requests.clear()
         val again = visit(index()) as LibraryIndex.Visit.NeedsMetered
         assertEquals(12, again.saved!!.rows.size)
-        assertEquals("about what the list weighs: what is saved of it", LibraryKit.segments(rig).values.sumOf { it.size.toLong() }, again.estimateBytes)
+        assertEquals("about what the list weighs: what is saved of it", LibraryBucket.segments(rig).values.sumOf { it.size.toLong() }, again.estimateBytes)
         assertEquals(0, rig.server.requests.size)
     }
 
@@ -596,7 +596,7 @@ class LibraryIndexTest {
         assertEquals(12, rows.rows.size)
         val files = root.walkTopDown().filter { it.isFile }.toList()
         assertTrue(files.isNotEmpty())
-        for (f in files.filter { it.parentFile.name == "x" }) assertArrayEquals("${f.length()} bytes as the bucket holds them", LibraryKit.bytesOf(rig, f.name), f.readBytes())
+        for (f in files.filter { it.parentFile.name == "x" }) assertArrayEquals("${f.length()} bytes as the bucket holds them", LibraryBucket.bytesOf(rig, f.name), f.readBytes())
         for (f in files) {
             val text = String(f.readBytes(), Charsets.ISO_8859_1)
             for (marker in listOf("IMG_", "DCIM", "image/jpeg", "\"seg\"", "\"seq\"", "h256", "\"mod\"")) assertFalse("${f.name} holds $marker", marker in text)
@@ -621,8 +621,8 @@ class LibraryIndexTest {
         val a2 = LibraryKit.entry(2, name = "A.jpg", mod = 9, at = 2)
         val a3 = LibraryKit.entry(3, name = "A.jpg", mod = 7, at = 3)
         val b = LibraryKit.entry(4, name = "B.jpg", folder = "Pictures/", taken = 0)
-        LibraryKit.put(rig, LibraryKit.name(1), 1, listOf(a1, b))
-        LibraryKit.put(rig, LibraryKit.name(2), 2, listOf(a2, a3))
+        LibraryBucket.put(rig, LibraryKit.name(1), 1, listOf(a1, b))
+        LibraryBucket.put(rig, LibraryKit.name(2), 2, listOf(a2, a3))
         val idx = index()
         assertNull("nothing yet", runBlocking { idx.entry(a2.id) })
         val v = done(visit(idx))
@@ -641,7 +641,7 @@ class LibraryIndexTest {
 
     @Test
     fun theMarksTheListCarriesAreTheBackupChecksLostIdsTheMissingKeyObjectAndThePrivateFolders() {
-        LibraryKit.put(rig, LibraryKit.name(1), 1, listOf(LibraryKit.entry(1, folder = "Secret/"), LibraryKit.entry(2), LibraryKit.entry(3, name = "IMG_2.jpg", mod = 1)))
+        LibraryBucket.put(rig, LibraryKit.name(1), 1, listOf(LibraryKit.entry(1, folder = "Secret/"), LibraryKit.entry(2), LibraryKit.entry(3, name = "IMG_2.jpg", mod = 1)))
         rig.server.objects.remove("k")
         val lostIds = setOf(LibraryKit.id(2), LibraryKit.id(3), LibraryKit.id(50))
         val marked = rig.reader(lostIds = lostIds)
@@ -664,7 +664,7 @@ class LibraryIndexTest {
     @Test
     fun theRowsOfWhatHasArrivedAreHandedOutAtGrowingIntervalsWithTheirMarksAndTheEndIsTheWholeList() {
         // The first file of every segment is in a folder that is private now, the second is one the backup check found lost: a part of the list marks them as the whole does.
-        for (k in 1..48) LibraryKit.put(rig, LibraryKit.name(k), k, (0 until 3).map { j -> LibraryKit.entry((k - 1) * 3 + j + 1, folder = if (j == 0) "Secret/" else "DCIM/Camera/") })
+        for (k in 1..48) LibraryBucket.put(rig, LibraryKit.name(k), k, (0 until 3).map { j -> LibraryKit.entry((k - 1) * 3 + j + 1, folder = if (j == 0) "Secret/" else "DCIM/Camera/") })
         rig.server.onRequest = { if (it.method == "GET" && it.key.startsWith("x/")) Thread.sleep(15) }
         val secret = (1..48).map { LibraryKit.id((it - 1) * 3 + 1) }.toSet()
         val lost = (1..48).map { LibraryKit.id((it - 1) * 3 + 2) }.toSet()
@@ -716,7 +716,7 @@ class LibraryIndexTest {
         val per = 256
         val total = 100_000
         val count = (total + per - 1) / per
-        for (k in 1..count) LibraryKit.put(rig, LibraryKit.name(k), k, ((k - 1) * per until minOf(total, k * per)).map { LibraryKit.entry(it + 1, taken = 1_600_000_000_000L + it * 1000L) })
+        for (k in 1..count) LibraryBucket.put(rig, LibraryKit.name(k), k, ((k - 1) * per until minOf(total, k * per)).map { LibraryKit.entry(it + 1, taken = 1_600_000_000_000L + it * 1000L) })
         assertEquals(391, count)
         val idx = index()
         val started = System.nanoTime()

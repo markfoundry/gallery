@@ -115,7 +115,7 @@ class LibraryIndexPropertyTest {
 
     private fun load(b: Bucket) {
         rig.server.requests.clear()
-        LibraryKit.clearSegments(rig)
+        LibraryBucket.clearSegments(rig)
         for ((n, bytes) in b.segments) rig.server.objects["x/$n"] = Stored(bytes, emptyMap())
         for ((n, bytes) in b.strays) rig.server.objects["x/$n"] = Stored(bytes, emptyMap())
     }
@@ -166,7 +166,7 @@ class LibraryIndexPropertyTest {
             for (o in g.drop(1)) assertEquals("$at older entry", o, runBlocking { index.entry(o.id) })
         }
         // No server request wrote anything, and no stray was ever asked for.
-        assertEquals(emptyList<Any>(), LibraryKit.writes(rig))
+        assertEquals(emptyList<Any>(), LibraryBucket.writes(rig))
         val asked = rig.server.requests.filter { it.method == "GET" && it.key.startsWith("x/") }.map { it.key.removePrefix("x/") }.toSet()
         assertTrue("$where: a stray was fetched: ${asked.filter { it !in b.segments }}", asked.all { it in b.segments })
         // What is on the disk is what the bucket holds, sealed.

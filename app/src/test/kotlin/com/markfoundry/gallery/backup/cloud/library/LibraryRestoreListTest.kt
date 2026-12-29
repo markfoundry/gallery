@@ -39,7 +39,7 @@ class LibraryRestoreListTest {
     private fun index() = LibraryIndex(reader, SegmentCache(root, reader.stamp) { 1L shl 40 })
 
     private fun fill(segments: Int = 3) {
-        for (k in 1..segments) LibraryKit.put(rig, LibraryKit.name(k), k, (0 until 3).map { j -> LibraryKit.entry((k - 1) * 3 + j + 1) })
+        for (k in 1..segments) LibraryBucket.put(rig, LibraryKit.name(k), k, (0 until 3).map { j -> LibraryKit.entry((k - 1) * 3 + j + 1) })
     }
 
     private fun missingIsNotDecided(list: LibraryRestoreList, id: String) {
@@ -58,8 +58,8 @@ class LibraryRestoreListTest {
         val list = LibraryRestoreList(index(), allowMetered = false)
         assertEquals("IMG_4.jpg", list.entry(LibraryKit.id(4))!!.name)
         assertNull("not in a whole list: missing", list.entry(LibraryKit.id(99)))
-        assertEquals("the bucket's list is read once a run", 1, LibraryKit.lists(rig).size)
-        assertTrue(LibraryKit.writes(rig).isEmpty())
+        assertEquals("the bucket's list is read once a run", 1, LibraryBucket.lists(rig).size)
+        assertTrue(LibraryBucket.writes(rig).isEmpty())
     }
 
     @Test
@@ -170,8 +170,8 @@ class LibraryRestoreListTest {
     @Test
     fun withThePartOfTheNewestWriteOrOfTheHashGoneNoOlderOrHashlessEntryIsHandedOut() {
         // File 1: an older write with its hash in part 1, then a newer full write without one in part 2.
-        LibraryKit.put(rig, LibraryKit.name(1), 1, listOf(LibraryKit.entry(1, at = 1)))
-        LibraryKit.put(rig, LibraryKit.name(2), 2, listOf(LibraryKit.entry(1, name = "IMG_1 edited.jpg", at = 2, sha = null)))
+        LibraryBucket.put(rig, LibraryKit.name(1), 1, listOf(LibraryKit.entry(1, at = 1)))
+        LibraryBucket.put(rig, LibraryKit.name(2), 2, listOf(LibraryKit.entry(1, name = "IMG_1 edited.jpg", at = 2, sha = null)))
         val whole = LibraryRestoreList(index(), allowMetered = false).entry(LibraryKit.id(1))!!
         assertEquals("the newest write, with the hash of the older one", "IMG_1 edited.jpg" to LibraryKit.sha("h1"), whole.name to whole.sha256)
         for (gone in listOf(2, 1)) {
@@ -194,7 +194,7 @@ class LibraryRestoreListTest {
         // A part whose saved copy changed and no longer names the file (it opens, for its own name): nothing is handed out either.
         val changed = index()
         runBlocking { changed.visit(allowMetered = false) }
-        File(root, "x/" + LibraryKit.name(2)).writeBytes(LibraryKit.sealed(rig, LibraryKit.name(2), LibraryKit.plain(2, listOf(LibraryKit.entry(9)))))
+        File(root, "x/" + LibraryKit.name(2)).writeBytes(LibraryBucket.sealed(rig, LibraryKit.name(2), LibraryKit.plain(2, listOf(LibraryKit.entry(9)))))
         try {
             runBlocking { changed.entryOrThrow(LibraryKit.id(1)) }
             fail("a part that no longer names the file: nothing may be handed out")
