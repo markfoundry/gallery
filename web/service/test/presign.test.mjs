@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { encode, presignGet, urlSeconds, createPresigner } from '../src/presign.mjs';
+
+// The S3 documentation's example credentials, joined at run time so no key-shaped literal sits in the source.
+const akid = ['AKIA', 'IOSFODNN7', 'EXAMPLE'].join('');
+const sak = ['wJalrXUtnFEMI', '/K7MDENG/', 'bPxRfiCYEXAMPLEKEY'].join('');
+const at = (iso) => Date.parse(iso);
+
+test('reproduces the presigned URL of the S3 documentation exactly', () => {
+  const url = presignGet({
+    host: 'examplebucket.s3.amazonaws.com', path: '/test.txt', region: 'us-east-1', keyId: akid, secret: sak,
+    nowMs: at('2013-05-24T00:00:00Z'), expires: 86400,
+  });
+  assert.equal(url, 'https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256'
+    + '&X-Amz-Credential=' + akid + '%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z'
+    + '&X-Amz-Expires=86400&X-Amz-SignedHeaders=host'
+    + '&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404');
+});
+
+test('path style, a dotted bucket, an odd prefix: matches the independent Python computation (test/vectors.py)', () => {
+  const presign = createPresigner({
+    endpoint: 's3.us-west-004.backblazeb2.com', region: 'us-west-004', bucket: 'my.bucket', prefix: 'Mon Album!/été/',
+    getCredentials: () => ({ keyId: akid, secret: sak }),
+  });
+  const url = presign(`o/${'ab'.repeat(32)}`, at('2026-12-29T10:30:00Z'), 600);
+  assert.equal(url, 'https://s3.us-west-004.backblazeb2.com/my.bucket/Mon%20Album%21/%C3%A9t%C3%A9/o/'
+    + `${'ab'.repeat(32)}?X-Amz-Algorithm=AWS4-HMAC-SHA256`
+    + '&X-Amz-Credential=' + akid + '%2F20261229%2Fus-west-004%2Fs3%2Faws4_request&X-Amz-Date=20261229T103000Z'
+    + '&X-Amz-Expires=600&X-Amz-SignedHeaders=host'
+    + '&X-Amz-Signature=306d1ff167bab056803ee4a3c74ef6244e18d23c1728346e08594fab66caa65d');
+});
+
+test('the signature depends on every input', () => {
+  const base = { host: 'h.example', path: '/b/k', region: 'r1', keyId: akid, secret: sak, nowMs: at('2026-01-01T00:00:00Z'), expires: 60 };
+  const sig = (o) => presignGet({ ...base, ...o }).split('X-Amz-Signature=')[1];
+  const first = sig({});
+  for (const change of [
+    { host: 'i.example' }, { path: '/b/k2' }, { region: 'r2' }, { keyId: `${akid}x` }, { secret: `${sak}x` },
+    { nowMs: base.nowMs + 1000 }, { expires: 61 },
+  ]) assert.notEqual(sig(change), first, JSON.stringify(Object.keys(change)));
+});
+
+test('the encoding keeps only unreserved characters, and a slash in a path', () => {
+  assert.equal(encode("a b!'()*+~_-."), 'a%20b%21%27%28%29%2A%2B~_-.');
+  assert.equal(encode('a/b'), 'a%2Fb');
+  assert.equal(encode('a/b', true), 'a/b');
+  assert.equal(encode('€'), '%E2%82%AC');
+});
+
+test('a URL lives min(600 s, what the share has left rounded down), never under 1 s', () => {
+  const now = 1_800_000_000_000;
+  assert.equal(urlSeconds(0, now), 600);
+  assert.equal(urlSeconds(now + 3_600_000, now), 600);
+  assert.equal(urlSeconds(now + 600_000, now), 600);
+  assert.equal(urlSeconds(now + 599_999, now), 599);
+  assert.equal(urlSeconds(now + 10_500, now), 10);
+  assert.equal(urlSeconds(now + 1000, now), 1);
+  assert.equal(urlSeconds(now + 999, now), 1);
+  assert.equal(urlSeconds(now + 1, now), 1);
+});
+
+test('the presigner reads the credentials at each call, so a rotated key is used', () => {
+  let creds = { keyId: akid, secret: sak };
+  const presign = createPresigner({ endpoint: 'h.example', region: 'r', bucket: 'b', prefix: '', getCredentials: () => creds });
+  const a = presign('s/' + 'a'.repeat(32), 0, 60);
+  creds = { keyId: `${akid}2`, secret: sak };
+  assert.notEqual(presign('s/' + 'a'.repeat(32), 0, 60), a);
+  assert.ok(a.includes(`/b/s/${'a'.repeat(32)}?`));
+});
