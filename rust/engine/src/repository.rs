@@ -1,0 +1,123 @@
+//! Kotlin `Repository`, `Host` and `BucketDoors`: the package's front door (docs/PACKAGE_API.md). One `Repository` per
+//! destination; it hands out the facade objects (setup, backup target, library visit, restore job, share links), each a
+//! plain `Arc` object, `Send + Sync`, with interior state, so the ffi crate exports them as they are. Owned by S2; S3, S4
+//! and S5 fill the method that makes their object.
+#![allow(unused_variables, dead_code)]
+
+use crate::backup::engine::BackupResult;
+use crate::backup::target::BucketBackupTarget;
+use crate::bucket::gateway::AccessKeys;
+use crate::cancel::Cancel;
+use crate::destination::Destination;
+use crate::error::CloudWhy;
+use crate::library::visit::{LibraryHost, LibraryVisit};
+use crate::ports::{Clock, Consent, Door, Log, Rng, SecretWrap, Store, ThumbnailMaker};
+use crate::restore::job::RestoreJob;
+use crate::setup::caches::SavedCopies;
+use crate::share::links::ShareLinks;
+use std::sync::Arc;
+
+/// One new door per client, so a cancel closes only that client's calls; `None`: not a destination the host may reach.
+pub trait BucketDoors: Send + Sync {
+    fn open(&self, to: Destination, access: AccessKeys) -> Option<Arc<dyn Door>>;
+}
+
+/// Everything the package needs from the device: stores and ports, never a platform type.
+pub struct Host {
+    /// Not in a device backup: secrets, journal, state, saved list, restore queue, share files.
+    pub keep: Arc<dyn Store>,
+    /// May be cleared by the system: thumbnails, open originals, saved copies.
+    pub cache: Arc<dyn Store>,
+    pub wrap: Arc<dyn SecretWrap>,
+    pub doors: Arc<dyn BucketDoors>,
+    pub consent: Arc<dyn Consent>,
+    pub clock: Arc<dyn Clock>,
+    pub rng: Arc<dyn Rng>,
+    pub log: Arc<dyn Log>,
+}
+
+/// Kotlin `BackupOptions`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BackupOptions {
+    pub uploads: u32,
+    pub skip_duplicates: bool,
+}
+
+impl Default for BackupOptions {
+    fn default() -> BackupOptions {
+        BackupOptions { uploads: crate::backup::slots::DEFAULT_UPLOADS, skip_duplicates: true }
+    }
+}
+
+/// Kotlin `BackupParts`.
+pub struct BackupParts {
+    pub thumbnails: Arc<dyn ThumbnailMaker>,
+}
+
+pub struct Repository {
+    pub host: Arc<Host>,
+}
+
+impl Repository {
+    pub fn new(host: Arc<Host>) -> Arc<Repository> {
+        Arc::new(Repository { host })
+    }
+
+    /// The saved destination, if any.
+    pub fn destination(&self) -> Option<Destination> {
+        todo!("S2: Repository.destination")
+    }
+
+    /// Why a run cannot start now, without a request (consent, secrets, folder).
+    pub fn cannot_start(&self) -> Option<CloudWhy> {
+        todo!("S2: Repository.cannotStart")
+    }
+
+    /// The destination's stamp (the id caches and queues are tied to).
+    pub fn stamp(&self) -> Option<String> {
+        todo!("S2: Repository.stamp")
+    }
+
+    pub fn setup(&self) -> Arc<crate::setup::bucket_setup::BucketSetup> {
+        crate::setup::bucket_setup::BucketSetup::new(self.host.clone())
+    }
+
+    /// A backup target for one run, stopped by `cancel`.
+    pub fn backup_target(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Result<BucketBackupTarget, CloudWhy> {
+        todo!("S3: Repository.backupTarget")
+    }
+
+    /// One whole run: plan, uploads, endings (the worker's single call).
+    pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
+        todo!("S3: Repository run")
+    }
+
+    pub fn library(self: &Arc<Self>, parts: LibraryHost) -> Arc<LibraryVisit> {
+        LibraryVisit::new(self.clone(), parts)
+    }
+
+    pub fn restore(self: &Arc<Self>, parts: LibraryHost) -> Arc<RestoreJob> {
+        Arc::new(RestoreJob { repo: self.clone(), parts, cancel: Cancel::new() })
+    }
+
+    pub fn links(self: &Arc<Self>) -> Arc<ShareLinks> {
+        Arc::new(ShareLinks { repo: self.clone() })
+    }
+
+    pub fn saved_copies(&self) -> SavedCopies {
+        todo!("S2: Repository.savedCopies")
+    }
+
+    pub fn sweep_saved(&self, cap: u64) {
+        todo!("S2: Repository.sweepSaved")
+    }
+
+    pub fn clear_saved_copies(&self) {
+        todo!("S2: Repository.clearSavedCopies")
+    }
+
+    /// Forgets the keys on this phone (the bucket keeps the backup).
+    pub fn forget_keys(&self) {
+        todo!("S2: Repository.forgetKeys")
+    }
+}

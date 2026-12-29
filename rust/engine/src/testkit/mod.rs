@@ -1,0 +1,9 @@
+//! The shared fixtures (feature `testkit`, and every test of this crate): the in-memory bucket and in-memory host ports.
+//! Every stream's tests build on these, the way the Kotlin tests build on FakeS3Server, CloudRig and CoreKit. Owned by S1;
+//! a stream that needs a new switch adds it here in its own commit.
+
+mod fakes;
+mod mem_bucket;
+
+pub use fakes::{Allow, ManualClock, MemStore, SeqRng, VecLog};
+pub use mem_bucket::{Fault, MemBucket, MemDoor, Quirks, Seen, MIN_PART, http_date, watched};

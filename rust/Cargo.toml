@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["core", "host", "ffi", "bindgen", "wasm"]
-# A plain `cargo build` or `cargo test` here builds the format crate and the interop host (`--bin gcb`); the others by name.
-default-members = ["core", "host"]
+members = ["core", "engine", "host", "ffi", "bindgen", "wasm"]
+# A plain `cargo build` or `cargo test` here builds the format crate, the engine and the interop host (`--bin gcb`); the others by name.
+default-members = ["core", "engine", "host"]
 
 [workspace.package]
 version = "0.1.0"

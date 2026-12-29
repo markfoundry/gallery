@@ -1,0 +1,329 @@
+//! The in-memory bucket behaves as S3 and the Kotlin FakeS3Server do: every stream's tests rest on it.
+
+mod common;
+
+use gcb_core::hash::sha256_hex;
+use gcb_engine::cancel::Cancel;
+use gcb_engine::md5;
+use gcb_engine::ports::{Call, Door, Method, NetError};
+use gcb_engine::testkit::{Fault, MemBucket, MIN_PART};
+use std::sync::Arc;
+
+fn bucket() -> MemBucket {
+    MemBucket::new("s3.example.test", "photos-test")
+}
+
+fn put(key: &str, bytes: &[u8]) -> Call {
+    let mut c = Call::new(Method::Put, Some(key));
+    c.body = Some(bytes.to_vec());
+    c.payload_sha256 = sha256_hex(bytes);
+    c
+}
+
+fn get(key: &str) -> Call {
+    Call::new(Method::Get, Some(key))
+}
+
+fn ranged(key: &str, range: &str) -> Call {
+    let mut c = get(key);
+    c.headers.push(("Range".to_owned(), range.to_owned()));
+    c
+}
+
+fn list(prefix: &str, max: usize, after: Option<&str>) -> Call {
+    let mut c = Call::new(Method::Get, None);
+    c.query = vec![("list-type".to_owned(), "2".to_owned()), ("prefix".to_owned(), prefix.to_owned()), ("max-keys".to_owned(), max.to_string())];
+    if let Some(a) = after {
+        c.query.push(("continuation-token".to_owned(), a.to_owned()));
+    }
+    c
+}
+
+/// Every `<Key>` of a listing page and its continuation, read the plain way.
+fn keys_of(xml: &[u8]) -> (Vec<String>, Option<String>) {
+    let text = String::from_utf8(xml.to_vec()).unwrap();
+    let keys = text.split("<Key>").skip(1).map(|r| r.split("</Key>").next().unwrap().replace("&amp;", "&").replace("&lt;", "<")).collect();
+    let next = text.split("<NextContinuationToken>").nth(1).map(|r| r.split('<').next().unwrap().to_owned());
+    (keys, next)
+}
+
+#[test]
+fn put_then_get_and_head_with_an_md5_etag() {
+    let b = bucket();
+    let d = b.door();
+    let r = d.send(put("o/ab", b"hello")).unwrap();
+    assert_eq!(r.status, 200);
+    assert_eq!(r.header("etag"), Some(md5::etag(b"hello").as_str()));
+    let g = d.send(get("o/ab")).unwrap();
+    assert_eq!((g.status, g.body.as_slice()), (200, &b"hello"[..]));
+    let h = d.send(Call::new(Method::Head, Some("o/ab"))).unwrap();
+    assert_eq!((h.status, h.header("content-length"), h.body.len()), (200, Some("5"), 0));
+    assert!(g.header("Date").unwrap().ends_with(" GMT"));
+}
+
+#[test]
+fn a_missing_key_is_404_with_no_such_key_but_a_head_has_no_text() {
+    let b = bucket();
+    let d = b.door();
+    let g = d.send(get("nope")).unwrap();
+    assert_eq!(g.status, 404);
+    assert!(String::from_utf8_lossy(&g.error_body).contains("<Code>NoSuchKey</Code>"));
+    let h = d.send(Call::new(Method::Head, Some("nope"))).unwrap();
+    assert_eq!((h.status, h.error_body.len()), (404, 0));
+}
+
+#[test]
+fn a_body_whose_hash_is_not_the_signed_one_is_refused() {
+    let b = bucket();
+    let mut c = put("x", b"abc");
+    c.payload_sha256 = sha256_hex(b"abd");
+    let r = b.door().send(c).unwrap();
+    assert_eq!(r.status, 400);
+    assert!(b.get("x").is_none());
+}
+
+#[test]
+fn ranges_answer_206_with_content_range_and_416_past_the_end() {
+    let b = bucket();
+    b.put("v", b"0123456789");
+    let d = b.door();
+    let r = d.send(ranged("v", "bytes=2-5")).unwrap();
+    assert_eq!((r.status, r.body.as_slice(), r.header("content-range")), (206, &b"2345"[..], Some("bytes 2-5/10")));
+    let open = d.send(ranged("v", "bytes=7-")).unwrap();
+    assert_eq!((open.body.as_slice(), open.header("content-range")), (&b"789"[..], Some("bytes 7-9/10")));
+    let past_end = d.send(ranged("v", "bytes=8-100")).unwrap();
+    assert_eq!((past_end.status, past_end.header("content-range")), (206, Some("bytes 8-9/10")));
+    let suffix = d.send(ranged("v", "bytes=-3")).unwrap();
+    assert_eq!(suffix.body, b"789");
+    let none = d.send(ranged("v", "bytes=10-")).unwrap();
+    assert_eq!((none.status, none.header("content-range")), (416, Some("bytes */10")));
+    b.quirks(|q| q.ignores_range = true);
+    let whole = d.send(ranged("v", "bytes=2-5")).unwrap();
+    assert_eq!((whole.status, whole.body.len(), whole.header("content-range")), (200, 10, None));
+}
+
+#[test]
+fn listing_is_ascending_utf8_with_continuation_and_prefix() {
+    let b = bucket();
+    // U+FFFD sorts before U+10000 in UTF-8 (and after it in UTF-16): S3 lists by bytes.
+    for k in ["o/b", "o/a", "o/\u{10000}", "o/\u{fffd}", "o/a&b", "x/1", "o/"] {
+        b.put(k, k.as_bytes());
+    }
+    let d = b.door();
+    let mut seen = Vec::new();
+    let mut after: Option<String> = None;
+    let mut pages = 0;
+    loop {
+        let r = d.send(list("o/", 2, after.as_deref())).unwrap();
+        let (keys, next) = keys_of(&r.body);
+        assert!(keys.len() <= 2);
+        seen.extend(keys);
+        pages += 1;
+        match next {
+            Some(n) => after = Some(n),
+            None => break,
+        }
+    }
+    assert_eq!(seen, ["o/", "o/a", "o/a&b", "o/b", "o/\u{fffd}", "o/\u{10000}"]);
+    assert_eq!(pages, 3);
+    let mut sorted = seen.clone();
+    sorted.sort();
+    assert_eq!(seen, sorted, "Rust's str order is UTF-8 byte order");
+}
+
+#[test]
+fn a_listing_page_size_quirk_overrides_max_keys() {
+    let b = bucket();
+    for i in 0..5 {
+        b.put(&format!("k{i}"), b"x");
+    }
+    b.quirks(|q| q.list_page_size = Some(1));
+    let r = b.door().send(list("", 1000, None)).unwrap();
+    let (keys, next) = keys_of(&r.body);
+    assert_eq!((keys.len(), next.is_some()), (1, true));
+}
+
+#[test]
+fn delete_removes_and_a_versioned_bucket_hides_instead() {
+    let b = bucket();
+    b.put("k", b"1");
+    assert_eq!(b.door().send(Call::new(Method::Delete, Some("k"))).unwrap().status, 204);
+    assert_eq!((b.get("k"), b.versions("k")), (None, 0));
+
+    let v = MemBucket::versioned("h.test", "b-test");
+    let d = v.door();
+    d.send(put("k", b"1")).unwrap();
+    d.send(put("k", b"2")).unwrap();
+    d.send(Call::new(Method::Delete, Some("k"))).unwrap();
+    assert_eq!(v.versions("k"), 3, "two versions and a delete marker stay");
+    assert_eq!(d.send(get("k")).unwrap().status, 404);
+    assert!(keys_of(&d.send(list("", 1000, None)).unwrap().body).0.is_empty());
+    assert!(v.dump().is_empty());
+}
+
+#[test]
+fn injected_faults_answer_in_place_of_the_bucket_and_are_counted() {
+    let b = bucket();
+    b.put("k", b"x");
+    b.inject(2, Fault::status(503, "SlowDown"), |s| s.method == Method::Get);
+    let d = b.door();
+    let r = d.send(get("k")).unwrap();
+    assert_eq!(r.status, 503);
+    assert!(String::from_utf8_lossy(&r.error_body).contains("SlowDown"));
+    assert_eq!(d.send(get("k")).unwrap().status, 503);
+    assert_eq!(d.send(get("k")).unwrap().status, 200);
+    b.inject(1, Fault::Status { code: 301, error_code: None, headers: vec![] }, |_| true);
+    assert_eq!(d.send(get("k")).unwrap_err(), NetError::HttpStatus { code: 301 });
+    b.inject(1, Fault::Drop, |_| true);
+    assert_eq!(d.send(get("k")).unwrap_err(), NetError::Unreachable);
+    assert_eq!(b.count(Method::Get, "k"), 5);
+}
+
+#[test]
+fn consent_off_refuses_before_the_bucket_sees_the_call() {
+    let b = bucket();
+    b.set_allowed(false);
+    assert_eq!(b.door().send(get("k")).unwrap_err(), NetError::ConsentRequired);
+    assert!(b.requests().is_empty());
+    b.set_allowed(true);
+    assert_eq!(b.door().send(get("k")).unwrap().status, 404);
+}
+
+#[test]
+fn a_cancel_ends_a_slow_call_and_refuses_the_next_but_not_another_door() {
+    let b = bucket();
+    b.put("k", b"x");
+    b.inject(1, Fault::Slow { ms: 10_000 }, |_| true);
+    let cancel = Cancel::new();
+    let d = b.door();
+    cancel.watch(d.clone());
+    let started = std::time::Instant::now();
+    std::thread::scope(|s| {
+        let call = s.spawn(|| d.send(get("k")));
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        cancel.cancel();
+        assert_eq!(call.join().unwrap().unwrap_err(), NetError::Stopped);
+    });
+    assert!(started.elapsed().as_secs() < 5);
+    assert_eq!(d.send(get("k")).unwrap_err(), NetError::Stopped);
+    assert_eq!(b.door().send(get("k")).unwrap().status, 200);
+    let late = b.door();
+    cancel.watch(late.clone());
+    assert_eq!(late.send(get("k")).unwrap_err(), NetError::Stopped, "a door watched after the stop is cancelled at once");
+}
+
+#[test]
+fn parallel_calls_are_counted_at_once() {
+    let b = bucket();
+    b.inject(4, Fault::Slow { ms: 50 }, |_| true);
+    let d: Arc<dyn Door> = b.door();
+    std::thread::scope(|s| {
+        for i in 0..4 {
+            let d = d.clone();
+            s.spawn(move || d.send(put(&format!("p{i}"), b"x")).unwrap());
+        }
+    });
+    assert_eq!(b.keys().len(), 4);
+    assert!(b.most_at_once() >= 2, "the slow calls overlapped");
+}
+
+#[test]
+fn a_skewed_phone_clock_is_refused_with_the_right_date_until_adjusted() {
+    let b = bucket();
+    b.quirks(|q| q.max_skew_ms = Some(15 * 60_000));
+    b.set_phone_skew_ms(-3_600_000);
+    let d = b.door();
+    let r = d.send(get("k")).unwrap();
+    assert_eq!(r.status, 403);
+    assert!(String::from_utf8_lossy(&r.error_body).contains("RequestTimeTooSkewed"));
+    d.adjust_clock(b.now_ms());
+    assert_eq!(d.now_ms(), b.now_ms());
+    assert_eq!(d.send(get("k")).unwrap().status, 404);
+}
+
+fn param_call(method: Method, key: &str, query: &[(&str, &str)], body: Option<Vec<u8>>) -> Call {
+    let mut c = Call::new(method, Some(key));
+    c.query = query.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    if let Some(b) = body {
+        c.payload_sha256 = sha256_hex(&b);
+        c.body = Some(b);
+    }
+    c
+}
+
+fn field(xml: &[u8], name: &str) -> String {
+    let t = String::from_utf8_lossy(xml);
+    t.split(&format!("<{name}>")).nth(1).unwrap().split('<').next().unwrap().to_owned()
+}
+
+#[test]
+fn multipart_needs_two_parts_the_answered_etags_and_5_mb_but_the_last() {
+    let b = bucket();
+    let d = b.door();
+    let id = field(&d.send(param_call(Method::Post, "big", &[("uploads", "")], None)).unwrap().body, "UploadId");
+    let one = vec![1u8; MIN_PART];
+    let two = vec![2u8; 10];
+    let e1 = d.send(param_call(Method::Put, "big", &[("partNumber", "1"), ("uploadId", &id)], Some(one.clone()))).unwrap().header("etag").unwrap().to_owned();
+    let e2 = d.send(param_call(Method::Put, "big", &[("partNumber", "2"), ("uploadId", &id)], Some(two.clone()))).unwrap().header("etag").unwrap().to_owned();
+    let listed = d.send(param_call(Method::Get, "big", &[("uploadId", &id)], None)).unwrap();
+    assert_eq!(String::from_utf8_lossy(&listed.body).matches("<Part>").count(), 2);
+    let uploads = d.send({
+        let mut c = Call::new(Method::Get, None);
+        c.query = vec![("uploads".to_owned(), String::new())];
+        c
+    });
+    assert!(String::from_utf8_lossy(&uploads.unwrap().body).contains(&id));
+    let doc = |a: &str, b: &str| format!("<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>{a}</ETag></Part><Part><PartNumber>2</PartNumber><ETag>{b}</ETag></Part></CompleteMultipartUpload>").into_bytes();
+    let wrong = d.send(param_call(Method::Post, "big", &[("uploadId", &id)], Some(doc(&e2, &e2)))).unwrap();
+    assert_eq!(wrong.status, 400);
+    let ok = d.send(param_call(Method::Post, "big", &[("uploadId", &id)], Some(doc(&e1, &e2)))).unwrap();
+    assert_eq!(ok.status, 200);
+    assert_eq!(b.get("big").unwrap(), [one, two].concat());
+    assert_eq!(b.open_uploads(), 0);
+
+    let small = field(&d.send(param_call(Method::Post, "s", &[("uploads", "")], None)).unwrap().body, "UploadId");
+    let s1 = d.send(param_call(Method::Put, "s", &[("partNumber", "1"), ("uploadId", &small)], Some(vec![0; 10]))).unwrap().header("etag").unwrap().to_owned();
+    let s2 = d.send(param_call(Method::Put, "s", &[("partNumber", "2"), ("uploadId", &small)], Some(vec![0; 10]))).unwrap().header("etag").unwrap().to_owned();
+    let r = d.send(param_call(Method::Post, "s", &[("uploadId", &small)], Some(doc(&s1, &s2)))).unwrap();
+    assert!(String::from_utf8_lossy(&r.error_body).contains("EntityTooSmall"));
+    assert_eq!(d.send(param_call(Method::Delete, "s", &[("uploadId", &small)], None)).unwrap().status, 204);
+    assert_eq!(b.open_uploads(), 0);
+}
+
+#[test]
+fn bad_writes_store_or_answer_what_was_not_sent() {
+    let b = bucket();
+    let d = b.door();
+    b.quirks(|q| q.wrong_etags = 1);
+    let r = d.send(put("a", b"abc")).unwrap();
+    assert_ne!(r.header("etag"), Some(md5::etag(b"abc").as_str()));
+    assert_eq!(b.get("a").unwrap(), b"abc");
+    b.quirks(|q| q.flips_bit = 1);
+    let r = d.send(put("b", b"abc")).unwrap();
+    assert_ne!(b.get("b").unwrap(), b"abc");
+    assert_eq!(r.header("etag"), Some(md5::etag(&b.get("b").unwrap()).as_str()));
+    b.quirks(|q| q.stores_wrong = 1);
+    d.send(put("c", b"abc")).unwrap();
+    assert_eq!(b.get("c").unwrap().len(), 4);
+    d.send(put("c", b"abc")).unwrap();
+    assert_eq!(b.get("c").unwrap(), b"abc", "only the next write is bad");
+}
+
+#[test]
+fn a_bucket_goes_to_a_directory_and_back() {
+    let b = bucket();
+    b.put("repo.json", b"{}");
+    b.put("o/aa/bb", b"sealed");
+    b.put("x/0001", b"segment");
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("bucket-dir-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    assert_eq!(common::bucket_dir::dump(&b, &root).unwrap(), 3);
+    let again = bucket();
+    assert_eq!(common::bucket_dir::load(&again, &root).unwrap(), 3);
+    assert_eq!(again.dump(), b.dump());
+    std::fs::remove_dir_all(&root).unwrap();
+    let bad = bucket();
+    bad.put("o/../k", b"x");
+    assert!(common::bucket_dir::dump(&bad, &root).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}

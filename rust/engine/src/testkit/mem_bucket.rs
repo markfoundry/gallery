@@ -1,0 +1,678 @@
+//! An S3 bucket in memory with the semantics of the Kotlin `FakeS3Server` (cloudcore-jdk testFixtures), as a `Door`:
+//! PUT, GET with `Range` (206 and `Content-Range`, 416), HEAD, ListObjectsV2 with continuation in ascending UTF-8 byte
+//! order, DELETE by name, multipart (create, part, list parts, complete, abort, list uploads), `x-amz-meta-*`, an optional
+//! versioned mode where a delete hides instead of removing, injected faults, request counting and a consent switch.
+//! It does not verify signatures (that is the gateway's test, over a `Transport`): a call arrives as the engine built it.
+
+use crate::cancel::Cancel;
+use crate::md5;
+use crate::ports::{Call, Door, Method, NetError, Response};
+use gcb_core::hash::sha256_hex;
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+/// A part but the last is at least 5 MB (Backblaze and S3).
+pub const MIN_PART: usize = 5_000_000;
+
+/// A request as the bucket saw it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    pub method: Method,
+    /// The object key, or "" for a bucket-level call.
+    pub key: String,
+    pub query: Vec<(String, String)>,
+    pub headers: Vec<(String, String)>,
+    pub body_len: usize,
+}
+
+impl Seen {
+    pub fn param(&self, name: &str) -> Option<&str> {
+        self.query.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.query.iter().any(|(k, _)| k == name)
+    }
+
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+}
+
+/// What an injected rule does instead of answering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fault {
+    /// Answer `code` with an S3 error body carrying `error_code` (none when `None`) and `headers`. A 3xx is a door's
+    /// `Err(HttpStatus)`, as a real door never follows a redirect.
+    Status { code: u16, error_code: Option<String>, headers: Vec<(String, String)> },
+    /// The connection breaks without an answer: `Err(Unreachable)`.
+    Drop,
+    /// Waits `ms`, then answers normally; a cancel ends the wait with `Err(Stopped)`.
+    Slow { ms: u64 },
+}
+
+impl Fault {
+    pub fn status(code: u16, error_code: &str) -> Fault {
+        Fault::Status { code, error_code: Some(error_code.to_owned()), headers: Vec::new() }
+    }
+}
+
+type Matcher = Box<dyn Fn(&Seen) -> bool + Send + Sync>;
+
+struct Rule {
+    matches: Matcher,
+    times: usize,
+    fault: Fault,
+}
+
+/// How this bucket departs from a plain one; set through `MemBucket::quirks`.
+#[derive(Debug, Clone, Default)]
+pub struct Quirks {
+    /// A `Range` header is ignored: the whole object comes back with 200.
+    pub ignores_range: bool,
+    /// Every listing page holds this many entries, whatever `max-keys` says.
+    pub list_page_size: Option<usize>,
+    /// Every page answers as the first one with the same continuation (a listing that never ends).
+    pub list_goes_round: bool,
+    /// The next this many plain PUTs and parts answer an ETag that is not the MD5 (the bytes are stored right).
+    pub wrong_etags: usize,
+    /// The next this many plain PUTs and parts store one byte more than was sent and answer its ETag.
+    pub stores_wrong: usize,
+    /// The next this many plain PUTs and parts store the bytes with one bit flipped and answer the ETag of that.
+    pub flips_bit: usize,
+    /// Headers every write answers (a bucket that encrypts with a key of its own).
+    pub encryption_headers: Vec<(String, String)>,
+    /// A signing time further than this from the bucket's is refused with 403 (`skew_code`) and the right `Date`.
+    pub max_skew_ms: Option<i64>,
+    pub skew_code: Option<String>,
+    /// Every call is refused as a key that may not use this bucket (403 `InvalidAccessKeyId`).
+    pub refuses_key: bool,
+    /// The bucket does not exist (404 `NoSuchBucket`).
+    pub no_bucket: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Object {
+    bytes: Vec<u8>,
+    meta: Vec<(String, String)>,
+}
+
+#[derive(Debug, Default)]
+struct Upload {
+    key: String,
+    initiated_ms: i64,
+    meta: Vec<(String, String)>,
+    parts: BTreeMap<u32, (Vec<u8>, String)>,
+}
+
+#[derive(Default)]
+struct State {
+    /// Every version of a key, oldest first; `None` is a delete marker. Unversioned keys hold one live version.
+    objects: BTreeMap<String, Vec<Option<Object>>>,
+    uploads: BTreeMap<String, Upload>,
+    next_upload: u64,
+    seen: Vec<Seen>,
+    rules: Vec<Rule>,
+    quirks: Quirks,
+}
+
+struct Shared {
+    host: String,
+    bucket: String,
+    versioned: bool,
+    allowed: AtomicBool,
+    /// The bucket's own time.
+    now_ms: AtomicI64,
+    /// How far the phone's clock is off the bucket's.
+    phone_skew_ms: AtomicI64,
+    answering: AtomicUsize,
+    most_at_once: AtomicUsize,
+    state: Mutex<State>,
+}
+
+/// The bucket. Clone it freely (one shared bucket); `door()` gives each client its own door, as `BucketDoors` does.
+#[derive(Clone)]
+pub struct MemBucket {
+    shared: Arc<Shared>,
+}
+
+/// One client's way to a `MemBucket`: its own cancel and its own clock adjustment.
+pub struct MemDoor {
+    shared: Arc<Shared>,
+    cancelled: AtomicBool,
+    offset_ms: AtomicI64,
+}
+
+impl MemBucket {
+    pub fn new(host: &str, bucket: &str) -> MemBucket {
+        MemBucket::build(host, bucket, false)
+    }
+
+    /// A bucket with versioning on: a delete adds a marker and the older bytes stay (hidden from GET, HEAD and listing).
+    pub fn versioned(host: &str, bucket: &str) -> MemBucket {
+        MemBucket::build(host, bucket, true)
+    }
+
+    fn build(host: &str, bucket: &str, versioned: bool) -> MemBucket {
+        MemBucket {
+            shared: Arc::new(Shared {
+                host: host.to_owned(),
+                bucket: bucket.to_owned(),
+                versioned,
+                allowed: AtomicBool::new(true),
+                now_ms: AtomicI64::new(1_700_000_000_000),
+                phone_skew_ms: AtomicI64::new(0),
+                answering: AtomicUsize::new(0),
+                most_at_once: AtomicUsize::new(0),
+                state: Mutex::new(State { next_upload: 1, ..State::default() }),
+            }),
+        }
+    }
+
+    pub fn door(&self) -> Arc<MemDoor> {
+        Arc::new(MemDoor { shared: self.shared.clone(), cancelled: AtomicBool::new(false), offset_ms: AtomicI64::new(0) })
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.shared.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The consent switch: off, every door refuses before the call reaches the bucket (and it is not counted).
+    pub fn set_allowed(&self, allowed: bool) {
+        self.shared.allowed.store(allowed, Ordering::SeqCst);
+    }
+
+    pub fn set_now_ms(&self, ms: i64) {
+        self.shared.now_ms.store(ms, Ordering::SeqCst);
+    }
+
+    pub fn now_ms(&self) -> i64 {
+        self.shared.now_ms.load(Ordering::SeqCst)
+    }
+
+    /// The phone's clock is this far off the bucket's (a door signs with it until `adjust_clock`).
+    pub fn set_phone_skew_ms(&self, ms: i64) {
+        self.shared.phone_skew_ms.store(ms, Ordering::SeqCst);
+    }
+
+    pub fn quirks(&self, change: impl FnOnce(&mut Quirks)) {
+        change(&mut self.state().quirks);
+    }
+
+    /// The next `times` calls that match get `fault` instead of an answer.
+    pub fn inject(&self, times: usize, fault: Fault, matches: impl Fn(&Seen) -> bool + Send + Sync + 'static) {
+        self.state().rules.push(Rule { matches: Box::new(matches), times, fault });
+    }
+
+    /// Every call that reached the bucket, in order.
+    pub fn requests(&self) -> Vec<Seen> {
+        self.state().seen.clone()
+    }
+
+    /// The calls of `method` whose key starts with `key_start`.
+    pub fn count(&self, method: Method, key_start: &str) -> usize {
+        self.state().seen.iter().filter(|s| s.method == method && s.key.starts_with(key_start)).count()
+    }
+
+    pub fn clear_requests(&self) {
+        self.state().seen.clear();
+    }
+
+    /// The most calls the bucket was answering at one time.
+    pub fn most_at_once(&self) -> usize {
+        self.shared.most_at_once.load(Ordering::SeqCst)
+    }
+
+    /// The live bytes of `key`.
+    pub fn get(&self, key: &str) -> Option<Vec<u8>> {
+        live(&self.state().objects, key).map(|o| o.bytes.clone())
+    }
+
+    /// Stores `bytes` at `key` without a request (a bucket a test or another app filled).
+    pub fn put(&self, key: &str, bytes: &[u8]) {
+        let versioned = self.shared.versioned;
+        store(&mut self.state().objects, versioned, key, Object { bytes: bytes.to_vec(), meta: Vec::new() });
+    }
+
+    pub fn remove(&self, key: &str) {
+        self.state().objects.remove(key);
+    }
+
+    /// Every live key in listing order.
+    pub fn keys(&self) -> Vec<String> {
+        let state = self.state();
+        state.objects.keys().filter(|k| live(&state.objects, k).is_some()).cloned().collect()
+    }
+
+    /// How many versions `key` has, delete markers included (versioned mode).
+    pub fn versions(&self, key: &str) -> usize {
+        self.state().objects.get(key).map_or(0, Vec::len)
+    }
+
+    /// The multipart uploads not completed or aborted.
+    pub fn open_uploads(&self) -> usize {
+        self.state().uploads.len()
+    }
+
+    /// Fills the bucket with `objects` (key, bytes): the interop check loads a bucket Kotlin wrote.
+    pub fn load(&self, objects: impl IntoIterator<Item = (String, Vec<u8>)>) {
+        for (key, bytes) in objects {
+            self.put(&key, &bytes);
+        }
+    }
+
+    /// Every live object (key, bytes) in listing order, for the interop check to hand to Kotlin.
+    pub fn dump(&self) -> Vec<(String, Vec<u8>)> {
+        let state = self.state();
+        state.objects.keys().filter_map(|k| live(&state.objects, k).map(|o| (k.clone(), o.bytes.clone()))).collect()
+    }
+}
+
+fn live<'a>(objects: &'a BTreeMap<String, Vec<Option<Object>>>, key: &str) -> Option<&'a Object> {
+    objects.get(key).and_then(|v| v.last()).and_then(Option::as_ref)
+}
+
+fn store(objects: &mut BTreeMap<String, Vec<Option<Object>>>, versioned: bool, key: &str, object: Object) {
+    let versions = objects.entry(key.to_owned()).or_default();
+    if !versioned {
+        versions.clear();
+    }
+    versions.push(Some(object));
+}
+
+impl Door for MemDoor {
+    fn host(&self) -> String {
+        self.shared.host.clone()
+    }
+
+    fn bucket(&self) -> String {
+        self.shared.bucket.clone()
+    }
+
+    fn send(&self, call: Call) -> Result<Response, NetError> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Err(NetError::Stopped);
+        }
+        if !self.shared.allowed.load(Ordering::SeqCst) {
+            return Err(NetError::ConsentRequired);
+        }
+        let seen = Seen {
+            method: call.method,
+            key: call.key.clone().unwrap_or_default(),
+            query: call.query.clone(),
+            headers: call.headers.clone(),
+            body_len: call.body.as_ref().map_or(0, Vec::len),
+        };
+        let at_once = self.shared.answering.fetch_add(1, Ordering::SeqCst) + 1;
+        self.shared.most_at_once.fetch_max(at_once, Ordering::SeqCst);
+        let answer = self.answer(call, seen);
+        self.shared.answering.fetch_sub(1, Ordering::SeqCst);
+        answer
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.shared.now_ms.load(Ordering::SeqCst) + self.shared.phone_skew_ms.load(Ordering::SeqCst) + self.offset_ms.load(Ordering::SeqCst)
+    }
+
+    fn adjust_clock(&self, server_ms: i64) {
+        let phone = self.shared.now_ms.load(Ordering::SeqCst) + self.shared.phone_skew_ms.load(Ordering::SeqCst);
+        self.offset_ms.store(server_ms - phone, Ordering::SeqCst);
+    }
+
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+}
+
+impl MemDoor {
+    fn answer(&self, call: Call, seen: Seen) -> Result<Response, NetError> {
+        let bucket = MemBucket { shared: self.shared.clone() };
+        let fault = {
+            let mut state = bucket.state();
+            state.seen.push(seen.clone());
+            let rule = state.rules.iter_mut().find(|r| r.times > 0 && (r.matches)(&seen));
+            rule.map(|r| {
+                r.times -= 1;
+                r.fault.clone()
+            })
+        };
+        match fault {
+            Some(Fault::Drop) => return Err(NetError::Unreachable),
+            Some(Fault::Status { code, error_code, headers }) => {
+                if (300..400).contains(&code) {
+                    return Err(NetError::HttpStatus { code });
+                }
+                return Ok(self.finish(call.method, error(code, error_code.as_deref(), headers)));
+            }
+            Some(Fault::Slow { ms }) => {
+                let mut left = ms;
+                while left > 0 {
+                    if self.cancelled.load(Ordering::SeqCst) {
+                        return Err(NetError::Stopped);
+                    }
+                    let step = left.min(5);
+                    std::thread::sleep(Duration::from_millis(step));
+                    left -= step;
+                }
+            }
+            None => {}
+        }
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Err(NetError::Stopped);
+        }
+        let method = call.method;
+        let reply = bucket.reply(call, self.now_ms());
+        Ok(self.finish(method, reply))
+    }
+
+    /// The `Date` every answer carries, and no error text with the answer to a HEAD.
+    fn finish(&self, method: Method, mut r: Response) -> Response {
+        if r.header("Date").is_none() {
+            r.headers.push(("Date".to_owned(), http_date(self.shared.now_ms.load(Ordering::SeqCst))));
+        }
+        if method == Method::Head {
+            r.error_body.clear();
+        }
+        r
+    }
+}
+
+fn error(code: u16, error_code: Option<&str>, headers: Vec<(String, String)>) -> Response {
+    let error_body = error_code
+        .map(|c| format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Error><Code>{c}</Code><Message>{c}</Message></Error>").into_bytes())
+        .unwrap_or_default();
+    let mut error_body = error_body;
+    error_body.truncate(4096);
+    Response { status: code, headers, body: Vec::new(), error_body }
+}
+
+fn xml(body: String) -> Response {
+    Response { status: 200, headers: vec![("Content-Type".to_owned(), "application/xml".to_owned())], body: body.into_bytes(), error_body: Vec::new() }
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+impl MemBucket {
+    fn reply(&self, call: Call, signed_ms: i64) -> Response {
+        let mut state = self.state();
+        let q = state.quirks.clone();
+        if let Some(limit) = q.max_skew_ms
+            && (signed_ms - self.now_ms()).abs() > limit
+        {
+            return error(403, Some(q.skew_code.as_deref().unwrap_or("RequestTimeTooSkewed")), Vec::new());
+        }
+        if q.refuses_key {
+            return error(403, Some("InvalidAccessKeyId"), Vec::new());
+        }
+        if q.no_bucket {
+            return error(404, Some("NoSuchBucket"), Vec::new());
+        }
+        if let Some(body) = &call.body
+            && sha256_hex(body) != call.payload_sha256
+        {
+            return error(400, Some("XAmzContentSHA256Mismatch"), Vec::new());
+        }
+        match call.key.as_deref() {
+            None | Some("") => self.bucket_call(&mut state, &call),
+            Some(key) => self.object_call(&mut state, &call, key),
+        }
+    }
+
+    fn bucket_call(&self, state: &mut State, call: &Call) -> Response {
+        match call.method {
+            Method::Head => Response { status: 200, ..Response::default() },
+            Method::Get if call.param("list-type") == Some("2") => list(state, call, &self.shared.bucket),
+            Method::Get if call.has_param("uploads") => {
+                let prefix = call.param("prefix").unwrap_or("");
+                let mut x = format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListMultipartUploadsResult><Bucket>{}</Bucket><IsTruncated>false</IsTruncated>", self.shared.bucket);
+                for (id, u) in &state.uploads {
+                    if u.key.starts_with(prefix) {
+                        x += &format!("<Upload><Key>{}</Key><UploadId>{id}</UploadId><Initiated>{}</Initiated></Upload>", escape(&u.key), iso_date(u.initiated_ms));
+                    }
+                }
+                xml(x + "</ListMultipartUploadsResult>")
+            }
+            _ => error(400, Some("InvalidRequest"), Vec::new()),
+        }
+    }
+
+    fn object_call(&self, state: &mut State, call: &Call, key: &str) -> Response {
+        let upload_id = call.param("uploadId").map(str::to_owned);
+        let meta: Vec<(String, String)> =
+            call.headers.iter().filter(|(k, _)| k.to_ascii_lowercase().starts_with("x-amz-meta-")).map(|(k, v)| (k.to_ascii_lowercase(), v.clone())).collect();
+        let body = call.body.clone().unwrap_or_default();
+        match (call.method, upload_id) {
+            (Method::Post, None) if call.has_param("uploads") => {
+                let id = format!("upload-{}", state.next_upload);
+                state.next_upload += 1;
+                let now = self.now_ms();
+                state.uploads.insert(id.clone(), Upload { key: key.to_owned(), initiated_ms: now, meta, parts: BTreeMap::new() });
+                xml(format!("<?xml version=\"1.0\"?><InitiateMultipartUploadResult><Bucket>{}</Bucket><Key>{}</Key><UploadId>{id}</UploadId></InitiateMultipartUploadResult>", self.shared.bucket, escape(key)))
+            }
+            (Method::Put, Some(id)) => {
+                let Some(n) = call.param("partNumber").and_then(|n| n.parse::<u32>().ok()).filter(|n| (1..=10_000).contains(n)) else {
+                    return error(400, Some("InvalidArgument"), Vec::new());
+                };
+                let stored = stored_body(&mut state.quirks, body);
+                let tag = answered_etag(&mut state.quirks, &stored);
+                let Some(u) = state.uploads.get_mut(&id) else { return error(404, Some("NoSuchUpload"), Vec::new()) };
+                u.parts.insert(n, (stored, tag.clone()));
+                write_reply(&state.quirks, tag)
+            }
+            (Method::Get, Some(id)) => {
+                let Some(u) = state.uploads.get(&id) else { return error(404, Some("NoSuchUpload"), Vec::new()) };
+                let marker: u32 = call.param("part-number-marker").and_then(|m| m.parse().ok()).unwrap_or(0);
+                let mut x = format!("<?xml version=\"1.0\"?><ListPartsResult><Key>{}</Key><UploadId>{id}</UploadId><IsTruncated>false</IsTruncated>", escape(key));
+                for (n, (bytes, tag)) in u.parts.range(marker + 1..) {
+                    x += &format!("<Part><PartNumber>{n}</PartNumber><ETag>{}</ETag><Size>{}</Size></Part>", escape(tag), bytes.len());
+                }
+                xml(x + "</ListPartsResult>")
+            }
+            (Method::Post, Some(id)) => complete(state, self.shared.versioned, key, &id, &body),
+            (Method::Delete, Some(id)) => match state.uploads.remove(&id) {
+                Some(_) => Response { status: 204, ..Response::default() },
+                None => error(404, Some("NoSuchUpload"), Vec::new()),
+            },
+            (Method::Delete, None) => {
+                if self.shared.versioned {
+                    if state.objects.contains_key(key) {
+                        state.objects.entry(key.to_owned()).or_default().push(None);
+                    }
+                } else {
+                    state.objects.remove(key);
+                }
+                Response { status: 204, ..Response::default() }
+            }
+            (Method::Put, None) => {
+                let stored = stored_body(&mut state.quirks, body);
+                let tag = answered_etag(&mut state.quirks, &stored);
+                store(&mut state.objects, self.shared.versioned, key, Object { bytes: stored, meta });
+                write_reply(&state.quirks, tag)
+            }
+            (Method::Get | Method::Head, None) => read(state, call, key),
+            _ => error(400, Some("InvalidRequest"), Vec::new()),
+        }
+    }
+}
+
+fn write_reply(q: &Quirks, tag: String) -> Response {
+    let mut headers = vec![("ETag".to_owned(), tag)];
+    headers.extend(q.encryption_headers.iter().cloned());
+    Response { status: 200, headers, ..Response::default() }
+}
+
+fn stored_body(q: &mut Quirks, mut b: Vec<u8>) -> Vec<u8> {
+    if q.stores_wrong > 0 {
+        q.stores_wrong -= 1;
+        b.push(0);
+    } else if q.flips_bit > 0 {
+        q.flips_bit -= 1;
+        if !b.is_empty() {
+            let at = b.len() / 2;
+            b[at] ^= 1;
+        }
+    }
+    b
+}
+
+fn answered_etag(q: &mut Quirks, stored: &[u8]) -> String {
+    if q.wrong_etags > 0 {
+        q.wrong_etags -= 1;
+        let mut other = stored.to_vec();
+        other.push(1);
+        return md5::etag(&other);
+    }
+    md5::etag(stored)
+}
+
+fn read(state: &State, call: &Call, key: &str) -> Response {
+    let head = call.method == Method::Head;
+    let Some(o) = live(&state.objects, key) else {
+        return if head { Response { status: 404, ..Response::default() } } else { error(404, Some("NoSuchKey"), Vec::new()) };
+    };
+    let len = o.bytes.len();
+    let mut headers = vec![("ETag".to_owned(), md5::etag(&o.bytes)), ("Accept-Ranges".to_owned(), "bytes".to_owned())];
+    headers.extend(o.meta.iter().cloned());
+    let range = if state.quirks.ignores_range { None } else { call.header("range").map(str::to_owned) };
+    let Some(range) = range else {
+        headers.push(("Content-Length".to_owned(), len.to_string()));
+        return Response { status: 200, headers, body: if head { Vec::new() } else { o.bytes.clone() }, error_body: Vec::new() };
+    };
+    let Some((from, to)) = parse_range(&range, len) else {
+        return Response { status: 416, headers: vec![("Content-Range".to_owned(), format!("bytes */{len}"))], body: Vec::new(), error_body: error(416, Some("InvalidRange"), Vec::new()).error_body };
+    };
+    headers.push(("Content-Range".to_owned(), format!("bytes {from}-{to}/{len}")));
+    headers.push(("Content-Length".to_owned(), (to + 1 - from).to_string()));
+    Response { status: 206, headers, body: if head { Vec::new() } else { o.bytes[from..=to].to_vec() }, error_body: Vec::new() }
+}
+
+/// `bytes=a-b`, `bytes=a-` or `bytes=-n` against an object of `len` bytes: the inclusive range served, `None` for 416.
+fn parse_range(header: &str, len: usize) -> Option<(usize, usize)> {
+    let spec = header.strip_prefix("bytes=")?;
+    let (a, b) = spec.split_once('-')?;
+    if a.is_empty() {
+        let n: usize = b.parse().ok()?;
+        if n == 0 || len == 0 {
+            return None;
+        }
+        return Some((len.saturating_sub(n), len - 1));
+    }
+    let from: usize = a.parse().ok()?;
+    if from >= len {
+        return None;
+    }
+    let to = if b.is_empty() { len - 1 } else { b.parse::<usize>().ok()?.min(len - 1) };
+    (to >= from).then_some((from, to))
+}
+
+fn list(state: &State, call: &Call, bucket: &str) -> Response {
+    let prefix = call.param("prefix").unwrap_or("");
+    let max: usize = call.param("max-keys").and_then(|m| m.parse().ok()).unwrap_or(1000);
+    let after = if state.quirks.list_goes_round {
+        None
+    } else {
+        match call.param("continuation-token").map(gcb_core::from_hex) {
+            Some(Ok(bytes)) => Some(String::from_utf8(bytes).unwrap_or_default()),
+            Some(Err(_)) => return error(400, Some("InvalidArgument"), Vec::new()),
+            None => call.param("start-after").map(str::to_owned),
+        }
+    };
+    let keys: Vec<(&String, &Object)> = state
+        .objects
+        .iter()
+        .filter(|(k, _)| k.starts_with(prefix) && after.as_ref().is_none_or(|a| k.as_str() > a.as_str()))
+        .filter_map(|(k, _)| live(&state.objects, k).map(|o| (k, o)))
+        .collect();
+    let page = &keys[..keys.len().min(state.quirks.list_page_size.unwrap_or(max))];
+    let truncated = keys.len() > page.len();
+    let mut x = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult><Name>{bucket}</Name><Prefix>{}</Prefix><KeyCount>{}</KeyCount><MaxKeys>{max}</MaxKeys><IsTruncated>{truncated}</IsTruncated>",
+        escape(prefix),
+        page.len()
+    );
+    if truncated && let Some((last, _)) = page.last() {
+        x += &format!("<NextContinuationToken>{}</NextContinuationToken>", gcb_core::to_hex(last.as_bytes()));
+    }
+    for (k, o) in page {
+        x += &format!("<Contents><Key>{}</Key><Size>{}</Size><ETag>{}</ETag></Contents>", escape(k), o.bytes.len(), escape(&md5::etag(&o.bytes)));
+    }
+    xml(x + "</ListBucketResult>")
+}
+
+fn complete(state: &mut State, versioned: bool, key: &str, id: &str, body: &[u8]) -> Response {
+    let text = String::from_utf8_lossy(body);
+    let mut listed: Vec<(u32, String)> = Vec::new();
+    for part in text.split("<Part>").skip(1) {
+        let field = |name: &str| part.split(&format!("<{name}>")).nth(1).and_then(|r| r.split(&format!("</{name}>")).next()).map(str::to_owned);
+        let (Some(n), Some(tag)) = (field("PartNumber").and_then(|n| n.parse().ok()), field("ETag")) else {
+            return error(400, Some("MalformedXML"), Vec::new());
+        };
+        listed.push((n, tag.replace("&quot;", "\"")));
+    }
+    let Some(u) = state.uploads.get(id) else { return error(404, Some("NoSuchUpload"), Vec::new()) };
+    if listed.is_empty() || listed.windows(2).any(|w| w[0].0 >= w[1].0) {
+        return error(400, Some("InvalidPartOrder"), Vec::new());
+    }
+    let mut out = Vec::new();
+    for (i, (n, tag)) in listed.iter().enumerate() {
+        let Some((bytes, answered)) = u.parts.get(n) else { return error(400, Some("InvalidPart"), Vec::new()) };
+        if tag != answered {
+            return error(400, Some("InvalidPart"), Vec::new());
+        }
+        if i + 1 < listed.len() && bytes.len() < MIN_PART {
+            return error(400, Some("EntityTooSmall"), Vec::new());
+        }
+        out.extend_from_slice(bytes);
+    }
+    if listed.len() < 2 {
+        // Backblaze: a multipart upload has at least two parts.
+        return error(400, Some("InvalidRequest"), Vec::new());
+    }
+    let meta = u.meta.clone();
+    state.uploads.remove(id);
+    let tag = format!("\"{}-{}\"", gcb_core::to_hex(&md5::md5(&out)), listed.len());
+    store(&mut state.objects, versioned, key, Object { bytes: out, meta });
+    xml(format!("<?xml version=\"1.0\"?><CompleteMultipartUploadResult><Key>{}</Key><ETag>{}</ETag></CompleteMultipartUploadResult>", escape(key), escape(&tag)))
+}
+
+/// Days since 1970-01-01 to (year, month, day), proleptic Gregorian.
+fn civil(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
+/// The RFC 1123 `Date` header of a time in Unix ms.
+pub fn http_date(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let rest = secs.rem_euclid(86_400);
+    let (y, m, d) = civil(days);
+    let weekday = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][days.rem_euclid(7) as usize];
+    let month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][(m - 1) as usize];
+    format!("{weekday}, {d:02} {month} {y} {:02}:{:02}:{:02} GMT", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+fn iso_date(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let (y, m, d) = civil(secs.div_euclid(86_400));
+    let rest = secs.rem_euclid(86_400);
+    format!("{y}-{m:02}-{d:02}T{:02}:{:02}:{:02}.000Z", rest / 3600, rest % 3600 / 60, rest % 60)
+}
+
+/// Registers `door` with `cancel`, the way a run does (a convenience for tests).
+pub fn watched(bucket: &MemBucket, cancel: &Cancel) -> Arc<MemDoor> {
+    let door = bucket.door();
+    cancel.watch(door.clone());
+    door
+}
