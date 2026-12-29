@@ -251,8 +251,12 @@ public final class BackupEngine {
         try index.drop { e in
             !again.contains(e.id) && (fresh.tombstones[e.id] ?? []).contains { t in !(known[e.id] ?? []).contains { $0.atMs == t.atMs && $0.purgeAfterMs == t.purgeAfterMs } }
         }
-        lastRead = fresh
-        if let items { try settle(fresh, items) }
+        // Only a view the run goes on with is the base of the next "new": the flush inside one file's upload (Back up again) does not move it, so a later
+        // file planned on the older view still has its entry checked against what that flush saw.
+        if let items {
+            lastRead = fresh
+            try settle(fresh, items)
+        }
         try index.flush()
         return fresh
     }
