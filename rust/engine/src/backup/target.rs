@@ -291,11 +291,15 @@ impl BucketBackupTarget {
         }
     }
 
-    /// An answer of the request's own (a 4xx that is not a rate limit or a timeout): the id is gone or not ours.
+    /// An answer of the request's own (a 4xx that is not a rate limit or a timeout): the id is gone or not ours, or this key
+    /// may not do it. Kotlin weighs the raw status before it classifies; the client here answers classified errors, so the
+    /// reasons that only a 4xx gives (a key, a clock, a bucket a 404 names) count as refused too: the key was already shown
+    /// to work by the requests before this one. A full bucket stays a reason to end (a 507 says it as well as a 403).
     fn refused(e: &CloudError) -> bool {
         match e {
             CloudError::Missing => true,
             CloudError::Refused { status, .. } => (400..=499).contains(status) && *status != 408 && *status != 429,
+            CloudError::Unavailable(CloudWhy::WrongKey | CloudWhy::Clock | CloudWhy::NoBucket) => true,
             _ => false,
         }
     }
