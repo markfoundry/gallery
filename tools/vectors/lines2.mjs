@@ -1,42 +1,49 @@
-// A reference of the format 2 line and view rules (docs/CLOUD_DELETE.md sections 3.2 to 3.5) that checks every case of
-// vectors/lines2/lines.json and merge.json. Node only, no packages; strict JSON and line splitting come from the viewer's
-// version 1 readers (web/viewer/lib/json.js, text.js), which these rules build on. Exits 1 when any case fails.
+// A reference of the format 2 rules (docs/CLOUD_DELETE.md sections 3.2 to 3.7, 4 and 6.1) that checks every case of
+// vectors/lines2: lines.json, merge.json, writes.json, markers.json, and repo-format2.json against vectors/repo. Node only, no
+// packages. The strict JSON, UTF-8, line splitting and the sealed objects come from the viewer's version 1 readers
+// (web/viewer/lib), which these rules build on; this file checks the format 2 rules, not that layer. Exits 1 when any case fails.
 //
 //   node tools/vectors/lines2.mjs
 
 import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
+import { pathToFileURL } from 'node:url';
 import { parseStrict } from '../../web/viewer/lib/json.js';
-import { contentLines } from '../../web/viewer/lib/text.js';
+import { contentLines, strictUtf8 } from '../../web/viewer/lib/text.js';
 
 const LONG_MIN = -(2n ** 63n);
 const LONG_MAX = 2n ** 63n - 1n;
 const INT_MIN = -(2n ** 31n);
 const INT_MAX = 2n ** 31n - 1n;
-const DAMAGE = { verdict: 'damage' };
+const DAY = 86400000n;
 const NEWER = { verdict: 'newer' };
+const DAMAGE = { verdict: 'damage' };
+const DAMAGED_TOMBSTONE = { verdict: 'damage', tombstone: true };
 
 const isLong = (x) => typeof x === 'bigint' && x >= LONG_MIN && x <= LONG_MAX;
 const isInt = (x) => typeof x === 'bigint' && x >= INT_MIN && x <= INT_MAX;
 const isText = (x) => typeof x === 'string';
 const isFlag = (x) => typeof x === 'boolean';
 const isId = (x) => isText(x) && /^[0-9a-f]{64}$/.test(x);
+const max = (...xs) => xs.reduce((m, x) => (x > m ? x : m));
+const min = (...xs) => xs.reduce((m, x) => (x < m ? x : m));
 
-/** Section 3.2: what one content line is, the first rule that fits deciding. */
+/** Section 3.2: what one content line is, the first rule that fits deciding. `v2` says the line's `v` is an integer of 2 or more (section 4). */
 export function classify(line) {
   const parsed = parseStrict(line);
   if (!parsed || !(parsed.value instanceof Map)) return DAMAGE;
   const o = parsed.value;
   const v = o.has('v') ? o.get('v') : 1n;
   if (!isLong(v)) return DAMAGE;
-  if (v > 2n) return NEWER;
+  const mark = (x) => ({ ...x, v2: v >= 2n });
+  if (v > 2n) return mark(NEWER);
   if (v <= 1n) return entryOf(o);
   const k = o.get('k');
-  if (!isText(k)) return DAMAGE;
-  if (k !== 'del') return NEWER;
+  if (!isText(k)) return mark(DAMAGE);
+  if (k !== 'del') return mark(NEWER);
   const [id, at, pa] = ['id', 'at', 'pa'].map((f) => o.get(f));
-  if (!isId(id) || !isLong(at) || at < 0n || !isLong(pa) || pa < at) return DAMAGE;
-  return { verdict: 'tombstone', id, at, pa };
+  if (!isId(id) || !isLong(at) || at < 0n || !isLong(pa) || pa < at) return mark(DAMAGED_TOMBSTONE);
+  return mark({ verdict: 'tombstone', id, at, pa });
 }
 
 /** A version 1 entry (CLOUD_BACKUP.md section 5): types checked, never coerced; `id`, `n` and `s` required; a JSON null is no hash, an empty hash is damage. */
@@ -67,10 +74,10 @@ function header(o) {
   return { seq: Number(o.get('seq')), replaces: replaces.map(Number) };
 }
 
-/** One segment's plaintext lines as read, or null when it is unreadable (it did not open, or its first content line is no header). */
-function segmentOf(lines) {
-  if (lines === null) return null;
-  const [first, ...rest] = contentLines(lines.join('\n'));
+/** One segment's plaintext, or null when it is unreadable (it did not open, or its first content line is no header). */
+function segmentOf(text) {
+  if (text === null) return null;
+  const [first, ...rest] = contentLines(text);
   const head = first === undefined ? null : parseStrict(first);
   const h = head && head.value instanceof Map ? header(head.value) : null;
   return h && { ...h, lines: rest.map(classify) };
@@ -79,27 +86,33 @@ function segmentOf(lines) {
 /** Section 3.3 step 2: the greatest `at`, then the larger `pa`. */
 const winningTombstone = (ts) => ts.reduce((w, t) => (!w || t.at > w.at || (t.at === w.at && t.pa > w.pa) ? t : w), null);
 
-/** Section 3.3 step 1, the version 1 merge among entries: a full entry beats a rebuilt one, then the later `at`, a tie keeping the first listed. */
+/** Section 3.3 step 1, the version 1 merge among entries: a full entry beats a rebuilt one, then the later `at`, a tie keeping the first listed; the merged hash. */
 function shownEntry(entries) {
   const best = entries.reduce((b, e) => (!b || (b.rb !== e.rb ? b.rb : e.at > b.at) ? e : b), null);
+  if (!best) return null;
   const hashed = entries.filter((e) => e.h256 !== null).reduce((b, e) => (!b || e.at > b.at ? e : b), null);
   return { ...best, h256: best.h256 ?? hashed?.h256 ?? null };
 }
 
 const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+const shown = (e) => e && { at: String(e.at), n: e.n, h256: e.h256 };
 
-/** Sections 3.3 to 3.5: the view of `segments` (listing order; null for one that did not open) at the clock `now`. */
+/** Sections 3.3 to 3.5: each id's lines, the view at `now`, the counts, and the index conditions of a purge (section 6.1). */
 export function view(segments, now) {
-  const read = segments.map(segmentOf);
+  const read = segments.map((s) => segmentOf(s === null ? null : s.join('\n')));
   const opened = read.filter(Boolean);
   const replaced = new Set(opened.flatMap((s) => s.replaces.filter((n) => n !== s.seq)));
-  const max = Math.max(0, ...opened.map((s) => s.seq));
-  const numbers = new Set([...opened.map((s) => s.seq), ...replaced].filter((n) => n <= max));
-  const damage = { unreadable: read.length - opened.length, gaps: max - numbers.size, badLines: 0 };
+  const top = Math.max(0, ...opened.map((s) => s.seq));
+  const numbers = new Set([...opened.map((s) => s.seq), ...replaced].filter((n) => n <= top));
+  const damage = { unreadable: read.length - opened.length, gaps: top - numbers.size, badLines: 0, damagedTombstones: 0, newer: 0 };
   const ids = new Map();
+  let raisesMarker = false;
   for (const s of opened.filter((x) => !replaced.has(x.seq))) {
     for (const l of s.lines) {
+      if (l.v2) raisesMarker = true;
       if (l.verdict === 'damage') damage.badLines++;
+      if (l.tombstone) damage.damagedTombstones++;
+      if (l.verdict === 'newer') damage.newer++;
       if (l.verdict !== 'entry' && l.verdict !== 'tombstone') continue;
       if (!ids.has(l.id)) ids.set(l.id, { entries: [], tombstones: [] });
       ids.get(l.id)[l.verdict === 'entry' ? 'entries' : 'tombstones'].push(l);
@@ -108,89 +121,215 @@ export function view(segments, now) {
   const live = [];
   const held = [];
   const due = [];
+  const of = new Map();
   for (const [id, { entries, tombstones }] of ids) {
     const t = winningTombstone(tombstones);
-    const latest = entries.reduce((m, e) => (m === null || e.at > m ? e.at : m), null);
-    if (t && (latest === null || t.at > latest)) {
-      (t.pa > now ? held : due).push({ id, at: String(t.at), pa: String(t.pa) });
-    } else {
-      const e = shownEntry(entries);
-      live.push({ id, at: String(e.at), n: e.n, h256: e.h256 });
-    }
+    const latest = entries.length ? max(...entries.map((e) => e.at)) : null;
+    const e = shownEntry(entries);
+    const state = t && (latest === null || t.at > latest) ? (t.pa > now ? 'held' : 'due') : 'live';
+    of.set(id, { state, entry: e, tombstone: t, latest, tombstones });
+    if (state === 'live') live.push({ id, at: String(e.at), n: e.n, h256: e.h256 });
+    else (state === 'held' ? held : due).push({ id, at: String(t.at), pa: String(t.pa), entry: shown(e) });
   }
   [live, held, due].forEach((xs) => xs.sort(byId));
-  const clean = damage.unreadable === 0 && damage.gaps === 0 && damage.badLines === 0;
-  return { live, held, due, damage, purgeable: clean ? due.map((d) => d.id) : [] };
+  // Section 6.1: no damage and no newer line, and due for a whole day (now - pa, never pa + a day, which can pass the largest Long).
+  const paused = Object.values(damage).some((n) => n > 0);
+  const purgeable = paused ? [] : due.filter((d) => now - BigInt(d.pa) >= DAY).map((d) => d.id);
+  return { live, held, due, damage, purgeable, raisesMarker, of };
 }
 
 /** The live ids whose merged hash is `h256`, smallest first (ContentIds): a held or due id is never a holder. */
 const holdersOf = (v, h256) => v.live.filter((e) => e.h256 === h256).map((e) => e.id);
 
+/** Section 3.7: what a writer writes for `c.id` over the view of `c.segments` at the phone's and the bucket's clocks. */
+export function writeOf(c) {
+  const phone = BigInt(c.phone);
+  const clock = max(phone, BigInt(c.bucket));
+  const x = view(c.segments, clock).of.get(c.id) ?? { state: 'live', entry: null, tombstone: null, latest: null, tombstones: [] };
+  const later = (at) => (at >= LONG_MAX ? null : at);
+  const tombstone = (at, pa) => ({ write: { kind: 'tombstone', at: String(at), pa: String(pa) } });
+  const same = (t, w) => t && t.at === BigInt(w.at) && t.pa === BigInt(w.pa);
+  if (c.action === 'delete') {
+    if (c.wrote && x.tombstones.some((t) => same(t, c.wrote))) return { skip: x.state === 'live' ? 'putBackElsewhere' : 'written' };
+    if (x.state !== 'live') return { skip: 'alreadyDeleted' };
+    const at = later(x.latest === null ? clock : max(clock, x.latest + 1n));
+    return at === null ? { skip: 'atMax' } : tombstone(at, min(at + BigInt(c.hold) * DAY, LONG_MAX));
+  }
+  if (c.action === 'eraseNow') {
+    if (x.state === 'live') return { skip: 'putBackElsewhere' };
+    if (!same(x.tombstone, c.seen)) return { skip: 'changed' };
+    const at = later(max(clock, x.tombstone.at + 1n));
+    return at === null ? { skip: 'atMax' } : tombstone(at, at);
+  }
+  if (c.action === 'putBack') {
+    if (x.state === 'live') return { skip: 'alreadyLive' };
+    if (!x.entry) return { skip: 'noEntry' };
+    const at = later(max(clock, x.tombstone.at + 1n));
+    if (at === null) return { skip: 'atMax' };
+    return { write: { kind: 'entry', at: String(at), n: x.entry.n, h256: x.entry.h256, rb: x.entry.rb } };
+  }
+  if (c.action === 'upload') {
+    const last = x.tombstones.length ? max(...x.tombstones.map((t) => t.at)) : null;
+    const at = last === null ? phone : later(max(clock, last + 1n));
+    return at === null ? { skip: 'atMax' } : { write: { kind: 'entry', at: String(at) } };
+  }
+  return { skip: `unknown action ${c.action}` };
+}
+
+const SAYS = /["']gcb["']\s*[:=]>?\s*["']?\+?(\d{1,64})/;
+
+/** Section 4: what a `repo.json` text is to a format 2 reader. */
+export function markerOf(text) {
+  const parsed = strictUtf8(new TextEncoder().encode(text)) === null ? null : parseStrict(text);
+  const o = parsed && parsed.value instanceof Map ? parsed.value : null;
+  const gcb = o?.get('gcb');
+  if (typeof gcb === 'bigint') {
+    if (gcb > 2n) return { verdict: 'newer' };
+    if (gcb >= 1n) {
+      const r = o.get('r');
+      return { verdict: 'accepted', version: Number(gcb), r: gcb === 2n && isLong(r) && r >= 0n ? String(r) : null };
+    }
+    return { verdict: 'damaged', says: null };
+  }
+  const found = SAYS.exec(text);
+  const says = found ? BigInt(found[1]) : null;
+  if (says !== null && says > 2n) return { verdict: 'newer' };
+  return { verdict: 'damaged', says: says === 1n || says === 2n ? Number(says) : null };
+}
+
+/** Section 4: the version a repair writes. Never lower than anything this device has seen. */
+export const repairOf = (r) => Math.max(1, r.says ?? 1, r.saved ?? 1, r.raises ? 2 : 1);
+
 // The checks.
 
 const WHOLE = /^(0|-?[1-9][0-9]*)$/;
-const load = (name) => JSON.parse(readFileSync(new URL(`../../vectors/lines2/${name}`, import.meta.url), 'utf8')).cases;
+const here = (path) => new URL(`../../${path}`, import.meta.url);
+const load = (name) => JSON.parse(readFileSync(here(`vectors/lines2/${name}`), 'utf8'));
 const failures = [];
 const fail = (file, c, why, expected, got) => failures.push({ file, name: c?.name, why, expected, got });
 
-function shapeOf(file, c, allowed, required) {
+function keysOk(file, c, allowed, required) {
   const unknown = Object.keys(c).filter((k) => !allowed.includes(k));
   const missing = required.filter((k) => !(k in c));
   if (unknown.length || missing.length) fail(file, c, `unknown keys ${unknown} / missing keys ${missing}`);
   return !unknown.length && !missing.length;
 }
 
+function compare(file, c, expected, got) {
+  if (!isDeepStrictEqual(got, expected)) fail(file, c, 'differs', expected, got);
+}
+
+/** Runs `fn` for each case; a case whose rules throw is a failure of that case, not of the whole run. */
+function each(file, cases, fn) {
+  for (const c of cases) {
+    try {
+      fn(c);
+    } catch (e) {
+      fail(file, c, `threw: ${e.message}`);
+    }
+  }
+}
+
 function checkLines(cases) {
   const fields = { tombstone: ['id', 'at', 'pa'], entry: ['id'], newer: [], damage: [] };
-  for (const c of cases) {
+  each('lines.json', cases, (c) => {
     const want = fields[c.verdict];
-    if (!want) {
-      fail('lines.json', c, `unknown verdict ${c.verdict}`);
-      continue;
-    }
-    if (!shapeOf('lines.json', c, ['name', 'line', 'verdict', ...want], ['name', 'line', 'verdict', ...want])) continue;
+    if (!want) return fail('lines.json', c, `unknown verdict ${c.verdict}`);
+    const extra = c.verdict === 'damage' ? ['tombstone'] : [];
+    if (!keysOk('lines.json', c, ['name', 'line', 'verdict', ...want, ...extra], ['name', 'line', 'verdict', ...want])) return;
     if (['at', 'pa'].some((k) => k in c && !WHOLE.test(c[k]))) fail('lines.json', c, 'at and pa must be decimal strings');
+    if (c.tombstone !== undefined && c.tombstone !== true) fail('lines.json', c, 'tombstone is true or absent');
     const got = classify(c.line);
-    const shown = { verdict: got.verdict };
-    for (const k of fields[got.verdict]) shown[k] = typeof got[k] === 'bigint' ? String(got[k]) : got[k];
-    const expected = Object.fromEntries(['verdict', ...want].map((k) => [k, c[k]]));
-    if (!isDeepStrictEqual(shown, expected)) fail('lines.json', c, 'verdict differs', expected, shown);
-  }
+    const seen = { verdict: got.verdict, ...(got.tombstone ? { tombstone: true } : {}) };
+    for (const k of fields[got.verdict]) seen[k] = typeof got[k] === 'bigint' ? String(got[k]) : got[k];
+    const expected = { verdict: c.verdict, ...(c.tombstone === true ? { tombstone: true } : {}), ...Object.fromEntries(want.map((k) => [k, c[k]])) };
+    compare('lines.json', c, expected, seen);
+  });
 }
 
 function checkMerge(cases) {
-  const required = ['name', 'now', 'segments', 'live', 'held', 'due', 'damage', 'purgeable'];
-  for (const c of cases) {
-    if (!shapeOf('merge.json', c, [...required, 'holders'], required)) continue;
-    if (!WHOLE.test(c.now)) {
-      fail('merge.json', c, 'now must be a decimal string');
-      continue;
-    }
-    const v = view(c.segments, BigInt(c.now));
+  const required = ['name', 'now', 'segments', 'live', 'held', 'due', 'damage', 'purgeable', 'raisesMarker'];
+  each('merge.json', cases, (c) => {
+    if (!keysOk('merge.json', c, [...required, 'holders'], required)) return;
+    if (!WHOLE.test(c.now)) return fail('merge.json', c, 'now must be a decimal string');
+    const { of, ...v } = view(c.segments, BigInt(c.now));
     const got = { ...v, ...(c.holders ? { holders: Object.fromEntries(Object.keys(c.holders).map((h) => [h, holdersOf(v, h)])) } : {}) };
-    const expected = Object.fromEntries(Object.keys(got).map((k) => [k, c[k]]));
-    if (!isDeepStrictEqual(got, expected)) fail('merge.json', c, 'view differs', expected, got);
-  }
+    compare('merge.json', c, Object.fromEntries(Object.keys(got).map((k) => [k, c[k]])), got);
+  });
 }
 
-const files = [
-  ['lines.json', checkLines],
-  ['merge.json', checkMerge],
-];
-for (const [name, check] of files) {
-  const cases = load(name);
-  if (!Array.isArray(cases) || cases.length === 0) {
-    fail(name, null, 'no cases');
-    continue;
+function checkWrites(cases) {
+  const allowed = ['name', 'action', 'id', 'segments', 'phone', 'bucket', 'hold', 'seen', 'wrote', 'expect'];
+  each('writes.json', cases, (c) => {
+    if (!keysOk('writes.json', c, allowed, ['name', 'action', 'id', 'segments', 'phone', 'bucket', 'expect'])) return;
+    if (![c.phone, c.bucket].every((x) => WHOLE.test(x))) fail('writes.json', c, 'phone and bucket must be decimal strings');
+    compare('writes.json', c, c.expect, writeOf(c));
+  });
+}
+
+function checkMarkers(file) {
+  const fields = { accepted: ['version', 'r'], newer: [], damaged: ['says'] };
+  each('markers.json', file.cases, (c) => {
+    const want = fields[c.verdict];
+    if (!want) return fail('markers.json', c, `unknown verdict ${c.verdict}`);
+    if (!keysOk('markers.json', c, ['name', 'text', 'verdict', ...want], ['name', 'text', 'verdict', ...want])) return;
+    const { name, text, ...expected } = c;
+    compare('markers.json', c, expected, markerOf(text));
+  });
+  const keys = ['name', 'says', 'saved', 'raises', 'write'];
+  each('markers.json', file.repairs, (r) => keysOk('markers.json', r, keys, keys) && compare('markers.json', r, r.write, repairOf(r)));
+  return file.cases.length + file.repairs.length;
+}
+
+/** repo-format2.json: opens vectors/repo with its own recovery code and counts the bad lines by the format 2 rules. */
+async function checkRepo(file) {
+  const { parseCode } = await import('../../web/viewer/lib/code.js');
+  const { KIND, openSmall } = await import('../../web/viewer/lib/container.js');
+  const { importIkm } = await import('../../web/viewer/lib/hkdf.js');
+  const { segmentId } = await import('../../web/viewer/lib/segname.js');
+  const { openKeyObject } = await import('../../web/viewer/lib/repo.js');
+  const expected = JSON.parse(readFileSync(here('vectors/repo/expected.json'), 'utf8'));
+  const object = (key) => new Uint8Array(readFileSync(here(`vectors/repo/bucket/${key}`)));
+  const code = await parseCode(expected.code);
+  const ikm = await importIkm(await openKeyObject(await importIkm(code.secret), object('k')));
+  const segments = [];
+  for (const key of expected.listing.filter((k) => k.startsWith('x/'))) {
+    segments.push(strictUtf8(await openSmall(ikm, KIND.INDEX, segmentId(key.slice(2)), object(key))).split('\n'));
   }
-  const names = cases.map((c) => c.name);
-  if (new Set(names).size !== names.length) fail(name, null, 'two cases share a name');
-  const before = failures.length;
-  check(cases);
-  console.log(`${name}: ${cases.length} cases, ${failures.length - before} failed`);
+  const counted = view(segments, 0n).damage.badLines;
+  compare('repo-format2.json', { name: 'stats.badLines' }, file.stats.badLines, counted);
+  compare('repo-format2.json', { name: 'one more than version 1' }, expected.stats.badLines + file.why.length, counted);
+  for (const w of file.why) compare('repo-format2.json', { name: w.line }, w.format2, classify(w.line).verdict);
+  return 1;
 }
-for (const f of failures) {
-  console.log(`FAIL ${f.file}: ${f.name ?? '(file)'}: ${f.why}`);
-  if (f.expected !== undefined) console.log(`  expected ${JSON.stringify(f.expected)}\n  got      ${JSON.stringify(f.got)}`);
+
+async function main() {
+  const files = [
+    ['lines.json', (f) => (checkLines(f.cases), f.cases.length)],
+    ['merge.json', (f) => (checkMerge(f.cases), f.cases.length)],
+    ['writes.json', (f) => (checkWrites(f.cases), f.cases.length)],
+    ['markers.json', checkMarkers],
+    ['repo-format2.json', checkRepo],
+  ];
+  for (const [name, check] of files) {
+    const before = failures.length;
+    const f = load(name);
+    const names = [...(f.cases ?? []), ...(f.repairs ?? [])].map((c) => c.name);
+    if (new Set(names).size !== names.length) fail(name, null, 'two cases share a name');
+    let n = 0;
+    try {
+      n = await check(f);
+    } catch (e) {
+      fail(name, null, `the check threw: ${e.message}`);
+    }
+    if (!n) fail(name, null, 'no cases');
+    console.log(`${name}: ${n} cases, ${failures.length - before} failed`);
+  }
+  for (const f of failures) {
+    console.log(`FAIL ${f.file}: ${f.name ?? '(file)'}: ${f.why}`);
+    if (f.expected !== undefined) console.log(`  expected ${JSON.stringify(f.expected)}\n  got      ${JSON.stringify(f.got)}`);
+  }
+  process.exit(failures.length ? 1 : 0);
 }
-process.exit(failures.length ? 1 : 0);
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) await main();

@@ -1,26 +1,39 @@
-# Format 2 lines (plaintext)
+# Format 2 (plaintext)
 
-Known answers for the line and view rules of format 2 (docs/CLOUD_DELETE.md sections 3.2 to 3.5): tombstones, and the live, held and due ids an index
-gives at a clock. Plaintext only: no sealing and no keys. **Written by hand from the spec**, not made by any implementation.
+Known answers for the rules of format 2 (docs/CLOUD_DELETE.md sections 3, 4 and 6.1): tombstone lines, the live, held and due ids an index gives at a clock, what a
+writer writes, and what a marker says. Plaintext only: no sealing and no keys. **Written by hand from the spec**, not made by any implementation.
 
-- `lines.json`: `cases`, each `{name, line, verdict, ...}`. `line` is one content line of a segment after its first line. `verdict` is `tombstone` (with
-  `id`, `at` and `pa`), `entry` (with `id`), `newer` (skipped, not damage) or `damage`.
-- `merge.json`: `cases`, each `{name, now, segments, live, held, due, damage, purgeable}` and in some cases `holders`.
+- `lines.json` (81): `cases`, each `{name, line, verdict, ...}`. `line` is one content line of a segment after its first line. `verdict` is `tombstone` (with `id`, `at`
+  and `pa`), `entry` (with `id`), `newer` (skipped, not damage) or `damage` (with `tombstone: true` for a damaged tombstone, section 3.2 rule 7).
+- `merge.json` (50): `cases`, each `{name, now, segments, live, held, due, damage, purgeable, raisesMarker}` and in some cases `holders`.
   - `segments` are in the order the bucket lists them. Each is the lines of one segment's plaintext, the header first, to be joined with one `\n`, or `null`
     for a segment that does not open.
-  - `live` is `{id, at, n, h256}` of the entry shown (`h256` null when there is none); `held` and `due` are `{id, at, pa}` of the winning tombstone. All three are
-    sorted by id.
-  - `damage` is `unreadable`, `gaps` and `badLines`, counted as CLOUD_BACKUP.md section 5 counts them.
-  - `purgeable` is the due ids when all three counts are 0, and empty otherwise: the index conditions of a purge (CLOUD_DELETE.md section 6.1), before any listing.
+  - `now` is the purge clock. `live` is `{id, at, n, h256}` of the entry shown (`h256` null when there is none); `held` and `due` are `{id, at, pa, entry}` of the winning
+    tombstone, `entry` being `{at, n, h256}` of the entry shown (what the held list shows and a put back writes), or null when no entry names the id. All three are sorted by id.
+  - `damage` is `unreadable`, `gaps` and `badLines` (counted as CLOUD_BACKUP.md section 5 counts them), `damagedTombstones` (part of `badLines`) and `newer` (lines this
+    reader skips: not damage, but they pause a purge).
+  - `purgeable` is the due ids that have been due for a whole day (`now - pa >= 86400000`), when every count of `damage` is 0, and empty otherwise: the index conditions of a
+    purge (section 6.1, conditions 2 and 3), before the marker and the listing.
+  - `raisesMarker` says whether a line read has a `v` that is an integer of 2 or more (section 4: a repair then writes 2).
   - `holders` gives, for each hash, the live ids whose merged `h256` it is, smallest first (as `ContentIds` answers): a held or due id is never a holder.
-- Every expected integer, and `now`, is a decimal string: a JSON reader that makes doubles loses digits past 2^53, and one case has a `pa` of the largest 64-bit integer.
+- `writes.json` (28): `cases`, each `{name, action, id, segments, phone, bucket, expect}` and, by action, `hold` (days), `seen` or `wrote` (a tombstone's `{at, pa}`).
+  `action` is `delete`, `eraseNow`, `putBack` or `upload` (an entry written for an id, as after "Back up again"). `expect` is `{write: {...}}`, the fields of the line
+  written (compare fields, not text: writers order keys differently), or `{skip: reason}`: `atMax`, `alreadyDeleted`, `written`, `putBackElsewhere`, `changed`,
+  `alreadyLive` or `noEntry` (section 3.7).
+- `markers.json` (26 + 7): `cases`, each `{name, text, verdict, ...}`: `accepted` (with `version`, and `r`, the raise time, null when it is missing or not an integer of 0 or
+  more), `newer` (refused, never written over) or `damaged` (with `says`: 1, 2 or null). `repairs`, each `{name, says, saved, raises, write}`: the version a repair writes.
+- `repo-format2.json`: `vectors/repo` read by format 2 rules. That bucket stays byte for byte as version 1 made it; a format 2 reader takes the values named here
+  (`stats.badLines` 4) in place of those of `vectors/repo/expected.json`, and every other value from that file. `why` names the one line that reads differently.
+- Every expected integer, and `now`, `phone` and `bucket`, is a decimal string: a JSON reader that makes doubles loses digits past 2^53, and some cases are at the largest
+  64-bit integer. Small counts (`hold`, `version`, `says`, the `damage` counts) are JSON numbers.
 - The files are ASCII; other characters (a byte order mark, a no-break space, U+2028) are JSON escapes. Invalid UTF-8 is not here: it makes a whole segment
   unreadable, not a line.
 - Ids are one hex character repeated 64 times (and `0123456789abcdef` four times); hashes are `1`, `2` or `3` repeated.
 - The shared cases are shared content (two ids with one hash, DEDUP.md). Chunks are never shared between objects.
-- A `-0` is left out on purpose: readers disagree on it today (CLOUD_DELETE.md section 17, Q12).
 
-**Check:** `node tools/vectors/lines2.mjs` (Node only, no packages) is a reference of the rules: it reads both files, checks every case and exits 1 on any failure.
-Each reader (Kotlin, Swift, the viewer, Rust) runs both files in its own tests. It is not part of `tools/vectors/check.sh` yet.
+**Check:** `node tools/vectors/lines2.mjs` (Node only, no packages) is a reference of the format 2 rules: it reads every file here, checks every case, opens `vectors/repo`
+with its recovery code for `repo-format2.json`, and exits 1 on any failure. It takes strict JSON, strict UTF-8 and line splitting from the viewer's version 1 readers
+(`web/viewer/lib`), so it checks the format 2 rules, not that layer. Each reader (Kotlin, Swift, the viewer, Rust) runs these files in its own tests. It is not part of
+`tools/vectors/check.sh` yet.
 
 A changed case is a changed spec: edit the spec first, then the case by hand, then run the checker. Never copy a reader's output into a case.

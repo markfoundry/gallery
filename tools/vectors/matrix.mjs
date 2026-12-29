@@ -47,7 +47,7 @@ const segName = randomBytes(16);
 const shareName = randomBytes(16);
 const id32 = (name) => Buffer.concat([name, Buffer.alloc(16)]);
 const entry = (n, size) => `{"v":1,"id":"${hex(randomBytes(32))}","n":"IMG_${n}.jpg","d":"DCIM/Camera/","m":"image/jpeg","s":${size},"mod":1735000000000,"t":0,"w":4000,"h":3000,"p":false,"h256":"${hex(randomBytes(32))}","th":true,"at":1735300000000}`;
-const segmentText = ['{"seg":1,"seq":7,"replaces":[]}', entry(1, 10), entry(2, 20), 'not json', '{"v":2,"x":1}', entry(3, 30)].join('\n');
+const segmentText = ['{"seg":1,"seq":7,"replaces":[]}', entry(1, 10), entry(2, 20), 'not json', '{"v":3,"x":1}', entry(3, 30)].join('\n');
 const original = randomBytes(2 * 2 ** 20 + 12_345);
 const meta = `{"v":1,"id":"${hex(fileId)}","n":"VID_0001.mp4","d":"DCIM/Camera/","m":"video/mp4","s":${original.length},"mod":1735000000000,"t":0,"w":1920,"h":1080,"p":false,"th":true,"at":1735400000000}`;
 const manifest = JSON.stringify({ sv: 1, c: 1798540200000, e: 0, title: 'x'.repeat(70_000), i: [{ id: hex(fileId), n: 'VID_0001.mp4', m: 'video/mp4', s: original.length, k: b64(randomBytes(32)) }] });
