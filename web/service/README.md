@@ -132,6 +132,7 @@ A browser may read the bucket only if the bucket allows it. On Backblaze the rul
 **The call goes to Backblaze's S3 endpoint with a Backblaze key, never with your AWS profile.** Use a B2 key that may change bucket settings (the master key, or a key with the `writeBucketSettings` capability), **not** the read-only key you gave the service. With the AWS CLI used as a plain S3 client (it takes the same rule as JSON, `file://cors.json` holding `{"CORSRules":[{"ID":"gallery-viewer","AllowedOrigins":["https://dxxxxxxxxxxxxx.cloudfront.net"],"AllowedMethods":["GET","HEAD"],"AllowedHeaders":["authorization","x-amz-date","x-amz-content-sha256","range"],"ExposeHeaders":["Content-Range","Content-Length","ETag"],"MaxAgeSeconds":3600}]}`), keep the key out of the command line and of your history, and name no profile:
 
 ```
+unset AWS_SESSION_TOKEN AWS_SECURITY_TOKEN AWS_PROFILE AWS_DEFAULT_PROFILE   # an AWS token in the shell would be sent to Backblaze
 read -rs B2_KEY_ID; read -rs B2_APP_KEY
 AWS_ACCESS_KEY_ID=$B2_KEY_ID AWS_SECRET_ACCESS_KEY=$B2_APP_KEY AWS_EC2_METADATA_DISABLED=true \
   aws s3api put-bucket-cors --bucket my-bucket --endpoint-url https://s3.us-west-004.backblazeb2.com \
@@ -169,9 +170,9 @@ node --test "web/service/test/*.test.mjs"
 
 ## Not verified
 
-Written without access to AWS, so these are from memory or from local help text, and the first real deploy may show a mistake: the three managed CloudFront policy ids, the `InvokedViaFunctionUrl` permission (needed on newer accounts for a Function URL), the `nodejs24.x` runtime name, the Budgets property names, a `NoEcho` parameter used in an origin header and in Lambda environment variables, `aws cloudformation package` zipping the `src` folder, `aws ssm put-parameter --cli-input-json file://` (the CLI's own help documents `file://` for `--parameter-overrides`, which I read offline), the B2 CORS call, and a Backblaze key limited by `--name-prefix`. The Lambda concurrency quota of a new account decides whether a reservation is possible (see Cost).
+Written without access to AWS, so these are from memory or from local help text, and the first real deploy may show a mistake: the three managed CloudFront policy ids, the `InvokedViaFunctionUrl` permission (needed on newer accounts for a Function URL), the `nodejs24.x` runtime name, the Budgets property names, that a SecureString read through the default `aws/ssm` key needs no `kms:Decrypt` in the roles, that `Fn::If` hands the String `ReservedConcurrency` on as an integer, a `NoEcho` parameter used in an origin header and in Lambda environment variables, `aws cloudformation package` zipping the `src` folder, `aws ssm put-parameter --cli-input-json file://` (the CLI's own help documents `file://` for `--parameter-overrides`, which I read offline), the B2 CORS call, and a Backblaze key limited by `--name-prefix`. The Lambda concurrency quota of a new account decides whether a reservation is possible (see Cost).
 
 ## Later
 
 - **Custom domain:** needs an ACM certificate in `us-east-1`, an alias on the distribution and a DNS record. It also lets you set a minimum TLS version of 1.2 (on the default `*.cloudfront.net` name CloudFront fixes it).
-- **Path routing:** if the viewer's links look like `/s/<id>` rather than `/#...`, CloudFront must serve `index.html` for them (a CloudFront Function on the default behaviour). Not done: see the report.
+- **Path routing:** none is needed. Share links are fragments on `/` (`/#1...`, `/#2...`) and the library is the file `/library.html` (`docs/WEB_SHARING.md` sections 2 and 3), so `DefaultRootObject: index.html` is all CloudFront needs.
