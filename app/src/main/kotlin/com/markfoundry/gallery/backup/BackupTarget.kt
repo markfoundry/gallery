@@ -171,6 +171,18 @@ interface KeyedTarget : BackupTarget {
     val uploadMemoryBudget: Long get() = Long.MAX_VALUE
 
     /**
+     * Asked once a run, after the preflight and before the first upload (docs/DEDUP.md): the destination reads what it holds by content. False when it
+     * cannot now or is not to ("Skip files already backed up" off): no file is hashed, and every file is uploaded as before. Must not throw.
+     */
+    fun readContents(): Boolean = false
+
+    /**
+     * The ledger path of an object of the destination that holds exactly the bytes whose SHA-256 is [sha256], [size] bytes, and that is seen whole now
+     * (the length a listing or a `HEAD` gives is the one those bytes make), or null. Asked from the uploads' threads. Throws as [alreadyHas] does.
+     */
+    fun holderOf(sha256: String, size: Long): String? = null
+
+    /**
      * The engine ended the run while uploads were in flight (the pacer, the Vault hold, a run-ending answer to another upload): with [on] true every
      * request in flight ends as a Stop would; false once every upload has ended, so the end of the run ([finishRun]) still reaches the destination.
      */

@@ -1,8 +1,10 @@
 package com.markfoundry.gallery.backup
 
+import com.markfoundry.gallery.domain.BackupHash
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.perf.Reason
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadFactory
@@ -17,6 +19,10 @@ internal class Tally {
     var skipped = 0
     var bytes = 0L
     var done = 0
+
+    /** Files not uploaded because the destination held their bytes already (docs/DEDUP.md), and their size. */
+    var duplicates = 0
+    var duplicateBytes = 0L
 }
 
 /** How one try to copy a file ended. */
@@ -35,6 +41,11 @@ internal sealed interface Attempt {
  * ([BackupControl.between]) after each file. The first end decides the run's ending and halts the uploads still in flight; [run] returns (or throws
  * what ended the run, for the engine to word) only once every upload has ended, and an upload that finished meanwhile is still recorded. A pause of
  * the pacer for the battery or the charger is no such end: no file starts after it, and the ones in flight finish.
+ *
+ * With a [hasher] (docs/CLOUD_BACKUP.md 13.14), each upload first hashes its file on its own thread, after [KeyedTarget.alreadyHas] and before
+ * anything is sent, and asks [KeyedTarget.holderOf]: a file the destination holds already is recorded as a duplicate of that object
+ * ([recordDuplicate]) and nothing is uploaded. A file whose twin (the same hash) is in flight gives its slot back and waits off the slots until the twin
+ * ends, then goes again in the plan's order and finds the twin's object, or is uploaded if the twin was not. Hashes read now are kept by [keepHash].
  */
 internal class KeyedUploads(
     private val target: KeyedTarget,
@@ -51,8 +62,33 @@ internal class KeyedUploads(
     private val pollMs: Long = POLL_MS,
     /** How the uploads' threads are made: daemon threads named [THREAD_NAME]. */
     private val threads: ThreadFactory = ThreadFactory { r -> Thread(r, THREAD_NAME).apply { isDaemon = true } },
+    /** Null: no file is hashed, and every one is uploaded as before. */
+    private val hasher: ContentHasher? = null,
+    private val keepHash: (BackupHash) -> Unit = {},
+    /** [source] is recorded as held by the object at the ledger path given. */
+    private val recordDuplicate: (BackupSource, String) -> Unit = { _, _ -> },
 ) {
-    private class Ended(val index: Int, val slot: Int, val there: Boolean = false, val attempt: Attempt? = null, val error: Throwable? = null)
+    /**
+     * How one file's turn in a slot ended. [holder]: a duplicate of that object. [waitFor]: its twin of that hash is in flight. [hashed]: a hash read
+     * now, to keep. [claimed]: the hash this file uploads for, which its twins wait on.
+     */
+    private class Ended(
+        val index: Int,
+        val slot: Int,
+        val there: Boolean = false,
+        val attempt: Attempt? = null,
+        val error: Throwable? = null,
+        val holder: String? = null,
+        val waitFor: String? = null,
+        val hashed: BackupHash? = null,
+        val claimed: String? = null,
+    )
+
+    /** The hashes uploads in flight claimed, to the plan position of the file that uploads them. Claimed on the uploads' threads, let go on the run's. */
+    private val claims = ConcurrentHashMap<String, Int>()
+
+    /** Files that gave their slot back to wait for the twin that claimed their hash (the run's thread only). */
+    private val waiting = HashMap<String, MutableList<Int>>()
 
     /** The run is ending: each upload in flight ends at its next chunk, and the target's requests at their next slice ([KeyedTarget.halt]). */
     @Volatile private var halted = false
@@ -77,6 +113,7 @@ internal class KeyedUploads(
         val ended = LinkedBlockingQueue<Ended>()
         val free = ArrayDeque((0 until n).toList())
         val buffers = arrayOfNulls<ByteArray>(n)
+        val hashBuffers = arrayOfNulls<ByteArray>(n)
         val partial = AtomicLongArray(n)
         val shared = BackupControl(stop = { halted || control.stop() }, hold = control.hold)
         val pool = Executors.newFixedThreadPool(n, threads)
@@ -86,18 +123,34 @@ internal class KeyedUploads(
 
         fun inFlightBytes(): Long = (0 until n).sumOf { partial.get(it) }
 
-        fun work(index: Int, slot: Int, s: BackupSource): Ended = try {
-            when {
-                target.alreadyHas(s) -> Ended(index, slot, there = true)
-                s.sizeBytes >= tooBigFrom -> Ended(index, slot, attempt = Attempt.TooBig)
-                else -> {
-                    val buffer = buffers[slot] ?: ByteArray(chunk).also { buffers[slot] = it }
-                    Ended(index, slot, attempt = copy(s, shared, buffer) { bytes -> partial.set(slot, bytes) })
+        fun work(index: Int, slot: Int, s: BackupSource): Ended {
+            var hashed: BackupHash? = null
+            var claimed: String? = null
+            return try {
+                when {
+                    target.alreadyHas(s) -> Ended(index, slot, there = true)
+                    s.sizeBytes >= tooBigFrom -> Ended(index, slot, attempt = Attempt.TooBig)
+                    else -> {
+                        val h = hasher?.hash(s, hashBuffers[slot] ?: ByteArray(ContentHasher.BUFFER).also { hashBuffers[slot] = it }) { shared.stop() || shared.hold() }
+                        if (h == ContentHasher.Result.Stopped) return Ended(index, slot, attempt = if (control.hold()) Attempt.Held else Attempt.Stopped)
+                        if (h is ContentHasher.Result.Known) {
+                            hashed = h.hash.takeIf { h.fresh }
+                            val sha = h.hash.sha256
+                            target.holderOf(sha, s.sizeBytes)?.let { return Ended(index, slot, holder = it, hashed = hashed) }
+                            if (claims.putIfAbsent(sha, index) != null) return Ended(index, slot, waitFor = sha, hashed = hashed)
+                            claimed = sha
+                        }
+                        val buffer = buffers[slot] ?: ByteArray(chunk).also { buffers[slot] = it }
+                        Ended(index, slot, attempt = copy(s, shared, buffer) { bytes -> partial.set(slot, bytes) }, hashed = hashed, claimed = claimed)
+                    }
                 }
+            } catch (t: Throwable) {
+                Ended(index, slot, error = t, hashed = hashed, claimed = claimed)
             }
-        } catch (t: Throwable) {
-            Ended(index, slot, error = t)
         }
+
+        // The file waits again in its place in the plan, and is asked for its hash again (kept: no second read) when it starts.
+        fun putBack(index: Int) = sources[index].let { slots.putBack(index, it.sizeBytes, target.uploadMemory(it)) }
 
         // A file is the unit of work: counted, reported, and then the pacer is asked (but not after the last one).
         fun counted(s: BackupSource, block: () -> Unit) {
@@ -120,6 +173,9 @@ internal class KeyedUploads(
             slots.ended(e.index)
             partial.set(e.slot, 0)
             val s = sources[e.index]
+            // Its twins go again whatever became of it: they find its object, or are uploaded themselves.
+            if (e.claimed != null && claims.remove(e.claimed, e.index)) waiting.remove(e.claimed)?.forEach(::putBack)
+            e.hashed?.let(keepHash)
             if (e.error != null) return fail(e.error)
             if (e.there) {
                 // Found by its id at the destination (a lost ledger, or a kill before the ledger write): recorded, not written again.
@@ -127,6 +183,18 @@ internal class KeyedUploads(
                     record(s)
                     tally.already++
                 }
+            }
+            if (e.holder != null) {
+                return counted(s) {
+                    recordDuplicate(s, e.holder)
+                    tally.duplicates++
+                    tally.duplicateBytes += s.sizeBytes
+                }
+            }
+            if (e.waitFor != null) {
+                // The twin may have ended before this was handled: then it goes again at once.
+                if (claims.containsKey(e.waitFor)) waiting.getOrPut(e.waitFor) { ArrayList() } += e.index else putBack(e.index)
+                return
             }
             when (val a = checkNotNull(e.attempt)) {
                 is Attempt.Copied -> counted(s) {
