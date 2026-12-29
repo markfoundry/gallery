@@ -132,12 +132,12 @@ class CloudTextTest {
     }
 
     @Test
-    fun withoutPhotoLocationsTheSwitchSaysOnceThatCopiesFromAnotherPhoneAreNotRecognised() {
+    fun withoutPhotoLocationsTheSwitchSaysOnceThatCopiesFromAnotherPhoneAreNotMatched() {
         assertEquals("with the permission, the one line", CloudText.DUPLICATES_SUMMARY, CloudText.duplicatesSummary(on = true, placesHidden = false))
         assertEquals("off, nothing more", CloudText.DUPLICATES_SUMMARY, CloudText.duplicatesSummary(on = false, placesHidden = true))
         val missing = CloudText.duplicatesSummary(on = true, placesHidden = true)
         assertEquals(listOf(CloudText.DUPLICATES_SUMMARY, CloudText.DUPLICATES_NO_LOCATIONS), missing.lines())
-        assertEquals("Copies from your other phone will not be recognised until you allow Photo locations in the app's settings.", CloudText.DUPLICATES_NO_LOCATIONS)
+        assertEquals("Copies from your other phone will not be matched until you allow Photo locations in the app's settings.", CloudText.DUPLICATES_NO_LOCATIONS)
         assertFalse("no em dash", '\u2014' in missing)
     }
 

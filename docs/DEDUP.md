@@ -67,7 +67,7 @@ drop a photo from the backup.
 
 ## 5. The settings and words
 
-A line in the run's closing words: "N files were already in the bucket and were skipped (X GB)." ("1 file was already in the bucket and was skipped (X).") The destination page gains one switch, "Skip files already backed up", **on by default**, with one line saying only identical files are skipped: "Only identical files are skipped: one whose exact bytes are in the bucket already is not sent again." While it is on without the Photo locations permission, a second line: "Copies from your other phone will not be recognised until you allow Photo locations in the app's settings."
+A line in the run's closing words: "N files were already in the bucket and were skipped (X GB)." ("1 file was already in the bucket and was skipped (X).") The destination page gains one switch, "Skip files already backed up", **on by default**, with one line saying only identical files are skipped: "Only identical files are skipped: one whose exact bytes are in the bucket already is not sent again." While it is on without the Photo locations permission, a second line: "Copies from your other phone will not be matched until you allow Photo locations in the app's settings."
 UK spelling, no em dashes.
 
 ## 6. Order and size
