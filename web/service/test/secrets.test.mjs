@@ -1,28 +1,32 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import { createSecrets } from '../src/secrets.mjs';
 import { fakeSsm } from './fakes.mjs';
 
 const P = '/stack';
-const hash = crypto.createHash('sha256').update('t').digest('hex');
-const params = () => ({
-  [`${P}/b2-key-id`]: 'kid-1', [`${P}/b2-app-key`]: 'app-1', [`${P}/owner-token-sha256`]: hash, [`${P}/origin-secret`]: 'o'.repeat(24),
-});
+const params = () => ({ [`${P}/b2-key-id`]: 'kid-1', [`${P}/b2-app-key`]: 'app-1' });
+const FIELDS = { keyId: 'b2-key-id', appKey: 'b2-app-key' };
 
 function setup(over = {}) {
   const clock = { t: 1_000 };
   const ssm = fakeSsm({ ...params(), ...over });
-  const secrets = createSecrets({ send: ssm.send, prefix: P, now: () => clock.t });
+  const secrets = createSecrets({ send: ssm.send, prefix: P, params: FIELDS, now: () => clock.t });
   return { clock, ssm, secrets };
 }
 
-test('one call reads all four parameters, decrypted', async () => {
+test('one call reads the named parameters, decrypted', async () => {
   const { ssm, secrets } = setup();
-  assert.deepEqual(await secrets.get(), { keyId: 'kid-1', appKey: 'app-1', ownerHash: hash, originSecret: 'o'.repeat(24) });
+  assert.deepEqual(await secrets.get(), { keyId: 'kid-1', appKey: 'app-1' });
   assert.equal(ssm.calls.length, 1);
   assert.equal(ssm.calls[0].input.WithDecryption, true);
-  assert.equal(ssm.calls[0].input.Names.length, 4);
+  assert.deepEqual(ssm.calls[0].input.Names, [`${P}/b2-key-id`, `${P}/b2-app-key`]);
+});
+
+test('a function reads only its own parameters', async () => {
+  const ssm = fakeSsm({ ...params(), [`${P}/owner-token-sha256`]: 'x'.repeat(64) });
+  const owner = createSecrets({ send: ssm.send, prefix: P, params: { ownerHash: 'owner-token-sha256' }, now: () => 1 });
+  assert.deepEqual(await owner.get(), { ownerHash: 'x'.repeat(64) });
+  assert.deepEqual(ssm.calls[0].input.Names, [`${P}/owner-token-sha256`]);
 });
 
 test('the values are cached for 5 minutes, then re-read so a rotated key works', async () => {
@@ -47,7 +51,7 @@ test('simultaneous first calls share one read', async () => {
 test('a failed first read throws and the next call tries again', async () => {
   const ssm = fakeSsm(params());
   let fail = true;
-  const flaky = createSecrets({ send: (n, i) => (fail ? Promise.reject(new Error('down')) : ssm.send(n, i)), prefix: P, now: () => 1 });
+  const flaky = createSecrets({ send: (n, i) => (fail ? Promise.reject(new Error('down')) : ssm.send(n, i)), prefix: P, params: FIELDS, now: () => 1 });
   await assert.rejects(flaky.get());
   fail = false;
   assert.equal((await flaky.get()).keyId, 'kid-1');
@@ -60,7 +64,7 @@ test('a failed re-read keeps serving the old values and waits 30 s before trying
   let reads = 0;
   const secrets = createSecrets({
     send: (n, i) => { reads += 1; return fail ? Promise.reject(new Error('down')) : ssm.send(n, i); },
-    prefix: P, now: () => clock.t,
+    prefix: P, params: FIELDS, now: () => clock.t,
   });
   await secrets.get();
   fail = true;
@@ -75,18 +79,12 @@ test('a failed re-read keeps serving the old values and waits 30 s before trying
   assert.equal(reads, 3);
 });
 
-test('a missing or empty parameter, or a short origin secret, refuses to run', async () => {
-  const cases = [['b2-key-id', ''], ['b2-app-key', null], ['owner-token-sha256', null], ['origin-secret', null], ['origin-secret', 'short']];
-  for (const [name, value] of cases) {
+test('a missing or empty parameter refuses to run', async () => {
+  for (const [name, value] of [['b2-key-id', ''], ['b2-key-id', '  '], ['b2-app-key', null]]) {
     const all = params();
     if (value === null) delete all[`${P}/${name}`];
     else all[`${P}/${name}`] = value;
-    const secrets = createSecrets({ send: fakeSsm(all).send, prefix: P, now: () => 1 });
+    const secrets = createSecrets({ send: fakeSsm(all).send, prefix: P, params: FIELDS, now: () => 1 });
     await assert.rejects(secrets.get(), undefined, `${name}=${value}`);
   }
-});
-
-test('a malformed owner hash does not stop the service: it only refuses every owner login', async () => {
-  const { secrets } = setup({ [`${P}/owner-token-sha256`]: 'not hex' });
-  assert.equal((await secrets.get()).ownerHash, '');
 });

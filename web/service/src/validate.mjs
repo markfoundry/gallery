@@ -1,11 +1,10 @@
 // Shape rules of the API contract. Pure: no clock reads, no I/O.
 
-export const ID_RE = /^[0-9a-f]{32}$/;
 export const KEY_RE = /^(s\/[0-9a-f]{32}|o\/[0-9a-f]{64}|t\/[0-9a-f]{64})$/;
 export const MAX_BODY_BYTES = 256 * 1024;
 export const MIN_EXP_MS = 60 * 1000;
 export const MAX_EXP_MS = 10 * 365 * 24 * 3600 * 1000;
-export const MAX_SHARE_KEYS = 2001;
+export const MAX_SHARE_KEYS = 1001;
 export const MAX_URL_KEYS = 60;
 
 /** Parses a JSON object body; null if too large, not JSON, or not an object. */

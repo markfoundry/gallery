@@ -9,11 +9,14 @@ function fakeSdk(clientName, commands) {
   return { sdk, sent };
 }
 
-test('the module imports nothing until asked, and wires the SDK commands by name', async () => {
-  const d = fakeSdk('DynamoDBClient', ['GetItem', 'PutItem', 'UpdateItem']);
-  const s = fakeSdk('SSMClient', ['GetParameters']);
+const ALL_DYNAMO = ['GetItem', 'PutItem', 'UpdateItem', 'DeleteItem'];
+const ALL_SSM = ['GetParameters', 'PutParameter'];
+
+test('nothing is imported until asked, and the SDK commands are wired by name', async () => {
+  const d = fakeSdk('DynamoDBClient', ALL_DYNAMO);
+  const s = fakeSdk('SSMClient', ALL_SSM);
   const loaded = [];
-  const aws = await loadAws(async (name) => { loaded.push(name); return name.includes('dynamodb') ? d.sdk : s.sdk; });
+  const aws = await loadAws({ dynamo: ['GetItem'], ssm: ['GetParameters'] }, async (name) => { loaded.push(name); return name.includes('dynamodb') ? d.sdk : s.sdk; });
   assert.deepEqual(loaded.sort(), ['@aws-sdk/client-dynamodb', '@aws-sdk/client-ssm']);
   assert.deepEqual(await aws.dynamoSend('GetItem', { a: 1 }), { ok: true });
   await aws.ssmSend('GetParameters', { b: 2 });
@@ -21,11 +24,10 @@ test('the module imports nothing until asked, and wires the SDK commands by name
   assert.deepEqual(s.sent.map((c) => [c.name, c.input]), [['GetParameters', { b: 2 }]]);
 });
 
-test('only the commands the service needs can be sent', async () => {
-  const d = fakeSdk('DynamoDBClient', ['GetItem', 'DeleteItem']);
-  const s = fakeSdk('SSMClient', ['GetParameters', 'PutParameter']);
-  const aws = await loadAws(async (name) => (name.includes('dynamodb') ? d.sdk : s.sdk));
-  assert.throws(() => aws.dynamoSend('DeleteItem', {}), /unknown command/);
+test('only the commands a function was given can be sent', async () => {
+  const d = fakeSdk('DynamoDBClient', ALL_DYNAMO);
+  const s = fakeSdk('SSMClient', ALL_SSM);
+  const aws = await loadAws({ dynamo: ['GetItem'], ssm: ['GetParameters'] }, async (name) => (name.includes('dynamodb') ? d.sdk : s.sdk));
+  for (const name of ['PutItem', 'UpdateItem', 'DeleteItem', 'constructor']) assert.throws(() => aws.dynamoSend(name, {}), /unknown command/, name);
   assert.throws(() => aws.ssmSend('PutParameter', {}), /unknown command/);
-  assert.throws(() => aws.dynamoSend('constructor', {}), /unknown command/);
 });

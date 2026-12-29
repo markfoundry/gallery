@@ -1,16 +1,10 @@
-const HASH_RE = /^[0-9a-f]{64}$/;
-
 /**
- * Reads the four SSM parameters in one call and keeps them for `refreshMs` (so a rotated key is picked up).
+ * Reads SSM parameters in one call and keeps them for `refreshMs` (so a rotated key is picked up).
+ * `params` maps a field name to a parameter name under `prefix`, for example `{ keyId: 'b2-key-id' }`.
  * If a re-read fails the old values keep serving and the next try waits `retryMs`.
  */
-export function createSecrets({ send, prefix, now, refreshMs = 5 * 60 * 1000, retryMs = 30 * 1000 }) {
-  const names = {
-    keyId: `${prefix}/b2-key-id`,
-    appKey: `${prefix}/b2-app-key`,
-    ownerHash: `${prefix}/owner-token-sha256`,
-    originSecret: `${prefix}/origin-secret`,
-  };
+export function createSecrets({ send, prefix, params, now, refreshMs = 5 * 60 * 1000, retryMs = 30 * 1000 }) {
+  const names = Object.fromEntries(Object.entries(params).map(([field, name]) => [field, `${prefix}/${name}`]));
   let cached = null; // { value, until }
   let inflight = null;
 
@@ -20,13 +14,9 @@ export function createSecrets({ send, prefix, now, refreshMs = 5 * 60 * 1000, re
     const value = {};
     for (const [field, name] of Object.entries(names)) {
       const v = byName.get(name);
-      if (typeof v !== 'string' || v.length === 0) throw new Error('a parameter is missing');
+      if (typeof v !== 'string' || v.trim().length === 0) throw new Error('a parameter is missing');
       value[field] = v.trim();
     }
-    // An empty or short origin secret would let a missing header pass: refuse to run.
-    if (value.originSecret.length < 16) throw new Error('the origin secret is too short');
-    // A bad owner hash is not fatal: nobody can log in as owner, public links keep working.
-    if (!HASH_RE.test(value.ownerHash)) value.ownerHash = '';
     return value;
   }
 
@@ -42,7 +32,7 @@ export function createSecrets({ send, prefix, now, refreshMs = 5 * 60 * 1000, re
   }
 
   return {
-    /** The current values: { keyId, appKey, ownerHash, originSecret }. */
+    /** The current values, by field name. */
     async get() {
       if (!cached || now() >= cached.until) {
         inflight ??= refresh();

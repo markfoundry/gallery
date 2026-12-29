@@ -16,9 +16,20 @@ export function fakeDynamo() {
     }
     if (name === 'GetItem') return rows.has(id) ? { Item: structuredClone(rows.get(id)) } : {};
     if (name === 'UpdateItem') {
-      if (input.ConditionExpression === 'attribute_exists(#id)' && !rows.has(id)) throw condition();
-      rows.get(id).revoked = { BOOL: input.ExpressionAttributeValues[':t'].BOOL };
-      return {};
+      const cond = input.ConditionExpression;
+      if (cond === 'attribute_exists(#id)') {
+        if (!rows.has(id)) throw condition();
+        rows.get(id).revoked = { BOOL: input.ExpressionAttributeValues[':t'].BOOL };
+        return {};
+      }
+      if (cond === 'attribute_not_exists(#b) OR #b < :t') {
+        const row = rows.get(id) ?? { id: { S: id } };
+        const t = Number(input.ExpressionAttributeValues[':t'].N);
+        if (row.revokedBefore && !(Number(row.revokedBefore.N) < t)) throw condition();
+        rows.set(id, { ...row, revokedBefore: { N: String(t) } });
+        return {};
+      }
+      throw new Error('unexpected update');
     }
     throw new Error(`unexpected ${name}`);
   };

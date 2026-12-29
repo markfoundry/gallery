@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  KEY_RE, ID_RE, MAX_BODY_BYTES, MIN_EXP_MS, MAX_EXP_MS, parseShare, parseUrlKeys,
+  KEY_RE, MAX_BODY_BYTES, MIN_EXP_MS, MAX_EXP_MS, parseShare, parseUrlKeys,
 } from '../src/validate.mjs';
 
 const ID = 'a'.repeat(32);
@@ -10,9 +10,7 @@ const hex = (c, n) => c.repeat(n);
 const body = (o) => JSON.stringify(o);
 const shareBody = (exp, keys = [`s/${ID}`]) => body({ exp, keys });
 
-test('ids and keys: exactly the contract shapes', () => {
-  assert.ok(ID_RE.test(ID));
-  for (const bad of ['', 'A'.repeat(32), 'a'.repeat(31), 'a'.repeat(33), `${ID}\n`, 'g'.repeat(32)]) assert.ok(!ID_RE.test(bad), bad);
+test('keys: exactly the contract shapes', () => {
   for (const good of [`s/${hex('0', 32)}`, `o/${hex('f', 64)}`, `t/${hex('1', 64)}`]) assert.ok(KEY_RE.test(good), good);
   const bad = [
     `s/${hex('0', 64)}`, `o/${hex('0', 32)}`, `t/${hex('0', 63)}`, `x/${hex('0', 32)}`, `s/${hex('A', 32)}`,
@@ -31,14 +29,14 @@ test('a share body: exp 0 or within [now + 60 s, now + 10 years], to the millise
   assert.equal(parseShare(body({ keys: [`s/${ID}`] }), ID, NOW), null);
 });
 
-test('a share body: 1 to 2001 distinct keys, which must include the share manifest', () => {
+test('a share body: 1 to 1001 distinct keys, which must include the share manifest', () => {
   const many = (n) => Array.from({ length: n }, (_, i) => `o/${i.toString(16).padStart(64, '0')}`);
   assert.equal(parseShare(shareBody(0, []), ID, NOW), null);
   assert.equal(parseShare(shareBody(0, [`o/${hex('1', 64)}`]), ID, NOW), null, 'no manifest key');
   assert.equal(parseShare(shareBody(0, [`s/${hex('b', 32)}`]), ID, NOW), null, 'another share manifest');
   assert.equal(parseShare(shareBody(0, [`s/${ID}`, `s/${ID}`]), ID, NOW), null, 'duplicate');
-  assert.ok(parseShare(shareBody(0, [`s/${ID}`, ...many(2000)]), ID, NOW));
-  assert.equal(parseShare(shareBody(0, [`s/${ID}`, ...many(2001)]), ID, NOW), null);
+  assert.ok(parseShare(shareBody(0, [`s/${ID}`, ...many(1000)]), ID, NOW));
+  assert.equal(parseShare(shareBody(0, [`s/${ID}`, ...many(1001)]), ID, NOW), null);
   assert.equal(parseShare(shareBody(0, [`s/${ID}`, 'o/zz']), ID, NOW), null, 'bad key shape');
   assert.equal(parseShare(shareBody(0, [`s/${ID}`, 5]), ID, NOW), null);
   assert.equal(parseShare(body({ exp: 0, keys: `s/${ID}` }), ID, NOW), null);
