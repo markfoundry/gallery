@@ -565,6 +565,27 @@ class ParallelUploadsTest {
     }
 
     @Test
+    fun aPhoneThatLostItsStateNumbersTheSegmentsOfItsUploadsAtOnceFromTheBucketsOwn() {
+        // CloudResilienceTest counts one segment per file at one upload; at three, only what does not depend on how entries met is asserted.
+        val sources = (1L..3L).map { phone.add(it, size = 300) }
+        engine(rig.target(flushEvery = 1, uploads = 3)).run(sources)
+        rig.stateFile.delete()
+        rig.journal.delete()
+        // The listing of the objects fails, so the check is skipped: the segments are still read before one is written.
+        rig.server.inject(times = 1000, fault = Fault.Drop) { it.method == "GET" && it.has("list-type") && "o%2F" in it.query }
+        val all = sources + phone.add(9, size = 300)
+        val r = engine(rig.target(flushEvery = 1, uploads = 3)).run(all)
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals(1, r.copied)
+        val read = rig.index().read()
+        assertEquals(emptyList<Int>(), read.gaps)
+        assertEquals(0, read.unreadable)
+        assertEquals("no number twice", 0, read.duplicateSeqs)
+        assertEquals("numbered from 1, one after another", rig.segments().size, read.maxSeq)
+        assertEquals(all.map { rig.idOf(it) }.toSet(), read.entries.map { it.id }.toSet())
+    }
+
+    @Test
     fun aProviderWhoseEtagTellsNothingCostsTheFilesInFlightTheirTriesAndNoMore() {
         rig.server.randomEtags = true
         val sources = (1L..9L).map { phone.add(it, size = 300) }
