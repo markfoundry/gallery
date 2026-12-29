@@ -265,8 +265,11 @@ fn a_tier_one_link_presigns_every_object_and_its_keys_open_the_items_and_nothing
     let k = Kit::new([3; 32]);
     let (a, plain) = k.put(1, 3000, true);
     let (b, _) = k.put(2, 70_000, false);
+    // Made 789 ms into a second: every time is that second's, as a signature's date has no milliseconds.
+    k.clock.set(AT + 789);
     let made = k.creator().create(&request(vec![a.clone(), b.clone(), a.clone()], ShareExpiry::Fixed(Fixed::Day1), Tier::Presigned), &none, &Cancel::new()).unwrap();
-    assert_eq!(made.end_ms, expiry::second(AT) + 86_400_000);
+    assert_eq!(made.end_ms, AT + 86_400_000);
+    assert!(made.link.manifest_url().unwrap().contains("X-Amz-Date=20261229T103000Z"));
     assert_eq!(made.link.tier(), Tier::Presigned);
     let m = manifest_of(&k, &made.link);
     assert_eq!((m.created_ms, m.end_ms), (expiry::second(AT), made.end_ms));
