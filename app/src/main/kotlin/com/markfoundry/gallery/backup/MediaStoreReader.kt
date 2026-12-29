@@ -23,7 +23,21 @@ class MediaStoreReader(context: Context) : SourceReader {
         return app.contentResolver.openInputStream(if (original) MediaStore.setRequireOriginal(uri) else uri)
     }
 
+    override val readsOriginals: Boolean get() = original
+
+    /** The row's size and `DATE_MODIFIED` now, read as the library reads them (seconds, made milliseconds as a source's are). */
+    override fun stat(source: BackupSource): FileStat? = try {
+        app.contentResolver.query(uriOf(source), STAT_COLUMNS, null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0) && !c.isNull(1)) FileStat(c.getLong(0), c.getLong(1) * 1000) else null
+        }
+    } catch (e: RuntimeException) {
+        // A provider that fails oddly cannot say: the file is not hashed, and goes as before.
+        null
+    }
+
     companion object {
+        private val STAT_COLUMNS = arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED)
+
         /** The library address of [source] (also what its thumbnail is asked for by). */
         fun uriOf(source: BackupSource): android.net.Uri = ContentUris.withAppendedId(collectionOf(source), source.mediaId)
 

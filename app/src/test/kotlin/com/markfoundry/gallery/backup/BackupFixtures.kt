@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup
 
+import com.markfoundry.gallery.domain.BackupHash
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSkip
 import com.markfoundry.gallery.domain.BackupSource
@@ -227,24 +228,53 @@ class MemoryLedger : BackupLedger {
         records[target]?.remove(key)
     }
 
+    private val hashes = HashMap<String, MutableMap<String, BackupHash>>()
+
+    override fun hashes(target: String): Map<String, BackupHash> = hashes[target].orEmpty().toMap()
+
+    override fun hash(target: String, hash: BackupHash) {
+        if (fullAfterRecords?.let { written >= it } == true) throw LedgerFull()
+        hashes.getOrPut(target) { HashMap() }[hash.key] = hash
+    }
+
     override fun clear(target: String) {
         records.remove(target)
         runs.remove(target)
         skips.remove(target)
         finishes.remove(target)
+        hashes.remove(target)
     }
 }
 
-/** The phone's files, by library id; counts every open. */
+/** The phone's files, by library id; counts every open. Reads the originals and says each file's size and modified time, as the phone with location access does. */
 class Phone : SourceReader {
-    private val bytes = HashMap<Long, ByteArray>()
-    val opens = mutableListOf<Long>()
+    private val bytes = java.util.concurrent.ConcurrentHashMap<Long, ByteArray>()
+    private val modified = java.util.concurrent.ConcurrentHashMap<Long, Long>()
+    val opens: MutableList<Long> = java.util.Collections.synchronizedList(mutableListOf())
     var unreadable = emptySet<Long>()
+
+    /** Files whose size and time the library cannot say now. */
+    var unknown = emptySet<Long>()
+
+    override var readsOriginals = true
 
     fun add(id: Long, name: String = "IMG_$id.jpg", path: String = "DCIM/Camera/", size: Int = 100, dateMs: Long = 1_798_106_400_000L - id * 1000, modifiedMs: Long = 1_700_000_000_000L + id * 1000): BackupSource {
         val data = ByteArray(size) { (it * 31 + id.toInt()).toByte() }
         bytes[id] = data
+        modified[id] = modifiedMs
         return BackupSource(path + name, name, path, size.toLong(), modifiedMs, dateMs, id, "image/jpeg")
+    }
+
+    /** The file of [id] is written over with [data] at [modifiedMs] (an edit after the library was read). */
+    fun edit(id: Long, data: ByteArray, modifiedMs: Long) {
+        bytes[id] = data
+        modified[id] = modifiedMs
+    }
+
+    override fun stat(source: BackupSource): FileStat? {
+        if (source.mediaId in unknown) return null
+        val data = bytes[source.mediaId] ?: return null
+        return FileStat(data.size.toLong(), modified[source.mediaId] ?: return null)
     }
 
     fun content(id: Long): ByteArray = bytes.getValue(id)

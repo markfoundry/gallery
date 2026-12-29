@@ -7,6 +7,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteException
 import android.database.sqlite.SQLiteOpenHelper
 import android.os.StatFs
+import com.markfoundry.gallery.domain.BackupHash
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupRun
 import com.markfoundry.gallery.domain.BackupSkip
@@ -20,8 +21,9 @@ import java.io.File
  * A write the phone has no room for ([SQLiteException]) is a [LedgerFull], which ends the run: the engine never sees
  * a database exception.
  *
- * The ledger holds no photos and no copy of any file: names, sizes, times and destination paths. Losing it costs only a
- * look at the destination next run, which finds the files already there ([BackupEngine]).
+ * The ledger holds no photos and no copy of any file: names, sizes, times and destination paths, and for a bucket the SHA-256 of
+ * each file it read to look for a copy already there (`hashes`, docs/DEDUP.md). Losing it costs only a look at the destination next
+ * run, which finds the files already there ([BackupEngine]), and one more read of each file for its hash.
  */
 class SqliteBackupLedger(context: Context) : BackupLedger {
     private val app = context.applicationContext
@@ -48,6 +50,16 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
             )
             createSkipped(db)
             createFinish(db)
+            createHashes(db)
+        }
+
+        private fun createHashes(db: SQLiteDatabase) {
+            db.execSQL(
+                """CREATE TABLE IF NOT EXISTS hashes (
+                    target TEXT NOT NULL, key TEXT NOT NULL, size INTEGER NOT NULL, modified INTEGER NOT NULL,
+                    sha TEXT NOT NULL, PRIMARY KEY (target, key)
+                )""",
+            )
         }
 
         private fun createFinish(db: SQLiteDatabase) {
@@ -69,6 +81,7 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
                 createSkipped(db)
                 createFinish(db)
             }
+            if (oldVersion < 3) createHashes(db)
         }
 
         override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
@@ -176,12 +189,34 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
     }
 
     @Synchronized
+    override fun hashes(target: String): Map<String, BackupHash> = guarded {
+        val out = HashMap<String, BackupHash>()
+        db().rawQuery("SELECT key, size, modified, sha FROM hashes WHERE target = ?", arrayOf(target)).use { c ->
+            while (c.moveToNext()) out[c.getString(0)] = BackupHash(c.getString(0), c.getLong(1), c.getLong(2), c.getString(3))
+        }
+        out
+    }
+
+    @Synchronized
+    override fun hash(target: String, hash: BackupHash): Unit = guarded {
+        val values = ContentValues().apply {
+            put("target", target)
+            put("key", hash.key)
+            put("size", hash.sizeBytes)
+            put("modified", hash.modifiedMs)
+            put("sha", hash.sha256)
+        }
+        db().insertWithOnConflict("hashes", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    @Synchronized
     override fun clear(target: String): Unit = guarded {
         val db = db()
         db.delete("copied", "target = ?", arrayOf(target))
         db.delete("runs", "target = ?", arrayOf(target))
         db.delete("skipped", "target = ?", arrayOf(target))
         db.delete("finish", "target = ?", arrayOf(target))
+        db.delete("hashes", "target = ?", arrayOf(target))
     }
 
     @Synchronized
@@ -191,7 +226,7 @@ class SqliteBackupLedger(context: Context) : BackupLedger {
 
     companion object {
         const val FILE_NAME = "backup-ledger.db"
-        private const val SCHEMA = 2
+        private const val SCHEMA = 3
 
         /** Less than this free on the phone and a run does not start: the ledger could not be written. */
         const val MIN_ROOM_BYTES = 16L * 1024 * 1024

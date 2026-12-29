@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.backup
 
+import com.markfoundry.gallery.domain.BackupHash
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupRun
 import com.markfoundry.gallery.domain.BackupSkip
@@ -179,7 +180,16 @@ interface KeyedTarget : BackupTarget {
 /** Reads a file of this phone. Null when it cannot be read now. Backup only ever reads. */
 fun interface SourceReader {
     fun open(source: BackupSource): InputStream?
+
+    /** The size and modified time the library gives [source]'s file now, or null when it cannot say: a file is hashed only when it can. */
+    fun stat(source: BackupSource): FileStat? = null
+
+    /** [open] gives the file's own bytes, not a view with its location blanked: only those are hashed (docs/DEDUP.md section 4). */
+    val readsOriginals: Boolean get() = false
 }
+
+/** What the library says of a file now: its size and its modified time (in milliseconds, as [BackupSource.modifiedMs]). */
+data class FileStat(val sizeBytes: Long, val modifiedMs: Long)
 
 /** What the ledger keeps between runs, per destination. SQLite on the phone, memory in tests. */
 interface BackupLedger {
@@ -209,6 +219,12 @@ interface BackupLedger {
 
     /** Whether the phone has room to write to the ledger at all; a run does not start without it. */
     fun hasRoom(): Boolean = true
+
+    /** The content hashes kept for [target]'s files, by key. A ledger that keeps none answers none: the files are only read again. */
+    fun hashes(target: String): Map<String, BackupHash> = emptyMap()
+
+    /** Keeps [hash] for [target], so the file is not read again for it while its size and modified time stay. */
+    fun hash(target: String, hash: BackupHash) {}
 
     /** Forgets everything about [target]. */
     fun clear(target: String)
