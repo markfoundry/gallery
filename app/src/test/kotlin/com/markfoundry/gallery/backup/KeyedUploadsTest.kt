@@ -174,6 +174,38 @@ class KeyedUploadsTest {
     }
 
     @Test
+    fun anInterruptOfTheRunsThreadEndsEveryUploadAndIsPassedOnOnceTheyHaveEnded() {
+        val target = Scripted(3)
+        val going = AtomicInteger()
+        val all = CountDownLatch(3)
+        var thrown: Throwable? = null
+        val run = Thread {
+            try {
+                uploads(target) { s, _ ->
+                    going.incrementAndGet()
+                    all.countDown()
+                    await(all)
+                    await(target.halted)
+                    going.decrementAndGet()
+                    // The first one's commit was done when the halt came.
+                    if (s.mediaId == 1L) Attempt.Copied(10) else Attempt.Stopped
+                }.run((1L..5L).map { phone.add(it) })
+            } catch (t: Throwable) {
+                thrown = t
+            }
+        }
+        run.start()
+        await(all)
+        run.interrupt()
+        run.join(10_000)
+        assertTrue("passed on, got $thrown", thrown is InterruptedException)
+        assertEquals("every upload had ended", 0, going.get())
+        assertEquals(listOf(1L), recorded)
+        assertEquals(1, tally.done)
+        assertEquals(listOf(true, false), target.halts)
+    }
+
+    @Test
     fun thePacerIsAskedAfterEveryFileButTheLast() {
         var asked = 0
         val end = uploads(Scripted(2), BackupControl(between = { asked++ < 10 })) { _, _ -> Attempt.Copied(10) }.run((1L..4L).map { phone.add(it) })
