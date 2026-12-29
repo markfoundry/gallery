@@ -50,7 +50,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -209,8 +208,8 @@ internal fun ViewerTopBar(
             label = "viewerTitle",
             modifier = Modifier
                 .weight(1f)
-                // The whole bar height is the target; the text stays centred in it.
-                .then(if (onTitle != null) Modifier.fillMaxHeight().clip(GalleryShape.s).clickable(role = Role.Button, onClickLabel = "Details", onClick = onTitle) else Modifier)
+                // The whole bar height is the target; the text stays centred in it. No clip: it would cut the title roll at the bar's edge.
+                .then(if (onTitle != null) Modifier.fillMaxHeight().clickable(role = Role.Button, onClickLabel = "Details", onClick = onTitle) else Modifier)
                 .padding(start = Spacing.xs)
                 .semantics(mergeDescendants = true) { heading() },
         ) { lines ->

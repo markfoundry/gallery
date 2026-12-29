@@ -385,9 +385,9 @@ internal fun InfoSheet(
     }
 }
 
-/** The date and the time line open the same dialog as Edit (U01); nothing without one (an item in Trash). */
+/** The date and the time line open the same dialog as Edit (U01); nothing without one (an item in Trash). No rounded clip: it would cut the first and last letters. */
 private fun Modifier.dateTap(onEditDate: (() -> Unit)?): Modifier =
-    if (onEditDate == null) this else clip(GalleryShape.s).clickable(role = Role.Button, onClickLabel = DateEditText.TITLE, onClick = onEditDate)
+    if (onEditDate == null) this else clickable(role = Role.Button, onClickLabel = DateEditText.TITLE, onClick = onEditDate)
 
 /** "Edit" beside the time: opens "Change date and time" (dates4). */
 @Composable

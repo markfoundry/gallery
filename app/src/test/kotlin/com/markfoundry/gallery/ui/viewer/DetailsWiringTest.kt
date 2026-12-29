@@ -11,6 +11,9 @@ import org.junit.Test
 class DetailsWiringTest {
     private val info = SourceScan.code(File(SourceScan.main, "ui/viewer/InfoSheet.kt"))
     private val clip = SourceScan.code(File(SourceScan.main, "ui/viewer/CopyClip.kt"))
+    private val chrome = SourceScan.code(File(SourceScan.main, "ui/viewer/ViewerChrome.kt"))
+
+    private fun lineWith(code: String, needle: String): String = code.lines().single { needle in it }
 
     @Test
     fun everyCopyFromTheDetailsSheetGoesThroughTheSensitiveClip() {
@@ -22,5 +25,16 @@ class DetailsWiringTest {
         assertFalse(info.contains("newPlainText"))
         assertTrue(clip.contains("putBoolean(ShareClip.sensitiveKey(), true)"))
         assertEquals(1, SourceScan.calls(clip, "newPlainText").size)
+    }
+
+    @Test
+    fun theDateAndTitleTargetsAreNotClippedToACorner() {
+        // A rounded clip on a tight text block cuts the first and last glyphs (the album subtitle had it, deb16984).
+        val date = info.substringAfter("private fun Modifier.dateTap").lineSequence().drop(1).first()
+        assertTrue(date.contains("clickable(role = Role.Button, onClickLabel = DateEditText.TITLE"))
+        assertFalse(date.contains("clip("))
+        val title = lineWith(chrome, "onClickLabel = \"Details\"")
+        assertTrue(title.contains("clickable(role = Role.Button"))
+        assertFalse(title.contains("clip("))
     }
 }
