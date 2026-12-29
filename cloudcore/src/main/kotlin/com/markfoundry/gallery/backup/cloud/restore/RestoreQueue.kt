@@ -183,7 +183,7 @@ class RestoreQueueFile(
         if (it.status == RestoreStatus.GOING) it.copy(status = status, refused = refused.takeIf { status == RestoreStatus.REFUSED }) else it
     }
 
-    /** Forgets the queue (the app calls it through `RestoreScheduler.forgetQueue`, which removes its hidden rows first). */
+    /** Forgets the queue (a host calls it through `RestoreJob.clear` or `Repository.forgetLocal`, which remove its hidden rows first). */
     fun delete(): Unit = synchronized(lock) {
         File(file.parentFile, file.name + ".tmp").delete()
         if (file.exists() && !file.delete()) throw IOException("could not remove the restore queue")

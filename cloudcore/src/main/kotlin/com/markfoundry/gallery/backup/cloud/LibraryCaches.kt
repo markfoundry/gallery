@@ -54,6 +54,13 @@ internal class LibraryCaches(private val host: Host) {
 
     fun clearSaved() = SealedStore.clearAll(media)
 
+    /** Stop using, a new destination: every kept thumbnail, every saved copy and everything open goes (a store still open writes nothing back). */
+    fun forget() {
+        ThumbStore.forget(thumbs)
+        SealedStore.forgetAll(media)
+        ChunkCache.sweep(open)
+    }
+
     /** A visit's parts: its sessions from [reader], the phone's library, ledger and rules from [library]. */
     fun parts(library: LibraryHost, reader: (CoroutineScope, () -> Link) -> Repository.Reader): LibraryParts = Parts(library, reader)
 

@@ -75,17 +75,7 @@ class RestoreJob internal constructor(
      * row that will not go is left to the phone (Android removes forgotten hidden rows after about a week). Throws [IOException] when the file stays.
      * Call with no run going.
      */
-    fun clear(phone: PhoneSide) {
-        val queue = keyless()
-        for (uri in queue.uris()) {
-            try {
-                phone.delete(uri)
-            } catch (e: IOException) {
-                // Not a hidden row of this app any more (published, gone, another app's): it is not touched.
-            }
-        }
-        queue.delete()
-    }
+    fun clear(phone: PhoneSide) = forgetQueue(file, phone)
 
     /** A read-only session of the destination, closed when [scope] ends (its keys wiped), or why there is none. Reads the saved files. */
     fun open(scope: CoroutineScope): RestoreOpen = opener(scope)
@@ -190,4 +180,20 @@ class RestoreJob internal constructor(
             own.cancel()
         }
     }
+}
+
+/**
+ * The queue in [file] forgotten, whatever its stamp: first every hidden row it names ([phone] deletes only a hidden row of the host's own, so a
+ * published file stays), then the file. Throws [IOException] when the file stays. Clear, a new queue and Stop using share it.
+ */
+internal fun forgetQueue(file: File, phone: PhoneSide) {
+    val queue = RestoreQueueFile(file, null)
+    for (uri in queue.uris()) {
+        try {
+            phone.delete(uri)
+        } catch (e: IOException) {
+            // Not a hidden row of this app any more (published, gone, another app's): it is not touched.
+        }
+    }
+    queue.delete()
 }

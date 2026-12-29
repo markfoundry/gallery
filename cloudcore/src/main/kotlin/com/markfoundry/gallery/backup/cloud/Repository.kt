@@ -11,6 +11,8 @@ import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.SavedCopies
 import com.markfoundry.gallery.backup.cloud.library.SegmentCache
 import com.markfoundry.gallery.backup.cloud.restore.ChunkBucket
+import com.markfoundry.gallery.backup.cloud.restore.PhoneSide
+import com.markfoundry.gallery.backup.cloud.restore.forgetQueue
 import com.markfoundry.gallery.backup.cloud.restore.RestoreJob
 import com.markfoundry.gallery.backup.cloud.restore.RestoreList
 import com.markfoundry.gallery.backup.cloud.restore.RestoreOpen
@@ -23,6 +25,7 @@ import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.BucketDoor
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -284,7 +287,35 @@ class Repository internal constructor(
     /** "Clear saved copies": every kept original goes (what is open now reads from the bucket); they are kept again from the next open. Blocking. */
     fun clearSavedCopies() = caches.clearSaved()
 
+    // ---- forget: Stop using, a new destination (the host stops its restore first and clears its own ledger rows)
+
+    /** The key, the code and the master key this device keeps for the destination go ([RepoFiles.SECRETS]); the device key behind [Host.wrap] stays. */
+    fun forgetKeys() = CloudSecrets(File(host.keep, RepoFiles.SECRETS), host.wrap).clear()
+
+    /**
+     * What the device keeps for the destination besides its keys, in this order: the library's saved list; the restore's queue, first the hidden rows
+     * it names (through [phone], which deletes only a hidden row of the host's own, so a published file stays), then the file; the caches (thumbnails,
+     * saved copies, what is open); the links and the share site; then the index journal and the state. No key is read. A queue file that stays is
+     * logged and the rest goes all the same: it is bound to this destination's stamp, so it is no queue for the next. Call with no restore running.
+     */
+    fun forgetLocal(phone: PhoneSide) {
+        File(host.keep, RepoFiles.LIBRARY).deleteRecursively()
+        try {
+            forgetQueue(File(host.keep, RepoFiles.RESTORE_QUEUE), phone)
+        } catch (e: IOException) {
+            host.log.w(TAG, "forgetLocal: the restore queue could not be removed, ${e.javaClass.simpleName}")
+        }
+        caches.forget()
+        // The links this device made and the share site are this destination's (docs/WEB_SHARING.md section 7); forget opens no door.
+        ShareLinks(host, destination, load) { _, _, _ -> null }.forget()
+        File(host.keep, RepoFiles.JOURNAL).delete()
+        File(host.keep, RepoFiles.STATE).delete()
+        File(host.keep, "${RepoFiles.STATE}.tmp").delete()
+    }
+
     companion object {
+        private const val TAG = "Repository"
+
         /**
          * Why nothing can start from [to], [consent] and the secrets [saved] that were loaded, or null, in this order: no destination, no consent, a
          * folder with one of the backup's own names in it, then secrets that are missing, kept for another place or a master key of zeros. Secrets

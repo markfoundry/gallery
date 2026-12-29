@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1643 declarations a host may call (1616 in `cloudcore`, 27 in `cloudcore-jdk`); 27 held back.
+1645 declarations a host may call (1618 in `cloudcore`, 27 in `cloudcore-jdk`); 27 held back.
 
 ## What a host may call
 
@@ -550,6 +550,8 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.sweepSaved` | fun | `fun sweepSaved(cap: () -> Long)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.sweepOpen` | fun | `fun sweepOpen(cap: () -> Long)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.clearSavedCopies` | fun | `fun clearSavedCopies()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetKeys` | fun | `fun forgetKeys()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetLocal` | fun | `fun forgetLocal(phone: PhoneSide)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.whyNot` | fun | `fun whyNot(to: Destination?, consent: BucketConsent, saved: CloudSecrets.Saved?): CloudWhy?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error` | class | `class S3Error(...) : IOException("...")` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error()` | constructor | `S3Error(val status: Int, val code: String?, val detail: String = "", val serverDateMs: Long? = null)` |
