@@ -9,7 +9,7 @@ import { fromHex } from './hex.js';
 import { importIkm } from './hkdf.js';
 import { readIndex } from './index.js';
 import { folderPrefix } from './prefix.js';
-import { checkOf, isNewer, MARKER_MAX, openKeyObject, parseRepo } from './repo.js';
+import { checkOf, openKeyObject, readMarker } from './repo.js';
 import { bucketClient } from './s3.js';
 
 /** `k` and `repo.json` are a few hundred bytes: more is not ours. */
@@ -27,11 +27,10 @@ async function getCapped(client, name, limit, tooLarge) {
 }
 
 /** What the marker says, for information only (opening `k` is the test): `ok`, `missing`, `damaged` or `other-check`. */
-async function markerState(marker, codeIkm) {
-  if (marker === null) return 'missing';
-  const repo = parseRepo(marker);
-  if (!repo) return 'damaged';
-  return repo.version >= 1 && repo.version <= MARKER_MAX && repo.check === (await checkOf(codeIkm)) ? 'ok' : 'other-check';
+async function markerState(said, codeIkm) {
+  if (said === null) return 'missing';
+  if (said.verdict === 'damaged') return 'damaged';
+  return said.check === (await checkOf(codeIkm)) ? 'ok' : 'other-check';
 }
 
 /**
@@ -51,13 +50,14 @@ export async function openLibrary({ endpoint, region, bucket, prefix = '', keyId
   let marker;
   try {
     const markerBytes = await getCapped(client, 'repo.json', REPO_FILE_LIMIT, () => new Uint8Array(0));
-    if (markerBytes !== null && isNewer(markerBytes)) throw new ViewerError('newer-format', 'This backup was made by a newer version of the app.');
+    const said = markerBytes === null ? null : readMarker(markerBytes);
+    if (said?.verdict === 'newer') throw new ViewerError('newer-format', 'This backup was made by a newer version of the app.');
     const keyObject = await getCapped(client, 'k', REPO_FILE_LIMIT, () => {
       throw new ViewerError('not-ours', 'This folder holds something else.');
     });
     if (keyObject === null) throw new ViewerError('no-key-object', 'This folder has no backup key object.');
     masterIkm = await importIkm(await openKeyObject(codeIkm, keyObject));
-    marker = await markerState(markerBytes, codeIkm);
+    marker = await markerState(said, codeIkm);
     index = await readIndex(client, masterIkm, (now ?? Date.now)());
   } catch (e) {
     client.close();

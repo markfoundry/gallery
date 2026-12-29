@@ -1,5 +1,5 @@
 // Format 2 (docs/CLOUD_DELETE.md sections 3 and 4) case for case from vectors/lines2, written by hand from the spec: every line through
-// the viewer's own parseLine, every index through parseSegment and mergeSegments at the case's clock.
+// the viewer's own parseLine, every index through parseSegment and mergeSegments at the case's clock, every marker through readMarker.
 // writes.json and the marker repairs are a writer's rules: the viewer writes nothing, so it has no code for them.
 
 import assert from 'node:assert/strict';
@@ -8,11 +8,13 @@ import { test } from 'node:test';
 import { utf8 } from '../viewer/lib/bytes.js';
 import { parseLine, parseSegment } from '../viewer/lib/entry.js';
 import { mergeSegments } from '../viewer/lib/merge.js';
+import { readMarker } from '../viewer/lib/repo.js';
 import { vector } from './helpers.mjs';
 
 const DAY = 86_400_000n;
 const lines = vector('lines2/lines.json').cases;
 const views = vector('lines2/merge.json').cases;
+const markers = vector('lines2/markers.json').cases;
 const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
 /** A line's verdict in the words of lines.json, with the fields its verdict carries (integers as decimal strings). */
@@ -46,6 +48,13 @@ function viewOf(c) {
   return view;
 }
 
+/** A marker's verdict in the words of markers.json. */
+function markerOf(text) {
+  const got = readMarker(utf8(text));
+  if (got.verdict === 'accepted') return { verdict: 'accepted', version: got.version, r: got.r === null ? null : String(got.r) };
+  return got;
+}
+
 test('lines.json: every line has the verdict the spec gives it, a damaged tombstone told apart', async (t) => {
   assert.equal(lines.length, 81);
   for (const c of lines) {
@@ -62,6 +71,16 @@ test('merge.json: every index gives the live, held and due ids, the damage and n
     await t.test(c.name, () => {
       const { name, now, segments, ...want } = c;
       assert.deepEqual(viewOf(c), want);
+    });
+  }
+});
+
+test('markers.json: every repo.json text is accepted, newer or damaged as the spec says', async (t) => {
+  assert.equal(markers.length, 26);
+  for (const c of markers) {
+    await t.test(c.name, () => {
+      const { name, text, ...want } = c;
+      assert.deepEqual(markerOf(text), want);
     });
   }
 });

@@ -8,7 +8,7 @@ import { test } from 'node:test';
 import { utf8 } from '../viewer/lib/bytes.js';
 import { KIND, NO_ID } from '../viewer/lib/container.js';
 import { importIkm } from '../viewer/lib/hkdf.js';
-import { isNewer, markerVersion, openKeyObject, parseRepo } from '../viewer/lib/repo.js';
+import { markerVersion, openKeyObject, parseRepo, readMarker } from '../viewer/lib/repo.js';
 import { refusal } from './helpers.mjs';
 import { seal } from './seal.mjs';
 
@@ -24,13 +24,20 @@ test('repo.json: a whole gcb, a check when it is a string, unknown fields ignore
   assert.equal(parseRepo(new Uint8Array([0x7b, 0xff, 0x7d])), null);
 });
 
-test('a marker that says a version above 2 is newer in any spelling; one that says 2 or less, or nothing of the kind, is not', () => {
+test('a marker that says a version above 2 is newer in any spelling; a strict 1 or 2 is accepted; anything else is damaged and says what it can', () => {
   for (const newer of ['{"gcb":3}', '{"gcb":3,"check":"x"}', '\ufeff{"gcb":3}', '{"gcb":3,"gcb":3}', "{'gcb':3}", '{"gcb"=3}', '{"gcb"=>3}', '{"gcb":"3"}', '{"gcb":+3}', '{"gcb":99999999999999999999999}', '{"gcb" : 3}']) {
-    assert.equal(isNewer(utf8(newer)), true, newer);
+    assert.deepEqual(readMarker(utf8(newer)), { verdict: 'newer' }, newer);
   }
-  // A bucket something was deleted from says 2, and this reader opens it (docs/CLOUD_DELETE.md section 4), in any spelling.
-  for (const not of ['{"gcb":2}', '{"gcb":2,"check":"x"}', '\ufeff{"gcb":2}', "{'gcb':2}", '{"gcb"=>2}', '{"gcb":"2"}', '{"gcb":+2}', '{"gcb":2.5}']) assert.equal(isNewer(utf8(not)), false, not);
-  for (const not of ['{"gcb":1}', 'garbage', '', '{"gcb":01}', "{'gcb':1}", '{"gcb":0}', '{"gcb":1.5}', '{"check":"x"}']) assert.equal(isNewer(utf8(not)), false, not);
+  // A bucket something was deleted from says 2, and this reader opens it (docs/CLOUD_DELETE.md section 4); a lenient spelling of 2 is a
+  // damaged marker that says 2: a warning, never a refusal (case for case in markers.json).
+  assert.deepEqual(readMarker(utf8('{"gcb":2,"check":"x","r":7}')), { verdict: 'accepted', version: 2, check: 'x', r: 7 });
+  assert.deepEqual(readMarker(utf8('{"gcb":1,"r":7}')), { verdict: 'accepted', version: 1, check: null, r: null });
+  assert.equal(readMarker(utf8('{"gcb":2,"r":9223372036854775807}')).r, 9223372036854775807n);
+  for (const r of ['-1', '1.5', '"5"', '9223372036854775808', 'null']) assert.equal(readMarker(utf8(`{"gcb":2,"r":${r}}`)).r, null, `r ${r}: just raised`);
+  for (const two of ['\ufeff{"gcb":2}', "{'gcb':2}", '{"gcb"=>2}', '{"gcb":"2"}', '{"gcb":+2}', '{"gcb":2.5}']) assert.deepEqual(readMarker(utf8(two)), { verdict: 'damaged', says: 2 }, two);
+  for (const [text, says] of [['{"gcb":01}', 1], ["{'gcb':1}", 1], ['{"gcb":1.5}', 1], ['{"gcb":0}', null], ['{"gcb":-1}', null], ['garbage', null], ['', null], ['{"check":"x"}', null]]) {
+    assert.deepEqual(readMarker(utf8(text)), { verdict: 'damaged', says }, text);
+  }
   assert.equal(markerVersion(utf8('{"gcb": 7')), 7);
   assert.equal(markerVersion(utf8('nothing')), null);
 });

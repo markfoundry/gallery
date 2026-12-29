@@ -1,6 +1,7 @@
 // The repository's own objects (docs/CLOUD_BACKUP.md section 2): `repo.json` (a version and an informational check) and the key
 // object `k`, which the recovery code opens to the master key. Opening `k` is the only test of the code. A `gcb` of 2 marks a bucket
-// that holds tombstones (docs/CLOUD_DELETE.md section 4) and is opened; only a version above 2 refuses this reader.
+// that holds tombstones (docs/CLOUD_DELETE.md section 4) and is opened; only a version above 2 refuses this reader, and a damaged
+// marker is a warning.
 
 import { utf8 } from './bytes.js';
 import { encode } from './b64.js';
@@ -13,39 +14,67 @@ import { strictUtf8 } from './text.js';
 const subtle = globalThis.crypto.subtle;
 const INT_MAX = 2n ** 31n - 1n;
 const INT_MIN = -(2n ** 31n);
+const LONG_MAX = 2n ** 63n - 1n;
+const SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 
 /** The highest `gcb` this reader opens: 1, and 2 for a bucket that something was deleted from. */
 export const MARKER_MAX = 2;
+
+/** The marker as a JSON object when its bytes are strict UTF-8 and strict JSON, else null. */
+function strictObject(bytes) {
+  const text = strictUtf8(bytes);
+  const parsed = text === null ? null : parseStrict(text);
+  return parsed && parsed.value instanceof Map ? parsed.value : null;
+}
+
+/** `{ version, check }` of a strict marker object, or null when its `gcb` is not a whole number (or is below the 32-bit range). */
+function repoOf(o) {
+  const gcb = o?.get('gcb');
+  if (typeof gcb !== 'bigint' || gcb < INT_MIN) return null;
+  const check = o.get('check');
+  return { version: gcb > INT_MAX ? Number(INT_MAX) : Number(gcb), check: typeof check === 'string' ? check : null };
+}
 
 /**
  * What `repo.json` says when it is strict JSON: `{ version, check }` (`check` null when it is not a string). Null when it is not an
  * object with a whole `gcb`: damage, not a newer format. A version past the 32-bit range is a newer one, never damage.
  */
-export function parseRepo(bytes) {
-  const text = strictUtf8(bytes);
-  const parsed = text === null ? null : parseStrict(text);
-  if (!parsed || !(parsed.value instanceof Map)) return null;
-  const gcb = parsed.value.get('gcb');
-  if (typeof gcb !== 'bigint' || gcb < INT_MIN) return null;
-  const check = parsed.value.get('check');
-  return { version: gcb > INT_MAX ? Number(INT_MAX) : Number(gcb), check: typeof check === 'string' ? check : null };
-}
+export const parseRepo = (bytes) => repoOf(strictObject(bytes));
 
 // What a marker this reader cannot parse says of its version, in any spelling a lenient writer may have used (quotes, `=`, `=>`, `+`).
 const GCB_FIELD = /["']gcb["'][ \t\n\x0B\f\r]*[:=]>?[ \t\n\x0B\f\r]*["']?\+?([0-9]{1,64})/;
 
-/** The version a marker's bytes say: strictly first, then by looking for the field itself; null when they say none. */
-export function markerVersion(bytes) {
-  const repo = parseRepo(bytes);
-  if (repo) return repo.version;
+function saidByText(bytes) {
   const m = GCB_FIELD.exec(new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes));
   if (!m) return null;
   const n = BigInt(m[1]);
   return n > INT_MAX ? Number(INT_MAX) : Number(n);
 }
 
-/** Whether a marker says a version above `MARKER_MAX`, however it is spelled: the one thing in `repo.json` that refuses a reader. */
-export const isNewer = (bytes) => (markerVersion(bytes) ?? 0) > MARKER_MAX;
+/** The version a marker's bytes say: strictly first, then by looking for the field itself; null when they say none. */
+export const markerVersion = (bytes) => parseRepo(bytes)?.version ?? saidByText(bytes);
+
+/** A strict marker's raise time `r`: a whole number of 0 to 2^63 - 1, else null ("just raised"). */
+function raisedAt(o) {
+  const r = o.get('r');
+  if (typeof r !== 'bigint' || r < 0n || r > LONG_MAX) return null;
+  return r <= SAFE ? Number(r) : r;
+}
+
+/**
+ * What a marker is to this reader (docs/CLOUD_DELETE.md section 4). `{ verdict: 'newer' }` when it says a version above `MARKER_MAX` in
+ * any spelling: the one thing in `repo.json` that refuses a reader. `{ verdict: 'accepted', version, check, r }` for a strict `gcb` of 1
+ * or 2 (`r` null for a 1, and for a 2 with no valid raise time). Anything else is `{ verdict: 'damaged', says }`, a warning and never a
+ * refusal: `says` is the 1 or 2 its text says (`{"gcb":2.5}` says 2), or null.
+ */
+export function readMarker(bytes) {
+  const o = strictObject(bytes);
+  const repo = repoOf(o);
+  const says = repo ? repo.version : saidByText(bytes);
+  if (says !== null && says > MARKER_MAX) return { verdict: 'newer' };
+  if (repo) return repo.version >= 1 ? { verdict: 'accepted', ...repo, r: repo.version === 2 ? raisedAt(o) : null } : { verdict: 'damaged', says: null };
+  return { verdict: 'damaged', says: says !== null && says >= 1 ? says : null };
+}
 
 /** The check `repo.json` should hold for a code: base64url of HMAC(HKDF(code, "gcb1", "gcb1/check"), "gcb1 key check"). */
 export async function checkOf(codeIkm) {
