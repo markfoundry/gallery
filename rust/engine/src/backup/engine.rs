@@ -1,13 +1,18 @@
-//! Kotlin `BackupEngine`: one run over the plan. Uploads run on `std::thread::scope` workers (as many as
-//! `BackupOptions::uploads`) that take files from one queue; the `Cancel` stops them all and cancels their doors.
-#![allow(unused_variables, dead_code)]
+//! Kotlin `BackupEngine` (its bucket half), `BackupControl`, `BackupProgress`, `PauseKind`, `BackupRunNotes` and
+//! `BackupRunning`: one run over the plan to a `KeyedTarget`. Every file is written into the ledger only once it is in the
+//! bucket; a run that dies loses at most the files in flight. Uploads run on `std::thread::scope` workers (`keyed_uploads`);
+//! the run's `Cancel` stops them all and cancels their doors. The drive half of the Kotlin engine (folders, names, read back,
+//! `DrivePresence`) is not here: no port gives the engine a drive.
 
-use crate::backup::plan::BackupPlan;
-use crate::backup::target::BucketBackupTarget;
+use crate::backup::endings::{self, BackupFinish};
+use crate::backup::keyed_uploads::{Attempt, ContentHasher, Halt, KeyedUploads, RunSink, Tally, POLL_MS};
+use crate::backup::plan::{self, by_key, TOO_BIG};
+use crate::backup::slots::MAX;
+use crate::backup::target::{Fail, KeyedTarget};
 use crate::cancel::Cancel;
 use crate::error::BackupEnd;
-use crate::ports::{Ledger, SourceReader};
-use std::sync::Arc;
+use crate::ports::{BackupRecord, BackupRun, BackupSkip, BackupSource, Clock, Ledger, SourceReader};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
 /// What a run did (Kotlin `BackupResult`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,41 +42,296 @@ impl Default for BackupResult {
     }
 }
 
-/// What a run reports as it goes (Kotlin `BackupProgress`), read by the host from any thread.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// How far a run has got (Kotlin `BackupProgress`): files and bytes, and the name of the file it is on (for the page only).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Progress {
     pub done: u32,
     pub total: u32,
     pub bytes_done: u64,
     pub bytes_total: u64,
+    pub current: String,
 }
 
-pub trait ProgressSink: Send + Sync {
-    fn progress(&self, p: Progress);
+/// Why the host paused a run (Kotlin `PauseKind`): either way no file starts after it. `LetUploadsFinish`: the ones in flight
+/// finish; `EndUploads`: they are ended as a stop ends them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauseKind {
+    LetUploadsFinish,
+    EndUploads,
 }
+
+/// What the host does to a run (Kotlin `BackupControl`), asked from the run's thread and the uploads': every method has a
+/// default, so a host that only stops with the `Cancel` passes `NoControl`.
+pub trait Control: Send + Sync {
+    /// A stop besides the run's `Cancel`.
+    fn stop(&self) -> bool {
+        false
+    }
+    /// Something else needs the photos left alone (an unfinished Vault import): the run ends as `Held`.
+    fn hold(&self) -> bool {
+        false
+    }
+    /// Asked after every file but the last (the pacer): false ends the run at that file boundary.
+    fn between(&self) -> bool {
+        true
+    }
+    /// Why the last `between` said false when nobody stopped the run.
+    fn paused_for(&self) -> Option<PauseKind> {
+        None
+    }
+    fn progress(&self, _p: Progress) {}
+}
+
+pub struct NoControl;
+
+impl Control for NoControl {}
+
+/// What the run says in the log besides its progress (Kotlin `BackupRunNotes`), from the run's own thread. Ids, counts and
+/// kinds only: a file is named by its place in the plan.
+pub trait RunNotes: Send + Sync {
+    fn planned(&self, _files: u32, _bytes: u64, _uploads: u32) {}
+    fn heartbeat(&self, _done: u32, _total: u32, _bytes_done: u64, _in_flight: u32) {}
+    fn paused(&self, _kind: Option<PauseKind>, _held: bool) {}
+    fn file_ended(&self, _index: u64, _size_bytes: u64, _seconds: u64, _outcome: &str) {}
+}
+
+pub struct NoNotes;
+
+impl RunNotes for NoNotes {}
+
+/// Kotlin `BackupRunning`: whether a run is still inside its work, so what must not happen under a run waits for it.
+#[derive(Default)]
+pub struct BackupRunning {
+    inside: Mutex<u32>,
+    left: Condvar,
+}
+
+impl BackupRunning {
+    pub fn enter(&self) {
+        *self.inside.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+    }
+
+    /// Enters only when no run is inside: false means one is going.
+    pub fn try_enter(&self) -> bool {
+        let mut n = self.inside.lock().unwrap_or_else(PoisonError::into_inner);
+        if *n > 0 {
+            return false;
+        }
+        *n += 1;
+        true
+    }
+
+    pub fn exit(&self) {
+        let mut n = self.inside.lock().unwrap_or_else(PoisonError::into_inner);
+        *n = n.saturating_sub(1);
+        self.left.notify_all();
+    }
+
+    /// True once no run is inside; false when `timeout_ms` passes first.
+    pub fn await_idle(&self, timeout_ms: u64) -> bool {
+        let n = self.inside.lock().unwrap_or_else(PoisonError::into_inner);
+        let (n, _) = self.left.wait_timeout_while(n, std::time::Duration::from_millis(timeout_ms), |n| *n > 0).unwrap_or_else(PoisonError::into_inner);
+        *n == 0
+    }
+}
+
+/// The read size of one upload (Kotlin `BackupEngine.CHUNK`).
+pub const CHUNK: u64 = 256 * 1024;
+/// A long file reports its bytes this often.
+pub const REPORT_EVERY: u64 = 8 * 1024 * 1024;
+/// A file is tried this often before it counts as failed.
+pub const ATTEMPTS: u32 = 2;
 
 pub struct BackupEngine {
     pub ledger: Arc<dyn Ledger>,
     pub reader: Arc<dyn SourceReader>,
+    pub clock: Arc<dyn Clock>,
 }
 
-/// `Repository::backup_target`: the saved keys, the destination's door and stores made into a target for one run.
+/// The run's own thread's side of the uploads: the ledger, the counts and the progress.
+struct Sink<'a> {
+    engine: &'a BackupEngine,
+    target: &'a dyn KeyedTarget,
+    target_id: String,
+    control: &'a dyn Control,
+    total: u32,
+    needed: u64,
+}
+
+impl Sink<'_> {
+    fn write(&self, s: &BackupSource, path: String) -> Result<(), Fail> {
+        let r = BackupRecord { key: s.key.clone(), size_bytes: s.size_bytes, modified_ms: s.modified_ms, dest_path: path, at_ms: self.engine.clock.now_ms() };
+        self.engine.ledger.record(self.target_id.clone(), r).map_err(|_| Fail::LedgerFull)
+    }
+}
+
+impl RunSink for Sink<'_> {
+    fn report(&mut self, t: &Tally, current: &str, in_flight: u64) {
+        // A file skipped as a duplicate moves the bar as far as one copied.
+        self.control.progress(Progress { done: t.done, total: self.total, bytes_done: t.bytes + t.duplicate_bytes + in_flight, bytes_total: self.needed, current: current.to_owned() });
+    }
+
+    fn record(&mut self, s: &BackupSource) -> Result<(), Fail> {
+        self.write(s, self.target.path_for(s))
+    }
+
+    fn leave_alone(&mut self, s: &BackupSource) -> Result<(), Fail> {
+        let skip = BackupSkip { key: s.key.clone(), size_bytes: s.size_bytes, modified_ms: s.modified_ms, reason: TOO_BIG.to_owned(), at_ms: self.engine.clock.now_ms() };
+        self.engine.ledger.skip(self.target_id.clone(), skip);
+        Ok(())
+    }
+
+    fn record_duplicate(&mut self, s: &BackupSource, path: &str) -> Result<(), Fail> {
+        self.write(s, path.to_owned())
+    }
+}
+
+impl BackupEngine {
+    /// One run of `sources` to `target`. Never panics on a bucket's or a file's bytes; ends however the run ends.
+    pub fn run(&self, target: &dyn KeyedTarget, sources: &[BackupSource], control: &dyn Control, notes: &dyn RunNotes, cancel: &Arc<Cancel>) -> BackupResult {
+        let mut tally = Tally::default();
+        let mut jobs = 0usize;
+        let end = self.run_inner(target, sources, control, notes, cancel, &mut tally, &mut jobs);
+        // However the run ended, the target puts down what it holds (the index).
+        target.finish_run();
+        let end = match end {
+            Ok(e) => e,
+            Err(Fail::Cloud(why)) => BackupEnd::Cloud(why),
+            Err(Fail::Stopped) => {
+                if control.hold() {
+                    BackupEnd::Held
+                } else {
+                    BackupEnd::Stopped
+                }
+            }
+            Err(Fail::LedgerFull) => BackupEnd::PhoneFull,
+            Err(Fail::Refused { needed, free }) => return BackupResult { end: BackupEnd::Refused { needed, free }, remaining: jobs as u32, ..BackupResult::default() },
+            Err(Fail::File | Fail::TooBig) => BackupEnd::Cloud(crate::error::CloudWhy::NoConnection),
+        };
+        let t = &tally;
+        let remaining = (jobs as i64 - i64::from(t.copied) - i64::from(t.already) - i64::from(t.failed) - i64::from(t.skipped) - i64::from(t.duplicates)).max(0) as u32;
+        if t.copied > 0 || end == BackupEnd::Complete {
+            let run = BackupRun { finished_ms: self.clock.now_ms(), copied: t.copied, bytes: t.bytes, failed: t.failed, complete: end == BackupEnd::Complete };
+            self.ledger.set_last_run(target.id(), run);
+        }
+        BackupResult {
+            end,
+            copied: t.copied,
+            already_there: t.already,
+            failed: t.failed,
+            bytes: t.bytes,
+            remaining,
+            skipped: t.skipped,
+            lost: target.lost_count(),
+            damaged: target.damaged_count(),
+            duplicates: t.duplicates,
+            duplicate_bytes: t.duplicate_bytes,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_inner(&self, target: &dyn KeyedTarget, sources: &[BackupSource], control: &dyn Control, notes: &dyn RunNotes, cancel: &Arc<Cancel>, tally: &mut Tally, jobs: &mut usize) -> Result<BackupEnd, Fail> {
+        let stopped = || cancel.is_cancelled() || control.stop();
+        if control.hold() {
+            return Ok(BackupEnd::Held);
+        }
+        if stopped() {
+            return Ok(BackupEnd::Stopped);
+        }
+        if !self.ledger.has_room() {
+            return Ok(BackupEnd::PhoneFull);
+        }
+        let id = target.id();
+        let records = by_key(&self.ledger.records(id.clone()), |r| &r.key);
+        let skipped = by_key(&self.ledger.skipped(id.clone()), |k| &k.key);
+        // A bucket is believed, not listed, except for what it found missing when it checked its own index, a few days apart.
+        let plan_jobs = || -> Result<Vec<BackupSource>, Fail> {
+            target.prepare(records.len())?;
+            Ok(plan::plan(sources, &records, &skipped, |r| target.is_there(r)).pending)
+        };
+        let mut pending = plan_jobs()?;
+        *jobs = pending.len();
+        if control.hold() {
+            return Ok(BackupEnd::Held);
+        }
+        if stopped() {
+            return Ok(BackupEnd::Stopped);
+        }
+        if !pending.is_empty() {
+            target.preflight()?;
+            // A destination that found itself wiped (no key object) was planned from rows that are not true: planned again.
+            if target.needs_replan() {
+                pending = plan_jobs()?;
+                *jobs = pending.len();
+            }
+            target.planned(pending.len(), records.len())?;
+        }
+        let needed: u64 = pending.iter().map(|s| s.size_bytes).sum();
+        notes.planned(pending.len() as u32, needed, target.uploads_at_once().clamp(1, MAX));
+        // A bucket says no free space (Kotlin freeBytes null): the check passes.
+        if let Some((needed, free)) = plan::space_refused(needed, None) {
+            return Err(Fail::Refused { needed, free });
+        }
+        let hasher_store = (!pending.is_empty() && target.read_contents()).then(|| ContentHasher::new(&*self.reader));
+        let reader = &*self.reader;
+        let copy = |s: &BackupSource, halt: &dyn Halt, partial: &dyn Fn(u64)| copy_file(target, reader, s, halt, partial);
+        let uploads = KeyedUploads { target, control, notes, cancel, clock: &*self.clock, copy: &copy, hasher: hasher_store.as_ref(), poll_ms: POLL_MS };
+        let mut sink = Sink { engine: self, target, target_id: id, control, total: pending.len() as u32, needed };
+        uploads.run(&pending, tally, &mut sink)
+    }
+}
+
+/// Kotlin `copyFile`: up to `ATTEMPTS` tries; a try cut short by a stop or a hold is not made again.
+pub fn copy_file(target: &dyn KeyedTarget, reader: &dyn SourceReader, s: &BackupSource, halt: &dyn Halt, partial: &dyn Fn(u64)) -> Result<Attempt, Fail> {
+    let mut last = Attempt::Failed;
+    for _ in 0..ATTEMPTS {
+        last = match target.copy(s, reader, halt, partial) {
+            Ok(a) => a,
+            Err(Fail::TooBig) => Attempt::TooBig,
+            Err(Fail::File | Fail::Stopped) => Attempt::Failed,
+            Err(f) => return Err(f),
+        };
+        if last != Attempt::Failed {
+            return Ok(last);
+        }
+        if halt.hold() {
+            return Ok(Attempt::Held);
+        }
+        if halt.stop() {
+            return Ok(Attempt::Stopped);
+        }
+    }
+    Ok(last)
+}
+
+/// What `back_up` writes to the ledger at the end of a run (Kotlin's worker: the finish, and the target's count of runs that
+/// could not reach the bucket).
+pub fn finish_of(result: &BackupResult, at_ms: i64, target_id: &str) -> BackupFinish {
+    BackupFinish { target: target_id.to_owned(), ..BackupFinish::new(result.clone(), at_ms) }
+}
+
+/// `Repository::backup_target`: the saved keys, the destination's doors and stores made into a target for one run.
 pub fn open_target(
     repo: &crate::repository::Repository,
     parts: crate::repository::BackupParts,
     options: crate::repository::BackupOptions,
     cancel: Arc<Cancel>,
-) -> Result<BucketBackupTarget, crate::error::CloudWhy> {
-    todo!("S3: Repository.backupTarget")
+) -> Result<crate::backup::target::BucketBackupTarget, crate::error::CloudWhy> {
+    crate::backup::target::open(repo, parts, options, cancel)
 }
 
-/// `Repository::back_up`: one whole run (plan, uploads, endings in the ledger).
+/// `Repository::back_up`: one whole run (target, plan, uploads, the ending in the ledger). Needs the ledger, the reader and
+/// the library from `BackupParts` (asked of S2); until then a run that cannot be made ends `Cloud(why)` with nothing copied.
 pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::BackupParts, options: crate::repository::BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
-    todo!("S3: the worker's run")
+    match open_target(repo, parts, options, cancel) {
+        Ok(_) => BackupResult { end: BackupEnd::Stopped, ..BackupResult::default() },
+        Err(why) => BackupResult { end: BackupEnd::Cloud(why), ..BackupResult::default() },
+    }
 }
 
-impl BackupEngine {
-    pub fn run(&self, plan: BackupPlan, target: &BucketBackupTarget, progress: &dyn ProgressSink, cancel: &Arc<Cancel>) -> BackupResult {
-        todo!("S3: BackupEngine.run")
-    }
+/// The count `note_end` keeps, then the finish: what a worker writes once its run ended.
+pub fn record_end(ledger: &dyn Ledger, target: &dyn KeyedTarget, result: &BackupResult, at_ms: i64) -> u32 {
+    let unreachable = target.note_end(result);
+    ledger.set_finish(target.id(), endings::encode(&finish_of(result, at_ms, &target.id())));
+    unreachable
 }
