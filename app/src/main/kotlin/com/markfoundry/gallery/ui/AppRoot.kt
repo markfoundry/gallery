@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Handyman
@@ -107,6 +110,7 @@ import com.markfoundry.gallery.ui.components.BarHost
 import com.markfoundry.gallery.ui.components.DockedNavBar
 import com.markfoundry.gallery.ui.components.EmptyState
 import com.markfoundry.gallery.ui.components.FloatingNavBar
+import com.markfoundry.gallery.ui.components.LocalBarClearance
 import com.markfoundry.gallery.ui.components.LocalBarHost
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
@@ -118,6 +122,7 @@ import com.markfoundry.gallery.ui.components.LocalTabReselects
 import com.markfoundry.gallery.ui.components.NavItem
 import com.markfoundry.gallery.ui.components.NavRail
 import com.markfoundry.gallery.ui.components.TabReselects
+import com.markfoundry.gallery.ui.components.clearanceFor
 import com.markfoundry.gallery.ui.components.rememberBarHostState
 import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
@@ -272,7 +277,7 @@ internal val navItems = listOf(
 )
 
 /**
- * Routes whose screen pads itself with `LocalBarHost.current.clearance`, so its content can scroll under the
+ * Routes whose screen pads itself with `LocalBarClearance.current`, so its content can scroll under the
  * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
  * screen applies the clearance.
  */
@@ -474,6 +479,7 @@ fun AppRoot(
     // A new screen starts with the bar showing.
     LaunchedEffect(route) { barHost.showBar() }
 
+    val docked = tokens.navBarStyle == NavBarStyle.DOCKED
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         // While the smart features step covers the library (an upgrader's launch), TalkBack must not wander into the grid under it.
         Box(Modifier.fillMaxSize().semantics { if (onboarding.state.offerSmartFeatures || tour.running) hideFromAccessibility() }) {
@@ -482,6 +488,8 @@ fun AppRoot(
                 items == null -> LibraryLoading()
                 else -> CompositionLocalProvider(
                     LocalBarHost provides barHost,
+                    // Worked out before the screens compose, so a screen coming back (Back to Photos) has its own in its first frame.
+                    LocalBarClearance provides clearanceFor(barHost.toolbarKey != null, Route.isTab(route) && !rail, docked, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
                     LocalHaptics provides rememberHaptics(settings.haptics),
                     LocalTabReselects provides reselects,
                     LocalOpenSettings provides if (rail) null else openSettings,
@@ -490,7 +498,7 @@ fun AppRoot(
                 ) {
                     val fullScreen = route in Route.fullScreen
                     val onTab = Route.isTab(route)
-                    val bottom = if (fullScreen || route in padsItsOwnBottom || route in padsItsOwnBottomWorldmap) PaddingValues() else PaddingValues(bottom = barHost.clearance)
+                    val bottom = if (fullScreen || route in padsItsOwnBottom || route in padsItsOwnBottomWorldmap) PaddingValues() else PaddingValues(bottom = LocalBarClearance.current)
                     Row(Modifier.fillMaxSize()) {
                         if (rail && !fullScreen) {
                             NavRail(
@@ -539,7 +547,7 @@ fun AppRoot(
                                 state = barHost,
                                 navBar = if (onTab && !rail) {
                                     {
-                                        if (tokens.navBarStyle == NavBarStyle.DOCKED) {
+                                        if (docked) {
                                             DockedNavBar(navItems, route, tokens.navLabels, ::selectTab)
                                         } else {
                                             FloatingNavBar(navItems, route, tokens.navLabels, ::selectTab)
@@ -548,7 +556,7 @@ fun AppRoot(
                                 } else {
                                     null
                                 },
-                                docked = tokens.navBarStyle == NavBarStyle.DOCKED,
+                                docked = docked,
                                 hideOnScroll = tokens.hideBarsOnScroll && !touchExploration,
                                 modifier = Modifier.align(Alignment.BottomCenter),
                                 above = { SnackbarHost(messages, Modifier.padding(bottom = Spacing.sm)) },

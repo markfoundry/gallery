@@ -79,7 +79,7 @@ import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.settings.GridDirection
 import com.markfoundry.gallery.ui.Route
-import com.markfoundry.gallery.ui.components.LocalBarHost
+import com.markfoundry.gallery.ui.components.LocalBarClearance
 import com.markfoundry.gallery.ui.components.MediaGrid
 import com.markfoundry.gallery.ui.components.OnTabReselected
 import com.markfoundry.gallery.ui.components.SelectionChrome
@@ -237,7 +237,7 @@ fun PhotosTab(
 
     // The grid draws under the floating bar (design 2.7, 6.2): its last row clears the bar by the host's clearance,
     // and the shell leaves this route unpadded (Route.PHOTOS in padsItsOwnBottom).
-    val clearance = LocalBarHost.current.clearance
+    val clearance = LocalBarClearance.current
     val tileActions = remember(actions, snackbars, settings.stripLocationOnShare) {
         TileActions(
             share = { actions.share(listOf(it), settings.stripLocationOnShare) },

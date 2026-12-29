@@ -164,7 +164,7 @@ import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.dates.DateEditDialog
 import com.markfoundry.gallery.ui.dates.DateEditText
 import com.markfoundry.gallery.ui.onboarding.LibraryLoading
-import com.markfoundry.gallery.ui.components.LocalBarHost
+import com.markfoundry.gallery.ui.components.LocalBarClearance
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.LocalNavAnimatedVisibilityScope
 import com.markfoundry.gallery.ui.components.LocalSharedMediaTarget
@@ -934,7 +934,7 @@ private fun ViewerContent(
             )
         }
 
-        val barHost = LocalBarHost.current
+        val clearance = LocalBarClearance.current
         val toolbarUp = chromeShown && !sheet.isOpen && !dismissing && !closing && !previewing
         // The inverted snackbar is black in the light Dot theme, which would vanish on the black viewer: it gets the dark scheme.
         OnBlack {
@@ -943,8 +943,8 @@ private fun ViewerContent(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .padding(horizontal = Spacing.s)
-                    // The bar's clearance is 0 until the shell has measured it (first frame, after a theme change): never negative.
-                    .padding(bottom = if (toolbarUp) (barHost.clearance + Spacing.sm - Spacing.m).coerceAtLeast(0.dp) else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.sm)
+                    // Never negative, whatever the clearance.
+                    .padding(bottom = if (toolbarUp) (clearance + Spacing.sm - Spacing.m).coerceAtLeast(0.dp) else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + Spacing.sm)
                     // Above the preview strip's room.
                     .padding(bottom = if (toolbarUp && stripSlot != null) StripSizes.strip else 0.dp),
             )
@@ -957,7 +957,7 @@ private fun ViewerContent(
             current.id,
             zooms[current.id],
             topInsetPx = { if (chromeShown) topChrome.floatValue else 0f },
-            bottomInsetPx = { if (toolbarUp) with(density) { (barHost.clearance + (if (stripSlot != null) StripSizes.strip else 0.dp)).toPx() } else navBottomPx },
+            bottomInsetPx = { if (toolbarUp) with(density) { (clearance + (if (stripSlot != null) StripSizes.strip else 0.dp)).toPx() } else navBottomPx },
         )
 
         // cutout: "Cut out subject" is a screen over the whole viewer (it follows the item by id, like the dialogs).

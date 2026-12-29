@@ -72,7 +72,7 @@ import com.markfoundry.gallery.ui.components.BannerAction
 import com.markfoundry.gallery.ui.components.BannerTone
 import com.markfoundry.gallery.ui.components.BarToolbar
 import com.markfoundry.gallery.ui.components.EmptyState
-import com.markfoundry.gallery.ui.components.LocalBarHost
+import com.markfoundry.gallery.ui.components.LocalBarClearance
 import com.markfoundry.gallery.ui.components.MediaGrid
 import com.markfoundry.gallery.ui.components.SelectionToolbar
 import com.markfoundry.gallery.ui.components.TileSource
@@ -343,7 +343,7 @@ private fun VaultGridPage(
     val motion = LocalMotion.current
     val scope = rememberCoroutineScope()
     val appName = stringResource(R.string.app_name)
-    val bar = LocalBarHost.current
+    val clearance = LocalBarClearance.current
     val selection = rememberSelectionState()
     var selectMode by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -464,7 +464,7 @@ private fun VaultGridPage(
                     }
                 }
             } else {
-                val bottom = if (selecting) bar.clearance else bar.clearance + VaultSizes.button + Spacing.m * 2
+                val bottom = if (selecting) clearance else clearance + VaultSizes.button + Spacing.m * 2
                 MediaGrid(
                     items = tiles,
                     settings = gridSettings,

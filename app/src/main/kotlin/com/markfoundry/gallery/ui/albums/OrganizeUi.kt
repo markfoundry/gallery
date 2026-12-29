@@ -80,7 +80,7 @@ import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ml.PeopleRuntime
 import com.markfoundry.gallery.settings.AppSettings
-import com.markfoundry.gallery.ui.components.LocalBarHost
+import com.markfoundry.gallery.ui.components.LocalBarClearance
 import com.markfoundry.gallery.ui.components.SelectionChrome
 import com.markfoundry.gallery.ui.components.SelectionState
 import com.markfoundry.gallery.ui.components.SelectionTopBar
@@ -320,7 +320,7 @@ private const val DISABLED_ROW = 0.38f
 
 /** Bottom padding that lets a list scroll clear of whatever floats in the shell's bottom slot. */
 @Composable
-fun barClearance(): Dp = LocalBarHost.current.clearance
+fun barClearance(): Dp = LocalBarClearance.current
 
 /** Snackbars sit just above the floating bar or toolbar (design 6.6). */
 @Composable
