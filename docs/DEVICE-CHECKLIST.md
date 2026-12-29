@@ -12,5 +12,7 @@ Build: main 8aa591f+ (release, compiled with `cmd package compile -m speed -f`).
 8. **Samsung check (optional):** Library > Favorites count vs Samsung Gallery's favourites. Samsung's own hearts only show if Samsung mirrored them into MediaStore.
 9. **TalkBack once** on Photos and the viewer: reading order and tile actions.
 10. **Landscape** on Library and Settings: the rail should not double-pad the top bars.
+11. **A photo opened from a person's page** (People on): a photo > Details > a person chip > a photo on the person's page > Back (the person's page) > Back (the grid, never the first photo with the person's photos). Then open a person from a chip and remove their last photo from them, or merge them into someone else: the page closes and says "This person is no longer in People" once, on the screen Back lands on.
+12. **Edge-swipe Back** (predictive back) on the same path from the Map: a photo > Details > location row > the ringed dot > a photo > swipe Back three times (the Map's sheet takes one) and end on the grid. Each swipe should commit like the Back key (on the emulator the swipe started a peek that never committed).
 
 Known not done: People on a real photo (needs the model files), place names (needs GeoNames), Macrobenchmark (needs dependencies), the rail inset root-cause in AppRoot, Settings > App look first-open frame (180 preview tiles, 40-72 ms once).
