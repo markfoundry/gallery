@@ -256,7 +256,7 @@ object PrivacyReport {
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-restore.json", "A restore from the cloud backup, from the tap until its card is cleared (it stays after the restore ends, for that card and Try again): which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into. Gone with Clear and Stop using"),
         Stored(
             StoreGroup.INDEXES, Folder.NO_BACKUP, "backup-ledger.db",
-            "Which photos and videos were copied to your backup folder, and when: names, sizes and where they went. The copies themselves are in the folder you chose",
+            "Which photos and videos were copied to your backup folder, and when: names, sizes and where they went, and for a cloud backup a fingerprint of each file it read, so an identical file is not sent twice. The copies themselves are in the folder you chose",
         ),
         // Free up space: what was checked, moved to Trash and freed, and where its only copy is. Never cleared with the backup's list.
         Stored(
