@@ -15,7 +15,7 @@ tests make every file, so Kotlin is the source of truth; every port reads the sa
 - `code/codes.json`: recovery codes (`raw` hex secret, its `text` and its Vault code `vault`), forgiving `typed` texts with the secret they
   read to, and `refused` texts with the verdict: `checksum`, `length` (`count`), `character` (`char`) or `vault`. Made by `VectorsTest`.
 
-Readers: Kotlin (`app/src/test`), the viewer (`web/test`), the share service (`web/service/test`), `tools/b2-check/test`, the iPhone
+Readers: Kotlin (`app/src/test`, `cloudcore/src/test`), the viewer (`web/test`), the share service (`web/service/test`), `tools/b2-check/test`, the iPhone
 core (`ios/GalleryCore`, which also keeps a byte copy of `repo/` and `share/`) and the Rust crate (`rust/`, when present).
 
 To make them again after a deliberate format change, run the three Kotlin classes with `WRITE_VECTORS=1`, then every reader:
