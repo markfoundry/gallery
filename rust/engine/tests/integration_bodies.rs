@@ -94,3 +94,17 @@ fn the_gateway_refuses_a_body_longer_than_the_cap_from_a_host_that_read_past_it(
     assert!(matches!(client.get_capped("k", 4096), Err(CloudError::BadAnswer(_))));
     assert_eq!(*host.1.lock().unwrap(), vec![VIDEO, 10_000], "what this host read, which a host must not");
 }
+
+#[test]
+fn a_listing_that_comes_round_to_a_token_it_gave_before_is_a_bad_answer_not_a_loop() {
+    let bucket = MemBucket::new("s3.example.test", "photos-test");
+    for i in 0..3 {
+        bucket.put(&format!("o/{i}"), b"x");
+    }
+    bucket.quirks(|q| {
+        q.list_goes_round = true;
+        q.list_page_size = Some(1);
+    });
+    let client = S3Client::new(bucket.door(), "", Arc::new(ManualClock::new(bucket.now_ms())), Arc::new(NoLog), Cancel::new()).with_tries(1);
+    assert_eq!(client.list("o/").map(|l| l.len()), Err(CloudError::BadAnswer("a listing that goes round")));
+}

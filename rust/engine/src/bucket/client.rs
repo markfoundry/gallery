@@ -125,6 +125,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Pages of 1,000 a whole listing may take (10 million names): past it the listing is `BadAnswer`.
+pub const MAX_LIST_PAGES: usize = 10_000;
+
 /// `call` with the host told to read no more of the body than one byte past `cap`: a body that long is already more than the
 /// caller takes (`TooLarge`, or a ranged answer that is not read), and a server that ignores `Range` is never read whole.
 fn capped_at(mut call: Call, cap: usize) -> Call {
@@ -379,14 +382,18 @@ impl S3Client {
         Ok(page)
     }
 
-    /// Every key under `prefix` (after the folder prefix), following continuation to the end, ascending.
+    /// Every key under `prefix` (after the folder prefix), following continuation to the end, ascending. A listing that
+    /// comes round to a token it gave before, or runs past `MAX_LIST_PAGES`, is `BadAnswer`: never a loop, never a list
+    /// taken for whole that is not.
     pub fn list(&self, prefix: &str) -> Result<Vec<Listed>, CloudError> {
         let mut out = Vec::new();
         let mut token: Option<String> = None;
+        let mut seen = std::collections::HashSet::new();
         loop {
             let page = self.list_page(prefix, 1000, token.as_deref())?;
             out.extend(page.keys);
             match page.next {
+                Some(t) if seen.len() >= MAX_LIST_PAGES || !seen.insert(t.clone()) => return Err(CloudError::BadAnswer("a listing that goes round")),
                 Some(t) => token = Some(t),
                 None => return Ok(out),
             }
@@ -397,6 +404,7 @@ impl S3Client {
     pub fn list_uploads(&self, prefix: &str) -> Result<Vec<OpenUpload>, CloudError> {
         let full = self.key(prefix);
         let mut out = Vec::new();
+        let mut seen = std::collections::HashSet::new();
         let (mut key_marker, mut id_marker): (Option<String>, Option<String>) = (None, None);
         loop {
             let mut query = vec![("uploads", ""), ("prefix", full.as_str())];
@@ -416,6 +424,9 @@ impl S3Client {
             }));
             if page.next_key.is_none() {
                 return Ok(out);
+            }
+            if seen.len() >= MAX_LIST_PAGES || !seen.insert((page.next_key.clone(), page.next_id.clone())) {
+                return Err(CloudError::BadAnswer("a listing that goes round"));
             }
             (key_marker, id_marker) = (page.next_key, page.next_id);
         }
