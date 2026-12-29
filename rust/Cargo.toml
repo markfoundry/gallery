@@ -23,14 +23,15 @@ getrandom = { version = "=0.4.4", default-features = false }
 uniffi = { version = "=0.33.0", default-features = false }
 wasm-bindgen = { version = "=0.2.131", default-features = false, features = ["std"] }
 
+# Measured on the Android .so and 64 MiB on this Mac: z 483 KB and 384 ms to seal, s 476 KB and 69 ms, 3 473 KB and 16 ms.
 [profile.release]
-opt-level = "z"
+opt-level = "s"
 lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
 
-# The speed table: the shipped settings but tuned for speed, to show what opt-level z costs.
+# The speed table: the shipped settings at opt-level 3, to show what opt-level s costs.
 [profile.fast]
 inherits = "release"
 opt-level = 3
