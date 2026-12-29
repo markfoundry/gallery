@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
 import com.markfoundry.gallery.backup.cloud.share.ShareList
 import com.markfoundry.gallery.backup.cloud.share.ShareSiteStore
 import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.net.JdkTransport
 import com.markfoundry.gallery.net.ShareConsent
 import com.markfoundry.gallery.net.ShareGateway
@@ -103,7 +104,7 @@ object ShareStores {
         saved.wipe()
         if (!ready) return null
         val policy = policyOf(host) ?: return null
-        return ServiceRegistrar(gateway(policy, consentOf(store, targetId), tokenOf(store, targetId)))
+        return ServiceRegistrar(gateway(policy, consentOf(store, targetId), tokenOf(store, targetId)), AppLog)
     }
 
     /** Whether the site saved now allows the service at the host asked: the sealed file is read for each request. */

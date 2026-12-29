@@ -11,13 +11,14 @@ import org.junit.Test
  * timings, never a file name, a path, a content address, a tag, a person's name or text read from a photo.
  * - Every log call goes through `log/Log.kt` (which drops debug lines and throwable messages in release); nothing else may import
  *   `android.util.Log`, print to the console or print a stack trace.
- * - The message of a log call (also the `log(...)` callbacks of the engines, which end up in logcat) may not interpolate an exception's
- *   message or text, or a field that holds a name, path, address, tag or text. [allowed] lists the few that are not (a model file's
- *   name, an enum's name) with the reason, and a stale entry fails too.
+ * - The message of a log call (also the `log(...)` callbacks of the engines and the `log.d/i/w(...)` of the cloud code's `CoreLog`, which
+ *   end up in logcat) may not interpolate an exception's message or text, or a field that holds a name, path, address, tag or text.
+ *   [allowed] lists the few that are not (a model file's name, an enum's name) with the reason, and a stale entry fails too.
+ * - Every class of the cloud code the app makes is given the app's log ([AppLog]); one made without it writes nothing.
  * - No StrictMode, no debuggable flag in the manifest, no test-only component in the main source set.
  */
 class LogHygieneTest {
-    private val loggers = listOf("Log.v", "Log.d", "Log.i", "Log.w", "Log.e", "log")
+    private val loggers = listOf("Log.v", "Log.d", "Log.i", "Log.w", "Log.e", "log", "log.d", "log.i", "log.w")
 
     /**
      * Whole objects: a data class prints all its fields, the name and path of a photo included (`BackupSource` is "relative path plus name"), so none may be
@@ -69,7 +70,7 @@ class LogHygieneTest {
                 // `log(` must be a call of a logger callback, not the tail of another name (catalog(, dialog(): checked by the char before it.
                 val at = text.lines()[line - 1]
                 Regex("""(?<![\w.])${Regex.escape(name)}\(""").containsMatchIn(at) || name.startsWith("Log.")
-            }.map { (line, args) -> Triple(rel, line, args.filterIndexed { i, _ -> if (name.startsWith("Log.")) i == 1 else i == 0 }.joinToString(" ")) }
+            }.map { (line, args) -> Triple(rel, line, args.filterIndexed { i, _ -> if (name.contains('.')) i == 1 else i == 0 }.joinToString(" ")) }
         }
     }.filter { it.third.isNotBlank() }
 
@@ -138,6 +139,35 @@ class LogHygieneTest {
         for (fine in listOf("""id=${'$'}{item.id} (${'$'}{item.mime}) ${'$'}count items in ${'$'}ms ms""", """${'$'}{e.javaClass.simpleName}""", """${'$'}{sources.size} files, ${'$'}{item.id}""")) {
             assertTrue(fine, !risky.containsMatchIn(fine))
         }
+    }
+
+    /** The classes of the cloud code that log, as the app makes them (the saved copies through their one-per-process factory). */
+    private val coreLoggers = listOf(
+        "S3Client", "BucketBackupTarget", "CloudReader", "LibraryContents", "LibraryIndex", "SegmentCache", "SealedStore.of", "ThumbStore", "SessionPhone",
+        "RestoreEngine", "ShareCreator", "ServiceRegistrar",
+    )
+
+    @Test
+    fun theAppGivesTheCloudCodeItsOwnLog() {
+        val debug = File("src/debug/kotlin/com/markfoundry/gallery")
+        val sources = SourceScan.files() + debug.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { "debug/" + it.relativeTo(debug).invariantSeparatorsPath to it }
+        val found = HashSet<String>()
+        val bad = sources.flatMap { (rel, f) ->
+            val text = lines(f)
+            coreLoggers.flatMap { name ->
+                val simple = name.substringBefore('.')
+                // The cloud class of that name only (the photo index is a LibraryIndex too), outside its own file (which passes its log on).
+                val cloud = Regex("""^(package com\.markfoundry\.gallery\.backup\.cloud\b.*|import com\.markfoundry\.gallery\.backup\.cloud\.[\w.]*\b$simple)$""", RegexOption.MULTILINE)
+                if (!cloud.containsMatchIn(text) || Regex("""\bclass $simple\b""").containsMatchIn(text)) return@flatMap emptyList()
+                Regex("""(?<![\w.])${Regex.escape(name)}\(""").findAll(text).mapNotNull { call ->
+                    found += name
+                    val given = SourceScan.args(text, call.range.last).any { it == "AppLog" || it == "log = AppLog" }
+                    if (given) null else "$rel:${text.substring(0, call.range.first).count { it == '\n' } + 1}: $name"
+                }.toList()
+            }
+        }
+        assertEquals("Give AppLog to each class of the cloud code the app makes (one made without a log writes nothing):", emptyList<String>(), bad)
+        assertEquals("the scan sees where the app makes each", coreLoggers.toSet(), found)
     }
 
     @Test

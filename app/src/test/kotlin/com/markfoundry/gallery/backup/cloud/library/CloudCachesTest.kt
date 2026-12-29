@@ -264,9 +264,9 @@ class CloudCachesTest {
         }.map { it.first }
         assertEquals("a ThumbStore or CloudOriginals made elsewhere picks its own free space", emptyList<String>(), makers)
         val code = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/library/CloudCaches.kt" }.second)
-        assertTrue(code.contains("ThumbStore(reader, thumbsRoot(context), freeBytes = freeBytes(context), takenOf = takenOf, phone = phone(context, reader))"))
+        assertTrue(code.contains("ThumbStore(reader, thumbsRoot(context), freeBytes = freeBytes(context), takenOf = takenOf, phone = phone(context, reader), log = AppLog)"))
         assertTrue(code.contains("CloudOriginals(reader, openRoot(context), sizeOf, freeBytes(context), store = store, phone = phone(context, reader))"))
-        assertTrue(code.contains("SealedStore.of(mediaRoot(context), reader.stamp, cap(context), freeBytes(context))"))
+        assertTrue(code.contains("SealedStore.of(mediaRoot(context), reader.stamp, cap(context), freeBytes(context), log = AppLog)"))
         assertTrue(code.contains("return { dir.usableSpace }"))
     }
 }

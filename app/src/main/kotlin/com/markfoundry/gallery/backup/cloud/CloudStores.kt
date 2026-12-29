@@ -28,6 +28,7 @@ import com.markfoundry.gallery.data.drive.DriveStores
 import com.markfoundry.gallery.data.drive.SafGrants
 import com.markfoundry.gallery.domain.BackupSource
 import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketCredentials
@@ -199,7 +200,7 @@ object CloudSession {
      */
     fun client(config: CloudConfig, credentials: () -> BucketCredentials, consent: BucketConsent, stop: () -> Boolean = { false }, maxTries: Int = 5): S3Client? {
         val policy = BucketPolicy.forDestination(config.host, config.bucket) ?: return null
-        return S3Client(BucketGateway(policy, JdkTransport(), consent, credentials, config.region), config.prefix, stop, maxTries = maxTries)
+        return S3Client(BucketGateway(policy, JdkTransport(), consent, credentials, config.region), config.prefix, stop, maxTries = maxTries, log = AppLog)
     }
 
     /** The client for [config] with the saved [secrets]; when there is none the **loaded key and recovery code are wiped** (nothing keeps them after the run cannot start). */
@@ -254,6 +255,7 @@ object CloudSession {
             AndroidThumbnails(app), { source -> privateFolders.flow.value.isMarked(source.relativePath) }, CloudDestination(config.host, config.bucket, config.prefix),
             uploads = BucketBackupTarget.DEFAULT_UPLOADS,
             contents = if (config.skipDuplicates) contentsFor(app, config, secrets, keys, stamp, consent, stop) else null,
+            log = AppLog,
         )
         return Made.Ready(target)
     }
@@ -274,8 +276,10 @@ object CloudSession {
         val reader = CloudReader(
             makeClient = { s, tries -> checkNotNull(client(config, { credentials }, consent, { s() || stop() }, maxTries = tries)) },
             keys = own, code = secrets.code.copy(), stamp = stamp, targetId = BackupTargetIds.cloud(config.host, config.bucket, config.prefix), link = { DeviceLink.now(app) },
+            log = AppLog,
         )
-        return LibraryContents(reader, LibraryIndex(reader, SegmentCache(File(app.noBackupFilesDir, SegmentCache.ROOT), stamp) { app.noBackupFilesDir.usableSpace }))
+        val segments = SegmentCache(File(app.noBackupFilesDir, SegmentCache.ROOT), stamp, AppLog) { app.noBackupFilesDir.usableSpace }
+        return LibraryContents(reader, LibraryIndex(reader, segments, log = AppLog), AppLog)
     }
 
     sealed interface ReaderMade {
@@ -312,6 +316,7 @@ object CloudSession {
             makeClient = { stop, tries -> checkNotNull(client(config, { credentials }, consent, stop, maxTries = tries)) },
             keys = keys, code = secrets.code, stamp = stamp, targetId = targetId, link = link,
             lostIds = CloudStores.state(app, stamp).lostIds(),
+            log = AppLog,
         )
         reader.closeWith(job)
         // A link's one write (the manifest) goes through a client of its own that ends with the session; its addresses are signed as the gateway sends a request.

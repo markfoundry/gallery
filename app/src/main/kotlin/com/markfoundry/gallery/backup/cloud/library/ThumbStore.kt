@@ -3,8 +3,8 @@ package com.markfoundry.gallery.backup.cloud.library
 import com.markfoundry.gallery.backup.cloud.CloudCryptoException
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.CoreLog
 import com.markfoundry.gallery.backup.cloud.S3Error
-import com.markfoundry.gallery.log.Log
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -39,6 +39,7 @@ class ThumbStore(
     private val takenOf: (String) -> Long? = { null },
     /** The phone's own files ([PhoneCopies]); none: nothing is on the phone. */
     private val phone: LocalCopies? = null,
+    private val log: CoreLog = CoreLog.None,
 ) : ThumbSource {
     private val dir = File(root, reader.stamp)
     private val none: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
@@ -214,7 +215,7 @@ class ThumbStore(
         val files = copies()
         kept.set(files.sumOf { it.length() })
         if (kept.get() > capBytes) trim()
-        Log.d(TAG, "prepare: ${files.size} kept")
+        log.d(TAG, "prepare: ${files.size} kept")
     }
 
     /** "Clear saved copies": every kept thumbnail of every stamp. */

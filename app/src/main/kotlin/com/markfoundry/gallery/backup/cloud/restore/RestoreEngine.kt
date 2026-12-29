@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudFailure
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.CoreLog
 import com.markfoundry.gallery.backup.cloud.library.BucketReads
 import com.markfoundry.gallery.backup.cloud.library.ChunkedObject
 import com.markfoundry.gallery.backup.cloud.library.CloudChunks
@@ -20,7 +21,6 @@ import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSource
-import com.markfoundry.gallery.log.Log
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
@@ -105,6 +105,7 @@ class RestoreEngine(
     private val onState: (RestoreState) -> Unit = {},
     private val window: Int = CloudChunks.PHOTO_WINDOW,
     private val syncEvery: Long = SYNC_EVERY,
+    private val log: CoreLog = CoreLog.None,
 ) {
     /** The run ends now with [status] (the item is not failed: Continue goes on from where it is). */
     private class Halt(val status: RestoreStatus, val refused: CloudWhy? = null, val needBytes: Long = 0) : Exception()
@@ -127,7 +128,7 @@ class RestoreEngine(
         if (data.status != RestoreStatus.GOING) return data.state()
         if (!running.tryEnter()) {
             // A backup is inside its work: nothing is read, and the card offers Continue once it ends.
-            Log.i(TAG, "run: a backup is going, paused")
+            log.i(TAG, "run: a backup is going, paused")
             return end(RestoreStatus.PAUSED_BACKUP)
         }
         try {
@@ -149,11 +150,11 @@ class RestoreEngine(
             }
         } catch (e: QueueForgotten) {
             // Clear or Stop using took the queue while this run was busy: it is not made again, and this run's end is nobody's to show.
-            Log.i(TAG, "run: the queue was removed, ended")
+            log.i(TAG, "run: the queue was removed, ended")
             return RestoreState()
         } catch (e: QueueNotSaved) {
             // What the file says stays as it was; the run ends here, as no room (the phone could not take a small file).
-            Log.w(TAG, "run: the queue could not be saved")
+            log.w(TAG, "run: the queue could not be saved")
             return data.state().copy(status = RestoreStatus.NO_ROOM, needBytes = need(0).coerceAtLeast(1))
         } finally {
             running.exit()
@@ -177,7 +178,7 @@ class RestoreEngine(
             stop()?.let { throw Halt(it.status) }
             item(index)
         }
-        Log.i(TAG, "run: done, ${data.items.size} items")
+        log.i(TAG, "run: done, ${data.items.size} items")
         return end(RestoreStatus.DONE)
     }
 
@@ -366,7 +367,7 @@ class RestoreEngine(
      * phone shows it) and gets no ledger row, so nothing is said to be backed up that may not be. Counted as not written.
      */
     private fun shownUnlike(index: Int) {
-        Log.w(TAG, "publish: the file is shown with another size, kept as it is")
+        log.w(TAG, "publish: the file is shown with another size, kept as it is")
         set(index) { it.copy(step = Step.FAILED, why = RestoreWhy.NOT_WRITTEN, uri = null, done = 0) }
     }
 
@@ -375,7 +376,7 @@ class RestoreEngine(
      * kill): it gets **no ledger row**, so the next backup uploads it as a new file. A second copy in the bucket, never an edit left out.
      */
     private fun shownChanged(index: Int) {
-        Log.i(TAG, "item: shown before a kill and not as it was then, no ledger row")
+        log.i(TAG, "item: shown before a kill and not as it was then, no ledger row")
         set(index) { it.copy(step = Step.RESTORED, done = it.size) }
     }
 
@@ -546,7 +547,7 @@ class RestoreEngine(
 
     private fun end(status: RestoreStatus, refused: CloudWhy? = null, needBytes: Long = 0): RestoreState {
         save(data.copy(status = status, refused = refused, needBytes = needBytes))
-        if (status != RestoreStatus.DONE) Log.i(TAG, "end: $status")
+        if (status != RestoreStatus.DONE) log.i(TAG, "end: $status")
         return data.state()
     }
 

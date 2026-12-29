@@ -40,6 +40,7 @@ import com.markfoundry.gallery.backup.cloud.restore.RestoreSession
 import com.markfoundry.gallery.backup.cloud.restore.RestoreWiring
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
+import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.BucketCredentials
@@ -125,11 +126,12 @@ object IntegHarness {
         val id = BackupTargetIds.cloud(config.host, config.bucket, config.prefix)
         val stamp = keys.stamp(id)
         val client = { stop: () -> Boolean, tries: Int ->
-            S3Client(BucketGateway(policy, MemBucket(bucketDir(app), config.bucket, slowFile(app), downFile(app)), consent, { credentials }, config.region), config.prefix, stop, maxTries = tries)
+            S3Client(BucketGateway(policy, MemBucket(bucketDir(app), config.bucket, slowFile(app), downFile(app)), consent, { credentials }, config.region), config.prefix, stop, maxTries = tries, log = AppLog)
         }
         val reader = CloudReader(
             makeClient = client,
             keys = keys, code = secrets.code, stamp = stamp, targetId = id, link = link, lostIds = CloudStores.state(app, stamp).lostIds(),
+            log = AppLog,
         )
         reader.closeWith(job)
         // A link's manifest is written to the harness bucket too; its addresses name the harness host, which no browser can reach.

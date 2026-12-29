@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.share
 
 import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.RecordingLog
 import com.markfoundry.gallery.backup.cloud.share.ShareExpiry.Fixed
 import com.markfoundry.gallery.net.FakeShareService
 import com.markfoundry.gallery.net.JdkTransport
@@ -8,7 +9,6 @@ import com.markfoundry.gallery.net.ShareGateway
 import com.markfoundry.gallery.net.ShareGatewayTest
 import com.markfoundry.gallery.net.SharePolicy
 import java.time.Instant
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,7 +31,7 @@ class ServiceRegistrarTest {
     private val owner = ShareGatewayTest.token(3)
     private val service = FakeShareService(owner)
     private val consent = AtomicBoolean(true)
-    private val logged = CopyOnWriteArrayList<String>()
+    private val log = RecordingLog()
     private val id = ShareId.parse("0123456789abcdef".repeat(2))!!
 
     @After
@@ -39,7 +39,7 @@ class ServiceRegistrarTest {
 
     private fun registrar(token: String? = owner) = ServiceRegistrar(
         ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { consent.get() }, { token }, FakeShareService.AGENT),
-        log = { logged += it },
+        log,
     )
 
     private fun why(block: () -> Unit): ServiceWhy = try {
@@ -128,9 +128,9 @@ class ServiceRegistrarTest {
         service.fault = FakeShareService.Fault.Drop
         runCatching { r.ping() }
         service.fault = null
-        assertEquals(listOf("ping: 200", "register: 201", "cancel: 204", "cancelAll: 500", "ping: Unreachable"), logged)
+        assertEquals(listOf("ping: 200", "register: 201", "cancel: 204", "cancelAll: 500", "ping: Unreachable"), log.lines)
         val hex = Regex("[0-9a-f]{16,}")
-        for (line in logged) {
+        for (line in log.lines) {
             assertFalse(line, line.contains(owner) || line.contains(id.hex) || hex.containsMatchIn(line) || line.contains("/api/"))
         }
     }

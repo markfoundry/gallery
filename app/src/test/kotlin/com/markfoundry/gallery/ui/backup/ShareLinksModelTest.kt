@@ -63,7 +63,7 @@ class ShareLinksModelTest {
             return if (!keysThere) null else block(list())
         }
         override fun registrar(): ServiceRegistrar =
-            ServiceRegistrar(ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { true }, { owner }, FakeShareService.AGENT), log = {})
+            ServiceRegistrar(ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { true }, { owner }, FakeShareService.AGENT))
     }
 
     private fun model(parts: Parts = Parts()) = ShareLinksModel(parts, scope, { now }, Dispatchers.Unconfined).also { it.reload() }

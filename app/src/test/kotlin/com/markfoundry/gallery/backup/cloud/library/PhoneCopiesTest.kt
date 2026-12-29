@@ -238,7 +238,7 @@ class PhoneCopiesTest {
             }
         }
         var clock = 1_000L
-        val session = SessionPhone({ slow }, { HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }) { r -> kotlin.concurrent.thread { r.run() } }
+        val session = SessionPhone({ slow }, { HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }, { r -> kotlin.concurrent.thread { r.run() } })
         val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
         try {
             // Two first questions at once: one read, the other waits for it (the one wait there is).
@@ -268,7 +268,7 @@ class PhoneCopiesTest {
                 return phone.library()
             }
         }
-        val third = SessionPhone({ holding }, { HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }) { r -> kotlin.concurrent.thread { r.run() } }
+        val third = SessionPhone({ holding }, { HashMap(records) }, idOf, { "content://media/external/images/media/${it.mediaId}" }, { clock }, { r -> kotlin.concurrent.thread { r.run() } })
         val questions = java.util.concurrent.Executors.newSingleThreadExecutor()
         try {
             assertEquals("content://media/external/images/media/${kept.mediaId}", third.copies.uriOf(keptId))

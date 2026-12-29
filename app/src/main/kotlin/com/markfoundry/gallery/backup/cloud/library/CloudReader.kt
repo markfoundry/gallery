@@ -8,11 +8,11 @@ import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudSeal
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.CoreLog
 import com.markfoundry.gallery.backup.cloud.RangedAnswer
 import com.markfoundry.gallery.backup.cloud.S3Client
 import com.markfoundry.gallery.backup.cloud.S3Error
 import com.markfoundry.gallery.backup.cloud.S3Object
-import com.markfoundry.gallery.log.Log
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.security.MessageDigest
@@ -82,6 +82,7 @@ class CloudReader internal constructor(
     private val link: () -> Link,
     /** What the last backup check found missing in the bucket (read once, never written here). */
     val lostIds: Set<String> = emptySet(),
+    private val log: CoreLog = CoreLog.None,
 ) : AutoCloseable {
     @Volatile var closed = false
         private set
@@ -165,7 +166,7 @@ class CloudReader internal constructor(
             checked = result
             code.wipe()
         }
-        Log.i(TAG, "check: ${result.javaClass.simpleName}")
+        log.i(TAG, "check: ${result.javaClass.simpleName}")
         return result
     }
 

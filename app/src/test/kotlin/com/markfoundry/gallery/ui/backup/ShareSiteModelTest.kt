@@ -51,7 +51,7 @@ class ShareSiteModelTest {
         override fun registrar(targetId: String): ServiceRegistrar? {
             if (saved?.hasToken != true) return null
             val gate = { _: String -> saved?.serviceReady == true }
-            return ServiceRegistrar(ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), gate, { saved?.tokenText() }, FakeShareService.AGENT), log = {})
+            return ServiceRegistrar(ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), gate, { saved?.tokenText() }, FakeShareService.AGENT))
         }
     }
 

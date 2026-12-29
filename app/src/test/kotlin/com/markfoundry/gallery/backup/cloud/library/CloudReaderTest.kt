@@ -153,7 +153,7 @@ class CloudReaderTest {
         val stores = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudStores.kt" }.second)
         val reader = stores.substringAfter("fun reader(context: Context").substringBefore("\n    }\n")
         assertTrue(reader, reader.contains("client(config, { credentials }, consent, stop, maxTries = tries)"))
-        assertTrue("and a client passes them to S3Client", stores.contains("config.prefix, stop, maxTries = maxTries)"))
+        assertTrue("and a client passes them to S3Client", stores.contains("config.prefix, stop, maxTries = maxTries, log = AppLog)"))
         assertTrue("the reader is closed with the screen's scope", reader.contains("reader.closeWith(job)"))
     }
 

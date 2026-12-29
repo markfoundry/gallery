@@ -86,7 +86,7 @@ class ShareSheetModelTest {
             ShareSheetParts(
                 maker, { site },
                 {
-                    ServiceRegistrar(ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { true }, { owner }, FakeShareService.AGENT), log = {})
+                    ServiceRegistrar(ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { true }, { owner }, FakeShareService.AGENT))
                         .also { registrars += it }
                 },
                 { it.id in private },

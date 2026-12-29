@@ -36,6 +36,7 @@ import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.domain.BackupSource
+import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.Perf
 import java.io.File
@@ -155,6 +156,7 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                     // A stopped work's foreground is not asked for again (Android may refuse it, or keep a notice nothing ends).
                     if (RestoreScheduler.publishIfCurrent(generation, s) && !isStopped && updates.due()) setForegroundAsync(notifier.info(RestoreNotices.progress(s)))
                 },
+                log = AppLog,
             ).run()
         } finally {
             RestoreScheduler.inside.exit()

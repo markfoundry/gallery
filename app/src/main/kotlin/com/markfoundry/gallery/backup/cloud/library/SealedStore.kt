@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudFormat
-import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.backup.cloud.CoreLog
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -36,6 +36,7 @@ class SealedStore(
     /** The free space of the cache folder's volume now. */
     private val freeBytes: () -> Long,
     private val now: () -> Long = System::currentTimeMillis,
+    private val log: CoreLog = CoreLog.None,
 ) {
     private val dir = File(root, stamp)
     private val objects = HashMap<String, Obj>()
@@ -283,7 +284,7 @@ class SealedStore(
         gone.forEach(::forgetLocked)
         // Written only when something changed: a lease closed on an object the store does not keep rewrites nothing.
         if (dirty) saveIndex()
-        if (gone.isNotEmpty()) Log.d(TAG, "sweep: ${gone.size} went, ${objects.size} kept")
+        if (gone.isNotEmpty()) log.d(TAG, "sweep: ${gone.size} went, ${objects.size} kept")
     }
 
     /** [o] was opened now. */
@@ -432,7 +433,7 @@ class SealedStore(
             val id = f.name.removeSuffix(MAP)
             if (f.name != INDEX && id !in objects) f.delete()
         }
-        Log.d(TAG, "load: ${objects.size} kept")
+        log.d(TAG, "load: ${objects.size} kept")
     }
 
     /** [bytes] as [file]: written beside, then renamed (every write of the store is under its lock, so one name beside is enough). */
@@ -470,8 +471,8 @@ class SealedStore(
         private val stores = HashMap<String, SealedStore>()
 
         /** The one store of [root] and [stamp] in this process (every screen and video of it shares what is open and what is kept). */
-        fun of(root: File, stamp: String, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis): SealedStore =
-            synchronized(stores) { stores.getOrPut(key(root, stamp)) { SealedStore(root, stamp, capBytes, freeBytes, now) } }
+        fun of(root: File, stamp: String, capBytes: () -> Long, freeBytes: () -> Long, now: () -> Long = System::currentTimeMillis, log: CoreLog = CoreLog.None): SealedStore =
+            synchronized(stores) { stores.getOrPut(key(root, stamp)) { SealedStore(root, stamp, capBytes, freeBytes, now, log) } }
 
         private fun key(root: File, stamp: String) = root.absolutePath + "/" + stamp
 

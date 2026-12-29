@@ -1,12 +1,12 @@
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.LedgerFull
+import com.markfoundry.gallery.backup.cloud.CoreLog
 import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRow
 import com.markfoundry.gallery.backup.cloud.restore.PhoneSide
 import com.markfoundry.gallery.domain.BackupRecord
 import com.markfoundry.gallery.domain.BackupSource
-import com.markfoundry.gallery.log.Log
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -108,6 +108,7 @@ class SessionPhone(
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     /** Where a look that aged is read again (tests: a queue they run when they choose). */
     private val background: (Runnable) -> Unit = ::onLowThread,
+    private val log: CoreLog = CoreLog.None,
 ) {
     private val port: PhoneSide by lazy(phone)
     private val ids = ConcurrentHashMap<Triple<String, Long, Long>, String>()
@@ -181,12 +182,12 @@ class SessionPhone(
                 try {
                     readAgain()
                 } catch (e: Throwable) {
-                    Log.w(TAG, "readAgain: the look in use stays, ${e.javaClass.simpleName}")
+                    log.w(TAG, "readAgain: the look in use stays, ${e.javaClass.simpleName}")
                 }
             })
         } catch (e: Throwable) {
             synchronized(lock) { reading = false }
-            Log.w(TAG, "startReadAgain: not started, ${e.javaClass.simpleName}")
+            log.w(TAG, "startReadAgain: not started, ${e.javaClass.simpleName}")
         }
     }
 

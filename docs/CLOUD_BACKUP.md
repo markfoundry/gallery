@@ -1855,7 +1855,9 @@ goes to a file on the phone, and a backup run says why it started, how fast it w
   `MM-dd HH:mm:ss.SSS L/Tag(pid): message`, the same text logcat gets (`v` and `d` only in a debuggable build; a throwable as `Log.describe` in a
   release build, as a one-line trace in a debuggable one). **A release build never writes an error's message; a debug build can** (owner decision
   29 Dec: the build on the S24 is a release build, and PRIVACY.md and the app's own words say which is which). The messages of the app itself carry
-  counts, ids (the opaque numbers of the phone's own photo list) and reasons, never file or place names; every description of the log says so. Only `Log` may append (`LogHygieneTest`). Two files, `gallery-log-0.txt` (current) and
+  counts, ids (the opaque numbers of the phone's own photo list) and reasons, never file or place names; every description of the log says so. Only `Log` may append (`LogHygieneTest`). The cloud code logs through
+  `CoreLog`, which the app gives as `log/AppLog` (each line handed to `Log` as it is); a class made without one writes nothing, so `LogHygieneTest`
+  checks that the app and the debug harnesses give `AppLog` to every one they make, and scans its `log.d/i/w` calls with the rest. Two files, `gallery-log-0.txt` (current) and
   `gallery-log-1.txt`, of 1 MiB at most: when the next line would pass the limit the current file becomes the previous one and the old previous one
   goes, so the last 1 to 2 MiB are kept, oldest first in `-1` then `-0`. A line is cut at 4,000 characters and a message's line breaks become ` | `.
 - **Where:** `getExternalFilesDir("logs")` (`/sdcard/Android/data/<package>/files/logs`, so `adb pull` works with no permission, and a computer reads it

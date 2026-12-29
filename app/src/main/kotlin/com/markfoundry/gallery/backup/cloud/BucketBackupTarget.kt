@@ -9,7 +9,6 @@ import com.markfoundry.gallery.backup.TargetFile
 import com.markfoundry.gallery.backup.TargetFileTooBig
 import com.markfoundry.gallery.backup.UploadSlots
 import com.markfoundry.gallery.domain.BackupSource
-import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.net.SigV4
 import com.markfoundry.gallery.domain.BackupRecord
 import java.io.IOException
@@ -52,6 +51,7 @@ class BucketBackupTarget(
     uploads: Int = 1,
     /** What the bucket holds by content ("Skip files already backed up", 13.14); null: off, every file is uploaded as before. */
     private val contents: ContentSource? = null,
+    private val log: CoreLog = CoreLog.None,
 ) : KeyedTarget {
     override val id: String = BackupTargetIds.cloud(destination.host, destination.bucket, destination.prefix)
 
@@ -166,10 +166,10 @@ class BucketBackupTarget(
     private fun writeMarker() {
         s3.put("repo.json", CloudRepo.repoJson(code))
         try {
-            if (s3.getMarker()?.let(CloudRepo::parseRepo)?.isFor(code) != true) Log.w("BucketBackupTarget", "writeMarker: the marker read back is not the one written, the run goes on")
+            if (s3.getMarker()?.let(CloudRepo::parseRepo)?.isFor(code) != true) log.w("BucketBackupTarget", "writeMarker: the marker read back is not the one written, the run goes on")
         } catch (e: IOException) {
             endsTheRun(e)
-            Log.w("BucketBackupTarget", "writeMarker: the marker could not be read back, the run goes on")
+            log.w("BucketBackupTarget", "writeMarker: the marker could not be read back, the run goes on")
         }
     }
 
@@ -280,7 +280,7 @@ class BucketBackupTarget(
         val strayThumbs = s3.listAll("t/").count { !isObjectName(it.key.removePrefix("t/")) }
         strays = Strays(read.strays, strayObjects, strayThumbs)
         if (read.duplicateSeqs > 0 || read.strays > 0 || strayObjects > 0 || strayThumbs > 0) {
-            Log.w("BucketBackupTarget", "reconcile: index segments sharing a number=${read.duplicateSeqs}, strays under x/=${read.strays}, under o/=$strayObjects, under t/=$strayThumbs")
+            log.w("BucketBackupTarget", "reconcile: index segments sharing a number=${read.duplicateSeqs}, strays under x/=${read.strays}, under o/=$strayObjects, under t/=$strayThumbs")
         }
         val named = read.entries.mapTo(HashSet()) { it.id }
         val missing = read.entries.filter { objects[it.id] != CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, it.size) }.mapTo(LinkedHashSet()) { it.id }
