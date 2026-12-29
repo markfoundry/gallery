@@ -53,4 +53,5 @@ class LibraryRestoreList(
 }
 
 /** The bucket's list cannot be had now for the network ([why]: [OpenWhy.OFFLINE], [OpenWhy.NEEDS_METERED] or [OpenWhy.UNREACHABLE]): a restore pauses for the network. */
+@SealedBucketInternal
 class ListUnreachable(val why: OpenWhy) : IOException("the list of the bucket cannot be had now: $why")

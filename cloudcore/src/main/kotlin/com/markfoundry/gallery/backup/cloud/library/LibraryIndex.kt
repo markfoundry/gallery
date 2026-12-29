@@ -8,6 +8,7 @@ import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.ContentIds
 import com.markfoundry.gallery.backup.cloud.CoreLog
 import com.markfoundry.gallery.backup.cloud.S3Error
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.ConcurrentHashMap
@@ -33,6 +34,7 @@ import kotlinx.coroutines.withContext
  * **It never writes to the bucket** (it holds only the read-only half of the session) and never writes a decrypted byte to the disk. One index per library screen,
  * with that screen's [reader]: leaving the screen closes the reader, which ends a request in flight at once.
  */
+@SealedBucketInternal
 class LibraryIndex(
     private val reader: CloudReader,
     private val cache: SegmentCache,

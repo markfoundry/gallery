@@ -3,6 +3,7 @@ package com.markfoundry.gallery.backup.cloud.library
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
@@ -28,6 +29,7 @@ import kotlinx.coroutines.withContext
  * does not keep are fetched, and those are kept once their tag passed. The network rule and the repository check are asked before each request, and
  * only then: nothing is fetched on mobile data without the per-file tap, nor offline, and a missing part offline says so at once.
  */
+@SealedBucketInternal
 class CloudOriginals(
     private val reader: CloudReader,
     /** `cache/cloud-open`: a photo too big for memory only. */

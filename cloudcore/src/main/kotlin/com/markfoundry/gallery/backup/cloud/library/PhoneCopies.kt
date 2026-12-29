@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.cloud.CoreLog
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.restore.LocalMatch
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRow
 import com.markfoundry.gallery.backup.cloud.restore.PhoneSide
@@ -11,6 +12,7 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /** The phone's own copy of an object of the bucket (docs/CLOUD_BACKUP.md section 13.9): what the cloud library shows from the phone, with no request. */
+@SealedBucketInternal
 fun interface LocalCopies {
     /**
      * The content address of the file on this phone that is the object [id], checked now (still in the library, the same size and modified time, not
@@ -27,7 +29,7 @@ fun interface LocalCopies {
  * same tiers as [LocalMatch.isHereCheaply] (a test holds them equal), which says only yes or no. The library and the ledger are read once, at the
  * first look that succeeds; a phone that cannot be asked now has nothing on it, and is asked again at the next look.
  */
-class PhoneCopies(
+internal class PhoneCopies(
     private val phone: PhoneSide,
     /** This destination's ledger rows (`BackupLedger.records(targetId)`), read at the first look. */
     private val records: () -> Map<String, BackupRecord>,
@@ -97,6 +99,7 @@ class PhoneCopies(
  * it never waits for. The id of each library file is made once a session: it is of the file's key, size and modified time, so it stays true
  * across the looks. Nothing here throws for a phone, a ledger or a session that cannot answer now: it is not on the phone.
  */
+@SealedBucketInternal
 class SessionPhone(
     /** The phone's port, made at the first question. */
     phone: () -> PhoneSide,

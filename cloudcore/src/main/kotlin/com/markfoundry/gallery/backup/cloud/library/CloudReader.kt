@@ -32,6 +32,7 @@ enum class Link { UNMETERED, METERED, NONE }
  * change the bucket. What the bucket or the network said comes out already classified ([CloudErrors.classify]): a [CloudFailure] for a refusal (the key,
  * the consent, no such bucket, the clock), an [InterruptedIOException] for a stop or a closed reader, and any other [IOException] as it was.
  */
+@SealedBucketInternal
 class BucketReads internal constructor(private val s3: S3Client, private val cancelled: (BucketReads) -> Unit = {}) {
     fun list(name: String, maxKeys: Int = 1000, token: String? = null): S3Client.Page = guard { s3.list(name, maxKeys, token) }
 
