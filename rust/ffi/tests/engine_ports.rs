@@ -1,0 +1,705 @@
+//! The engine's ports through their UniFFI mirror (src/engine_ports.rs). Each test implements the foreign traits in Rust
+//! the way the Kotlin app will (over the engine's own fakes, converting every record both ways), hands them to the engine
+//! through the `Foreign*` adapters and drives a real engine path: the bucket client through the gateway, the repository,
+//! the secrets file, the code, the share service, a whole backup, a restore run and a library session. Keys and claims are
+//! made at run time.
+
+use gcb_core::hash::sha256_hex;
+use gcb_engine::backup::engine::BackupResult;
+use gcb_engine::bucket::client::S3Client;
+use gcb_engine::bucket::gateway::{AccessKeys, Gateway, GatewayDoors};
+use gcb_engine::cancel::Cancel as EngineCancel;
+use gcb_engine::destination::Destination;
+use gcb_engine::entry::repo;
+use gcb_engine::error::{BackupEnd, CloudError, CloudWhy, OpenWhy, RestoreStatus};
+use gcb_engine::library::reader::{CloudReader, ReaderParts, RepoCheck};
+use gcb_engine::ports::{self as p, Clock, Ledger, Log, PhoneSide, PortError, Rng, SecretWrap, SourceReader, Store, Transport};
+use gcb_engine::repository::{BackupOptions, BackupParts, BucketDoors, Repository};
+use gcb_engine::restore::engine::{LedgerOf, RestoreEngine, RunFlag, CHUNK};
+use gcb_engine::restore::queue::RestoreQueueFile;
+use gcb_engine::setup::code::CloudCode;
+use gcb_engine::setup::secrets::CloudSecrets;
+use gcb_engine::share::fakes::HashSeal;
+use gcb_engine::share::link::ShareId;
+use gcb_engine::share::links::LinkFiles;
+use gcb_engine::share::registrar::ShareRegistrar;
+use gcb_engine::share::site::{ShareSite, ShareSiteStore};
+use gcb_engine::testkit::s3::{MemoryLedger, MemoryPhone};
+use gcb_engine::testkit::s4::{LibRig, mem_reads};
+use gcb_engine::testkit::s5::{FakeBucket, FakePhone, MemLedger, MemList, StopSwitch};
+use gcb_engine::testkit::{Fault, ManualClock, MemBucket, MemStore, MemWrap, Rig, SeqRng, SignedBucket, VecLog};
+use gcb_ffi::engine_ports as m;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
+use zeroize::Zeroizing;
+
+const HOST: &str = "s3.example.test";
+const BUCKET: &str = "photos-test";
+
+fn key_id() -> String {
+    ["KEYID", "EXAMPLE0001"].concat()
+}
+
+fn signing() -> String {
+    ["sig", "EXAMPLEKEY0001"].concat()
+}
+
+fn access() -> AccessKeys {
+    AccessKeys { key_id: key_id(), sk: signing().into() }
+}
+
+fn master() -> [u8; 32] {
+    core::array::from_fn(|i| (i as u8).wrapping_mul(11).wrapping_add(9))
+}
+
+fn code_raw() -> [u8; 16] {
+    core::array::from_fn(|i| (i as u8).wrapping_mul(13).wrapping_add(4))
+}
+
+fn to(prefix: &str) -> Destination {
+    Destination { host: HOST.to_owned(), bucket: BUCKET.to_owned(), prefix: prefix.to_owned(), region: "us-west-004".to_owned() }
+}
+
+// ------------------------------------------------------------------------------------- the host side, as Kotlin will be
+
+/// The host's network over the signature-checking bucket, counting its closes.
+struct HostNet {
+    wire: Arc<dyn Transport>,
+    closes: AtomicUsize,
+}
+
+impl m::TransportPort for HostNet {
+    fn send(&self, request: m::BucketRequest) -> Result<m::BucketAnswer, m::NetworkError> {
+        self.wire.send(request.into()).map(Into::into).map_err(Into::into)
+    }
+
+    fn cancel_all(&self) {
+        self.closes.fetch_add(1, SeqCst);
+        self.wire.cancel_all();
+    }
+}
+
+struct HostNets {
+    wire: Arc<SignedBucket>,
+    opened: Mutex<Vec<Arc<HostNet>>>,
+}
+
+impl m::TransportsPort for HostNets {
+    fn open(&self) -> Arc<dyn m::TransportPort> {
+        let net = Arc::new(HostNet { wire: self.wire.clone(), closes: AtomicUsize::new(0) });
+        self.opened.lock().unwrap().push(net.clone());
+        net
+    }
+}
+
+/// A network that never connects.
+#[derive(Default)]
+struct Offline(AtomicUsize);
+
+impl m::TransportPort for Offline {
+    fn send(&self, _: m::BucketRequest) -> Result<m::BucketAnswer, m::NetworkError> {
+        self.0.fetch_add(1, SeqCst);
+        Err(m::NetworkError::Unreachable)
+    }
+
+    fn cancel_all(&self) {}
+}
+
+struct HostConsent(AtomicBool);
+
+impl m::ConsentPort for HostConsent {
+    fn allows(&self, _host: String, _bucket: String) -> bool {
+        self.0.load(SeqCst)
+    }
+}
+
+struct HostClock(Arc<ManualClock>);
+
+impl m::ClockPort for HostClock {
+    fn now_ms(&self) -> i64 {
+        self.0.now_ms()
+    }
+
+    fn sleep_ms(&self, ms: i64, cancel: Arc<m::Cancel>) -> bool {
+        self.0.sleep_ms(ms as u64, cancel.engine())
+    }
+}
+
+#[derive(Default)]
+struct HostLog(VecLog);
+
+impl m::LogPort for HostLog {
+    fn d(&self, tag: String, message: String) {
+        self.0.d(tag, message);
+    }
+
+    fn i(&self, tag: String, message: String) {
+        self.0.i(tag, message);
+    }
+
+    fn w(&self, tag: String, message: String) {
+        self.0.w(tag, message);
+    }
+}
+
+struct HostPlaces(Mutex<Option<m::Destination>>);
+
+impl m::PlacesPort for HostPlaces {
+    fn destination(&self) -> Option<m::Destination> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+struct HostStore(MemStore);
+
+impl m::StorePort for HostStore {
+    fn read(&self, name: String) -> Result<Option<Vec<u8>>, m::HostError> {
+        self.0.read(name).map_err(Into::into)
+    }
+
+    fn read_range(&self, name: String, offset: i64, len: i64) -> Result<Option<Vec<u8>>, m::HostError> {
+        self.0.read_range(name, offset as u64, len as u64).map_err(Into::into)
+    }
+
+    fn replace(&self, name: String, bytes: Vec<u8>) -> Result<(), m::HostError> {
+        self.0.replace(name, bytes).map_err(Into::into)
+    }
+
+    fn append(&self, name: String, bytes: Vec<u8>) -> Result<(), m::HostError> {
+        self.0.append(name, bytes).map_err(Into::into)
+    }
+
+    fn delete(&self, name: String) -> Result<(), m::HostError> {
+        self.0.delete(name).map_err(Into::into)
+    }
+
+    fn list(&self, prefix: String) -> Result<Vec<m::StoreEntry>, m::HostError> {
+        Ok(self.0.list(prefix)?.into_iter().map(Into::into).collect())
+    }
+
+    fn touch(&self, name: String) -> Result<(), m::HostError> {
+        self.0.touch(name).map_err(Into::into)
+    }
+
+    fn free_bytes(&self) -> i64 {
+        i64::try_from(self.0.free_bytes()).unwrap_or(i64::MAX)
+    }
+
+    fn locate(&self, name: String) -> Option<String> {
+        self.0.locate(name)
+    }
+}
+
+struct HostWrap(MemWrap);
+
+impl m::SecretWrapPort for HostWrap {
+    fn seal(&self, plain: Vec<u8>, ad: Vec<u8>) -> Result<Vec<u8>, m::HostError> {
+        self.0.seal(plain, ad).map_err(Into::into)
+    }
+
+    fn open(&self, sealed: Vec<u8>, ad: Vec<u8>) -> Result<Vec<u8>, m::HostError> {
+        self.0.open(sealed, ad).map_err(Into::into)
+    }
+}
+
+#[derive(Default)]
+struct HostRng {
+    inner: SeqRng,
+    full: AtomicBool,
+}
+
+impl m::RngPort for HostRng {
+    fn bytes(&self, len: u32) -> Result<Vec<u8>, m::HostError> {
+        if self.full.load(SeqCst) {
+            return Err(m::HostError::Full);
+        }
+        self.inner.bytes(len).map_err(Into::into)
+    }
+}
+
+/// The share service's socket: answers 204 and keeps what it was sent.
+#[derive(Default)]
+struct ShareWire(Mutex<Vec<m::BucketRequest>>);
+
+impl m::TransportPort for ShareWire {
+    fn send(&self, request: m::BucketRequest) -> Result<m::BucketAnswer, m::NetworkError> {
+        self.0.lock().unwrap().push(request);
+        Ok(m::BucketAnswer { status: 204, ..m::BucketAnswer::default() })
+    }
+
+    fn cancel_all(&self) {}
+}
+
+#[derive(Default)]
+struct HostShare {
+    asked: Mutex<Vec<String>>,
+    wire: Mutex<Option<Arc<ShareWire>>>,
+}
+
+impl m::ShareDoorsPort for HostShare {
+    fn open(&self, host: String) -> Option<Arc<dyn m::TransportPort>> {
+        self.asked.lock().unwrap().push(host);
+        self.wire.lock().unwrap().clone().map(|w| w as Arc<dyn m::TransportPort>)
+    }
+}
+
+struct HostFiles(Arc<MemoryPhone>);
+
+impl m::SourceReaderPort for HostFiles {
+    fn read(&self, source: m::BackupSource, offset: i64, len: i64) -> Result<Option<Vec<u8>>, m::HostError> {
+        self.0.read(source.into(), offset as u64, len as u64).map_err(Into::into)
+    }
+
+    fn stat(&self, source: m::BackupSource) -> Option<m::FileStat> {
+        self.0.stat(source.into()).map(Into::into)
+    }
+}
+
+#[derive(Default)]
+struct HostThumbs(Mutex<Vec<i64>>);
+
+impl m::ThumbnailMakerPort for HostThumbs {
+    fn thumbnail(&self, source: m::BackupSource) -> Option<Vec<u8>> {
+        self.0.lock().unwrap().push(source.media_id);
+        Some(vec![source.media_id as u8; 5])
+    }
+}
+
+struct HostLedger(Arc<dyn Ledger>);
+
+impl m::LedgerPort for HostLedger {
+    fn records(&self, target: String) -> Vec<m::BackupRecord> {
+        self.0.records(target).into_iter().map(Into::into).collect()
+    }
+
+    fn record(&self, target: String, record: m::BackupRecord) -> Result<(), m::HostError> {
+        self.0.record(target, record.into()).map_err(Into::into)
+    }
+
+    fn last_run(&self, target: String) -> Option<m::BackupRun> {
+        self.0.last_run(target).map(Into::into)
+    }
+
+    fn set_last_run(&self, target: String, run: m::BackupRun) {
+        self.0.set_last_run(target, run.into());
+    }
+
+    fn skipped(&self, target: String) -> Vec<m::BackupSkip> {
+        self.0.skipped(target).into_iter().map(Into::into).collect()
+    }
+
+    fn skip(&self, target: String, skip: m::BackupSkip) {
+        self.0.skip(target, skip.into());
+    }
+
+    fn last_finish(&self, target: String) -> Option<Vec<u8>> {
+        self.0.last_finish(target)
+    }
+
+    fn set_finish(&self, target: String, finish: Vec<u8>) {
+        self.0.set_finish(target, finish);
+    }
+
+    fn mark_finish_shown(&self, target: String, at_ms: i64) {
+        self.0.mark_finish_shown(target, at_ms);
+    }
+
+    fn has_room(&self) -> bool {
+        self.0.has_room()
+    }
+
+    fn clear(&self, target: String) {
+        self.0.clear(target);
+    }
+
+    fn forget(&self, target: String, key: String) {
+        self.0.forget(target, key);
+    }
+}
+
+/// The phone's library over S5's fake, every call counted by name.
+struct HostPhone {
+    phone: Arc<FakePhone>,
+    calls: Mutex<HashSet<&'static str>>,
+}
+
+impl HostPhone {
+    fn call(&self, name: &'static str) -> &FakePhone {
+        self.calls.lock().unwrap().insert(name);
+        &self.phone
+    }
+}
+
+impl m::PhoneSidePort for HostPhone {
+    fn sees_everything(&self) -> bool {
+        self.call("sees_everything").sees_everything()
+    }
+
+    fn reads_originals(&self) -> bool {
+        self.call("reads_originals").reads_originals()
+    }
+
+    fn library(&self) -> Result<Vec<m::BackupSource>, m::HostError> {
+        Ok(self.call("library").library()?.into_iter().map(Into::into).collect())
+    }
+
+    fn same_size(&self, size_bytes: i64) -> Result<Vec<m::PhoneRow>, m::HostError> {
+        Ok(self.call("same_size").same_size(size_bytes as u64)?.into_iter().map(Into::into).collect())
+    }
+
+    fn row(&self, row: m::PhoneRow) -> Result<Option<m::PhoneRow>, m::HostError> {
+        Ok(self.call("row").row(row.into())?.map(Into::into))
+    }
+
+    fn hash(&self, row: m::PhoneRow, view: m::PhoneView) -> Result<m::Fingerprint, m::HostError> {
+        Ok(self.call("hash").hash(row.into(), view.into())?.into())
+    }
+
+    fn free_bytes(&self) -> i64 {
+        i64::try_from(self.call("free_bytes").free_bytes()).unwrap_or(i64::MAX)
+    }
+
+    fn create(&self, entry: m::CloudEntry) -> Result<String, m::HostError> {
+        self.call("create").create(entry.into()).map_err(Into::into)
+    }
+
+    fn look(&self, uri: String) -> Result<m::RowState, m::HostError> {
+        Ok(self.call("look").look(uri)?.into())
+    }
+
+    fn open_pending(&self, uri: String) -> Result<bool, m::HostError> {
+        self.call("open_pending").open_pending(uri).map_err(Into::into)
+    }
+
+    fn pending_length(&self, uri: String) -> Result<i64, m::HostError> {
+        Ok(self.call("pending_length").pending_length(uri)? as i64)
+    }
+
+    fn cut(&self, uri: String, length: i64) -> Result<(), m::HostError> {
+        self.call("cut").cut(uri, length as u64).map_err(Into::into)
+    }
+
+    fn read_at(&self, uri: String, offset: i64, len: i64) -> Result<Vec<u8>, m::HostError> {
+        self.call("read_at").read_at(uri, offset as u64, len as u64).map_err(Into::into)
+    }
+
+    fn write_at(&self, uri: String, offset: i64, bytes: Vec<u8>) -> Result<(), m::HostError> {
+        self.call("write_at").write_at(uri, offset as u64, bytes).map_err(Into::into)
+    }
+
+    fn sync(&self, uri: String) -> Result<(), m::HostError> {
+        self.call("sync").sync(uri).map_err(Into::into)
+    }
+
+    fn close_pending(&self, uri: String) {
+        self.call("close_pending").close_pending(uri);
+    }
+
+    fn keep_date(&self, uri: String, time_ms: i64) -> bool {
+        self.call("keep_date").keep_date(uri, time_ms)
+    }
+
+    fn publish(&self, uri: String) -> Result<m::PublishedRow, m::HostError> {
+        Ok(self.call("publish").publish(uri)?.into())
+    }
+
+    fn delete(&self, uri: String) -> Result<(), m::HostError> {
+        self.call("delete").delete(uri).map_err(Into::into)
+    }
+
+    fn sweep_untracked(&self, tracked: Vec<String>, waiting: Vec<m::CloudEntry>) {
+        self.call("sweep_untracked").sweep_untracked(tracked, waiting.into_iter().map(Into::into).collect());
+    }
+}
+
+struct HostLink(Mutex<m::Link>);
+
+impl HostLink {
+    fn new(link: m::Link) -> Arc<HostLink> {
+        Arc::new(HostLink(Mutex::new(link)))
+    }
+
+    fn set(&self, link: m::Link) {
+        *self.0.lock().unwrap() = link;
+    }
+}
+
+impl m::LinkSourcePort for HostLink {
+    fn link(&self) -> m::Link {
+        *self.0.lock().unwrap()
+    }
+}
+
+// --------------------------------------------------------------------------------------------------------------- tests
+
+#[test]
+fn a_bucket_client_sends_through_the_hosts_transport_asks_its_consent_and_waits_and_logs_on_the_host() {
+    let bucket = MemBucket::new(HOST, BUCKET);
+    let wire = SignedBucket::new(&bucket, &key_id(), &signing(), "us-west-004");
+    let manual = Arc::new(ManualClock::new(bucket.now_ms()));
+    let nets = Arc::new(HostNets { wire: wire.clone(), opened: Mutex::default() });
+    let consent = Arc::new(HostConsent(AtomicBool::new(true)));
+    let log = Arc::new(HostLog::default());
+    let clock: Arc<dyn Clock> = Arc::new(m::ForeignClock(Arc::new(HostClock(manual.clone()))));
+    let doors = GatewayDoors { transports: Arc::new(m::ForeignTransports(nets.clone())), consent: Arc::new(m::ForeignConsent(consent.clone())), clock: clock.clone() };
+    let cancel = m::Cancel::new();
+    let door = doors.open(to(""), access()).expect("a door for the bucket");
+    cancel.engine().watch(door.clone());
+    let s3 = S3Client::new(door, "", clock, Arc::new(m::ForeignLog(log.clone())), cancel.engine());
+
+    let body: Vec<u8> = (0..3000u32).map(|i| (i * 7) as u8).collect();
+    s3.put("o/one", body.clone(), &[]).unwrap();
+    assert_eq!(s3.get("o/one").unwrap(), body);
+    assert_eq!(bucket.get("o/one").unwrap(), body);
+    assert!(wire.seen().iter().all(|w| w.signature_ok()), "signed as S3 checks it, every byte through the host's transport");
+
+    bucket.inject(1, Fault::status(503, "SlowDown"), |s| s.method == p::Method::Get);
+    assert_eq!(s3.get("o/one").unwrap(), body, "a busy bucket is tried again");
+    assert!(manual.slept_ms.load(SeqCst) >= 1000, "the back-off waited on the host's clock");
+    assert!(log.0.all().iter().any(|l| l.contains("will be tried again")), "and was told to the host's log: {:?}", log.0.all());
+    let sent = wire.seen().len();
+
+    consent.0.store(false, SeqCst);
+    assert_eq!(s3.get("o/one"), Err(CloudError::Unavailable(CloudWhy::NotAllowed)));
+    assert_eq!(m::BucketError::from(CloudError::Unavailable(CloudWhy::NotAllowed)), m::BucketError::Unavailable { why: m::CloudWhy::NotAllowed });
+    assert_eq!(wire.seen().len(), sent, "the consent taken back: not one more request");
+
+    let opened = nets.opened.lock().unwrap().clone();
+    assert_eq!(opened.len(), 1, "one transport for the door");
+    cancel.cancel();
+    assert!(cancel.is_cancelled());
+    assert_eq!(opened[0].closes.load(SeqCst), 1, "the stop closed the host's connections of that door");
+    let host_clock = m::ForeignClock(Arc::new(HostClock(manual)));
+    assert!(!host_clock.sleep_ms(5, cancel.engine()), "the host's wait sees the same stop");
+}
+
+#[test]
+fn a_connection_the_host_cannot_make_is_tried_again_then_ends_transient() {
+    let offline = Arc::new(Offline::default());
+    let clock = Arc::new(ManualClock::new(1_800_000_000_000));
+    let transport = Arc::new(m::ForeignTransport(offline.clone()));
+    let door = Gateway::new(to(""), access(), transport, Arc::new(m::ForeignConsent(Arc::new(HostConsent(AtomicBool::new(true))))), clock.clone()).unwrap();
+    let s3 = S3Client::new(Arc::new(door), "", clock, Arc::new(p::NoLog), EngineCancel::new()).with_tries(3);
+    let err = s3.get("o/one").unwrap_err();
+    assert_eq!(err, CloudError::Transient(p::NetError::Unreachable));
+    assert_eq!(m::BucketError::from(err), m::BucketError::Transient { net: m::NetworkError::Unreachable });
+    assert_eq!(offline.0.load(SeqCst), 3);
+}
+
+#[test]
+fn the_repository_reads_its_place_from_the_host_each_time() {
+    let bucket = MemBucket::new(HOST, BUCKET);
+    let rig = Rig::new(&bucket);
+    let places = Arc::new(HostPlaces(Mutex::new(None)));
+    let repo = Repository::new(rig.host.clone(), Arc::new(m::ForeignPlaces(places.clone())));
+    assert!(repo.destination().is_none());
+    assert_eq!(repo.cannot_start(), Some(CloudWhy::WrongEndpoint));
+    let place = m::Destination::from(to("phone/"));
+    *places.0.lock().unwrap() = Some(place.clone());
+    let read = repo.destination().unwrap();
+    assert_eq!(m::Destination::from(read.clone()), place);
+    assert_eq!(read.target_id(), "cloud:s3.example.test/photos-test/phone/");
+    assert_eq!(repo.cannot_start(), Some(CloudWhy::NoSecrets));
+    assert_eq!(format!("{place:?}"), "Destination", "no part of the place in a log line");
+}
+
+#[test]
+fn the_secrets_are_kept_in_the_hosts_store_sealed_by_its_device_key() {
+    let store = Arc::new(HostStore(MemStore::new()));
+    let wrap = Arc::new(HostWrap(MemWrap::default()));
+    let secrets = CloudSecrets::new(Arc::new(m::ForeignStore(store.clone())), Arc::new(m::ForeignSecretWrap(wrap.clone())));
+    assert!(!secrets.exists());
+    let target = to("").target_id();
+    secrets.save(&access(), &CloudCode::of_secret(&code_raw()), &master(), &target).unwrap();
+    let saved = secrets.load().expect("opened by the host's key");
+    assert_eq!((*saved.master, saved.target_id.as_str(), saved.access.key_id.as_str()), (master(), target.as_str(), key_id().as_str()));
+    assert!(!store.0.names().is_empty());
+    wrap.0.lost.store(true, SeqCst);
+    assert!(secrets.load().is_none(), "the device key is gone: Gone crossed, nothing opens");
+    assert!(secrets.exists());
+
+    let keep = m::ForeignStore(store.clone());
+    keep.replace("dir/a".to_owned(), vec![1, 2, 3, 4]).unwrap();
+    assert_eq!(keep.read_range("dir/a".to_owned(), 1, 2).unwrap(), Some(vec![2, 3]));
+    assert_eq!(keep.read("none".to_owned()).unwrap(), None);
+    let listed = keep.list("dir/".to_owned()).unwrap();
+    assert_eq!((listed.len(), listed[0].size), (1, 4));
+    assert_eq!(keep.free_bytes(), store.0.free_bytes());
+}
+
+#[test]
+fn codes_and_master_keys_are_drawn_from_the_hosts_random_bytes() {
+    let host = Arc::new(HostRng::default());
+    let rng = m::ForeignRng(host.clone());
+    let local = SeqRng::default();
+    assert_eq!(CloudCode::generate(&rng).unwrap().text(), CloudCode::generate(&local).unwrap().text());
+    assert_eq!(*repo::new_master(&rng).unwrap(), *repo::new_master(&local).unwrap());
+    host.full.store(true, SeqCst);
+    assert_eq!(rng.bytes(16), Err(PortError::Full));
+    assert!(matches!(CloudCode::generate(&rng), Err(PortError::Full)));
+}
+
+#[test]
+fn the_share_service_goes_through_the_hosts_socket_with_the_claim_the_engine_adds() {
+    const TARGET: &str = "cloud:s3.example.com/photos/phone/";
+    let keep = Arc::new(MemStore::new());
+    let sites = Arc::new(ShareSiteStore { keep: keep.clone(), wrap: Arc::new(MemWrap::default()) });
+    let files = LinkFiles { keep: keep.clone(), sites, rng: Arc::new(SeqRng::default()), log: Arc::new(VecLog::default()), seal: Arc::new(HashSeal) };
+    let host = Arc::new(HostShare::default());
+    let doors = m::ForeignShareDoors(host.clone());
+    let owner: String = (0..43).map(|i| char::from(b'a' + (i * 5 % 26) as u8)).collect();
+    files.save_site(&ShareSite::new("https://share.example", Some(&owner), "share.example", TARGET).unwrap()).unwrap();
+    assert!(files.service(TARGET, &doors).is_none(), "the host may not reach that service");
+    let wire = Arc::new(ShareWire::default());
+    *host.wire.lock().unwrap() = Some(wire.clone());
+    let service = files.service(TARGET, &doors).unwrap();
+    let id = ShareId::parse(&"ab".repeat(16)).unwrap();
+    service.cancel(&id).unwrap();
+    assert_eq!(host.asked.lock().unwrap().clone(), vec!["share.example".to_owned(); 2]);
+    let sent = wire.0.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!((sent[0].method, sent[0].url.as_str()), (m::HttpMethod::Delete, format!("https://share.example/api/owner/shares/{}", id.hex()).as_str()));
+    assert!(sent[0].headers.iter().any(|h| h.name == "X-Gallery-Owner" && h.value == owner), "the engine's gateway added the claim");
+}
+
+#[test]
+fn a_whole_backup_reads_the_hosts_files_and_thumbnails_and_keeps_the_hosts_ledger() {
+    let bucket = MemBucket::new(HOST, BUCKET);
+    let rig = Rig::new(&bucket);
+    bucket.put("repo.json", &repo::repo_json(&code_raw()));
+    bucket.put("k", &repo::wrap_master(&code_raw(), &master()).unwrap());
+    let repo = Repository::new(rig.host.clone(), rig.spot.clone());
+    let target = repo.destination().unwrap().target_id();
+    repo.secrets().save(&access(), &CloudCode::of_secret(&code_raw()), &master(), &target).unwrap();
+    let phone = Arc::new(MemoryPhone::new());
+    let sources = vec![phone.add(1, 3_000), phone.add(2, 70_000)];
+    let ledger = Arc::new(MemoryLedger::new());
+    let thumbs = Arc::new(HostThumbs::default());
+    let parts = BackupParts {
+        thumbnails: Arc::new(m::ForeignThumbnailMaker(thumbs.clone())),
+        ledger: Arc::new(m::ForeignLedger(Arc::new(HostLedger(ledger.clone())))),
+        reader: Arc::new(m::ForeignSourceReader(Arc::new(HostFiles(phone.clone())))),
+        sources: sources.clone(),
+        private_folders: Vec::new(),
+        link: Arc::new(m::ForeignLinkSource(HostLink::new(m::Link::Unmetered))),
+    };
+    let result: BackupResult = repo.back_up(parts, BackupOptions::default(), EngineCancel::new());
+    assert_eq!((result.end, result.copied, result.failed), (BackupEnd::Complete, 2, 0), "{result:?}");
+    assert_eq!(m::BackupEnd::from(result.end), m::BackupEnd::Complete);
+    assert_eq!(result.bytes, 73_000);
+    let mut made = thumbs.0.lock().unwrap().clone();
+    made.sort();
+    assert_eq!(made, vec![1, 2], "a thumbnail of each file, asked of the host");
+    for s in &sources {
+        let row = ledger.row(&target, &s.key).expect("the host's ledger has the file");
+        assert_eq!((row.size_bytes, row.modified_ms), (s.size_bytes, s.modified_ms));
+        assert!(bucket.get(&row.dest_path).is_some(), "{}", row.dest_path);
+    }
+    assert!(ledger.last_finish(target).is_some(), "the run's finish kept by the host as the engine encoded it");
+}
+
+#[test]
+fn a_restore_writes_hidden_files_and_records_them_through_the_hosts_library_and_ledger() {
+    const TARGET: &str = "target-of-the-test";
+    let keys = Arc::new(gcb_core::keys::CloudKeys::new(&master()));
+    let id_of = Arc::new(move |s: &p::BackupSource| gcb_core::to_hex(&keys.id(&s.key, s.size_bytes, s.modified_ms).expect("an id")));
+    let keep = Arc::new(MemStore::new());
+    let phone = Arc::new(FakePhone::new());
+    let host = Arc::new(HostPhone { phone: phone.clone(), calls: Mutex::default() });
+    let bucket = Arc::new(FakeBucket::default());
+    let ledger = Arc::new(MemLedger::default());
+    let list = Arc::new(MemList::default());
+    let stamp = "a".repeat(32);
+    let plain: Vec<u8> = (0..2 * CHUNK + 500).map(|i| (i * 13 % 251) as u8).collect();
+    let id = sha256_hex(b"object 1");
+    bucket.put(&id, &plain);
+    let entry = gcb_engine::entry::CloudEntry {
+        id: id.clone(),
+        name: "IMG_1.jpg".to_owned(),
+        folder: "DCIM/Camera/".to_owned(),
+        mime: "image/jpeg".to_owned(),
+        size: plain.len() as u64,
+        modified_ms: 1_700_000_000_000,
+        taken_ms: 1_690_000_000_001,
+        width: 0,
+        height: 0,
+        private_folder: false,
+        sha256: Some(sha256_hex(&plain)),
+        thumbnail: true,
+        at_ms: 1_700_000_000_000,
+        rebuilt: false,
+    };
+    list.entries.lock().unwrap().insert(id.clone(), entry.clone());
+    RestoreQueueFile::new(keep.clone(), Some(stamp.clone())).begin(&[(id.clone(), entry.size)], false).unwrap().unwrap();
+    let clock = Arc::new(AtomicI64::new(1_850_000_000_000));
+    let engine = RestoreEngine {
+        queue: RestoreQueueFile::new(keep, Some(stamp)),
+        bucket,
+        phone: Arc::new(m::ForeignPhoneSide(host.clone())),
+        ledger: Arc::new(LedgerOf { ledger: Arc::new(m::ForeignLedger(Arc::new(HostLedger(ledger.clone())))), target_id: TARGET.to_owned() }),
+        list,
+        id_of,
+        stop: Arc::new(StopSwitch::default()),
+        running: Arc::new(RunFlag::default()),
+        now: Arc::new(move || clock.fetch_add(1, SeqCst)),
+        watch: None,
+        window: 1,
+        sync_every: CHUNK,
+        log: Arc::new(p::NoLog),
+    };
+    let end = engine.run();
+    assert_eq!((end.status, end.restored), (RestoreStatus::Done, 1), "{end:?}");
+    assert_eq!(m::RestoreStatus::from(end.status), m::RestoreStatus::Done);
+    let row = phone.with(|p| p.copies_of(&plain)).pop().expect("the file is on the phone");
+    assert_eq!((row.relative_path.as_str(), row.name.as_str(), row.taken_ms), ("DCIM/Camera/", "IMG_1.jpg", entry.taken_ms));
+    assert!(phone.with(|p| p.publishes.iter().all(|b| b == &plain)), "only verified bytes were shown");
+    let rows = ledger.rows_of(TARGET);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].dest_path, format!("o/{id}"));
+    let calls = host.calls.lock().unwrap().clone();
+    for name in ["create", "open_pending", "write_at", "sync", "close_pending", "publish"] {
+        assert!(calls.contains(name), "{name} crossed: {calls:?}");
+    }
+}
+
+#[test]
+fn a_library_session_reads_the_hosts_network_before_each_request() {
+    let rig = LibRig::new();
+    let link = HostLink::new(m::Link::Unmetered);
+    let reader = CloudReader::new(ReaderParts {
+        make: mem_reads(&rig.bucket, ""),
+        master: Zeroizing::new(rig.master),
+        code: Zeroizing::new(rig.code),
+        stamp: "stamp-1".to_owned(),
+        target_id: "cloud:test".to_owned(),
+        link: Arc::new(m::ForeignLinkSource(link.clone())),
+        lost_ids: HashSet::new(),
+        log: Arc::new(VecLog::default()),
+    });
+    assert_eq!(reader.check(), RepoCheck::Ok { key_object_missing: false }, "this phone's backup, read from MemBucket");
+    assert_eq!(reader.gate(false), None);
+    link.set(m::Link::Metered);
+    assert_eq!(reader.gate(false), Some(OpenWhy::NeedsMetered));
+    assert_eq!(m::OpenWhy::from(OpenWhy::NeedsMetered), m::OpenWhy::NeedsMetered);
+    assert_eq!(reader.gate(true), None, "the user's tap for mobile data");
+    link.set(m::Link::Offline);
+    assert_eq!(reader.gate(true), Some(OpenWhy::Offline));
+}
+
+#[test]
+fn every_record_crosses_both_ways_unchanged() {
+    let s = MemoryPhone::new().add(7, 1234);
+    assert_eq!(p::BackupSource::from(m::BackupSource::from(s.clone())), s);
+    let row = FakePhone::new().add(gcb_engine::testkit::s5::Add::new("IMG_9.jpg", b"nine"));
+    assert_eq!(p::PhoneRow::from(m::PhoneRow::from(row.clone())), row);
+    let published = p::PublishedRow { media_id: 3, relative_path: "DCIM/".into(), name: "a.jpg".into(), size_bytes: 9, modified_ms: 4, key: "DCIM/a.jpg".into() };
+    for state in [p::RowState::Gone, p::RowState::Pending { length: 5 }, p::RowState::Published { row: published }] {
+        assert_eq!(p::RowState::from(m::RowState::from(state.clone())), state);
+    }
+    let run = p::BackupRun { finished_ms: 5, copied: 2, bytes: 3, failed: 1, complete: false };
+    assert_eq!(p::BackupRun::from(m::BackupRun::from(run)), run);
+    let request = p::HttpRequest { method: p::Method::Put, url: "https://h/k".into(), headers: vec![p::Header::new("Range", "bytes=0-1")], body: Some(vec![1]) };
+    assert_eq!(p::HttpRequest::from(m::BucketRequest::from(request.clone())), request);
+    assert_eq!(p::View::from(m::PhoneView::from(p::View::Redacted)), p::View::Redacted);
+}
