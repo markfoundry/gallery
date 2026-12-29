@@ -154,3 +154,16 @@ fn every_merge_case_gives_its_view_at_its_clock() {
     }
     assert!(failed.is_empty(), "{} differences in {} merge cases:\n{}", failed.len(), cases.len(), failed.join("\n"));
 }
+
+/// Two version 1 rules the view keeps that no case of merge.json holds (CLOUD_BACKUP.md section 5).
+#[test]
+fn a_segment_never_replaces_itself_and_a_replaced_number_past_the_highest_is_no_gap() {
+    let id = "a".repeat(64);
+    let seg = |head: &str, line: &str| index::parse_segment2(format!("{head}\n{line}").as_bytes()).ok();
+    let tomb = format!("{{\"v\":2,\"k\":\"del\",\"id\":\"{id}\",\"at\":200,\"pa\":300}}");
+    let entry = format!("{{\"id\":\"{id}\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}}");
+    let v = view::view(&[seg("{\"seg\":1,\"seq\":1}", &entry), seg("{\"seg\":1,\"seq\":2,\"replaces\":[2]}", &tomb)], 1000);
+    assert_eq!((v.live.len(), v.due.len(), v.damage), (0, 1, view::Damage::default()), "its own number: still read");
+    let v = view::view(&[seg("{\"seg\":1,\"seq\":1}", &entry), seg("{\"seg\":1,\"seq\":3,\"replaces\":[5]}", &tomb)], 1000);
+    assert_eq!((v.damage.gaps, v.purgeable().len()), (1, 0), "2 is a gap; 5 is past the highest and says nothing");
+}
