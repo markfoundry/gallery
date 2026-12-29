@@ -59,6 +59,7 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `manifest.js` | a share manifest (kind 5): opened with `S`, strict, the type allow-list |
 | `service.js` | the share service's public calls (tier 2): the manifest's address and the items' addresses |
 | `share.js` | `openShare`: a link to thumbnails and originals, with no key leaving the module |
+| `dates.js` | a date as a page can show it: one a JavaScript date cannot hold (nanoseconds, before 1970) is "not known", never a failure |
 | `signals.js` | a request's time limit and its cancellation (a cancelled read stops fetching and decrypting) |
 | `stream.js` | what the service worker answers `/_m/` with: ranges, bounded windows, the locked headers, a download that errors on failure |
 
@@ -69,6 +70,7 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `index.html`, `app/boot-share.js`, `app/share.js` | share mode: reads the fragment once and takes it out of the address bar, opens the link, shows the grid |
 | `library.html`, `app/boot-library.js`, `app/library.js` | library mode: the sign-in form, then the library; Lock forgets everything |
 | `app/grid.js` | share mode's grid: rows that fill the width, room kept from `w` and `h`, thumbnails as tiles come near |
+| `app/items.js` | the library's list from its entries: dates that cannot be shown sit with the undated, at the end |
 | `app/libview.js`, `app/vlist.js` | the library's virtual list and its arithmetic (thousands of items, month headers) |
 | `app/lightbox.js` | the lightbox: photo (thumbnail, then the original), video, Download, arrows and Esc, focus kept inside |
 | `app/media.js`, `app/bridge.js`, `app/plan.js` | getting a file to the screen or disk: the service worker when there is one, a Blob otherwise (up to 200 MB) |

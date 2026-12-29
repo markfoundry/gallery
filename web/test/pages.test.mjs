@@ -130,6 +130,18 @@ test('share mode: the fragment is taken out of the address before anything is fe
   assert.equal(p.calls.reloads, 1, 'a new link: the page reads it by reloading, which also takes it out of the address bar again');
 });
 
+test('share mode: dates this page cannot show (nanoseconds) do not break the page or the lightbox', async () => {
+  const world = makeWorld({ tier: 1, items: sample(), mutate: (m) => { m.e = 1.7e18; m.i[0].dt = 1.7e18; } });
+  globalThis.fetch = routed(world);
+  const root = fresh();
+  await startShare(root, page(world, world.fragment));
+  await settle();
+  assert.equal(all(root, 'share-meta')[0].textContent, '3 files. It is not known when this link ends.');
+  all(root, 'share-tile-open-btn')[0].click();
+  await settle();
+  assert.match(all(doc.body, 'lb-detail')[0].textContent, /^1 of 3\W+3 KB$/, 'no date, and no gap where it would be');
+});
+
 test('share mode: a link that ended says one sentence; any other trouble says it in plain words; nothing technical is shown', async () => {
   const world = makeWorld({ tier: 2, items: sample() });
   world.service.live = false;

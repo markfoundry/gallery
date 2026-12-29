@@ -1,6 +1,7 @@
 // The lightbox of both modes: a photo (its thumbnail at once, the original when it has been read), a video that seeks, and for any file
 // a Download that keeps its name. Arrows and Esc work, focus stays inside while it is open, and the page behind is inert.
 
+import { knownDate } from '../lib/dates.js';
 import { CANCELLED } from './loader.js';
 import { fill, h } from './dom.js';
 import { formatSize, monthLabel, say } from './words.js';
@@ -53,7 +54,7 @@ export function openLightbox({ items, index, source, thumbs, media, behind, show
     const item = items[at];
     say_('');
     title.textContent = item.name;
-    detail.textContent = [`${at + 1} of ${items.length}`, formatSize(item.size), item.takenMs ? monthLabel(item.takenMs) : ''].filter(Boolean).join('  ');
+    detail.textContent = [`${at + 1} of ${items.length}`, formatSize(item.size), knownDate(item.takenMs) ? monthLabel(item.takenMs) : ''].filter(Boolean).join('  ');
     prev.disabled = at === 0;
     next.disabled = at === items.length - 1;
     fill(stage, h('div', { class: 'skeleton lb-skeleton' }));

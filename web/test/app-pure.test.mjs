@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
+import { itemsOf } from '../viewer/app/items.js';
 import { CANCELLED, makeLoader } from '../viewer/app/loader.js';
 import { makeThumbs } from '../viewer/app/thumbs.js';
 import { BLOB_LIMIT, planAfterFailure, planDownload, planView } from '../viewer/app/plan.js';
@@ -46,6 +47,26 @@ test('sizes, counts and the end of a link read as people read them, in the visit
   assert.equal(monthLabel(0, 'en-GB', 'UTC'), 'No date');
   assert.equal(monthLabel(Date.UTC(2026, 11, 31, 23, 30), 'en-GB', 'UTC'), 'December 2026');
   assert.equal(monthLabel(Date.UTC(2026, 11, 31, 23, 30), 'en-GB', 'Asia/Kolkata'), 'January 2027');
+});
+
+test('a date that cannot be shown reads as no date: words, the list and its layout never throw, and such files sit with the undated at the end', () => {
+  for (const odd of [-5, 1.7e18, 8.64e15 + 2, 2 ** 60, 1.5, NaN, Infinity, 10n ** 18n, '5', null, undefined]) {
+    assert.equal(monthLabel(odd, 'en-GB', 'UTC'), 'No date', String(odd));
+    assert.equal(describeEnd(odd, 'en-GB', 'UTC'), 'It is not known when this link ends.', String(odd));
+  }
+  assert.equal(describeEnd(null, 'en-GB', 'UTC'), 'It is not known when this link ends.');
+  assert.match(monthLabel(8.64e15, 'en-GB', 'UTC'), /\d{4}$/, 'the last date a JavaScript date holds is a date');
+  const at = (day) => Date.UTC(2026, 11, day);
+  const entries = [
+    { id: 'a', takenMs: at(20), mime: 'image/jpeg' }, { id: 'b', takenMs: 10n ** 18n, mime: 'image/jpeg' }, { id: 'c', takenMs: at(10), mime: 'video/mp4' },
+    { id: 'd', takenMs: -7, mime: 'image/png' }, { id: 'e', takenMs: 0, mime: 'application/pdf' }, { id: 'f', takenMs: 9_007_199_254_740_993n, mime: 'image/jpeg' },
+  ];
+  const items = itemsOf(entries);
+  assert.deepEqual(items.map((i) => i.id), ['a', 'c', 'b', 'd', 'e', 'f'], 'dated first in the order given, then the undated in the order given');
+  assert.deepEqual(items.map((i) => i.takenMs), [at(20), at(10), 0, 0, 0, 0]);
+  assert.deepEqual(items.map((i) => i.kind), ['image', 'video', 'image', 'image', 'other', 'image']);
+  const labels = layout(items, 360, { locale: 'en-GB', zone: 'UTC' }).rows.filter((r) => r.kind === 'header').map((r) => r.label);
+  assert.deepEqual(labels, ['December 2026', 'No date'], 'one run of undated files, not one per file');
 });
 
 test('showing and saving: a photo is a Blob, a video streams or (up to 200 MB) is a Blob, a type not allowed is download only', () => {

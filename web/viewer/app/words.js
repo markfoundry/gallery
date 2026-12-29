@@ -1,6 +1,8 @@
 // The plain words of every screen: an error's `why` (and `detail`) as a sentence, and dates and sizes as people read them. UK spelling,
 // no technical terms, and nothing that repeats a name, a key or an address. A gone link says one sentence and nothing more.
 
+import { knownDate } from '../lib/dates.js';
+
 /** The one sentence of a link that ended, was cancelled or was never there. */
 export const GONE = 'This link has ended or was cancelled.';
 
@@ -57,18 +59,19 @@ export function formatSize(bytes) {
   return `${text} ${units[i]}`;
 }
 
-/** When a link ends, in the visitor's own time zone (`zone` only for tests): a sentence, or one saying it does not end. */
+/** When a link ends, in the visitor's own time zone (`zone` only for tests): a sentence, or one saying it does not end or that it is not known. */
 export function describeEnd(endMs, locale, zone) {
   if (endMs === 0) return 'This link does not end.';
+  if (!knownDate(endMs)) return 'It is not known when this link ends.';
   const when = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: zone }).format(endMs);
   return `Works until ${when}.`;
 }
 
 const months = new Map();
 
-/** The header of a month for a date taken (`takenMs`), or `No date` when there is none. (A formatter is made once per locale and zone.) */
+/** The header of a month for a date taken (`takenMs`), or `No date` when there is none or it is one that cannot be shown. (A formatter is made once per locale and zone.) */
 export function monthLabel(takenMs, locale, zone) {
-  if (takenMs === 0) return 'No date';
+  if (!knownDate(takenMs)) return 'No date';
   const key = `${locale}|${zone}`;
   if (!months.has(key)) months.set(key, new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: zone }));
   return months.get(key).format(takenMs);

@@ -5,6 +5,7 @@
 
 import { objectLength, openSmall, KIND } from './container.js';
 import { decode } from './b64.js';
+import { dateOf } from './dates.js';
 import { ViewerError, damaged } from './errors.js';
 import { importIkm } from './hkdf.js';
 import { segmentId } from './index.js';
@@ -53,6 +54,13 @@ const whole = (o, name, { min = 0n, max = BigInt(Number.MAX_SAFE_INTEGER), requi
   if (typeof v !== 'bigint' || v < min || v > max) throw bad();
   return Number(v);
 };
+/** A date as the app writes it, any Long: milliseconds when they can be shown, else `null` (not known). Not a Long at all is damage. */
+const date = (o, name, required = false) => {
+  const v = o.get(name);
+  if (v === undefined && !required) return null;
+  if (typeof v !== 'bigint' || v < -(2n ** 63n) || v >= 2n ** 63n) throw bad();
+  return dateOf(v);
+};
 const text = (o, name, required = false) => {
   const v = o.get(name);
   if (v === undefined && !required) return undefined;
@@ -75,7 +83,7 @@ function itemOf(o, tier, pin) {
     size: whole(o, 's', { required: true }),
     width: whole(o, 'w', { min: -(2n ** 31n), max: 2n ** 31n - 1n }),
     height: whole(o, 'h', { min: -(2n ** 31n), max: 2n ** 31n - 1n }),
-    takenMs: whole(o, 'dt', { min: -(2n ** 62n) }),
+    takenMs: date(o, 'dt') ?? 0,
     k: key(text(o, 'k', true)),
     tk: tk ?? null,
     urls: null,
@@ -90,7 +98,8 @@ function itemOf(o, tier, pin) {
 }
 
 /**
- * The manifest in `plain` for a link of `tier`: `{ created, end, title, items }` (`end` 0 for none; each item `{ id, name, mime, kind,
+ * The manifest in `plain` for a link of `tier`: `{ created, end, title, items }` (`end` 0 for none and null when it is a date this page
+ * cannot show, `created` and an item's `takenMs` 0 when not known; each item `{ id, name, mime, kind,
  * size, width, height, takenMs, k, tk, urls }` with `urls` `{ o, th }` pinned in tier 1 and null in tier 2). `pin(url, key)` is
  * from `makePinner`. `sv` above 1 is `newer-link`; anything else that is not exactly a manifest is `damaged`.
  */
@@ -103,5 +112,6 @@ export function parseManifest(plain, tier, pin) {
   if (o.get('sv') < 1n || !Array.isArray(o.get('i')) || o.get('i').length < 1 || o.get('i').length > MAX_ITEMS) throw bad();
   const items = o.get('i').map((x) => itemOf(x, tier, pin));
   if (new Set(items.map((i) => i.id)).size !== items.length) throw bad();
-  return { created: whole(o, 'c', { min: -(2n ** 62n), required: true }), end: whole(o, 'e', { required: true }), title: text(o, 'title') ?? '', items };
+  const end = o.get('e') === 0n ? 0 : date(o, 'e', true);
+  return { created: date(o, 'c', true) ?? 0, end, title: text(o, 'title') ?? '', items };
 }

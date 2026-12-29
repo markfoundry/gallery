@@ -2,7 +2,6 @@
 // this page's memory only: nothing is written to storage, a cookie or the address, the secret fields are emptied once used, and Lock forgets it all.
 
 import { loadConfig } from '../lib/config.js';
-import { typeClass } from '../lib/manifest.js';
 import { openLibrary } from '../lib/library.js';
 import { endpointHost } from '../lib/s3.js';
 import { fill, h } from './dom.js';
@@ -10,6 +9,7 @@ import { openLightbox } from './lightbox.js';
 import { libraryFetch } from './local.js';
 import * as media from './media.js';
 import { makeThumbs } from './thumbs.js';
+import { itemsOf } from './items.js';
 import { buildLibraryList } from './libview.js';
 import { countWords, say } from './words.js';
 
@@ -73,7 +73,7 @@ export function start(root, here, config, win) {
 }
 
 function browse(root, lib, back, win) {
-  const items = lib.entries.map((e) => ({ id: e.id, name: e.name, mime: e.mime, kind: typeClass(e.mime), size: e.size, width: e.width, height: e.height, takenMs: e.takenMs, hasThumb: e.thumbnail, private: e.privateFolder }));
+  const items = itemsOf(lib.entries);
   const revealed = new Set();
   const thumbs = makeThumbs((id) => lib.thumbnail(id));
   const source = { original: (id) => lib.original(lib.entries.find((e) => e.id === id)) };

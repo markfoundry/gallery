@@ -62,6 +62,18 @@ test('sv above 1 is a newer link whatever else the text holds; sv of 1 only is r
   await refused(none);
 });
 
+test('a date that cannot be shown is a date not known, never damage: nanoseconds, before 1970, past a JavaScript date, any Long', () => {
+  const read = (items, over) => parseManifest(bytes(mani(items, over)), 1, pin);
+  const odd = [1.7e18, -5, -(2 ** 62), 2 ** 62, 9_007_199_254_740_993, 8.64e15 + 2, 0];
+  const m = read(odd.map((dt) => item({ dt })));
+  assert.deepEqual(m.items.map((i) => i.takenMs), [0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(read([item({ dt: 8.64e15 })]).items.map((i) => i.takenMs), [8.64e15], 'the last date a JavaScript date holds is shown');
+  assert.deepEqual(read([item()], { c: 1.7e18 }).created, 0);
+  for (const e of [1.7e18, -1, 2 ** 62, 8.64e15 + 2]) assert.equal(read([item()], { e }).end, null, `an end of ${e} is not known (and not "never")`);
+  assert.equal(read([item()], { e: 0 }).end, 0, 'no end is still no end');
+  assert.equal(read([item()], { e: AT + 1000 }).end, AT + 1000);
+});
+
 test('the caps: 1 to 500 items, and a manifest of at most 8 MiB', async () => {
   const many = (n) => mani(Array.from({ length: n }, () => item({ tk: undefined }, 2)));
   assert.equal(parseManifest(bytes(many(MAX_ITEMS)), 2, pin).items.length, 500);
@@ -76,7 +88,7 @@ test('every field is checked and none is coerced', async () => {
   const bad = {
     'id upper case': { id: idOf().toUpperCase() }, 'id short': { id: 'ab' }, 'id a number': { id: 5 }, 'no name': { n: undefined }, 'name a number': { n: 5 }, 'type a number': { m: 5 }, 'type null': { m: null },
     'size missing': { s: undefined }, 'size a string': { s: '12' }, 'size negative': { s: -1 }, 'size fractional': { s: 1.5 }, 'size past 2^53': { s: 2 ** 60 }, 'size an object': { s: { a: 1 } },
-    'width a string': { w: '4' }, 'width past int': { w: 2 ** 31 }, 'height fractional': { h: 2.5 }, 'date a string': { dt: 'x' }, 'date fractional': { dt: 1.5 },
+    'width a string': { w: '4' }, 'width past int': { w: 2 ** 31 }, 'height fractional': { h: 2.5 }, 'date a string': { dt: 'x' }, 'date fractional': { dt: 1.5 }, 'date past a Long': { dt: 2 ** 64 }, 'date below a Long': { dt: -(2 ** 64) },
     'key missing': { k: undefined }, 'key a number': { k: 5 }, 'key 31 bytes': { k: randomBytes(31).toString('base64url') }, 'key 33 bytes': { k: randomBytes(33).toString('base64url') },
     'key padded': { k: `${key32()}=` }, 'key standard alphabet': { k: Buffer.alloc(32, 0xfb).toString('base64') }, 'key not canonical': { k: `${key32().slice(0, -1)}B` },
     'thumbnail key short': { tk: randomBytes(16).toString('base64url') }, 'thumbnail key a number': { tk: 5 },
@@ -86,7 +98,7 @@ test('every field is checked and none is coerced', async () => {
     for (const [k, v] of Object.entries(over)) if (v === undefined) delete i[k];
     await refused(mani([i]), 1).catch((e) => { throw new Error(`${name}: ${e.message}`); });
   }
-  for (const over of [{ c: undefined }, { c: '1' }, { c: 1.5 }, { e: undefined }, { e: -1 }, { e: '0' }, { e: 1.5 }, { e: 2 ** 60 }, { title: 5 }, { title: null }]) {
+  for (const over of [{ c: undefined }, { c: '1' }, { c: 1.5 }, { e: undefined }, { e: '0' }, { e: 1.5 }, { e: 2 ** 64 }, { c: -(2 ** 64) }, { title: 5 }, { title: null }]) {
     const m = mani([item()], over);
     for (const [k, v] of Object.entries(over)) if (v === undefined) delete m[k];
     await refused(m);
