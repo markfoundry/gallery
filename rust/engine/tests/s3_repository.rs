@@ -58,6 +58,8 @@ impl Kit {
             sources: sources.to_vec(),
             private_folders: vec!["Private/".to_owned()],
             link: Arc::new(SetLink(Mutex::new(Link::Unmetered))),
+            control: Arc::new(gcb_engine::backup::engine::NoControl),
+            notes: Arc::new(gcb_engine::backup::engine::NoNotes),
         }
     }
 
@@ -144,4 +146,22 @@ fn a_key_object_of_another_master_ends_the_run_before_any_upload() {
     let r = kit.back_up(&[kit.phone.add(1, 100)]);
     assert_eq!(r.end, BackupEnd::Cloud(CloudWhy::WrongCode));
     assert_eq!(kit.rig.bucket.count(Method::Put, "o/"), 0);
+}
+
+struct Holding;
+
+impl gcb_engine::backup::engine::Control for Holding {
+    fn hold(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn the_workers_control_reaches_the_run() {
+    let kit = Kit::new();
+    let parts = BackupParts { control: Arc::new(Holding), ..kit.parts(&[kit.phone.add(1, 100)]) };
+    let r = kit.repo.back_up(parts, BackupOptions::default(), Cancel::new());
+    assert_eq!(r.end, BackupEnd::Held, "a Vault import the worker sees holds the run");
+    assert_eq!(kit.rig.bucket.count(Method::Put, "o/"), 0);
+    assert_eq!(kit.finish().map(|f| f.result.end), Some(BackupEnd::Held));
 }
