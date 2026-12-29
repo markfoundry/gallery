@@ -156,8 +156,14 @@ test('a bucket that is not there and a missing object are told apart; a whole ob
   assert.equal((await refusal(() => objectOf(w, fixed(other.signed(key(other)))).get(1000))).why, 'gone', 'a signature the bucket does not know is a refusal, so the end');
   const nobucket = new Response('<Error><Code>NoSuchBucket</Code></Error>', { status: 404 });
   assert.equal((await refusal(() => presignedObject({ getUrl: fixed('https://h.example/x'), fetch: async () => nobucket }).get(10))).why, 'gone');
-  const hangs = (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  const seen = [];
+  const hangs = (url, init) => new Promise((resolve, reject) => {
+    seen.push(init.signal);
+    init.signal?.addEventListener('abort', () => reject(init.signal.reason));
+    setTimeout(() => reject(new Error('never given up on')), 500).unref();
+  });
   assert.equal((await refusal(() => presignedObject({ getUrl: fixed('https://h.example/x'), fetch: hangs, now: () => 0 }).get(10, 20))).why, 'unreachable', 'a service that hangs is given up on');
+  assert.equal(seen[0]?.reason?.name, 'TimeoutError', 'by the time limit the request carried');
 });
 
 test('a read that is cancelled stops at once with its own reason, is not reported as unreachable, and the signal reaches the request', async () => {

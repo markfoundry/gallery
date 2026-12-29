@@ -74,8 +74,14 @@ test('an answer to urls that misses a key or has no life is unusable', async () 
 });
 
 test('a service that never answers is given up on after the time limit, as unreachable', async () => {
-  const hangs = (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  const seen = [];
+  const hangs = (url, init) => new Promise((resolve, reject) => {
+    seen.push(init.signal);
+    init.signal?.addEventListener('abort', () => reject(init.signal.reason));
+    setTimeout(() => reject(new Error('never given up on')), 500).unref();
+  });
   const service = serviceClient({ origin, fetch: hangs, timeoutMs: 20 });
   assert.equal((await refusal(() => service.info(id))).why, 'unreachable');
   assert.equal((await refusal(() => service.urls(id, [oKey()]))).why, 'unreachable');
+  assert.deepEqual(seen.map((x) => x?.reason?.name), ['TimeoutError', 'TimeoutError'], 'both calls carried the time limit');
 });

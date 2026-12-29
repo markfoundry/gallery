@@ -60,7 +60,7 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `config.js` | `viewer-config.json` (`host`, `bucket`, `prefix`): the one bucket this viewer opens links for; fails closed |
 | `pin.js` | the pin: an address is used only when it is the pinned bucket's own address of the right object |
 | `types.js` | the type allow-list (imports nothing: the worker has it too) |
-| `manifest.js` | a share manifest (kind 5): opened with `S`, strict |
+| `manifest.js` | a share manifest (kind 5): opened with `S`, strict (a field that is JSON null is damage, as on the phone; the title is at most 200 characters; a date that cannot be shown is "not known") |
 | `service.js` | the share service's public calls (tier 2): the manifest's address and the items' addresses |
 | `share.js` | `openShare`: a link to thumbnails and originals, with no key leaving the module |
 | `dates.js` | a date as a page can show it: one a JavaScript date cannot hold (nanoseconds, before 1970) is "not known", never a failure |

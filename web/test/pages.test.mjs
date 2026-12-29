@@ -357,10 +357,11 @@ test('library mode: sign in, newest first under month headers with a bar that st
   assert.equal(s3.requests.length, asked, 'locked: nothing more is asked of the bucket');
 });
 
-test('library mode: a library that cannot be drawn is closed and the form keeps what was typed, so nothing is lost for a screen that failed', async () => {
+test('library mode: a library that cannot be drawn is closed (what it had begun to read is not sent) and the form keeps what was typed, so nothing is lost for a screen that failed', async () => {
   const s3 = libraryWorld();
   const win = libWin();
-  win.addEventListener = () => { throw new Error('a window that cannot scroll'); };
+  // The list is drawn (and starts reading thumbnails), then the window fails.
+  win.requestAnimationFrame = (fn) => { fn(); throw new Error('a window that cannot draw'); };
   const p = libraryPage(s3, { win });
   p.typeAll();
   p.press();
@@ -368,9 +369,7 @@ test('library mode: a library that cannot be drawn is closed and the form keeps 
   assert.equal(p.message(), 'Something went wrong. Try again.');
   assert.deepEqual([p.field('keyId').value, p.field('secret').value, p.field('code').value], [keyId, appKey, expected.code]);
   assert.equal(all(p.root, 'library-open-btn').length, 1, 'the form is still there');
-  const asked = s3.requests.length;
-  await settle(10);
-  assert.equal(s3.requests.length, asked, 'and the library that was opened is closed, so it asks for nothing');
+  assert.deepEqual(s3.requests.filter((r) => r.key?.startsWith('phone/t/')), [], 'the library was closed before a thumbnail it had begun to ask for was sent');
 });
 
 const { buildLibraryList } = await import('../viewer/app/libview.js');

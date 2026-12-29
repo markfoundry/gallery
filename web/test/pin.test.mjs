@@ -131,8 +131,14 @@ test('a host with a port is for a page served from this machine only', async () 
 });
 
 test('a config that never arrives fails closed after the time limit', async () => {
-  const hangs = (url, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+  const seen = [];
+  const hangs = (url, init) => new Promise((resolve, reject) => {
+    seen.push(init.signal);
+    init.signal?.addEventListener('abort', () => reject(init.signal.reason));
+    setTimeout(() => reject(new Error('never given up on')), 500).unref();
+  });
   assert.equal((await refusal(() => loadConfig(hangs, 'viewer-config.json', '', 20))).why, 'config');
+  assert.equal(seen[0]?.reason?.name, 'TimeoutError', 'by the time limit the request carried');
 });
 
 test('the file is read from the page\'s own origin without cookies or a cache, and a missing or odd one fails closed', async () => {

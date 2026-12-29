@@ -122,6 +122,7 @@ export function start(root, here, config, win) {
       browse(root, lib, lock, win);
     } catch (e) {
       lib?.close();
+      showForm();
       for (const name of CREDENTIALS) inputs[name].value = values[name];
       fail(e);
       return;
@@ -134,7 +135,6 @@ export function start(root, here, config, win) {
   }
 
   function lock() {
-    forget();
     showForm();
     notice.textContent = 'Locked. The details you typed were forgotten.';
     heading.focus();
