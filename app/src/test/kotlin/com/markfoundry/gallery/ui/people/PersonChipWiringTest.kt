@@ -30,4 +30,10 @@ class PersonChipWiringTest {
         // The old rule waited for a first successful load, so a stale id stayed on an empty page.
         assertFalse(screen.contains("everLoaded"))
     }
+
+    @Test
+    fun theShellOpensAPersonsPageOnceEvenOnADoubleTap() {
+        val root = SourceScan.code(File(SourceScan.main, "ui/AppRoot.kt"))
+        assertTrue(root.contains("onOpenPerson = { id -> nav.navigate(personRoute(id)) { launchSingleTop = true } }"))
+    }
 }

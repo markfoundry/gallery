@@ -700,7 +700,7 @@ private fun Routes(
                             nav.popBackStack()
                         },
                         onEdit = { item -> nav.navigate("editor/${item.id}") },
-                        onOpenPerson = { id -> nav.navigate(personRoute(id)) }, // U07: the viewer stays under the page, so Back returns to the photo
+                        onOpenPerson = { id -> nav.navigate(personRoute(id)) { launchSingleTop = true } }, // U07: the viewer stays under the page, so Back returns to the photo
                         onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } }, // blurfix2: the lock for a covered page
                         onShowInFolder = { key ->
                             vm.closeViewer()
