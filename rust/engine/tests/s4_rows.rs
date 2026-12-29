@@ -7,7 +7,7 @@ use gcb_engine::library::reader::CloudReader;
 use gcb_engine::library::rows::{LibraryContents, LibraryRestoreList, ListError, Marks};
 use gcb_engine::library::segments::SegmentCache;
 use gcb_engine::ports::{Link, Method, NoLog, Store};
-use gcb_engine::testkit::s4::{entry, id, name, plain, sha, LibRig};
+use gcb_engine::testkit::s4::{entry, id, name, plain, sha, LibRig, TRIES};
 use gcb_engine::testkit::{Fault, ManualClock, MemStore};
 use std::sync::Arc;
 
@@ -178,7 +178,7 @@ fn a_refusal_stops_with_its_reason_and_a_list_the_network_withholds_pauses_for_t
         assert_eq!(Err(ListError::Network(why)), LibraryRestoreList::new(t.index(), false).entry(&id(1)));
     }
     t.rig.link.set(Link::Unmetered);
-    t.rig.bucket.inject(1, Fault::status(503, "SlowDown"), |s| s.method == Method::Get && s.key.is_empty() && s.has("list-type"));
+    t.rig.bucket.inject(TRIES, Fault::status(503, "SlowDown"), |s| s.method == Method::Get && s.key.is_empty() && s.has("list-type"));
     assert_eq!(Err(ListError::Network(OpenWhy::Unreachable)), LibraryRestoreList::new(t.index(), false).entry(&id(1)));
     t.index().visit(false, &|_, _| {}, None);
     t.rig.link.set(Link::Offline);

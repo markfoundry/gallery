@@ -150,6 +150,11 @@ fn the_callers_cancel_ends_every_call_of_the_session() {
     let outer = gcb_engine::cancel::Cancel::new();
     let r = kit.repo.reader(Arc::new(Fixed(Link::Unmetered)), outer.clone()).unwrap();
     assert!(r.reads().get_limited("repo.json", 4096).unwrap().is_some());
+    let (video, alone) = r.new_reads().unwrap();
+    let door = Arc::downgrade(&kit.doors.opened.lock().unwrap().pop().unwrap());
+    alone.cancel();
+    drop((video, alone));
+    assert!(door.upgrade().is_none(), "a client cancelled alone frees its door: the caller's cancel keeps no hold on it");
     let before = kit.rig.bucket.requests().len();
     outer.cancel();
     assert!(r.reads().get_limited("repo.json", 4096).is_err());

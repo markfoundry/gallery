@@ -15,7 +15,8 @@ use crate::error::{CloudError, CloudWhy};
 use crate::library::reader::{CloudReader, MakeReads, ObjectReads, Page, RangedAnswer, ReaderParts};
 use crate::library::visit::{LibraryHost, LibraryVisit};
 use crate::ports::{
-    BackupSource, Clock, Consent, Door, Ledger, LinkSource, Log, PhoneSide, Places, Rng, SecretWrap, ShareDoors, SourceReader, Store, ThumbnailMaker,
+    BackupSource, Call, Clock, Consent, Door, Ledger, LinkSource, Log, NetError, PhoneSide, Places, Response, Rng, SecretWrap, ShareDoors, SourceReader,
+    Store, ThumbnailMaker,
 };
 use crate::restore::job::RestoreJob;
 use crate::setup::caches::SavedCopies;
@@ -96,6 +97,10 @@ pub struct BackupParts {
     pub private_folders: Vec<String>,
     /// The network now, for the run's read of the list (Kotlin `link`).
     pub link: Arc<dyn LinkSource>,
+    /// The worker's hold, pacer and progress (`backup::engine::NoControl` when the host has none).
+    pub control: Arc<dyn crate::backup::engine::Control>,
+    /// The run's log notes (`backup::engine::NoNotes` when the host keeps none).
+    pub notes: Arc<dyn crate::backup::engine::RunNotes>,
 }
 
 pub struct Repository {
@@ -189,7 +194,7 @@ impl Repository {
             match door {
                 Some(door) => {
                     cancel.watch(door.clone());
-                    outer.watch(door.clone());
+                    outer.watch(Arc::new(WeakDoor(Arc::downgrade(&door))));
                     Arc::new(S3Client::new(door, &place.prefix, host.clock.clone(), host.log.clone(), cancel).with_tries(INTERACTIVE_TRIES))
                 }
                 None => Arc::new(NoReads),
@@ -240,9 +245,8 @@ impl Repository {
     pub fn forget_local(&self, phone: Arc<dyn PhoneSide>) {
         let keep = &*self.host.keep;
         delete_tree(keep, files::LIBRARY);
-        // The queue's hidden rows go first through `phone` once S5's forget_queue lands; until then only the file goes.
-        let _ = &phone;
-        if keep.delete(files::RESTORE_QUEUE.to_owned()).is_err() {
+        // The queue's hidden rows go first (through `phone`, which deletes only a hidden row of the host's own), then the file.
+        if crate::restore::job::forget_queue(self.host.keep.clone(), &*phone).is_err() {
             self.host.log.w(TAG.to_owned(), "forgetLocal: the restore queue could not be removed".to_owned());
         }
         crate::setup::caches::LibraryCaches::new(self.host.clone()).forget();
@@ -301,6 +305,40 @@ pub(crate) fn delete_tree(store: &dyn Store, dir: &str) {
 }
 
 /// The reads of a session whose later door the host would not give: every call is the place the host may not reach.
+/// What the caller's cancel watches for each door of a session: it ends the door's calls but does not keep it, so a client the
+/// session let go of (CloudReader drops a client cancelled alone) frees its door.
+struct WeakDoor(std::sync::Weak<dyn Door>);
+
+impl Door for WeakDoor {
+    fn host(&self) -> String {
+        self.0.upgrade().map(|d| d.host()).unwrap_or_default()
+    }
+
+    fn bucket(&self) -> String {
+        self.0.upgrade().map(|d| d.bucket()).unwrap_or_default()
+    }
+
+    fn send(&self, call: Call) -> Result<Response, NetError> {
+        self.0.upgrade().map_or(Err(NetError::Stopped), |d| d.send(call))
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.0.upgrade().map_or(0, |d| d.now_ms())
+    }
+
+    fn adjust_clock(&self, server_ms: i64) {
+        if let Some(d) = self.0.upgrade() {
+            d.adjust_clock(server_ms);
+        }
+    }
+
+    fn cancel(&self) {
+        if let Some(d) = self.0.upgrade() {
+            d.cancel();
+        }
+    }
+}
+
 struct NoReads;
 
 impl ObjectReads for NoReads {
