@@ -39,7 +39,7 @@ class CloudSessionWiringTest {
 
     @Test
     fun theSavedMasterKeyIsZeroedOnceTheRunHoldsItsOwnCopy() {
-        assertEquals(1, count(body(repository, "backupTarget"), "CloudKeys(saved.master)\n        saved.master.fill(0)"))
+        assertEquals(1, count(body(repository, "backupTarget"), "keys = CloudKeys(saved.master)\n            saved.master.fill(0)"))
     }
 
     @Test

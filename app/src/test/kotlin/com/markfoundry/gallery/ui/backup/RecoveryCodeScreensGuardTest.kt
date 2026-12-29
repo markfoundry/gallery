@@ -46,7 +46,7 @@ class RecoveryCodeScreensGuardTest {
         // A run's secrets are loaded by the package's Repository (step 8); the screens' session still loads its own in CloudStores.kt.
         val repository = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/Repository.kt" }.second)
         val run = repository.substringAfter("fun backupTarget(", "").substringBefore("\n    }\n")
-        assertEquals("a run that cannot start gives up what it loaded", 1, Regex(Regex.escape("saved?.wipe()")).findAll(run).count())
+        assertEquals("a run that cannot start, or throws on the way, gives up what it loaded", 2, Regex(Regex.escape("saved?.wipe()")).findAll(run).count())
         val wipe = repository.substringAfter("private fun CloudSecrets.Saved.wipe() {", "").substringBefore("}")
         assertTrue("the code with the key: $wipe", wipe.contains("master.fill(0)") && wipe.contains("code.wipe()"))
         val stores = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudStores.kt" }.second)

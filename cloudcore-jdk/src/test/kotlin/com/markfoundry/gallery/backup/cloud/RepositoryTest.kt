@@ -56,6 +56,33 @@ class RepositoryTest {
         door.also { opened += it }
     }
 
+    /** A door that keeps whether it was cancelled. */
+    private class Watched(private val door: BucketDoor) : BucketDoor by door {
+        @Volatile var cancelled = false
+
+        override fun cancel() {
+            cancelled = true
+            door.cancel()
+        }
+    }
+
+    /** Every door [watchedDoors] gave, in order. */
+    private val watched = CopyOnWriteArrayList<Watched>()
+
+    /** As [doors], each door [Watched]; the [failAt]th asked for (from 1) throws, or is none when [none]. */
+    private fun watchedDoors(failAt: Int = 0, none: Boolean = false): BucketDoors {
+        val inner = doors()
+        val asked = AtomicInteger()
+        return BucketDoors { to, access ->
+            val n = asked.incrementAndGet()
+            when {
+                n == failAt && none -> null
+                n == failAt -> throw IllegalStateException("the host's doors")
+                else -> inner.open(to, access)?.let { Watched(it).also(watched::add) }
+            }
+        }
+    }
+
     private fun repository(destination: () -> Destination? = { place }, doors: BucketDoors = doors()) =
         CoreKit.watchedRepository(Host(keep, tmp.newFolder(), wrap, doors, consent), destination, loads)
 
@@ -115,6 +142,40 @@ class RepositoryTest {
             if (made is Repository.Target.Ready) made.target.release()
             if (row.saved == null) assertTrue(loads.isEmpty()) else assertWiped(row.name)
             assertEquals("${row.name}: a door is asked for only once nothing saved is in the way", if (row.check == null) 1 else 0, opened.size)
+        }
+    }
+
+    @Test
+    fun aThrowOnceTheSecretsAreLoadedWipesThemAndCancelsEveryDoorAlreadyOpen() {
+        save()
+        val state = File(keep, "cloud-state.json")
+        val throws = BucketConsent { _, _ -> throw IllegalStateException("the host's consent") }
+        // The list is on, so a run that is made opens two doors: [open] is how many were given before the throw.
+        class Case(val name: String, val consent: BucketConsent, val doors: BucketDoors, val open: Int, val unreadableState: Boolean = false)
+        val cases = listOf(
+            Case("the host's consent throws", throws, watchedDoors(), 0),
+            Case("the host's doors throw for the run's client", consent, watchedDoors(failAt = 1), 0),
+            Case("the host's doors throw for the list's client", consent, watchedDoors(failAt = 2), 1),
+            Case("the host's doors give none for the list's client", consent, watchedDoors(failAt = 2, none = true), 1),
+            Case("the run's state cannot be read once the list's session is open", consent, watchedDoors(), 2, unreadableState = true),
+        )
+        for (c in cases) {
+            loads.clear()
+            watched.clear()
+            if (c.unreadableState) {
+                state.writeText("{}")
+                assertTrue(state.setReadable(false))
+            }
+            val made = try {
+                runCatching { CoreKit.watchedRepository(Host(keep, tmp.newFolder(), wrap, c.doors, c.consent), { place }, loads).backupTarget(parts) { false } }
+            } finally {
+                state.setReadable(true)
+                state.delete()
+            }
+            assertTrue("${c.name}: the throw is the caller's", made.isFailure)
+            assertWiped(c.name)
+            assertEquals(c.name, c.open, watched.size)
+            assertTrue("${c.name}: every door it opened is cancelled", watched.all { it.cancelled })
         }
     }
 
