@@ -11,8 +11,6 @@ let starting = null;
 let beating = null;
 let streams = 0;
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 async function start() {
   if (!('serviceWorker' in navigator)) return false;
   try {
@@ -23,7 +21,11 @@ async function start() {
     // A module worker: if this browser cannot run one, the page uses the Blob way for everything.
     await navigator.serviceWorker.register('sw.js', { type: 'module', updateViaCache: 'none' });
     // A first visit is not controlled until the worker has claimed it, and a media `src` set before that goes to the host and fails.
-    if (!navigator.serviceWorker.controller) await Promise.race([taken, wait(4000)]);
+    if (!navigator.serviceWorker.controller) {
+      let timer;
+      await Promise.race([taken, new Promise((resolve) => (timer = setTimeout(resolve, 4000)))]);
+      clearTimeout(timer);
+    }
     return Boolean(navigator.serviceWorker.controller);
   } catch {
     return false;
