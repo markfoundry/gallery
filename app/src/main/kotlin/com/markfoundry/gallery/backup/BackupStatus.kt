@@ -279,7 +279,7 @@ object BackupMessages {
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.BAD_FOLDER -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The folder name cannot be used",
-                "The folder name saved for this bucket has a part that ${AppInfo.NAME} uses for its own files (o, t, x, k or repo.json), so nothing was sent. Set up this bucket again in Back up photos with another folder name.",
+                "The folder name saved for this bucket has a part that ${AppInfo.NAME} uses for its own files (o, t, x, k, s or repo.json), so nothing was sent. Set up this bucket again in Back up photos with another folder name.",
             )
             com.markfoundry.gallery.backup.cloud.CloudWhy.CLOCK -> BackupMessage(
                 BackupMessage.Tone.ERROR, "The date and time do not fit: the phone's, or the server's certificate",

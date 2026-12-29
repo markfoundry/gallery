@@ -1,0 +1,61 @@
+{
+  "about": "Made by WebShareFixturesTest (app/src/test, package backup.cloud.share) with the app's own code. To make them again, delete this folder and run that test.",
+  "bucket": {
+    "host": "fixture.invalid",
+    "bucket": "fixture-bucket",
+    "prefix": "phone/",
+    "region": "us-west-004"
+  },
+  "signing": {
+    "id": "fixture-key-id",
+    "value": "fixture-signing-value",
+    "amzDate": "20261229T103000Z",
+    "atMs": 1798540200000
+  },
+  "viewer": "https://viewer.invalid",
+  "master": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+  "item": {
+    "id": "b1e6795bb49e742c9c2d1c35c58ae657281268193dca6703dcf7831efb0a9c90",
+    "name": "fixture.png",
+    "mime": "image/png",
+    "size": 2448,
+    "width": 28,
+    "height": 28,
+    "dt": 1781519230000,
+    "sha256": "716ecca3d8dae9c25bf147e460a9835044e1a109bc5e168919314cd64178eaac",
+    "thumbSha256": "44e7373c29af9a399a2150ae8d8b0d1fb7b63c7984926c7e95f320619bb28d55",
+    "salt": "EBESExQVFhcYGRobHB0eHw",
+    "thumbSalt": "ICEiIyQlJicoKSorLC0uLw",
+    "ko": "W5pRg8SJNCOQ7KwVNIJ2WDISTUuf8RZOrlo5Q8WgZ8E",
+    "kt": "mgzpEnuc1sw9rK0g2OFnJxWRCNUpolhn9Ld5kyJL8sY",
+    "objectLength": 4552,
+    "thumbLength": 552
+  },
+  "tier1": {
+    "tier": 1,
+    "shareId": "a0a1a2a3a4a5a6a7a8a9aaabacadaeaf",
+    "s": "EBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL_GzdTb4uk",
+    "salt": "MDEyMzQ1Njc4OTo7PD0-Pw",
+    "ks": "mbG0YTsma90W6n_96nEi1KMvKm4p8AOI-p4c3QfvVbI",
+    "endMs": 1799145000000,
+    "link": "https://viewer.invalid/#1.EBceJSwzOkFIT1ZdZGtyeYCHjpWco6qxuL_GzdTb4uk.a0a1a2a3a4a5a6a7a8a9aaabacadaeaf.aHR0cHM6Ly9maXh0dXJlLmludmFsaWQvZml4dHVyZS1idWNrZXQvcGhvbmUvcy9hMGExYTJhM2E0YTVhNmE3YThhOWFhYWJhY2FkYWVhZj9YLUFtei1BbGdvcml0aG09QVdTNC1ITUFDLVNIQTI1NiZYLUFtei1DcmVkZW50aWFsPWZpeHR1cmUta2V5LWlkJTJGMjAyNjEyMjklMkZ1cy13ZXN0LTAwNCUyRnMzJTJGYXdzNF9yZXF1ZXN0JlgtQW16LURhdGU9MjAyNjEyMjlUMTAzMDAwWiZYLUFtei1FeHBpcmVzPTYwNDgwMCZYLUFtei1TaWduZWRIZWFkZXJzPWhvc3QmWC1BbXotU2lnbmF0dXJlPWI3MmNmMWM5MjU0YTk1MGIwMTU5Y2Q0YmExNWMzMjk4OTBkMWQxMzZmYjFhZGNlNzRhZGIwZDllZTk4ODQ1MDQ",
+    "manifest": "eyJzdiI6MSwiYyI6MTc5ODU0MDIwMDAwMCwiZSI6MTc5OTE0NTAwMDAwMCwiaSI6W3siaWQiOiJiMWU2Nzk1YmI0OWU3NDJjOWMyZDFjMzVjNThhZTY1NzI4MTI2ODE5M2RjYTY3MDNkY2Y3ODMxZWZiMGE5YzkwIiwibiI6ImZpeHR1cmUucG5nIiwibSI6ImltYWdlL3BuZyIsInMiOjI0NDgsInciOjI4LCJoIjoyOCwiZHQiOjE3ODE1MTkyMzAwMDAsImsiOiJXNXBSZzhTSk5DT1E3S3dWTklKMldESVNUVXVmOFJaT3JsbzVROFdnWjhFIiwidGsiOiJtZ3pwRW51YzFzdzlySzBnMk9Gbkp4V1JDTlVwb2xobjlMZDVreUpMOHNZIiwidSI6eyJvIjoiaHR0cHM6Ly9maXh0dXJlLmludmFsaWQvZml4dHVyZS1idWNrZXQvcGhvbmUvby9iMWU2Nzk1YmI0OWU3NDJjOWMyZDFjMzVjNThhZTY1NzI4MTI2ODE5M2RjYTY3MDNkY2Y3ODMxZWZiMGE5YzkwP1gtQW16LUFsZ29yaXRobT1BV1M0LUhNQUMtU0hBMjU2JlgtQW16LUNyZWRlbnRpYWw9Zml4dHVyZS1rZXktaWQlMkYyMDI2MTIyOSUyRnVzLXdlc3QtMDA0JTJGczMlMkZhd3M0X3JlcXVlc3QmWC1BbXotRGF0ZT0yMDI2MTIyOVQxMDMwMDBaJlgtQW16LUV4cGlyZXM9NjA0ODAwJlgtQW16LVNpZ25lZEhlYWRlcnM9aG9zdCZYLUFtei1TaWduYXR1cmU9NGQ3YzY3NDUyYjI4YmMzMWE1MTUwYWM3NTMwNGU3NDYxMjFiZThhN2VjNWFkZTg0ODg0N2Q0ZTQxNGVlYWRmYyIsInRoIjoiaHR0cHM6Ly9maXh0dXJlLmludmFsaWQvZml4dHVyZS1idWNrZXQvcGhvbmUvdC9iMWU2Nzk1YmI0OWU3NDJjOWMyZDFjMzVjNThhZTY1NzI4MTI2ODE5M2RjYTY3MDNkY2Y3ODMxZWZiMGE5YzkwP1gtQW16LUFsZ29yaXRobT1BV1M0LUhNQUMtU0hBMjU2JlgtQW16LUNyZWRlbnRpYWw9Zml4dHVyZS1rZXktaWQlMkYyMDI2MTIyOSUyRnVzLXdlc3QtMDA0JTJGczMlMkZhd3M0X3JlcXVlc3QmWC1BbXotRGF0ZT0yMDI2MTIyOVQxMDMwMDBaJlgtQW16LUV4cGlyZXM9NjA0ODAwJlgtQW16LVNpZ25lZEhlYWRlcnM9aG9zdCZYLUFtei1TaWduYXR1cmU9M2FiNWZiY2UyZmQwZDc1NzkzYzllZTc1NTkyNDFjY2U2NGE0MDViYWJkYzBlNDAxNzdjZjAxZTlhNDBmNWVmZiJ9fV19",
+    "manifestSha256": "83ee6dfe3be1e97083054b8ba36bafad0e94b93301624d9224d585d135bf47af",
+    "registered": null
+  },
+  "tier2": {
+    "tier": 2,
+    "shareId": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+    "s": "kJWan6SprrO4vcLHzNHW2-Dl6u_0-f4DCA0SFxwhJis",
+    "salt": "QEFCQ0RFRkdISUpLTE1OTw",
+    "ks": "aZaAIS3c0t13bjoU316QVFNCaNQUCDZUS1AcoKlaydE",
+    "endMs": 1801132200000,
+    "link": "https://viewer.invalid/#2.kJWan6SprrO4vcLHzNHW2-Dl6u_0-f4DCA0SFxwhJis.b0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+    "manifest": "eyJzdiI6MSwiYyI6MTc5ODU0MDIwMDAwMCwiZSI6MTgwMTEzMjIwMDAwMCwiaSI6W3siaWQiOiJiMWU2Nzk1YmI0OWU3NDJjOWMyZDFjMzVjNThhZTY1NzI4MTI2ODE5M2RjYTY3MDNkY2Y3ODMxZWZiMGE5YzkwIiwibiI6ImZpeHR1cmUucG5nIiwibSI6ImltYWdlL3BuZyIsInMiOjI0NDgsInciOjI4LCJoIjoyOCwiZHQiOjE3ODE1MTkyMzAwMDAsImsiOiJXNXBSZzhTSk5DT1E3S3dWTklKMldESVNUVXVmOFJaT3JsbzVROFdnWjhFIiwidGsiOiJtZ3pwRW51YzFzdzlySzBnMk9Gbkp4V1JDTlVwb2xobjlMZDVreUpMOHNZIn1dfQ",
+    "manifestSha256": "52082d93ce836ec29be113fa8c8d3f41acd93e0eea6dc0ed056a9cbe6c7587cf",
+    "registered": {
+      "exp": 1801132200000,
+      "keys": ["s/b0b1b2b3b4b5b6b7b8b9babbbcbdbebf", "o/b1e6795bb49e742c9c2d1c35c58ae657281268193dca6703dcf7831efb0a9c90", "t/b1e6795bb49e742c9c2d1c35c58ae657281268193dca6703dcf7831efb0a9c90"]
+    }
+  }
+}

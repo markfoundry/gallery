@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.SdStorage
@@ -87,6 +88,7 @@ import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.BackupWorkState
 import com.markfoundry.gallery.backup.SafBackupTarget
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.ShareStores
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.backup.cloud.restore.PhoneRestoreQueue
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
@@ -173,10 +175,18 @@ fun BackupEntry(
     onOpenCloudLibrary: (LibraryFilter?) -> Unit = {},
 ) {
     var setup by rememberSaveable { mutableStateOf(false) }
+    var links by rememberSaveable { mutableStateOf(false) }
     // After a cloud destination is set up the folders to back up are asked for, once.
     var askFolders by rememberSaveable { mutableStateOf(false) }
+    if (links) {
+        ShareLinksPage(onClose = { links = false })
+        return
+    }
     if (!setup) {
-        BackupPage(vm, onBack, onOpenDrives, onOpenFreeUp, onOpenCloud = { setup = true }, onOpenCloudLibrary, askFolders = askFolders, onFoldersAsked = { askFolders = false })
+        BackupPage(
+            vm, onBack, onOpenDrives, onOpenFreeUp, onOpenCloud = { setup = true }, onOpenCloudLibrary, onOpenLinks = { links = true },
+            askFolders = askFolders, onFoldersAsked = { askFolders = false },
+        )
         return
     }
     val cloudStore = rememberOpenedStore(CloudStores::config) ?: return
@@ -200,6 +210,7 @@ private fun BackupPage(
     onOpenFreeUp: () -> Unit,
     onOpenCloud: () -> Unit,
     onOpenCloudLibrary: (LibraryFilter?) -> Unit,
+    onOpenLinks: () -> Unit,
     askFolders: Boolean,
     onFoldersAsked: () -> Unit,
 ) {
@@ -223,6 +234,8 @@ private fun BackupPage(
     val snackbar = remember { SnackbarHostState() }
     var chooseFolders by rememberSaveable { mutableStateOf(false) }
     var forget by rememberSaveable { mutableStateOf(false) }
+    // What Stop using says first about the links made on this phone (how many still work), read before its question opens.
+    var forgetLinks by rememberSaveable { mutableStateOf("") }
     var allowAsk by rememberSaveable { mutableStateOf(false) }
     var showCode by remember { mutableStateOf(false) }
     // "Saved copies" (docs/CLOUD_BACKUP.md 13.9): its sheet, its Clear's question, and a count read again after a change or a return to the screen.
@@ -443,6 +456,15 @@ private fun BackupPage(
                                 icon = Icons.Outlined.SdStorage,
                             )
                         }
+                        item(key = "cloud-links") {
+                            NavRow(
+                                title = ShareLinksText.TITLE,
+                                summary = ShareLinksText.ROW_SUMMARY,
+                                shape = segmentShape(3, cloudRows),
+                                onClick = onOpenLinks,
+                                icon = Icons.Outlined.Link,
+                            )
+                        }
                     }
                     item(key = "cloud-allow") {
                         RowSurface(
@@ -497,7 +519,12 @@ private fun BackupPage(
                             title = CloudText.FORGET_TITLE,
                             summary = CloudText.FORGET_SUMMARY,
                             shape = segmentShape(5 + below, cloudRows),
-                            onClick = { forget = true },
+                            onClick = {
+                                scope.launch {
+                                    forgetLinks = ShareLinksText.stopUsingLine(withContext(Dispatchers.IO) { ShareStores.liveLinks(context) })
+                                    forget = true
+                                }
+                            },
                             icon = Icons.AutoMirrored.Outlined.Undo,
                         )
                     }
@@ -674,7 +701,7 @@ private fun BackupPage(
             title = { Text("Stop using ${config.destName.ifBlank { "this destination" }}?") },
             text = {
                 Text(
-                    if (isCloud) CloudText.forgetDialog(config.destName.ifBlank { "this bucket" })
+                    if (isCloud) forgetLinks + CloudText.forgetDialog(config.destName.ifBlank { "this bucket" })
                     else "${AppInfo.NAME} forgets where to back up. Nothing is deleted, on the drive or on this phone. Choosing the same drive again goes on from where this one stopped.",
                 )
             },
@@ -728,8 +755,8 @@ private fun BackupPage(
 
 private const val CLOUD_ROWS = 7
 
-/** The Cloud library's rows under the Destination when it is shown: the library, and its Saved copies. */
-private const val LIBRARY_ROWS = 2
+/** The Cloud library's rows under the Destination when it is shown: the library, its Saved copies and Share links. */
+private const val LIBRARY_ROWS = 3
 
 /** The rows of the bucket's group: the seven, and the Cloud library's under the Destination when it is shown. */
 private fun cloudRowCount(libraryRow: Boolean) = if (libraryRow) CLOUD_ROWS + LIBRARY_ROWS else CLOUD_ROWS

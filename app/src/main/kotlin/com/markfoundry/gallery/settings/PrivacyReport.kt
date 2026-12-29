@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.settings
 
 import com.markfoundry.gallery.AppInfo
+import com.markfoundry.gallery.backup.cloud.share.ShareList
+import com.markfoundry.gallery.backup.cloud.share.ShareSiteStore
 import com.markfoundry.gallery.data.TagsSql
 import com.markfoundry.gallery.ml.ModelCatalog
 import com.markfoundry.gallery.ml.ModelConsent
@@ -48,7 +50,8 @@ object PrivacyReport {
         put(P + "RECEIVE_BOOT_COMPLETED", Known(Kind.LIBRARY, "Run at start-up", "Added by a library to restart scheduled work after a reboot"))
     }
 
-    private const val INTERNET_WHY = "For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, encrypted on this phone first: a backup waits for an unmetered network, and reading it back (the cloud library, a restore) uses mobile data only after you allow it"
+    private const val INTERNET_WHY = "For model downloads you allow, which wait for Wi-Fi unless you allow mobile data, and for a cloud backup you set up and allow, encrypted on this phone first: a backup waits for an unmetered network, and reading it back (the cloud library, a restore) uses mobile data only after you allow it, " +
+        "and for the share links you make, through that bucket and, only if you set one up and allow it, a share service of your own"
 
     private const val INTERNAL_SUFFIX = ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
 
@@ -56,7 +59,7 @@ object PrivacyReport {
     fun offline(requested: List<String>): Boolean = INTERNET !in requested
 
     /** The statement card on the Privacy page, from the installed app's real permission list. [connects]: it can reach the network. */
-    data class Statement(val title: String, val body: String, val connects: Boolean)
+    data class Statement(val title: String, val body: String, val connects: Boolean, val shareLinks: String? = null)
 
     /** What a backup request does carry, said next to the promise that nothing identifies the user (docs/CLOUD_BACKUP.md section 9): the pages that make the promise say it too. */
     const val KEY_ID_CLAUSE = " A backup request carries the key ID of your bucket's key, in its signature, because your provider needs it to check the request; the application key itself is never sent."
@@ -64,20 +67,42 @@ object PrivacyReport {
     /** The folder name is part of the address of each request, so the provider sees it and the app does not encrypt it: said in the same statement, as the pages say it. */
     const val FOLDER_CLAUSE = " The folder name you give the backup is part of the address of each request: your provider sees it and the network on the way does not (the connection is encrypted), but ${AppInfo.NAME} does not encrypt it, so keep anything private out of it."
 
-    const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.$KEY_ID_CLAUSE$FOLDER_CLAUSE"
+    /**
+     * What a share link adds to the promise (docs/WEB_SHARING.md section 7), said next to it as the key ID is: the file it puts in the bucket, where the
+     * link itself goes, and what a share service of the user's own is sent.
+     */
+    const val SHARE_CLAUSE = " Each share link you make puts one more file in that bucket, encrypted on this phone, and goes only where you copy or send it. Only if you also set up " +
+        "a share service of your own and allow it, ${AppInfo.NAME} sends that service the link's id, the ids of its items and when it ends, never a file name, a decryption key or a photo; " +
+        "each request carries your owner token, so the service knows it is you."
+
+    const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.$KEY_ID_CLAUSE$FOLDER_CLAUSE$SHARE_CLAUSE"
+
+    /**
+     * The one honest paragraph on share links (docs/WEB_SHARING.md sections 3, 7 and 8), on the Privacy page under the statement and, in the same words,
+     * in PRIVACY.md, the README, the privacy policy and the site: what a link gives and to whom, what the provider and the share service learn, and that a
+     * link made without the service cannot be cancelled early.
+     */
+    const val SHARE_PARAGRAPH = "A share link you make in the Cloud library gives whoever has it, and any service that carries it (mail, chat, a keyboard that syncs its clipboard), " +
+        "the original files it holds, with their names and dates and, if a photo or a video holds one, the place it was taken: they can keep them and send the link on. " +
+        "Opening a link shows your bucket's address, name and folder, and your provider sees which shared files are read, when, and from which internet address. " +
+        "Your share service, if you set one up, learns each link's id, the ids of its items and when it ends, and, when a link is opened, which of its items are fetched, when, " +
+        "and the internet addresses of the people who open it; never a file name, a decryption key or a photo. It holds a read-only key of your bucket that can read every " +
+        "encrypted file under the backup's folder but decrypt none of them, and opening a link made with it shows that key's ID. A link made without the service shows your " +
+        "backup key's ID instead (never the application key) and cannot be cancelled early: it works until its end, at most 7 days. Cancelling a link cannot take back a file " +
+        "someone already saved."
 
     /**
      * What a model download itself sends (the owner's words of 25 Dec 2026), and then every connection the app makes, in the words of About's Network
      * row (AboutText): the "Allow all model downloads?" dialog must not say downloads are the only ones while a cloud backup can connect too.
      */
     const val DOWNLOAD_SENTENCE = "A model download never sends your photos, data or any identifier. The only connections ${AppInfo.NAME} makes are a model download you allowed and, " +
-        "only if you set one up and allow it, a cloud backup to a bucket of your own."
+        "only if you set them up and allow them, a cloud backup to a bucket of your own and a share service of your own."
 
     fun statement(requested: List<String>): Statement =
         if (offline(requested)) {
             Statement("No internet permission", "This build cannot connect to anything. Model files can only be added from a folder.", connects = false)
         } else {
-            Statement("Internet for model downloads and your own cloud backup", HONEST_SENTENCE, connects = true)
+            Statement("Internet for model downloads and your own cloud backup", HONEST_SENTENCE, connects = true, shareLinks = SHARE_PARAGRAPH)
         }
 
     /** The line under Privacy on the Settings home: what the consent says right now. */
@@ -254,6 +279,16 @@ object PrivacyReport {
         ),
         Stored(StoreGroup.TEMPORARY, Folder.CACHE, "cloud-open", "A photo too big to open in memory, open from the cloud backup now, decrypted; deleted when it is closed, at the next start and with Stop using"),
         Stored(StoreGroup.TEMPORARY, Folder.NO_BACKUP, "cloud-restore.json", "A restore from the cloud backup, from the tap until its card is cleared (it stays after the restore ends, for that card and Try again): which backed-up files (by their encrypted id, never a name), how far each is, and the hidden file each one is written into. Gone with Clear and Stop using"),
+        // Share links (docs/WEB_SHARING.md section 7): the links this phone made and the share site, both of the destination, both gone with Stop using.
+        Stored(
+            StoreGroup.VAULT, Folder.NO_BACKUP, "cloud-shares.json",
+            "The share links you made from the cloud library, encrypted with the cloud backup's master key: each whole link (so Copy gives back the same link), " +
+                "when it was made and ends, how many photos and videos it holds and whether it was cancelled, never a file name. Gone with Stop using, which does not end the links",
+        ),
+        Stored(
+            StoreGroup.VAULT, Folder.NO_BACKUP, "share-site.bin",
+            "The address of your share site, the host you allowed for your share service and its owner token, sealed with a key that never leaves this phone's secure hardware. Gone with Stop using",
+        ),
         Stored(
             StoreGroup.INDEXES, Folder.NO_BACKUP, "backup-ledger.db",
             "Which photos and videos were copied to your backup folder, and when: names, sizes and where they went. The copies themselves are in the folder you chose",
@@ -282,6 +317,8 @@ object PrivacyReport {
      * temp file while it is written and a damaged copy moved aside (`DurableJson`), a database's journal and logs.
      */
     fun companions(path: String): List<String> = when {
+        // The list of links and the share site are sealed whole and put in place through a temporary file; neither is ever moved aside.
+        path == ShareList.FILE || path == ShareSiteStore.FILE -> listOf(".tmp")
         path.endsWith(".json") -> listOf(".tmp", ".bak")
         // The tags database is moved aside (as .bak, then .bak2, .bak3, with its journal files) if it is ever found damaged, never deleted.
         path == "tags.db" -> TagsSql.companionSuffixes
@@ -293,7 +330,7 @@ object PrivacyReport {
 
     /** What a group's row adds about those files, or null. */
     fun groupNote(group: StoreGroup): String? =
-        if (stored.any { it.group == group && it.path.endsWith(".json") }) {
+        if (stored.any { it.group == group && ".bak" in companions(it.path) }) {
             "Each file may also have a .tmp copy while it is saved, and a .bak copy if it was ever found damaged"
         } else {
             null

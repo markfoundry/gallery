@@ -55,10 +55,10 @@ class PrivacyLinksTest {
 
     @Test
     fun aboutNoLongerClaimsToHaveNoLinks() {
-        // The text of docs/play/LEGAL.md 5.3 as updated for the cloud backup, while the policy row is hidden; "No links" goes when a link row exists.
-        assertEquals("No links, no update checks, no account. The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set one up and allow it, a cloud backup to a bucket of your own.", AboutText.network(false))
-        assertFalse(AboutText.network(true), AboutText.network(true).contains("No links"))
-        assertEquals("No update checks, no account. The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set one up and allow it, a cloud backup to a bucket of your own.", AboutText.network(true))
+        // The text of docs/play/LEGAL.md 5.3 as updated for the cloud backup, while the policy row is hidden; "No web links" goes when a link row exists.
+        assertEquals("No web links, no update checks, no account. The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set them up and allow them, a cloud backup to a bucket of your own and a share service of your own.", AboutText.network(false))
+        assertFalse(AboutText.network(true), AboutText.network(true).contains("links,"))
+        assertEquals("No update checks, no account. The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set them up and allow them, a cloud backup to a bucket of your own and a share service of your own.", AboutText.network(true))
         assertTrue(AboutText.POLICY.startsWith("Opens in your browser"))
         assertTrue(AboutText.ON_PHONE.contains("Privacy"))
     }

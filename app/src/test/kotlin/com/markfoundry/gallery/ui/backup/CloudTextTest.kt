@@ -88,6 +88,9 @@ class CloudTextTest {
         for (fact in listOf("read the copies back", "which files are viewed or restored", "which thumbnails are fetched for the tiles you scroll past", "roughly which part was watched")) {
             assertTrue("$fact: $body", fact in body)
         }
+        // Share links write to the bucket under the same switch, and the sheet says what a link gives.
+        assertTrue(body, CloudText.WHAT_SHARING_WRITES in body && "one more file in the bucket" in body && "the original files" in body)
+        assertTrue(body, body.indexOf(CloudText.WHAT_SHARING_WRITES) < body.indexOf("Nothing is sent or read until you allow this"))
         assertFalse("a row that says only sending: ${CloudText.CONSENT_ROW_TITLE}", CloudText.CONSENT_ROW_TITLE.startsWith("Send"))
         assertEquals("Off. Nothing is sent or read.", CloudText.consentRowSummary(false))
         assertTrue(CloudText.consentRowSummary(true), "reading them back" in CloudText.consentRowSummary(true) && "sent or read" in CloudText.consentRowSummary(true))
@@ -117,6 +120,9 @@ class CloudTextTest {
             assertTrue("$word: $text", word in text)
         }
         assertTrue(text.indexOf("copies of the photos and videos you opened") < text.indexOf("Nothing else is deleted"))
+        // Share links (docs/WEB_SHARING.md section 7): the list of links and the share site go too, named before "Nothing else is deleted".
+        assertTrue(text, text.indexOf("the list of share links you made with your share site and its owner token") in 0 until text.indexOf("Nothing else is deleted"))
+        assertTrue(CloudText.FORGET_SUMMARY, "its share links" in CloudText.FORGET_SUMMARY)
         // The row that opens the dialog already says what stays in the bucket.
         assertTrue(CloudText.FORGET_SUMMARY, "What is in the bucket stays there" in CloudText.FORGET_SUMMARY)
     }

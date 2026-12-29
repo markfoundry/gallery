@@ -78,11 +78,13 @@ A share therefore reveals exactly the keys of the items chosen, with no re-encry
        "u":{"o":"<presigned url of o/id>","th":"<presigned url of t/id>"}}]}
 ```
 
-  `u` is present in tier 1 only (tier 2 asks the service for URLs). **The letters are not the index's** (`d` is a folder there, `t` a date): the manifest holds exactly these keys, never a folder, never `p`, and a test says so. `n` is the file name as the phone knows it: **a link gives whoever opens it the original files, with their names, dates and, for a photo that holds one, the place it was taken**
-  (the sheet says so). `sv` above 1 is refused with "this link was made by a newer version". At most **500 items** a link.
+  `u` is present in tier 1 only (tier 2 asks the service for URLs). **The letters are not the index's** (`d` is a folder there, `t` a date): the manifest holds exactly these keys, never a folder, never `p`, and a test says so. `n` is the file name as the phone knows it: **a link gives whoever opens it the original files, with their names, dates and, for a photo or a video that holds one, the place it was taken**
+  (the sheet says so). `sv` above 1 is refused with "this link was made by a newer version". At most **500 items** a link. Required: `sv`, `c`, `e`, `i` and, per item, `id`, `n`, `s`, `k`;
+  the rest may be left out. **A field that is `null` is not a field left out: it is damage**, whichever field it is (`"title":null`, `"tk":null`, `"u":null`, `"th":null`),
+  in the phone's reader and in the viewer's, so the two never read one text two ways. The writer never writes a `null`.
 - **The reserved name.** `s` joins `o`, `t`, `x`, `k`, `repo.json` as a name a folder prefix may not contain at any depth (a repository in `phone/s/` would put
   its shares where the one of `phone/` lists them). `CLOUD_BACKUP.md` section 1 and the prefix rule are updated with the code; a saved folder that has one is
-  refused when loaded, as for the others (no real bucket exists yet, so no saved name is hit). `s/` objects are never listed by a reader of version 1 and
+  refused when loaded, as for the others ("Set up this bucket again"). The phone of release 16 has a cloud library on a real bucket, so **its saved folder must be checked for a part named exactly `s` before release 17** (for example `phone/s/`); none is known. `s/` objects are never listed by a reader of version 1 and
   are not strays of `o/`, `t/` or `x/`.
 - **Manifests are never deleted by the app** (version 1 never deletes from a bucket, and B2 keeps versions anyway). Each is a few kilobytes. The README of the
   service says how to set a bucket lifecycle rule on `s/` if the owner wants them gone.
@@ -100,7 +102,7 @@ sheet and the links page say so. A link in a browser's history or sync carries i
 - **Query signing** (AWS Signature V4 for S3, "presigned URL"): the query fields `X-Amz-Algorithm` (`AWS4-HMAC-SHA256`), `X-Amz-Credential` (the key id, the date, the region, `s3`, `aws4_request`), `X-Amz-Date`,
   `X-Amz-Expires` (seconds), `X-Amz-SignedHeaders` (`host`) and `X-Amz-Signature`; payload `UNSIGNED-PAYLOAD`; path style like every request of the app. `Range` is **not** a signed header, so
   a presigned URL answers ranged reads. The phone signs locally: **making a tier 1 link makes no request to anyone except the bucket** (header reads, the manifest `PUT`).
-  Known-answer tests: the AWS documentation's presigned example and a path-style B2-shaped vector computed independently.
+  Known-answer tests: the AWS documentation's presigned example (virtual-host form, so reproduced through the lower-level `SigV4.presignPath`) and a path-style B2-shaped vector computed independently with Python's `hmac` (`CLOUD_BACKUP.md` section 13.12).
 - **Tier 1 expiry** is `X-Amz-Expires` = the chosen time, from 60 seconds to 604,800 (7 days, the S3 maximum; B2's limit is **not confirmed**, section 11). The manifest URL and every
   item URL carry the same moment, so a link stops at once as a whole. The app uses the phone's clock exactly as the backup does (a clock an hour off is already refused).
 - **Tier 2 expiry** is the service's: `exp` is checked against the service's clock on every request, and the URLs it hands out live **10 minutes at most** (less when the share ends sooner).
@@ -192,15 +194,15 @@ pennies or free at one person's use. **About nothing a month without abuse. A fl
 - **Where.** Cloud library: select items (the existing selection) and choose "Share link", or the same in an item's menu. Only items in the bucket have one. Items from private folders ask first, **with a count** ("3 of these items are from a private folder. Share them?").
 - **The sheet.** Title "Share link". "Link works for": a single choice of **1 hour, 8 hours, 1 day (the default), 7 days, Custom**. Custom is a number and a unit (hours or days), at most 7 days in tier 1. With the service set up and consented,
   the sheet adds **30 days, 90 days, 1 year, No expiry**, and Custom goes to 365 days. Under the choice, one line says the exact moment it stops, in the phone's time zone ("Stops working on Thu 31 Dec at 10:30"). A second line says: **"Whoever has the link
-  gets the original files, with their names and dates and, if a photo holds one, the place it was taken, and can keep them."** An optional title field. Button "Create link".
+  gets the original files, with their names and dates and, if a photo or a video holds one, the place it was taken, and can keep them."** An optional title field. Button "Create link".
 - **Creating** reads the headers (six at a time; 500 items are 1,000 reads, so it shows progress), derives keys, signs, writes `s/<shareId>`, (tier 2) registers the share, and then shows the link with **Copy** (marked as sensitive on the clipboard) and **Share**
   (Android's own share sheet: the OS passes text, the app makes no connection). An item whose index entry says it has a thumbnail but whose `t/<id>` is missing is shared without a thumbnail, not refused. Failure words are plain: "The bucket could not be reached."
   A tier 2 registration that fails offers a tier 1 link of up to 7 days **and says it cannot be cancelled early**; it never falls back silently, uses a **new** share id and `S` (the failed one is wiped and a best-effort cancel is sent, since a lost answer may have registered it).
-- **Your links** (Settings > Cloud backup > Share links): a row per link with its kind of items ("3 photos, 1 video"), created, ends or "No expiry", state (live, ended, cancelled), **Copy link**, **Cancel link** (tier 2 only; tier 1 shows "Cannot be cancelled early, ends on ..."),
+- **Your links** (Back up photos > Share links): a row per link with its kind of items ("3 photos, 1 video"), created, ends or "No expiry", state (live, ended, cancelled), **Copy link**, **Cancel link** (tier 2 only; tier 1 shows "Cannot be cancelled early, ends on ..."),
   **Remove from list** (on a tier 1 link it says the link keeps working until its end), and **Cancel all links** (tier 2). The list is a local file sealed with a key made from `M` (`HKDF(M, zero salt, "gcb1/shares")`, as the journal's key is), **stamped per destination**, and holds per link:
   the **whole link text** (so Copy gives back exactly the link that was made, whatever the viewer address is now), the service host for tier 2, the id, `S`, the tier, the times and the counts; never a file name. "Stop using this bucket" first says how many links still work.
-- **Share site** (Settings > Cloud backup > Share links > Set up): the viewer address (an https URL, a DNS name, no path) and, optionally, the owner token. The token is sealed like the bucket key (`CloudSecrets` style). **Consent comes first**: a new destination sheet names the exact host and says what is sent
-  ("the ids of the items you share and when the link ends; never a name, a key or a photo"); a changed host asks again; withdrawing stops the next request; the connection goes through a new gateway in `net/` with the rules of `BucketGateway` (https, port 443, no user name, a DNS name with a dot, exact host),
+- **Share site** (Back up photos > Share links > Share site): the viewer address (an https URL, a DNS name, no path) and, optionally, the owner token. The token is sealed like the bucket key (`CloudSecrets` style). **Consent comes first**: a new destination sheet names the exact host and says what is sent
+  ("the link's id, the ids of its items and when it ends, never a file name, a decryption key or a photo"); a changed host asks again; withdrawing stops the next request; the connection goes through a new gateway in `net/` with the rules of `BucketGateway` (https, port 443, no user name, a DNS name with a dot, exact host),
   and `NetworkOnlyInNetTest` keeps passing. Then "Test connection" calls `GET /api/owner/ping` and says what it found. A tier 1 link needs the viewer address only and makes **no** request to that host.
 - **Words.** UK spelling, no em dashes, the app name from `AppInfo.NAME`, nothing that says anyone is recognised. The privacy statements (Settings > Privacy, `PRIVACY.md`, README, both policies, `site/privacy.html`, `DATA-SAFETY.md`) gain one honest paragraph: what a link
   reveals and to whom (the original files, location included), what the service learns, and that a link cannot be cancelled in tier 1.
@@ -248,7 +250,7 @@ Abuse and cost: a leaked link can be fetched many times (egress from the provide
 ## 10. Numbers
 
 Items per link 500 (tier 1 and 2; at most 1001 keys a share). Header reads six at a time. Thumbnails in the viewer six at a time. Tier 2 URL life 10 minutes, at most 60 keys a call. Manifest at most 8 MiB. Default expiry 1 day.
-Tier 1 range 1 minute to 7 days; tier 2 range 1 minute to 10 years or none (the sheet offers up to 1 year and No expiry). The tier 2 link is about 112 characters, the tier 1 link about 700.
+Tier 1 range 1 minute to 7 days; tier 2 range 2 minutes to 10 years or none (the sheet offers up to 1 year and No expiry; 1 minute would end before the service's "now + 60 s", since the end counts from the second the link is made). The tier 2 link is about 112 characters, the tier 1 link about 700.
 
 ## 11. What only a real bucket, browser and AWS account can confirm (not done here)
 
@@ -262,7 +264,7 @@ Tier 1 range 1 minute to 7 days; tier 2 range 1 minute to 10 years or none (the 
 ## 12. Open items for the owner
 
 - A personal AWS account to deploy into (not the employer's), a B2 read-only application key restricted to the bucket and prefix, a bucket CORS rule (the README has the XML), a daily download cap on the B2 account.
-- A share cannot strip a photo's location without re-encrypting it, so it hands over the original and the sheet says so. A "strip location" option would need a second, re-encoded copy: not planned.
+- A share cannot strip the location of a photo or a video without re-encrypting it, so it hands over the original and the sheet says so. A "strip location" option would need a second, re-encoded copy: not planned.
 - A separate read-only signing key for tier 1 links (section 7, later).
 - Whether to use a custom domain later (the default `*.cloudfront.net` name is used until then).
 - Accounts for other people are not planned; say so if that changes (accounts need a different service).

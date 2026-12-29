@@ -102,6 +102,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
                 )
             }
             val start = entry.savedStateHandle.get<String>(CLOUD_START_FILTER)?.let { name -> LibraryFilter.entries.firstOrNull { it.name == name } }
+            val sharing = remember(visit, context) { phoneShareParts(context, visit.library) }
             CloudLibraryScreen(
                 visit.library, visit.restore, screenNav,
                 onBack = { nav.popBackStack() },
@@ -111,6 +112,7 @@ fun CloudLibraryEntry(entry: NavBackStackEntry, nav: NavController, settings: Ap
                 onStartFilterUsed = { entry.savedStateHandle.remove<String>(CLOUD_START_FILTER) },
                 meteredAllowed = visit.library.meteredAllowed,
                 lastTiles = visit.lastTiles,
+                sharing = sharing,
             )
         }
     }
@@ -135,6 +137,7 @@ fun CloudViewerEntry(entry: NavBackStackEntry, nav: NavController, settings: App
     // been swiped to, so no page of it was opened by a tap (docs/PRIVATE-BLUR.md).
     val restored = remember(visit) { visit.viewerIds == null }
     CountedScreen(visit.library)
+    val sharing = remember(visit, context) { phoneShareParts(context, visit.library) }
     CloudViewerScreen(
         visit.library, visit.restore, start.first, start.second,
         nav = remember(nav, context) {
@@ -149,6 +152,7 @@ fun CloudViewerEntry(entry: NavBackStackEntry, nav: NavController, settings: App
         restored = restored,
         doubleTapPercent = settings.doubleTapZoomPercent,
         onShown = { entry.savedStateHandle[CLOUD_VIEWER_ID] = it },
+        sharing = sharing,
     )
 }
 

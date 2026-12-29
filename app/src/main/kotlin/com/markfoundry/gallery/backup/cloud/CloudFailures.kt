@@ -35,7 +35,7 @@ enum class CloudWhy {
     /** The key saved for this bucket cannot be opened on this phone (a reset or restored phone): no request was made, and the key is not what a bucket refused. */
     NO_SECRETS,
 
-    /** The saved folder name has one of the backup's own names (`o`, `t`, `x`, `k`, `repo.json`) as a part: an older build allowed it, and a repository there would share objects with the one above it. */
+    /** The saved folder name has one of the backup's own names (`o`, `t`, `x`, `k`, `s`, `repo.json`) as a part: an older build allowed it, and a repository there would share objects with the one above it. */
     BAD_FOLDER,
 
     /** The phone's clock is off: the bucket refuses a signature made with it, and told the right time too late to use, or the secure connection fails on the dates of the bucket's certificate. */
