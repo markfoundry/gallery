@@ -60,6 +60,7 @@ pub fn entry(id: &str, name: &str, folder: &str, plain: &[u8], taken_ms: i64, ha
         sha256: hashed.then(|| sha(plain)),
         thumbnail: true,
         at_ms: 1_700_000_000_000,
+        rebuilt: false,
     }
 }
 

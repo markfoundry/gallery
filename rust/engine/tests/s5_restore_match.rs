@@ -60,6 +60,7 @@ fn entry(id: &str, name: &str, size: u64, taken_ms: i64, sha256: Option<String>)
         sha256,
         thumbnail: true,
         at_ms: 1_700_000_000_000,
+        rebuilt: false,
     }
 }
 

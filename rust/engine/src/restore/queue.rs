@@ -16,7 +16,8 @@ use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 pub const VERSION: i64 = 1;
-pub const FILE_NAME: &str = "cloud-restore.json";
+/// Kotlin `RepoFiles.RESTORE_QUEUE` (a phone that updates finds its queue by it).
+pub const FILE_NAME: &str = crate::repository::files::RESTORE_QUEUE;
 const MEDIA_URI: &str = "content://media/";
 
 /// Where one item of a restore is (design 3.5). Each is saved before the step after it begins.
