@@ -158,6 +158,8 @@ impl MemoryPhone {
             width: 0,
             height: 0,
             uri: format!("phone://{id}"),
+            media_id: id,
+            untyped: false,
         }
     }
 

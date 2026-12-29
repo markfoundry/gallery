@@ -81,6 +81,8 @@ mod tests {
             width: 0,
             height: 0,
             uri: format!("content://{key}"),
+            media_id: 1,
+            untyped: false,
         }
     }
 
