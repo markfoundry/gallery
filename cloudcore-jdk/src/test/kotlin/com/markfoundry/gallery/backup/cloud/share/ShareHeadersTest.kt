@@ -39,14 +39,14 @@ class ShareHeadersTest {
     @Test
     fun theKeysAreTheObjectsOwnAndOpenItAndNothingElse() {
         val item = ShareKit.put(rig, 1, size = 5000)
-        val headers = rig.reader().use { r -> ShareHeaders.read(r.reads, listOf(item.entry)) { false } }
+        val headers = rig.reader().use { r -> ShareCoreKit.readHeaders(r.reads, listOf(item.entry)) { false } }
         val salts = headers.getValue(item.entry.id) as ItemHeaders.Salts
         val o = rig.objectBytes("o/${item.entry.id}")
         val t = rig.objectBytes("t/${item.entry.id}")
         assertArrayEquals(o.copyOfRange(8, 24), salts.original)
         assertArrayEquals(t.copyOfRange(8, 24), salts.thumb)
         val id = CloudKeys.fromHex(item.entry.id)!!
-        val k = ShareHeaders.keys(rig.keys, id, salts)
+        val k = ShareCoreKit.itemKeys(rig.keys, id, salts)
         // HKDF(M, salt, "gcb1/obj" || kind || id), worked out here by hand.
         assertArrayEquals(hkdfSha256(rig.master, salts.original, "gcb1/obj".toByteArray() + byteArrayOf(1) + id, 32), k.original)
         assertArrayEquals(hkdfSha256(rig.master, salts.thumb!!, "gcb1/obj".toByteArray() + byteArrayOf(2) + id, 32), k.thumb)
@@ -61,11 +61,11 @@ class ShareHeadersTest {
     @Test
     fun anEntryWithoutAThumbnailReadsNoThumbnail() {
         val item = ShareKit.put(rig, 2, thumb = false)
-        val salts = rig.reader().use { r -> ShareHeaders.read(r.reads, listOf(item.entry)) { false } }.getValue(item.entry.id) as ItemHeaders.Salts
+        val salts = rig.reader().use { r -> ShareCoreKit.readHeaders(r.reads, listOf(item.entry)) { false } }.getValue(item.entry.id) as ItemHeaders.Salts
         assertNull(salts.thumb)
         assertFalse(rig.server.requests.any { it.key.startsWith("t/") })
         rig.server.objects.remove("o/${item.entry.id}")
-        assertSame(ItemHeaders.Missing, rig.reader().use { r -> ShareHeaders.read(r.reads, listOf(item.entry)) { false } }.getValue(item.entry.id))
+        assertSame(ItemHeaders.Missing, rig.reader().use { r -> ShareCoreKit.readHeaders(r.reads, listOf(item.entry)) { false } }.getValue(item.entry.id))
     }
 
     @Test
@@ -74,12 +74,12 @@ class ShareHeadersTest {
         val stopped = AtomicBoolean()
         rig.server.onRequest = { if (it.key.startsWith("o/")) stopped.set(true) }
         try {
-            rig.reader().use { r -> ShareHeaders.read(r.reads, items.map { it.entry }) { stopped.get() } }
+            rig.reader().use { r -> ShareCoreKit.readHeaders(r.reads, items.map { it.entry }) { stopped.get() } }
             fail("the reads went on after the stop")
         } catch (_: InterruptedIOException) {
         }
         val asked = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
-        assertTrue("$asked header reads: only the items already started are read", asked <= 2 * ShareHeaders.LANES)
+        assertTrue("$asked header reads: only the items already started are read", asked <= 2 * ShareCoreKit.LANES)
     }
 
     @Test
@@ -90,7 +90,7 @@ class ShareHeadersTest {
         val started = System.nanoTime()
         val stopAt = started + 300_000_000
         try {
-            rig.reader().use { r -> ShareHeaders.read(r.newReads(), items.map { it.entry }) { System.nanoTime() > stopAt } }
+            rig.reader().use { r -> ShareCoreKit.readHeaders(r.newReads(), items.map { it.entry }) { System.nanoTime() > stopAt } }
             fail("the reads went on after the stop")
         } catch (_: InterruptedIOException) {
         } finally {
@@ -106,7 +106,7 @@ class ShareHeadersTest {
         val item = ShareKit.put(rig, 1)
         rig.reader().use { r ->
             val reads = r.newReads()
-            ShareHeaders.read(reads, listOf(item.entry)) { false }
+            ShareCoreKit.readHeaders(reads, listOf(item.entry)) { false }
             val before = rig.server.requests.size
             try {
                 reads.getRanged("o/${item.entry.id}", 0, 23)
@@ -123,12 +123,12 @@ class ShareHeadersTest {
         fun asked() = rig.server.requests.count { it.key == "o/${a.entry.id}" }
         // The client tries twice; a 503 on both tries of the first two reads, then an answer: the third read of three.
         rig.server.inject(4, FakeS3Server.Fault.Status(503, "SlowDown")) { it.key == "o/${a.entry.id}" }
-        val got = rig.reader().use { r -> ShareHeaders.read(r.newReads(), listOf(a.entry)) { false } }
+        val got = rig.reader().use { r -> ShareCoreKit.readHeaders(r.newReads(), listOf(a.entry)) { false } }
         assertTrue(got.getValue(a.entry.id) is ItemHeaders.Salts)
         assertEquals(5, asked())
         rig.server.inject(6, FakeS3Server.Fault.Status(503, "SlowDown")) { it.key == "o/${a.entry.id}" }
         try {
-            rig.reader().use { r -> ShareHeaders.read(r.newReads(), listOf(a.entry)) { false } }
+            rig.reader().use { r -> ShareCoreKit.readHeaders(r.newReads(), listOf(a.entry)) { false } }
             fail("three failed reads made a link")
         } catch (e: S3Error) {
             assertEquals(503, e.status)
@@ -136,7 +136,7 @@ class ShareHeadersTest {
         assertEquals("three reads of two tries each", 11, asked())
         rig.server.inject(1, FakeS3Server.Fault.Status(403, "AccessDenied")) { it.key == "o/${a.entry.id}" }
         try {
-            rig.reader().use { r -> ShareHeaders.read(r.newReads(), listOf(a.entry)) { false } }
+            rig.reader().use { r -> ShareCoreKit.readHeaders(r.newReads(), listOf(a.entry)) { false } }
             fail("a refused key made a link")
         } catch (_: IOException) {
         }
@@ -150,7 +150,7 @@ class ShareHeadersTest {
         rig.server.objects[t[0]] = Stored(rig.objectBytes(t[0]).copyOf(10), emptyMap())
         rig.server.objects[t[1]] = Stored(ByteArray(0), emptyMap())
         rig.server.objects[t[2]] = Stored(rig.objectBytes(t[2]).copyOf(CloudFormat.HEADER + 10), emptyMap())
-        val got = rig.reader().use { r -> ShareHeaders.read(r.newReads(), items.map { it.entry }) { false } }
+        val got = rig.reader().use { r -> ShareCoreKit.readHeaders(r.newReads(), items.map { it.entry }) { false } }
         for (i in 0..2) assertNull("thumbnail $i", (got.getValue(items[i].entry.id) as ItemHeaders.Salts).thumb)
         assertArrayEquals("a whole one is kept", rig.objectBytes(t[3]).copyOfRange(8, 24), (got.getValue(items[3].entry.id) as ItemHeaders.Salts).thumb)
     }
@@ -162,7 +162,7 @@ class ShareHeadersTest {
         rig.server.onRequest = { if (it.key.startsWith("o/")) stopped.set(true) }
         rig.server.inject(1, FakeS3Server.Fault.Status(403, "AccessDenied")) { it.key.startsWith("o/") }
         try {
-            rig.reader().use { r -> ShareHeaders.read(r.newReads(), listOf(a.entry)) { stopped.get() } }
+            rig.reader().use { r -> ShareCoreKit.readHeaders(r.newReads(), listOf(a.entry)) { stopped.get() } }
             fail("a link was made")
         } catch (_: InterruptedIOException) {
         }

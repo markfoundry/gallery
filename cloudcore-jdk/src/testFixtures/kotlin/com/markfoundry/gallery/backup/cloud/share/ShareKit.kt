@@ -16,7 +16,7 @@ import java.io.IOException
 import java.util.Random
 
 /** Items in a fake bucket as a backup run seals them, a fake share service, and the viewer's side of opening a share (for the share tests). */
-internal object ShareKit {
+object ShareKit {
     /** The entry of item [n] and its sealed original and (when [thumb]) thumbnail, put straight into [rig]'s bucket. Returns the entry and the plaintexts. */
     class Item(val entry: CloudEntry, val plain: ByteArray, val thumb: ByteArray?)
 

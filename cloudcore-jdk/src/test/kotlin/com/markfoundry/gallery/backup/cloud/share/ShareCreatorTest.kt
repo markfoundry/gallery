@@ -72,7 +72,7 @@ class ShareCreatorTest {
 
     private fun manifestOf(made: ShareCreated, tier: ShareTier): ShareManifest {
         val bytes = rig.server.objects.getValue(rig.prefix + made.link.id.objectName).bytes
-        return (ShareManifest.read(ShareSeal.open(made.link.s(), made.link.id, bytes), tier) as ShareManifest.Read.Ok).manifest
+        return (ShareManifest.read(ShareCoreKit.openManifest(made.link.s(), made.link.id, bytes), tier) as ShareManifest.Read.Ok).manifest
     }
 
     @Test
@@ -93,7 +93,7 @@ class ShareCreatorTest {
         rig.server.presignClockMs = { second + 1000 }
         val got = PlainGet.get(link.manifestUrl!!)
         assertEquals(200, got.code)
-        val m = (ShareManifest.read(ShareSeal.open(link.s(), link.id, got.body), ShareTier.PRESIGNED) as ShareManifest.Read.Ok).manifest
+        val m = (ShareManifest.read(ShareCoreKit.openManifest(link.s(), link.id, got.body), ShareTier.PRESIGNED) as ShareManifest.Read.Ok).manifest
         assertEquals(second, m.createdMs)
         assertEquals(second + hour, m.endMs)
         assertEquals(listOf(a, b, c).map { it.entry.id }, m.items.map { it.id })
@@ -102,9 +102,9 @@ class ShareCreatorTest {
             assertArrayEquals("the original, with K_o alone", kit.plain, ShareKit.openOriginal(item.urls!!.original, item))
             if (kit.thumb == null) {
                 assertNull(item.thumb)
-                assertNull(item.urls.thumb)
+                assertNull(item.urls!!.thumb)
             } else {
-                assertArrayEquals("the thumbnail, with K_t alone", kit.thumb, ShareKit.openThumb(item.urls.thumb!!, item))
+                assertArrayEquals("the thumbnail, with K_t alone", kit.thumb, ShareKit.openThumb(item.urls!!.thumb!!, item))
             }
         }
         // A seek: the second chunk of the video alone, one ranged GET.
@@ -113,19 +113,19 @@ class ShareCreatorTest {
         val from = CloudFormat.chunkStart(CloudFormat.KIND_ORIGINAL, 1)
         val part = PlainGet.get(video.urls!!.original, range = "bytes=$from-${length - 1}")
         assertEquals(206, part.code)
-        val header = PlainGet.get(video.urls.original, range = "bytes=0-23").body
+        val header = PlainGet.get(video.urls!!.original, range = "bytes=0-23").body
         val opened = CloudFormat.gcm(Cipher.DECRYPT_MODE, video.original, CloudFormat.nonce(1, true), CloudFormat.aad(header, CloudKeys.fromHex(video.id)!!)).doFinal(part.body)
         assertArrayEquals(b.plain.copyOfRange(1 shl 20, b.plain.size), opened)
         assertTrue("every presigned request passed the fake's own check", rig.server.requests.filter { it.has("X-Amz-Signature") }.all { it.signatureOk })
-        assertFalse("the manifest names no folder", String(ShareSeal.open(link.s(), link.id, got.body)).contains("DCIM"))
+        assertFalse("the manifest names no folder", String(ShareCoreKit.openManifest(link.s(), link.id, got.body)).contains("DCIM"))
 
         rig.server.presignClockMs = { second + hour }
-        assertEquals("the last moment still reads", 200, PlainGet.get(link.manifestUrl).code)
+        assertEquals("the last moment still reads", 200, PlainGet.get(link.manifestUrl!!).code)
         rig.server.presignClockMs = { second + hour + 1 }
-        assertEquals(403, PlainGet.get(link.manifestUrl).code)
+        assertEquals(403, PlainGet.get(link.manifestUrl!!).code)
         for (item in m.items) {
             assertEquals(403, PlainGet.get(item.urls!!.original, range = "bytes=0-23").code)
-            item.urls.thumb?.let { assertEquals(403, PlainGet.get(it).code) }
+            item.urls!!.thumb?.let { assertEquals(403, PlainGet.get(it).code) }
         }
 
         val r = made.record
@@ -149,7 +149,7 @@ class ShareCreatorTest {
         assertEquals(listOf(made.link.id.objectName, "o/${a.entry.id}", "t/${a.entry.id}", "o/${c.entry.id}"), reg.keys)
         assertTrue(manifestOf(made, ShareTier.SERVICE).items.all { it.urls == null })
         assertEquals("share.example", made.record.serviceHost)
-        assertFalse("no address is presigned for tier 2", rig.server.requests.any { it.has("X-Amz-Signature") } || String(ShareSeal.open(made.link.s(), made.link.id, rig.server.objects.getValue("phone/" + made.link.id.objectName).bytes)).contains("X-Amz"))
+        assertFalse("no address is presigned for tier 2", rig.server.requests.any { it.has("X-Amz-Signature") } || String(ShareCoreKit.openManifest(made.link.s(), made.link.id, rig.server.objects.getValue("phone/" + made.link.id.objectName).bytes)).contains("X-Amz"))
         val never = creator().create(request(listOf(a), Fixed.NEVER, ShareTier.SERVICE))
         assertEquals(0L, registrar.made.last().expMs)
         assertEquals(0L, never.endMs)
@@ -278,7 +278,7 @@ class ShareCreatorTest {
         // The bucket holds the read for 20 s; a busy machine gets room.
         assertTrue("$ms ms: the stop waited for the bucket", ms < 5_000)
         val asked = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
-        assertTrue("$asked header reads: only the items already started", asked <= 2 * ShareHeaders.LANES)
+        assertTrue("$asked header reads: only the items already started", asked <= 2 * ShareCoreKit.LANES)
         assertTrue(writes().isEmpty())
         assertTrue(registrar.made.isEmpty())
     }
@@ -350,7 +350,7 @@ class ShareCreatorTest {
         }
         // Salts of another destination are not used: every header is read again; the items the failed run did not read are read too.
         registrar.onCancel = {}
-        val other = ShareRegistrationFailed(failed.id, IOException(), failed.salts, "another place")
+        val other = ShareCoreKit.registrationFailed(failed.id, IOException(), ShareCoreKit.saltsOf(failed), "another place")
         val heads = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
         creator().fallBack(other, request(listOf(a), Fixed.DAYS_7))
         assertEquals(heads + 2, rig.server.requests.count { it.headers["range"] == "bytes=0-23" })

@@ -6,6 +6,7 @@ import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
 import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
 import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
+import com.markfoundry.gallery.backup.cloud.share.ShareCoreKit
 import com.markfoundry.gallery.backup.cloud.share.ShareCreated
 import com.markfoundry.gallery.backup.cloud.share.ShareExpiry
 import com.markfoundry.gallery.backup.cloud.share.ShareExpiry.Fixed
@@ -183,7 +184,7 @@ class ShareSheetModelTest {
     fun aFailedRegistrationOffersATierOneLinkAndMakesItOnlyWhenTapped() {
         val maker = Maker(entries(2))
         val failedId = ShareId.random { ByteArray(it) { 9 } }
-        maker.answer = { r, _ -> if (r.tier == ShareTier.SERVICE) throw ShareRegistrationFailed(failedId, ServiceFailed(ServiceWhy.TOKEN_REFUSED)) else made(r) }
+        maker.answer = { r, _ -> if (r.tier == ShareTier.SERVICE) throw ShareCoreKit.registrationFailed(failedId, ServiceFailed(ServiceWhy.TOKEN_REFUSED)) else made(r) }
         val m = model(maker, SiteNow(viewer, serviceReady = true))
         m.edit { it.copy(choice = ExpiryChoice.Fixed(Fixed.DAYS_90)) }
         m.create()
@@ -216,7 +217,7 @@ class ShareSheetModelTest {
         maker.answer = { _, stop ->
             m.stop()
             assertTrue("the creator sees the stop", stop())
-            throw ShareRegistrationFailed(cut, ServiceFailed(ServiceWhy.STOPPED))
+            throw ShareCoreKit.registrationFailed(cut, ServiceFailed(ServiceWhy.STOPPED))
         }
         m = model(maker, SiteNow(viewer, serviceReady = true))
         m.create()
@@ -232,7 +233,7 @@ class ShareSheetModelTest {
         lateinit var m: ShareSheetModel
         maker.answer = { _, _ ->
             m.close()
-            throw ShareRegistrationFailed(cut, ServiceFailed(ServiceWhy.STOPPED))
+            throw ShareCoreKit.registrationFailed(cut, ServiceFailed(ServiceWhy.STOPPED))
         }
         // On a real IO thread, as on the phone: the cancelled job's withContext would drop the failure on its way back.
         m = model(maker, SiteNow(viewer, serviceReady = true), io = Dispatchers.IO)
@@ -250,7 +251,7 @@ class ShareSheetModelTest {
         val failedId = ShareId.random { ByteArray(it) { 9 } }
         lateinit var m: ShareSheetModel
         maker.answer = { r, _ ->
-            if (r.tier == ShareTier.SERVICE) throw ShareRegistrationFailed(failedId, ServiceFailed(ServiceWhy.UNREACHABLE))
+            if (r.tier == ShareTier.SERVICE) throw ShareCoreKit.registrationFailed(failedId, ServiceFailed(ServiceWhy.UNREACHABLE))
             m.stop()
             made(r)
         }
@@ -373,7 +374,7 @@ class ShareSheetModelTest {
         try {
             maker.asked.last().service!!.register(id, 0, listOf(id.objectName))
         } catch (e: ServiceFailed) {
-            throw ShareRegistrationFailed(id, e)
+            throw ShareCoreKit.registrationFailed(id, e)
         }
         made(r)
     }

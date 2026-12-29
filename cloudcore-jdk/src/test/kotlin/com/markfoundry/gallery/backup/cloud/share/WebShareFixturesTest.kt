@@ -81,9 +81,9 @@ class WebShareFixturesTest {
             val link = ShareLink.parse(String(files.getValue("link-tier$n.txt")).trim())!!
             assertEquals(tier, link.tier)
             val sealed = files.getValue("bucket/$prefix${link.id.objectName}")
-            val plain = ShareSeal.open(link.s(), link.id, sealed)
+            val plain = ShareCoreKit.openManifest(link.s(), link.id, sealed)
             assertEquals(t.getString("manifest"), b64(plain))
-            assertArrayEquals("K_s derives as the viewer derives it", Base64.getUrlDecoder().decode(t.getString("ks")), hkdfSha256(link.s(), sealed.copyOfRange(8, 24), "gcb1/obj".toByteArray() + byteArrayOf(5) + link.id.id32(), 32))
+            assertArrayEquals("K_s derives as the viewer derives it", Base64.getUrlDecoder().decode(t.getString("ks")), hkdfSha256(link.s(), sealed.copyOfRange(8, 24), "gcb1/obj".toByteArray() + byteArrayOf(5) + ShareCoreKit.id32(link.id), 32))
             val m = (ShareManifest.read(plain, tier) as ShareManifest.Read.Ok).manifest.items.single()
             val o = files.getValue("bucket/${prefix}o/${m.id}")
             val start = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)
@@ -121,13 +121,13 @@ class WebShareFixturesTest {
                 val expiry = if (tier == ShareTier.PRESIGNED) ShareExpiry.Fixed.DAYS_7 else ShareExpiry.Fixed.DAYS_30
                 val made = creator.create(ShareRequest(listOf(entry), expiry, tier, viewer))
                 val shareId = made.link.id
-                val plain = ShareSeal.open(made.link.s(), shareId, rig.server.objects.getValue(prefix + shareId.objectName).bytes)
+                val plain = ShareCoreKit.openManifest(made.link.s(), shareId, rig.server.objects.getValue(prefix + shareId.objectName).bytes)
                 val manifestSalt = salt(2 + n)
-                files["bucket/$prefix${shareId.objectName}"] = seal(made.link.s(), CloudFormat.KIND_SHARE, shareId.id32(), manifestSalt, plain, null)
+                files["bucket/$prefix${shareId.objectName}"] = seal(made.link.s(), CloudFormat.KIND_SHARE, ShareCoreKit.id32(shareId), manifestSalt, plain, null)
                 files["link-tier$n.txt"] = (made.link.text + "\n").toByteArray()
                 tiers["tier$n"] = linkedMapOf(
                     "tier" to n, "shareId" to shareId.hex, "s" to b64(made.link.s()), "salt" to b64(manifestSalt),
-                    "ks" to b64(CoreKit.objectKey(made.link.s(), CloudFormat.KIND_SHARE, shareId.id32(), manifestSalt)),
+                    "ks" to b64(CoreKit.objectKey(made.link.s(), CloudFormat.KIND_SHARE, ShareCoreKit.id32(shareId), manifestSalt)),
                     "endMs" to made.endMs, "link" to made.link.text, "manifest" to b64(plain), "manifestSha256" to sha(plain),
                     "registered" to registrar.made.lastOrNull()?.takeIf { tier == ShareTier.SERVICE }?.let { linkedMapOf("exp" to it.expMs, "keys" to it.keys) },
                 )
