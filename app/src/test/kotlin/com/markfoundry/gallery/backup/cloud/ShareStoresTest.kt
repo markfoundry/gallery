@@ -54,7 +54,7 @@ class ShareStoresTest {
     private fun kept(s: Secrets?) {
         val at = File(keep, CloudStores.SECRETS_FILE)
         at.delete()
-        if (s != null) CloudSecrets(at, phoneKey).save("id", "k", CloudCode.generate(), s.m.copyOf(), s.t)
+        if (s != null) CloudSecrets(at, phoneKey).save("id", "k", CoreKit.newCode(), s.m.copyOf(), s.t)
     }
 
     /** The app's links of [config] over the test's folders, with the app's doors. */

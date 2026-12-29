@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1645 declarations a host may call (1618 in `cloudcore`, 27 in `cloudcore-jdk`); 27 held back.
+1644 declarations a host may call (1617 in `cloudcore`, 27 in `cloudcore-jdk`); 28 held back.
 
 ## What a host may call
 
@@ -263,7 +263,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode.Parsed.BadChecksum` | data object | `object BadChecksum : Parsed` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode.Parsed.VaultCode` | data object | `object VaultCode : Parsed` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode.SECRET_BYTES` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode.generate` | fun | `fun generate(): CloudCode` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode.normalize` | fun | `fun normalize(input: String): String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode.parse` | fun | `fun parse(input: String): Parsed` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode.formatPartial` | fun | `fun formatPartial(input: String): String` |
@@ -1667,6 +1666,7 @@ designed from facts. It is not that design.
 
 | file | declaration | kind | signature, or a property's type |
 |---|---|---|---|
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode.generate` | fun | `fun generate(): CloudCode` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCrypto.kt` | `Gcm` | object | `object Gcm` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCrypto.kt` | `Gcm.seal` | fun | `fun seal(key: ByteArray, plain: ByteArray, ad: ByteArray, random: SecureRandom = Rng.secure): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCrypto.kt` | `Gcm.open` | fun | `fun open(key: ByteArray, sealed: ByteArray, ad: ByteArray): ByteArray` |

@@ -120,7 +120,7 @@ class TreeTest(unittest.TestCase):
 
     def test_a_host_sets_up_through_bucket_setup(self):
         # Step 8 B: CloudSetup keeps its result types for a host; its steps take a client and a raw key, so only the package calls them.
-        for path in ("CloudSetup.probe", "CloudSetup.create", "CloudSetup.writeMarker", "CloudSetup.open"):
+        for path in ("CloudSetup.probe", "CloudSetup.create", "CloudSetup.writeMarker", "CloudSetup.open", "CloudCode.generate"):
             self.assertIn(path, self.held)
             self.assertNotIn(path, self.host)
         for path in ("BucketSetup()", "BucketSetup.attempt", "SetupAttempt.newKeys", "SetupAttempt.heldBefore", "SetupKeys.discard", "CloudSetup.Probe", "CloudSetup.Created"):

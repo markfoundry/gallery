@@ -52,6 +52,8 @@ class CloudCode private constructor(internal val secret: ByteArray) {
         private const val LENGTH = 32
         private val LABEL = "gcb1/recovery-check".toByteArray()
 
+        /** A new code. A host gets one only with its master key, through `SetupAttempt.newKeys`. */
+        @SealedBucketInternal
         fun generate(): CloudCode = CloudCode(Rng.bytes(SECRET_BYTES))
 
         /**

@@ -583,7 +583,7 @@ consent)`, over `CloudSession.doors(consent)`). `attempt(to, credentials, stop)`
 `cancel()` closes only that attempt's connections; it gives null when the host may not reach `to` or its door is for another host or
 bucket, and every request of an attempt asks `Host.consent` for its place first, whatever the door does. The attempt keeps no key:
 `probe()`, `create(keys)`, `open(code)` and `writeMarker(keys)` are `CloudSetup`'s steps with the same results, `newKeys()` makes a new
-recovery code and master key, and the keys are a `SetupKeys`, whose master key a host cannot read:
+recovery code and master key (the only way a host gets a new code), and the keys are a `SetupKeys`, whose master key a host cannot read:
 `copy()` gives a step keys of its own (null once discarded), `discard()` zeroes the code and the key. `heldBefore(keys)` says what the
 device holds before a keep (`NONE`, `OTHER_KEY`, `SAME_KEY_OTHER_PLACE`, `SAME_KEY_SAME_PLACE`; a saved file that names no place counts
 as this place): the ledger's rows go for the first two, the local records for all but the last. It wipes what it loaded. `keep(keys)`
