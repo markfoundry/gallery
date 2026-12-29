@@ -6,6 +6,7 @@ import java.io.IOException
 import java.security.GeneralSecurityException
 
 /** What reading the bucket's index found: the merged entries, and what is wrong with it (docs/CLOUD_BACKUP.md section 5). */
+@SealedBucketInternal
 class IndexRead(
     val entries: List<CloudEntry>,
     /** Segments listed in the bucket. */

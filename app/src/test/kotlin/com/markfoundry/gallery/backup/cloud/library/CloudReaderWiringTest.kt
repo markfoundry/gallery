@@ -1,3 +1,5 @@
+@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+
 package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.SourceScan

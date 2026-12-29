@@ -16,17 +16,21 @@ import java.time.format.DateTimeParseException
  * What a bucket said when it did not say 2xx: the status and the S3 error code (and message) read from its error text. The
  * exception's own message names the status and code only: nothing the bucket sent back is logged, and no key is in it.
  */
+@SealedBucketInternal
 class S3Error(val status: Int, val code: String?, val detail: String = "", val serverDateMs: Long? = null) : IOException("the bucket answered $status${code?.let { " $it" } ?: ""}") {
     /** Trying the same request again later can help. */
     val retryable: Boolean get() = status == 408 || status == 429 || status in 500..599 && status != 501 && status != 505
 }
 
 /** One object in a listing. */
+@SealedBucketInternal
 class S3Object(val key: String, val size: Long)
 
 /** What a HEAD said: the length, and the keyed tag when the provider kept our metadata. */
+@SealedBucketInternal
 class S3Head(val length: Long, val tag: String?)
 
+@SealedBucketInternal
 class S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)
 
 /**
@@ -37,6 +41,7 @@ class S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)
  * look at [stop], and a stop ends it with [InterruptedIOException]. One client serves every upload of a run at once (docs/CLOUD_BACKUP.md 13.11):
  * a throttle answer to any of them holds back all of them ([gate]).
  */
+@SealedBucketInternal
 class S3Client(
     private val gateway: BucketDoor,
     val prefix: String,

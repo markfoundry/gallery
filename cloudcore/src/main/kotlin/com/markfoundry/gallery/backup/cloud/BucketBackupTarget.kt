@@ -23,6 +23,7 @@ fun interface ThumbnailMaker {
 }
 
 /** Where a bucket backup goes: the endpoint host, the bucket and the folder prefix (`""` or `name/`). */
+@SealedBucketInternal
 class CloudDestination(val host: String, val bucket: String, val prefix: String)
 
 /**
@@ -33,6 +34,7 @@ class CloudDestination(val host: String, val bucket: String, val prefix: String)
  * fails alone. Up to [uploads] files are uploaded at once (13.11): every upload has its own key, stream and part buffer, and
  * what they share (the client, the index, the state, [lostIds]) is safe to use from several threads.
  */
+@SealedBucketInternal
 class BucketBackupTarget(
     private val s3: S3Client,
     private val keys: CloudKeys,

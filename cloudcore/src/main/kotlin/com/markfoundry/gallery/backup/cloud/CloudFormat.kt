@@ -12,6 +12,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /** A cloud object that cannot be opened: a wrong key, a changed byte, a cut or reordered stream, or a damaged header. */
+@SealedBucketInternal
 class CloudCryptoException(message: String, cause: Throwable? = null) : GeneralSecurityException(message, cause)
 
 /**
@@ -266,6 +267,7 @@ class SealingOutputStream(
 }
 
 /** Decrypts an object's chunks from [input] (positioned at the first chunk). A cut, changed or reordered stream throws [CloudCryptoException]. */
+@SealedBucketInternal
 class OpeningInputStream(
     private val input: InputStream,
     private val key: ByteArray,
@@ -433,6 +435,7 @@ object CloudSeal {
 }
 
 /** What a ranged request came back with: the status, the `Content-Range` header and the bytes. */
+@SealedBucketInternal
 class RangedAnswer(val status: Int, val contentRange: String?, val bytes: ByteArray)
 
 /**

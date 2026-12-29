@@ -11,7 +11,7 @@ designed from facts. It is not that design.
   override is listed where it is the package's). A constructor row is one a host can call; a property row of a class with a
   constructor list is one of its `val`/`var` parameters, and a property row shows its type only. A string in a signature reads `"..."`.
 
-1625 declarations a host may call (1598 in `cloudcore`, 27 in `cloudcore-jdk`); 42 held back.
+1519 declarations a host may call (1492 in `cloudcore`, 27 in `cloudcore-jdk`); 148 held back.
 
 ## What a host may call
 
@@ -196,24 +196,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/UploadSlots.kt` | `UploadSlots.SMALL_BELOW` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `ThumbnailMaker` | fun interface | `interface ThumbnailMaker` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `ThumbnailMaker.make` | fun | `fun make(source: BackupSource): ByteArray?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `CloudDestination` | class | `class CloudDestination(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `CloudDestination()` | constructor | `CloudDestination(val host: String, val bucket: String, val prefix: String)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `CloudDestination.host` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `CloudDestination.bucket` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `CloudDestination.prefix` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget` | class | `class BucketBackupTarget(...) : KeyedTarget` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget()` | constructor | `BucketBackupTarget(private val s3: S3Client, private val keys: CloudKeys, private val code: CloudCode, private val index: CloudIndex, private val state: Clou...` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.Strays` | data class | `class Strays(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.Strays()` | constructor | `Strays(val segments: Int, val objects: Int, val thumbnails: Int)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.Strays.segments` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.Strays.objects` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.Strays.thumbnails` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.MIN_PART` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.DEFAULT_UPLOADS` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.MAX_PARTS` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.MAX_PART` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.RECONCILE_EVERY_MS` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.partSize` | fun | `fun partSize(objectLength: Long): Int` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup` | class | `class BucketSetup internal constructor(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup()` | constructor | `BucketSetup(host: Host)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/BucketSetup.kt` | `BucketSetup.attempt` | fun | `fun attempt(to: Destination, credentials: BucketCredentials, stop: () -> Boolean): SetupAttempt?` |
@@ -321,17 +303,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.wrapMaster` | fun | `fun wrapMaster(code: CloudCode, master: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudEntry.kt` | `CloudRepo.unwrapMaster` | fun | `fun unwrapMaster(code: CloudCode, keyObject: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudWhy` | enum class | `class CloudWhy` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudFailure` | interface | `interface CloudFailure` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudFailure.why` | val | `CloudWhy` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudUnavailable` | class | `class CloudUnavailable(...) : TargetUnavailable("...", cause), CloudFailure` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudUnavailable()` | constructor | `CloudUnavailable(override val why: CloudWhy, cause: Throwable? = null)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudFull` | class | `class CloudFull(...) : TargetFull("...", cause), CloudFailure` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudFull()` | constructor | `CloudFull(cause: Throwable? = null)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudErrors` | object | `object CloudErrors` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudErrors.classify` | fun | `fun classify(e: IOException): IOException` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudErrors.isTransient` | fun | `fun isTransient(e: IOException): Boolean` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudCryptoException` | class | `class CloudCryptoException(...) : GeneralSecurityException(message, cause)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudCryptoException()` | constructor | `CloudCryptoException(message: String, cause: Throwable? = null)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat` | object | `object CloudFormat` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.VERSION` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.KIND_ORIGINAL` | const val | `(inferred)` |
@@ -365,8 +336,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream()` | constructor | `SealingOutputStream(private val out: OutputStream, private val key: ByteArray, private val header: ByteArray, private val id: ByteArray, private val metaBloc...` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream.plainBytes` | var | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `SealingOutputStream.finishStream` | fun | `fun finishStream()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `OpeningInputStream` | class | `class OpeningInputStream(...) : InputStream()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `OpeningInputStream()` | constructor | `OpeningInputStream(private val input: InputStream, private val key: ByteArray, private val header: ByteArray, private val id: ByteArray, chunk: Int)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys` | class | `class CloudKeys(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys()` | constructor | `CloudKeys(master: ByteArray)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.id` | fun | `fun id(sourceKey: String, size: Long, modifiedMs: Long): ByteArray` |
@@ -376,21 +345,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.wipe` | fun | `fun wipe()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.hex` | fun | `fun hex(bytes: ByteArray): String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.fromHex` | fun | `fun fromHex(text: String): ByteArray?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `RangedAnswer` | class | `class RangedAnswer(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `RangedAnswer()` | constructor | `RangedAnswer(val status: Int, val contentRange: String?, val bytes: ByteArray)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `RangedAnswer.status` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `RangedAnswer.contentRange` | val | `String?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `RangedAnswer.bytes` | val | `ByteArray` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead` | class | `class IndexRead(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead()` | constructor | `IndexRead(val entries: List<CloudEntry>, val segments: Int, val unreadable: Int, val gaps: List<Int>, val maxSeq: Int, val duplicateSeqs: Int = 0, val strays...` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.entries` | val | `List<CloudEntry>` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.segments` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.unreadable` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.gaps` | val | `List<Int>` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.maxSeq` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.duplicateSeqs` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.strays` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.badLines` | val | `Int` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex` | class | `class CloudIndex(...)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex()` | constructor | `CloudIndex(private val s3: S3Client, private val keys: CloudKeys, private val journal: File?, private val state: CloudState = CloudState(null), private val r...` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `CloudIndex.pendingCount` | fun | `fun pendingCount(): Int` |
@@ -466,15 +420,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudState.kt` | `CloudState.setNextSeq` | fun | `fun setNextSeq(n: Int)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudState.kt` | `CloudState.unreachableRuns` | fun | `fun unreachableRuns(): Int` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudState.kt` | `CloudState.setUnreachableRuns` | fun | `fun setUnreachableRuns(runs: Int): Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds` | class | `class ContentIds private constructor(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.size` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.holders` | fun | `fun holders(sha256: String): List<Pair<String, Long>>` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.Builder` | class | `class Builder` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.Builder()` | constructor | `Builder()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.Builder.add` | fun | `fun add(sha256: String, id: String, size: Long)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.Builder.build` | fun | `fun build(): ContentIds` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentSource.kt` | `ContentSource` | interface | `interface ContentSource : AutoCloseable` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentSource.kt` | `ContentSource.read` | fun | `fun read(): ContentIds?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CoreLog.kt` | `CoreLog` | interface | `interface CoreLog` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CoreLog.kt` | `CoreLog.d` | fun | `fun d(tag: String, message: String)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CoreLog.kt` | `CoreLog.i` | fun | `fun i(tag: String, message: String)` |
@@ -542,57 +487,6 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.clearSaved` | fun | `fun clearSaved()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetKeys` | fun | `fun forgetKeys()` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.forgetLocal` | fun | `fun forgetLocal(phone: PhoneSide)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error` | class | `class S3Error(...) : IOException("...")` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error()` | constructor | `S3Error(val status: Int, val code: String?, val detail: String = "", val serverDateMs: Long? = null)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.status` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.code` | val | `String?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.detail` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.serverDateMs` | val | `Long?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.retryable` | val | `Boolean` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Object` | class | `class S3Object(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Object()` | constructor | `S3Object(val key: String, val size: Long)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Object.key` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Object.size` | val | `Long` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Head` | class | `class S3Head(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Head()` | constructor | `S3Head(val length: Long, val tag: String?)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Head.length` | val | `Long` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Head.tag` | val | `String?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Upload` | class | `class S3Upload(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Upload()` | constructor | `S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Upload.key` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Upload.uploadId` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Upload.initiatedMs` | val | `Long` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client` | class | `class S3Client(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client()` | constructor | `S3Client(private val gateway: BucketDoor, val prefix: String, private val stop: () -> Boolean = { false }, private val sleep: (Long) -> Unit = { Thread.sleep...` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.prefix` | val | `String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.halt` | fun | `fun halt(on: Boolean)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.cancel` | fun | `fun cancel()` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.failedInARow` | val | `Int` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.Page` | class | `class Page(...)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.Page()` | constructor | `Page(val objects: List<S3Object>, val next: String?)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.Page.objects` | val | `List<S3Object>` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.Page.next` | val | `String?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.list` | fun | `fun list(name: String, maxKeys: Int = 1000, token: String? = null): Page` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.listAll` | fun | `fun listAll(name: String): List<S3Object>` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.listUploads` | fun | `fun listUploads(name: String): List<S3Upload>` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.head` | fun | `fun head(name: String): S3Head?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.get` | fun | `fun get(name: String, range: LongRange? = null, limit: Int = MAX_OBJECT): ByteArray?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.getKeyObject` | fun | `fun getKeyObject(): ByteArray?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.getMarker` | fun | `fun getMarker(): ByteArray?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.put` | fun | `fun put(name: String, bytes: ByteArray, len: Int = bytes.size, meta: Map<String, String> = emptyMap(), sha256: String = SigV4.sha256Hex(bytes, 0, len))` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.etagsComparable` | var | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.firstBytes` | fun | `fun firstBytes(name: String, count: Int, total: Long? = null): ByteArray?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.getRanged` | fun | `fun getRanged(name: String, from: Long, toInclusive: Long): RangedAnswer` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.delete` | fun | `fun delete(name: String)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.createUpload` | fun | `fun createUpload(name: String, meta: Map<String, String>): String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.uploadPart` | fun | `fun uploadPart(name: String, uploadId: String, number: Int, bytes: ByteArray, len: Int, sha256: String): String` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.complete` | fun | `fun complete(name: String, uploadId: String, parts: List<Pair<Int, String>>)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.abort` | fun | `fun abort(name: String, uploadId: String)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.OCTETS` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.TAG_HEADER` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.REPO_FILE_LIMIT` | const val | `(inferred)` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.tag` | fun | `fun tag(xml: String, name: String): String?` |
-| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.unescape` | fun | `fun unescape(s: String): String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/SealedBucketInternal.kt` | `SealedBucketInternal` | annotation class | `class SealedBucketInternal` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/SecretWrap.kt` | `SecretWrap` | interface | `interface SecretWrap` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/SecretWrap.kt` | `SecretWrap.seal` | fun | `fun seal(plain: ByteArray, ad: ByteArray): ByteArray` |
@@ -1647,27 +1541,82 @@ designed from facts. It is not that design.
 
 | file | declaration | kind | signature, or a property's type |
 |---|---|---|---|
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `CloudDestination` | class | `class CloudDestination(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `CloudDestination()` | constructor | `CloudDestination(val host: String, val bucket: String, val prefix: String)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `CloudDestination.host` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `CloudDestination.bucket` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `CloudDestination.prefix` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget` | class | `class BucketBackupTarget(...) : KeyedTarget` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget()` | constructor | `BucketBackupTarget(private val s3: S3Client, private val keys: CloudKeys, private val code: CloudCode, private val index: CloudIndex, private val state: Clou...` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.Strays` | data class | `class Strays(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.Strays()` | constructor | `Strays(val segments: Int, val objects: Int, val thumbnails: Int)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.Strays.segments` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.Strays.objects` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.Strays.thumbnails` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.MIN_PART` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.DEFAULT_UPLOADS` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.MAX_PARTS` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.MAX_PART` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.RECONCILE_EVERY_MS` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt` | `BucketBackupTarget.partSize` | fun | `fun partSize(objectLength: Long): Int` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCode.kt` | `CloudCode.generate` | fun | `fun generate(): CloudCode` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCrypto.kt` | `Gcm` | object | `object Gcm` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCrypto.kt` | `Gcm.seal` | fun | `fun seal(key: ByteArray, plain: ByteArray, ad: ByteArray, random: SecureRandom = Rng.secure): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCrypto.kt` | `Gcm.open` | fun | `fun open(key: ByteArray, sealed: ByteArray, ad: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudCrypto.kt` | `hkdfSha256` | fun | `fun hkdfSha256(ikm: ByteArray, salt: ByteArray, info: ByteArray, length: Int): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudFailure` | interface | `interface CloudFailure` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudFailure.why` | val | `CloudWhy` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudUnavailable` | class | `class CloudUnavailable(...) : TargetUnavailable("...", cause), CloudFailure` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudUnavailable()` | constructor | `CloudUnavailable(override val why: CloudWhy, cause: Throwable? = null)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudFull` | class | `class CloudFull(...) : TargetFull("...", cause), CloudFailure` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudFull()` | constructor | `CloudFull(cause: Throwable? = null)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudErrors` | object | `object CloudErrors` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudErrors.classify` | fun | `fun classify(e: IOException): IOException` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFailures.kt` | `CloudErrors.isTransient` | fun | `fun isTransient(e: IOException): Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudCryptoException` | class | `class CloudCryptoException(...) : GeneralSecurityException(message, cause)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudCryptoException()` | constructor | `CloudCryptoException(message: String, cause: Throwable? = null)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.nonce` | fun | `fun nonce(counter: Long, last: Boolean): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.aad` | fun | `fun aad(header: ByteArray, id: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.gcm` | fun | `fun gcm(mode: Int, key: ByteArray, nonce: ByteArray, aad: ByteArray): Cipher` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.sealMeta` | fun | `fun sealMeta(ikm: ByteArray, id: ByteArray, header: ByteArray, json: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudFormat.openMeta` | fun | `fun openMeta(ikm: ByteArray, id: ByteArray, headerAndMeta: ByteArray): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `OpeningInputStream` | class | `class OpeningInputStream(...) : InputStream()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `OpeningInputStream()` | constructor | `OpeningInputStream(private val input: InputStream, private val key: ByteArray, private val header: ByteArray, private val id: ByteArray, chunk: Int)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.objectKey` | fun | `fun objectKey(kind: Int, id: ByteArray, salt: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudKeys.journal` | fun | `fun journal(): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudSeal` | object | `object CloudSeal` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudSeal.seal` | fun | `fun seal(ikm: ByteArray, kind: Int, id: ByteArray, plain: ByteArray): ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `CloudSeal.open` | fun | `fun open(ikm: ByteArray, kind: Int, id: ByteArray, bytes: ByteArray): ByteArray` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `RangedAnswer` | class | `class RangedAnswer(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `RangedAnswer()` | constructor | `RangedAnswer(val status: Int, val contentRange: String?, val bytes: ByteArray)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `RangedAnswer.status` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `RangedAnswer.contentRange` | val | `String?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `RangedAnswer.bytes` | val | `ByteArray` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `contentRangeIs` | fun | `fun contentRangeIs(header: String?, from: Long, to: Long, total: Long): Boolean` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudFormat.kt` | `contentRangeStarts` | fun | `fun contentRangeStarts(header: String?, count: Int, total: Long? = null): Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead` | class | `class IndexRead(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead()` | constructor | `IndexRead(val entries: List<CloudEntry>, val segments: Int, val unreadable: Int, val gaps: List<Int>, val maxSeq: Int, val duplicateSeqs: Int = 0, val strays...` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.entries` | val | `List<CloudEntry>` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.segments` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.unreadable` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.gaps` | val | `List<Int>` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.maxSeq` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.duplicateSeqs` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.strays` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/CloudIndex.kt` | `IndexRead.badLines` | val | `Int` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.probe` | fun | `fun probe(s3: S3Client): Probe` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.create` | fun | `fun create(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.writeMarker` | fun | `fun writeMarker(s3: S3Client, code: CloudCode, master: ByteArray, live: () -> Boolean = { true }): Created` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/CloudSetup.kt` | `CloudSetup.open` | fun | `fun open(s3: S3Client, code: CloudCode): Opened` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds` | class | `class ContentIds private constructor(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.size` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.holders` | fun | `fun holders(sha256: String): List<Pair<String, Long>>` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.Builder` | class | `class Builder` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.Builder()` | constructor | `Builder()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.Builder.add` | fun | `fun add(sha256: String, id: String, size: Long)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentIds.kt` | `ContentIds.Builder.build` | fun | `fun build(): ContentIds` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentSource.kt` | `ContentSource` | interface | `interface ContentSource : AutoCloseable` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/ContentSource.kt` | `ContentSource.read` | fun | `fun read(): ContentIds?` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader` | sealed interface | `interface Reader` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready` | class | `class Ready(...) : Reader` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Ready()` | constructor | `Ready(val reader: CloudReader, val share: ShareTools)` |
@@ -1678,6 +1627,57 @@ designed from facts. It is not that design.
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.Reader.Cannot.why` | val | `CloudWhy` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.reader` | fun | `fun reader(scope: CoroutineScope, link: () -> Link): Reader` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/Repository.kt` | `Repository.libraryParts` | fun | `fun libraryParts(parts: LibraryHost): LibraryParts` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error` | class | `class S3Error(...) : IOException("...")` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error()` | constructor | `S3Error(val status: Int, val code: String?, val detail: String = "", val serverDateMs: Long? = null)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.status` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.code` | val | `String?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.detail` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.serverDateMs` | val | `Long?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Error.retryable` | val | `Boolean` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Object` | class | `class S3Object(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Object()` | constructor | `S3Object(val key: String, val size: Long)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Object.key` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Object.size` | val | `Long` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Head` | class | `class S3Head(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Head()` | constructor | `S3Head(val length: Long, val tag: String?)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Head.length` | val | `Long` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Head.tag` | val | `String?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Upload` | class | `class S3Upload(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Upload()` | constructor | `S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Upload.key` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Upload.uploadId` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Upload.initiatedMs` | val | `Long` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client` | class | `class S3Client(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client()` | constructor | `S3Client(private val gateway: BucketDoor, val prefix: String, private val stop: () -> Boolean = { false }, private val sleep: (Long) -> Unit = { Thread.sleep...` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.prefix` | val | `String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.halt` | fun | `fun halt(on: Boolean)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.cancel` | fun | `fun cancel()` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.failedInARow` | val | `Int` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.Page` | class | `class Page(...)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.Page()` | constructor | `Page(val objects: List<S3Object>, val next: String?)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.Page.objects` | val | `List<S3Object>` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.Page.next` | val | `String?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.list` | fun | `fun list(name: String, maxKeys: Int = 1000, token: String? = null): Page` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.listAll` | fun | `fun listAll(name: String): List<S3Object>` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.listUploads` | fun | `fun listUploads(name: String): List<S3Upload>` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.head` | fun | `fun head(name: String): S3Head?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.get` | fun | `fun get(name: String, range: LongRange? = null, limit: Int = MAX_OBJECT): ByteArray?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.getKeyObject` | fun | `fun getKeyObject(): ByteArray?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.getMarker` | fun | `fun getMarker(): ByteArray?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.put` | fun | `fun put(name: String, bytes: ByteArray, len: Int = bytes.size, meta: Map<String, String> = emptyMap(), sha256: String = SigV4.sha256Hex(bytes, 0, len))` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.etagsComparable` | var | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.firstBytes` | fun | `fun firstBytes(name: String, count: Int, total: Long? = null): ByteArray?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.getRanged` | fun | `fun getRanged(name: String, from: Long, toInclusive: Long): RangedAnswer` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.delete` | fun | `fun delete(name: String)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.createUpload` | fun | `fun createUpload(name: String, meta: Map<String, String>): String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.uploadPart` | fun | `fun uploadPart(name: String, uploadId: String, number: Int, bytes: ByteArray, len: Int, sha256: String): String` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.complete` | fun | `fun complete(name: String, uploadId: String, parts: List<Pair<Int, String>>)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.abort` | fun | `fun abort(name: String, uploadId: String)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.OCTETS` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.TAG_HEADER` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.REPO_FILE_LIMIT` | const val | `(inferred)` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.tag` | fun | `fun tag(xml: String, name: String): String?` |
+| `cloudcore/com/markfoundry/gallery/backup/cloud/S3Client.kt` | `S3Client.unescape` | fun | `fun unescape(s: String): String` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/StrictJson.kt` | `StrictJson` | object | `object StrictJson` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/StrictJson.kt` | `StrictJson.MAX_DEPTH` | const val | `(inferred)` |
 | `cloudcore/com/markfoundry/gallery/backup/cloud/StrictJson.kt` | `StrictJson.isValid` | fun | `fun isValid(text: String): Boolean` |
