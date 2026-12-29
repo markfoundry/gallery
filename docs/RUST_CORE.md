@@ -157,6 +157,11 @@ which ends a call in flight (`Gateway` calls `Transport::cancel_all`). Host call
 `OpenWhy`, `RestoreWhy`, `RestoreRefusal`, `RestoreStatus`, `RestoreNetwork`, plus `ports::NetError` and `ports::PortError`.
 A stream that needs another variant adds it in its own commit with a line here.
 
+- S1 added `CloudError::Refused { status, code }` (a 4xx or 501 that ends neither the run nor the page: `refused()`, the 416 of
+  a ranged read, `NoSuchUpload`) and `CloudError::TooLarge` (an answer past the call's limit, Kotlin code `TooLarge`).
+  `bucket::errors::is_transient` is Kotlin `CloudErrors.isTransient`; `BadAnswer(bucket::errors::CHECKSUM_MISMATCH)` is a write
+  whose ETag never matched.
+
 ## 5. Threading model
 
 No async runtime. Kotlin coroutines and executors map to std threads:
