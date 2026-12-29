@@ -551,10 +551,10 @@ passcode, so the page would ask for one; the revealed state was seen with a samp
 A review of `feat/ios-app` at 32c3eab8 found 1 P1, 11 P2s and about 15 P3s; the format held (labels, fixtures byte-identical to Android). The owner decided the
 open ones; each fix has a test.
 
-- **Core** (`ios/GalleryCore`, four commits): `CloudState.folderWiped` for a `k` found gone (f202f8e1, P1); a key that may not list unfinished uploads gets none
+- **Core** (`ios/GalleryCore`, five commits): `CloudState.folderWiped` for a `k` found gone (f202f8e1, P1); a key that may not list unfinished uploads gets none
   and the run goes on, as on Android (d5580534); tests for the HEAD length check before an entry, an undated upload never aborted, a file adopted and found again,
   adoption refusing an object not its block's length (4d699591, the four mutation survivors of the review, each now killed); `PhotoItem.privateFolder`, so a
-  hidden photo's entry carries `p:true` (53f81357). Swift's own `restartSequence` (the journal's, when the bucket has no segment) still keeps `damaged` and
+  hidden photo's entry carries `p:true` (53f81357); `S3Error.refused` made public for Stop using (055df684). Swift's own `restartSequence` (the journal's, when the bucket has no segment) still keeps `damaged` and
   `adoptFrom`: Kotlin's resets them there too, and doing so here broke the resumed adoption of `WeeklyCheckTests`. Not changed on either side; Android's may be worth a look.
 - **App**: P1 (the check due before `k` is written, tested with an emptied bucket and with a refused write of `k`); the date rule asked with no default (O9);
   the real-Keychain test under its own service; the choices file read field by field (an old file keeps its destination and consent; its old date switch is not
