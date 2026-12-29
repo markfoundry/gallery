@@ -1,10 +1,11 @@
-//! Kotlin `LibraryContentsTest` and `LibraryRestoreListTest`: the run-side readers of the library's index.
+//! Kotlin `LibraryContentsTest` and `LibraryRestoreListTest`: the run-side readers of the library's index; and the library half of
+//! `CloudLibraryApiTest`.
 
 use gcb_engine::backup::content_ids::ContentSource;
 use gcb_engine::error::{CloudWhy, OpenWhy};
 use gcb_engine::library::index::{EntryError, LibraryIndex};
 use gcb_engine::library::reader::CloudReader;
-use gcb_engine::library::rows::{LibraryContents, LibraryRestoreList, ListError, Marks};
+use gcb_engine::library::rows::{LibraryContents, LibraryHealth, LibraryRestoreList, LibraryRows, ListError, Marks};
 use gcb_engine::library::segments::SegmentCache;
 use gcb_engine::ports::{Link, Method, NoLog, Store};
 use gcb_engine::testkit::s4::{entry, id, name, plain, sha, LibRig, TRIES};
@@ -265,4 +266,13 @@ fn a_selections_look_ups_open_each_segment_once() {
     index.visit(false, &|_, _| {}, None);
     index.entry(&id(1));
     assert_eq!(5, index.segments_parsed() - before, "a new list is a new snapshot");
+}
+
+#[test]
+fn a_list_is_complete_only_without_unreadable_parts_gaps_or_bad_lines() {
+    assert!(LibraryHealth { lost: 3, key_object_missing: true, ..LibraryHealth::default() }.complete());
+    assert!(!LibraryHealth { unreadable: 1, ..LibraryHealth::default() }.complete());
+    assert!(!LibraryHealth { gaps: 1, ..LibraryHealth::default() }.complete());
+    assert!(!LibraryHealth { bad_lines: 1, ..LibraryHealth::default() }.complete());
+    assert_eq!((0, 0, 0), (LibraryRows::empty().size(), LibraryRows::empty().entry_count(), LibraryRows::empty().entry_bytes()));
 }
