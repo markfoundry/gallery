@@ -90,6 +90,7 @@ import com.markfoundry.gallery.settings.Page
 import com.markfoundry.gallery.settings.StartTab
 import com.markfoundry.gallery.ui.albums.AlbumDetailScreen
 import com.markfoundry.gallery.ui.albums.AlbumHubSheets
+import com.markfoundry.gallery.ui.albums.AllAlbumsScreen
 import com.markfoundry.gallery.ui.albums.AlbumsTab
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.albums.rememberAlbumHub
@@ -198,6 +199,7 @@ object Route {
     const val CLEANUP = "cleanup"
     const val CLEANUP_KIND = "cleanup/{kind}"
     const val HIDDEN_ALBUMS = "albums/hidden"
+    const val ALL_ALBUMS = "albums/all" // tabs-a: Photos > Albums > See all
     const val MAP = "map" // worldmap: Library > Map
     const val MAP_AT = "map/at/{lat}/{lon}" // worldmap: a photo's details > the place, on the Map
     const val AUDIO = "audio" // formats: Library > Audio
@@ -220,6 +222,7 @@ object Route {
         PHOTOS, ALBUMS, SEARCH, SETTINGS, SETTINGS_PAGE, ALBUM, COLLECTION, VIEWER, EDITOR, MEMORIES, MEMORY,
         PEOPLE, PEOPLE_CONSENT, PERSON, PERSON_REVIEW, VAULT, VAULT_SETUP,
         CLEANUP, CLEANUP_KIND, HIDDEN_ALBUMS, // polish4: stub routes removed
+        ALL_ALBUMS, // tabs-a
         MAP, MAP_AT, // worldmap
         AUDIO, // formats
         TAGS, // tags
@@ -271,7 +274,7 @@ private val navItems = listOf(
  * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
  * screen applies the clearance.
  */
-private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY, Route.TAGS, Route.STATS, Route.CLOUD_LIBRARY)
+private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.ALL_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY, Route.TAGS, Route.STATS, Route.CLOUD_LIBRARY)
 
 /**
  * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
@@ -705,6 +708,14 @@ private fun Routes(
                 screen(Route.CLOUD_VIEWER) { entry -> CloudViewerEntry(entry, nav, settings) }
                 screen(Route.HIDDEN_ALBUMS) {
                     HiddenAlbumsScreen(vm, onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") }, onBack = { nav.popBackStack() })
+                }
+                screen(Route.ALL_ALBUMS) {
+                    AllAlbumsScreen(
+                        vm, settings, actions,
+                        onOpenAlbum = { nav.navigate("album/${android.net.Uri.encode(it)}") },
+                        onOpenRoute = { nav.navigate(it) },
+                        onBack = { nav.popBackStack() },
+                    )
                 }
                 screen(Route.VIEWER) { entry ->
                     val live by vm.viewer.collectAsStateWithLifecycle()

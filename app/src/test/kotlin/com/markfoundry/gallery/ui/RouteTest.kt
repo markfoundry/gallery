@@ -17,6 +17,7 @@ class RouteTest {
                 "photos", "albums", "search", "settings", "settings/{page}", "album/{key}", "collection/{kind}", "viewer",
                 "editor/{id}", "memories", "memory/{id}", "people", "people/consent", "person/{id}", "person/{id}/review",
                 "vault", "vault/setup", "cleanup", "cleanup/{kind}", "albums/hidden",
+                "albums/all", // tabs-a
                 "map", "map/at/{lat}/{lon}", // worldmap
                 "audio", // formats
                 "tags", // tags
@@ -32,7 +33,7 @@ class RouteTest {
 
     @Test
     fun everyRouteIsABuiltScreen() {
-        val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS, Route.SETTINGS_PAGE,
+        val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS, Route.ALL_ALBUMS, Route.SETTINGS_PAGE,
             Route.EDITOR, Route.CLEANUP, Route.CLEANUP_KIND, Route.PEOPLE, Route.PEOPLE_CONSENT, Route.PERSON, Route.PERSON_REVIEW, Route.MEMORIES, Route.MEMORY, Route.VAULT, Route.VAULT_SETUP,
             Route.MAP, Route.MAP_AT, // worldmap
             Route.AUDIO, // formats
@@ -63,6 +64,15 @@ class RouteTest {
         assertTrue(Route.isTab("albums"))
         assertFalse(Route.isTab("settings"))
         assertFalse(Route.isTab(null))
+    }
+
+    @Test
+    fun allAlbumsIsAScreenOfThePhotosTab() {
+        // See all under the Photos tab's Albums pushes it: the bar keeps Photos lit, and Photos tapped there goes back.
+        assertFalse(Route.isTab(Route.ALL_ALBUMS))
+        assertEquals(Route.PHOTOS, Route.ownerTab(Route.PHOTOS, Route.ALL_ALBUMS))
+        assertEquals(TabStep.POP_TO_ROOT, Route.tabStep(Route.PHOTOS, Route.ALL_ALBUMS, Route.PHOTOS))
+        assertEquals(TabStep.SWITCH, Route.tabStep(Route.ALBUMS, Route.ALL_ALBUMS, Route.PHOTOS))
     }
 
     @Test

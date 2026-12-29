@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -25,8 +23,6 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Backup
@@ -37,35 +33,24 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Sell
 import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.markfoundry.gallery.ui.components.ToolbarAction
-import com.markfoundry.gallery.ui.components.ToolbarIconButton
-import com.markfoundry.gallery.ui.components.dot.DotHeading
-import com.markfoundry.gallery.ui.components.dot.DropdownMenu
 import com.markfoundry.gallery.ui.components.dot.SnackbarHost
 import com.markfoundry.gallery.ui.components.dot.TabTitle
 import com.markfoundry.gallery.actions.rememberMediaActions
@@ -73,7 +58,6 @@ import com.markfoundry.gallery.data.LastResult
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.OrganizeStores
-import com.markfoundry.gallery.domain.AlbumSort
 import com.markfoundry.gallery.domain.Albums
 import com.markfoundry.gallery.domain.CollectionKind
 import com.markfoundry.gallery.domain.CollectionSummary
@@ -95,7 +79,6 @@ import com.markfoundry.gallery.ui.tags.TagText
 import com.markfoundry.gallery.ui.tags.rememberTagLibrary
 import com.markfoundry.gallery.ui.components.ToolGroup
 import com.markfoundry.gallery.ui.components.dot.dotBarHairline
-import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.scrolledBarColor
 import com.markfoundry.gallery.ui.components.rememberTrashUndo
 import com.markfoundry.gallery.ui.components.topBarInsets
@@ -275,6 +258,7 @@ fun AlbumsTab(
             fullSpan("map") { MapLibraryCard(mapData, onOpen = { onOpenRoute(Route.MAP) }, Modifier.padding(top = Spacing.s)) } // worldmap
             fullSpan("albums-header") {
                 AlbumsHeader(
+                    "Albums",
                     prefs.sort,
                     showSort = arranged.visible.size > 1,
                     onNewAlbum = hub?.let { h -> { h.newAlbum() } }, // core-20: an album can be made here, not only from a selection
@@ -395,39 +379,3 @@ private fun Tools(
         }
     }
 }
-
-@Composable
-private fun AlbumsHeader(sort: AlbumSort, showSort: Boolean, onNewAlbum: (() -> Unit)?, onSort: (AlbumSort) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = Spacing.s), verticalAlignment = Alignment.CenterVertically) {
-        // Dot: the section title in dot type (DESIGN-DOT 3.2, dot.header: "ALBUMS").
-        if (LocalUiStyle.current.isDot) {
-            DotHeading("Albums", Modifier.weight(1f))
-        } else {
-            Text("Albums", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { heading() })
-        }
-        if (showSort) {
-            var open by remember { mutableStateOf(false) }
-            Box {
-                TextButton(onClick = { open = true }, modifier = Modifier.semantics { contentDescription = "Sort albums, ${sort.label}" }) { Text(dotCase("Sort")) }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    for (option in AlbumSort.entries) {
-                        DropdownMenuItem(
-                            text = { Text(option.label) },
-                            onClick = {
-                                open = false
-                                onSort(option)
-                            },
-                            leadingIcon = { if (option == sort) Icon(Icons.Filled.Check, contentDescription = "Selected") else Spacer(Modifier.size(Spacing.icon)) },
-                        )
-                    }
-                }
-            }
-        }
-        if (onNewAlbum != null) {
-            ToolbarIconButton(ToolbarAction(AlbumText.NEW_ALBUM, Icons.Outlined.Add, onNewAlbum), modifier = Modifier.testTag(NEW_ALBUM_TAG))
-        }
-    }
-}
-
-/** The "+" beside Sort on the Library tab (the test tag of its button). */
-internal const val NEW_ALBUM_TAG = "library-new-album-btn"
