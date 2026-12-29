@@ -606,6 +606,14 @@ and the app's user agent), which ask both on every request. The package does not
 test's door to the fake service on 127.0.0.1 is opened for the site's host): that is the door's duty too. `ShareLinksTest` (7, in
 `cloudcore-jdk/`) holds all of this against the fake share service.
 
+**Forget (Stop using, a new destination) for a second host.** The host stops its own restore first and clears its own ledger rows of the
+destination (the step that can fail on a full device goes first), then calls `Repository.forgetKeys()`, which removes the secrets file and
+leaves the device key behind `wrap`, and `forgetLocal(phone)`, which removes, in this order, the library's saved list, the restore's queue
+(the hidden rows it names through `phone`, which must delete only a hidden row of the host's own, then the file), the caches (thumbnails,
+saved copies, what is open), the links and the share site, then the index journal and the state. Neither reads a key. A queue file that will
+not go is logged and the rest goes all the same: it is bound to this destination's stamp. `RepositoryForgetTest` holds the order and the
+names; the app's `CloudStores.forgetNow` and `clearLocal` are this sequence over `CloudSession.phoneRepository`.
+
 **A second host's restore** goes through `Repository.restore(parts)` (`backup/cloud/restore/RestoreJob.kt`), where `parts` is a
 `LibraryHost` (the network now, the phone's media library as a `PhoneSide`, the backup ledger). The job is the queue file
 (`cloud-restore.json` in `keep`, its format and stored names unchanged) and one engine run; scheduling, notices and any gate of the host's
@@ -1180,7 +1188,7 @@ a video plays from memory and from the sealed copies, and needs no free space to
 - **Sweeps.** A library visit (each `originals`) drops the copies of other stamps (another key or place: a Stop using cut short) and sweeps, on a
   thread of its own. App start sweeps each stamp's folder on its own: no key is at hand there, so none is known to be in use, and none removes
   another's (the store's first use no longer drops other stamps; a visit does).
-- **Stop using** and a new destination (`CloudCaches.forget`, from `CloudStores.clearLocal`) wipe `cache/cloud-media` and make every store of it
+- **Stop using** and a new destination (`Repository.forgetLocal`, from `CloudStores.clearLocal`) wipe `cache/cloud-media` and make every store of it
   keep and write nothing more: a video still playing whose lease closes after it would otherwise sweep and write the forgotten destination's
   index back. **Clear saved copies** (`clearSavedCopies`) empties every store, which keeps again from the next open.
 - **The cap** is the owner's choice for this phone: `savedCapBytes` in `files/cloud.json` (0, or a value not offered: 2 GB), read again at every
