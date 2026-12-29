@@ -1,7 +1,9 @@
 package com.markfoundry.gallery.ui.library
 
+import androidx.compose.ui.unit.Dp
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.ToolStatus
+import com.markfoundry.gallery.ui.theme.Spacing
 
 /** One part of what follows the last photo on the Photos tab (layout A). */
 enum class EndPart { MARKER, ALBUMS, COLLECTIONS, UTILITIES }
@@ -22,8 +24,9 @@ enum class AlbumButton { JUMP, ALL_ALBUMS }
 
 /**
  * The decisions of the Photos tab's end content (layout A, docs/PLAN.md section 11): after the last photo an end
- * marker, then Albums, Collections and a short Utilities part (Vault, Trash). A part is left out only where the old
- * Library tab left it out (no albums at all; an empty Collections row). The top-bar album button goes there ([jump]).
+ * marker, then Albums, Collections and a short Utilities part (Vault, Trash); in a bottom-up grid the same parts sit
+ * below the newest photos, as in iOS Photos. A part is left out only where the old Library tab left it out (no albums
+ * at all; an empty Collections row). The top-bar album button goes there ([albumsRow], [jump]).
  */
 object PhotosEnd {
     /** The Albums row shows this many tiles at most; See all opens every one. */
@@ -45,9 +48,9 @@ object PhotosEnd {
     }
 
     /**
-     * The parts in the order they show, top to bottom. The marker sits next to the photos: first in a top-down grid,
-     * last in a bottom-up one, where the end content is above the oldest photo; Albums always comes before the rest,
-     * so the album button lands on it.
+     * The parts in the order they show, top to bottom; Albums always comes first among the sections, so the album
+     * button lands on it. A top-down grid marks the end of the photos after the oldest one. A bottom-up grid has no
+     * marker: its newest photos end at the bottom of the screen and the sections follow, as in iOS Photos.
      */
     fun parts(albums: AlbumsShow?, collectionCards: Int, bottomUp: Boolean): List<EndPart> {
         val sections = buildList {
@@ -55,8 +58,20 @@ object PhotosEnd {
             if (collectionCards > 0) add(EndPart.COLLECTIONS)
             add(EndPart.UTILITIES)
         }
-        return if (bottomUp) sections + EndPart.MARKER else listOf(EndPart.MARKER) + sections
+        return if (bottomUp) sections else listOf(EndPart.MARKER) + sections
     }
+
+    /** The grid row the album button goes to: the end content, the grid's last line in both directions. */
+    fun albumsRow(rowCount: Int): Int = (rowCount - 1).coerceAtLeast(0)
+
+    /**
+     * The space above the parts. Bottom-up it is the bar's [clearance]: at the newest end the parts start at the bottom
+     * edge of the screen, none of them under the bar, and scrolling down brings them up.
+     */
+    fun topSpace(bottomUp: Boolean, clearance: Dp): Dp = if (bottomUp) maxOf(clearance, Spacing.m) else Spacing.m
+
+    /** How far into the end content the album button lands: the Albums heading at the top, the usual space above it. */
+    fun albumsOffset(bottomUp: Boolean, clearance: Dp): Dp = topSpace(bottomUp, clearance) - Spacing.m
 
     /**
      * The album button: with photos on screen ([grid]) it goes to the Albums after the last one; with none ([empty]: no

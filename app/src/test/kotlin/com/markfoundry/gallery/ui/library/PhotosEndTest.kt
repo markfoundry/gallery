@@ -1,10 +1,14 @@
 package com.markfoundry.gallery.ui.library
 
+import androidx.compose.ui.unit.dp
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.domain.Album
+import com.markfoundry.gallery.domain.Row
 import com.markfoundry.gallery.domain.SizeFormat
 import com.markfoundry.gallery.testItem
 import com.markfoundry.gallery.ui.albums.HIDDEN_ALBUMS_ROW
+import com.markfoundry.gallery.ui.components.RowsWithEnds
+import com.markfoundry.gallery.ui.theme.Spacing
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -28,18 +32,41 @@ class PhotosEndTest {
             listOf(EndPart.MARKER, EndPart.ALBUMS, EndPart.COLLECTIONS, EndPart.UTILITIES),
             PhotosEnd.parts(AlbumsShow.TILES, collectionCards = 4, bottomUp = false),
         )
-        // Bottom-up the end content sits above the oldest photo: the marker last, the Albums still first.
+        // Bottom-up the sections sit below the newest photos, as in iOS Photos: no marker, the Albums first.
         assertEquals(
-            listOf(EndPart.ALBUMS, EndPart.COLLECTIONS, EndPart.UTILITIES, EndPart.MARKER),
+            listOf(EndPart.ALBUMS, EndPart.COLLECTIONS, EndPart.UTILITIES),
             PhotosEnd.parts(AlbumsShow.TILES, collectionCards = 4, bottomUp = true),
         )
+    }
+
+    @Test
+    fun theAlbumButtonGoesToTheEndContentInBothDirections() {
+        // The end content is the grid's last line either way: after the oldest photo, or below the newest ones.
+        val base = listOf<Row>(Row.Tile(testItem(1)), Row.Tile(testItem(2)))
+        for (bottomUp in listOf(false, true)) {
+            val rows = RowsWithEnds(base, top = true, end = true, bottomUp = bottomUp)
+            assertEquals("bottomUp=$bottomUp", Row.End, rows[PhotosEnd.albumsRow(rows.size)])
+        }
+        assertEquals(0, PhotosEnd.albumsRow(0))
+    }
+
+    @Test
+    fun bottomUpTheSectionsStartBelowTheBarAndTheButtonLandsOnTheAlbumsHeading() {
+        val bar = 130.dp
+        // At the newest end the parts start at the screen's bottom edge: the space above them is the bar's clearance.
+        assertEquals(bar, PhotosEnd.topSpace(bottomUp = true, clearance = bar))
+        assertEquals(Spacing.m, PhotosEnd.topSpace(bottomUp = true, clearance = 0.dp))
+        assertEquals(Spacing.m, PhotosEnd.topSpace(bottomUp = false, clearance = bar))
+        // The album button skips that space, leaving the usual margin above the heading; top-down it lands on the marker.
+        assertEquals(bar - Spacing.m, PhotosEnd.albumsOffset(bottomUp = true, clearance = bar))
+        assertEquals(0.dp, PhotosEnd.albumsOffset(bottomUp = false, clearance = bar))
     }
 
     @Test
     fun partsWithNothingInThemAreLeftOutButUtilitiesAlwaysShow() {
         assertEquals(listOf(EndPart.MARKER, EndPart.UTILITIES), PhotosEnd.parts(null, collectionCards = 0, bottomUp = false))
         assertEquals(listOf(EndPart.MARKER, EndPart.ALBUMS, EndPart.UTILITIES), PhotosEnd.parts(AlbumsShow.ALL_HIDDEN, collectionCards = 0, bottomUp = false))
-        assertEquals(listOf(EndPart.COLLECTIONS, EndPart.UTILITIES, EndPart.MARKER), PhotosEnd.parts(null, collectionCards = 1, bottomUp = true))
+        assertEquals(listOf(EndPart.COLLECTIONS, EndPart.UTILITIES), PhotosEnd.parts(null, collectionCards = 1, bottomUp = true))
     }
 
     @Test
@@ -133,7 +160,15 @@ class PhotosEndTest {
         assertEquals(1, Regex("""keepsFarEnd = hasEnd,""").findAll(grid).count())
         // The button follows reduced motion; the scroller stays when let go at the far end.
         val tab = code("ui/library/PhotosTab.kt")
-        assertEquals(1, Regex("""jumpToAlbums\(grid, scrollBehavior, direction, motion\.reduced\)""").findAll(tab).count())
+        assertEquals(1, Regex("""jumpToAlbums\(grid, scrollBehavior, motion\.reduced, albumsOffsetPx\)""").findAll(tab).count())
+        assertEquals(1, Regex("""PhotosEnd\.albumsOffset\(bottomUp, clearance\)""").findAll(tab).count())
+        assertEquals(1, Regex("""grid\.scrollToItem\(target, offsetPx\)""").findAll(tab).count())
+        assertEquals(1, Regex("""grid\.animateScrollToItem\(target, offsetPx\)""").findAll(tab).count())
+        assertEquals(1, Regex("""val top = PhotosEnd\.topSpace\(bottomUp, LocalBarClearance\.current\)""").findAll(end).count())
+        assertEquals(1, Regex("""val target = PhotosEnd\.albumsRow\(info\.totalItemsCount\)""").findAll(tab).count())
+        // The tab tapped again goes to the newest photos the grid worked out, above the Albums (bottom-up).
+        assertEquals(1, Regex("""grid\.scrollToStart\(direction, reduced, JUMP_SCREENS, start\.newestEnd\(\)\)""").findAll(tab).count())
+        assertEquals(1, Regex("""start = start,""").findAll(tab).count())
         assertEquals(1, Regex("""PhotosEnd\.jump\(target, [^\n]*, reduced\)""").findAll(tab).count())
         assertEquals(1, Regex("""!GridOrder\.staysAtFarEnd\(dragFraction, latestDirection, latestKeepsFarEnd\)""").findAll(code("ui/components/FastScroller.kt")).count())
     }

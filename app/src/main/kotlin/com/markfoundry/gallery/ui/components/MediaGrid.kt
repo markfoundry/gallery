@@ -129,9 +129,10 @@ private const val PINNED_ALPHA = 0.94f
  * the item (by index) instead of starting a selection.
  *
  * [direction] (callers pass `settings.gridDirection`; Trash and lists that are not a timeline keep the default):
- * BOTTOM_UP lays [items] out reversed (see [GridOrder]), opens on the last row and stays pinned there while new photos
- * arrive or the banners above the bar change, puts [topContent] at that end next to the bar and [endContent] at the
- * far one (the top), and runs the scroller from the bottom. [onOpen] still gets an index into [items] either way;
+ * BOTTOM_UP lays [items] out reversed (see [GridOrder]), opens on its newest end at the bottom and stays pinned there
+ * while new photos arrive or the banners above the bar change, puts [topContent] at that end under the newest photos
+ * and [endContent] below both, past the newest end (as in iOS Photos), and runs the scroller from the bottom. [start]
+ * learns where that newest end is, for a caller that scrolls there itself. [onOpen] still gets an index into [items] either way;
  * [openInGridOrder] hands the viewer the order on screen. Changing [direction] keeps the photo in the middle of the view in view (cross-faded when it happens here,
  * restored by id when it happened while the screen was away). A new [startKey] (a new sort, a new search) sends the
  * grid to its start edge: the top, or the newest end at the bottom.
@@ -159,6 +160,7 @@ fun MediaGrid(
     startKey: Any? = null,
     tileSource: TileSource? = null,
     endContent: (@Composable () -> Unit)? = null,
+    start: GridStart? = null,
 ) {
     val tokens = LocalLookTokens.current
     val motion = LocalMotion.current
@@ -195,7 +197,7 @@ fun MediaGrid(
         }
     }
     val base = sectionRows ?: traced("GridRows.rows") { sections.rows(grouping) }
-    // Top content sits at the start edge, so a bottom-up grid has it last, next to the bar; end content at the far edge.
+    // Top content sits at the start edge, so a bottom-up grid has it after the newest photos; end content comes last either way.
     val hasTop = topContent != null
     val hasEnd = endContent != null
     val rows = remember(base, hasTop, hasEnd, bottomUp) { if (hasTop || hasEnd) RowsWithEnds(base, hasTop, hasEnd, bottomUp) else base }
@@ -216,7 +218,8 @@ fun MediaGrid(
     val style = tokens.headerStyle
     val headerPx = remember(style, density, typography) { HeaderMetrics.heightPx(style, density, typography) }
     val headerReveal = rememberHeaderReveal() // Dot: headers ripple in once per grid, never while scrolling (7.D1)
-    var topPx by remember { mutableIntStateOf(0) }
+    // Kept while the screen is away like the end content's, so coming back puts a bottom-up grid's newest end where it was.
+    var topPx by rememberSaveable { mutableIntStateOf(0) }
     // Unknown (-1) until the end content is first laid out: the grid's height stands in, so a scroll to the far end
     // (the fast scroller's) brings it on screen, where it is measured. Kept while the screen is away, so coming back
     // builds the geometry once, with the height it had.
@@ -398,7 +401,7 @@ fun MediaGrid(
                 if (index >= 0 && (planned == null || planned == GridPlan.End)) {
                     val row = geometry.rowOfItem(index)
                     val scroll = if (planned == GridPlan.End) {
-                        geometry.maxScroll(viewportPx)
+                        GridOrder.startScroll(geometry, viewportPx, GridDirection.BOTTOM_UP)
                     } else {
                         geometry.scrollOf(state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset)
                     }
@@ -410,13 +413,16 @@ fun MediaGrid(
             }
             placement.lastGeometry = geometry
             placement.lastViewport = viewportPx
+            start?.find = { if (bottomUp) GridOrder.newestEnd(geometry, viewportPx) else null }
             placement.live = true
             when (val p = plan) {
                 null -> Unit
                 is GridPlan.To -> state.requestScrollToItem(p.target.row, p.target.offset)
                 GridPlan.Start, GridPlan.End -> if (rows.isNotEmpty()) {
+                    // A bottom-up grid with end content stops above it; without, the lazy grid stops at its last row.
+                    val newest = if (bottomUp) GridOrder.newestEnd(geometry, viewportPx) else null
                     val row = if (p == GridPlan.End) rows.lastIndex else GridOrder.startRow(rows.size, shownDirection)
-                    state.requestScrollToItem(row, 0)
+                    if (newest != null) state.requestScrollToItem(newest.row, newest.offset) else state.requestScrollToItem(row, 0)
                 }
             }
         }
@@ -672,18 +678,20 @@ internal class GridRows(val items: List<MediaItem>, private val date: ((MediaIte
 }
 
 /**
- * [rows] with [Row.Top] ([top]) in front and [Row.End] ([end]) after them, or for [bottomUp] the other way round (the
- * top content next to the bar at the bottom, the end content at the far edge), without copying a 50,000-row list.
+ * [rows] with [Row.Top] ([top]) in front and [Row.End] ([end]) after them, or for [bottomUp] both after them (the top
+ * content under the newest photos at the bottom, the end content below it), without copying a 50,000-row list.
  */
 internal class RowsWithEnds(private val rows: List<Row>, top: Boolean, end: Boolean, bottomUp: Boolean) : AbstractList<Row>(), RandomAccess {
-    private val first: Row? = if (bottomUp) Row.End.takeIf { end } else Row.Top.takeIf { top }
-    private val last: Row? = if (bottomUp) Row.Top.takeIf { top } else Row.End.takeIf { end }
-    private val shift = if (first != null) 1 else 0
-    override val size: Int = rows.size + shift + if (last != null) 1 else 0
+    private val shift = if (top && !bottomUp) 1 else 0
+    private val tail: List<Row> = buildList {
+        if (top && bottomUp) add(Row.Top)
+        if (end) add(Row.End)
+    }
+    override val size: Int = rows.size + shift + tail.size
     override fun get(index: Int): Row = when {
-        index == 0 && first != null -> first
-        index == size - 1 && last != null -> last
-        else -> rows[index - shift]
+        index < shift -> Row.Top
+        index - shift < rows.size -> rows[index - shift]
+        else -> tail[index - shift - rows.size]
     }
 }
 

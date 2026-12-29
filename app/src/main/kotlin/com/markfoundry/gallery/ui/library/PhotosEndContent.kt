@@ -43,6 +43,7 @@ import com.markfoundry.gallery.ui.albums.HiddenAlbumsRow
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
 import com.markfoundry.gallery.ui.albums.itemMotion
 import com.markfoundry.gallery.ui.albums.rememberVaultSetUp
+import com.markfoundry.gallery.ui.components.LocalBarClearance
 import com.markfoundry.gallery.ui.components.SegmentedListItem
 import com.markfoundry.gallery.ui.components.Tool
 import com.markfoundry.gallery.ui.components.ToolGroup
@@ -67,8 +68,10 @@ internal const val SEE_ALL = "See all"
 /**
  * What follows the last photo on the Photos tab (layout A, [PhotosEnd]): the end marker, Albums (a row of the first
  * albums with See all), Collections and a short Utilities part (Vault, Trash). The grid composes this line only when
- * it lays it out (scrolled to, or the album button), so nothing here is read or counted before. A long press on an
- * album asks the tab for its options sheet ([onOptions]); the sheet lives with the tab, not in this lazy line.
+ * it lays it out (scrolled to, or the album button; [bottomUp], at once, as its top is under the bar), so nothing here
+ * is read or counted before. Bottom-up it starts below the bar's clearance, so at the newest end nothing of it shows
+ * under the bar and scrolling down brings the Albums up from the bottom edge. A long press on an album asks the tab
+ * for its options sheet ([onOptions]); the sheet lives with the tab, not in this lazy line.
  */
 @Composable
 internal fun PhotosEndContent(
@@ -94,7 +97,8 @@ internal fun PhotosEndContent(
     val vaultSetUp = rememberVaultSetUp()
     val shows = PhotosEnd.albums(loading = folders.isEmpty() && !all.isNullOrEmpty(), visible = arranged.visible.size, hidden = arranged.hidden.size)
 
-    Column(Modifier.fillMaxWidth().padding(vertical = Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.l)) {
+    val top = PhotosEnd.topSpace(bottomUp, LocalBarClearance.current)
+    Column(Modifier.fillMaxWidth().padding(top = top, bottom = Spacing.m), verticalArrangement = Arrangement.spacedBy(Spacing.l)) {
         for (part in PhotosEnd.parts(shows, cards.size, bottomUp)) {
             when (part) {
                 EndPart.MARKER -> EndMarker()

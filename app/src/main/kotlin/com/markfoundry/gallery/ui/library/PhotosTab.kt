@@ -40,7 +40,7 @@ import com.markfoundry.gallery.domain.CollectionKind
 import com.markfoundry.gallery.ui.albums.AlbumOptionsHost
 import com.markfoundry.gallery.ui.albums.ShowOrganizeNotices
 import com.markfoundry.gallery.ui.albums.rememberAlbumNotify
-import com.markfoundry.gallery.ui.components.GridOrder
+import com.markfoundry.gallery.ui.components.GridStart
 import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.ToolbarAction
 import com.markfoundry.gallery.ui.components.ToolbarIconButton
@@ -116,9 +116,10 @@ private const val JUMP_SCREENS = 2
  * and in a long press on any header, written through [onSettings]. Tapping the Photos tab again scrolls to the top.
  * [topContent] goes above the first section (the partial-access banner, the memory strip). After the last photo come
  * the Albums, Collections and a short Utilities part ([PhotosEndContent], layout A); the album button in the top bar
- * goes straight there. With `gridDirection` bottom to top, all of that mirrors: newest at the bottom where the grid
- * opens, [topContent] at that end next to the bar, the Albums at the far end (the top), and the tab tapped again goes
- * back down there. [onOpenAlbum], [onOpenCollection] and [onOpenRoute] open what those parts lead to.
+ * goes straight there. With `gridDirection` bottom to top the timeline mirrors, as in iOS Photos: newest at the bottom
+ * where the grid opens, [topContent] under them, and the Albums below that, just past the bottom edge, so scrolling on
+ * down from the newest photos reaches them; the tab tapped again goes back to the newest photos, not the Albums.
+ * [onOpenAlbum], [onOpenCollection] and [onOpenRoute] open what those parts lead to.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -142,6 +143,7 @@ fun PhotosTab(
     val shown = rememberTimeline(all.orEmpty(), settings)
     val selection = rememberSelectionState()
     val grid = rememberLazyGridState()
+    val start = remember { GridStart() }
     val snackbar = remember { SnackbarHostState() }
     val snackbars = rememberTrashUndo(snackbar, actions, allState)
     val direction = settings.gridDirection
@@ -216,7 +218,7 @@ fun PhotosTab(
             if (bottomUp) scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
         }
     }
-    OnTabReselected(Route.PHOTOS) { scrollToStartEdge(grid, scrollBehavior, direction, motion.reduced) }
+    OnTabReselected(Route.PHOTOS) { scrollToStartEdge(grid, scrollBehavior, direction, motion.reduced, start) }
 
     // Layout A: a long press on an album after the last photo opens its options here, with the tab's snackbars.
     val haptics = LocalHaptics.current
@@ -238,6 +240,7 @@ fun PhotosTab(
     // The grid draws under the floating bar (design 2.7, 6.2): its last row clears the bar by the host's clearance,
     // and the shell leaves this route unpadded (Route.PHOTOS in padsItsOwnBottom).
     val clearance = LocalBarClearance.current
+    val albumsOffsetPx = with(LocalDensity.current) { PhotosEnd.albumsOffset(bottomUp, clearance).roundToPx() }
     val tileActions = remember(actions, snackbars, settings.stripLocationOnShare) {
         TileActions(
             share = { actions.share(listOf(it), settings.stripLocationOnShare) },
@@ -280,7 +283,7 @@ fun PhotosTab(
                     title = { TabTitle("Photos") },
                     actions = {
                         when (PhotosEnd.albumButton(grid = content == Content.GRID, empty = content == Content.EMPTY)) {
-                            AlbumButton.JUMP -> ToolbarIconButton(ToolbarAction(ALBUMS_BUTTON, Icons.Outlined.PhotoAlbum, { scope.launch { jumpToAlbums(grid, scrollBehavior, direction, motion.reduced) } }))
+                            AlbumButton.JUMP -> ToolbarIconButton(ToolbarAction(ALBUMS_BUTTON, Icons.Outlined.PhotoAlbum, { scope.launch { jumpToAlbums(grid, scrollBehavior, motion.reduced, albumsOffsetPx) } }))
                             AlbumButton.ALL_ALBUMS -> ToolbarIconButton(ToolbarAction(ALBUMS_BUTTON, Icons.Outlined.PhotoAlbum, { onOpenRoute(Route.ALL_ALBUMS) }))
                             null -> Unit
                         }
@@ -348,6 +351,7 @@ fun PhotosTab(
                         direction = direction,
                         startKey = order,
                         endContent = endContent,
+                        start = start,
                     )
                 }
             }
@@ -378,36 +382,37 @@ fun PhotosTab(
 internal const val ALBUMS_BUTTON = "Albums"
 
 /**
- * The album button (layout A): to the Albums after the last photo ([GridOrder.farRow]), by [PhotosEnd.jump]: from far
- * away a jump, close by an animated scroll. The large title collapses on the way, as it would scrolling there.
+ * The album button (layout A): to the Albums ([PhotosEnd.albumsRow], [offsetPx] in: past a bottom-up grid's space above
+ * them), by [PhotosEnd.jump]: from far away a jump, close by an animated scroll. The large title collapses on the way,
+ * as it would scrolling there.
  */
 @OptIn(ExperimentalMaterial3Api::class)
-private suspend fun jumpToAlbums(grid: LazyGridState, bar: TopAppBarScrollBehavior, direction: GridDirection, reduced: Boolean) {
+private suspend fun jumpToAlbums(grid: LazyGridState, bar: TopAppBarScrollBehavior, reduced: Boolean, offsetPx: Int) {
     val info = grid.layoutInfo
     if (info.totalItemsCount == 0) return
-    val target = GridOrder.farRow(info.totalItemsCount, direction)
+    val target = PhotosEnd.albumsRow(info.totalItemsCount)
     val shown = info.visibleItemsInfo
     val step = PhotosEnd.jump(target, shown.firstOrNull()?.index ?: 0, shown.lastOrNull()?.index ?: 0, shown.size, reduced)
     val to = bar.state.heightOffsetLimit
     if (step == JumpStep.JUMP) {
-        grid.scrollToItem(target)
+        grid.scrollToItem(target, offsetPx)
         bar.state.heightOffset = to
     } else {
-        grid.animateScrollToItem(target)
+        grid.animateScrollToItem(target, offsetPx)
         animate(bar.state.heightOffset, to) { v, _ -> bar.state.heightOffset = v }
     }
 }
 
 /**
  * Design 4.4: the selected tab tapped again scrolls to the start: the top, or a bottom-up grid's newest end at the
- * bottom; already there it does nothing. From further than [JUMP_SCREENS] screens it jumps there first (counted in
+ * bottom ([start]: above the Albums); already there it does nothing. From further than [JUMP_SCREENS] screens it jumps there first (counted in
  * what is on screen now, so it is the same at every density); reduced motion jumps straight there. The large title
  * expands only at the top (expanded, the bar is transparent); at a bottom-up grid's end, with photos under it, it
  * collapses.
  */
 @OptIn(ExperimentalMaterial3Api::class)
-private suspend fun scrollToStartEdge(grid: LazyGridState, bar: TopAppBarScrollBehavior, direction: GridDirection, reduced: Boolean) {
-    if (!grid.scrollToStart(direction, reduced, JUMP_SCREENS)) return
+private suspend fun scrollToStartEdge(grid: LazyGridState, bar: TopAppBarScrollBehavior, direction: GridDirection, reduced: Boolean, start: GridStart) {
+    if (!grid.scrollToStart(direction, reduced, JUMP_SCREENS, start.newestEnd())) return
     val to = if (direction == GridDirection.BOTTOM_UP) bar.state.heightOffsetLimit else 0f
     if (reduced) bar.state.heightOffset = to else animate(bar.state.heightOffset, to) { v, _ -> bar.state.heightOffset = v }
 }
