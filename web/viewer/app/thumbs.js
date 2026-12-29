@@ -1,4 +1,4 @@
-// Thumbnails as object URLs, loaded six at a time and kept (up to a number) so scrolling back is free. Nothing is stored on disk:
+// Thumbnails as object URLs, loaded six at a time and kept (up to a number) so scrolling back is free. No file is written to disk:
 // the URLs are in memory and are revoked when they are let go.
 
 import { makeLoader } from './loader.js';

@@ -1,5 +1,5 @@
 // The two pages' own code run under node on a small fake page, against the fake bucket and fake service: share mode (both tiers, the
-// grid, the lightbox, Download, the gone sentence) and library mode (sign in, the list, private tiles, Lock). Nothing here proves how
+// grid, the lightbox, Download, the gone sentence) and library mode (sign in, the list, private tiles, Lock). None of this proves how
 // a real browser draws it; it proves the wiring: what is asked, what is shown in words, what is kept, and what is let go.
 
 import assert from 'node:assert/strict';

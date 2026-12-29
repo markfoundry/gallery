@@ -3,7 +3,7 @@
 A browser reader for a cloud backup's sealed bucket (`docs/CLOUD_BACKUP.md`, sections 1 to 5 and 13) and for share links
 (`docs/WEB_SHARING.md`), written as plain ES modules with no dependency and no build step: the folder is served as it is. `lib/` is the
 core (parsing, decryption, signing, the index, the share link and manifest, presigned reads); `app/`, `index.html` (share mode),
-`library.html` (the owner's library), `sw.js` and `assets/viewer.css` are the screens and the service worker. Nothing in `lib/` touches
+`library.html` (the owner's library), `sw.js` and `assets/viewer.css` are the screens and the service worker. No file in `lib/` touches
 the DOM, so it runs in a page, in a service worker and under node.
 
 It only reads. It never writes to the bucket, and it keeps no secret anywhere but in memory: no storage of any kind, no cookie,

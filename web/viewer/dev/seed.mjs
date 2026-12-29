@@ -1,7 +1,7 @@
 // Everything the local dev server serves, made at start-up from nothing but this machine: a library of synthetic pictures (a small
 // pure-node PNG writer, numbered so the order and the virtual list can be seen), a few files that exercise the type list, a short real
 // video when `ffmpeg` is installed, optional files of your own (`--media`), the sealed repository around them (made with the tests' own
-// independent writer), and the two kinds of share link. Nothing leaves this machine, and every key is made at run time.
+// independent writer), and the two kinds of share link. No byte leaves this machine, and every key is made at run time.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';

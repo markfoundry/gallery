@@ -45,7 +45,7 @@ export function start(root, here, config, win) {
   const hints = h('div', { class: 'hints' },
     h('p', {}, 'Make a read-only application key that is limited to this one bucket, and use that here, not your main key.'),
     h('p', {}, config ? `This page can only talk to ${config.host}. The address must be that host, or the browser will block it.` : 'This page can only talk to the bucket host it was set up for. The address must be that host, or the browser will block it.'),
-    h('p', {}, 'Nothing you type is saved. It stays in this tab until you close it or press Lock. Do not use this on a computer you do not trust.'));
+    h('p', {}, 'What you type is not saved anywhere. It stays in this tab until you close it or press Lock. Do not use this on a computer you do not trust.'));
   const intro = h('header', { class: 'top' }, h('p', { class: 'eyebrow' }, 'Your library'), h('h1', { class: 'title' }, 'Open your backup'));
   const showForm = () => fill(root, intro, form, hints);
   if (config && endpointHost(config.host)) {

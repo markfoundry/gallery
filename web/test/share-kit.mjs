@@ -1,6 +1,6 @@
 // A whole share, made the way the app makes one, for the tests: originals and thumbnails sealed on node:crypto, a manifest sealed with
 // its own S, presigned addresses signed independently of the viewer's code, a fake bucket that verifies them, and (tier 2) a fake
-// share service. Nothing here opens a socket; `world.fetch` answers for the viewer, the bucket and the service. Keys are made at run time.
+// share service. No socket is opened here; `world.fetch` answers for the viewer, the bucket and the service. Keys are made at run time.
 
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 
