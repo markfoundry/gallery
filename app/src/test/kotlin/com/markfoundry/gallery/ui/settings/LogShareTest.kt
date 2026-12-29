@@ -91,4 +91,11 @@ class LogShareTest {
         assertTrue(source.contains("Intent.FLAG_GRANT_READ_URI_PERMISSION"))
         assertTrue(source.contains("Intent.ACTION_SEND"))
     }
+
+    @Test
+    fun theClearButtonClearsThroughLogShareSoTheCopiesGoToo() {
+        val row = File("src/main/kotlin/com/markfoundry/gallery/ui/settings/LogFileRow.kt").readText()
+        assertTrue(row.contains("LogShare.clear(context)"))
+        assertFalse("the log alone would leave the copies in the cache", row.contains("LogFile.clear()"))
+    }
 }

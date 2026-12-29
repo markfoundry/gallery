@@ -202,4 +202,12 @@ class MemoryPolicyTest {
         val m = MemoryPolicy.parseMeminfo("MemTotal: 1000 kB\nMemAvailable: 500 kB")!!
         assertEquals(0L, m.swapTotalBytes)
     }
+
+    @Test
+    fun theLogLineIsGivenTheTrimLevelTheLastReadingWasJudgedWith() {
+        val perf = java.io.File("src/main/kotlin/com/markfoundry/gallery/perf/Perf.kt").readText()
+        assertTrue(perf.contains("MemoryPolicy.describe(it, memory.lastTrim)"))
+        val guard = java.io.File("src/main/kotlin/com/markfoundry/gallery/perf/MemoryGuard.kt").readText()
+        assertTrue(guard.contains("lastTrim = trim"))
+    }
 }
