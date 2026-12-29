@@ -77,6 +77,21 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(try CloudState(store: store, stamp: CloudKeys(master: master).stamp(targetId: "cloud:s3.example.invalid/b/phone/")).openUploads.isEmpty)
     }
 
+    /// A private item's entry says so, in the index and in its object's own block, so the readers blur it.
+    func testAPrivateItemsEntryIsMarkedPrivate() throws {
+        let plain = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        let hidden = PhotoItem(key: "iPhone/IMG_2.jpg#bb", name: "IMG_2.jpg", mime: "image/jpeg", takenMs: 1, addedMs: 1_700_000_000_000, modifiedMs: 0, width: 1, height: 1,
+                               version: "1", privateFolder: true)
+        source.list.append(hidden)
+        source.data[hidden.key] = [UInt8](repeating: 3, count: 4000)
+        _ = try engine().run()
+        let entries = try indexed()
+        XCTAssertEqual(entries.first { $0.id == id(plain) }?.privateFolder, false)
+        XCTAssertEqual(entries.first { $0.id == id(hidden) }?.privateFolder, true)
+        let block = try CloudFormat.openMeta(master, id: Bytes.fromHex(id(hidden))!, headerAndMeta: bucket.objects["o/" + id(hidden)]![...])
+        XCTAssertEqual(CloudEntry.fromJson(String(decoding: block, as: UTF8.self))?.privateFolder, true)
+    }
+
     func testASecondRunUploadsNothingAndAFavouriteIsNoChange() throws {
         source.add("iPhone/IMG_1.jpg#aa", size: 5000)
         source.add("iPhone/IMG_2.jpg#bb", size: 6000)

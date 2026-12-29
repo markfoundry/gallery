@@ -209,7 +209,7 @@ public final class BackupEngine {
         let hexId = Bytes.hex(id)
         var entry = CloudEntry(
             id: hexId, name: item.name, folder: "iPhone/", mime: item.mime, size: file.size, modifiedMs: item.modifiedMs, takenMs: item.takenMs, width: item.width,
-            height: item.height, privateFolder: false, sha256: nil, thumbnail: false, atMs: clock.nowMs()
+            height: item.height, privateFolder: item.privateFolder, sha256: nil, thumbnail: false, atMs: clock.nowMs()
         )
         let row = LedgerRow(key: item.key, id: hexId, size: file.size, version: item.version)
         if try alreadyHas(id, size: file.size, modifiedMs: item.modifiedMs, listing: listing) {

@@ -65,8 +65,12 @@ public struct PhotoItem: Equatable, Sendable {
     public let width: Int32
     public let height: Int32
     public let version: String
+    /// The entry's `p`: shown blurred by the readers (on the iPhone, a hidden photo backed up because the user asked for hidden ones).
+    public let privateFolder: Bool
 
-    public init(key: String, name: String, mime: String, takenMs: Int64, addedMs: Int64, modifiedMs: Int64, width: Int32, height: Int32, version: String) {
+    public init(
+        key: String, name: String, mime: String, takenMs: Int64, addedMs: Int64, modifiedMs: Int64, width: Int32, height: Int32, version: String, privateFolder: Bool = false
+    ) {
         self.key = key
         self.name = name
         self.mime = mime
@@ -76,6 +80,7 @@ public struct PhotoItem: Equatable, Sendable {
         self.width = width
         self.height = height
         self.version = version
+        self.privateFolder = privateFolder
     }
 }
 
