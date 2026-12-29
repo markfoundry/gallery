@@ -12,6 +12,7 @@ pub mod links;
 pub mod list;
 pub mod org_json;
 pub mod registrar;
+pub mod session;
 pub mod site;
 
 /// Test stand-ins of the share half (the list's seal, a share service door).
