@@ -13,7 +13,8 @@ import org.junit.Test
  */
 class NoPersonalNameTest {
     private val repo = File("..").canonicalFile
-    private val skipDirs = setOf(".git", "build", ".gradle", ".idea", "tmp", "node_modules")
+    // `.build` is SwiftPM's output (ignored by git): `swift test` writes this machine's paths into it.
+    private val skipDirs = setOf(".git", "build", ".build", ".gradle", ".idea", "tmp", "node_modules")
     private val textExtensions = setOf("kt", "kts", "java", "xml", "md", "txt", "properties", "sh", "py", "yml", "yaml", "json", "html", "pro", "gradle", "css", "svg")
     private val names = Regex("(?i)\\b(" + "priy" + "anshu|" + "gar" + "g|" + "priy" + "ans-hu)\\b")
 
