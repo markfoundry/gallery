@@ -78,6 +78,8 @@ public final class IndexWriter {
     private var known: Set<String>?
     /// The number each segment seen in this run carries (nil: it does not open or has no header), by its name under `x/`.
     private var seen: [String: Int32?] = [:]
+    /// The bytes of each segment read in this run, by its name under `x/`: a segment is never written over, so a read again fetches only the new ones.
+    private var fetched: [String: [UInt8]?] = [:]
 
     public init(bucket: Bucket, keys: CloudKeys, journal: CloudJournal, state: CloudState, random: @escaping () throws -> [UInt8] = { try Crypto.random(16) }) throws {
         self.bucket = bucket
@@ -113,8 +115,23 @@ public final class IndexWriter {
     public func read() throws -> IndexRead {
         var master = keys.masterCopy()
         defer { Bytes.wipe(&master) }
-        let listed = try bucket.list("x/").map { o in IndexRead.Listed(name: String(o.key.dropFirst(2))) { [bucket] in try bucket.get(o.key) } }
+        let listed = try bucket.list("x/").map { o in
+            IndexRead.Listed(name: String(o.key.dropFirst(2))) { [self] in
+                if let known = fetched[o.key] { return known }
+                let bytes = try bucket.get(o.key)
+                fetched[o.key] = .some(bytes)
+                return bytes
+            }
+        }
         return try IndexRead.read(listed, master: master)
+    }
+
+    /// Takes the entries [leave] picks out of the journal before they are uploaded.
+    public func drop(where leave: (CloudEntry) -> Bool) throws {
+        let kept = pending.filter { !leave($0) }
+        guard kept.count < pending.count else { return }
+        pending = kept
+        try journal.rewrite(pending)
     }
 
     /**

@@ -274,6 +274,42 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(at("LIST x/")), try XCTUnwrap(at("PUT t/" + id(b))))
     }
 
+    /// Another device deletes an item while this run sends it again (a loss repair): the new segments are read before the journal goes up, so the run's
+    /// later entry does not undo the deletion; the other file's entry goes up as usual.
+    func testADeleteOnAnotherDeviceDuringTheRunIsReadBeforeTheSegmentGoesUp() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        let b = source.add("iPhone/IMG_2.jpg#bb", size: 6000)
+        let first = try XCTUnwrap(try read().shown(id(a))).atMs
+        bucket.objects["o/" + id(a)] = nil
+        clock.now += week
+        bucket.fail = { [unowned self] line in
+            if line == "PUT o/" + id(a), bucket.objects.keys.filter({ $0.hasPrefix("x/") }).count == 1 {
+                try? putSegment(seq: 2, [tombstone(id(a), at: first + 1, pa: first + 30 * day)])
+            }
+            return nil
+        }
+        let r = try engine().run()
+        XCTAssertEqual(r.uploaded, 2, "both objects were sent")
+        let view = try read()
+        XCTAssertEqual(view.held(at: clock.now).map(\.id), [id(a)], "still deleted: its new entry was left out")
+        XCTAssertEqual(view.live.map(\.id), [id(b)])
+        XCTAssertEqual(try ledger().removed(target)[a.key]?.row.id, id(a), "and its row follows")
+        XCTAssertEqual(try ledger().rows(target)[b.key]?.id, id(b))
+    }
+
+    func testAReadAgainFetchesOnlyTheNewSegments() throws {
+        try putSegment(seq: 1, [])
+        let keys = CloudKeys(master: master)
+        let state = try CloudState(store: store, stamp: stamp)
+        let index = try IndexWriter(bucket: bucket, keys: keys, journal: CloudJournal(store: store, keys: keys, stamp: stamp), state: state)
+        _ = try index.read()
+        try putSegment(seq: 2, [tombstone(String(repeating: "c", count: 64), at: 5, pa: 5)])
+        world.log.removeAll()
+        XCTAssertEqual(try index.read().deleted.count, 1)
+        XCTAssertEqual(world.log.filter { $0.hasPrefix("GET x/") }.count, 1)
+    }
+
     func testAWeeklyCheckThatCouldNotAskTheBucketIsNoReadOfTheIndex() throws {
         source.add("iPhone/IMG_1.jpg#aa", size: 5000)
         _ = try engine(marker: 2).run()

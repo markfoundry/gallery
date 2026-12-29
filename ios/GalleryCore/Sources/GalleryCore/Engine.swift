@@ -114,7 +114,7 @@ public final class BackupEngine {
         } catch {
             guard let end = CloudErrors.endsTheRun(error) else { throw error }
             if let f = end as? CloudFailure { result.ended = f.why } else { result.stopped = true }
-            try? index.flush()
+            _ = try? flush(nil)
         }
         result.lost = lost.count
         result.damaged = damaged
@@ -153,7 +153,7 @@ public final class BackupEngine {
             } catch {
                 if let end = CloudErrors.endsTheRun(error) { throw end }
             }
-            try index.flush()
+            try flush(nil)
         }
         let rows = ledger.rows(target)
         var listing: [String: Int64]?
@@ -222,10 +222,26 @@ public final class BackupEngine {
                 throw end
             }
             done += 1
-            if done % Self.flushEvery == 0 { try index.flush() }
+            if done % Self.flushEvery == 0 { view = try flush(items) ?? view }
         }
-        try index.flush()
+        try flush(items)
         try ledger.compactIfLong()
+    }
+
+    /**
+     * Uploads the journal after reading the segments new since the last read (docs/CLOUD_DELETE.md section 5.3): an entry whose id a tombstone now decides (deleted
+     * on another device during the run, or since a kill left it in the journal) is left out, unless "Back up again" sent it, and with [items] the ledger follows
+     * that view. Nothing to upload reads nothing. Answers the view read.
+     */
+    @discardableResult
+    private func flush(_ items: [PhotoItem]?) throws -> IndexRead? {
+        guard index.pendingCount > 0 else { return nil }
+        let fresh = try index.read()
+        let again = Set(ledger.removed(target).values.filter(\.again).map(\.row.id))
+        try index.drop { fresh.deleted[$0.id] != nil && !again.contains($0.id) }
+        if let items { try settle(fresh, items) }
+        try index.flush()
+        return fresh
     }
 
     private struct Plan {
