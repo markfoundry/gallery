@@ -68,6 +68,7 @@ object SettingsIndex {
             g("Blurred folders", c.privateFolders),
             g(null, r.blurInViewer),
             g("App switcher", r.hideRecentsPreview),
+            g("Log file", r.keepLogFile, c.logFile),
         ),
         Page.SMART_SEARCH to listOf(
             g(null, c.smartAbout),

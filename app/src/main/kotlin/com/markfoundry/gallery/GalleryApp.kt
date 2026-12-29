@@ -12,8 +12,10 @@ import com.markfoundry.gallery.backup.cloud.restore.RestoreWiring
 import com.markfoundry.gallery.domain.DatePatterns
 import com.markfoundry.gallery.icon.AppIconSwitcher
 import com.markfoundry.gallery.log.Log
+import com.markfoundry.gallery.log.LogFile
 import com.markfoundry.gallery.perf.MemoryPolicy
 import com.markfoundry.gallery.perf.Perf
+import com.markfoundry.gallery.settings.SettingsStore
 import com.markfoundry.gallery.ui.cloudlib.ForegroundSweep
 import com.markfoundry.gallery.ui.cloudlib.workerRestoreList
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
@@ -25,6 +27,8 @@ class GalleryApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         // Debug and verbose log lines, and whole stack traces, exist only in a debuggable build (log/Log.kt).
         Log.debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        // The log file (log/LogFile): a thread of its own writes it, and the saved "Keep a log file" choice is read there, not here.
+        LogFile.install(this) { SettingsStore(this).flow.value.keepLogFile }
         // Dates and times follow the phone's own order for its language and region (domain/DatePatterns.kt).
         DatePatterns.resolver = DatePatterns.Resolver { skeleton, locale -> DateFormat.getBestDateTimePattern(locale, skeleton) }
         Perf.init(this)

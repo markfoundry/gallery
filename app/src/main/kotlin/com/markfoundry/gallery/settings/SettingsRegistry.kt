@@ -598,6 +598,15 @@ object SettingsRegistry {
         { it.blurInViewer }, { s, v -> s.copy(blurInViewer = v) },
     )
 
+    // The log file (12-29): what the app did, kept on this phone for whoever has to find out why a long backup stopped.
+    val keepLogFile = ToggleSetting(
+        "keepLogFile", "Keep a log file",
+        "What ${AppInfo.NAME} did, as counts and reasons, never file or place names. It stays on this phone and keeps the last 2 MB",
+        Page.PRIVACY, false,
+        listOf("log", "logs", "log file", "diagnostics", "debug", "support", "troubleshoot", "report", "history", "privacy"),
+        { it.keepLogFile }, { s, v -> s.copy(keepLogFile = v) },
+    )
+
     // Smart search (owner request 12-25). The switch is the consent: nothing is indexed and no model is loaded while it
     // is off. The two indexing switches only mean something once it is on.
     private val unlessSmartOn: (AppSettings, Env) -> Availability = { s, _ ->
@@ -709,6 +718,7 @@ object SettingsRegistry {
         hideRecentsPreview, blurInViewer,
         liveTextEnabled, liveTextIndex, liveTextCharging,
         appIcon,
+        keepLogFile,
     )
 
     object Cards {
@@ -824,12 +834,18 @@ object SettingsRegistry {
             "liveTextModel", "Model files", "Download the 16 MB of model files Live Text reads with", Page.LIVE_TEXT,
             listOf("model", "files", "download", "ocr", "onnx", "live text", "15 mb", "install"),
         )
+        // The log file's two buttons (12-29): the switch above them is a setting.
+        val logFile = CardEntry(
+            "logFile", "Share or clear the log", "Send the log file to someone, or delete it from this phone", Page.PRIVACY,
+            listOf("log", "logs", "log file", "share", "send", "clear", "delete", "support", "diagnostics"), simple = false,
+        )
         val all = listOf(
             lookLink, trashFirst, openTrash, freeUpSpace, mediaManagement, internetUse, allowDownloads, downloadOnMobile, downloadedModels, permissions, onDevice,
             clearRecentSearches, backup, resetAll, about, takeTour, licences, licenceTexts, rebuildIndex,
             smartAbout, smartModels, smartIndex,
             privateFolders,
             liveTextAbout, liveTextIndexCard, liveTextModel,
+            logFile,
         )
     }
 
