@@ -20,7 +20,7 @@ object ShareStores {
      * The app's doors to the share service: for each operation a new gateway with the saved site's own policy ([SharePolicy.forSite]: https, port
      * 443, exactly that host), the real transport, and the consent and the token [ShareLinks] reads from the sealed site for every request.
      */
-    val doors = ShareDoors { host, consent, token -> host.let(SharePolicy::forSite)?.let { ShareGateway(it, JdkTransport(), consent, token, USER_AGENT) } }
+    val doors = ShareDoors { host, consent, token -> SharePolicy.forSite(host)?.let { ShareGateway(it, JdkTransport(), consent, token, USER_AGENT) } }
 
     /** The links of the destination set up now. Cheap to make; each of its calls reads the saved files: off the main thread. */
     fun links(context: Context): ShareLinks = CloudSession.phoneRepository(context).links(doors)

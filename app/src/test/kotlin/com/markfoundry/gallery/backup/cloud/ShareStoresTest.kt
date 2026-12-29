@@ -94,6 +94,7 @@ class ShareStoresTest {
         CoreKit.watchedRepository(Host(keep, tmp.newFolder(), phoneKey, CloudSession.doors(consent), consent, AppLog), { CloudSession.destinationOf(off) }, loads)
             .links(ShareStores.doors).list { Unit }
         assertTrue(loads.single().first.all { it == 0.toByte() })
+        assertTrue("and the code", CoreKit.codeBytes(loads.single().second).all { it == 0.toByte() })
     }
 
     @Test
@@ -157,14 +158,14 @@ class ShareStoresTest {
     }
 
     @Test
-    fun theAppsDoorsAreANewGatewayForEachOperationOnlyForASiteHostAndAskTheConsentAndTheTokenTheyAreGiven() {
+    fun theAppsDoorsAreANewGatewayForEachOperationOnlyForASiteHostAndAskTheConsentTheyAreGiven() {
         val owner = FakeShareService.claim(4)
         val one = checkNotNull(ShareStores.doors.open("viewer.example", { true }, { owner }))
         assertEquals("viewer.example", one.host)
         assertNotSame(one, ShareStores.doors.open("viewer.example", { true }, { owner }))
         for (refused in listOf("127.0.0.1", "viewer", "", "Viewer.Example")) assertNull(refused, ShareStores.doors.open(refused, { true }, { owner }))
-        // Both are asked before a socket is opened: no consent, or no token, and nothing is sent.
-        assertThrows(NetError.ConsentRequired::class.java) { ShareStores.doors.open("viewer.example", { false }, { owner })!!.send("GET", "/api/owner/ping") }
-        assertThrows(NetError.BadRequestHeader::class.java) { ShareStores.doors.open("viewer.example", { true }, { null })!!.send("GET", "/api/owner/ping") }
+        // The consent given is the one asked. With no token as well, a door that ignored it would stop at the token, still before any
+        // socket: this case never reaches the network, even when it fails. That the token given is the one sent is NetworkOnlyInNetTest's count.
+        assertThrows(NetError.ConsentRequired::class.java) { ShareStores.doors.open("viewer.example", { false }, { null })!!.send("GET", "/api/owner/ping") }
     }
 }
