@@ -104,7 +104,8 @@ internal class ScrollerMonths(val starts: () -> IntList, val spoken: (itemIndex:
  *
  * Dragging is direct ([LazyGridState.requestScrollToItem] through [geometry]'s prefix sums, so the thumb travels with
  * the content): a bubble names the month ([label]), a year rail fades in along the edge, and each new month ticks.
- * On release the grid lands where [landing] says (the first row of the shown month at the top). A BOTTOM_UP
+ * On release the grid lands where [landing] says (the first row of the shown month at the top); with [keepsFarEnd] (end
+ * content after the photos) a release at the far end of the track stays there ([GridOrder.staysAtFarEnd]). A BOTTOM_UP
  * [direction] starts at the bottom: the bubble names the row at the bottom edge, next to where the thumb starts.
  *
  * While the thumb moves, [loads] is paused (design 5.5: the grid may show placeholders during a drag): every frame
@@ -126,6 +127,7 @@ internal fun FastScroller(
     modifier: Modifier = Modifier,
     direction: GridDirection = GridDirection.TOP_DOWN,
     loads: ThumbLoads? = null,
+    keepsFarEnd: Boolean = false,
 ) {
     val motion = LocalMotion.current
     val haptics = LocalHaptics.current
@@ -142,6 +144,7 @@ internal fun FastScroller(
     val latestMarks by rememberUpdatedState(yearMarks)
     val latestLanding by rememberUpdatedState(landing)
     val latestDirection by rememberUpdatedState(direction)
+    val latestKeepsFarEnd by rememberUpdatedState(keepsFarEnd)
     var marks by remember { mutableStateOf(emptyList<TrackMark>()) }
     val scope = rememberCoroutineScope()
     val hint = rememberScrollerHint(context, shown)
@@ -301,7 +304,7 @@ internal fun FastScroller(
                                 } finally {
                                     rest?.cancel()
                                     // Land on the first row of the month the bubble showed (design 5.5).
-                                    if (released) {
+                                    if (released && !GridOrder.staysAtFarEnd(dragFraction, latestDirection, latestKeepsFarEnd)) {
                                         val item = itemAt(dragFraction)
                                         if (item >= 0) latestLanding(item).let {
                                             // A landing that moves the grid shows a new page, which loads in steps too.

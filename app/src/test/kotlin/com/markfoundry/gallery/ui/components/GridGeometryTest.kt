@@ -138,6 +138,40 @@ class GridGeometryTest {
     }
 
     @Test
+    fun endContentIsTheLastLineWithItsMeasuredHeight() {
+        val withEnd = rows + Row.End
+        val g = GridGeometry.build(withEnd, 4, 400, 0, header, endPx = 300)
+        val last = withEnd.lastIndex
+        assertEquals(300, g.height(last))
+        assertEquals(4, g.span(last))
+        assertTrue(g.isHeader(last))
+        assertEquals(-1, g.itemIndex(last))
+        // Header B at 300, its tiles at 400, then the end content.
+        assertEquals(500, g.topOf(last))
+        assertEquals(800, g.contentHeight)
+        // The scroller's item at the very end is still the last photo.
+        assertEquals(6, g.itemAt(g.maxScroll(150)))
+    }
+
+    @Test
+    fun theEndContentEndsTheLastSectionSoItsHeaderIsPushedOffAndThenNotPinned() {
+        val g = GridGeometry.build(rows + Row.End, 4, 400, 0, header, endPx = 400)
+        // Header B 300..400, its tiles 400..500, the end content 500..900.
+        assertEquals(6, g.pinnedHeader(7, 10))
+        assertEquals(0, g.pinnedPush(6, 7, 0, header))
+        // 450 scrolled: the end content's top is 50 px below the content top, so B shows only its bottom 50 px.
+        assertEquals(-50, g.pinnedPush(6, 7, 50, header))
+        // The end content at the top: nothing is pinned over it.
+        assertEquals(-1, g.pinnedHeader(9, 0))
+        assertEquals(-1, g.pinnedHeader(9, 120))
+        // At the top of a bottom-up grid the end content comes first and changes nothing below it.
+        val first = GridGeometry.build(listOf<Row>(Row.End) + rows, 4, 400, 0, header, endPx = 400)
+        assertEquals(-1, first.pinnedHeader(0, 100))
+        assertEquals(1, first.pinnedHeader(2, 10))
+        assertEquals(0, first.pinnedPush(7, 8, 1, header))
+    }
+
+    @Test
     fun eachRowKnowsItsSectionHeaderAndTheNextOne() {
         val g = square()
         assertEquals(2, g.headerCount)
