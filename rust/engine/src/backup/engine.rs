@@ -37,6 +37,21 @@ pub struct BackupEngine {
     pub reader: Arc<dyn SourceReader>,
 }
 
+/// `Repository::backup_target`: the saved keys, the destination's door and stores made into a target for one run.
+pub fn open_target(
+    repo: &crate::repository::Repository,
+    parts: crate::repository::BackupParts,
+    options: crate::repository::BackupOptions,
+    cancel: Arc<Cancel>,
+) -> Result<BucketBackupTarget, crate::error::CloudWhy> {
+    todo!("S3: Repository.backupTarget")
+}
+
+/// `Repository::back_up`: one whole run (plan, uploads, endings in the ledger).
+pub fn back_up(repo: &crate::repository::Repository, parts: crate::repository::BackupParts, options: crate::repository::BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
+    todo!("S3: the worker's run")
+}
+
 impl BackupEngine {
     pub fn run(&self, plan: BackupPlan, target: &BucketBackupTarget, progress: &dyn ProgressSink, cancel: &Arc<Cancel>) -> BackupResult {
         todo!("S3: BackupEngine.run")

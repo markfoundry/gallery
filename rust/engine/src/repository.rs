@@ -1,7 +1,8 @@
 //! Kotlin `Repository`, `Host` and `BucketDoors`: the package's front door (docs/PACKAGE_API.md). One `Repository` per
 //! destination; it hands out the facade objects (setup, backup target, library visit, restore job, share links), each a
-//! plain `Arc` object, `Send + Sync`, with interior state, so the ffi crate exports them as they are. Owned by S2; S3, S4
-//! and S5 fill the method that makes their object.
+//! plain `Arc` object, `Send + Sync`, with interior state, so the ffi crate exports them as they are. Owned by S2: the
+//! backup methods only delegate to S3's `backup::engine`, the others construct S4's and S5's objects, so no other stream
+//! edits this file.
 #![allow(unused_variables, dead_code)]
 
 use crate::backup::engine::BackupResult;
@@ -84,12 +85,12 @@ impl Repository {
 
     /// A backup target for one run, stopped by `cancel`.
     pub fn backup_target(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> Result<BucketBackupTarget, CloudWhy> {
-        todo!("S3: Repository.backupTarget")
+        crate::backup::engine::open_target(self, parts, options, cancel)
     }
 
     /// One whole run: plan, uploads, endings (the worker's single call).
     pub fn back_up(&self, parts: BackupParts, options: BackupOptions, cancel: Arc<Cancel>) -> BackupResult {
-        todo!("S3: Repository run")
+        crate::backup::engine::back_up(self, parts, options, cancel)
     }
 
     pub fn library(self: &Arc<Self>, parts: LibraryHost) -> Arc<LibraryVisit> {

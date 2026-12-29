@@ -111,7 +111,7 @@ traits need: the `ffi` crate declares a mirror trait per port with `#[uniffi::ex
 | `Consent` | BucketConsent | `allows(host, bucket)`, asked before every call. |
 | `ShareDoor` | ShareDoor | `host`, `send(method, path, body)`, `cancel`. |
 | `Clock` | (System.currentTimeMillis, Thread.sleep) | `now_ms`, `sleep_ms(ms, Arc<Cancel>)`. Waiting is a port so a back-off costs a test nothing. |
-| `Rng` | SecureRandom | `bytes(len) -> Vec<u8>`. Fresh keys may also come from `gcb_core::random`; tests use `SeqRng`. |
+| `Rng` | SecureRandom | `bytes(len) -> Vec<u8>`. The engine's only source of randomness; tests use `SeqRng`. |
 | `Log` | CoreLog | `d`, `i`, `w` with a tag and a message: ids, counts and kinds, never a key, a path or a name. |
 | `Store` | `Host.keep`, `Host.cache` + RepoFiles | `read`, `read_range`, `replace` (atomic), `append` (the journal), `delete`, `list(prefix) -> [name, size, modified]`, `touch`, `free_bytes`, `locate`. Two instances: keep and cache. |
 | `SecretWrap` | SecretWrap | `seal(plain, ad)`, `open(sealed, ad)`. |
@@ -180,7 +180,7 @@ the delete feature (version 2 index lines, branch `feat/delete-rust`): S2 and S4
 | Stream | Owns | Kotlin lines | Rust estimate (code + tests) | Starts |
 |---|---|---:|---:|---|
 | S1 bucket client | `bucket/*`, `destination.rs`, `testkit/*` | ~1,250 to port (of ~2,700; the rest is in gcb-core) | 1,400 + 900 | at once; land get, put, head, list, delete first and commit |
-| S2 setup and keys | `setup/*`, `entry.rs`, `repository.rs` | ~2,200 | 1,800 + 1,000 | at once on `MemBucket`; S3Client calls once S1's first commit lands |
+| S2 setup and keys | `setup/*`, `entry.rs`, `repository.rs` (its backup methods delegate to `backup::engine::{open_target, back_up}`, S3's) | ~2,200 | 1,800 + 1,000 | at once on `MemBucket`; S3Client calls once S1's first commit lands |
 | S3 backup engine | `backup/*` | ~2,970 | 2,500 + 1,500 | entry codec (S2) and S1's client |
 | S4 library reader | `library/*` | ~3,560 | 2,800 + 1,500 | S1's client, S2's entry codec |
 | S5 restore and share | `restore/*`, `share/*` | ~3,450 | 2,700 + 1,500 | S1's client, S4's `CloudReader` (stub it with `MemBucket` objects until then) |
@@ -219,7 +219,14 @@ tests, so a backup written by one is read by the other in both directions.
   optional versioned mode, multipart with the 5 MB and two-part rules and ETag checks, `x-amz-meta-*`, `Fault::{Status, Drop,
   Slow}` injection with a matcher, request counting and `most_at_once`, a consent switch, clock skew with `max_skew_ms`, one cancel
   per door). It checks the body against `payload_sha256` but not signatures (that is the gateway's own test).
+- More quirks of FakeS3Server already in: `range_shift`, `content_range_total_shift`, `random_etags`, `encryption_headers` (a
+  non-MD5 ETag), `wrong_etags`, `flips_bit`, `stores_wrong`, `ignores_range`, `list_page_size`, `list_goes_round`, `refuses_key`,
+  `no_bucket`, `max_skew_ms`. **Not yet, S1's first fixture commit:** `listEmptyForever`, `listTokenPadding`, `listedSize`,
+  `contentRangeTotal` (a total no `u64` holds), `listPartsFromStart`, `onRequest` (a hook in the middle of a call) and presigned
+  URL expiry (that one belongs to the gateway's `Transport` fake). Other streams ask S1 rather than edit `testkit/`.
 - `MemStore`, `ManualClock`, `SeqRng`, `VecLog`, `Allow`.
+- In unit tests inside `src`, use `crate::testkit`, never `gcb_engine::testkit`: the self dev-dependency gives the unit-test
+  build a second copy of the crate, whose `Door` is another type. Integration tests (`engine/tests`) use `gcb_engine::testkit`.
 - `tests/common/bucket_dir.rs`: a bucket to and from a directory (files are allowed in tests, never in `engine/src`). A key that is
   both an object and a folder of others cannot be written as files and is refused.
 
@@ -240,4 +247,7 @@ tests, so a backup written by one is read by the other in both directions.
 - **`MessageDigest.getInstance("MD5")`:** `md5.rs` (RFC 1321, only to compare ETags), as no MD5 crate matches the workspace's
   digest versions offline.
 - **Exceptions:** `Result` with the flat enums of section 4; nothing panics on a bucket's or a file's bytes.
-- **`kotlin.random` upload order and `System.currentTimeMillis`:** the `Rng` and `Clock` ports, so every test is deterministic.
+- **`kotlin.random` upload order and `System.currentTimeMillis`:** the `Rng` and `Clock` ports. Engine code draws every key, salt,
+  code and order from `Rng` and every time from `Clock`, never `gcb_core::random` or the system clock, so a test with `SeqRng`
+  and `ManualClock` is deterministic. `gcb_core`'s sealers draw their own salts (feature `os-random`; `fixed-salt` is for its
+  known answers only), so a test checks a sealed object by opening it, never by its bytes.
