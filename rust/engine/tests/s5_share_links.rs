@@ -3,7 +3,7 @@
 //! live count, and the forget that takes both files. Claims are built at runtime.
 
 use gcb_core::share::Tier;
-use gcb_engine::ports::{Method, ShareDoor, ShareDoors};
+use gcb_engine::ports::{Method, ShareDoor, ShareDoors, Store};
 use gcb_engine::share::fakes::{FakeDoor, HashSeal};
 use gcb_engine::share::link::ShareId;
 use gcb_engine::share::links::LinkFiles;
@@ -23,7 +23,7 @@ fn claim() -> String {
 fn files() -> (Arc<MemStore>, LinkFiles) {
     let keep = Arc::new(MemStore::new());
     let sites = Arc::new(ShareSiteStore { keep: keep.clone(), wrap: Arc::new(MemWrap::default()) });
-    let f = LinkFiles { keep: keep.clone(), sites, rng: Arc::new(SeqRng::default()), log: Arc::new(VecLog::default()), seal: Some(Arc::new(HashSeal)) };
+    let f = LinkFiles { keep: keep.clone(), sites, rng: Arc::new(SeqRng::default()), log: Arc::new(VecLog::default()), seal: Arc::new(HashSeal) };
     (keep, f)
 }
 
@@ -61,8 +61,10 @@ fn the_list_is_stamped_for_its_destination_and_counted_live() {
     assert!(f.with_list(TARGET, &[0; 32], |_| ()).is_none(), "a master key of zeros is no key");
     let back = f.with_list(TARGET, &MASTER, |l| l.all()).unwrap();
     assert_eq!(back[0].link.as_str(), "https://v.example/#1.x", "Copy gives back exactly the link that was made");
+    keep.replace(format!("{}.tmp", list::FILE), vec![1]).unwrap();
+    keep.replace(format!("{}.tmp", site::FILE), vec![1]).unwrap();
     f.forget();
-    assert!(keep.get(list::FILE).is_none());
+    assert!(keep.names().is_empty(), "the list, the site and what a Kotlin write left beside them: {:?}", keep.names());
 }
 
 #[test]

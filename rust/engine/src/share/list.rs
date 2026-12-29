@@ -119,11 +119,43 @@ impl ShareRecord {
 }
 
 /// How the list's file is sealed and opened (Kotlin `Gcm`: a 12-byte nonce, the ciphertext, a 16-byte tag; AES-256-GCM with the
-/// authenticated data). The engine's AES-GCM lands with its dependency (tmp/share-needs.md); until then a host or test gives it.
+/// authenticated data): `Gcm` ships, the tests may use `share::fakes::HashSeal`.
 pub trait ListSeal: Send + Sync {
     fn seal(&self, key: &[u8; 32], nonce: &[u8; 12], plain: &[u8], ad: &[u8]) -> Vec<u8>;
     /// `None` for a wrong key, a changed byte or the wrong `ad`.
     fn open(&self, key: &[u8; 32], sealed: &[u8], ad: &[u8]) -> Option<Zeroizing<Vec<u8>>>;
+}
+
+/// The list's seal as Kotlin's `Gcm` makes it: AES-256-GCM, a 12-byte nonce from the caller's `Rng`, then the ciphertext and its
+/// 16-byte tag.
+pub struct Gcm;
+
+impl ListSeal for Gcm {
+    fn seal(&self, key: &[u8; 32], nonce: &[u8; 12], plain: &[u8], ad: &[u8]) -> Vec<u8> {
+        use aes_gcm::aead::AeadInOut;
+        use aes_gcm::{Aes256Gcm, KeyInit};
+        let mut out = nonce.to_vec();
+        out.extend_from_slice(plain);
+        let tag = Aes256Gcm::new(key.into()).encrypt_inout_detached(nonce.into(), ad, (&mut out[12..]).into());
+        // A plaintext past GCM's 64 GiB limit is the only failure: the list is far below it.
+        out.extend_from_slice(&tag.map(|t| t.to_vec()).unwrap_or_default());
+        out
+    }
+
+    fn open(&self, key: &[u8; 32], sealed: &[u8], ad: &[u8]) -> Option<Zeroizing<Vec<u8>>> {
+        use aes_gcm::aead::AeadInOut;
+        use aes_gcm::{Aes256Gcm, KeyInit};
+        if sealed.len() < 28 {
+            return None;
+        }
+        let (nonce, rest) = sealed.split_at(12);
+        let (ct, tag) = rest.split_at(rest.len() - 16);
+        let nonce: &[u8; 12] = nonce.try_into().ok()?;
+        let tag: &[u8; 16] = tag.try_into().ok()?;
+        let mut plain = Zeroizing::new(ct.to_vec());
+        Aes256Gcm::new(key.into()).decrypt_inout_detached(nonce.into(), ad, plain.as_mut_slice().into(), tag.into()).ok()?;
+        Some(plain)
+    }
 }
 
 /// Why the list did not change.
@@ -264,4 +296,34 @@ pub fn parse(plain: &[u8]) -> Option<Vec<ShareRecord>> {
     }
     let Some(Value::Arr(links)) = o.get("links") else { return None };
     links.iter().map(|r| if matches!(r, Value::Obj(_)) { ShareRecord::of(r) } else { None }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(b: &[u8]) -> String {
+        gcb_core::to_hex(b)
+    }
+
+    #[test]
+    fn gcm_matches_kotlins_fixed_vector_from_webcrypto() {
+        let k: [u8; 32] = core::array::from_fn(|i| i as u8);
+        let nonce: [u8; 12] = core::array::from_fn(|i| 0xa0 + i as u8);
+        let sealed = Gcm.seal(&k, &nonce, b"sealed bucket", b"gcb1/test");
+        assert_eq!(hex(&sealed), "a0a1a2a3a4a5a6a7a8a9aaab957d1d4120af22dd1706ecb673d64fc43df573b7cf4741dc06b9c17c72");
+        assert_eq!(Gcm.open(&k, &sealed, b"gcb1/test").unwrap().as_slice(), b"sealed bucket");
+    }
+
+    #[test]
+    fn gcm_refuses_another_key_a_changed_byte_other_data_and_a_short_blob() {
+        let k = [7u8; 32];
+        let sealed = Gcm.seal(&k, &[1; 12], b"data", b"ad");
+        assert!(Gcm.open(&[8; 32], &sealed, b"ad").is_none());
+        assert!(Gcm.open(&k, &sealed, b"other").is_none());
+        let mut changed = sealed.clone();
+        changed[13] ^= 1;
+        assert!(Gcm.open(&k, &changed, b"ad").is_none());
+        assert!(Gcm.open(&k, &sealed[..27], b"ad").is_none());
+    }
 }

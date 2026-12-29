@@ -22,8 +22,8 @@ pub struct LinkFiles {
     pub sites: Arc<ShareSiteStore>,
     pub rng: Arc<dyn Rng>,
     pub log: Arc<dyn Log>,
-    /// The list's AES-GCM; `None` until the engine has its own (tmp/share-needs.md): the list is then not known.
-    pub seal: Option<Arc<dyn ListSeal>>,
+    /// The list's AES-GCM (`list::Gcm`).
+    pub seal: Arc<dyn ListSeal>,
 }
 
 /// The host's door with the site's rules in front of it: one of the four owner calls, and the site's consent for this very host
@@ -73,14 +73,13 @@ impl LinkFiles {
         self.sites.save(site)
     }
 
-    /// `f` over the list of links of `target_id`, its keys made from `master` and wiped after. `None` for a master key of zeros
-    /// or no seal.
+    /// `f` over the list of links of `target_id`, its keys made from `master` and wiped after. `None` for a master key of zeros.
     pub fn with_list<T>(&self, target_id: &str, master: &[u8; 32], f: impl FnOnce(&ShareList) -> T) -> Option<T> {
         if !usable(master) {
             return None;
         }
         let keys = gcb_core::keys::CloudKeys::new(master);
-        let list = ShareList::new(self.keep.clone(), &keys, &keys.stamp(target_id), self.seal.clone()?, self.rng.clone());
+        let list = ShareList::new(self.keep.clone(), &keys, &keys.stamp(target_id), self.seal.clone(), self.rng.clone());
         Some(f(&list))
     }
 
@@ -108,7 +107,10 @@ impl LinkFiles {
     /// working until they end.
     pub fn forget(&self) {
         let _ = self.sites.clear();
-        let _ = self.keep.delete(list::FILE.to_owned());
+        // The `.tmp` names are what a Kotlin write beside left (a phone that updated mid write).
+        for name in [list::FILE.to_owned(), format!("{}.tmp", list::FILE), format!("{}.tmp", crate::share::site::FILE)] {
+            let _ = self.keep.delete(name);
+        }
     }
 }
 
@@ -122,7 +124,7 @@ impl ShareLinks {
     fn files(&self) -> LinkFiles {
         let h = &self.repo.host;
         let sites = Arc::new(ShareSiteStore { keep: h.keep.clone(), wrap: h.wrap.clone() });
-        LinkFiles { keep: h.keep.clone(), sites, rng: h.rng.clone(), log: h.log.clone(), seal: None }
+        LinkFiles { keep: h.keep.clone(), sites, rng: h.rng.clone(), log: h.log.clone(), seal: Arc::new(list::Gcm) }
     }
 
     fn target_id(&self) -> Option<String> {
