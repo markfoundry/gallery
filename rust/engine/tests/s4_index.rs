@@ -881,17 +881,18 @@ fn a_saved_copy_of_another_size_is_not_read_and_a_close_while_reading_the_saved_
     t.rig.link.set(Link::Unmetered);
     // The session closes while the last saved segment is read: what came before it is not the saved list.
     let reader = t.rig.reader();
-    let closing = Arc::new(ClosingStore { inner: t.keep.clone(), at: format!("cloud-library/x/{}", name(2)), reader: reader.clone() });
+    let closing = Arc::new(ClosingStore { inner: t.keep.clone(), at: format!("cloud-library/x/{}", name(2)), reader: reader.clone(), lists: AtomicUsize::new(0) });
     let idx = LibraryIndex::new(reader.clone(), Arc::new(SegmentCache::new(closing, &reader.stamp, Arc::new(NoLog))), Marks::None, t.clock.clone(), Arc::new(NoLog));
     assert!(idx.saved().is_none(), "a close while the saved list is read gives none, not a short list");
     assert!(reader.closed());
 }
 
-/// `inner`, but reading `at` closes `reader` first (a close that lands while a saved segment opens).
+/// `inner`, but reading `at` closes `reader` first (a close that lands while a saved segment opens); listings counted.
 struct ClosingStore {
     inner: Arc<MemStore>,
     at: String,
     reader: Arc<CloudReader>,
+    lists: AtomicUsize,
 }
 
 impl Store for ClosingStore {
@@ -917,6 +918,7 @@ impl Store for ClosingStore {
         self.inner.delete(name)
     }
     fn list(&self, prefix: String) -> Result<Vec<gcb_engine::ports::StoreEntry>, gcb_engine::ports::PortError> {
+        self.lists.fetch_add(1, Ordering::SeqCst);
         self.inner.list(prefix)
     }
     fn touch(&self, name: String) -> Result<(), gcb_engine::ports::PortError> {
@@ -928,4 +930,20 @@ impl Store for ClosingStore {
     fn locate(&self, name: String) -> Option<String> {
         self.inner.locate(name)
     }
+}
+
+/// Review L10: a visit lists the saved copies' folder a few times, not once a segment (a host that lists a whole folder
+/// would pay for every name).
+#[test]
+fn a_visit_lists_the_saved_copies_once_not_once_a_segment() {
+    let t = T::new();
+    t.fill(40, 1);
+    let counting = Arc::new(ClosingStore { inner: t.keep.clone(), at: String::new(), reader: t.reader.clone(), lists: AtomicUsize::new(0) });
+    let idx = || LibraryIndex::new(t.reader.clone(), Arc::new(SegmentCache::new(counting.clone(), &t.reader.stamp, Arc::new(NoLog))), Marks::None, t.clock.clone(), Arc::new(NoLog));
+    assert_eq!(120, done(visit(&idx())).0.size());
+    let first = counting.lists.swap(0, Ordering::SeqCst);
+    assert!(first <= 6, "a first visit listed the folder {first} times");
+    assert_eq!(120, done(visit(&idx())).0.size());
+    let second = counting.lists.load(Ordering::SeqCst);
+    assert!(second <= 6, "a second visit listed the folder {second} times");
 }

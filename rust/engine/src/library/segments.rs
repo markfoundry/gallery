@@ -128,6 +128,12 @@ impl SegmentCache {
         self.saved_names()
     }
 
+    /// Every saved copy's name and size, from one listing (a visit asks this once, not once a name).
+    pub fn saved_sizes(&self) -> HashMap<String, u64> {
+        self.prepare();
+        self.saved_entries().into_iter().collect()
+    }
+
     fn saved_entries(&self) -> Vec<(String, u64)> {
         let listed = self.keep.list(DIR.to_owned()).unwrap_or_default();
         listed.into_iter().filter_map(|e| e.name.strip_prefix(DIR).filter(|n| valid(n)).map(|n| (n.to_owned(), e.size))).collect()

@@ -173,9 +173,11 @@ impl LibraryIndex {
         let mut seen = HashSet::new();
         let distinct: Vec<(String, u64)> = names.iter().filter(|(n, _)| seen.insert(n.clone())).cloned().collect();
         // A segment over the cap, or of a size no sealed segment has, is not ours and is not fetched: it is unreadable.
+        // The saved copies come from one listing of the folder, not one a name.
+        let saved_now = self.cache.saved_sizes();
         let todo: VecDeque<(String, u64)> = distinct
             .iter()
-            .filter(|(n, s)| *s <= MAX_SEGMENT && plain_length(KIND_INDEX, *s).is_ok() && too_big_before.get(n) != Some(s) && !self.cache.has(n, *s))
+            .filter(|(n, s)| *s <= MAX_SEGMENT && plain_length(KIND_INDEX, *s).is_ok() && too_big_before.get(n) != Some(s) && saved_now.get(n) != Some(s))
             .cloned()
             .collect();
         let total = distinct.len() as u32;
@@ -217,9 +219,10 @@ impl LibraryIndex {
                         // The rows of what has arrived, when it has grown by half since the last time.
                         let Some(partial) = partial else { continue };
                         if d < total && d >= next_partial.load(Ordering::SeqCst) && building.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                            let saved = self.cache.saved_sizes();
                             let have: Vec<String> = names
                                 .iter()
-                                .filter(|(n, s)| memory.read().unwrap_or_else(PoisonError::into_inner).contains_key(n) || self.cache.has(n, *s))
+                                .filter(|(n, s)| memory.read().unwrap_or_else(PoisonError::into_inner).contains_key(n) || saved.get(n) == Some(s))
                                 .map(|(n, _)| n.clone())
                                 .collect();
                             let built = self.build(&have, &memory, &sizes, 0);
