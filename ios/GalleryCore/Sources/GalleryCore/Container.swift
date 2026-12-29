@@ -5,6 +5,8 @@ public enum CloudFormat {
     public static let kindThumb: UInt8 = 2
     public static let kindIndex: UInt8 = 3
     public static let kindKey: UInt8 = 4
+    /// A share manifest (docs/WEB_SHARING.md section 3): the segment container, sealed with a link's own `S`, never with the master key.
+    public static let kindShare: UInt8 = 5
 
     public static let header = 24
     public static let salt = 16
@@ -228,11 +230,17 @@ public enum CloudSeal {
      */
     public static func open(_ ikm: [UInt8], kind: UInt8, id: [UInt8], bytes: [UInt8]) throws -> [UInt8] {
         guard bytes.count >= CloudFormat.header else { throw CloudCryptoError("the object is cut short") }
-        let header = Array(bytes[0..<CloudFormat.header])
-        let salt = try CloudFormat.parseHeader(header[...], expectedKind: kind)
-        guard bytes.count >= CloudFormat.dataStart(kind) else { throw CloudCryptoError("the object is cut short") }
-        var key = CloudFormat.objectKey(ikm, kind, id, salt)
+        var key = CloudFormat.objectKey(ikm, kind, id, try CloudFormat.parseHeader(bytes[0..<CloudFormat.header], expectedKind: kind))
         defer { Bytes.wipe(&key) }
+        return try open(objectKey: key, kind: kind, id: id, bytes: bytes)
+    }
+
+    /// The same with the object's own key given (a share link's `K_o` or `K_t`, which opens that one object and nothing else).
+    public static func open(objectKey key: [UInt8], kind: UInt8, id: [UInt8], bytes: [UInt8]) throws -> [UInt8] {
+        guard bytes.count >= CloudFormat.header else { throw CloudCryptoError("the object is cut short") }
+        let header = Array(bytes[0..<CloudFormat.header])
+        _ = try CloudFormat.parseHeader(header[...], expectedKind: kind)
+        guard bytes.count >= CloudFormat.dataStart(kind) else { throw CloudCryptoError("the object is cut short") }
         let aad = CloudFormat.aad(header, id)
         let start = CloudFormat.dataStart(kind)
         let body = bytes.count - start
