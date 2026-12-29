@@ -161,7 +161,7 @@ object ShareLinksText {
     /** The consent sheet names the exact host and says what is sent (section 7, in its words). */
     fun consentBody(host: String): String =
         "${AppInfo.NAME} will connect to $host, your share service, only to register, test and cancel links, with your owner token. " +
-            "It sends the ids of the items you share and when the link ends; never a name, a key or a photo. " +
+            "It sends the link's id, the ids of its items and when it ends, never a file name, a decryption key or a photo. " +
             "The service also learns when a link is opened, which of its items are fetched and the internet addresses of the people who open it. " +
             "Nothing is sent until you allow this, and turning it off stops the next request."
 

@@ -309,7 +309,7 @@ class PrivacyClaimsTest {
             "A restore that has not finished stops there: what it put back stays, and the hidden files it had not finished writing are deleted. Nothing else is deleted on this phone, and nothing in the bucket.",
             "- No connection except a model download you chose, a cloud backup you set up and a share service you set up for share links. No account, no server of ours.",
             "Apart from these downloads, the cloud backup and its share links, nothing in the app uses the network: no analytics, no crash reports.",
-            "It only reads from your bucket and writes nothing there but the one encrypted file of a share link you make",
+            "It only reads from your bucket and writes nothing there but one encrypted file for each share link you make",
             "The only outside parties your phone talks to are the model file hosts, when you download a model, and the storage provider you chose.",
             "- What the app makes (indexes, settings, face groups, the Vault) is kept in the app's private storage on your phone.",
             "Your face data, the names you give people, your tags, ratings and searches are never sent anywhere.",
@@ -690,6 +690,20 @@ class PrivacyClaimsTest {
             val body = unescape(text(path))
             assertTrue(path, body.contains("Network use: share links"))
             assertTrue("$path: the location section says a share link gives the original", body.contains("a share link does not, since it gives the original file"))
+            // Three reasons, the third the share links; a cancel is from now on, not at once for everyone.
+            assertTrue(path, body.contains("for three reasons, all only when you choose") && body.contains("The third is the share links you make from that backup"))
+            assertTrue(path, body.contains("from working for anyone who opens it from now on") && body.contains("a page that is already open may keep working for a few minutes"))
+            assertFalse(path, Regex("""Cancel link ends a link[^.]*at once""").containsMatchIn(body))
+        }
+        // The clause names the link's own id, and keeps what is never sent apart from the owner token.
+        assertTrue(clause, "the link's id, the ids of its items and when it ends, never a file name, a decryption key or a photo; each request carries your owner token" in clause)
+        for (path in listOf("PRIVACY.md", "docs/play/PRIVACY-POLICY.md", "site/privacy.html")) {
+            val body = unescape(text(path))
+            // After Stop using, Cancel link is gone for those links and Cancel all links still ends them.
+            assertTrue(path, body.contains("this phone can no longer cancel the links made with your share service one by one; Cancel all links still ends them"))
+            // S is in the link and in the phone's sealed list; one file for each link.
+            assertTrue(path, body.contains("only in the link and in the phone's sealed list of links") && body.contains("one encrypted file for each share link you make"))
+            assertFalse(path, body.contains("two reasons"))
         }
     }
 

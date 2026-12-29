@@ -39,7 +39,7 @@ object ShareWords {
     const val USE_MOBILE_DATA = "Use mobile data"
 
     /** Section 7, word for word: what whoever has the link gets. */
-    const val WHO_GETS = "Whoever has the link gets the original files, with their names and dates and, if a photo holds one, the place it was taken, and can keep them."
+    const val WHO_GETS = "Whoever has the link gets the original files, with their names and dates and, if a photo or a video holds one, the place it was taken, and can keep them."
 
     /** Section 3: the sheet and the links page say anyone with the whole link can open the items and pass it on. */
     const val FORWARD = "Anyone who has the whole link can open these items and send the link on."

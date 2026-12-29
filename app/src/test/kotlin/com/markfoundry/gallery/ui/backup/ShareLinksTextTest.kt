@@ -108,7 +108,7 @@ class ShareLinksTextTest {
         assertEquals("Connect to share.example.net?", ShareLinksText.consentTitle("share.example.net"))
         val body = ShareLinksText.consentBody("share.example.net")
         assertTrue(body, body.startsWith("${AppInfo.NAME} will connect to share.example.net,"))
-        assertTrue(body, "the ids of the items you share and when the link ends; never a name, a key or a photo" in body)
+        assertTrue(body, "the link's id, the ids of its items and when it ends, never a file name, a decryption key or a photo" in body)
         assertTrue(body, "internet addresses of the people who open it" in body)
         assertTrue(body, "Nothing is sent until you allow this" in body)
     }

@@ -71,8 +71,9 @@ object PrivacyReport {
      * What a share link adds to the promise (docs/WEB_SHARING.md section 7), said next to it as the key ID is: the file it puts in the bucket, where the
      * link itself goes, and what a share service of the user's own is sent.
      */
-    const val SHARE_CLAUSE = " A share link you make puts one more file in that bucket, encrypted on this phone, and goes only where you copy or send it; only if you also set up " +
-        "a share service of your own and allow it, ${AppInfo.NAME} sends that service the ids of the items you share and when the link ends, with your owner token, never a name, a key or a photo."
+    const val SHARE_CLAUSE = " Each share link you make puts one more file in that bucket, encrypted on this phone, and goes only where you copy or send it. Only if you also set up " +
+        "a share service of your own and allow it, ${AppInfo.NAME} sends that service the link's id, the ids of its items and when it ends, never a file name, a decryption key or a photo; " +
+        "each request carries your owner token, so the service knows it is you."
 
     const val HONEST_SENTENCE = "${AppInfo.NAME} can connect to the internet to download model files you choose and, only if you set it up and allow it, to back up to a bucket of your own, encrypted on this phone first. It never sends an identifier, and nothing else leaves the phone.$KEY_ID_CLAUSE$FOLDER_CLAUSE$SHARE_CLAUSE"
 
@@ -82,11 +83,13 @@ object PrivacyReport {
      * link made without the service cannot be cancelled early.
      */
     const val SHARE_PARAGRAPH = "A share link you make in the Cloud library gives whoever has it, and any service that carries it (mail, chat, a keyboard that syncs its clipboard), " +
-        "the original files it holds, with their names and dates and, if a photo holds one, the place it was taken: they can keep them and send the link on. " +
+        "the original files it holds, with their names and dates and, if a photo or a video holds one, the place it was taken: they can keep them and send the link on. " +
         "Opening a link shows your bucket's address, name and folder, and your provider sees which shared files are read, when, and from which internet address. " +
         "Your share service, if you set one up, learns each link's id, the ids of its items and when it ends, and, when a link is opened, which of its items are fetched, when, " +
-        "and the internet addresses of the people who open it; never a name, a key or a photo. A link made without the service also shows your key ID (never the application key) " +
-        "and cannot be cancelled early: it works until its end, at most 7 days. Cancelling a link cannot take back a file someone already saved."
+        "and the internet addresses of the people who open it; never a file name, a decryption key or a photo. It holds a read-only key of your bucket that can read every " +
+        "encrypted file under the backup's folder but decrypt none of them, and opening a link made with it shows that key's ID. A link made without the service shows your " +
+        "backup key's ID instead (never the application key) and cannot be cancelled early: it works until its end, at most 7 days. Cancelling a link cannot take back a file " +
+        "someone already saved."
 
     /**
      * What a model download itself sends (the owner's words of 25 Dec 2026), and then every connection the app makes, in the words of About's Network

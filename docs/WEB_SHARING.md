@@ -78,7 +78,7 @@ A share therefore reveals exactly the keys of the items chosen, with no re-encry
        "u":{"o":"<presigned url of o/id>","th":"<presigned url of t/id>"}}]}
 ```
 
-  `u` is present in tier 1 only (tier 2 asks the service for URLs). **The letters are not the index's** (`d` is a folder there, `t` a date): the manifest holds exactly these keys, never a folder, never `p`, and a test says so. `n` is the file name as the phone knows it: **a link gives whoever opens it the original files, with their names, dates and, for a photo that holds one, the place it was taken**
+  `u` is present in tier 1 only (tier 2 asks the service for URLs). **The letters are not the index's** (`d` is a folder there, `t` a date): the manifest holds exactly these keys, never a folder, never `p`, and a test says so. `n` is the file name as the phone knows it: **a link gives whoever opens it the original files, with their names, dates and, for a photo or a video that holds one, the place it was taken**
   (the sheet says so). `sv` above 1 is refused with "this link was made by a newer version". At most **500 items** a link. Required: `sv`, `c`, `e`, `i` and, per item, `id`, `n`, `s`, `k`;
   the rest may be left out. **A field that is `null` is not a field left out: it is damage**, whichever field it is (`"title":null`, `"tk":null`, `"u":null`, `"th":null`),
   in the phone's reader and in the viewer's, so the two never read one text two ways. The writer never writes a `null`.
@@ -194,7 +194,7 @@ pennies or free at one person's use. **About nothing a month without abuse. A fl
 - **Where.** Cloud library: select items (the existing selection) and choose "Share link", or the same in an item's menu. Only items in the bucket have one. Items from private folders ask first, **with a count** ("3 of these items are from a private folder. Share them?").
 - **The sheet.** Title "Share link". "Link works for": a single choice of **1 hour, 8 hours, 1 day (the default), 7 days, Custom**. Custom is a number and a unit (hours or days), at most 7 days in tier 1. With the service set up and consented,
   the sheet adds **30 days, 90 days, 1 year, No expiry**, and Custom goes to 365 days. Under the choice, one line says the exact moment it stops, in the phone's time zone ("Stops working on Thu 31 Dec at 10:30"). A second line says: **"Whoever has the link
-  gets the original files, with their names and dates and, if a photo holds one, the place it was taken, and can keep them."** An optional title field. Button "Create link".
+  gets the original files, with their names and dates and, if a photo or a video holds one, the place it was taken, and can keep them."** An optional title field. Button "Create link".
 - **Creating** reads the headers (six at a time; 500 items are 1,000 reads, so it shows progress), derives keys, signs, writes `s/<shareId>`, (tier 2) registers the share, and then shows the link with **Copy** (marked as sensitive on the clipboard) and **Share**
   (Android's own share sheet: the OS passes text, the app makes no connection). An item whose index entry says it has a thumbnail but whose `t/<id>` is missing is shared without a thumbnail, not refused. Failure words are plain: "The bucket could not be reached."
   A tier 2 registration that fails offers a tier 1 link of up to 7 days **and says it cannot be cancelled early**; it never falls back silently, uses a **new** share id and `S` (the failed one is wiped and a best-effort cancel is sent, since a lost answer may have registered it).
@@ -202,7 +202,7 @@ pennies or free at one person's use. **About nothing a month without abuse. A fl
   **Remove from list** (on a tier 1 link it says the link keeps working until its end), and **Cancel all links** (tier 2). The list is a local file sealed with a key made from `M` (`HKDF(M, zero salt, "gcb1/shares")`, as the journal's key is), **stamped per destination**, and holds per link:
   the **whole link text** (so Copy gives back exactly the link that was made, whatever the viewer address is now), the service host for tier 2, the id, `S`, the tier, the times and the counts; never a file name. "Stop using this bucket" first says how many links still work.
 - **Share site** (Back up photos > Share links > Share site): the viewer address (an https URL, a DNS name, no path) and, optionally, the owner token. The token is sealed like the bucket key (`CloudSecrets` style). **Consent comes first**: a new destination sheet names the exact host and says what is sent
-  ("the ids of the items you share and when the link ends; never a name, a key or a photo"); a changed host asks again; withdrawing stops the next request; the connection goes through a new gateway in `net/` with the rules of `BucketGateway` (https, port 443, no user name, a DNS name with a dot, exact host),
+  ("the link's id, the ids of its items and when it ends, never a file name, a decryption key or a photo"); a changed host asks again; withdrawing stops the next request; the connection goes through a new gateway in `net/` with the rules of `BucketGateway` (https, port 443, no user name, a DNS name with a dot, exact host),
   and `NetworkOnlyInNetTest` keeps passing. Then "Test connection" calls `GET /api/owner/ping` and says what it found. A tier 1 link needs the viewer address only and makes **no** request to that host.
 - **Words.** UK spelling, no em dashes, the app name from `AppInfo.NAME`, nothing that says anyone is recognised. The privacy statements (Settings > Privacy, `PRIVACY.md`, README, both policies, `site/privacy.html`, `DATA-SAFETY.md`) gain one honest paragraph: what a link
   reveals and to whom (the original files, location included), what the service learns, and that a link cannot be cancelled in tier 1.
@@ -264,7 +264,7 @@ Tier 1 range 1 minute to 7 days; tier 2 range 2 minutes to 10 years or none (the
 ## 12. Open items for the owner
 
 - A personal AWS account to deploy into (not the employer's), a B2 read-only application key restricted to the bucket and prefix, a bucket CORS rule (the README has the XML), a daily download cap on the B2 account.
-- A share cannot strip a photo's location without re-encrypting it, so it hands over the original and the sheet says so. A "strip location" option would need a second, re-encoded copy: not planned.
+- A share cannot strip the location of a photo or a video without re-encrypting it, so it hands over the original and the sheet says so. A "strip location" option would need a second, re-encoded copy: not planned.
 - A separate read-only signing key for tier 1 links (section 7, later).
 - Whether to use a custom domain later (the default `*.cloudfront.net` name is used until then).
 - Accounts for other people are not planned; say so if that changes (accounts need a different service).
