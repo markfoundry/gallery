@@ -133,19 +133,18 @@ A tap on the location row of the viewer's details sheet opens the Map on that ph
 `MapEntry(focus = ...)`; the viewer stays under it, so Back returns to the photo, and a long press on the row still
 copies). A photo opened from the Map takes the viewer's one session: Back from it returns to the Map, and Back from the
 Map goes to the grid, not to the first photo, whichever way the photo is left (the arrow, a drag down or a system Back;
-`ViewerOwner`). The first view is centred on the place at 100 dp per degree (`MapSizes.focusScalePerDegree`, a city
-and what is
-round it, with the land dots still at full strength) and counts as the person's own move, so places read later do not pull
-the map away. The dot of the cell that holds the photo's place is ringed at every zoom (`ClusterLevel.indexAt`, the same
-cell rule as the grouping) with a dashed ring, so it reads apart from the solid ring of the selected dot; a video, whose
-place the map does not read, rings whatever photos share its cell or none, and the map is still centred on its place. The
-ring belongs to the screen, not to the view: a place stays on the map until the screen is left. The route's numbers are
-written with `Float.toString` (never the phone's decimal comma) and read back with `MediaFormat.validLocation` (a range
-check; 0,0 is no fix); anything that is not a place opens no focus. In Trash the row only copies, and for a
-photo or video of a hidden album or of a blurred folder that is not shown it does not go to the map (`MapFocus.offer`,
-deciding with `MapHub.hiddenFor`, the same rule that builds the map): a snackbar says so. Which first view the map takes
-(the place, the fit to every photo, following the photos as places are read, or staying where it is) is
-`MapController.opening`, called by `MapController.arrive`.
+`ViewerOwner`). The first view is centred on the place at 100 dp per degree (`MapSizes.focusScalePerDegree`, a city and
+what is round it, with the land dots still at full strength) and counts as the person's own move, so places read later
+do not pull the map away. The dot of the cell that holds the photo's place is ringed at every zoom
+(`ClusterLevel.indexAt`, the same cell rule as the grouping) with a dashed ring, so it reads apart from the solid ring
+of the selected dot; a video, whose place the map does not read, rings whatever photos share its cell or none, and the
+map is still centred on its place. The ring belongs to the screen, not to the view: a place stays on the map until the
+screen is left. The route's numbers are written with `Float.toString` (never the phone's decimal comma) and read back
+with `MediaFormat.validLocation` (a range check; 0,0 is no fix); anything that is not a place opens no focus. In Trash
+the row only copies, and for a photo or video of a hidden album or of a blurred folder that is not shown it does not go
+to the map (`MapFocus.offer`, deciding with `MapHub.hiddenFor`, the same rule that builds the map): a snackbar says so.
+Which first view the map takes (the place, the fit to every photo, following the photos as places are read, or staying
+where it is) is `MapController.opening`, called by `MapController.arrive`.
 
 ## Accessibility
 
