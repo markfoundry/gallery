@@ -438,6 +438,9 @@ class BackupEngine(
                 Attempt.Failed
             }
             if (last !is Attempt.Failed) return last
+            // A try cut short by a stop or a hold (a halted upload's request fails) is not made again: the file ends as what cut it.
+            if (control.hold()) return Attempt.Held
+            if (control.stop()) return Attempt.Stopped
         }
         return last
     }

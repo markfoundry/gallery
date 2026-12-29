@@ -583,6 +583,32 @@ class BackupEngineTest {
     }
 
     @Test
+    fun aTryCutShortByAStopOrAHoldIsNotMadeAgainNorCountedAsFailed() {
+        for (byHold in listOf(false, true)) {
+            phone.opens.clear()
+            var cut = false
+            val inner = FileBackupTarget(File(tmp.root, "drive-$byHold").also { it.mkdirs() })
+            val target = object : BackupTarget by inner {
+                override fun startFile(dir: List<String>, tempName: String): TargetFile {
+                    val file = inner.startFile(dir, tempName)
+                    return object : TargetFile by file {
+                        // What a halt does to an upload: its request fails, at the moment the run is stopped or held.
+                        override fun finish(): Long {
+                            cut = true
+                            throw java.io.InterruptedIOException("cut short")
+                        }
+                    }
+                }
+            }
+            val control = if (byHold) BackupControl(hold = { cut }) else BackupControl(stop = { cut })
+            val r = engine(target).run(listOf(phone.add(if (byHold) 11 else 1), phone.add(if (byHold) 12 else 2)), control)
+            assertEquals(if (byHold) BackupEnd.VaultImportOpen else BackupEnd.Stopped, r.end)
+            assertEquals(0, r.failed)
+            assertEquals("read once, not a second time after the cut", 1, phone.opens.size)
+        }
+    }
+
+    @Test
     fun resumesAfterTheProcessWasKilledInTheMiddleOfAFile() {
         val files = (1L..4L).map { phone.add(it, size = 600_000) }
         val target = FaultyTarget(FileBackupTarget(root()))
