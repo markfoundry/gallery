@@ -95,9 +95,12 @@ class NetworkOnlyInNetTest {
         assertTrue("Debug code opens connections through net/ too: $bad", bad.isEmpty())
     }
 
+    /** The `net/` of the app and of the cloud package's modules (same package; the core's own guard is `NoNetworkInCoreTest`). */
+    private fun nets(): List<File> = com.markfoundry.gallery.SourceScan.present(com.markfoundry.gallery.SourceScan.mainRoots().map { File(it, "net") })
+
     @Test
     fun onlyTheTransportOpensAConnectionInsideTheGateway() {
-        val opening = SourceScan.sources(File(main, "net")).filter { (_, f) -> code(f.readText()).any { (_, l) -> "openConnection" in l || "openStream" in l || "HttpURLConnection" in l || "HttpsURLConnection" in l } }.map { it.first }
+        val opening = nets().flatMap { SourceScan.sources(it) }.filter { (_, f) -> code(f.readText()).any { (_, l) -> "openConnection" in l || "openStream" in l || "HttpURLConnection" in l || "HttpsURLConnection" in l } }.map { it.first }
         assertEquals(listOf("JdkTransport.kt"), opening)
     }
 
@@ -227,7 +230,9 @@ class NetworkOnlyInNetTest {
 
     @Test
     fun theGatewayHasNoAndroidInIt() {
-        val bad = SourceScan.sources(File(main, "net")).filter { (_, f) -> f.readLines().any { it.trim().startsWith("import android.") || it.trim().startsWith("import androidx.") } }.map { it.first }
+        val files = nets().flatMap { SourceScan.sources(it) }
+        assertTrue("the package's net/ is read too", files.any { it.first == "SigV4.kt" })
+        val bad = files.filter { (_, f) -> f.readLines().any { it.trim().startsWith("import android.") || it.trim().startsWith("import androidx.") } }.map { it.first }
         assertTrue("net/ is plain Kotlin so its rules are unit tested: $bad", bad.isEmpty())
     }
 

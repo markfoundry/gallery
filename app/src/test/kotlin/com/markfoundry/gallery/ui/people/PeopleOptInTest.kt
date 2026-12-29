@@ -70,7 +70,7 @@ class PeopleOptInTest {
 
     @Test
     fun noScreenSaysTheAppRecognisesOrIdentifiesAPerson() {
-        val hits = SourceScan.files().flatMap { (rel, f) ->
+        val hits = SourceScan.allFiles().flatMap { (rel, f) ->
             f.readLines().withIndex().filter { (_, l) -> l.trimStart().let { !it.startsWith("//") && !it.startsWith("*") && !it.startsWith("/*") } }
                 .flatMap { (i, l) -> literal.findAll(l).filter { identifying.containsMatchIn(it.value) }.map { "$rel:${i + 1}: ${it.value.take(90)}" }.toList() }
         }
@@ -92,7 +92,7 @@ class PeopleOptInTest {
 
     @Test
     fun theWordRecogniOnlyAppearsWhereItIsNotAboutFaces() {
-        val found = SourceScan.files().filter { (_, f) -> f.readLines().any { l -> l.trimStart().let { !it.startsWith("//") && !it.startsWith("*") && !it.startsWith("/*") } && literal.findAll(l).any { it.value.contains("recogni", ignoreCase = true) } } }.map { it.first }
+        val found = SourceScan.allFiles().filter { (_, f) -> f.readLines().any { l -> l.trimStart().let { !it.startsWith("//") && !it.startsWith("*") && !it.startsWith("/*") } && literal.findAll(l).any { it.value.contains("recogni", ignoreCase = true) } } }.map { it.first }
         assertEquals("user-visible text with \"recogni\" outside the reviewed files (face grouping is not recognition):", emptyList<String>(), found - recogniAllowed.keys)
         assertEquals("a reviewed file that no longer says it:", emptyList<String>(), (recogniAllowed.keys - found.toSet()).toList())
     }

@@ -29,7 +29,7 @@ class AppInfoTest {
 
     private fun hits(word: String): List<String> {
         val pattern = nameAtPosition(word)
-        return SourceScan.files().flatMap { (rel, f) ->
+        return SourceScan.allFiles().flatMap { (rel, f) ->
             f.readLines().withIndex().filter { (_, l) -> l.trimStart().let { !it.startsWith("//") && !it.startsWith("*") && !it.startsWith("/*") } }
                 .flatMap { (i, l) -> literal.findAll(l).filter { pattern.containsMatchIn(it.value) }.map { "$rel:${i + 1}: ${it.value.take(100)}" }.toList() }
         }
