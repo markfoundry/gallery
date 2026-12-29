@@ -575,6 +575,20 @@ pinned by `RepoFilesTest`): a renamed one would leave a phone's key, journal or 
 `CloudSession.doors` (the policy of the saved host and bucket, a `BucketGateway`, a `JdkTransport`); a host without `cloudcore-jdk`
 implements `BucketDoor.send` itself and signs with `SigV4.sign`.
 
+**Setting up a bucket** (section 6) goes through `BucketSetup(host)` in `backup/cloud/BucketSetup.kt`; the words, the order of the steps
+and the commit (`CloudSetupFlow` and its `Cancel` in the app) stay the host's. A setup has no saved destination yet, so its `Host`
+carries the consent the user gave for exactly the place on the form: the app makes one per Test connection (`CloudSession.setup(context,
+consent)`, over `CloudSession.doors(consent)`). `attempt(to, credentials, stop)` gives a `SetupAttempt` over a new door of its own, so
+`cancel()` closes only that attempt's connections; it gives null when the host may not reach `to` or its door is for another host or
+bucket, and every request of an attempt asks `Host.consent` for its place first, whatever the door does. The attempt keeps no key:
+`probe()`, `create(keys)`, `open(code)` and `writeMarker(keys)` are `CloudSetup`'s steps with the same results, `newKeys()` makes a new
+recovery code and master key (the only way a host gets a new code), and the keys are a `SetupKeys`, whose master key a host cannot read:
+`copy()` gives a step keys of its own (null once discarded), `discard()` zeroes the code and the key. `heldBefore(keys)` says what the
+device holds before a keep (`NONE`, `OTHER_KEY`, `SAME_KEY_OTHER_PLACE`, `SAME_KEY_SAME_PLACE`; a saved file that names no place counts
+as this place): the ledger's rows go for the first two, the local records for all but the last. It wipes what it loaded. `keep(keys)`
+writes the key id, the application key, the code, the master key and the place to the secrets file, over what was there, and throws an
+`IOException` when it cannot. The attempt's client tries each request up to 5 times and writes to `Host.log`, as a run's does.
+
 ## 11. Limits of version 1, and what is phase 2
 
 - No delete from the bucket. The browser and restore are phase 2 (section 13).
