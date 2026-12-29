@@ -30,8 +30,6 @@ public enum CloudParts {
     }
 }
 
-struct Stopped: Error {}
-
 /**
  * One backup run to a bucket (docs/IOS_APP.md section 4.1, docs/CLOUD_BACKUP.md sections 5 and 7), one file at a time. Preflight: the uploads a killed run left
  * are aborted and its journal is uploaded. Plan: a ledger row with the item's version is believed (when the `o/` listing was read, only if the listing has its object

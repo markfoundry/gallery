@@ -39,6 +39,13 @@ public protocol Bucket: AnyObject {
     /// An upload the bucket no longer knows (`NoSuchUpload`, or any 4xx but 408 and 429: section 7) is gone and answers as done; only a busy or unreachable
     /// bucket throws, and the id is then kept for the next run.
     func abort(_ key: String, uploadId: String) throws
+    /// The multipart uploads begun and not finished under [prefix], any phone's.
+    func listUploads(_ prefix: String) throws -> [OpenUpload]
+}
+
+extension Bucket {
+    /// A bucket that cannot list its open uploads answers none: an old upload of another phone is then left to the provider's own clean-up.
+    public func listUploads(_ prefix: String) throws -> [OpenUpload] { [] }
 }
 
 public protocol Clock: AnyObject {
