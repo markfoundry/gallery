@@ -173,9 +173,9 @@ public final class BackupEngine {
         let items = try source.items()
         if let view { try settle(view) }
         var plan = plan(items, rows: ledger.rows(target), listing: listing)
-        // Uploading blind could put a deleted photo back: a weekly check that could not ask the bucket does not count as a read. Only an index that cannot
-        // be fetched ends the run; damage does not.
-        if view == nil, state.format >= 2, !plan.queue.isEmpty {
+        // Uploading blind could put a deleted photo back, under any marker (a version 1 app may have repaired one as 1 over tombstones): a weekly check that
+        // could not ask the bucket does not count as a read. Only an index that cannot be fetched ends the run; damage does not.
+        if view == nil, !plan.queue.isEmpty {
             let fresh = try startOfRun { try index.read() }
             try settle(fresh)
             view = fresh

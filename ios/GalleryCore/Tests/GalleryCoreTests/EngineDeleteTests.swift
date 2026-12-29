@@ -242,13 +242,13 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertTrue(sent().isEmpty)
     }
 
-    func testAVersion1RunReadsNoIndexFirstAndAFormat2RunWithNothingToSendReadsNone() throws {
+    func testARunUnderAMarkerOf1ReadsTheIndexBeforeItUploadsAndARunWithNothingToSendReadsNone() throws {
         source.add("iPhone/IMG_1.jpg#aa", size: 5000)
         _ = try engine().run()
         let b = source.add("iPhone/IMG_2.jpg#bb", size: 6000)
         world.log.removeAll()
         XCTAssertEqual(try engine().run().uploaded, 1)
-        XCTAssertLessThan(try XCTUnwrap(at("PUT o/" + id(b))), try XCTUnwrap(at("LIST x/")), "version 1: the index is listed only to number the segment")
+        XCTAssertLessThan(try XCTUnwrap(at("LIST x/")), try XCTUnwrap(at("PUT t/" + id(b))), "a marker of 1 may have been repaired over tombstones")
         world.log.removeAll()
         XCTAssertEqual(try engine(marker: 2).run().unchanged, 2)
         XCTAssertNil(at("LIST x/"))
@@ -273,7 +273,7 @@ final class EngineDeleteTests: XCTestCase {
         bucket.fail = { $0 == "LIST x/" ? S3Error(status: 500, code: nil) : nil }
         world.log.removeAll()
         let r = try engine().run()
-        XCTAssertEqual(r.ended, .noConnection, "the format seen, not only the marker passed, makes the read mandatory")
+        XCTAssertEqual(r.ended, .noConnection, "an index that cannot be fetched uploads nothing")
         XCTAssertTrue(sent().isEmpty)
     }
 
