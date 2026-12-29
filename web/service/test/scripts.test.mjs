@@ -279,6 +279,7 @@ test('the artifacts bucket has an unguessable name, a tag, and the account as it
     const second = r.calls().filter((c) => c[5] === 'package').pop();
     assert.equal(second[second.indexOf('--s3-bucket') + 1], name);
     assert.ok(r.names().includes('s3api head-bucket'));
+    assert.ok(!r.read('calls.log').includes('NO OWNER'), 'the check of an existing bucket names the owner too');
   } finally { r.done(); }
 });
 
