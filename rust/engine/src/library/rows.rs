@@ -359,3 +359,109 @@ impl LibraryRows {
             + c.marks.memory_bytes()
     }
 }
+
+// ------------------------------------------------------------------------------------------------------------ run-side lists
+
+use crate::backup::content_ids::{ContentIds, ContentSource};
+use crate::error::OpenWhy;
+use crate::library::index::{EntryError, LibraryIndex, Visit};
+use crate::ports::Log;
+
+/// What a backup run reads of the bucket to skip files it holds already (Kotlin `LibraryContents`, docs/CLOUD_BACKUP.md
+/// 13.14): the library's index over a session of the run's own, so the segments the library saved are not asked for again.
+/// Only a list read now is used; the session is closed once it is read.
+pub struct LibraryContents {
+    index: LibraryIndex,
+    log: Arc<dyn Log>,
+}
+
+impl LibraryContents {
+    pub fn new(index: LibraryIndex, log: Arc<dyn Log>) -> LibraryContents {
+        LibraryContents { index, log }
+    }
+
+    pub fn close(&self) {
+        self.index.reader().close();
+    }
+}
+
+impl ContentSource for LibraryContents {
+    fn read(&self) -> Option<ContentIds> {
+        let out = match self.index.visit(false, &|_, _| {}, None) {
+            Visit::Done { .. } => self.index.contents(),
+            other => {
+                let kind = match other {
+                    Visit::Offline(_) => "Offline",
+                    Visit::NeedsMetered { .. } => "NeedsMetered",
+                    Visit::Refused(_) => "Refused",
+                    Visit::Unreachable(_) => "Unreachable",
+                    _ => "Closed",
+                };
+                self.log.i("LibraryContents".to_owned(), format!("read: no list now, {kind}"));
+                None
+            }
+        };
+        self.close();
+        out
+    }
+}
+
+/// Why the restore's list cannot answer now (Kotlin's exceptions of `LibraryRestoreList.entry`): nothing is decided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListError {
+    /// The list cannot be had for the network (none, mobile data not allowed, the bucket did not answer): pause for it.
+    Network(OpenWhy),
+    /// The bucket refuses: the run stops with this reason.
+    Refused(CloudWhy),
+    /// Not whole now, or a part that holds the id cannot be read now: the run pauses.
+    NotWhole,
+    /// The session is closed: the run's stop.
+    Closed,
+}
+
+struct ReadState {
+    whole: bool,
+    network: Option<OpenWhy>,
+}
+
+/// The restore's list (Kotlin `LibraryRestoreList`): the bucket's index read once per run over the run's own session, so a run
+/// names files only from the bucket's own list. `entry` is `Ok(None)` **only when a list read whole now does not name the id**.
+pub struct LibraryRestoreList {
+    index: LibraryIndex,
+    allow_metered: bool,
+    read: Mutex<Option<ReadState>>,
+}
+
+impl LibraryRestoreList {
+    pub fn new(index: LibraryIndex, allow_metered: bool) -> LibraryRestoreList {
+        LibraryRestoreList { index, allow_metered, read: Mutex::new(None) }
+    }
+
+    pub fn entry(&self, id: &str) -> Result<Option<CloudEntry>, ListError> {
+        let mut read = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if read.is_none() {
+            *read = Some(self.read_list()?);
+        }
+        let r = read.as_ref().ok_or(ListError::NotWhole)?;
+        match self.index.entry_or_err(id) {
+            Ok(Some(e)) => Ok(Some(e)),
+            Ok(None) if r.whole => Ok(None),
+            Ok(None) => Err(r.network.map_or(ListError::NotWhole, ListError::Network)),
+            Err(EntryError::Closed) => Err(ListError::Closed),
+            Err(_) => Err(ListError::NotWhole),
+        }
+    }
+
+    fn read_list(&self) -> Result<ReadState, ListError> {
+        // What is saved still names files truly (its parts are sealed with this key); only an id it does not name proves nothing.
+        let saved = |s: Option<_>, why| s.map(|_| ReadState { whole: false, network: Some(why) }).ok_or(ListError::Network(why));
+        match self.index.visit(self.allow_metered, &|_, _| {}, None) {
+            Visit::Done { health, .. } => Ok(ReadState { whole: health.complete(), network: None }),
+            Visit::Unreachable(s) => saved(s, OpenWhy::Unreachable),
+            Visit::Offline(s) => saved(s, OpenWhy::Offline),
+            Visit::NeedsMetered { saved: s, .. } => saved(s, OpenWhy::NeedsMetered),
+            Visit::Refused(why) => Err(ListError::Refused(why)),
+            Visit::Closed => Err(ListError::Closed),
+        }
+    }
+}
