@@ -4,21 +4,6 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
-/** Whether the user allowed this host and bucket. Asked before every request, so withdrawing consent stops the very next one. */
-fun interface BucketConsent {
-    fun allows(host: String, bucket: String): Boolean
-}
-
-/** One call to a bucket: bucket level when [key] is null. [payloadSha256] is the hex SHA-256 of the body ([SigV4.EMPTY_SHA256] for none). */
-class BucketCall(
-    val method: String,
-    val key: String?,
-    val query: List<Pair<String, String>> = emptyList(),
-    val headers: Map<String, String> = emptyMap(),
-    val body: BucketBody? = null,
-    val payloadSha256: String = SigV4.EMPTY_SHA256,
-)
-
 /**
  * The bucket gateway: every request of a cloud backup goes through here, and here the rules are enforced before a socket is
  * opened. It is not [ModelGateway] (which follows redirects and belongs to the model downloads).
@@ -38,27 +23,27 @@ class BucketGateway(
     private val credentials: () -> BucketCredentials,
     private val region: String,
     private val clock: () -> Long = System::currentTimeMillis,
-) {
+) : BucketDoor {
     /** How far the phone's clock is from the bucket's, learned from a `RequestTimeTooSkewed` answer: added to the time a request is signed with. */
     @Volatile private var skewMs = 0L
 
     /** The bucket said what time it is ([serverMs]): requests are signed with that from now on. */
-    fun adjustClock(serverMs: Long) {
+    override fun adjustClock(serverMs: Long) {
         skewMs = serverMs - clock()
     }
 
     /** The time a request is signed with now: the phone's clock plus what a bucket's own time taught it. */
-    fun nowMs(): Long = clock() + skewMs
+    override fun nowMs(): Long = clock() + skewMs
 
     /** Closes every connection that is open and refuses new ones (Back on the setup page): a request that waits for a slow bucket ends at once. */
-    fun cancel() = transport.cancelAll()
+    override fun cancel() = transport.cancelAll()
 
-    val host: String get() = policy.host
-    val bucket: String get() = policy.bucket
+    override val host: String get() = policy.host
+    override val bucket: String get() = policy.bucket
 
     /** The answer to [call]. The caller closes it. A 3xx is thrown, any other status is returned for the caller to read. */
     @Throws(NetError::class)
-    fun send(call: BucketCall): HttpResponse {
+    override fun send(call: BucketCall): HttpResponse {
         if (!consent.allows(policy.host, policy.bucket)) throw NetError.ConsentRequired(CONSENT_ID)
         for (name in call.headers.keys) if (!allowed(name)) throw NetError.BadRequestHeader(name)
         val path = "/" + policy.bucket + (call.key?.let { "/$it" } ?: "")

@@ -2,7 +2,7 @@ package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.net.BucketBody
 import com.markfoundry.gallery.net.BucketCall
-import com.markfoundry.gallery.net.BucketGateway
+import com.markfoundry.gallery.net.BucketDoor
 import com.markfoundry.gallery.net.HttpResponse
 import com.markfoundry.gallery.net.NetError
 import com.markfoundry.gallery.net.RequestStopped
@@ -31,7 +31,7 @@ class S3Head(val length: Long, val tag: String?)
 class S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)
 
 /**
- * The operations a cloud backup needs, over a [BucketGateway] (which holds every rule about who may be reached and what may
+ * The operations a cloud backup needs, over a [BucketDoor] (on the phone the gateway, which holds every rule about who may be reached and what may
  * be sent). Every key given here is relative to the destination's folder [prefix]. A request that fails for a reason that
  * can pass (a dropped connection, 429, 503 and other 5xx) is tried again up to [maxTries] times with back-off (the
  * `Retry-After` header when the bucket gives one, else 1, 2, 4 ... up to 64 seconds); the waiting is done in slices that
@@ -39,7 +39,7 @@ class S3Upload(val key: String, val uploadId: String, val initiatedMs: Long)
  * a throttle answer to any of them holds back all of them ([gate]).
  */
 class S3Client(
-    private val gateway: BucketGateway,
+    private val gateway: BucketDoor,
     val prefix: String,
     private val stop: () -> Boolean = { false },
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
