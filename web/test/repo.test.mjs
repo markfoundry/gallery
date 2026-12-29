@@ -15,6 +15,7 @@ import { seal } from './seal.mjs';
 test('repo.json: a whole gcb, a check when it is a string, unknown fields ignored, types never coerced', () => {
   assert.deepEqual(parseRepo(utf8('{"gcb":1,"check":"abc","other":[1]}')), { version: 1, check: 'abc' });
   assert.deepEqual(parseRepo(utf8('{"gcb":1}')), { version: 1, check: null });
+  assert.deepEqual(parseRepo(utf8('{"gcb":2,"check":"abc"}')), { version: 2, check: 'abc' });
   assert.deepEqual(parseRepo(utf8('{"gcb":1,"check":5}')), { version: 1, check: null });
   assert.deepEqual(parseRepo(utf8('{"gcb":99999999999999999999}')), { version: 2147483647, check: null });
   for (const bad of ['{"gcb":"1"}', '{"gcb":1.0}', '{"gcb":null}', '{}', '[1]', '{"gcb":1,"gcb":1}', '\ufeff{"gcb":1}', '{"gcb":-99999999999}', '']) {
@@ -23,10 +24,12 @@ test('repo.json: a whole gcb, a check when it is a string, unknown fields ignore
   assert.equal(parseRepo(new Uint8Array([0x7b, 0xff, 0x7d])), null);
 });
 
-test('a marker that says a version above 1 is newer in any spelling; one that says nothing of the kind is not', () => {
-  for (const newer of ['{"gcb":2}', '{"gcb":2,"check":"x"}', '\ufeff{"gcb":2}', '{"gcb":2,"gcb":2}', "{'gcb':2}", '{"gcb"=2}', '{"gcb"=>2}', '{"gcb":"2"}', '{"gcb":+2}', '{"gcb":99999999999999999999999}', '{"gcb" : 3}']) {
+test('a marker that says a version above 2 is newer in any spelling; one that says 2 or less, or nothing of the kind, is not', () => {
+  for (const newer of ['{"gcb":3}', '{"gcb":3,"check":"x"}', '\ufeff{"gcb":3}', '{"gcb":3,"gcb":3}', "{'gcb':3}", '{"gcb"=3}', '{"gcb"=>3}', '{"gcb":"3"}', '{"gcb":+3}', '{"gcb":99999999999999999999999}', '{"gcb" : 3}']) {
     assert.equal(isNewer(utf8(newer)), true, newer);
   }
+  // A bucket something was deleted from says 2, and this reader opens it (docs/CLOUD_DELETE.md section 4), in any spelling.
+  for (const not of ['{"gcb":2}', '{"gcb":2,"check":"x"}', '\ufeff{"gcb":2}', "{'gcb':2}", '{"gcb"=>2}', '{"gcb":"2"}', '{"gcb":+2}', '{"gcb":2.5}']) assert.equal(isNewer(utf8(not)), false, not);
   for (const not of ['{"gcb":1}', 'garbage', '', '{"gcb":01}', "{'gcb':1}", '{"gcb":0}', '{"gcb":1.5}', '{"check":"x"}']) assert.equal(isNewer(utf8(not)), false, not);
   assert.equal(markerVersion(utf8('{"gcb": 7')), 7);
   assert.equal(markerVersion(utf8('nothing')), null);

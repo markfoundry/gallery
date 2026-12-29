@@ -6,9 +6,11 @@ import { randomBytes } from 'node:crypto';
 import { test } from 'node:test';
 
 import { parseCode } from '../viewer/lib/code.js';
+import { KIND } from '../viewer/lib/container.js';
 import { importIkm } from '../viewer/lib/hkdf.js';
 import { openKeyObject } from '../viewer/lib/repo.js';
 import { openLibrary } from '../viewer/lib/library.js';
+import { segmentId } from '../viewer/lib/segname.js';
 import { FakeS3 } from './fake-s3.mjs';
 import { expected, format2, loadBucket, refusal, sha256 } from './helpers.mjs';
 import { seal } from './seal.mjs';
@@ -107,10 +109,18 @@ test('a code given already read is zeroed once used; a wrong, mistyped or Vault 
   assert.deepEqual([short.why, short.detail, s3.requests.length], ['code', 'length', 0]);
 });
 
+/** The fixture's own marker with another `gcb`, its check kept. */
+const markerOf = (gcb) => new TextDecoder().decode(fixtures.get('repo.json')).replace('"gcb":1', `"gcb":${gcb}`);
+
 test('repo.json refuses only a newer format, before k is read; missing, damaged or another check is only noted', async () => {
-  const newer = bucket({ extra: { 'repo.json': new TextEncoder().encode("{'gcb':2}") } });
-  assert.equal((await refusal(() => open(newer))).why, 'newer-format');
-  assert.deepEqual(asked(newer), ['repo.json']);
+  for (const text of ["{'gcb':3}", markerOf(3), '{"gcb":"3"}']) {
+    const newer = bucket({ extra: { 'repo.json': new TextEncoder().encode(text) } });
+    assert.equal((await refusal(() => open(newer))).why, 'newer-format', text);
+    assert.deepEqual(asked(newer), ['repo.json']);
+  }
+  // A bucket something was deleted from says 2 (docs/CLOUD_DELETE.md section 4): it opens, and its check is read as for 1.
+  assert.equal((await open(bucket({ extra: { 'repo.json': new TextEncoder().encode(markerOf(2)) } }))).damage.marker, 'ok');
+  assert.equal((await open(bucket({ extra: { 'repo.json': new TextEncoder().encode("{'gcb':2}") } }))).damage.marker, 'damaged');
   for (const [bytes, marker] of [[null, 'missing'], [new TextEncoder().encode('garbage'), 'damaged'], [new TextEncoder().encode('{"gcb":1,"check":"other"}'), 'other-check'], [new Uint8Array(5000), 'damaged']]) {
     assert.equal((await open(bucket({ extra: { 'repo.json': bytes } }))).damage.marker, marker);
   }
@@ -231,4 +241,43 @@ test('a thumbnail larger than any of ours is not opened, though it is a good one
   assert.ok(big.length > 256 * 1024);
   const lib = await open(bucket({ extra: { [`t/${original.id}`]: big } }));
   assert.equal((await refusal(() => lib.thumbnail(original.id))).why, 'damaged');
+});
+
+// Format 2 (docs/CLOUD_DELETE.md sections 3 and 4): the fixture bucket marked 2, with one more segment of tombstones sealed with its key.
+const DAY = 86_400_000;
+const NOW = Date.UTC(2026, 11, 29);
+const row = (name) => expected.entries.find((e) => e.name === name);
+
+async function deletedFrom(lines) {
+  const code = await parseCode(expected.code);
+  const master = Buffer.from(await openKeyObject(await importIkm(code.secret), fixtures.get('k')));
+  const name = randomBytes(16).toString('hex');
+  const plain = Buffer.from(['{"seg":1,"seq":4,"replaces":[]}', ...lines].join('\n'));
+  return bucket({ extra: { 'repo.json': new TextEncoder().encode(markerOf(2)), [`x/${name}`]: seal(master, KIND.INDEX, segmentId(name), plain) } });
+}
+
+test('a gcb 2 bucket: held and due items are not listed and cannot be read; a later or tied entry, or a damaged tombstone, keeps an item', async () => {
+  const tomb = (id, at, pa) => `{"v":2,"k":"del","id":"${id}","at":${at},"pa":${pa}}`;
+  const [due, held, older] = [row('IMG_0002.jpg'), row('Screenshot.png'), row('IMG_0005.jpg').older[0]];
+  const s3 = await deletedFrom([
+    tomb(due.id, NOW - 31 * DAY, NOW - DAY),
+    tomb(held.id, NOW - DAY, NOW + 29 * DAY),
+    tomb(older.id, NOW - DAY, NOW + 29 * DAY),
+    tomb(row('IMG_0003.jpg').id, NOW - DAY, NOW + 29 * DAY), // its rebuilt entry is later (1799000000000)
+    tomb(row('IMG_0004.jpg').id, row('IMG_0004.jpg').atMs, NOW), // a tie goes to the entry
+    `{"v":2,"k":"del","id":"${original.id}","at":${NOW}}`, // damaged: no pa
+    `{"v":2,"k":"move","id":"${original.id}","at":${NOW},"pa":${NOW}}`, // a kind this reader does not know
+    tomb('e'.repeat(64), NOW - DAY, NOW - DAY), // an id no entry names
+  ]);
+  const lib = await open(s3);
+  const shown = expected.entries.filter((e) => e !== due && e !== held).map((e) => (e.older.includes(older) ? { ...e, older: [] } : e));
+  assert.deepEqual(lib.entries, shown);
+  assert.deepEqual(lib.damage, { ...format2.stats, badLines: format2.stats.badLines + 1, segments: 3, maxSeq: 4, cut: false, marker: 'ok' });
+  const n = s3.requests.length;
+  for (const id of [due.id, held.id, older.id]) assert.equal(await lib.thumbnail(id), null, id);
+  for (const e of [due, held, older, { id: 'e'.repeat(64) }]) assert.equal((await refusal(() => lib.original(e))).why, 'missing', e.id);
+  assert.equal(s3.requests.length, n, 'nothing of a deleted item is asked for');
+  assert.equal(sha256(await lib.thumbnail(original.id)), expected.thumbnail.sha256, 'the items that are not deleted still read');
+  assert.equal(sha256(await (await lib.original(lib.entries.find((e) => e.id === original.id))).readAll()), original.sha256);
+  assert.ok(s3.requests.every((r) => r.method === 'GET'));
 });

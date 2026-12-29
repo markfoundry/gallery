@@ -1,5 +1,6 @@
 // The repository's own objects (docs/CLOUD_BACKUP.md section 2): `repo.json` (a version and an informational check) and the key
-// object `k`, which the recovery code opens to the master key. Opening `k` is the only test of the code.
+// object `k`, which the recovery code opens to the master key. Opening `k` is the only test of the code. A `gcb` of 2 marks a bucket
+// that holds tombstones (docs/CLOUD_DELETE.md section 4) and is opened; only a version above 2 refuses this reader.
 
 import { utf8 } from './bytes.js';
 import { encode } from './b64.js';
@@ -12,6 +13,9 @@ import { strictUtf8 } from './text.js';
 const subtle = globalThis.crypto.subtle;
 const INT_MAX = 2n ** 31n - 1n;
 const INT_MIN = -(2n ** 31n);
+
+/** The highest `gcb` this reader opens: 1, and 2 for a bucket that something was deleted from. */
+export const MARKER_MAX = 2;
 
 /**
  * What `repo.json` says when it is strict JSON: `{ version, check }` (`check` null when it is not a string). Null when it is not an
@@ -40,8 +44,8 @@ export function markerVersion(bytes) {
   return n > INT_MAX ? Number(INT_MAX) : Number(n);
 }
 
-/** Whether a marker says a version above 1, however it is spelled: the one thing in `repo.json` that refuses a reader. */
-export const isNewer = (bytes) => (markerVersion(bytes) ?? 0) > 1;
+/** Whether a marker says a version above `MARKER_MAX`, however it is spelled: the one thing in `repo.json` that refuses a reader. */
+export const isNewer = (bytes) => (markerVersion(bytes) ?? 0) > MARKER_MAX;
 
 /** The check `repo.json` should hold for a code: base64url of HMAC(HKDF(code, "gcb1", "gcb1/check"), "gcb1 key check"). */
 export async function checkOf(codeIkm) {

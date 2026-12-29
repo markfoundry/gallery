@@ -1,5 +1,6 @@
 // The owner's read path: the recovery code opens `k`, the index is listed and merged, thumbnails and originals are read on demand.
-// It never writes to the bucket, and keeps no secret anywhere but in memory (no storage of any kind, no cookie, no URL).
+// It never writes to the bucket, and keeps no secret anywhere but in memory (no storage of any kind, no cookie, no URL). An item deleted
+// from the backup (held or due, docs/CLOUD_DELETE.md section 3.6) is not listed and cannot be read here.
 
 import { parseCode } from './code.js';
 import { contentReader, KIND, objectLength, openOriginal, openSmall } from './container.js';
@@ -8,7 +9,7 @@ import { fromHex } from './hex.js';
 import { importIkm } from './hkdf.js';
 import { readIndex } from './index.js';
 import { folderPrefix } from './prefix.js';
-import { checkOf, isNewer, openKeyObject, parseRepo } from './repo.js';
+import { checkOf, isNewer, MARKER_MAX, openKeyObject, parseRepo } from './repo.js';
 import { bucketClient } from './s3.js';
 
 /** `k` and `repo.json` are a few hundred bytes: more is not ours. */
@@ -30,7 +31,7 @@ async function markerState(marker, codeIkm) {
   if (marker === null) return 'missing';
   const repo = parseRepo(marker);
   if (!repo) return 'damaged';
-  return repo.version === 1 && repo.check === (await checkOf(codeIkm)) ? 'ok' : 'other-check';
+  return repo.version >= 1 && repo.version <= MARKER_MAX && repo.check === (await checkOf(codeIkm)) ? 'ok' : 'other-check';
 }
 
 /**
@@ -57,7 +58,7 @@ export async function openLibrary({ endpoint, region, bucket, prefix = '', keyId
     if (keyObject === null) throw new ViewerError('no-key-object', 'This folder has no backup key object.');
     masterIkm = await importIkm(await openKeyObject(codeIkm, keyObject));
     marker = await markerState(markerBytes, codeIkm);
-    index = await readIndex(client, masterIkm);
+    index = await readIndex(client, masterIkm, (now ?? Date.now)());
   } catch (e) {
     client.close();
     throw e;
@@ -71,7 +72,7 @@ export async function openLibrary({ endpoint, region, bucket, prefix = '', keyId
   };
 
   return {
-    /** One row per file, newest taken first (no date last), each with `older`: its older copies, newest first. */
+    /** One row per live file, newest taken first (no date last), each with `older`: its older copies, newest first. */
     entries: index.entries,
     /** What could not be read, counted (never skipped silently), and what the marker said. */
     damage: { ...index.stats, cut: index.cut, marker },
