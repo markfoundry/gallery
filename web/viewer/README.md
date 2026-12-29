@@ -6,6 +6,10 @@ core (parsing, decryption, signing, the index, the share link and manifest, pres
 `library.html` (the owner's library), `sw.js` and `assets/viewer.css` are the screens and the service worker. No file in `lib/` touches
 the DOM, so it runs in a page, in a service worker and under node.
 
+It reads format 2 too (`docs/CLOUD_DELETE.md`, sections 3 and 4): the tombstone lines of items deleted from the backup, and a `repo.json`
+that says `gcb` 2. A held or due item is not in the library and cannot be read through it; a marker above 2 is refused. Share links do
+not read the index: an item in a link works until its objects are erased, then says it is no longer in the storage (section 8).
+
 It only reads. It never writes to the bucket, and it keeps no secret anywhere but in memory: no storage of any kind, no cookie,
 nothing in the URL. Keys are WebCrypto keys that cannot be read back; the raw bytes they came from are zeroed as soon as they are
 imported, and `close()` drops the keys. The typed code and the application key are strings, which cannot be wiped.
@@ -16,7 +20,7 @@ imported, and `close()` drops the keys. The typed code and the application key a
 import { openLibrary } from './lib/library.js';
 
 const lib = await openLibrary({ endpoint, region, bucket, prefix, keyId, secret, code });
-lib.entries;                       // one row per file, newest taken first, each with `older` copies
+lib.entries;                       // one row per live file (deleted ones left out), newest taken first, each with `older` copies
 lib.damage;                        // what could not be read, counted: unreadable, gaps, badLines, strays, cut, marker ...
 const jpeg = await lib.thumbnail(lib.entries[0].id);
 const file = await lib.original(lib.entries[0]);   // reads and checks the metadata block
@@ -39,11 +43,11 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | `hkdf.js` | HKDF-SHA256 over WebCrypto (`importIkm` zeroes the bytes it is given) |
 | `text.js` | strict UTF-8, lines that end at `\n` only |
 | `json.js` | strict JSON: a key twice, nesting past 16 and lenient forms refused, whole numbers kept apart from `3.0` |
-| `entry.js` | an index line or a metadata block as an entry (types never coerced), a segment and its first line |
-| `merge.js` | the merge by id of version 1, replaced segments, the counts, the rows with their older copies |
+| `entry.js` | an index line as an entry, a tombstone, a newer line or damage (types never coerced), a metadata block as an entry, a segment and its first line |
+| `merge.js` | the merge by id of version 1 and the view of format 2 at a clock (live, held, due; a tie goes to the entry), replaced segments, the counts, the rows of live items with their older copies |
 | `container.js` | headers, lengths, nonces, keys, chunks, the metadata block, small objects, ranged reads of originals |
 | `code.js` | the recovery code: forgiving typing, its checksum, a Vault code told apart |
-| `repo.js` | `repo.json` (only a newer version refuses), the key object `k`, the informational check |
+| `repo.js` | `repo.json` (1 and 2 open, only a version above 2 refuses), the key object `k`, the informational check |
 | `prefix.js` | the folder prefix rule (and `s`, reserved for sharing) |
 | `http.js` | a body read to a cap, a status as a `ViewerError` |
 | `ranged.js` | a ranged GET that must be a `206` with exactly the `Content-Range` asked |
