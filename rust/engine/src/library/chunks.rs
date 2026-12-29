@@ -87,7 +87,7 @@ impl ChunkError {
         match e {
             _ if closed => ChunkError::Closed,
             CloudError::TooLarge => ChunkError::BadAnswers,
-            CloudError::Transient(NetError::HttpStatus { code: 416 }) => ChunkError::Damaged,
+            CloudError::Refused { status: 416, .. } | CloudError::Transient(NetError::HttpStatus { code: 416 }) => ChunkError::Damaged,
             _ => {
                 let (why, refused) = reason_of(e, false);
                 ChunkError::of(why, refused)

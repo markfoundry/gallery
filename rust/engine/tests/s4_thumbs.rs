@@ -12,6 +12,7 @@ use gcb_engine::ports::{Clock, Link, Method, Store};
 use gcb_engine::testkit::s4::{mem_reads, orig_id, LibRig, SetLink};
 use gcb_engine::testkit::{Fault, ManualClock, MemStore, VecLog};
 use std::collections::{BTreeSet, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -295,10 +296,14 @@ fn another_backup_or_a_newer_format_says_so_before_any_thumbnail_is_asked() {
         other.close();
     }
     t.rig.write_repo();
-    t.rig.bucket.inject(1, Fault::status(503, "SlowDown"), |s| s.key == "repo.json");
+    // A bucket that does not answer the check, whatever the client's tries: Try again, and nothing asked of t/.
+    let broken = Arc::new(AtomicBool::new(true));
+    let b = broken.clone();
+    t.rig.bucket.inject(10, Fault::status(503, "SlowDown"), move |s| b.load(Ordering::SeqCst) && s.key == "repo.json");
     let s = t.store();
     assert_eq!(ThumbResult::Unavailable { why: OpenWhy::Unreachable, refused: None }, s.jpeg(&orig_id(1), false));
     assert_eq!(0, t.gets());
+    broken.store(false, Ordering::SeqCst);
     let two = t.rig.put_thumb(2, 3000);
     jpeg(s.jpeg(&orig_id(1), false));
     let checks = t.rig.bucket.count(Method::Get, "repo.json");
