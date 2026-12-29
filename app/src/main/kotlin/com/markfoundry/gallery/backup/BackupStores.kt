@@ -6,6 +6,9 @@ import com.markfoundry.gallery.domain.BackupConfig
 import java.io.File
 import java.util.concurrent.Executor
 
+/** The ledger id of the destination in [config], or null when there is none. The app's settings, so it lives beside them, not in the cloud package. */
+fun BackupTargetIds.of(config: BackupConfig): String? = config.cloudTarget ?: config.treeUri?.let(::saf)
+
 /** The backup's two stores, one of each per process: `backup.json` (the choices) and the SQLite ledger. */
 object BackupStores {
     @Volatile private var config: JsonFileState<BackupConfig>? = null
