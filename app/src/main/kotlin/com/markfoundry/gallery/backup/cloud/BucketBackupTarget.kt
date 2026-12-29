@@ -396,6 +396,13 @@ class BucketBackupTarget(
     /** The objects this run uploaded, by the SHA-256 of what was sent (never by the hash read before), each with its size. */
     private val uploaded = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
 
+    /**
+     * The ids this run started to write. What the list read before the run says such an object holds is not what it holds now (the file may have
+     * been written over in place, keeping its id): it is answered by [uploaded] alone. Marked before the first byte goes, so no look in between
+     * finds it neither lost nor marked.
+     */
+    private val written = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     override fun readContents(): Boolean {
         byContent = contents?.read()
         return byContent != null
@@ -405,7 +412,7 @@ class BucketBackupTarget(
      * An object of this run's uploads, or one the index names with these bytes, that is not lost and is whole now: the listing's length when the run has
      * one, else a `HEAD` of the exact length, as a commit asks of an upload before its row is written. A bucket that cannot be asked now answers none
      * (the file is then uploaded); one that cannot be used at all ends the run. A file whose own object the check found lost has none: it is uploaded
-     * under its own id, which puts the loss right (section 5).
+     * under its own id, which puts the loss right (section 5). An object this run wrote is never taken on the list's word ([written]).
      */
     override fun holderOf(source: BackupSource, sha256: String): String? {
         if (CloudKeys.hex(keys.id(source.key, source.sizeBytes, source.modifiedMs)) in lostIds) return null
@@ -414,7 +421,7 @@ class BucketBackupTarget(
         val expected = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, size)
         try {
             for ((hex, s) in byContent?.holders(sha256).orEmpty()) {
-                if (s != size || hex in lostIds) continue
+                if (s != size || hex in lostIds || hex in written) continue
                 val whole = guarded { listing?.let { it[hex] == expected } ?: (s3.head("o/$hex")?.length == expected) }
                 if (whole) return "o/$hex"
             }
@@ -442,6 +449,7 @@ class BucketBackupTarget(
         } catch (e: RuntimeException) {
             null
         }
+        written += CloudKeys.hex(id)
         Upload(source, id, total, part, thumb)
     }
 

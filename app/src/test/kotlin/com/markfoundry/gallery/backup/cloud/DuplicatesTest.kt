@@ -210,6 +210,31 @@ class DuplicatesTest {
     }
 
     @Test
+    fun anIdThisRunWritesAgainIsNeverTakenForWhatTheListSaidItHeldBefore() {
+        // a and its twin b: b is recorded as held by a's object. a is then written over in place (same size and time) and its object goes;
+        // the run of the check reads neither file, so both wait for a run with no listing, whose list still says a's object holds the old bytes.
+        val a = phone.add(1, size = 2300)
+        val b = twin(2, a)
+        engine(skipping()).run(listOf(a))
+        assertEquals(1, engine(skipping()).run(listOf(a, b)).duplicates)
+        val idA = rig.idOf(a)
+        phone.edit(1, phone.content(1).copyOf().also { it[0] = (it[0] + 1).toByte() })
+        rig.server.objects.remove("o/$idA")
+        rig.nowMs += 8 * day
+        phone.unreadable = setOf(1L, 2L)
+        assertEquals(2, engine(skipping()).run(listOf(a, b)).failed)
+        phone.unreadable = emptySet()
+        // One upload at a time, so a (the newer, first in the plan) has written its id again with its new bytes before b is looked up.
+        val r = engine(skipping(uploads = 1)).run(listOf(a, b))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertEquals("b is not held by a's object, which now holds a's new bytes", 0, r.duplicates)
+        assertEquals(2, r.copied)
+        assertArrayEquals(phone.content(1), rig.openOriginal(idA))
+        assertEquals("o/" + rig.idOf(b), pathOf(b))
+        assertArrayEquals(phone.content(2), rig.openOriginal(rig.idOf(b)))
+    }
+
+    @Test
     fun aFileWhoseOwnObjectIsLostIsUploadedUnderItsOwnIdEvenWithAnotherCopyThere() {
         val a = phone.add(1, size = 2600)
         engine(skipping()).run(listOf(a))
