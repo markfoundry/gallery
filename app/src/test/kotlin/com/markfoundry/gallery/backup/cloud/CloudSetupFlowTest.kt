@@ -50,14 +50,11 @@ class CloudSetupFlowTest {
 
     private val flow by lazy {
         CloudSetupFlow(
-            newClient = { config, creds, consent, stop ->
-                S3Client(
-                    BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, { creds }, config.region),
-                    config.prefix,
-                    stop,
+            setupFor = { consent ->
+                BucketSetup(
+                    Host(secretsFile.parentFile, tmp.root, phoneKey, { to, access -> BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }, consent),
                 )
             },
-            secrets = secrets,
             forgetLocal = {
                 forgotten++
                 events += "forget"
@@ -322,7 +319,7 @@ class CloudSetupFlowTest {
         ledgerFull = false
         // Create again: the repository was made by the first try, and it is this one.
         assertTrue("not 'this folder is not empty any more'", flow.finishNew(pending, pending.code.lastFour) is CloudSetupFlow.Finished.Done)
-        assertArrayEquals(pending.copies()!!.second, secrets.load()!!.master)
+        assertArrayEquals(CoreKit.masterOf(pending.copies()!!), secrets.load()!!.master)
     }
 
     @Test
@@ -339,10 +336,9 @@ class CloudSetupFlowTest {
         val ending = java.util.concurrent.CountDownLatch(1)
         val release = java.util.concurrent.CountDownLatch(1)
         val blocking = CloudSetupFlow(
-            newClient = { config, creds, consent, stop ->
-                S3Client(BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, { creds }, config.region), config.prefix, stop)
+            setupFor = { consent ->
+                BucketSetup(Host(secretsFile.parentFile, tmp.root, phoneKey, { to, access -> BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }, consent))
             },
-            secrets = secrets,
             forgetLocal = {},
             forgetLedger = {},
             stopRun = {
@@ -553,8 +549,8 @@ class CloudSetupFlowTest {
     fun aKeyOfZerosIsNeverWrittenOrKeptAndIsAnAnswerNotAnException() {
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val code = flow.newCode(look).code
-        assertEquals(CloudSetup.Created.EmptyKey, CloudSetup.create(look.attempt.s3, code, ByteArray(32)))
-        assertEquals(CloudSetup.Created.EmptyKey, CloudSetup.create(look.attempt.s3, code, ByteArray(31) { 1 }))
+        assertEquals(CloudSetup.Created.EmptyKey, look.attempt.setup.create(CoreKit.setupKeys(code, ByteArray(32))))
+        assertEquals(CloudSetup.Created.EmptyKey, look.attempt.setup.create(CoreKit.setupKeys(code, ByteArray(31) { 1 })))
         assertTrue(writes().isEmpty())
     }
 

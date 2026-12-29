@@ -240,6 +240,15 @@ object CloudSession {
         }
     }
 
+    /**
+     * The setup of a destination (docs/CLOUD_BACKUP.md section 6): the app's doors with [consent], which the setup gives for exactly the host and bucket of
+     * its form, and the secrets file a run reads (`no_backup/`, sealed by the device key).
+     */
+    fun setup(context: Context, consent: BucketConsent): BucketSetup {
+        val app = context.applicationContext
+        return BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog))
+    }
+
     sealed interface ReaderMade {
         /** [share]: what links are made with over this session (docs/WEB_SHARING.md section 7), from the same saved secrets. */
         class Ready(val reader: CloudReader, val share: ShareTools) : ReaderMade

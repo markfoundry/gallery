@@ -75,9 +75,8 @@ sealed interface CloudFormCheck {
  * state), which belongs to another bucket's keys. All of it blocks: call it off the main thread.
  */
 class CloudSetupFlow(
-    /** A client for the destination; it asks [stop] (the setup's own cancel) before every request and every wait. */
-    private val newClient: (CloudConfig, BucketCredentials, BucketConsent, stop: () -> Boolean) -> S3Client?,
-    private val secrets: CloudSecrets,
+    /** The setup of a destination whose doors ask [BucketConsent] before every request (its attempts ask the setup's own cancel before every request and every wait). */
+    private val setupFor: (BucketConsent) -> BucketSetup,
     private val forgetLocal: () -> Unit,
     /** Forgets the backup ledger's rows of a destination ([com.markfoundry.gallery.backup.BackupTargetIds.cloud]): they belong to another repository's files. */
     private val forgetLedger: (targetId: String) -> Unit = {},
@@ -151,8 +150,8 @@ class CloudSetupFlow(
         }
     }
 
-    /** One setup in progress: the typed form and a client for it. Held in memory only. [cancel] (the page was left or destroyed) is [Cancel.cancel]. */
-    class Attempt internal constructor(val config: CloudConfig, internal val keyId: String, internal val secret: String, internal val s3: S3Client, private val stop: Cancel) {
+    /** One setup in progress: the typed form and the package's attempt for it. Held in memory only. [cancel] (the page was left or destroyed) is [Cancel.cancel]. */
+    class Attempt internal constructor(val config: CloudConfig, internal val setup: SetupAttempt, private val stop: Cancel) {
         /** False when the commit of the setup already began: it is about to finish. */
         fun cancel(): Boolean = stop.cancel()
 
@@ -178,11 +177,12 @@ class CloudSetupFlow(
         val config = form.config
         if (replacesAnotherBucket(config)) return REPLACES_ANOTHER_BUCKET
         val credentials = BucketCredentials(form.keyId, form.secret)
-        val s3 = newClient(config, credentials, { host, bucket -> host == config.host && bucket == config.bucket }, cancel::isCancelled)
+        val to = Destination(config.host, config.bucket, config.prefix, config.region)
+        val setup = setupFor { host, bucket -> host == config.host && bucket == config.bucket }.attempt(to, credentials, cancel::isCancelled)
             ?: return Look.Stop("The endpoint or the bucket looks wrong", "Check the endpoint and the bucket name.")
-        cancel.closeWith { s3.cancel() }
-        val attempt = Attempt(config, form.keyId, form.secret, s3, cancel)
-        val seen = when (val probe = CloudSetup.probe(s3)) {
+        cancel.closeWith { setup.cancel() }
+        val attempt = Attempt(config, setup, cancel)
+        val seen = when (val probe = setup.probe()) {
             CloudSetup.Probe.New -> Look.NewRepository(attempt)
             is CloudSetup.Probe.Existing -> Look.ExistingRepository(attempt, probe.check)
             CloudSetup.Probe.Partial -> Look.ExistingRepository(attempt, null)
@@ -203,25 +203,24 @@ class CloudSetupFlow(
 
     /**
      * A new code and master key, kept in memory until the code is confirmed. [discard] (Back, or the page going away) cancels the attempt and
-     * wipes the key at once: the confirm step works on its **own copy** ([copyOfMaster], taken under the same lock), so a key is never zeroed
+     * wipes the keys at once: the confirm step works on its **own copy** ([copies], taken under the same lock), so a key is never zeroed
      * under a step that is still writing it to the bucket, and a discarded one hands out no copy at all.
      */
-    class Pending internal constructor(val code: CloudCode, private val master: ByteArray, val attempt: Attempt) {
+    class Pending internal constructor(private val keys: SetupKeys, val attempt: Attempt) {
         private val lock = Any()
-        private var discarded = false
+
+        val code: CloudCode get() = keys.code
 
         fun discard() = synchronized(lock) {
-            discarded = true
             attempt.cancel()
-            master.fill(0)
-            code.wipe()
+            keys.discard()
         }
 
-        /** Copies of the code and the key for the confirm step (the caller wipes both), taken under one lock, or null when this was discarded: a step never works on what a discard zeroes. */
-        internal fun copies(): Pair<CloudCode, ByteArray>? = synchronized(lock) { if (discarded) null else code.copy() to master.copyOf() }
+        /** A copy of the keys for the confirm step (the caller discards it), taken under one lock, or null when this was discarded: a step never works on what a discard zeroes. */
+        internal fun copies(): SetupKeys? = synchronized(lock) { keys.copy() }
     }
 
-    fun newCode(look: Look.NewRepository): Pending = Pending(CloudCode.generate(), CloudRepo.newMaster(), look.attempt)
+    fun newCode(look: Look.NewRepository): Pending = Pending(look.attempt.setup.newKeys(), look.attempt)
 
     sealed interface Finished {
         /** Saved: [config] has the consent in it and goes in `files/cloud.json`; the backup choice follows. */
@@ -245,19 +244,18 @@ class CloudSetupFlow(
         val a = pending.attempt
         // Before anything is written to the bucket: a repository made here for a setup that will be refused would be left behind.
         refusedFor(a.config)?.let { return it }
-        val (code, master) = pending.copies() ?: return Finished.Cancelled
+        val keys = pending.copies() ?: return Finished.Cancelled
         try {
-            return leftIfCancelled(a) { when (val made = CloudSetup.create(a.s3, code, master, live = { a.live })) {
+            return leftIfCancelled(a) { when (val made = a.setup.create(keys, live = { a.live })) {
                 // A repository made now holds none of the files a ledger of the same place remembers.
-                CloudSetup.Created.Done -> keep(a, code, master, clearLedger = true, clearLocal = true)
+                CloudSetup.Created.Done -> keep(a, keys, clearLedger = true, clearLocal = true)
                 CloudSetup.Created.Cancelled -> Finished.Cancelled
                 CloudSetup.Created.EmptyKey -> EMPTY_KEY
                 CloudSetup.Created.Occupied -> Finished.Problem("This folder is not empty any more", "Something was added to it while you set up. Choose a folder name for the backup and test again.")
                 is CloudSetup.Created.Failed -> words(made.why).let { Finished.Problem(it.title, it.body) }
             } }
         } finally {
-            master.fill(0)
-            code.wipe()
+            keys.discard()
         }
     }
 
@@ -280,14 +278,14 @@ class CloudSetupFlow(
         refusedFor(a.config)?.let { return it.also { code.wipe() } }
         try {
             return leftIfCancelled(a) {
-                when (val opened = CloudSetup.open(a.s3, code)) {
-                    is CloudSetup.Opened.Ok -> try {
-                        keepOpened(a, look, code, opened.master)
+                when (val opened = a.setup.open(code)) {
+                    is SetupAttempt.Opened.Ok -> try {
+                        keepOpened(a, look, opened.keys)
                     } finally {
-                        opened.master.fill(0)
+                        opened.keys.discard()
                     }
-                    CloudSetup.Opened.WrongCode -> Finished.WrongCode("That is not the recovery code of this backup.")
-                    is CloudSetup.Opened.Failed -> words(opened.why).let { Finished.Problem(it.title, it.body) }
+                    SetupAttempt.Opened.WrongCode -> Finished.WrongCode("That is not the recovery code of this backup.")
+                    is SetupAttempt.Opened.Failed -> words(opened.why).let { Finished.Problem(it.title, it.body) }
                 }
             }
         } finally {
@@ -296,29 +294,26 @@ class CloudSetupFlow(
         }
     }
 
-    /** The master key an existing backup's key object opened to: refused when it is empty, the marker written when it was missing, then kept. The caller wipes [master]. */
-    private fun keepOpened(a: Attempt, look: Look.ExistingRepository, code: CloudCode, master: ByteArray): Finished {
+    /** The keys an existing backup's key object opened to: refused when the master key is empty, the marker written when it was missing, then kept. The caller discards [keys]. */
+    private fun keepOpened(a: Attempt, look: Look.ExistingRepository, keys: SetupKeys): Finished {
         // A key object that wraps zeros (a setup an older build cut short): its files are sealed under a key anyone can derive.
-        if (!CloudRepo.usable(master)) return EMPTY_KEY
+        if (!keys.usable) return EMPTY_KEY
         if (look.check == null) {
             // A setup that was cut short, or a marker that was deleted or damaged: only the marker is written now, once the code has opened the key object.
-            val made = CloudSetup.writeMarker(a.s3, code, master, live = { a.live })
+            val made = a.setup.writeMarker(keys, live = { a.live })
             if (made == CloudSetup.Created.Cancelled) return Finished.Cancelled
             if (made == CloudSetup.Created.EmptyKey) return EMPTY_KEY
             if (made is CloudSetup.Created.Failed) return words(made.why).let { Finished.Problem(it.title, it.body) }
             if (made == CloudSetup.Created.Occupied) return Finished.Problem("This folder is not empty any more", "Choose a folder name for the backup and test again.")
         }
         // The ledger is believed only for the repository it was made for: one whose key is not the one this phone holds is another.
-        val stored = secrets.load()
-        val sameKey = stored != null && java.security.MessageDigest.isEqual(stored.master, master)
         // What the phone holds of this very repository at this very place (its pending index entries, the uploads it began) stays true and stays: only another
-        // key or another place makes it somebody else's. A secrets file an earlier build wrote names no place ([CloudSecrets.Saved.targetId] is empty): the records are
-        // stamped for their place and key themselves, so with the same key they stay too. (The one thing that must go with such a file, a key of zeros, never gets here:
+        // key or another place makes it somebody else's. A secrets file an earlier build wrote names no place: the records are stamped for their place and key
+        // themselves, so with the same key they stay too (SetupAttempt.heldBefore). (The one thing that must go with such a file, a key of zeros, never gets here:
         // it is refused above, and a master that is not usable is not the same key.)
-        val samePlace = sameKey && stored != null && (stored.targetId.isEmpty() || stored.targetId == targetIdOf(a))
-        stored?.master?.fill(0)
-        stored?.code?.wipe()
-        return keep(a, code, master, clearLedger = !sameKey, clearLocal = !samePlace)
+        val held = a.setup.heldBefore(keys)
+        val sameKey = held == SetupAttempt.Held.SAME_KEY_OTHER_PLACE || held == SetupAttempt.Held.SAME_KEY_SAME_PLACE
+        return keep(a, keys, clearLedger = !sameKey, clearLocal = held != SetupAttempt.Held.SAME_KEY_SAME_PLACE)
     }
 
     private fun targetIdOf(a: Attempt) = BackupTargetIds.cloud(a.config.host, a.config.bucket, a.config.prefix)
@@ -342,15 +337,15 @@ class CloudSetupFlow(
      * with no room for the ledger or a Keystore that fails ends in words with the old secrets, journal and state where they were (the journal holds the entries
      * of files that are already in a bucket and in no segment).
      */
-    private fun keep(a: Attempt, code: CloudCode, master: ByteArray, clearLedger: Boolean, clearLocal: Boolean): Finished {
+    private fun keep(a: Attempt, keys: SetupKeys, clearLedger: Boolean, clearLocal: Boolean): Finished {
         // A key of 32 zero bytes is what a wiped one looks like: it is never kept (a destination that opens nothing).
-        if (!CloudRepo.usable(master)) {
-            master.fill(0)
+        if (!keys.usable) {
+            keys.discard()
             return EMPTY_KEY
         }
         // Looked at again here, before the point of no return: what was true when the bucket was looked at may not be now.
         refusedFor(a.config)?.let {
-            master.fill(0)
+            keys.discard()
             return it
         }
         // Whether the run's stop got past the restore, which stops first: past it, the backup was stopped too.
@@ -364,7 +359,7 @@ class CloudSetupFlow(
                 stopRun()
                 runStopped = true
                 if (clearLedger) forgetLedger(targetIdOf(a))
-                secrets.save(a.keyId, a.secret, code, master, targetIdOf(a))
+                a.setup.keep(keys)
                 if (clearLocal) forgetLocal()
                 keepChoices(a.config.withConsent(true))
             } ?: return Finished.Cancelled
@@ -376,7 +371,7 @@ class CloudSetupFlow(
         } catch (e: LedgerFull) {
             return COULD_NOT_KEEP
         } finally {
-            master.fill(0)
+            keys.discard()
         }
         return Finished.Done(a.config.withConsent(true))
     }
