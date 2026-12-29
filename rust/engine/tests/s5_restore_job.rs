@@ -14,6 +14,10 @@ use gcb_engine::restore::engine::{BucketReader, RestoreList, RunFlag, RESERVE_BY
 use gcb_engine::restore::job::{Chosen, RestoreJob, RestoreRun, RestoreSession};
 use gcb_engine::restore::queue::{QueueData, QueuedItem, RestoreQueueFile, Step, FILE_NAME};
 use gcb_engine::testkit::s5::{FakePhone, MemLedger, StopSwitch};
+use gcb_engine::bucket::gateway::AccessKeys;
+use gcb_engine::setup::code::CloudCode;
+use gcb_engine::setup::secrets::CloudSecrets;
+use gcb_engine::testkit::s4::{self as kit, LibRig};
 use gcb_engine::testkit::{MemBucket, Rig};
 use std::sync::Arc;
 
@@ -225,4 +229,50 @@ fn a_run_over_a_session_restores_its_stamps_queue_and_records_in_its_destination
     assert_eq!((end.status, end.restored), (RestoreStatus::Done, 1));
     assert_eq!(env.ledger.rows_of("cloud:h/b/").len(), 1, "the ledger row is the session's destination's");
     assert_eq!(env.phone.with(|p| p.copies_of(&env.plains[&a.id]).len()), 1);
+}
+
+/// A destination a run can open: its key and code saved on the phone, `repo.json` and `k` in the bucket, one segment that
+/// names `files`, and each file's original sealed as a backup writes it.
+fn ready_world(files: &[(u32, Vec<u8>)]) -> (World, Arc<MemLedger>, LibRig) {
+    let rig = Rig::new(&MemBucket::new("s3.example.test", "photos-test"));
+    let phone = Arc::new(FakePhone::new());
+    let ledger = Arc::new(MemLedger::default());
+    let repo = Repository::new(rig.host.clone(), rig.spot.clone());
+    let job = repo.restore(LibraryHost { link: Arc::new(Wifi), phone: phone.clone(), ledger: ledger.clone(), saved_cap: 0 });
+    let fresh = LibRig::new();
+    let lib = LibRig { bucket: rig.bucket.clone(), master: fresh.master, code: fresh.code, prefix: String::new(), link: fresh.link.clone(), log: fresh.log.clone() };
+    lib.write_repo();
+    let to = rig.spot.0.lock().unwrap().clone().unwrap();
+    let access = AccessKeys { key_id: "KEYID-0001".to_owned(), sk: "k".repeat(12).into() };
+    CloudSecrets::new(rig.keep.clone(), rig.wrap.clone()).save(&access, &CloudCode::of_secret(&lib.code), &lib.master, &to.target_id()).unwrap();
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(n, bytes)| {
+            let mut e = kit::entry(*n);
+            e.id = lib.put_original(*n, bytes);
+            e.size = bytes.len() as u64;
+            e.sha256 = Some(common::s5::sha(bytes));
+            e
+        })
+        .collect();
+    lib.put_segment(&kit::name(1), &kit::plain(1, &entries, &[], &[]));
+    (World { rig, phone, job }, ledger, lib)
+}
+
+#[test]
+fn the_workers_own_run_opens_the_destination_reads_its_list_and_restores_the_sealed_originals() {
+    let files = vec![(1, plain(3000, 1)), (2, plain(2 * common::s5::C + 9, 2))];
+    let (w, ledger, lib) = ready_world(&files);
+    let (session, reader) = w.job.open().expect("a session");
+    let items: Vec<(String, u64)> = files.iter().map(|(n, b)| (kit::orig_id(*n), b.len() as u64)).collect();
+    w.job.begin_in(&session, &items, false).unwrap().expect("begun");
+    reader.close();
+    let run = w.job.run(Arc::new(StopSwitch::default()), None);
+    let RestoreRun::Ended(end) = run else { panic!("a run: {run:?}") };
+    assert_eq!((end.status, end.restored), (RestoreStatus::Done, 2), "every file found in the list and read whole");
+    for (_, bytes) in &files {
+        assert_eq!(w.phone.with(|p| p.copies_of(bytes).len()), 1);
+    }
+    assert_eq!(ledger.rows_of(&session.target_id).len(), 2, "the ledger rows are the destination's");
+    assert_eq!(lib.writes(), 0, "a restore writes nothing to the bucket");
 }
