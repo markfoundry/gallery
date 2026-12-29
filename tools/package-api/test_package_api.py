@@ -97,6 +97,19 @@ class ParseTest(unittest.TestCase):
         self.assertEqual({"Fresh", "Fresh.header", "next", "O", "O.inO"}, set(got))
 
 
+class ChangedTest(unittest.TestCase):
+    def test_a_stale_page_names_the_rows_it_lacks_and_the_ones_it_has_wrongly(self):
+        old = "head\n| `a` |\n| `b` |\n"
+        new = "head\n| `a` |\n| `c` |\n"
+        self.assertEqual(["-| `b` |", "+| `c` |"], api.changed(old, new))
+        self.assertEqual([], api.changed(new, new))
+
+    def test_a_long_difference_is_cut_with_a_count(self):
+        rows = api.changed("", "".join(f"r{i}\n" for i in range(45)))
+        self.assertEqual(41, len(rows))
+        self.assertEqual("... and 5 more", rows[-1])
+
+
 class TreeTest(unittest.TestCase):
     """Known answers on this tree (split step 7e, 8a: a run's target comes from Repository, 8f: the narrowing): the marker pass and what the app still calls."""
 

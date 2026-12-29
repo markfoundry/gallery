@@ -235,11 +235,19 @@ class CloudReader @SealedBucketInternal constructor(
     }
 
     private fun release() {
-        reads.cancel()
-        for (r in extra) r.cancel()
-        lock.write {
-            keys.wipe()
-            code.wipe()
+        try {
+            // A client whose cancel throws (a host's own transport) stops neither the other clients' cancels nor the wipe.
+            for (r in listOf(reads) + extra) {
+                try {
+                    r.cancel()
+                } catch (_: RuntimeException) {
+                }
+            }
+        } finally {
+            lock.write {
+                keys.wipe()
+                code.wipe()
+            }
         }
     }
 

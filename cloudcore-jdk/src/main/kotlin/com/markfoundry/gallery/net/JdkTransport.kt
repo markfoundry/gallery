@@ -18,13 +18,20 @@ import java.util.concurrent.ConcurrentHashMap
 class JdkTransport @TestOnlyNetworkHook internal constructor(private val allowCleartext: Boolean) : HttpTransport, BucketTransport {
     constructor() : this(allowCleartext = false)
 
-    /** The bucket connections that are open, so [cancelAll] can close them. */
-    private val open: MutableSet<HttpURLConnection> = ConcurrentHashMap.newKeySet()
+    /** The bucket connections that are open, so [cancelAll] can close them (internal: its test adds ones whose disconnect throws). */
+    internal val open: MutableSet<HttpURLConnection> = ConcurrentHashMap.newKeySet()
     @Volatile private var cancelled = false
 
     override fun cancelAll() {
         cancelled = true
-        for (c in open.toList()) c.disconnect()
+        for (c in open.toList()) {
+            try {
+                c.disconnect()
+            } catch (_: RuntimeException) {
+                // The JDK's own disconnect can throw (a NullPointerException inside it, seen under load): the rest are still closed, and
+                // nothing reaches whoever pressed Stop.
+            }
+        }
     }
 
     /**
