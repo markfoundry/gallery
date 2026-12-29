@@ -4,6 +4,7 @@
 import { ViewerError } from './errors.js';
 import { readCapped, statusError } from './http.js';
 import { rangedGet } from './ranged.js';
+import { cancelled } from './signals.js';
 import { amzDate, canonicalQuery, EMPTY_SHA256, encodePath, sign } from './sigv4.js';
 import { parseListPage } from './xml.js';
 
@@ -47,7 +48,7 @@ export function bucketClient({ endpoint, region, bucket, prefix, keyId, secret, 
   if (!regionName(region)) throw new ViewerError('endpoint', 'The region cannot be used.');
   let credentials = { keyId: String(keyId), secret: String(secret) };
 
-  async function send(method, key, query, extra) {
+  async function send(method, key, query, extra, signal) {
     if (!credentials) throw new ViewerError('closed', 'The library was closed.');
     const path = `/${bucket}` + (key === null ? '' : `/${key}`);
     const q = canonicalQuery(query);
@@ -60,8 +61,10 @@ export function bucketClient({ endpoint, region, bucket, prefix, keyId, secret, 
         credentials: 'omit',
         referrerPolicy: 'no-referrer',
         cache: 'no-store',
+        signal,
       });
     } catch {
+      if (cancelled(signal)) throw signal.reason;
       // A dropped connection, a redirect (never followed: the signature must not reach another host) or a CORS refusal.
       throw new ViewerError('unreachable', 'Could not reach the bucket.');
     }
@@ -91,11 +94,11 @@ export function bucketClient({ endpoint, region, bucket, prefix, keyId, secret, 
     reader(name, size) {
       return {
         size,
-        readRange(offset, length) {
+        readRange(offset, length, signal) {
           if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 1 || offset + length > size) {
             return Promise.reject(new ViewerError('bad-answer', 'The range is outside the object.'));
           }
-          return rangedGet((extra) => send('GET', prefix + name, [], extra), offset, offset + length - 1, size);
+          return rangedGet((extra, s) => send('GET', prefix + name, [], extra, s), offset, offset + length - 1, size, signal);
         },
       };
     },

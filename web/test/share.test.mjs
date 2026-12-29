@@ -34,7 +34,7 @@ function kotlinWorld() {
   return { s3, clock, service, fetch, now: () => clock.ms };
 }
 
-const open = (w, link, over = {}) => openShare({ link: parseLink(link), config: kotlin, origin: VIEWER, fetch: w.fetch, now: w.now, ...over });
+const open = (w, link, over = {}) => openShare({ link: parseLink(link), config: kotlin, origin: VIEWER, fetch: w.fetch, now: w.now, tick: w.now, ...over });
 
 test('the tier 1 link the app made opens against the fake bucket, and its thumbnail and original are the exact bytes', async () => {
   const w = kotlinWorld();
@@ -106,7 +106,7 @@ const sample = () => [
   { name: 'page.svg', mime: 'image/svg+xml', bytes: randomBytes(300), thumb: null },
   { name: 'empty.png', mime: 'image/png', bytes: Buffer.alloc(0), thumb: null },
 ];
-const run = (w) => openShare({ link: parseLink(w.fragment), config: w.config, origin: w.origin, fetch: w.fetch, now: w.now });
+const run = (w) => openShare({ link: parseLink(w.fragment), config: w.config, origin: w.origin, fetch: w.fetch, now: w.now, tick: () => w.clock.ms });
 
 for (const tier of [1, 2]) {
   test(`tier ${tier}: the items, their names, types and kinds come from the manifest, thumbnails and originals open, and no key is shown`, async () => {
@@ -204,7 +204,7 @@ test('tier 2: addresses the service gives for another bucket are refused, not fe
   const w = makeWorld({ tier: 2, items: sample().slice(0, 1) });
   const evil = presign({ host: 'evil.fake.invalid', path: `/photos/phone/o/${w.made[0].id}`, region: w.region, keyId: w.keyId, secret: w.secret, at: AT, expires: 600 });
   const fetch = async (url, init) => (String(url).endsWith('/urls') ? new Response(JSON.stringify({ urls: { [`o/${w.made[0].id}`]: evil }, ttl: 600 }), { status: 200 }) : w.fetch(url, init));
-  const share = await openShare({ link: parseLink(w.fragment), config: w.config, origin: w.origin, fetch, now: w.now });
+  const share = await openShare({ link: parseLink(w.fragment), config: w.config, origin: w.origin, fetch, now: w.now, tick: () => w.clock.ms });
   const seen = w.s3.requests.length;
   assert.equal((await refusal(async () => (await share.original(share.items[0].id)).readAll())).why, 'pin');
   assert.equal(w.s3.requests.length, seen);
@@ -238,4 +238,49 @@ test('tier 1: a bucket that has ended the address while the visitor\'s clock has
   const w = makeWorld({ tier: 1, items: sample().slice(0, 1) });
   w.s3.now = () => AT + 90_000_000;
   assert.equal((await refusal(() => run(w))).why, 'gone');
+});
+
+test('tier 1: a visitor whose clock is far ahead of the link\'s end still opens a live link: the bucket decides, not the date on the visitor\'s device', async () => {
+  const w = makeWorld({ tier: 1, items: sample().slice(0, 1) });
+  w.clock.ms = AT + 40 * 86_400_000;
+  w.s3.now = () => AT + 5000;
+  const share = await run(w);
+  assert.deepEqual(Buffer.from(await (await share.original(share.items[0].id)).readAll()), photo);
+  const slow = makeWorld({ tier: 1, items: sample().slice(0, 1) });
+  slow.clock.ms = AT - 40 * 86_400_000;
+  slow.s3.now = () => AT + 90_000_000;
+  assert.equal((await refusal(() => run(slow))).why, 'gone', 'and a clock far behind does not keep an ended link alive');
+});
+
+test('tier 2: an address lives as long as the service said (ttl) on a monotonic timer, a refusal renews once and retries, and the date is never read', async () => {
+  const w = makeWorld({ tier: 2, items: [{ name: 'v.mp4', mime: 'video/mp4', bytes: video, thumb: null }] });
+  w.service.ttl = 120;
+  const share = await run(w);
+  const clip = await share.original(share.items[0].id);
+  await clip.readRange(0, 100);
+  const asks = w.service.calls.length;
+  w.clock.ms += 50_000;
+  await clip.readRange(0, 100);
+  assert.equal(w.service.calls.length, asks, 'inside the ttl: no renewal');
+  w.clock.ms += 15_000;
+  await clip.readRange(0, 100);
+  assert.equal(w.service.calls.length, asks + 1, 'near the end of the 120 s the service named');
+  let n = 0;
+  w.s3.fault = { kind: 'forbidden', when: () => n++ === 0 };
+  const before = w.service.calls.length;
+  assert.deepEqual(Buffer.from(await clip.readRange(5, 100)), video.subarray(5, 105));
+  assert.equal(w.service.calls.length, before + 1, 'a refused answer renews once and the read goes again');
+});
+
+test('the link\'s S is zeroed once it has been used, whether the share opened or not', async () => {
+  const w = makeWorld({ tier: 1, items: sample().slice(0, 1) });
+  const link = parseLink(w.fragment);
+  assert.ok(link.s.some((b) => b !== 0));
+  await openShare({ link, config: w.config, origin: w.origin, fetch: w.fetch, now: w.now, tick: () => w.clock.ms });
+  assert.ok(link.s.every((b) => b === 0));
+  const gone = makeWorld({ tier: 2, items: sample().slice(0, 1) });
+  gone.service.live = false;
+  const other = parseLink(gone.fragment);
+  await refusal(() => openShare({ link: other, config: gone.config, origin: gone.origin, fetch: gone.fetch, now: gone.now, tick: () => gone.clock.ms }));
+  assert.ok(other.s.every((b) => b === 0));
 });

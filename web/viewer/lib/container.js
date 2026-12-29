@@ -161,9 +161,9 @@ export async function openOriginal(ikm, id32, reader) {
  * Bytes `a` to `b` (inclusive) of an original's content, given its key, header, id and **authenticated** content size (from its metadata
  * block, or from a share manifest, which never reads the block): the object must be exactly `24 + 2064 + size + 16 n` bytes. **One** ranged
  * read of the whole chunks `a / C` to `b / C`; each is opened with its own counter, the last flag on the object's last chunk only, and the
- * excess is dropped.
+ * excess is dropped. `signal` (optional) is handed to the reader and checked between chunks, so a cancelled read stops fetching and decrypting.
  */
-export async function decryptRange(reader, { key, header, id32, size }, a, b) {
+export async function decryptRange(reader, { key, header, id32, size }, a, b, signal) {
   parseHeader(header, KIND.ORIGINAL);
   const kind = KIND.ORIGINAL;
   const length = Number.isSafeInteger(size) && size >= 0 ? objectLength(kind, size) : -1;
@@ -176,10 +176,11 @@ export async function decryptRange(reader, { key, header, id32, size }, a, b) {
   const last = Math.floor(b / c);
   const from = chunkStart(kind, first);
   const to = Math.min(length, chunkStart(kind, last) + c + TAG) - 1;
-  const sealed = await reader.readRange(from, to - from + 1);
+  const sealed = await reader.readRange(from, to - from + 1, signal);
   if (sealed.length !== to - from + 1) throw new ViewerError('bad-answer', 'The range came back another length.');
   const out = new Uint8Array(b - a + 1);
   for (let i = first; i <= last; i++) {
+    signal?.throwIfAborted();
     const at = chunkStart(kind, i) - from;
     const end = Math.min(length, chunkStart(kind, i) + c + TAG) - from;
     const plain = await decryptChunk(key, header, id32, i, i === lastChunk, sealed.subarray(at, end));
@@ -198,8 +199,8 @@ const WHOLE_WINDOW = 8;
  */
 export function contentReader(reader, original) {
   const size = original.size;
-  const readRange = (offset, length) =>
-    length === 0 && Number.isSafeInteger(offset) && offset >= 0 && offset <= size ? Promise.resolve(new Uint8Array(0)) : decryptRange(reader, original, offset, offset + length - 1);
+  const readRange = (offset, length, signal) =>
+    length === 0 && Number.isSafeInteger(offset) && offset >= 0 && offset <= size ? Promise.resolve(new Uint8Array(0)) : decryptRange(reader, original, offset, offset + length - 1, signal);
   return {
     size,
     readRange,

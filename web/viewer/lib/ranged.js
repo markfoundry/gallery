@@ -28,11 +28,11 @@ const badAnswer = (message) => new ViewerError('bad-answer', message);
 
 /**
  * Bytes `from` to `to` (inclusive) of an object of `total` bytes. `send(headers)` makes the request with the extra headers given
- * (a signed or a pre-signed one) and resolves to its Response.
+ * (a signed or a pre-signed one) and resolves to its Response; `signal` (optional) is handed to it, to cancel the request.
  */
-export async function rangedGet(send, from, to, total) {
+export async function rangedGet(send, from, to, total, signal) {
   const want = to - from + 1;
-  const response = await send({ range: `bytes=${from}-${to}` });
+  const response = await send({ range: `bytes=${from}-${to}` }, signal);
   if (response.status === 416) {
     discard(response);
     throw damaged('The object is shorter than its list says.');
