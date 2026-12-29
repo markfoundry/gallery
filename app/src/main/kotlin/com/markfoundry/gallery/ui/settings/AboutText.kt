@@ -22,7 +22,7 @@ object AboutText {
     /** The text of docs/play/LEGAL.md 5.3. "No links" is true only while the privacy policy row (a link to the browser) is hidden. */
     fun network(policyLinkShown: Boolean): String = if (policyLinkShown) NETWORK_TAIL.replaceFirstChar { it.uppercase() } else "No links, $NETWORK_TAIL"
 
-    private const val NETWORK_TAIL = "no update checks, no account. The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set one up and allow it, a cloud backup to a bucket of your own."
+    private const val NETWORK_TAIL = "no update checks, no account. The only connections ${AppInfo.NAME} makes are a model download you allowed and, only if you set them up and allow them, a cloud backup to a bucket of your own and a share service of your own."
 
     const val POLICY_TITLE = "Privacy policy"
     const val POLICY = "Opens in your browser. ${AppInfo.NAME} makes no connection for it."

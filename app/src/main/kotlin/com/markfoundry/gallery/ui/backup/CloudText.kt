@@ -91,7 +91,11 @@ object CloudText {
 
     fun consentBody(host: String, bucket: String): String =
         "${AppInfo.NAME} will connect to $host and use the bucket $bucket. Every photo and video is encrypted on this phone before it leaves it. $WHAT_GOES_WITH_THEM " +
-            "$WHAT_READING_SHOWS Nothing is sent or read until you allow this."
+            "$WHAT_READING_SHOWS $WHAT_SHARING_WRITES Nothing is sent or read until you allow this."
+
+    /** Share links (docs/WEB_SHARING.md section 7) write to the bucket under the same switch: the sheet says so, and what a link gives. */
+    const val WHAT_SHARING_WRITES = "It also lets you make share links in the Cloud library: each puts one more file in the bucket, encrypted on this phone, " +
+        "and gives whoever has the link the original files it holds."
 
     const val CONSENT_ALLOW = "Allow and test"
     const val CONSENT_ALLOW_SHORT = "Allow"

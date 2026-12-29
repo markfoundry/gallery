@@ -88,6 +88,9 @@ class CloudTextTest {
         for (fact in listOf("read the copies back", "which files are viewed or restored", "which thumbnails are fetched for the tiles you scroll past", "roughly which part was watched")) {
             assertTrue("$fact: $body", fact in body)
         }
+        // Share links write to the bucket under the same switch, and the sheet says what a link gives.
+        assertTrue(body, CloudText.WHAT_SHARING_WRITES in body && "one more file in the bucket" in body && "the original files" in body)
+        assertTrue(body, body.indexOf(CloudText.WHAT_SHARING_WRITES) < body.indexOf("Nothing is sent or read until you allow this"))
         assertFalse("a row that says only sending: ${CloudText.CONSENT_ROW_TITLE}", CloudText.CONSENT_ROW_TITLE.startsWith("Send"))
         assertEquals("Off. Nothing is sent or read.", CloudText.consentRowSummary(false))
         assertTrue(CloudText.consentRowSummary(true), "reading them back" in CloudText.consentRowSummary(true) && "sent or read" in CloudText.consentRowSummary(true))
