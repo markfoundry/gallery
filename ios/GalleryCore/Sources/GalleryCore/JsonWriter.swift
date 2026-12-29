@@ -1,7 +1,6 @@
 /// JSON text as the Android app's `org.json` writes it, so the iPhone's entries are spelled as the Samsung's are: keys in the order given, no spaces, and a
 /// string escaped as AOSP's `JSONStringer` does (`"`, `\` and `/` with a backslash, the short escapes, `\u00XX` for other control characters and for U+2028
-/// and U+2029). That escaping is as remembered of AOSP and not confirmed against a phone's output: every reader accepts either spelling, and only where a long
-/// name is cut in the metadata block can it matter (docs/IOS_APP.md section 2, tmp/progress.md).
+/// and U+2029). That escaping is as remembered of AOSP and not confirmed against a phone's output (docs/IOS_APP.md section 2).
 enum JsonWriter {
     static func string(_ s: String) -> String {
         var out = "\""

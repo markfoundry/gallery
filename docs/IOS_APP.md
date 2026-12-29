@@ -102,7 +102,7 @@ interface (`CryptoKit.swiftmodule/*.swiftinterface`) gives a `SealedBox` with `c
 - `AES.GCM.Nonce(data:)` takes the 12 bytes the format builds (three zero bytes, the 64-bit counter, the flag); a nonce of 12 zero bytes (the metadata block) is
   accepted like any other.
 - CryptoKit does not refuse a repeated key and nonce either, so the spec's rule stands as it is: a header and its key are made together by one function with a
-  fresh salt (`ObjectHeader.fresh`), and a fixed salt exists for tests only (`withSalt`, internal).
+  fresh salt (`CloudFormat.fresh`), and a fixed salt exists for tests only (`withSalt`, internal).
 - HKDF with an empty salt is never used by the format (the salts are 32 zero bytes, `"gcb1"`, or an object's 16 random bytes), so the JCA code's "empty salt means
   32 zero bytes" never comes into it.
 - **Wiping.** CryptoKit's `SymmetricKey` keeps its bytes in storage of its own and its interface says nothing about zeroing them. The core zeroes the byte arrays
@@ -110,6 +110,11 @@ interface (`CryptoKit.swiftmodule/*.swiftinterface`) gives a `SealedBox` with `c
   array or a `SymmetricKey` may leave a copy that the program cannot reach. This is the same kind of limit as Kotlin's `String`, said in the same place.
 - Errors: a tag that does not verify is `CryptoKitError.authenticationFailure`; the core maps every CryptoKit error to its own `CloudCryptoError` and never puts
   the underlying text into a log.
+
+**JSON text.** Every line is read with the core's own strict reader (`StrictJson`, on UTF-16 code units: Swift's `String` comparison uses canonical equivalence,
+which would make `"\u00e9"` and `"e\u0301"` one key) and entries are written as the Android app's `org.json` writes them: keys in its order, no spaces, `/` as `\/`,
+U+2028 and U+2029 escaped. That escaping is AOSP's `JSONStringer` as remembered, not checked against a phone's output; every reader accepts either spelling, so it
+matters only where a long name is cut in the metadata block. A lone surrogate escape (`"\ud800"`) is refused here and accepted by the Kotlin reader; no writer makes one.
 
 ## 3. Photo access
 
@@ -192,14 +197,16 @@ Each step is made durable (section 4.4) before the next one relies on it.
 
 1. **Room.** The free space is read (`NSURLVolumeAvailableCapacityForImportantUsageKey`, `NSURL.h`). A file needs **about twice its size** (the export and its
    sealed parts exist together while it is sealed) plus 64 MiB. A file that does not fit is **left for later and counted**, not failed: "N items need more free
-   space on this iPhone (the largest needs X GB)". The run goes on with the files that fit.
+   space on this iPhone (the largest needs X GB)". The run goes on with the files that fit. Not built yet: the reading is the file store adapter's (W3), and the
+   rule goes into the engine with it.
 2. **Export** the resource to a temporary file (`PHAssetResourceManager.writeData(for:toFile:options:)`). Its length is the size; the id is made now:
    `HMAC(idKey, key, size, mod)`.
 3. **Already there?** As `CLOUD_BACKUP.md` section 7 (the lost ledger): an `o/<id>` of the right length whose own metadata block opens to this id, size and `mod`
    is the copy. It is recorded and the export is deleted.
 4. **Seal** the export into the container, **straight into part files**: part 1 of `max(8 MiB, ceil(length / 9000))` bytes, part 2, and so on (the part rule of
    section 7). `uploadTask(with:fromFile:)` sends a whole file and has no offset or length (`NSURLSession.h`), so each part is a file of its own. The SHA-256 of the
-   plaintext (`h256`) and of each part (`x-amz-content-sha256`) are made in the same pass. Then the export is deleted, so the disk holds one copy.
+   plaintext (`h256`) and of each part (`x-amz-content-sha256`) are made in the same pass. Then the export is deleted, so the disk holds one copy. In the core
+   today a sealed part is handed to the `Bucket` seam from memory, one at a time; the part files belong to the background session (W4).
 5. **Thumbnail** `PUT t/<id>`.
 6. **The object**: one `PUT` when it is one part, else `CreateMultipartUpload` (the upload id is kept at once), one `UploadPart` per part file (its ETag is kept at
    once, and the part file deleted), `CompleteMultipartUpload`.
@@ -242,6 +249,9 @@ is not there.
   last upload of a part number, so a part sent twice is harmless.
 
 ### 4.4 The flight record, and which stage a relaunch resumes
+
+**Not built yet (W4).** Until it is, the core does what the Android app does: the next run's preflight aborts the upload ids a kill left, and the file starts again
+with a fresh salt.
 
 One small file per file in flight (`flights/<id>.json`, written beside and renamed over, made durable first; it holds the id, the key, the version, the size, the
 upload id, the part files and their hashes, the ETags kept, the entry to write, and the stage). Nothing in it is secret (no key, no name: the entry it holds is
@@ -295,18 +305,20 @@ sessions "redirections will always be followed" and the delegate is not asked. S
   anything that does not open, put in place whole when it is emptied (written beside, made durable, renamed). A kill mid-append loses at most the cut record.
 - **The ledger** is a file of rows, one JSON line each, appended and made durable; a torn last line is ignored; it is compacted by writing it whole beside itself and
   renaming. A kill loses at most the row being written (that file is then found by its id: the lost-ledger look).
-- **A killed run resumes**: the next run (foreground, continued, processing, or a background launch for a part's end) reads the flight records first (4.4), then plans.
+- **A killed run resumes**: the next run (foreground, continued, processing, or a background launch for a part's end) aborts the uploads the kill left (the flight
+  records of 4.4 will let it finish them instead, W4), uploads the journal, then plans; a file whose object was complete before the kill is found by its id and not sent
+  again. `EngineTests` kills a two-file run at every one of its steps and checks this after each.
 - **Later, a few at a time** (`CLOUD_BACKUP.md` 13.11): each upload has its own flight record, header and key, and the journal and the index keep one writer at a time.
   Nothing above depends on one file at a time.
 
 ### 4.8 Two phones on one folder
 
 Adopting the Android backup means the **same folder**: `k` is under the prefix, and a new folder would be a new repository with a new code. `CLOUD_BACKUP.md`
-section 11 assumes **one phone per prefix**. What two writers do to it (a finding for the spec, `tmp/progress.md`):
+section 11 assumes **one phone per prefix**. What two writers do to it (a finding for the spec, reported with this stage):
 
 - **Segment numbers collide.** Each phone numbers its segments from its own state; Android never looks at the bucket's numbers once it knows its own. Two segments
   with one `seq` are read and merged (section 5), so no entry is lost, but each collision is a "duplicate number" warning for good, and a gap can never be told from
-  the other phone's numbers. The iPhone narrows the race: before each segment upload it lists `x/` and reads the first line of any segment it has not seen, and
+  the other phone's numbers. The iPhone is to narrow the race (not built yet, W2): before each segment upload it lists `x/` and reads the first line of any segment it has not seen, and
   numbers from the highest plus one. Closing it needs a format decision (for example a writer id in the first line): the owner's, not this stage's.
 - **The weekly check adopts the other phone's fresh objects** (an object whose entry is still in that phone's journal): the rebuilt entry loses to the full one
   when it arrives (section 5, `rb`). Harmless.
@@ -384,10 +396,10 @@ All words UK spelling, no em dashes, the app's name from `AppInfo.name`, and the
 
 | Package | What it needs | Size |
 |---|---|---|
-| **W1 Core** (this stage) | format, crypto, strict JSON, recovery code, container, SigV4, id and tag, index entries and segments, journal, ledger, flight records, planner and engine over protocols, the profile parser; cross-implementation tests | L (done here, see `tmp/progress.md`) |
+| **W1 Core** (this stage) | format, crypto, strict JSON, recovery code, container, SigV4, id and tag, index entries and segments, journal, ledger, planner and engine over protocols, the profile parser; cross-implementation tests | L (done here) |
 | **W2 S3 request layer** (in the core) | requests built and signed, answers parsed (listings, uploads, errors, `Content-Range`), retries and back-off, the error classes of section 7, over a `Transport` protocol; tests with canned answers | M |
-| **W3 Adapters** (app target) | PhotoKit source (enumeration, export, version, thumbnail), URLSession transport (ephemeral and background, re-signing, redirect check), Keychain store, file store with protection and backup exclusion, clock | M |
-| **W4 Background engine hardening** | BGContinuedProcessingTask and BGProcessingTask wiring, expiration as Stop, relaunch for a part's end, the time budget of a background launch | M, needs the real phone to tune |
+| **W3 Adapters** (app target) | PhotoKit source (enumeration, export, version, thumbnail), URLSession transport (ephemeral and background, re-signing, redirect check), Keychain store, file store with protection and backup exclusion, clock; the free-space rule of 4.1 in the engine | M |
+| **W4 Background engine hardening** | the flight records of 4.4 and part files, BGContinuedProcessingTask and BGProcessingTask wiring, expiration as Stop, relaunch for a part's end, the time budget of a background launch | M, needs the real phone to tune |
 | **W5 Screens** | setup (consent, form, recovery code), the Back up page (status, counts, words), Settings rows of section 7, "Show the recovery code", Stop using | L |
 | **W6 Library browsing** (reader) | the cloud library on the iPhone over the same core (index merge, thumbnails, ranged originals) | L, optional while the web viewer exists |
 | **W7 Kind 5 reader** | open a share manifest (`WEB_SHARING.md` section 3) in the core | S, optional |
@@ -395,10 +407,11 @@ All words UK spelling, no em dashes, the app's name from `AppInfo.name`, and the
 | **W9 Store build** | paid account, privacy manifest, App Review words | S |
 
 **A test plan with no simulator.** Everything with a rule in it is in the core and runs under `swift test` on macOS: known answers (RFC 5869, AWS SigV4, the AES-GCM
-zero-key cases), an independent implementation (Node 24's WebCrypto) for the container and the keys, the Android app's own fixtures once they exist
-(`web/test/fixtures/`: decrypt each and match `expected.json`; seal the same plaintexts with the same master key, salts and ids and match the bytes), strictness
-cases from the Kotlin tests, and the engine over a fake bucket, a fake photo source, a fake clock and a temporary folder (a run, a killed run at every step, a lost
-ledger, a missing object, Stop, no room, an iCloud-only item, two phones' segment numbers). The app target is compiled for every change with the command of
+zero-key cases), an independent implementation (Node 24's crypto) for AES-GCM with associated data, the Android app's own fixtures (copied byte for byte from
+`web/test/fixtures/` of the share branches, and held to that folder by `FixtureCopyTests` once it is in this tree: decrypt each and match `expected.json`; seal the
+same plaintexts with the same master key, salts and ids and match the bytes), strictness cases from the Kotlin tests, and the engine over a fake bucket, a fake
+photo source, a fake clock and files in memory (a run, a killed run at every step, a lost
+ledger, a missing object, Stop, an iCloud-only item; no room and two phones' segment numbers come with W3 and W2). The app target is compiled for every change with the command of
 section 1; adapters stay thin enough to be read.
 
 **The owner's check list on the real iPhone** (each is a line of this document marked unconfirmed):

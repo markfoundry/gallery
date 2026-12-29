@@ -90,7 +90,7 @@ final class StrictJsonTests: XCTestCase {
         XCTAssertEqual(StrictJson.parse("\"\\uD83D\\uDE00\\u0041\\/\""), .string("\u{1F600}A/"))
     }
 
-    /// Kotlin holds a lone surrogate in a string; Swift cannot, so the text is refused (the one known difference, tmp/progress.md).
+    /// Kotlin holds a lone surrogate in a string; Swift cannot, so the text is refused (the one known difference, docs/IOS_APP.md section 2).
     func testALoneSurrogateEscapeIsRefused() {
         invalid("\"\\uD800\"", "{\"\\uDC00\":1}", "\"\\uDE00\\uD83D\"")
     }

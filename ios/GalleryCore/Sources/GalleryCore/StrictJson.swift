@@ -32,7 +32,7 @@ public struct JSONObject: Equatable, Sendable {
  * spelled), at most [maxDepth] levels of nesting (the top-level object or array is level 1), no leading zero, no `+`, no bare word, no single quotes, no
  * comment, nothing before or after the value but JSON white space. It reads the text's UTF-16 code units, as the Kotlin validator does, so both accept
  * exactly the same texts. **One difference:** an escape that leaves half of a surrogate pair alone (`"\uD800"`) is accepted by Kotlin, which can hold it in a
- * string, and refused here, since a Swift `String` cannot (tmp/progress.md: no writer of the format makes one).
+ * string, and refused here, since a Swift `String` cannot (docs/IOS_APP.md section 2: no writer of the format makes one).
  */
 public enum StrictJson {
     public static let maxDepth = 16
