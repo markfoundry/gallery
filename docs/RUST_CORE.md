@@ -16,6 +16,8 @@ who owns which file.
 
 Engine dependency note (S3): `gcb-engine` also takes `aes-gcm` (workspace version, already in the lock through `gcb-core`) for the phone-only journal records, which are Kotlin `Gcm` (`nonce || ciphertext || tag`) and not a container `gcb-core` exports.
 
+Test speed note (S3): `[profile.dev.package."*"] opt-level = 3` in `rust/Cargo.toml` builds the dependencies (AES-GCM, SHA-2) optimised in dev and test builds only; a 20 MiB multipart test took 19 s in debug.
+
 Why a second crate: `gcb-core` stays the small, audited format layer the wasm reader ships, with no threads and no ports; the
 engine has threads, state and ports. The engine's test fixtures live in `gcb-engine` behind the `testkit` feature (the crate's own
 dev-dependency turns it on, as `gcb-core` does with `fixed-salt`), so unit tests and integration tests see one copy of `Door`.
