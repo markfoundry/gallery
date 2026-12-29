@@ -125,7 +125,7 @@ class ShareList(
             "links",
             JSONArray(
                 list.map { r ->
-                    JSONObject().put("id", r.id.hex).put("s", ShareText.b64(r.s())).put("tier", r.tier.number).put("c", r.createdMs).put("e", r.endMs)
+                    JSONObject().put("id", r.id.hex).put("s", r.s().let { c -> try { ShareText.b64(c) } finally { c.fill(0) } }).put("tier", r.tier.number).put("c", r.createdMs).put("e", r.endMs)
                         .put("photos", r.photos).put("videos", r.videos).put("link", r.link).put("cancelled", r.cancelled)
                         .also { o -> r.serviceHost?.let { o.put("host", it) } }
                 },
@@ -139,23 +139,34 @@ class ShareList(
             val links = o.opt("links") as? JSONArray ?: return null
             (0 until links.length()).mapTo(ArrayList()) { i ->
                 val r = links.opt(i) as? JSONObject ?: return null
-                ShareRecord(
-                    id = ShareId.parse(r.opt("id") as? String ?: return null) ?: return null,
-                    s = ShareText.key(r.opt("s") as? String ?: return null) ?: return null,
-                    tier = ShareTier.of(r.opt("tier") as? Int ?: return null) ?: return null,
-                    createdMs = r.whole("c") ?: return null,
-                    endMs = r.whole("e") ?: return null,
-                    photos = r.opt("photos") as? Int ?: return null,
-                    videos = r.opt("videos") as? Int ?: return null,
-                    link = r.opt("link") as? String ?: return null,
-                    serviceHost = r.opt("host") as? String,
-                    cancelled = r.opt("cancelled") as? Boolean ?: return null,
-                )
+                val s = ShareText.key(r.opt("s") as? String ?: return null) ?: return null
+                try {
+                    record(r, s) ?: return null
+                } finally {
+                    // The record keeps its own copy.
+                    s.fill(0)
+                }
             }
         } catch (_: JSONException) {
             null
         } catch (_: IllegalArgumentException) {
             null
+        }
+
+        /** One link of an opened list, or null when a field is missing or of another type. */
+        private fun record(r: JSONObject, s: ByteArray): ShareRecord? {
+            return ShareRecord(
+                id = ShareId.parse(r.opt("id") as? String ?: return null) ?: return null,
+                s = s,
+                tier = ShareTier.of(r.opt("tier") as? Int ?: return null) ?: return null,
+                createdMs = r.whole("c") ?: return null,
+                endMs = r.whole("e") ?: return null,
+                photos = r.opt("photos") as? Int ?: return null,
+                videos = r.opt("videos") as? Int ?: return null,
+                link = r.opt("link") as? String ?: return null,
+                serviceHost = r.opt("host") as? String,
+                cancelled = r.opt("cancelled") as? Boolean ?: return null,
+            )
         }
 
         private fun JSONObject.whole(key: String): Long? = when (val x = opt(key)) {

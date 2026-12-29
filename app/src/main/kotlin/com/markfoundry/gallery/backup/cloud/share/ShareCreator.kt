@@ -183,11 +183,7 @@ class ShareCreator(
         fun url(name: String) = presigned(name, amzDate, life)
         val presigned = request.tier == ShareTier.PRESIGNED
         val manifest = reader.withKeys { keys -> manifest(items, salts, keys, at, endMs, request.title, if (presigned) ::url else null) }
-        val sealed = try {
-            ShareSeal.seal(s, id, manifest.toBytes())
-        } finally {
-            manifest.wipe()
-        }
+        val sealed = ShareSeal.sealManifest(s, id, manifest)
         if (stopped()) throw ShareFailed(OpenWhy.CLOSED)
         writer.put(id.objectName, sealed)
         // From here a stop leaves a stray s/ object: never read, never named by a link that was shown.
@@ -221,13 +217,22 @@ class ShareCreator(
 
     /** The manifest of [items]: what the viewer shows of each (never its folder) and its keys, made inside the session's key lock and wiped once sealed. */
     private fun manifest(items: List<CloudEntry>, salts: Map<String, ItemHeaders>, keys: CloudKeys, at: Long, endMs: Long, title: String?, url: ((String) -> String)?): ShareManifest {
-        val list = items.map { e ->
-            val salt = salts[e.id] as ItemHeaders.Salts
-            val k = ShareHeaders.keys(keys, CloudKeys.fromHex(e.id)!!, salt)
-            ShareManifest.Item(
-                e.id, e.name, e.mime, e.size, e.width, e.height, e.takenMs, k.original, k.thumb,
-                url?.let { ShareManifest.Urls(it("o/${e.id}"), k.thumb?.let { _ -> it("t/${e.id}") }) },
-            )
+        val list = ArrayList<ShareManifest.Item>(items.size)
+        try {
+            for (e in items) {
+                val k = ShareHeaders.keys(keys, CloudKeys.fromHex(e.id)!!, salts[e.id] as ItemHeaders.Salts)
+                val urls = try {
+                    url?.let { ShareManifest.Urls(it("o/${e.id}"), k.thumb?.let { _ -> it("t/${e.id}") }) }
+                } catch (x: Throwable) {
+                    k.wipe()
+                    throw x
+                }
+                list += ShareManifest.Item(e.id, e.name, e.mime, e.size, e.width, e.height, e.takenMs, k.original, k.thumb, urls)
+            }
+        } catch (x: Throwable) {
+            // Made part way (a session closed under the keys): the keys made so far go with it.
+            ShareManifest(at, endMs, title, list).wipe()
+            throw x
         }
         return ShareManifest(at, endMs, title, list)
     }
