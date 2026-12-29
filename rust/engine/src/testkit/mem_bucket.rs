@@ -91,6 +91,13 @@ pub struct Quirks {
     pub refuses_key: bool,
     /// The bucket does not exist (404 `NoSuchBucket`).
     pub no_bucket: bool,
+    /// A ranged answer starts this many bytes late and says so in its `Content-Range` (another range than asked for).
+    pub range_shift: usize,
+    /// The total in a `Content-Range` is this many bytes more than the object's length (an answer about another object).
+    pub content_range_total_shift: usize,
+    /// Every write answers an ETag of 32 hex characters that is another one each time and the MD5 of nothing.
+    pub random_etags: bool,
+    pub(crate) randoms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -524,6 +531,12 @@ fn stored_body(q: &mut Quirks, mut b: Vec<u8>) -> Vec<u8> {
 }
 
 fn answered_etag(q: &mut Quirks, stored: &[u8]) -> String {
+    if q.random_etags {
+        q.randoms += 1;
+        let mut salted = stored.to_vec();
+        salted.extend_from_slice(&q.randoms.to_le_bytes());
+        return format!("\"{}\"", &sha256_hex(&salted)[..32]);
+    }
     if !q.encryption_headers.is_empty() {
         return format!("\"{}\"", &sha256_hex(stored)[..32]);
     }
@@ -549,10 +562,11 @@ fn read(state: &State, call: &Call, key: &str) -> Response {
         headers.push(("Content-Length".to_owned(), len.to_string()));
         return Response { status: 200, headers: pairs(headers), body: if head { Vec::new() } else { o.bytes.clone() }, error_body: Vec::new() };
     };
-    let Some((from, to)) = parse_range(&range, len) else {
+    let shifted = parse_range(&range, len).map(|(f, t)| (f + state.quirks.range_shift, (t + state.quirks.range_shift).min(len - 1))).filter(|(f, t)| f <= t);
+    let Some((from, to)) = shifted else {
         return Response { status: 416, headers: vec![Header::new("Content-Range", &format!("bytes */{len}"))], body: Vec::new(), error_body: error(416, Some("InvalidRange"), Vec::new()).error_body };
     };
-    headers.push(("Content-Range".to_owned(), format!("bytes {from}-{to}/{len}")));
+    headers.push(("Content-Range".to_owned(), format!("bytes {from}-{to}/{}", len + state.quirks.content_range_total_shift)));
     headers.push(("Content-Length".to_owned(), (to + 1 - from).to_string()));
     Response { status: 206, headers: pairs(headers), body: if head { Vec::new() } else { o.bytes[from..=to].to_vec() }, error_body: Vec::new() }
 }

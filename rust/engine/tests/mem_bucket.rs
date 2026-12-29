@@ -378,3 +378,30 @@ fn the_mem_store_appends_keeps_its_room_and_can_break() {
     assert!(matches!(s.append("j".into(), b"e".to_vec()), Err(PortError::Failed { .. })));
     assert_eq!(s.list("j".into()).unwrap().len(), 1);
 }
+
+#[test]
+fn a_bucket_can_answer_another_range_or_another_object() {
+    let b = bucket();
+    b.put("v", b"0123456789");
+    let d = b.door();
+    b.quirks(|q| q.range_shift = 1);
+    let r = d.send(ranged("v", "bytes=2-5")).unwrap();
+    assert_eq!((r.body.as_slice(), r.header("content-range")), (&b"3456"[..], Some("bytes 3-6/10")));
+    b.quirks(|q| {
+        q.range_shift = 0;
+        q.content_range_total_shift = 5;
+    });
+    assert_eq!(d.send(ranged("v", "bytes=2-5")).unwrap().header("content-range"), Some("bytes 2-5/15"));
+}
+
+#[test]
+fn random_etags_differ_for_the_same_bytes() {
+    let b = bucket();
+    b.quirks(|q| q.random_etags = true);
+    let d = b.door();
+    let one = d.send(put("k", b"abc")).unwrap().header("etag").unwrap().to_owned();
+    let two = d.send(put("k", b"abc")).unwrap().header("etag").unwrap().to_owned();
+    assert_ne!(one, two);
+    assert_ne!(one, md5::etag(b"abc"));
+    assert_eq!(b.get("k").unwrap(), b"abc");
+}
