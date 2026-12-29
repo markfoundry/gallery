@@ -8,9 +8,11 @@ import java.io.InputStream
 import java.io.InterruptedIOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -202,6 +204,34 @@ class KeyedUploadsTest {
         assertEquals("every upload had ended", 0, going.get())
         assertEquals(listOf(1L), recorded)
         assertEquals(1, tally.done)
+        assertEquals(listOf(true, false), target.halts)
+    }
+
+    @Test
+    fun aThreadThatCannotBeMadeEndsTheRunWithoutWaitingForAnAnswerFromIt() {
+        val target = Scripted(2)
+        var made = 0
+        val threads = ThreadFactory { r -> if (++made == 2) throw OutOfMemoryError("no thread") else Thread(r).apply { isDaemon = true } }
+        var thrown: Throwable? = null
+        val run = Thread {
+            try {
+                KeyedUploads(
+                    target, BackupControl(), tally, { _, _ -> },
+                    copy = { _, _, _, _ ->
+                        await(target.halted)
+                        Attempt.Copied(10)
+                    },
+                    record = { recorded += it.mediaId }, leaveAlone = { left += it.mediaId }, chunk = 16, pollMs = 20, threads = threads,
+                ).run(listOf(phone.add(1), phone.add(2)))
+            } catch (t: Throwable) {
+                thrown = t
+            }
+        }.apply { isDaemon = true }
+        run.start()
+        run.join(10_000)
+        assertFalse("the run ended", run.isAlive)
+        assertTrue("passed on, got $thrown", thrown is OutOfMemoryError)
+        assertEquals("the upload that had a thread finished and is recorded", listOf(1L), recorded)
         assertEquals(listOf(true, false), target.halts)
     }
 

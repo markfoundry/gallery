@@ -4,6 +4,7 @@ import com.markfoundry.gallery.domain.BackupSource
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLongArray
 
@@ -46,6 +47,8 @@ internal class KeyedUploads(
     private val chunk: Int,
     /** How often the run's thread looks at the uploads' bytes while it waits for one to end. */
     private val pollMs: Long = POLL_MS,
+    /** How the uploads' threads are made: daemon threads named [THREAD_NAME]. */
+    private val threads: ThreadFactory = ThreadFactory { r -> Thread(r, THREAD_NAME).apply { isDaemon = true } },
 ) {
     private class Ended(val index: Int, val slot: Int, val there: Boolean = false, val attempt: Attempt? = null, val error: Throwable? = null)
 
@@ -67,7 +70,7 @@ internal class KeyedUploads(
         val buffers = arrayOfNulls<ByteArray>(n)
         val partial = AtomicLongArray(n)
         val shared = BackupControl(stop = { halted || control.stop() }, hold = control.hold)
-        val pool = Executors.newFixedThreadPool(n) { r -> Thread(r, THREAD_NAME).apply { isDaemon = true } }
+        val pool = Executors.newFixedThreadPool(n, threads)
         var inFlight = 0
         var current = ""
         var reported = 0L
@@ -135,8 +138,15 @@ internal class KeyedUploads(
                 val index = slots.take() ?: return
                 val slot = free.removeFirst()
                 val s = sources[index]
+                try {
+                    pool.execute { ended.put(work(index, slot, s)) }
+                } catch (t: Throwable) {
+                    // No thread for it (a phone out of memory): it never started, so the run waits for no answer from it.
+                    slots.ended(index)
+                    free.addFirst(slot)
+                    throw t
+                }
                 inFlight++
-                pool.execute { ended.put(work(index, slot, s)) }
             }
         }
 
