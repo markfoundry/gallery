@@ -10,7 +10,6 @@ import com.markfoundry.gallery.backup.cloud.library.RestoreCheck
 import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreQueue
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
-import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -44,17 +43,13 @@ class PhoneRestoreQueue(
 
     override suspend fun check(ids: List<String>): RestoreCheck {
         val chosen = RestoreFacts.chosen(ids, rows(), details)
-        return withContext(Dispatchers.IO) {
-            val p = phone()
-            val facts = RestoreFacts(
-                seesEverything = p.seesEverything(),
-                readsOriginals = p.readsOriginals(),
-                freeBytes = p.freeBytes(),
-                backupActive = BackupScheduler.anyActive(WorkManager.getInstance(app).getWorkInfosByTag(BackupScheduler.TAG).get().map { it.state }),
-                restoreQueued = RestoreQueueFile(RestoreScheduler.queueFile(app), null).load()?.let { it.status != RestoreStatus.DONE } == true || RestoreScheduler.active(app),
-            )
-            RestoreFacts.check(chosen, facts).also { checked = chosen.map { it.id to it.size } to it.allowed }
-        }
+        // The job reads the saved folders as it is made: off the main thread, as its check is.
+        val job = withContext(Dispatchers.IO) { RestoreWiring.job(app) }
+        return job.check(
+            chosen,
+            backupActive = { BackupScheduler.anyActive(WorkManager.getInstance(app).getWorkInfosByTag(BackupScheduler.TAG).get().map { it.state }) },
+            restoreWorkActive = { RestoreScheduler.active(app) },
+        ).also { checked = chosen.map { it.id to it.size } to it.allowed }
     }
 
     override fun networkNow(allowMetered: Boolean): RestoreNetwork? = RestoreGate.networkRefusal(DeviceLink.now(app), allowMetered)

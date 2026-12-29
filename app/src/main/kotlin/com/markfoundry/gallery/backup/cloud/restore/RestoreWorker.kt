@@ -27,15 +27,16 @@ import com.markfoundry.gallery.R
 import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.backup.BackupStores
 import com.markfoundry.gallery.backup.BackupThrottle
+import com.markfoundry.gallery.backup.MediaStoreReader
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.LibraryHost
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
-import com.markfoundry.gallery.log.AppLog
 import com.markfoundry.gallery.log.Log
 import com.markfoundry.gallery.perf.Perf
 import java.io.File
@@ -72,7 +73,6 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val stopsAtStart = RestoreScheduler.stopsCount()
         val generation = RestoreScheduler.generation()
         val app = applicationContext
-        val file = RestoreScheduler.queueFile(app)
         // The gate, first: WorkManager's own rerun of this work never transfers a byte.
         RestoreGate.begin(runAttemptCount)?.let { status ->
             Log.i(TAG, "doWork: run again by WorkManager, paused, attempt=$runAttemptCount")
@@ -101,7 +101,7 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             }
             try {
                 // NonCancellable first, the dispatcher inside it (switching both in one step throws on the way back from a cancelled coroutine).
-                withContext(NonCancellable) { withContext(Dispatchers.IO) { restore(app, file, notifier, CoroutineScope(session + Dispatchers.IO), generation, stopsAtStart) } }
+                withContext(NonCancellable) { withContext(Dispatchers.IO) { restore(app, notifier, CoroutineScope(session + Dispatchers.IO), generation, stopsAtStart) } }
             } finally {
                 watcher.cancel()
                 session.cancel()
@@ -109,7 +109,7 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
     }
 
-    private fun restore(app: Context, file: File, notifier: RestoreNotifier, scope: CoroutineScope, generation: Long, stopsAtStart: Long): Result {
+    private fun restore(app: Context, notifier: RestoreNotifier, scope: CoroutineScope, generation: Long, stopsAtStart: Long): Result {
         val opened = try {
             RestoreWiring.open(app, scope) { DeviceLink.now(app) }
         } catch (e: IOException) {
@@ -125,8 +125,8 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
                 return ended { RestoreScheduler.pauseIfCurrent(app, generation, status, opened.why) }
             }
         }
-        val queue = RestoreQueueFile(file, session.stamp)
-        val allowMetered = queue.load()?.allowMetered ?: run {
+        val job = RestoreWiring.job(app)
+        val allowMetered = job.queued(session)?.allowMetered ?: run {
             // No queue of this destination (none, or one an earlier destination left, which Stop using and a new setup remove): nothing to do.
             Log.i(TAG, "restore: no queue of this destination")
             return ended {}
@@ -143,20 +143,14 @@ class RestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
         val updates = BackupThrottle(UPDATE_EVERY_MS)
         val end = try {
-            RestoreEngine(
-                queue = queue,
-                bucket = session.bucket,
-                phone = AndroidRestorePhone(app),
-                ledger = LedgerOf(BackupStores.ledger(app), session.targetId),
-                entryOf = { id -> session.list.entry(id) },
-                idOf = session.idOf,
+            job.run(
+                session,
                 stop = { RestoreGate.stopOf(RestoreScheduler.stoppedSince(stopsAtStart), isStopped, { DeviceLink.now(app) }, allowMetered) },
                 onState = { s ->
                     // A stopped work's foreground is not asked for again (Android may refuse it, or keep a notice nothing ends).
                     if (RestoreScheduler.publishIfCurrent(generation, s) && !isStopped && updates.due()) setForegroundAsync(notifier.info(RestoreNotices.progress(s)))
                 },
-                log = AppLog,
-            ).run()
+            )
         } finally {
             RestoreScheduler.inside.exit()
         }
@@ -270,23 +264,25 @@ internal object RestoreGate {
         .build()
 }
 
-/** How a run opens its session. The list is wired by the cloud library (its index); the debug harness puts a local bucket here. */
+/** How a run opens its session: the package's restore job of the phone's destination, or what the debug harness puts here (a local bucket). */
 object RestoreWiring {
-    /** Until the library's index is wired here, a run can name nothing: it pauses having changed nothing. */
+    /** The list over a session a host made itself (the debug harness's); until it is wired, such a session can name nothing and its run pauses. */
     @Volatile var list: (Context, CloudReader) -> RestoreList = { _, _ -> RestoreList { throw IOException("no list is wired for the restore") } }
 
     @Volatile var open: (Context, CoroutineScope, () -> Link) -> RestoreOpen = ::openBucket
 
-    /** The real one: a read-only session of its own ([CloudSession.reader], closed and its keys wiped when [scope] ends). Reads the saved files. */
-    fun openBucket(context: Context, scope: CoroutineScope, link: () -> Link): RestoreOpen = when (val made = CloudSession.reader(context, scope, link)) {
-        is CloudSession.ReaderMade.Cannot -> RestoreOpen.Cannot(made.why)
-        is CloudSession.ReaderMade.Ready -> {
-            val reader = made.reader
-            val bucket = ChunkBucket(reader)
-            val app = context.applicationContext
-            RestoreOpen.Ready(RestoreSession(reader.stamp, reader.targetId, bucket, { list(app, reader) }, bucket::idOf))
-        }
+    /**
+     * The restore of the destination this phone saves ([Repository.restore]): the queue in `no_backup/`, the phone's media library, the backup ledger,
+     * [link] for a session's network rule. Holds no key; makes nothing until asked.
+     */
+    fun job(context: Context, link: () -> Link = { DeviceLink.now(context.applicationContext) }): RestoreJob {
+        val app = context.applicationContext
+        val parts = LibraryHost(link, { AndroidRestorePhone(app) }, BackupStores.ledger(app), { source -> MediaStoreReader.uriOf(source).toString() })
+        return CloudSession.phoneRepository(app).restore(parts)
     }
+
+    /** The real one: the job's read-only session (closed and its keys wiped when [scope] ends), its list the library's index. Reads the saved files. */
+    fun openBucket(context: Context, scope: CoroutineScope, link: () -> Link): RestoreOpen = job(context, link).open(scope)
 }
 
 /**
@@ -315,6 +311,9 @@ object RestoreScheduler {
     val state: StateFlow<RestoreState> = flow.asStateFlow()
 
     fun queueFile(context: Context): File = File(context.applicationContext.noBackupFilesDir, RestoreQueueFile.FILE_NAME)
+
+    /** The restore job every queue edit here goes through (the queue's own operations need no key). */
+    private fun job(app: Context): RestoreJob = RestoreWiring.job(app)
 
     /** The input data: when the tap that queued the work was (wall clock), so a start long after it is told ([RestoreGate.lateStart]), and the restore's mobile-data switch. */
     internal const val TAP_MS = "tap"
@@ -358,13 +357,8 @@ object RestoreScheduler {
                     Log.w(TAG, "begin: the destination cannot be read now, why=${(opened as RestoreOpen.Cannot).why}")
                     return@launch
                 }
-                val stamp = opened.session.stamp
-                restart(app) {
-                    val file = queueFile(app)
-                    // A queue another destination left (it can never run here): its hidden rows go first, then the file.
-                    if (RestoreQueueFile(file, null).load() != null && RestoreQueueFile(file, stamp).load() == null) forgetQueue(file, phone())
-                    RestoreQueueFile(file, stamp).begin(items, allowMetered)
-                }
+                // A queue another destination left (it can never run here) is forgotten first, its hidden rows before the file.
+                restart(app) { job(app).begin(opened.session, items, allowMetered, phone) }
             } catch (e: IOException) {
                 Log.w(TAG, "begin: the queue could not be saved, ${e.javaClass.simpleName}")
             } finally {
@@ -377,16 +371,16 @@ object RestoreScheduler {
     /** Continue after a pause or a stop (a tap, with the app on screen). */
     fun continueNow(context: Context) {
         val app = context.applicationContext
-        scope.launch { tap(app) { RestoreQueueFile(queueFile(app), null).continueNow() } }
+        scope.launch { tap(app) { job(app).continueNow() } }
     }
 
     /** Try again: the failed items only. */
     fun retryFailed(context: Context) {
         val app = context.applicationContext
-        scope.launch { tap(app) { RestoreQueueFile(queueFile(app), null).retryFailed() } }
+        scope.launch { tap(app) { job(app).retryFailed() } }
     }
 
-    private fun tap(app: Context, change: () -> QueueData?) {
+    private fun tap(app: Context, change: () -> RestoreState?) {
         try {
             restart(app, change)
         } catch (e: IOException) {
@@ -400,7 +394,7 @@ object RestoreScheduler {
      * The one way work is queued: a newer tap owns the queue from here; the run before it (if any) is cancelled and waited for, so its last save
      * comes first; then [change] makes the queue going and fresh work is queued with REPLACE, both under the lock the card's look takes. Blocking.
      */
-    internal fun restart(app: Context, change: () -> QueueData?): Boolean {
+    internal fun restart(app: Context, change: () -> RestoreState?): Boolean {
         val gen = synchronized(lock) { ++generation }
         val wm = WorkManager.getInstance(app)
         wm.cancelUniqueWork(UNIQUE).result.get()
@@ -409,7 +403,7 @@ object RestoreScheduler {
             // Nothing starts; the queue says what is true (a stop stays a stop, a run being stopped is paused) and Continue is there again.
             Log.w(TAG, "restart: the run before is still inside after the wait, nothing started")
             synchronized(lock) {
-                if (gen == generation) RestoreQueueFile(queueFile(app), null).pause(RestoreStatus.PAUSED_SYSTEM)?.let { publish(it.state()) }
+                if (gen == generation) job(app).pause(RestoreStatus.PAUSED_SYSTEM)?.let { publish(it) }
             }
             return false
         }
@@ -420,10 +414,10 @@ object RestoreScheduler {
             // Nothing waits in the background for a network (owner decision 3): on one this restore may not use now, it is paused for the network.
             if (RestoreGate.networkRefusal(DeviceLink.now(app), q.allowMetered) != null) {
                 Log.i(TAG, "restart: not on a network this restore may use, paused")
-                publish((RestoreQueueFile(queueFile(app), null).pause(RestoreStatus.PAUSED_NETWORK) ?: q).state())
+                publish(job(app).pause(RestoreStatus.PAUSED_NETWORK) ?: q)
                 return false
             }
-            publish(q.state())
+            publish(q)
             wm.enqueueUniqueWork(UNIQUE, ExistingWorkPolicy.REPLACE, request(q.allowMetered, System.currentTimeMillis())).result.get()
             return true
         }
@@ -435,7 +429,7 @@ object RestoreScheduler {
         stopCounted { WorkManager.getInstance(app).cancelUniqueWork(UNIQUE) }
         scope.launch {
             try {
-                RestoreQueueFile(queueFile(app), null).stop()
+                job(app).stop()
             } catch (e: IOException) {
                 Log.w(TAG, "stop: the queue could not be saved, ${e.javaClass.simpleName}")
             }
@@ -492,7 +486,7 @@ object RestoreScheduler {
                         Log.i(TAG, "clearNow: a newer tap owns the queue, kept")
                         return true
                     }
-                    forgetQueue(queueFile(app), phone())
+                    job(app).clear(phone())
                 }
             } catch (e: IOException) {
                 Log.w(TAG, "clearNow: the queue could not be removed, ${e.javaClass.simpleName}")
@@ -507,6 +501,7 @@ object RestoreScheduler {
      * Removes the queue in [file]: first every hidden row it names (the phone deletes only a hidden row of this app, so a published file stays), then
      * the file. A row that will not go is left to Android, which removes forgotten hidden rows after about a week. A file published just before a kill
      * and not yet recorded is backed up again by the next backup (a second copy in the bucket, never a loss). Blocking; call with no run inside.
+     * Stop using's (`CloudStores.forgetLocal`) until it goes through the repository; Clear and a new queue here use [RestoreJob.clear], the same steps.
      */
     internal fun forgetQueue(file: File, phone: PhoneSide) {
         val queue = RestoreQueueFile(file, null)
@@ -526,7 +521,7 @@ object RestoreScheduler {
     internal fun pauseIfCurrent(app: Context, gen: Long, status: RestoreStatus, refused: CloudWhy? = null) {
         synchronized(lock) {
             if (gen != generation) return
-            RestoreQueueFile(queueFile(app), null).pause(status, refused)?.let { publish(it.state()) }
+            job(app).pause(status, refused)?.let { publish(it) }
         }
     }
 
@@ -545,10 +540,10 @@ object RestoreScheduler {
         val app = context.applicationContext
         try {
             synchronized(lock) {
-                val queue = RestoreQueueFile(queueFile(app), null)
-                val q = queue.load()
+                val queue = job(app)
+                val q = queue.state()
                 val settled = if (q != null && q.status == RestoreStatus.GOING && inside.awaitIdle(0) && !active(app)) queue.pause(RestoreStatus.PAUSED_SYSTEM) else q
-                publish(settled?.state() ?: RestoreState())
+                publish(settled ?: RestoreState())
             }
         } catch (e: IOException) {
             Log.w(TAG, "refresh: the queue could not be saved, ${e.javaClass.simpleName}")
