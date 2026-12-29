@@ -89,11 +89,8 @@ test('a field that is JSON null is damage, as on the phone, at every level; an u
   assert.equal(parseManifest(bytes({ ...mani([item({ extra: null })]), more: null }), 1, pin).items.length, 1, 'a key the viewer does not read is ignored, null or not');
 });
 
-test('the title is at most 200 characters', async () => {
-  assert.equal(parseManifest(bytes(mani([item()], { title: 'a'.repeat(200) })), 1, pin).title.length, 200);
-  assert.equal(parseManifest(bytes(mani([item()], { title: '\u{1F600}'.repeat(150) })), 1, pin).title, '\u{1F600}'.repeat(150), 'characters, not the halves of a pair');
-  await refused(mani([item()], { title: 'a'.repeat(201) }));
-  await refused(mani([item()], { title: '\u{1F600}'.repeat(201) }));
+test('a title is read as the phone reads it: any length, as text (the phone writes at most 200 characters but its reader does not refuse more)', () => {
+  for (const title of ['a'.repeat(200), 'a'.repeat(201), 'b'.repeat(5000), '\u{1F600}'.repeat(300), '']) assert.equal(parseManifest(bytes(mani([item()], { title })), 1, pin).title, title);
 });
 
 test('the caps: 1 to 500 items, and a manifest of at most 8 MiB', async () => {

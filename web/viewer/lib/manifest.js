@@ -1,8 +1,9 @@
 // A share manifest (docs/WEB_SHARING.md section 3; the app's ShareManifest): kind 5, sealed with the link's own `S`, never with the
 // master key, and its plaintext, one strict JSON object. Read as the app reads it: types never coerced, an unknown key ignored (and
 // none of an index line's keys is ever read: no folder, no `p`), a key that is present but JSON null is damage (as on the phone: null is
-// not a string and not a number), `sv` above 1 is a newer link, the title is at most 200 characters, and in tier 1 every address must be
-// the pinned bucket's own address of that item's own object.
+// not a string and not a number), `sv` above 1 is a newer link, and in tier 1 every address must be the pinned bucket's own address of
+// that item's own object. The title is shown as text whatever its length: the phone caps it at 200 characters when it writes one, but its
+// reader does not refuse a longer one, and the two must read one text one way.
 
 import { objectLength, openSmall, KIND } from './container.js';
 import { decode } from './b64.js';
@@ -17,8 +18,6 @@ import { typeClass } from './types.js';
 /** The most items a link holds, and the most a manifest's plaintext is (8 MiB). */
 export const MAX_ITEMS = 500;
 export const MAX_MANIFEST = 8 * 2 ** 20;
-/** The longest title, in characters (code points, so a pair of surrogates is one). */
-export const MAX_TITLE = 200;
 
 /**
  * The plaintext of the manifest `shareId` (32 lower-case hex) in `sealed`, opened with the link's `S` (32 bytes; the copy given is
@@ -90,12 +89,6 @@ function itemOf(o, tier, pin) {
   return item;
 }
 
-const title = (o) => {
-  const t = text(o, 'title') ?? '';
-  if ([...t].length > MAX_TITLE) throw bad();
-  return t;
-};
-
 /**
  * The manifest in `plain` for a link of `tier`: `{ created, end, title, items }` (`end` 0 for none and null when it is a date this page
  * cannot show, `created` and an item's `takenMs` 0 when not known; each item `{ id, name, mime, kind,
@@ -112,5 +105,5 @@ export function parseManifest(plain, tier, pin) {
   const items = o.get('i').map((x) => itemOf(x, tier, pin));
   if (new Set(items.map((i) => i.id)).size !== items.length) throw bad();
   const end = o.get('e') === 0n ? 0 : date(o, 'e', true);
-  return { created: date(o, 'c', true) ?? 0, end, title: title(o), items };
+  return { created: date(o, 'c', true) ?? 0, end, title: text(o, 'title') ?? '', items };
 }
