@@ -144,8 +144,9 @@ class ViewerOwnerTest {
         val a = ViewerRoute(sessions)
         val before = sessions.session.value
         assertSame(before, a.draw())
-        // A recreated activity (a font size change) draws the route again in a new composition: the entry's store is kept, so
-        // the route gets the same owner, still holding its opening, and the session stays.
+        // A recreated activity (a font size change) draws the route again in a new composition. That the entry's store is kept is
+        // the navigation host's part (the owner is scoped to the entry: the wiring scan below); what is tested here is that a
+        // kept owner draws its session again with nothing pending, and that drawing it again ends nothing.
         val again = ViewerRoute(sessions, a.store)
         assertSame(a.owner, again.owner)
         assertSame(before, again.draw())
@@ -375,6 +376,11 @@ class ViewerOwnerTest {
             .associate { (path, file) -> path to Regex("""\b(closeViewer|endViewer)\b""").findAll(SourceScan.code(file)).map { it.value }.toList() }
             .filterValues { it.isNotEmpty() }
         assertEquals("the route's two, Open in's, and the owner's pop", mapOf("ui/AppRoot.kt" to List(3) { "closeViewer" }, "ui/viewer/ViewerOwner.kt" to listOf("endViewer")), ends)
+        // Nor from inside the viewer, whose close is the route's onClose, nor from LibraryViewModel past its two calls.
+        assertFalse("no close on the viewer's disposal", Regex("""onDispose\s*\{[^}]*\b(onClose|close)\(""").containsMatchIn(viewer))
+        val library = SourceScan.code(SourceScan.files().first { it.first == "data/LibraryViewModel.kt" }.second)
+        assertEquals("only closeViewer closes", 1, Regex("""\bsessions\.close\(""").findAll(library).count())
+        assertEquals("only endViewer ends", 1, Regex("""\bsessions\.end\(""").findAll(library).count())
         // PLAN.md, Editor: View on a saved copy opens a viewer of its own, so Back from it leaves the edited photo's for the grid.
         val editorAt = root.indexOf("screen(Route.EDITOR")
         val editor = root.substring(editorAt, SourceScan.close(root, root.indexOf('{', SourceScan.close(root, editorAt + "screen".length))))
