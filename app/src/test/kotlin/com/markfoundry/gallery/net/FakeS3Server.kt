@@ -18,7 +18,8 @@ import javax.crypto.spec.SecretKeySpec
  *
  * It **verifies the Signature Version 4 of every request on its own**, from what came over the wire (the raw path and query as
  * sent, the signed headers as received, the real SHA-256 of the body against `x-amz-content-sha256`), so a signer that agrees
- * with itself but not with S3 fails here. Supports path-style PUT, HEAD, GET (with `Range`), DELETE, ListObjectsV2, multipart
+ * with itself but not with S3 fails here. **A presigned request** (one that carries `X-Amz-Signature` in its query) is verified the same way from its query
+ * (decoded and encoded again by this server's own encoder), and is refused once its `X-Amz-Expires` has passed on [presignClockMs]. Supports path-style PUT, HEAD, GET (with `Range`), DELETE, ListObjectsV2, multipart
  * (create, part, complete, abort, list uploads), keeps `x-amz-meta-*`, and can inject faults: any status with an error code, a
  * dropped connection, a slow answer, a redirect. Every request it saw is in [requests].
  */
@@ -142,6 +143,9 @@ class FakeS3Server(
     /** Called for every request as it arrives, before it is answered (a test that needs something to happen "in the middle" of a call). */
     @Volatile var onRequest: ((Seen) -> Unit)? = null
 
+    /** The time a presigned request's expiry is measured against (its own, so a test can move it past a link's end without touching anything else). */
+    @Volatile var presignClockMs: () -> Long = System::currentTimeMillis
+
     /** Time the server reports for an upload's `Initiated`. */
     @Volatile var nowMs: Long = 1_700_000_000_000L
     private val rules = CopyOnWriteArrayList<Rule>()
@@ -261,6 +265,9 @@ class FakeS3Server(
 
     /** Null when the request is correctly signed with this server's key; otherwise what is wrong. */
     private fun verify(method: String, path: String, query: String, headers: Map<String, String>, body: ByteArray): String? {
+        if (query.split('&').any { it.substringBefore('=') == "X-Amz-Signature" }) {
+            return if ("authorization" in headers) "only one way of signing is allowed" else verifyPresigned(method, path, query, headers)
+        }
         val auth = headers["authorization"] ?: return "no Authorization"
         val m = Regex("""AWS4-HMAC-SHA256 Credential=([^/]+)/(\d{8})/([^/]+)/s3/aws4_request, SignedHeaders=([^,]+), Signature=([0-9a-f]{64})""").matchEntire(auth)
             ?: return "Authorization is not in the SigV4 form"
@@ -287,6 +294,44 @@ class FakeS3Server(
         key = mac(key, "aws4_request")
         return if (hex(mac(key, sts)) == signature) null else "SignatureDoesNotMatch"
     }
+
+    /**
+     * A presigned request, checked from what came over the wire: the fields of the query (each decoded, then encoded again with this server's own encoder, so a
+     * signer whose encoding differs from S3's fails), the signed headers as received, `UNSIGNED-PAYLOAD`, and the life: 1 to 604,800 seconds, and not past
+     * `X-Amz-Date` + `X-Amz-Expires` on [presignClockMs].
+     */
+    private fun verifyPresigned(method: String, path: String, query: String, headers: Map<String, String>): String? {
+        val fields = query.split('&').map { decode(it.substringBefore('=')) to decode(it.substringAfter('=', "")) }
+        val field = fields.toMap()
+        if (fields.size != field.size) return "a field is given twice"
+        if (field["X-Amz-Algorithm"] != "AWS4-HMAC-SHA256") return "not AWS4-HMAC-SHA256"
+        val scope = Regex("""([^/]+)/(\d{8})/([^/]+)/s3/aws4_request""").matchEntire(field["X-Amz-Credential"] ?: "") ?: return "the scope is not in the SigV4 form"
+        val (id, day, reg) = scope.destructured
+        if (id != keyId) return "InvalidAccessKeyId"
+        if (reg != region) return "wrong region $reg"
+        val amzDate = field["X-Amz-Date"] ?: return "no X-Amz-Date"
+        if (!amzDate.startsWith(day)) return "date and scope differ"
+        val life = field["X-Amz-Expires"]?.takeIf { it.matches(Regex("[0-9]{1,7}")) }?.toLong()
+        if (life == null || life !in 1..604_800) return BAD_EXPIRES
+        val signature = field["X-Amz-Signature"]?.takeIf { it.matches(Regex("[0-9a-f]{64}")) } ?: return "the signature is not 64 hex characters"
+        val names = field["X-Amz-SignedHeaders"]?.split(';') ?: return "no X-Amz-SignedHeaders"
+        if (names != names.sorted() || "host" !in names) return "signed headers not sorted or without host"
+        names.firstOrNull { it !in headers }?.let { return "signed header $it missing" }
+        val canonicalHeaders = names.joinToString("") { n -> "$n:${headers.getValue(n).trim().replace(Regex(" +"), " ")}\n" }
+        val canonicalQuery = fields.filter { it.first != "X-Amz-Signature" }.map { awsEncode(it.first) to awsEncode(it.second) }.sortedWith(compareBy({ it.first }, { it.second })).joinToString("&") { "${it.first}=${it.second}" }
+        val canonical = "$method\n$path\n$canonicalQuery\n$canonicalHeaders\n${names.joinToString(";")}\nUNSIGNED-PAYLOAD"
+        val sts = "AWS4-HMAC-SHA256\n$amzDate\n$day/$reg/s3/aws4_request\n${hex(MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray()))}"
+        var key = mac(("AWS4$secret").toByteArray(), day)
+        key = mac(key, reg)
+        key = mac(key, "s3")
+        key = mac(key, "aws4_request")
+        if (hex(mac(key, sts)) != signature) return "SignatureDoesNotMatch"
+        val signedAt = runCatching { java.time.LocalDateTime.parse(amzDate, java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")).toInstant(java.time.ZoneOffset.UTC).toEpochMilli() }.getOrNull() ?: return "bad X-Amz-Date"
+        return if (presignClockMs() > signedAt + life * 1000) EXPIRED else null
+    }
+
+    /** RFC 3986 encoding as AWS asks for it, by a route of its own (the JDK's form encoder, mended): every byte but `A-Za-z0-9-._~` is `%XX`. */
+    private fun awsEncode(s: String): String = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20").replace("*", "%2A").replace("%7E", "~")
 
     private fun mac(key: ByteArray, data: String): ByteArray = Mac.getInstance("HmacSHA256").also { it.init(SecretKeySpec(key, "HmacSHA256")) }.doFinal(data.toByteArray())
 
@@ -332,7 +377,14 @@ class FakeS3Server(
             val at = r.headers["x-amz-date"]?.let { runCatching { java.time.LocalDateTime.parse(it, java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")).toInstant(java.time.ZoneOffset.UTC).toEpochMilli() }.getOrNull() }
             if (at != null && Math.abs(System.currentTimeMillis() - at) > limit) return error(403, skewCode, "The difference between the request time and the current time is too large.")
         }
-        r.problem?.let { return if (it == "InvalidAccessKeyId") error(403, "InvalidAccessKeyId") else error(403, "SignatureDoesNotMatch", it) }
+        r.problem?.let {
+            return when (it) {
+                "InvalidAccessKeyId" -> error(403, "InvalidAccessKeyId")
+                EXPIRED -> error(403, "AccessDenied", "Request has expired")
+                BAD_EXPIRES -> error(400, "AuthorizationQueryParametersError", "X-Amz-Expires must be 1 to 604800 seconds")
+                else -> error(403, "SignatureDoesNotMatch", it)
+            }
+        }
         val segments = r.path.removePrefix("/").split('/', limit = 2)
         if (segments[0] != bucket) return error(404, "NoSuchBucket", "The specified bucket does not exist")
         val key = if (segments.size > 1) decode(segments[1]) else ""
@@ -470,5 +522,8 @@ class FakeS3Server(
     companion object {
         /** A part but the last is at least 5 MB (Backblaze and S3). */
         const val MIN_PART = 5_000_000
+
+        private const val EXPIRED = "the presigned request has expired"
+        private const val BAD_EXPIRES = "X-Amz-Expires is not 1 to 604800"
     }
 }
