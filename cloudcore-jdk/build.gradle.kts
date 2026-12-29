@@ -27,6 +27,8 @@ dependencies {
 
     // Compile only, like the main code: a debug build that takes the fixtures uses the platform's org.json, and tests add the jar.
     testFixturesCompileOnly("org.json:json:20240303")
+    // The core's helpers (the recording log, accessors): these fixtures and the tests here build on them, and so does whoever takes these fixtures.
+    testFixturesApi(testFixtures(project(":cloudcore")))
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

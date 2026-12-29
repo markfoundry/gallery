@@ -298,6 +298,9 @@ dependencies {
     // Never in a release build.
     testImplementation(testFixtures(project(":cloudcore-jdk")))
     debugImplementation(testFixtures(project(":cloudcore-jdk")))
+    // The core's own test helpers (the recording log, accessors for what the tests and debug harnesses check). Never in a release build.
+    testImplementation(testFixtures(project(":cloudcore")))
+    debugImplementation(testFixtures(project(":cloudcore")))
     // org.json is a stub on the JVM; this real implementation is for tests only and is not shipped.
     testImplementation("org.json:json:20240303")
 }

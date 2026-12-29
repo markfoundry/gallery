@@ -4,6 +4,8 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 // host sends them (cloudcore-jdk on the phone).
 plugins {
     `java-library`
+    // Helpers the tests of this module, of cloudcore-jdk and of a host app share (a recording log, accessors). Never in a release build.
+    `java-test-fixtures`
     // No version: the root build has the Kotlin Gradle plugin on its classpath already, and builds run offline.
     id("org.jetbrains.kotlin.jvm")
 }
@@ -22,9 +24,16 @@ kotlin {
 dependencies {
     // Android has org.json built in; a plain JVM host adds the jar itself. Not shipped by this module.
     compileOnly("org.json:json:20240303")
+    // Compile only, like the main code: a debug build that takes the fixtures uses the platform's org.json, and tests add the jar.
+    testFixturesCompileOnly("org.json:json:20240303")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+}
+
+tasks.test {
+    // The code and vector tests compare the committed vectors with what the format code makes: a changed vector must run them again.
+    inputs.files("../vectors").withPropertyName("vectors")
 }
 
 // The Kotlin JVM plugin puts its scripting compiler plugin (for .kts script sources) on every compilation's plugin classpath. This module
