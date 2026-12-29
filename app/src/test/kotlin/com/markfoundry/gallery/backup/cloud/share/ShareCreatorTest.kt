@@ -134,6 +134,7 @@ class ShareCreatorTest {
         assertArrayEquals(link.s(), r.s())
         assertNull(r.serviceHost)
         assertTrue("no request went to the viewer or a service", registrar.made.isEmpty())
+        assertTrue("the creator's own S is wiped once the link holds its copy", given.single { it.size == 32 }.all { it == 0.toByte() })
     }
 
     @Test
@@ -240,6 +241,7 @@ class ShareCreatorTest {
         registrar.onRegister = { stop = true }
         failed(OpenWhy.CLOSED) { creator().create(request(listOf(a), tier = ShareTier.SERVICE)) { stop } }
         assertEquals(registrar.made.map { it.id }, registrar.cancelled)
+        assertTrue("every S made before a stop is wiped", given.filter { it.size == 32 }.let { s -> s.size == 2 && s.all { k -> k.all { it == 0.toByte() } } })
         // A closed session asks nothing.
         val reader = rig.reader().also { it.close() }
         val before = rig.server.requests.size

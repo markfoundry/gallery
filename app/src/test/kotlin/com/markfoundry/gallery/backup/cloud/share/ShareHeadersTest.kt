@@ -6,11 +6,15 @@ import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.OpeningInputStream
 import com.markfoundry.gallery.vault.hkdfSha256
 import java.io.ByteArrayInputStream
+import java.io.InterruptedIOException
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -54,5 +58,19 @@ class ShareHeadersTest {
         assertFalse(rig.server.requests.any { it.key.startsWith("t/") })
         rig.server.objects.remove("o/${item.entry.id}")
         assertSame(ItemHeaders.Missing, rig.reader().use { r -> ShareHeaders.read(r.reads, listOf(item.entry)) { false } }.getValue(item.entry.id))
+    }
+
+    @Test
+    fun aStopEndsTheReadsThatHaveNotStarted() {
+        val items = (1..30).map { ShareKit.put(rig, it) }
+        val stopped = AtomicBoolean()
+        rig.server.onRequest = { if (it.key.startsWith("o/")) stopped.set(true) }
+        try {
+            rig.reader().use { r -> ShareHeaders.read(r.reads, items.map { it.entry }) { stopped.get() } }
+            fail("the reads went on after the stop")
+        } catch (_: InterruptedIOException) {
+        }
+        val asked = rig.server.requests.count { it.headers["range"] == "bytes=0-23" }
+        assertTrue("$asked header reads: only the items already started are read", asked <= 2 * ShareHeaders.LANES)
     }
 }
