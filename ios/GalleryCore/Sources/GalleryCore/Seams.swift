@@ -84,6 +84,8 @@ public protocol ExportedFile: AnyObject {
 public enum PhotoSourceError: Error, Equatable {
     /// An original that lives only in iCloud, with the network not allowed for the export (`PHPhotosErrorNetworkAccessRequired`).
     case notOnThisPhone
+    /// Too little free space to export and seal it (docs/IOS_APP.md section 4.1): left for later, not failed. [needs] is the free space it needs, in bytes.
+    case needsRoom(needs: Int64)
 }
 
 public protocol PhotoSource: AnyObject {

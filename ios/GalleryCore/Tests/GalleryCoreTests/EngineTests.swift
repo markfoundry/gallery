@@ -118,6 +118,20 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(bucket.objects.keys.filter { $0.hasPrefix("o/") || $0.hasPrefix("t/") }.isEmpty)
     }
 
+    func testAFileWithoutRoomIsLeftForLaterAndTheRunGoesOn() throws {
+        let big = source.add("iPhone/IMG_1.mov#aa", size: 5000)
+        let other = source.add("iPhone/IMG_2.mov#bb", size: 5000)
+        source.add("iPhone/IMG_3.jpg#cc", size: 4000)
+        source.noRoom = [big.key: 3 << 30, other.key: 1 << 30]
+        let r = try engine().run()
+        XCTAssertEqual(r.needsRoom, 2)
+        XCTAssertEqual(r.needsRoomLargest, 3 << 30)
+        XCTAssertEqual(r.failed, 0)
+        XCTAssertEqual(r.uploaded, 1)
+        source.noRoom = [:]
+        XCTAssertEqual(try engine().run().uploaded, 2, "left for later, so the next run sends them")
+    }
+
     func testThePartRuleOfTheSpec() {
         XCTAssertEqual(CloudParts.partSize(0), 8 << 20)
         XCTAssertEqual(CloudParts.partSize(9000 * (8 << 20)), 8 << 20)

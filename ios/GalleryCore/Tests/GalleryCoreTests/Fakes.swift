@@ -146,6 +146,8 @@ final class FakeSource: PhotoSource {
     var data: [String: [UInt8]] = [:]
     var thumbs: [String: [UInt8]] = [:]
     var notLocal: Set<String> = []
+    /// Keys whose export finds too little free space, with the space each needs.
+    var noRoom: [String: Int64] = [:]
     var onRead: [String: (Int) -> Void] = [:]
 
     @discardableResult
@@ -162,6 +164,7 @@ final class FakeSource: PhotoSource {
 
     func export(_ item: PhotoItem) throws -> ExportedFile {
         if notLocal.contains(item.key) { throw PhotoSourceError.notOnThisPhone }
+        if let needs = noRoom[item.key] { throw PhotoSourceError.needsRoom(needs: needs) }
         let f = FakeFile(data[item.key]!)
         f.onRead = onRead[item.key]
         return f

@@ -9,6 +9,9 @@ public struct RunResult: Equatable, Sendable {
     public var skippedByDate = 0
     public var notOnThisPhone = 0
     public var tooBig = 0
+    /// Left for later for the free space they need, and the most any of them needs (docs/IOS_APP.md section 4.1).
+    public var needsRoom = 0
+    public var needsRoomLargest: Int64 = 0
     public var failed = 0
     /// Ledger rows the bucket's listing did not back (an object gone or cut): queued again.
     public var missing = 0
@@ -115,6 +118,9 @@ public final class BackupEngine {
                 break files
             } catch PhotoSourceError.notOnThisPhone {
                 result.notOnThisPhone += 1
+            } catch PhotoSourceError.needsRoom(let needs) {
+                result.needsRoom += 1
+                result.needsRoomLargest = max(result.needsRoomLargest, needs)
             } catch {
                 result.failed += 1
             }
