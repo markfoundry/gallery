@@ -125,6 +125,20 @@ class ShareLinksTextTest {
     }
 
     @Test
+    fun anUnreadableListSaysWhatStartingOverDoesToEarlierLinks() {
+        assertTrue(ShareLinksText.UNREADABLE.contains("Start a new list"))
+        assertTrue(ShareLinksText.UNREADABLE.contains("not listed"))
+        val body = ShareLinksText.START_OVER_BODY
+        assertTrue(body, body.contains("no longer be listed here") && body.contains("keep working until they end"))
+        assertEquals("Start a new list", ShareLinksText.START_OVER)
+        val page = source("ui/backup/ShareLinksPage.kt")
+        // The control shows only for the list that cannot be read, and asks first.
+        val unreadable = page.substring(page.indexOf("if (s.unreadable) {"), page.indexOf("} else if (s.records.isEmpty())"))
+        assertTrue(unreadable.contains("Note(ShareLinksText.UNREADABLE)") && unreadable.contains("onClick = { startingOver = true }"))
+        assertTrue(page.contains("Ask(ShareLinksText.START_OVER_TITLE, ShareLinksText.START_OVER_BODY, ShareLinksText.START_OVER, onConfirm = model::startOver"))
+    }
+
+    @Test
     fun theWordsKeepTheProductRules() {
         val words = listOf(
             ShareLinksText.ROW_SUMMARY, ShareLinksText.EMPTY, ShareLinksText.UNREADABLE, ShareLinksText.NO_KEYS, ShareLinksText.SITE_NONE, ShareLinksText.SITE_INTRO,
@@ -133,6 +147,7 @@ class ShareLinksTextTest {
             ShareLinksText.stopUsingLine(null), ShareLinksText.siteSummary(ready), ShareLinksText.siteSummary(ready.copy(serviceReady = false)), ShareLinksText.siteSummary(null),
             ShareLinksText.serviceRowSummary(true), ShareLinksText.serviceRowSummary(false),
             ShareLinksText.CANCELLED, ShareLinksText.CANCELLED_ALL, ShareLinksText.LIST_NOT_UPDATED, ShareLinksText.STOPPED, ShareLinksText.NOT_DONE, ShareLinksText.FORWARD, ShareLinksText.AFTER_STOP,
+            ShareLinksText.START_OVER_BODY, ShareLinksText.STARTED_OVER,
         ) + ServiceWhy.entries.map(ShareLinksText::tested)
         // The empty list is one calm sentence.
         assertEquals(1, Regex("""\. |\.$""").findAll(ShareLinksText.EMPTY).count())

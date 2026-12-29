@@ -84,6 +84,7 @@ internal fun ShareLinksPage(onClose: () -> Unit) {
     var removing by remember { mutableStateOf<ShareRecord?>(null) }
     var cancelling by remember { mutableStateOf<ShareRecord?>(null) }
     var cancellingAll by remember { mutableStateOf(false) }
+    var startingOver by remember { mutableStateOf(false) }
     val now = System.currentTimeMillis()
     val ready = state as? LinksState.Ready
 
@@ -117,7 +118,16 @@ internal fun ShareLinksPage(onClose: () -> Unit) {
                     LinksState.NoKeys -> item(key = "no-keys") { Note(ShareLinksText.NO_KEYS) }
                     is LinksState.Ready -> {
                         if (s.unreadable) {
-                            item(key = "unreadable") { Note(ShareLinksText.UNREADABLE) }
+                            item(key = "unreadable") {
+                                Column {
+                                    Note(ShareLinksText.UNREADABLE)
+                                    OutlinedButton(
+                                        onClick = { startingOver = true },
+                                        enabled = !s.busy,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget),
+                                    ) { Text(dotCase(ShareLinksText.START_OVER)) }
+                                }
+                            }
                         } else if (s.records.isEmpty()) {
                             item(key = "empty") { Note(ShareLinksText.EMPTY) }
                         }
@@ -174,6 +184,9 @@ internal fun ShareLinksPage(onClose: () -> Unit) {
             onConfirm = model::cancelAll,
             onDismiss = { cancellingAll = false },
         )
+    }
+    if (startingOver) {
+        Ask(ShareLinksText.START_OVER_TITLE, ShareLinksText.START_OVER_BODY, ShareLinksText.START_OVER, onConfirm = model::startOver, onDismiss = { startingOver = false })
     }
 }
 

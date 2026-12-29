@@ -64,7 +64,7 @@ fun phoneLinksParts(context: Context): LinksParts {
 /**
  * Back up photos > Share links (docs/WEB_SHARING.md section 7): the list newest first; Cancel link only for a live tier 2 link of the service consented now
  * ([ShareLinksText.canCancel]), marked cancelled only once the service said 204; Cancel all links, which marks this list's links of that service cancelled;
- * Remove from list. Every call is on [io].
+ * Remove from list; Start a new list when the list cannot be read. Every call is on [io].
  */
 class ShareLinksModel(
     private val parts: LinksParts,
@@ -146,6 +146,13 @@ class ShareLinksModel(
     fun remove(id: ShareId) = busy {
         withContext(io) { parts.edit { it.remove(id) } }
         null
+    }
+
+    /** Start a new list: only for the list that cannot be read (its links are no longer listed and keep working until they end). */
+    fun startOver() = busy { ready ->
+        if (!ready.unreadable) return@busy null
+        withContext(io) { parts.edit { it.startOver() } }
+        ShareLinksText.STARTED_OVER
     }
 
     companion object {

@@ -23,7 +23,11 @@ object ShareLinksText {
 
     /** The links page's note: no items are on screen, so it speaks of a link's own. */
     const val FORWARD = "Anyone who has a whole link can open its items and send the link on."
-    const val UNREADABLE = "The list of links on this phone cannot be read. Links you made still work until they end."
+    const val UNREADABLE = "The list of links on this phone cannot be read, so links you make now are not listed. Links you made still work until they end. Start a new list to list them again."
+    const val START_OVER = "Start a new list"
+    const val START_OVER_TITLE = "Start a new list?"
+    const val START_OVER_BODY = "Links you made before will no longer be listed here. They keep working until they end. This cannot be undone."
+    const val STARTED_OVER = "A new list is started. Links you made before still work until they end."
     const val NO_KEYS = "The bucket's key cannot be opened on this phone, so its links cannot be listed."
     const val SITE_ROW = "Share site"
     const val SITE_NONE = "Not set up. A link opens on a site of your own: add its address."

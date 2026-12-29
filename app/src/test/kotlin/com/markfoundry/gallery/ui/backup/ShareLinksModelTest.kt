@@ -167,6 +167,27 @@ class ShareLinksModelTest {
     }
 
     @Test
+    fun anUnreadableListIsSaidAndOnlyThatListCanBeStartedOver() {
+        val good = record(ShareTier.PRESIGNED, now - 1_000, now + 60_000)
+        // A list that reads is never started over, whatever calls it.
+        model().startOver()
+        assertEquals(listOf(good.id), list().all().map { it.id })
+        val file = File(tmp.root, ShareList.FILE)
+        file.writeBytes(ByteArray(80) { 7 })
+        val m = model()
+        assertTrue(ready(m).unreadable)
+        assertEquals(emptyList<Any>(), ready(m).records)
+        m.startOver()
+        assertFalse(file.exists())
+        assertFalse(ready(m).unreadable)
+        assertEquals(ShareLinksText.STARTED_OVER, ready(m).message)
+        // New links are listed again.
+        val next = record(ShareTier.PRESIGNED, now, now + 60_000)
+        assertEquals(listOf(next.id), list().all().map { it.id })
+        assertEquals(emptyList<Any>(), service.requests.toList())
+    }
+
+    @Test
     fun stopEndsACallThatWaitsForTheServiceAndChangesNothing() {
         val r = record(ShareTier.SERVICE, now - 1_000)
         val m = model()
