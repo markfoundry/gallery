@@ -372,3 +372,36 @@ fn the_hosts_own_run_takes_the_one_flag_against_a_backup_and_a_restore_and_leave
     assert_eq!(*watch.seen.lock().unwrap(), Some(false), "no album move while a restore publishes");
     assert!(d.repo.try_enter_run().is_some(), "free again once the restore has left");
 }
+
+/// The run's notes of each file's end.
+#[derive(Default)]
+struct Ended(Mutex<Vec<u64>>);
+
+impl gcb_engine::backup::engine::RunNotes for Ended {
+    fn file_ended(&self, media_id: u64, _: u64, _: u64, _: &str) {
+        self.0.lock().unwrap().push(media_id);
+    }
+}
+
+#[test]
+fn a_files_end_in_the_run_notes_names_its_media_id_not_its_place_in_the_plan() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = Device::over(&MemBucket::new("s3.example.test", "photos-test"));
+    d.set_up();
+    let sources = [d.camera.add(41, 2000), d.camera.add(57, 3000)];
+    let ended = Arc::new(Ended::default());
+    let parts = BackupParts {
+        thumbnails: Arc::new(Thumbs(None)),
+        ledger: d.ledger.clone(),
+        reader: d.camera.clone(),
+        sources: sources.to_vec(),
+        private_folders: Vec::new(),
+        link: Arc::new(Wifi),
+        control: Arc::new(NoControl),
+        notes: ended.clone(),
+    };
+    assert_eq!(d.repo.back_up(parts, BackupOptions::default(), Cancel::new()).map(|r| r.copied), Some(2));
+    let mut ids = ended.0.lock().unwrap().clone();
+    ids.sort_unstable();
+    assert_eq!(ids, vec![41, 57], "Kotlin's mediaId, which the host maps back to its row");
+}
