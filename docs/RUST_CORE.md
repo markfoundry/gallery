@@ -1,0 +1,243 @@
+# The cloud core in Rust
+
+The Kotlin cloud core (`cloudcore`, 85 files, 14,115 lines, plus the JDK door `cloudcore-jdk`, 529 lines) ported to Rust, so the
+Android app (through UniFFI bindings loaded with JNA), iOS and the web reader share one engine. This page is the map the five
+port streams work from: which Kotlin file goes where, the ports the host implements, the threading model, the public facade and
+who owns which file.
+
+## 1. Crates
+
+| Crate | What | Depends on |
+|---|---|---|
+| `gcb-core` (`rust/core`) | The format layer, sans-io: containers, keys, index lines, shares, SigV4, codes, hashes, strict JSON and base64. Unchanged by this work. | RustCrypto |
+| `gcb-engine` (`rust/engine`) | The engine: setup, backup, library, restore and share over host ports. std only, no async runtime, no network or file crate (`check-no-net.sh` covers it). | `gcb-core`, `zeroize` |
+| `ffi` (`rust/ffi`) | The UniFFI layer: mirrors each engine port as a `with_foreign` trait and each facade as an exported object, adapting 1:1. Stays thin. | `gcb-core`, later `gcb-engine` |
+| `host`, `wasm`, `bindgen` | As before (interop binary, web reader, UniFFI generator). | `gcb-core` |
+
+Why a second crate: `gcb-core` stays the small, audited format layer the wasm reader ships, with no threads and no ports; the
+engine has threads, state and ports. The engine's test fixtures live in `gcb-engine` behind the `testkit` feature (the crate's own
+dev-dependency turns it on, as `gcb-core` does with `fixed-salt`), so unit tests and integration tests see one copy of `Door`.
+
+## 2. Module map
+
+Kotlin paths are under `cloudcore/src/main/kotlin/com/markfoundry/gallery/` unless marked `jdk:`. Rust paths are under
+`rust/engine/src/`. "In gcb-core" says what the format layer already covers, so the stream ports only the rest.
+
+### S1, the bucket client (first: every other stream's tests need its happy path)
+
+| Kotlin | Lines | Rust | In gcb-core |
+|---|---:|---|---|
+| backup/cloud/S3Client.kt | 534 | `bucket/client.rs`, `bucket/listing.rs` | |
+| backup/cloud/CloudFailures.kt | 102 | `error.rs` (enums, done), `bucket/errors.rs` | |
+| backup/cloud/ThrottleGate.kt | 21 | `bucket/retry.rs` | |
+| net/BucketDoor.kt, BucketTransport.kt, HttpTransport.kt, NetError.kt | 166 | `ports.rs` (done) | |
+| net/BucketEndpoint.kt | 61 | `destination.rs` | |
+| net/SigV4.kt | 158 | `bucket/gateway.rs` uses it | `sigv4` (all of it) |
+| jdk: net/BucketGateway.kt, BucketPolicy.kt | 135 | `bucket/gateway.rs` | |
+| jdk: net/JdkTransport.kt, TestOnlyNetworkHook.kt | 220 | not ported: the host's `Transport` | |
+| backup/cloud/CloudFormat.kt (repo.json, k checks) | 522 | `bucket/repo_check.rs` | `format`, `keys`, `container` (most of it) |
+| backup/cloud/StrictJson.kt, Utf8.kt | 191 | | `json` |
+| backup/ContentHasher.kt | 72 | | `hash` |
+| (fixture) jdk testFixtures FakeS3Server.kt | 561 | `testkit/mem_bucket.rs` (done) | |
+
+### S2, setup and keys, the device caches, the facade
+
+| Kotlin | Lines | Rust | In gcb-core |
+|---|---:|---|---|
+| backup/cloud/BucketSetup.kt | 167 | `setup/bucket_setup.rs` | |
+| backup/cloud/CloudSetup.kt | 158 | `setup/cloud_setup.rs` | `container::seal_key_object` |
+| backup/cloud/CloudSecrets.kt, SecretWrap.kt | 106 | `setup/secrets.rs`, `ports.rs` (done) | |
+| backup/cloud/CloudCode.kt, CloudCrypto.kt, vault/RecoveryCode.kt | 307 | `setup/code.rs` | `code`, `keys` |
+| backup/cloud/CloudEntry.kt, Fingerprint.kt | 358 | `entry.rs` (struct done, codec todo) | `index::parse_line` |
+| backup/cloud/Repository.kt, Host.kt, RepoFiles.kt, LibraryHost.kt | 439 | `repository.rs`, `library/visit.rs` (`LibraryHost`) | |
+| backup/cloud/LibraryCaches.kt, library/CachePolicy.kt, ChunkCache.kt, SealedStore.kt | 881 | `setup/caches.rs` | `container` |
+| backup/cloud/CoreLog.kt | 22 | `ports.rs` (done) | |
+
+### S3, the backup engine
+
+| Kotlin | Lines | Rust |
+|---|---:|---|
+| backup/BackupEngine.kt, BackupRunning.kt, BackupRunNotes.kt, PauseKind.kt, DrivePresence.kt | 689 | `backup/engine.rs` |
+| backup/BackupOutcome.kt | 162 | `backup/endings.rs` |
+| backup/BackupTarget.kt (BackupTarget, KeyedTarget, SourceReader, BackupLedger) | 252 | `ports.rs` (done), `backup/target.rs` |
+| backup/KeyedUploads.kt | 328 | `backup/keyed_uploads.rs` |
+| backup/UploadSlots.kt | 76 | `backup/slots.rs` |
+| backup/cloud/BucketBackupTarget.kt | 677 | `backup/target.rs` |
+| backup/cloud/CloudIndex.kt | 263 | `backup/journal.rs` |
+| backup/cloud/CloudState.kt | 219 | `backup/state.rs` |
+| backup/cloud/ContentIds.kt, ContentSource.kt | 87 | `backup/content_ids.rs` |
+| domain/BackupPlan.kt, BackupLayout.kt | 215 | `backup/plan.rs`, `ports.rs` (records done) |
+
+### S4, the library reader
+
+| Kotlin | Lines | Rust |
+|---|---:|---|
+| library/CloudReader.kt | 259 | `library/reader.rs` |
+| library/LibraryIndex.kt | 462 | `library/index.rs` |
+| library/IndexMerge.kt | 341 | `library/merge.rs` |
+| library/SegmentCache.kt | 262 | `library/segments.rs` |
+| library/CloudChunks.kt | 261 | `library/chunks.rs` |
+| library/ThumbStore.kt | 258 | `library/thumbs.rs` |
+| library/CloudOriginals.kt | 405 | `library/originals.rs` |
+| library/CloudLibraryApi.kt, LibraryContents.kt, PackedRows.kt, LibraryRestoreList.kt | 764 | `library/rows.rs` (the restore half of CloudLibraryApi to S5) |
+| library/LibraryVisit.kt | 546 | `library/visit.rs` |
+
+### S5, restore and share
+
+| Kotlin | Lines | Rust |
+|---|---:|---|
+| restore/RestoreEngine.kt, RestoreFacts.kt | 616 | `restore/engine.rs` |
+| restore/RestoreJob.kt, RestoreList.kt | 213 | `restore/job.rs` |
+| restore/RestoreQueue.kt (+ the queue part of CloudLibraryApi) | 287 | `restore/queue.rs`, `error.rs` (enums done) |
+| restore/LocalMatch.kt, library/PhoneCopies.kt | 486 | `restore/local_match.rs` |
+| restore/PhoneSide.kt | 142 | `ports.rs` (done) |
+| backup/cloud/ShareLinks.kt | 114 | `share/links.rs` |
+| share/ShareCreator.kt, ShareSeal.kt, ShareHeaders.kt, ShareExpiry.kt, ShareId.kt, ShareLink.kt, ShareText.kt, ShareTier.kt, ShareManifest.kt | 843 | `share/creator.rs` (`gcb_core::share` holds the link, manifest and seal) |
+| share/ShareList.kt, ShareRecord.kt | 233 | `share/list.rs` |
+| share/ServiceRegistrar.kt, ShareRegistrar.kt, ShareSite.kt, net/ShareDoor.kt, ShareAddress.kt | 380 | `share/registrar.rs`, `ports.rs` (`ShareDoor` done) |
+| jdk: net/ShareGateway.kt, SharePolicy.kt | 174 | `share/registrar.rs` (consent and policy half); the socket is the host's |
+
+## 3. Ports (`ports.rs`)
+
+Every port is a trait that is object safe, `Send + Sync`, synchronous, without generics or lifetimes in its methods, takes owned
+values (strings, records, `Vec<u8>`) and returns flat error enums with data. That is the shape UniFFI's foreign-implementable
+traits need: the `ffi` crate declares a mirror trait per port with `#[uniffi::export(with_foreign)]` and an adapter
+`impl gcb_engine::ports::X for Foreign(Arc<dyn XPort>)`, field for field. The engine itself does not depend on UniFFI.
+
+| Port | Kotlin | Methods (all sync callbacks into the host) |
+|---|---|---|
+| `Door` | BucketDoor | `host`, `bucket`, `send(Call) -> Result<Response, NetError>`, `now_ms`, `adjust_clock`, `cancel`. Implemented by the engine's `bucket::gateway::Gateway` (shipped) and `testkit::MemDoor` (tests); a host never implements it. |
+| `Transport` | BucketTransport, JdkTransport | `send(HttpRequest)`, `cancel_all`. The only port that opens a socket: on Android the app's `net/` code. |
+| `Consent` | BucketConsent | `allows(host, bucket)`, asked before every call. |
+| `ShareDoor` | ShareDoor | `host`, `send(method, path, body)`, `cancel`. |
+| `Clock` | (System.currentTimeMillis, Thread.sleep) | `now_ms`, `sleep_ms(ms, &Cancel)`. Waiting is a port so a back-off costs a test nothing. |
+| `Rng` | SecureRandom | `fill(&mut [u8])`. Fresh keys may also come from `gcb_core::random`; tests use `SeqRng`. |
+| `Log` | CoreLog | `d`, `i`, `w` with a tag and a message: ids, counts and kinds, never a key, a path or a name. |
+| `Store` | `Host.keep`, `Host.cache` + RepoFiles | `read`, `read_range`, `replace` (atomic), `append` (the journal), `delete`, `list(prefix) -> [name, size, modified]`, `touch`, `free_bytes`, `locate`. Two instances: keep and cache. |
+| `SecretWrap` | SecretWrap | `seal(plain, ad)`, `open(sealed, ad)`. |
+| `SourceReader` | SourceReader | `read(source, offset, len)`, `stat(source)`. By range: a stream cannot cross UniFFI. |
+| `ThumbnailMaker` | ThumbnailMaker | `thumbnail(source) -> Option<jpeg>`. |
+| `Ledger` | BackupLedger | the Kotlin methods one for one; a run's finish is passed as bytes the engine encodes. |
+| `PhoneSide` | restore/PhoneSide + PendingFile | the Kotlin methods, with the pending file flattened to `write_at(uri, offset, bytes)`. |
+| `LinkSource` | `() -> Link` | `link()`. |
+
+Rules for the request body: a `Call` carries its body whole (`Option<Vec<u8>>`) so a retry sends it again; a part is a few MiB at
+most and `UploadSlots` budgets the memory. A 3xx is `Err(NetError::HttpStatus)` (a door never follows one), any other status is
+an `Ok(Response)` with `body` only for a 2xx and at most 4 KiB of `error_body` otherwise. `NetError::Stopped` (Kotlin
+`RequestStopped`) is never retryable and never counted against the bucket.
+
+**Cancellation across the boundary.** A `cancel::Cancel` is an engine object (an `Arc` with an atomic flag and the doors it
+watches). Every facade call that runs long takes one or owns one (`SetupAttempt::cancel`, `LibraryVisit::cancel`,
+`RestoreJob::cancel`, `Repository::back_up(.., cancel)`); the ffi crate exports `Cancel` as an object, so the host keeps it and
+calls `cancel()` from any thread (the Stop button, Back, the system's time limit). `Cancel::cancel` cancels every door it watches,
+which ends a call in flight (`Gateway` calls `Transport::cancel_all`). Host callbacks that wait (`Clock::sleep_ms`) get the
+`Cancel` back so they return early. No host callback is ever asked to cancel the engine.
+
+## 4. Errors (`error.rs`, shared, owned by the skeleton)
+
+`CloudWhy` (13 variants, Kotlin `CloudWhy`), `CloudError` (what a bucket call ends in: `Unavailable(CloudWhy)`, `Transient`,
+`Missing`, `BadAnswer`, `Stopped`, `Format(gcb_core::Error)`), `BackupEnd` (with `Cloud(CloudWhy)` and `Refused { needed, free }`),
+`OpenWhy`, `RestoreWhy`, `RestoreRefusal`, `RestoreStatus`, `RestoreNetwork`, plus `ports::NetError` and `ports::PortError`.
+A stream that needs another variant adds it in its own commit with a line here.
+
+## 5. Threading model
+
+No async runtime. Kotlin coroutines and executors map to std threads:
+
+- **Backup uploads** (BucketBackupTarget's parallel uploads, `BackupOptions.uploads`, default 4): `BackupEngine::run` opens a
+  `std::thread::scope`, starts that many workers over the shared `&BucketBackupTarget`, and feeds them files through one
+  `Mutex<VecDeque>` (or an `mpsc` channel). `UploadSlots` (a `Mutex` + `Condvar`) keeps the memory budget; `ThrottleGate` (an
+  atomic deadline) holds every worker after a 429 or 503. The scope ends only when every worker has, so no thread outlives a run.
+- **A stop** is the run's `Cancel`: workers check it between files and parts, the door it watches ends the call in flight, the
+  `Clock` wait returns early. The run ends `BackupEnd::Stopped` and leaves the journal and state consistent.
+- **A library visit** reads the index on one `std::thread::spawn` thread the visit owns (Kotlin's `CoroutineScope` + `Job`);
+  `LibraryVisit::state` is read from a `Mutex`. `close` cancels it; a reader is closed with its `Cancel`.
+- **A restore** runs on the caller's thread (the host's worker calls `RestoreJob::run`), one item at a time as in Kotlin.
+- Every shared object is `Send + Sync`; interior state is behind `Mutex` or atomics, never `RefCell`.
+
+## 6. The public facade (mirrors docs/PACKAGE_API.md of the Kotlin package)
+
+All plain objects handed out as `Arc`, `Send + Sync`, with interior mutability, so the ffi crate exports them unchanged:
+
+- `repository::Repository::new(Arc<Host>)`: `destination`, `cannot_start`, `stamp`, `setup`, `backup_target`, `back_up`,
+  `library`, `restore`, `links`, `saved_copies`, `sweep_saved`, `clear_saved_copies`, `forget_keys`.
+- `repository::Host`: `keep`, `cache`, `wrap`, `doors` (`BucketDoors`), `consent`, `clock`, `rng`, `log`. `BackupOptions`,
+  `BackupParts`.
+- `destination::Destination` (with `target_id`) and the typed-input checks (`endpoint_host`, `bucket_name`, `folder_prefix`,
+  `region`).
+- `setup::bucket_setup::{BucketSetup, SetupAttempt, SetupKeys, Held, Found, Opened}`.
+- `library::visit::{LibraryVisit, LibraryHost}`, `library::rows::{LibraryState, LibraryRows, LibraryRow, PhonePlace,
+  LibraryHealth}`, `ThumbResult`, `OpenResult`, `ChunkSource`.
+- `restore::job::{RestoreJob, RestoreState, RestoreRun}`.
+- `share::links::ShareLinks`, `share::creator::ShareCreated`, `share::list::ShareRecord`.
+
+## 7. The five streams
+
+Exact ownership: a stream edits only its own files. Shared files (`lib.rs`, `Cargo.toml`, `ports.rs`, `error.rs`, `cancel.rs`,
+`md5.rs`) change only with a one-line note in this page and in its own commit. `rust/core/src/index.rs` is also being changed by
+the delete feature (version 2 index lines, branch `feat/delete-rust`): S2 and S4 call its functions and never edit them.
+
+| Stream | Owns | Kotlin lines | Rust estimate (code + tests) | Starts |
+|---|---|---:|---:|---|
+| S1 bucket client | `bucket/*`, `destination.rs`, `testkit/*` | ~1,250 to port (of ~2,700; the rest is in gcb-core) | 1,400 + 900 | at once; land get, put, head, list, delete first and commit |
+| S2 setup and keys | `setup/*`, `entry.rs`, `repository.rs` | ~2,200 | 1,800 + 1,000 | at once on `MemBucket`; S3Client calls once S1's first commit lands |
+| S3 backup engine | `backup/*` | ~2,970 | 2,500 + 1,500 | entry codec (S2) and S1's client |
+| S4 library reader | `library/*` | ~3,560 | 2,800 + 1,500 | S1's client, S2's entry codec |
+| S5 restore and share | `restore/*`, `share/*` | ~3,450 | 2,700 + 1,500 | S1's client, S4's `CloudReader` (stub it with `MemBucket` objects until then) |
+
+Critical path: S1's happy path (the `S3Client` signatures are frozen in the skeleton), then S2's `CloudEntry` codec. Until they
+land, S3, S4 and S5 write their tests against `MemBucket` filled with objects sealed by `gcb_core` directly.
+
+**Test strategy, per stream.**
+
+- **S1:** every Kotlin S3Client, CloudErrors and BucketGateway test ported against `MemBucket` (faults, quirks, continuation,
+  ranges, skew and `adjust_clock`, consent, cancel). The gateway gets a fake `Transport` that verifies SigV4 independently the way
+  FakeS3Server does (its own canonical request, the real body hash), plus the SigV4 known answers in `vectors/sigv4`.
+  Mutation: the retry count, the 206 range check, the error map's 403 split.
+- **S2:** setup end to end on `MemBucket` (empty folder, a backup with the right and the wrong code, `Held`, a newer `repo.json`,
+  a too-large `k`), `CloudSecrets` with a fake `SecretWrap` that can lose its key, the entry codec against the repository
+  vectors (`vectors/repo`) and a Kotlin round trip through `tests/common/bucket_dir.rs`. Mutation: the wrong-code branch, the
+  stamp input.
+- **S3:** the Kotlin BackupEngine and BucketBackupTarget tests on `MemBucket` + `MemStore` + `ManualClock` + a fake `Ledger` and
+  `SourceReader` (CloudRig's role): parallel uploads (`MemBucket::most_at_once`), stop mid part, crash and resume from the journal,
+  dedup, the ETag quirks (`wrong_etags`, `flips_bit`, `stores_wrong`, `UnverifiableEtag`). Mutation: the slot budget, the journal
+  flush.
+- **S4:** index read and merge against buckets the Kotlin tests wrote (loaded with `bucket_dir::load`), segment cache reuse
+  (request counts), ranges for chunks, thumbnails and originals with damaged and missing objects. Mutation: the merge's newest
+  wins rule, the cache key.
+- **S5:** restore over a fake `PhoneSide` (room, publish, a row gone mid write), queue resume after a restart, share manifests
+  against the share vectors (`vectors/share`), the registrar over a fake `ShareDoor`. Mutation: the free
+  room check, the expiry.
+
+Interop: `MemBucket::load` and `dump` (and `tests/common/bucket_dir.rs` for a directory) exchange whole buckets with the Kotlin
+tests, so a backup written by one is read by the other in both directions.
+
+## 8. Shared fixtures (`testkit`, done)
+
+- `MemBucket` and `MemDoor`: the in-memory S3 described in `testkit/mem_bucket.rs` (put, get with `Range` and the 206,
+  `Content-Range` and 416 rules, head, ListObjectsV2 with an opaque continuation in ascending UTF-8 byte order, delete by name, an
+  optional versioned mode, multipart with the 5 MB and two-part rules and ETag checks, `x-amz-meta-*`, `Fault::{Status, Drop,
+  Slow}` injection with a matcher, request counting and `most_at_once`, a consent switch, clock skew with `max_skew_ms`, one cancel
+  per door). It checks the body against `payload_sha256` but not signatures (that is the gateway's own test).
+- `MemStore`, `ManualClock`, `SeqRng`, `VecLog`, `Allow`.
+- `tests/common/bucket_dir.rs`: a bucket to and from a directory (files are allowed in tests, never in `engine/src`). A key that is
+  both an object and a folder of others cannot be written as files and is refused.
+
+## 9. What is not ported 1:1, and why
+
+- **Coroutines, `CoroutineScope`, `Job`, executors:** std threads (`thread::scope` for uploads, one owned thread for a visit) and
+  `Cancel`. UniFFI has no async callbacks into Kotlin that a sync engine needs; blocking calls on the host's worker threads are
+  what the Kotlin core does already.
+- **`InputStream`, `OutputStream`, `BucketBody.writeTo`, `PendingFile`:** bytes by range (`SourceReader::read`, `Store::read_range`,
+  `PhoneSide::write_at`) and whole bodies in a `Call`: streams cannot cross UniFFI, and ranges let the host keep its own file
+  handles.
+- **`java.io.File` (`Host.keep`, `Host.cache`, `OpenResult.InCache.file`):** the `Store` port; a cached file a player must open
+  by path is named, and the host resolves it with `Store::locate`.
+- **org.json and `StrictJson`:** `gcb_core::json` (strict, already ported); the state, queue and share list files are written with
+  it, byte compatible with what Kotlin writes so a phone that updates keeps its files.
+- **Android types (Keystore, MediaStore, `ConnectivityManager`, `Uri`):** behind `SecretWrap`, `PhoneSide`, `LinkSource` and plain
+  `String` addresses.
+- **`MessageDigest.getInstance("MD5")`:** `md5.rs` (RFC 1321, only to compare ETags), as no MD5 crate matches the workspace's
+  digest versions offline.
+- **Exceptions:** `Result` with the flat enums of section 4; nothing panics on a bucket's or a file's bytes.
+- **`kotlin.random` upload order and `System.currentTimeMillis`:** the `Rng` and `Clock` ports, so every test is deterministic.
