@@ -4,11 +4,13 @@ import androidx.compose.ui.unit.Density
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.domain.PrivateFolders
 import com.markfoundry.gallery.testItem
+import com.markfoundry.gallery.ui.theme.MotionTokens
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -126,7 +128,6 @@ class MapFocusTest {
         for (say in listOf(MapFocus.IN_TRASH, MapFocus.LEFT_OFF, MapFocus.NOT_A_PLACE)) {
             assertTrue(say, say.length < 60)
             assertFalse(say, say.contains('—') || say.contains('–'))
-            assertNotNull(say)
         }
     }
 
@@ -150,6 +151,22 @@ class MapFocusTest {
         assertTrue(shown.north <= 90.0 && shown.east <= 180.0)
         // Clamped like any view: the place is off centre rather than the map showing past the world.
         assertTrue(view.lat < 89.9 && view.lon < 179.9)
+    }
+
+    @Test
+    fun openingOnAPlaceSetsTheFirstViewAndCountsAsMovedByHand() {
+        val metrics = MapMetrics(Density(2.5f))
+        val state = MapViewState(null).apply { maxScale = metrics.maxScale }
+        val controller = MapController(state, CoroutineScope(Dispatchers.Unconfined), MotionTokens(reduced = true), metrics) { null }
+        val at = MapFocus.of(delhi.first, delhi.second)!!
+        // The canvas has no size yet: nothing to show on, and nothing happens.
+        controller.focusNow(at)
+        assertNull(state.view)
+        state.resize(1080f, 2000f)
+        controller.focusNow(at)
+        assertEquals(MapController.focused(at, 1080f, 2000f, metrics.focusScale, metrics.maxScale), state.view)
+        // Counted as the person's own move: places read later must not pull the map back to fit every photo.
+        assertTrue(state.touched)
     }
 
     @Test
