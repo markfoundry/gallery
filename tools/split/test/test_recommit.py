@@ -1,6 +1,6 @@
 """Tests for recommit.py on a synthetic project made in the worktree's tmp folder.
 
-Run: python3 -I -m unittest discover -s tools/split/test -v
+Run: python3 -I -B -m unittest discover -s tools/split/test -v
 
 Every file in the synthetic project is harmless text. The commit hook stays on for every
 commit made here and is expected to stay silent. A rejected commit is simulated with a stub
@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 TOOL = HERE.parent / "recommit.py"
 WORKTREE = HERE.parents[2]
 
+sys.dont_write_bytecode = True  # no __pycache__ beside the tool
 spec = importlib.util.spec_from_file_location("recommit", TOOL)
 rc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rc)

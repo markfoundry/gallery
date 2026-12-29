@@ -113,7 +113,7 @@ are composed in file order. Files new during the split have no line.
 ## Tests
 
 ```sh
-python3 -I -m unittest discover -s tools/split/test -v
+python3 -I -B -m unittest discover -s tools/split/test -v
 ```
 
 They build a synthetic project of 30 harmless text files in `tmp/`, make every commit with the hook on, and simulate a
