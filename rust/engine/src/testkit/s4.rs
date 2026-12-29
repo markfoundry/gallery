@@ -262,8 +262,13 @@ impl LibRig {
     }
 
     pub fn reader_with(&self, lost: HashSet<String>) -> Arc<CloudReader> {
+        self.reader_over(mem_reads(&self.bucket, &self.prefix), lost)
+    }
+
+    /// A reader whose clients `make` makes (a test wraps `mem_reads` to make the bucket say something else).
+    pub fn reader_over(&self, make: MakeReads, lost: HashSet<String>) -> Arc<CloudReader> {
         CloudReader::new(ReaderParts {
-            make: mem_reads(&self.bucket, &self.prefix),
+            make,
             master: Zeroizing::new(self.master),
             code: Zeroizing::new(self.code),
             stamp: "stamp-1".to_owned(),
@@ -299,6 +304,14 @@ impl LibRig {
         self.bucket.remove(&format!("{}{key}", self.prefix));
     }
 
+    /// `segments` segments of `per` files each, numbered from `from`; the files of one segment are in no other.
+    pub fn fill(&self, segments: u32, per: u32, from: u32) {
+        for k in from..from + segments {
+            let es: Vec<Entry> = (0..per).map(|j| entry((k - 1) * per + j + 1)).collect();
+            self.put_segment(&name(k), &plain(k, &es, &[], &[]));
+        }
+    }
+
     /// The requests that wrote, hid or deleted anything.
     pub fn writes(&self) -> usize {
         self.bucket.requests().iter().filter(|s| matches!(s.method, Method::Put | Method::Post | Method::Delete)).count()
@@ -312,5 +325,94 @@ impl LibRig {
     /// The reads of a segment.
     pub fn segment_gets(&self) -> usize {
         self.bucket.count(Method::Get, &format!("{}x/", self.prefix))
+    }
+}
+
+// ---- fork: chunks, originals, thumbs
+
+/// `size` bytes from `seed`, the same each time (Kotlin `Random(seed).nextBytes`).
+pub fn noise(size: usize, seed: u64) -> Vec<u8> {
+    let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    (0..size)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 24) as u8
+        })
+        .collect()
+}
+
+/// An original's id of the test's own (Kotlin `OriginalKit.id`).
+pub fn orig_id(n: u32) -> String {
+    format!("{n:064x}")
+}
+
+/// The block entry of a video (Kotlin `OriginalKit.entry`).
+pub fn orig_entry(id_hex: &str, size: u64) -> Entry {
+    Entry {
+        id: id_hex.to_owned(),
+        name: "IMG_1.jpg".to_owned(),
+        folder: "DCIM/Camera/".to_owned(),
+        mime: "video/mp4".to_owned(),
+        size,
+        modified_ms: 1_700_000_000_000,
+        taken_ms: 0,
+        width: 0,
+        height: 0,
+        private_folder: false,
+        sha256: None,
+        thumbnail: false,
+        at_ms: 1_735_300_000_000,
+        rebuilt: false,
+    }
+}
+
+/// An original of `plain` exactly as a backup writes it (header, sealed block, sealed chunks), its block naming `block_id`.
+pub fn seal_original_as(master: &[u8; 32], id_hex: &str, block_id: &str, plain: &[u8]) -> Vec<u8> {
+    let id = gcb_core::hex_array::<32>(id_hex).unwrap();
+    let json = line(&orig_entry(block_id, plain.len() as u64));
+    gcb_core::container::seal(master, gcb_core::format::KIND_ORIGINAL, &id, plain, Some(json.as_bytes())).unwrap()
+}
+
+pub fn seal_original(master: &[u8; 32], id_hex: &str, plain: &[u8]) -> Vec<u8> {
+    seal_original_as(master, id_hex, id_hex, plain)
+}
+
+/// A JPEG-looking thumbnail sealed as a backup writes `t/<id>`.
+pub fn seal_thumb(master: &[u8; 32], id_hex: &str, plain: &[u8]) -> Vec<u8> {
+    let id = gcb_core::hex_array::<32>(id_hex).unwrap();
+    gcb_core::container::seal(master, gcb_core::format::KIND_THUMB, &id, plain, None).unwrap()
+}
+
+impl LibRig {
+    /// Puts `o/<orig_id(n)>` sealed from `plain` (not a request); its id.
+    pub fn put_original(&self, n: u32, plain: &[u8]) -> String {
+        let id = orig_id(n);
+        self.put(&format!("o/{id}"), &seal_original(&self.master, &id, plain));
+        id
+    }
+
+    /// Puts `t/<orig_id(n)>`: the JPEG markers around `size` bytes of noise, sealed; its plaintext.
+    pub fn put_thumb(&self, n: u32, size: usize) -> Vec<u8> {
+        let plain = [&[0xff, 0xd8][..], &noise(size, u64::from(n)), &[0xff, 0xd9]].concat();
+        self.put(&format!("t/{}", orig_id(n)), &seal_thumb(&self.master, &orig_id(n), &plain));
+        plain
+    }
+
+    /// What the bucket holds at `key`.
+    pub fn object(&self, key: &str) -> Vec<u8> {
+        self.bucket.get(&format!("{}{key}", self.prefix)).unwrap()
+    }
+
+    /// The `Range` starts of the GETs of `o/`, in order.
+    pub fn window_starts(&self) -> Vec<u64> {
+        let o = format!("{}o/", self.prefix);
+        self.bucket
+            .requests()
+            .iter()
+            .filter(|s| s.method == Method::Get && s.key.starts_with(&o))
+            .filter_map(|s| s.header("Range")?.strip_prefix("bytes=")?.split('-').next()?.parse().ok())
+            .collect()
     }
 }
