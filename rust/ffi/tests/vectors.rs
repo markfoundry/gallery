@@ -81,7 +81,9 @@ fn the_code_opens_k_and_matches_repo_json() {
     assert_eq!(open_key_object(other, read("repo/bucket/k")), Err(FfiError::Tag));
     // M wrapped again (a fresh salt) opens to the same M.
     let m = master();
-    assert_eq!(open_key_object(raw.clone(), seal_key_object(raw, m.clone()).unwrap()).unwrap(), m);
+    assert_eq!(open_key_object(raw.clone(), seal_key_object(raw.clone(), m.clone()).unwrap()).unwrap(), m);
+    // As Kotlin's unwrapMaster (the oracle's K1): a key of zeros opens to its zeros, and the caller refuses it as an empty key.
+    assert_eq!(open_key_object(raw.clone(), seal_key_object(raw, vec![0; 32]).unwrap()).unwrap(), vec![0u8; 32]);
 }
 
 #[test]

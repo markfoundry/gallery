@@ -1061,7 +1061,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_func_code_random() and 0xFFFF) != 54375) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_gcb_ffi_checksum_func_open_key_object() and 0xFFFF) != 2831) {
+    if ((lib.uniffi_gcb_ffi_checksum_func_open_key_object() and 0xFFFF) != 63710) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_func_repo_check() and 0xFFFF) != 42272) {
@@ -3199,8 +3199,8 @@ public object FfiConverterSequenceTypeField: FfiConverterRustBuffer<List<Field>>
     
 
         /**
-         * M from `k` (a copy the caller wipes). A wrong code is [`FfiError::Tag`]; a plaintext that is not a version 1 key, or a
-         * key of zeros, is [`FfiError::Damaged`].
+         * M from `k` (a copy the caller wipes), as Kotlin's CloudRepo.unwrapMaster. A wrong code is [`FfiError::Tag`]; a plaintext that
+         * is not a version 1 key is [`FfiError::Damaged`]; a key of zeros is returned as it is, and the caller refuses it (CloudRepo.usable).
          */
     @Throws(FfiException::class) fun `openKeyObject`(`codeRaw`: kotlin.ByteArray, `sealed`: kotlin.ByteArray): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
