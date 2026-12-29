@@ -66,20 +66,28 @@ class LogHygieneTest {
         for (level in listOf("V", "D", "I", "W", "E")) assertTrue(level, inLog.contains("LogFile.append('$level'"))
     }
 
-    private fun messages(): List<Triple<String, Int, String>> = SourceScan.files().filter { it.first != "log/Log.kt" }.flatMap { (rel, f) ->
-        val text = lines(f)
-        loggers.flatMap { name ->
-            SourceScan.calls(text, name).filter { (line, _) ->
-                // `log(` must be a call of a logger callback, not the tail of another name (catalog(, dialog(): checked by the char before it.
-                val at = text.lines()[line - 1]
-                Regex("""(?<![\w.])${Regex.escape(name)}\(""").containsMatchIn(at) || name.startsWith("Log.")
-            }.map { (line, args) ->
-                // The split is by brackets only, so a comma inside the message string splits it too: everything after the tag is read,
-                // not only the text before the message's first comma.
-                Triple(rel, line, args.drop(if (name.contains('.')) 1 else 0).joinToString(", "))
-            }
+    private fun messages(): List<Triple<String, Int, String>> =
+        SourceScan.files().filter { it.first != "log/Log.kt" }.flatMap { (rel, f) -> messagesOf(rel, lines(f)) }
+
+    /** (file, line, message) of every log call in [text]. */
+    private fun messagesOf(rel: String, text: String): List<Triple<String, Int, String>> = loggers.flatMap { name ->
+        SourceScan.calls(text, name).filter { (line, _) ->
+            // `log(` must be a call of a logger callback, not the tail of another name (catalog(, dialog(): checked by the char before it.
+            val at = text.lines()[line - 1]
+            Regex("""(?<![\w.])${Regex.escape(name)}\(""").containsMatchIn(at) || name.startsWith("Log.")
+        }.map { (line, args) ->
+            // The split is by brackets only, so a comma inside the message string splits it too: everything after the tag is read,
+            // not only the text before the message's first comma.
+            Triple(rel, line, args.drop(if (name.contains('.')) 1 else 0).joinToString(", "))
         }
     }.filter { it.third.isNotBlank() }
+
+    @Test
+    fun aMessageIsReadPastItsFirstComma() {
+        // Only "read: failed" was read of this line before, so the exception's text after the comma passed.
+        val message = messagesOf("x.kt", "Log.w(TAG, \"read: failed, \${e.message}\")").single().third
+        assertTrue(message, risky.findAll(message).any { it.value == ".message" })
+    }
 
     @Test
     fun noLogMessageNamesAFileAnAddressATagOrAnExceptionText() {
