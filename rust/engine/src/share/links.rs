@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 pub struct ShareLinks {
     pub repo: Arc<Repository>,
+    pub doors: Arc<dyn crate::ports::ShareDoors>,
 }
 
 impl ShareLinks {

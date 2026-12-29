@@ -185,6 +185,16 @@ pub trait ShareDoor: Send + Sync {
     fn cancel(&self);
 }
 
+/// One new share door per use (Kotlin `ShareDoors`); `None`: not a service the host may reach.
+pub trait ShareDoors: Send + Sync {
+    fn open(&self, host: String) -> Option<Arc<dyn ShareDoor>>;
+}
+
+/// Where the backup lives now, read each time it is needed (Kotlin `Repository(host, destination: () -> Destination?)`).
+pub trait Places: Send + Sync {
+    fn destination(&self) -> Option<crate::destination::Destination>;
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShareAnswer {
     pub status: u16,

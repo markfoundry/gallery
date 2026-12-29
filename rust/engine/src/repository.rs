@@ -12,13 +12,16 @@ use crate::cancel::Cancel;
 use crate::destination::Destination;
 use crate::error::CloudWhy;
 use crate::library::visit::{LibraryHost, LibraryVisit};
-use crate::ports::{Clock, Consent, Door, Log, Rng, SecretWrap, Store, ThumbnailMaker};
+use crate::library::reader::CloudReader;
+use crate::ports::{Clock, Consent, Door, LinkSource, Log, PhoneSide, Places, Rng, SecretWrap, ShareDoors, Store, ThumbnailMaker};
 use crate::restore::job::RestoreJob;
 use crate::setup::caches::SavedCopies;
 use crate::share::links::ShareLinks;
 use std::sync::Arc;
 
 /// One new door per client, so a cancel closes only that client's calls; `None`: not a destination the host may reach.
+/// Engine side, as it returns a `Door`: `bucket::gateway::GatewayDoors` (over the host's `Transport`) ships, `testkit::MemDoors`
+/// tests. A host never implements it.
 pub trait BucketDoors: Send + Sync {
     fn open(&self, to: Destination, access: AccessKeys) -> Option<Arc<dyn Door>>;
 }
@@ -57,16 +60,17 @@ pub struct BackupParts {
 
 pub struct Repository {
     pub host: Arc<Host>,
+    pub places: Arc<dyn Places>,
 }
 
 impl Repository {
-    pub fn new(host: Arc<Host>) -> Arc<Repository> {
-        Arc::new(Repository { host })
+    pub fn new(host: Arc<Host>, places: Arc<dyn Places>) -> Arc<Repository> {
+        Arc::new(Repository { host, places })
     }
 
-    /// The saved destination, if any.
+    /// Where the backup lives now (the host's choice, read each time).
     pub fn destination(&self) -> Option<Destination> {
-        todo!("S2: Repository.destination")
+        self.places.destination()
     }
 
     /// Why a run cannot start now, without a request (consent, secrets, folder).
@@ -101,8 +105,22 @@ impl Repository {
         Arc::new(RestoreJob { repo: self.clone(), parts, cancel: Cancel::new() })
     }
 
-    pub fn links(self: &Arc<Self>) -> Arc<ShareLinks> {
-        Arc::new(ShareLinks { repo: self.clone() })
+    pub fn links(self: &Arc<Self>, doors: Arc<dyn ShareDoors>) -> Arc<ShareLinks> {
+        Arc::new(ShareLinks { repo: self.clone(), doors })
+    }
+
+    /// A reader of the backup for one session, closed with `cancel` (Kotlin `reader(scope, link)`).
+    pub fn reader(&self, link: Arc<dyn LinkSource>, cancel: Arc<Cancel>) -> Result<Arc<CloudReader>, CloudWhy> {
+        todo!("S2: Repository.reader")
+    }
+
+    pub fn sweep_open(&self, cap: u64) {
+        todo!("S2: Repository.sweepOpen")
+    }
+
+    /// Forgets what this phone keeps of the destination (journal, state, queue, caches) and the restore rows it tracks.
+    pub fn forget_local(&self, phone: Arc<dyn PhoneSide>) {
+        todo!("S2: Repository.forgetLocal")
     }
 
     pub fn saved_copies(&self) -> SavedCopies {
