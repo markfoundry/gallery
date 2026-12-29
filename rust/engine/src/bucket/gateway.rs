@@ -40,9 +40,14 @@ pub fn allowed(name: &str) -> bool {
     n == "content-type" || n == "range" || n.starts_with("x-amz-meta-")
 }
 
-/// A header value a request can carry as it is: printable ASCII and tabs.
+/// A header value a request can carry as it is: printable ASCII and tabs (what Android's HTTP stack sends unchanged).
 fn sendable(value: &str) -> bool {
     value.bytes().all(|b| b == b'\t' || (0x20..0x7f).contains(&b))
+}
+
+/// A header name of printable ASCII without spaces, so it is signed in the case and order it is sent in.
+fn sendable_name(name: &str) -> bool {
+    !name.is_empty() && name.bytes().all(|b| (0x21..0x7f).contains(&b))
 }
 
 /// Kotlin `BucketPolicy.check`: whether `url` may be sent for the destination `host` and `bucket`: https, port 443 (or
@@ -118,7 +123,7 @@ impl Gateway {
     /// The request `call` becomes: its address and every header, signed.
     fn request(&self, call: Call) -> Result<HttpRequest, NetError> {
         for h in &call.headers {
-            if !allowed(&h.name) || !sendable(&h.value) {
+            if !allowed(&h.name) || !sendable_name(&h.name) || !sendable(&h.value) {
                 return Err(NetError::BadRequestHeader { header: h.name.clone() });
             }
         }
@@ -272,5 +277,6 @@ mod tests {
             assert!(!allowed(name), "{name}");
         }
         assert!(!sendable("a\nb") && !sendable("é") && sendable("bytes=0-9\t"));
+        assert!(!sendable_name("x-amz-meta-\u{3a9}") && !sendable_name("x-amz-meta-a b") && sendable_name("x-amz-meta-a"));
     }
 }
