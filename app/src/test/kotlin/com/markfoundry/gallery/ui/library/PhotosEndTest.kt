@@ -85,7 +85,7 @@ class PhotosEndTest {
     @Test
     fun theAlbumButtonJumpsWithPhotosOnScreenAndOpensAllAlbumsWithNone() {
         assertEquals(AlbumButton.JUMP, PhotosEnd.albumButton(grid = true, empty = false))
-        // Every album hidden (or no photos yet): no grid, so no end content; All albums still leads to Hidden albums.
+        // No photos on screen (none yet, none chosen, only hidden screenshots): no end content; All albums still leads to Hidden albums.
         assertEquals(AlbumButton.ALL_ALBUMS, PhotosEnd.albumButton(grid = false, empty = true))
         // Loading, or the library could not be read.
         assertNull(PhotosEnd.albumButton(grid = false, empty = false))

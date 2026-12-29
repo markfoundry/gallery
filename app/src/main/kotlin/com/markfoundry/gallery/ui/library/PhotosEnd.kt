@@ -60,7 +60,7 @@ object PhotosEnd {
 
     /**
      * The album button: with photos on screen ([grid]) it goes to the Albums after the last one; with none ([empty]: no
-     * photos yet, or every album hidden) it opens All albums, the one way left to Hidden albums and New album. While
+     * photos yet, partial access with none chosen, or only screenshots while they are hidden) it opens All albums, the one way left to Hidden albums and New album. While
      * the library loads or cannot be read there is no button.
      */
     fun albumButton(grid: Boolean, empty: Boolean): AlbumButton? = when {
