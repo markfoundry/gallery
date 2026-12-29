@@ -1,0 +1,27 @@
+// Every build setting of the iPhone app. The project file holds only its structure (docs/IOS_APP.md section 1).
+// No DEVELOPMENT_TEAM here: the owner picks his team in Xcode once.
+
+APP_DISPLAY_NAME = Photos
+PRODUCT_NAME = Gallery
+// Fixed for good: iOS keeps the app's data and Keychain items under it.
+PRODUCT_BUNDLE_IDENTIFIER = com.markfoundry.gallery
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+TARGETED_DEVICE_FAMILY = 1
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+SWIFT_VERSION = 6.0
+ALWAYS_SEARCH_USER_PATHS = NO
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+CODE_SIGN_STYLE = Automatic
+
+// The generated Info.plist, merged with Info.plist (the keys no build setting makes).
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = $(APP_DISPLAY_NAME)
+INFOPLIST_KEY_NSPhotoLibraryUsageDescription = $(APP_DISPLAY_NAME) reads your photos and videos to back them up, encrypted on this iPhone, to the bucket you choose.
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait
