@@ -5,8 +5,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The house rules for words, over every text file of the package (both modules' sources of every set, their build files, and the
- * vectors with their README): no em or en dash, UK spelling, no part of the phone maker whose design the app's look was drawn from, and
+ * The house rules for words, over every text file of the package (both modules' sources of every set, their build files, the
+ * vectors with their README, and its API page): no em or en dash, UK spelling, no part of the phone maker whose design the app's look was drawn from, and
  * no person's name (the publisher is `markfoundry`). The app's own guards (`BrandGuardTest`, `CopySpellingTest`, `NoPersonalNameTest`) say
  * the same of the app; these keep saying it when the package is a repository of its own. The words that must not appear are built from
  * pieces here, so this file does not match itself.
@@ -78,7 +78,7 @@ class PackageTextTest {
             "/cloudcore/build.gradle.kts", "/cloudcore/src/main/kotlin/com/markfoundry/gallery/backup/cloud/CloudFormat.kt",
             "/cloudcore/src/testFixtures/kotlin/com/markfoundry/gallery/backup/cloud/HarnessKit.kt", "/cloudcore/src/test/kotlin/com/markfoundry/gallery/PackageTextTest.kt",
             "/cloudcore-jdk/build.gradle.kts", "/cloudcore-jdk/src/main/kotlin/com/markfoundry/gallery/net/JdkTransport.kt",
-            "/cloudcore-jdk/src/testFixtures/kotlin/com/markfoundry/gallery/net/LoopbackNet.kt", "/vectors/README.md",
+            "/cloudcore-jdk/src/testFixtures/kotlin/com/markfoundry/gallery/net/LoopbackNet.kt", "/vectors/README.md", "/docs/PACKAGE_API.md",
         )) {
             assertTrue(end, seen.any { it.endsWith(end) })
         }

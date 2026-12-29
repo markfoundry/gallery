@@ -14,6 +14,12 @@ internal object PackageSource {
     /** The vectors both modules' tests read: the format's examples and their README, part of the package. */
     val vectors = File("../vectors")
 
+    /**
+     * The package's own page in `docs/`: what a host may call, made from these sources (`tools/package-api`). The format and sharing specs
+     * (`CLOUD_BACKUP.md`, `WEB_SHARING.md`) are read here once they move into the package (split plan v2, 10.2); the app's guards read them now.
+     */
+    val pages = listOf(File("../docs/PACKAGE_API.md"))
+
     fun present(roots: List<File>): List<File> = roots.onEach { check(it.isDirectory) { "a scanned root is missing: ${it.canonicalPath}" } }
 
     /** The Kotlin package root of [set] (`main`, `testFixtures`) in each module. */
@@ -28,11 +34,11 @@ internal object PackageSource {
 
     private val skipDirs = setOf("build", ".gradle", ".build", "tmp")
 
-    /** Every text file of the package's modules (sources of every set, build files, docs) and of the vectors. */
+    /** Every text file of the package's modules (sources of every set, build files, docs), of the vectors, and its pages. */
     fun textFiles(): List<File> = present(modules + vectors).flatMap { root ->
         root.walkTopDown().onEnter { it.name !in skipDirs }
             .filter { it.isFile && it.extension in setOf("kt", "kts", "java", "md", "txt", "json", "properties", "pro", "xml") }.toList()
-    }.distinctBy { it.canonicalPath }
+    }.plus(pages.onEach { check(it.isFile) { "a scanned page is missing: ${it.canonicalPath}" } }).distinctBy { it.canonicalPath }
 
     /** [source] without `//` and block comments (nested ones too, as Kotlin has them); string contents and line breaks are kept. */
     fun withoutComments(source: String): String {
