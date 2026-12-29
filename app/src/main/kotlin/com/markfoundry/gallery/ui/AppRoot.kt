@@ -120,6 +120,7 @@ import com.markfoundry.gallery.ui.components.rememberHaptics
 import com.markfoundry.gallery.ui.library.PhotosTab
 import com.markfoundry.gallery.ui.library.TimelineKey
 import com.markfoundry.gallery.ui.map.MapEntry // worldmap
+import com.markfoundry.gallery.ui.map.MapFocus // worldmap
 import com.markfoundry.gallery.ui.editor.EditorScreen
 import com.markfoundry.gallery.ui.editor.showSavedCopy
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
@@ -195,6 +196,7 @@ object Route {
     const val CLEANUP_KIND = "cleanup/{kind}"
     const val HIDDEN_ALBUMS = "albums/hidden"
     const val MAP = "map" // worldmap: Library > Map
+    const val MAP_AT = "map/at/{lat}/{lon}" // worldmap: a photo's details > the place, on the Map
     const val AUDIO = "audio" // formats: Library > Audio
     const val TAGS = "tags" // tags: Library > Tags
     const val STATS = "stats" // statsblur: Library > Stats
@@ -215,7 +217,7 @@ object Route {
         PHOTOS, ALBUMS, SEARCH, SETTINGS, SETTINGS_PAGE, ALBUM, COLLECTION, VIEWER, EDITOR, MEMORIES, MEMORY,
         PEOPLE, PEOPLE_CONSENT, PERSON, PERSON_REVIEW, VAULT, VAULT_SETUP,
         CLEANUP, CLEANUP_KIND, HIDDEN_ALBUMS, // polish4: stub routes removed
-        MAP, // worldmap
+        MAP, MAP_AT, // worldmap
         AUDIO, // formats
         TAGS, // tags
         STATS, // statsblur
@@ -253,7 +255,7 @@ enum class TabStep { RESELECT, POP_TO_ROOT, SWITCH }
 // polish4: StubScreen and stubScreens removed; every route is a built screen.
 
 // worldmap: the Map screen pads its own bottom too (a set of its own, so the one below keeps its line for others to edit).
-private val padsItsOwnBottomWorldmap = setOf(Route.MAP)
+private val padsItsOwnBottomWorldmap = setOf(Route.MAP, Route.MAP_AT)
 
 private val navItems = listOf(
     NavItem(Route.PHOTOS, "Photos", Icons.Outlined.PhotoLibrary, Icons.Filled.PhotoLibrary),
@@ -637,6 +639,11 @@ private fun Routes(
                     CollectionScreen(vm, settings, actions, kind, open, onBack = { nav.popBackStack() }, onSettings = onSettings, onOpenRoute = { nav.navigate(it) })
                 }
                 screen(Route.MAP) { MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // worldmap
+                screen(Route.MAP_AT, listOf(navArgument("lat") { type = NavType.StringType }, navArgument("lon") { type = NavType.StringType })) { entry ->
+                    // A place that is not one (an edited link, a bad restore) opens the whole map, as the Library's row does.
+                    val focus = MapFocus.parse(entry.arguments?.getString("lat"), entry.arguments?.getString("lon"))
+                    MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }, focus = focus)
+                } // worldmap
                 screen(Route.AUDIO) { AudioEntry(onBack = { nav.popBackStack() }) } // formats
                 screen(Route.TAGS) { TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // tags
                 screen(Route.STATS) { StatsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // statsblur
@@ -707,6 +714,8 @@ private fun Routes(
                             nav.popBackStack()
                             nav.navigate("album/${android.net.Uri.encode(key)}")
                         },
+                        // The viewer stays under the map, so Back returns to the photo.
+                        onShowOnMap = { at -> nav.navigate(at.path()) { launchSingleTop = true } },
                     )
                 }
                 screen(Route.EDITOR, listOf(navArgument("id") { type = NavType.LongType })) { entry ->

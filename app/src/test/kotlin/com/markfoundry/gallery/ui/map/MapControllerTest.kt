@@ -2,8 +2,12 @@ package com.markfoundry.gallery.ui.map
 
 import androidx.compose.ui.unit.Density
 import com.markfoundry.gallery.domain.GeoBounds
+import com.markfoundry.gallery.ui.theme.MotionTokens
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,5 +85,62 @@ class MapControllerTest {
         assertFalse(MapController.canSplit(GeoBounds(77.21, 28.61, 77.21 + 0.5 / deepest, 28.61), deepest))
         assertTrue(MapController.canSplit(GeoBounds(77.21, 28.61, 77.21 + 3.0 / deepest, 28.61), deepest))
         assertTrue(MapController.canSplit(GeoBounds(77.0, 28.0, 77.0, 29.0), deepest))
+    }
+
+    private val place = MapFocus.of(28.6139, 77.2090)!!
+
+    @Test
+    fun theFirstViewIsTheFocusWhenThereIsOneAndTheFitOtherwise() {
+        // No view yet: the place of the photo the map was opened from, else every photo (data or none).
+        for (hasData in listOf(false, true)) {
+            assertEquals(Opening.FOCUS, MapController.opening(hasView = false, focus = place, hasData = hasData, touched = false))
+            assertEquals(Opening.FIT, MapController.opening(hasView = false, focus = null, hasData = hasData, touched = false))
+        }
+    }
+
+    @Test
+    fun aViewThePersonHasNotMovedFollowsThePhotosAndOtherwiseStays() {
+        // A view is there (restored, or from the first fit): places read later bring in more photos, so it follows them.
+        assertEquals(Opening.SHOW_ALL, MapController.opening(hasView = true, focus = null, hasData = true, touched = false))
+        // Opening on a place counts as the person's own move, so it is left where it is.
+        assertEquals(Opening.STAY, MapController.opening(hasView = true, focus = place, hasData = true, touched = true))
+        assertEquals(Opening.STAY, MapController.opening(hasView = true, focus = null, hasData = true, touched = true))
+        assertEquals(Opening.STAY, MapController.opening(hasView = true, focus = null, hasData = false, touched = false))
+        assertEquals(Opening.STAY, MapController.opening(hasView = true, focus = place, hasData = false, touched = false))
+    }
+
+    private fun controllerOn(state: MapViewState, box: GeoBounds?) =
+        MapController(state, CoroutineScope(Dispatchers.Unconfined), MotionTokens(reduced = true), metrics) { box }
+
+    @Test
+    fun arrivingWithAPlaceOpensOnItAndCountsAsMovedByHand() {
+        val state = MapViewState(null).apply { maxScale = metrics.maxScale; resize(w, h) }
+        controllerOn(state, GeoBounds(west = -120.0, south = -30.0, east = 150.0, north = 60.0)).arrive(place, hasData = true)
+        assertEquals(MapController.focused(place, w, h, metrics.focusScale, metrics.maxScale), state.view)
+        assertTrue(state.touched)
+    }
+
+    @Test
+    fun arrivingWithNoPlaceFitsEveryPhotoAndIsNotCountedAsMovedByHand() {
+        val box = GeoBounds(west = 68.0, south = 8.0, east = 97.0, north = 35.0)
+        val state = MapViewState(null).apply { maxScale = metrics.maxScale; resize(w, h) }
+        controllerOn(state, box).arrive(null, hasData = true)
+        assertEquals(state.fitView(box, metrics.fitPadding, metrics.fitMaxScale), state.view)
+        assertFalse(state.touched)
+    }
+
+    @Test
+    fun arrivingBeforeTheCanvasHasASizeDoesNothing() {
+        val state = MapViewState(null).apply { maxScale = metrics.maxScale }
+        controllerOn(state, null).arrive(place, hasData = false)
+        assertNull(state.view)
+    }
+
+    @Test
+    fun arrivingOnAViewThePersonMovedLeavesItAlone() {
+        val moved = MapView(10.0, 20.0, 300.0)
+        val state = MapViewState(moved, touched = true).apply { maxScale = metrics.maxScale; resize(w, h) }
+        controllerOn(state, GeoBounds(west = 68.0, south = 8.0, east = 97.0, north = 35.0)).arrive(place, hasData = true)
+        assertEquals(moved.clamped(w, h, metrics.maxScale), state.view)
     }
 }

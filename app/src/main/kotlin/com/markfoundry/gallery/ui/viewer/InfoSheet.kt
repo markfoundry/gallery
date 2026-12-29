@@ -186,6 +186,7 @@ internal fun InfoSheet(
     onAddToAlbum: (() -> Unit)? = null, // albums3
     onEditDate: (() -> Unit)? = null, // dates4: "Edit" beside the time opens "Change date and time"
     onRemoveLocation: (() -> Unit)? = null, // "Remove" on the location row (owner request 12-25)
+    onShowOnMap: ((lat: Double, lon: Double) -> Unit)? = null, // a tap on the location row opens the Map on that place (owner request 29 Dec)
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -348,6 +349,8 @@ internal fun InfoSheet(
                                     Icons.Outlined.Place,
                                     text,
                                     null,
+                                    onClick = onShowOnMap?.let { show -> { show(lat, lon) } },
+                                    onClickLabel = SHOW_ON_MAP,
                                     onCopy = { copy("Location", text) },
                                     trailing = onRemoveLocation?.let { remove ->
                                         {
@@ -480,6 +483,7 @@ private class InfoRowData(
     val title: String,
     val subtitle: String?,
     val onClick: (() -> Unit)? = null,
+    val onClickLabel: String = SHOW_IN_FOLDER,
     val onCopy: (() -> Unit)? = null,
     val trailing: (@Composable () -> Unit)? = null,
     val modifier: Modifier = Modifier,
@@ -493,7 +497,7 @@ private class InfoRowData(
 @Composable
 private fun InfoRows(rows: List<InfoRowData>, dot: Boolean) {
     if (!dot) {
-        rows.forEach { InfoRow(it.icon, it.title, it.subtitle, it.onClick, it.onCopy, it.trailing, it.modifier) }
+        rows.forEach { InfoRow(it.icon, it.title, it.subtitle, it.onClick, it.onClickLabel, it.onCopy, it.trailing, it.modifier) }
         return
     }
     Column(
@@ -515,6 +519,7 @@ private fun InfoRow(
     title: String,
     subtitle: String?,
     onClick: (() -> Unit)? = null,
+    onClickLabel: String = SHOW_IN_FOLDER,
     onCopy: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -523,7 +528,7 @@ private fun InfoRow(
         modifier
             .fillMaxWidth()
             .heightIn(min = Spacing.touchTarget)
-            .then(rowActions(onClick, onCopy))
+            .then(rowActions(onClick, onClickLabel, onCopy))
             .semantics(mergeDescendants = true) {}
             .padding(horizontal = Spacing.l - Spacing.xs, vertical = Spacing.sm - 1.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -550,7 +555,7 @@ private fun DotInfoRow(r: InfoRowData, shape: Shape) {
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = LocalLookTokens.current.listItemMinHeight)
-                .then(rowActions(r.onClick, r.onCopy))
+                .then(rowActions(r.onClick, r.onClickLabel, r.onCopy))
                 .semantics(mergeDescendants = true) {}
                 .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical),
             verticalAlignment = Alignment.CenterVertically,
@@ -575,10 +580,14 @@ internal const val STACK_TRAILING_FROM_SCALE = 1.5f
 
 internal fun stacksTrailing(fontScale: Float): Boolean = fontScale >= STACK_TRAILING_FROM_SCALE
 
-/** Tap (show in folder, else copy) and long press (copy, when the tap does something else) on a details row, or nothing. */
+/** What a tap on the folder row and on the location row says it does (TalkBack: "double tap to ..."). */
+internal const val SHOW_IN_FOLDER = "Show in folder"
+internal const val SHOW_ON_MAP = "Show on map"
+
+/** Tap ([clickLabel]: show in folder, show on map; else copy) and long press (copy, when the tap does something else) on a details row, or nothing. */
 @OptIn(ExperimentalFoundationApi::class)
-private fun rowActions(onClick: (() -> Unit)?, onCopy: (() -> Unit)?): Modifier {
-    val tap = rowTap(onClick, "Show in folder", onCopy) ?: return Modifier
+private fun rowActions(onClick: (() -> Unit)?, clickLabel: String, onCopy: (() -> Unit)?): Modifier {
+    val tap = rowTap(onClick, clickLabel, onCopy) ?: return Modifier
     return Modifier.combinedClickable(
         role = Role.Button,
         onClickLabel = tap.label,

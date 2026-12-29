@@ -75,6 +75,10 @@ Test library: the owner's S24, 15,312 items (78.5 GB), 6,306 with no date taken.
 - Albums tab: a long press on a card in the Collections row opens the full album options; the pop-up with one entry is gone (U04). Unpinning from that sheet has no Undo, which the old pop-up had: the owner's call (not changed here). Long presses on a Collections card and on a recent search chip buzz through the Haptics setting (U11); the built-in long press tick is off at those sites and at the album tile, so there is one buzz.
 - Details: a person chip opens that person's photos, read as the name (or "Unnamed person") then "Open photos", with a 48 dp target. Only when People is on, never on Trash items. Back from the person's page brings Details back at the height it had; an id that is gone closes the page. Back from a photo opened on the person's page returns to the grid for now: the viewer keeps one session, and a stack of them is a separate piece of work (U07).
 
+**Gestures (owner requests 29 Dec 2026).**
+- A long press on an album opens its options half way up (shorter content opens at its own height); a drag up or a scroll of the rows takes it to full height, a drag down, the scrim or Back (from any height, in one press) closes it. With TalkBack or another touch-exploration service on it opens at full height so every row is reachable (`optionsSheetStops`).
+- A tap on the location row of a photo's details opens the Map on that place (route `map/at/{lat}/{lon}`, no network, no tiles), its dot ringed, with Back returning to the photo; a long press still copies. Hidden albums and blurred folders are left off the map, so for those the row says so in a snackbar instead (`MapFocus.offer`); in Trash the row only copies.
+
 ## 4. Architecture
 
 ```

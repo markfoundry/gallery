@@ -20,6 +20,7 @@ class CopyClipTest {
         val info = SourceScan.code(File(SourceScan.main, "ui/viewer/InfoSheet.kt"))
         val viewer = SourceScan.code(File(SourceScan.main, "ui/viewer/ViewerScreen.kt"))
         assertTrue(info.contains("if (copyNeedsOwnMessage(Build.VERSION.SDK_INT)) onMessage(\"Copied\")"))
-        assertTrue(viewer.contains("onMessage = { message -> if (snackbars.currentSnackbarData == null) say(message) }"))
+        assertTrue(viewer.contains("onMessage = ::sayIfFree"))
+        assertTrue(viewer.contains("if (snackbars.currentSnackbarData == null) say(message)"))
     }
 }

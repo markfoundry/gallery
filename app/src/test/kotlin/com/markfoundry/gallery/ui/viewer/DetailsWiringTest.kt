@@ -44,7 +44,7 @@ class DetailsWiringTest {
         val start = info.indexOf("private fun rowActions(")
         assertTrue(start >= 0)
         val body = info.substring(start, SourceScan.close(info, info.indexOf('{', start)))
-        assertTrue(body.contains("rowTap(onClick, clickLabel, onCopy)") || body.contains("rowTap(onClick,"))
+        assertTrue(body.contains("rowTap(onClick, clickLabel, onCopy)"))
         val click = SourceScan.calls(body, "combinedClickable").single().second
         assertEquals(
             listOf(
