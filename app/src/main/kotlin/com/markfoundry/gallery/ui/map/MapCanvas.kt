@@ -60,6 +60,8 @@ internal fun MapCanvas(
     description: String,
     modifier: Modifier = Modifier,
     backdrop: Boolean = false,
+    /** The place the map was opened on from a photo's details: the dot that holds it is ringed at every zoom. */
+    mark: MapFocus? = null,
 ) {
     SideEffect { state.maxScale = metrics.maxScale }
     val scheme = MaterialTheme.colorScheme
@@ -85,6 +87,7 @@ internal fun MapCanvas(
         value = if (clusters == null) null else withContext(Dispatchers.Default) { clusters.level(zoomLevel) }
     }
     val levelNow by rememberUpdatedState(level)
+    val marked = remember(level, mark) { if (mark == null) -1 else level?.indexAt(mark.lat, mark.lon) ?: -1 }
     val selectedNow by rememberUpdatedState(selected)
     val onClusterNow by rememberUpdatedState(onCluster)
     val scratch = remember(level) { IntArray(level?.size ?: 0) }
@@ -167,7 +170,7 @@ internal fun MapCanvas(
                 if (lv.count[i] > 1 && pop > LABEL_FROM_POP) {
                     labels.of(lv.count[i])?.let { drawText(it, topLeft = Offset(centre.x - it.size.width / 2f, centre.y - it.size.height / 2f)) }
                 }
-                if (chosen != null && chosen.z == lv.z && chosen.key == lv.keyOf(i)) {
+                if ((chosen != null && chosen.z == lv.z && chosen.key == lv.keyOf(i)) || i == marked) {
                     drawCircle(selectColor, r + metrics.selectOffset, centre, style = Stroke(metrics.selectStroke))
                 }
             }

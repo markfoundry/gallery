@@ -24,6 +24,7 @@ internal class MapMetrics(density: Density) {
     /** Pixels per degree. */
     val maxScale: Double = MapSizes.maxScalePerDegree.value.toDouble() * px
     val fitMaxScale: Double = MapSizes.fitMaxScalePerDegree.value.toDouble() * px
+    val focusScale: Double = MapSizes.focusScalePerDegree.value.toDouble() * px
 
     /** How far past the screen edge (in px) a dot can still show: its radius, ring and selection outline. */
     val dotReach = dotMax + dotRing + selectOffset + selectStroke

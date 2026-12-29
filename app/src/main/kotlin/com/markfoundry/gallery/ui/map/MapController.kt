@@ -72,6 +72,12 @@ internal class MapController(
         state.animateTo(scope, goal, spec, byHand = true)
     }
 
+    /** Opens on [at]: no animation, and counted as the person's own move so that places read later do not pull the map away. */
+    fun focusNow(at: MapFocus) {
+        if (!state.ready) return
+        state.show(focused(at, state.width, state.height, metrics.focusScale, state.maxScale), byHand = true)
+    }
+
     /** Brings the point at [lat], [lon] to [yFraction] of the screen height without changing the zoom. */
     fun centreOn(lat: Double, lon: Double, yFraction: Float) {
         val v = state.view ?: return
@@ -79,6 +85,10 @@ internal class MapController(
     }
 
     companion object {
+        /** The view centred on [at] at [scale], clamped like any view: next to a pole or the date line the place sits off centre rather than the canvas showing past the world. */
+        fun focused(at: MapFocus, width: Float, height: Float, scale: Double, maxScale: Double): MapView =
+            MapView(at.lat.toDouble(), at.lon.toDouble(), scale).clamped(width, height, maxScale)
+
         /** [view] moved so that the point [lat], [lon] sits at [yFraction] of the canvas height (and in the middle across). */
         fun centred(view: MapView, lat: Double, lon: Double, yFraction: Float, height: Float): MapView =
             MapView(lat - (0.5f - yFraction) * height / view.scale, lon, view.scale)
