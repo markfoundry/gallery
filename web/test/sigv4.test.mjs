@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { utf8 } from '../viewer/lib/bytes.js';
 import { amzDate, canonicalQuery, EMPTY_SHA256, sha256Hex, sign } from '../viewer/lib/sigv4.js';
 import { encodePath, encodeQueryPart } from '../viewer/lib/uri.js';
+import { vector } from './helpers.mjs';
 
 const keyId = 'AKIA' + 'IOSFODNN7EXAMPLE';
 const secret = ['wJalrXUtnFEMI', 'K7MDENG', 'bPxRfiCYEXAMPLEKEY'].join('/');
@@ -44,6 +45,19 @@ test('a path style part in another region matches the app vector computed indepe
   const s = await sign({ ...base, region: 'us-west-004', method: 'PUT', path: '/my.bucket/o/ab c', query: [['uploadId', 'a/b'], ['partNumber', '2']], headers, payloadSha256: hash, amzDate: '20261227T101500Z' });
   assert.equal(s.signedHeaders, 'content-type;host;x-amz-content-sha256;x-amz-date');
   assert.equal(s.signature, '168b3c809931bac284ca2decbff6314b3981b31e7d880866251b00804a75f2a7');
+});
+
+test('every header request of the shared vectors (vectors/sigv4) signs as the app signs it', async () => {
+  const v = vector('sigv4/sigv4.json');
+  assert.equal(v.header.length, 9);
+  for (const c of v.header) {
+    const who = v.signers[c.signer];
+    const s = await sign({
+      keyId: who.id.join(''), secret: who.value.join(''), region: c.region, method: c.method, path: c.path, query: c.query,
+      headers: Object.fromEntries(c.headers), payloadSha256: c.payload, amzDate: c.date,
+    });
+    assert.deepEqual([s.signedHeaders, s.signature], [c.signedHeaders, c.signature], c.name);
+  }
 });
 
 test('the signature depends on every part of the request', async () => {

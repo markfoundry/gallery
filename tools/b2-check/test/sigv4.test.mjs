@@ -3,6 +3,7 @@
 
 import './no-network.mjs';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { amzDate, canonicalQuery, EMPTY_SHA256, presign, sha256Hex, signHeaders, uriEncode } from '../lib/sigv4.mjs';
@@ -51,6 +52,23 @@ test('a path style presigned address with a space and a dotted bucket matches th
   const p = presign({ ...base, region: 'us-west-004', host: 's3.us-west-004.backblazeb2.com', path: '/my.bucket/my photos/s/0123456789abcdef0123456789abcdef', expires: 604800, date: '20261229T103000Z' });
   assert.equal(p.signature, 'c0c3fcb1dfd8344d0e50a135e218ffdf79547d328aab8f196fc64761cc698c86');
   assert.equal(p.url.split('?')[0], 'https://s3.us-west-004.backblazeb2.com/my.bucket/my%20photos/s/0123456789abcdef0123456789abcdef');
+});
+
+test('every request of the shared vectors (vectors/sigv4) gives the signature and the address the app gives', () => {
+  const v = JSON.parse(readFileSync(new URL('../../../vectors/sigv4/sigv4.json', import.meta.url), 'utf8'));
+  const who = (c) => {
+    const s = v.signers[c.signer];
+    return { keyId: s.id.join(''), secret: s.value.join(''), region: c.region, date: c.date };
+  };
+  assert.deepEqual([v.header.length, v.presigned.length], [9, 5]);
+  for (const c of v.header) {
+    const s = signHeaders({ ...who(c), method: c.method, path: c.path, query: c.query, headers: Object.fromEntries(c.headers), payloadHash: c.payload });
+    assert.deepEqual([s.signedHeaders, s.signature], [c.signedHeaders, c.signature], c.name);
+  }
+  for (const c of v.presigned) {
+    const p = presign({ ...who(c), host: c.host, path: c.path, expires: c.expires });
+    assert.deepEqual([p.signature, p.url], [c.signature, Buffer.from(c.url, 'base64url').toString('utf8')], c.name);
+  }
 });
 
 test('encoding keeps only unreserved characters, header values are trimmed, and a bad date or no host is refused', () => {

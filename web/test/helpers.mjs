@@ -7,6 +7,9 @@ import { fileURLToPath } from 'node:url';
 const vectors = fileURLToPath(new URL('../../vectors/', import.meta.url));
 const root = `${vectors}repo/`;
 
+/** One JSON file of vectors/ by its path there, e.g. `sigv4/sigv4.json`. */
+export const vector = (path) => JSON.parse(readFileSync(`${vectors}${path}`, 'utf8'));
+
 /** What the Kotlin code says the fixtures hold. */
 export const expected = JSON.parse(readFileSync(`${root}expected.json`, 'utf8'));
 

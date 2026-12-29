@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   KEY_RE, MAX_BODY_BYTES, MIN_EXP_MS, MAX_EXP_MS, parseShare, parseUrlKeys,
 } from '../src/validate.mjs';
@@ -50,6 +51,13 @@ test('bodies that are not an object, not JSON, or too large are refused', () => 
   // The limit counts bytes, not characters.
   const wide = `{"exp":0,"keys":["s/${ID}"],"x":"${'€'.repeat(MAX_BODY_BYTES / 3)}"}`;
   assert.equal(parseShare(wide, ID, NOW), null);
+});
+
+test('the registration the app made for the tier 2 share of the vectors (vectors/share) is accepted as it is', () => {
+  const said = JSON.parse(readFileSync(new URL('../../../vectors/share/expected.json', import.meta.url), 'utf8'));
+  const { registered, shareId } = said.tier2;
+  assert.deepEqual(parseShare(body(registered), shareId, said.signing.atMs), registered);
+  assert.equal(said.tier1.registered, null, 'tier 1 registers nothing');
 });
 
 test('unknown fields are ignored', () => {
