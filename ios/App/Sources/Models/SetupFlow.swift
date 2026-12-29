@@ -64,13 +64,17 @@ enum SetupFlow {
      * Before a run (docs/CLOUD_BACKUP.md section 6, step 7): a marker of a newer format is refused and left as it is; the key object must open to this iPhone's
      * master key; one that is gone is written again from it (nothing else can open the files without it) and read back; a marker that is missing, damaged or of
      * another check is written again once the key opens. Asked at every press, which costs two reads.
+     *
+     * A key object that is gone means the folder was wiped or replaced, so the ledger and the index describe objects that may not be there: [keyGone] runs
+     * **before** `k` is written (`BucketBackupTarget.checkKeyObject`), so a kill between the two still leaves the check of the index against the bucket due.
      */
-    static func beforeRun(_ repo: RepoAccess, code: CloudCode, master: [UInt8]) throws -> RunCheck {
+    static func beforeRun(_ repo: RepoAccess, code: CloudCode, master: [UInt8], keyGone: () throws -> Void) throws -> RunCheck {
         let marker = try repo.getMarker()
         if let marker, CloudRepo.isNewer(marker) { return .newer }
         if let k = try repo.getKeyObject() {
             guard let opened = try? CloudRepo.unwrapMaster(code, k), Bytes.constantTimeEqual(opened, master) else { return .different }
         } else {
+            try keyGone()
             try repo.put("k", try CloudRepo.wrapMaster(code, master), tag: nil)
             guard let back = try repo.getKeyObject(), let opened = try? CloudRepo.unwrapMaster(code, back), Bytes.constantTimeEqual(opened, master) else { return .different }
         }

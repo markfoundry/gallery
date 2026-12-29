@@ -13,6 +13,7 @@ final class BackupServiceTests: XCTestCase {
     private let address = BucketAddress(host: "s3.eu-central-003.backblazeb2.com", bucket: "family", prefix: "phone/", region: "eu-central-003")
     private var files: ProtectedFileStore!
     private var service: BackupService!
+    private let clock = FixedClock()
 
     private var form: CloudForm.Checked {
         CloudForm.Checked(address: address, keyId: String(repeating: "k", count: 25), appKey: String(repeating: "a", count: 31))
@@ -22,7 +23,7 @@ final class BackupServiceTests: XCTestCase {
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         files = try ProtectedFileStore(folder: folder.appendingPathComponent("cloud", isDirectory: true))
         service = BackupService(files: files, keychain: KeychainStore(items: keychain), library: library, exports: folder.appendingPathComponent("exports", isDirectory: true),
-                                network: NetworkWatch(), clock: FixedClock()) { [s3] _, _, _, _ in s3 }
+                                network: NetworkWatch(), clock: clock) { [s3] _, _, _, _ in s3 }
         try backup.seed(s3)
         let after = Date(timeIntervalSince1970: 1_799_000_000)  // Jan 2027, after the date rule
         library.shown = [Assets.asset("A/L0/001", [Assets.r(.photo, "IMG_0001.JPG", "public.jpeg")], added: after), Assets.photo("B/L0/001")]
@@ -39,6 +40,47 @@ final class BackupServiceTests: XCTestCase {
     }
 
     private func objects() -> [String] { s3.keys.filter { $0.hasPrefix("phone/o/") } }
+
+    /// The state the engine keeps for this place, read with the engine's own stamp.
+    private func state() throws -> CloudState {
+        try CloudState(store: files, stamp: CloudKeys(master: backup.master).stamp(targetId: address.targetId))
+    }
+
+    private func setUpOnEverything() throws {
+        try setUpOnTheBackup()
+        var c = service.choices()
+        c.dateRuleOn = false
+        try service.save(c)
+    }
+
+    /// The review's probe: the folder emptied in the provider's page. The next run finds `k` gone, makes the check due before writing it again, and that same
+    /// run sends every file again instead of believing the ledger for a week.
+    func testAnEmptiedFolderIsBackedUpAgainInTheRunThatFindsItEmpty() throws {
+        try setUpOnEverything()
+        XCTAssertEqual(try service.run(stop: StopSignal()).get().uploaded, 2)
+        XCTAssertGreaterThan(try state().reconciledAtMs, 0, "the stamp used here reads the engine's own state")
+        s3.objects = [:]
+        clock.ms += 3_600_000
+        let r = try service.run(stop: StopSignal()).get()
+        XCTAssertEqual(r.uploaded, 2)
+        XCTAssertEqual(r.unchanged, 0)
+        XCTAssertEqual(objects().count, 2)
+        XCTAssertEqual(try CloudRepo.unwrapMaster(backup.code, try XCTUnwrap(s3.object("phone/k"))), backup.master)
+        XCTAssertEqual(s3.object("phone/repo.json"), CloudRepo.repoJson(backup.code))
+    }
+
+    /// A kill between recording the wiped folder and writing `k` again (here, a refused write) keeps the check due for the next run.
+    func testTheWipedFolderIsRecordedBeforeTheKeyObjectIsWritten() throws {
+        try setUpOnEverything()
+        _ = try service.run(stop: StopSignal()).get()
+        s3.objects = [:]
+        s3.fail = { $0 == "PUT phone/k" ? CloudFailure(.full) : nil }
+        clock.ms += 3_600_000
+        XCTAssertEqual(service.run(stop: StopSignal()), .failure(Problem(Words.ended(.full))))
+        XCTAssertEqual(try state().reconciledAtMs, 0)
+        s3.fail = nil
+        XCTAssertEqual(try service.run(stop: StopSignal()).get().uploaded, 2)
+    }
 
     func testSetupKeepsTheSecretsInTheKeychainAndThePlaceWithItsConsentAndWritesNothing() throws {
         try setUpOnTheBackup()

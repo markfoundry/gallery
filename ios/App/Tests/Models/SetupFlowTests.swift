@@ -75,19 +75,24 @@ final class SetupFlowTests: XCTestCase {
         let newer = Array(#"{"gcb":2,"check":"x"}"#.utf8)
         s3.put("phone/repo.json", newer)
         XCTAssertEqual(try SetupFlow.look(client), .newer)
-        XCTAssertEqual(try SetupFlow.beforeRun(client, code: backup.code, master: backup.master), .newer)
+        XCTAssertEqual(try SetupFlow.beforeRun(client, code: backup.code, master: backup.master, keyGone: {}), .newer)
         XCTAssertEqual(s3.object("phone/repo.json"), newer)
     }
 
     func testBeforeARunTheKeyMustOpenToThisIPhonesKey() throws {
         try backup.seed(s3)
-        XCTAssertEqual(try SetupFlow.beforeRun(client, code: backup.code, master: backup.master), .ok)
+        XCTAssertEqual(try SetupFlow.beforeRun(client, code: backup.code, master: backup.master, keyGone: { XCTFail("the key object is there") }), .ok)
         XCTAssertFalse(s3.log.contains { $0.hasPrefix("PUT") }, "a sound folder is only read")
-        XCTAssertEqual(try SetupFlow.beforeRun(client, code: backup.code, master: [UInt8](repeating: 9, count: 32)), .different)
+        XCTAssertEqual(try SetupFlow.beforeRun(client, code: backup.code, master: [UInt8](repeating: 9, count: 32), keyGone: {}), .different)
     }
 
     func testBeforeARunAKeyThatIsGoneIsWrittenAgainAndAMissingMarkerToo() throws {
-        XCTAssertEqual(try SetupFlow.beforeRun(client, code: backup.code, master: backup.master), .ok)
+        var gone = 0
+        XCTAssertEqual(try SetupFlow.beforeRun(client, code: backup.code, master: backup.master, keyGone: {
+            gone += 1
+            XCTAssertNil(self.s3.object("phone/k"), "the wiped folder is recorded before the key object is written")
+        }), .ok)
+        XCTAssertEqual(gone, 1)
         XCTAssertEqual(try CloudRepo.unwrapMaster(backup.code, try XCTUnwrap(s3.object("phone/k"))), backup.master)
         XCTAssertEqual(s3.object("phone/repo.json"), CloudRepo.repoJson(backup.code))
     }
@@ -95,7 +100,7 @@ final class SetupFlowTests: XCTestCase {
     func testBeforeARunAMarkerOfAnotherCheckIsWrittenAgain() throws {
         try backup.seed(s3)
         s3.put("phone/repo.json", Array(#"{"gcb":1,"check":"other"}"#.utf8))
-        XCTAssertEqual(try SetupFlow.beforeRun(client, code: backup.code, master: backup.master), .ok)
+        XCTAssertEqual(try SetupFlow.beforeRun(client, code: backup.code, master: backup.master, keyGone: {}), .ok)
         XCTAssertEqual(s3.object("phone/repo.json"), CloudRepo.repoJson(backup.code))
     }
 }

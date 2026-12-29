@@ -9,6 +9,9 @@ final class MemoryS3: Transport, @unchecked Sendable {
     var objects: [String: [UInt8]] = [:]
     private var uploads: [String: (key: String, parts: [Int: [UInt8]])] = [:]
     private(set) var requests: [String] = []
+    /// Called with each request's log line before it is answered (outside the bucket's lock), and an error to throw for it instead of an answer.
+    var onRequest: ((String) -> Void)?
+    var fail: ((String) -> Error?)?
 
     init(bucket: String) { self.bucket = bucket }
 
@@ -18,16 +21,28 @@ final class MemoryS3: Transport, @unchecked Sendable {
     var log: [String] { lock.withLock { requests } }
 
     func send(_ r: HTTPRequest) throws -> HTTPResponse {
-        try lock.withLock { try answer(r) }
+        let (key, q) = parts(r)
+        let line = "\(r.method) \(key)\(q.keys.sorted().map { "?" + $0 }.joined())"
+        onRequest?(line)
+        if let e = fail?(line) {
+            lock.withLock { requests.append(line) }
+            throw e
+        }
+        return try lock.withLock {
+            requests.append(line)
+            return try answer(r, key, q)
+        }
     }
 
-    private func answer(_ r: HTTPRequest) throws -> HTTPResponse {
+    private func parts(_ r: HTTPRequest) -> (key: String, query: [String: String]) {
         let c = URLComponents(string: r.url)!
         let q = Dictionary((c.queryItems ?? []).map { ($0.name, $0.value ?? "") }) { a, _ in a }
         let path = c.percentEncodedPath.removingPercentEncoding!
         precondition(path.hasPrefix("/" + bucket))
-        let key = String(path.dropFirst(bucket.count + 2))
-        requests.append("\(r.method) \(key)\(q.keys.sorted().map { "?" + $0 }.joined())")
+        return (String(path.dropFirst(bucket.count + 2)), q)
+    }
+
+    private func answer(_ r: HTTPRequest, _ key: String, _ q: [String: String]) throws -> HTTPResponse {
         switch r.method {
         case "GET" where q["list-type"] == "2":
             let prefix = q["prefix"] ?? ""

@@ -138,8 +138,13 @@ final class BackupService: BackupWork, @unchecked Sendable {
         defer { (transport as? URLSessionTransport)?.close() }
         let code = CloudCode(raw: s.code)
         defer { code.wipe() }
+        let keys = CloudKeys(master: s.master)
+        defer { keys.wipe() }
+        // The engine's own stamp for this place: the state the wiped folder resets is the one the engine then reads.
+        let stamp = keys.stamp(targetId: address.targetId)
         do {
-            switch try SetupFlow.beforeRun(s3, code: code, master: s.master) {
+            // The engine is made after this check and reads the state then, so a check made due here is run by this very run.
+            switch try SetupFlow.beforeRun(s3, code: code, master: s.master, keyGone: { [files] in try CloudState(store: files, stamp: stamp).folderWiped() }) {
             case .ok: break
             case .newer: return .failure(Problem(Words.newerFormat))
             case .different: return .failure(Problem(Words.differentBackup))
@@ -147,8 +152,6 @@ final class BackupService: BackupWork, @unchecked Sendable {
             let network = network
             let source = try PhotoKitSource(library: library, room: VolumeFreeSpace(url: exports), notes: RoomNotes(store: files), folder: exports,
                                             choices: .init(includeHidden: c.includeHidden, iCloudOriginals: c.iCloudOriginals)) { network.isUnmetered }
-            let keys = CloudKeys(master: s.master)
-            defer { keys.wipe() }
             let engine = try BackupEngine(keys: keys, bucket: S3Bucket(client: s3), source: source, store: files, clock: clock, stop: stop, host: address.host,
                                           bucketName: address.bucket, prefix: address.prefix, dateRuleMs: c.dateRule)
             return .success(remember(Choices.LastRun(try engine.run(), atMs: clock.nowMs(), hiddenLeftOut: source.hiddenLeftOut)))
