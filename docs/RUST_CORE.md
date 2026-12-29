@@ -10,7 +10,7 @@ who owns which file.
 | Crate | What | Depends on |
 |---|---|---|
 | `gcb-core` (`rust/core`) | The format layer, sans-io: containers, keys, index lines, shares, SigV4, codes, hashes, strict JSON and base64. Unchanged by this work. | RustCrypto |
-| `gcb-engine` (`rust/engine`) | The engine: setup, backup, library, restore and share over host ports. std only, no async runtime, no network or file crate (`check-no-net.sh` covers it). | `gcb-core`, `zeroize` |
+| `gcb-engine` (`rust/engine`) | The engine: setup, backup, library, restore and share over host ports. std only, no async runtime, no network or file crate (`check-no-net.sh` covers it). | `gcb-core`, `zeroize`, `aes-gcm` (Kotlin `Gcm`: the journal's records and the share list, as S3 announced 02:38; already in Cargo.lock) |
 | `ffi` (`rust/ffi`) | The UniFFI layer: mirrors each engine port as a `with_foreign` trait and each facade as an exported object, adapting 1:1. Stays thin. | `gcb-core`, later `gcb-engine` |
 | `host`, `wasm`, `bindgen` | As before (interop binary, web reader, UniFFI generator). | `gcb-core` |
 
@@ -126,11 +126,12 @@ traits need: the `ffi` crate declares a mirror trait per port with `#[uniffi::ex
 | Port | Kotlin | Methods (all sync callbacks into the host) |
 |---|---|---|
 | `Places` | `Repository(host, destination: () -> Destination?)` | `destination()`, read each time. |
-| `ShareDoors` | ShareDoors | `open(host) -> Option<ShareDoor>`. |
+| `ShareDoors` | ShareDoors | `open(host) -> Option<Transport>`: the host's socket to the share service, one per operation (S5, 03:15: the engine's `ShareGateway` adds the consent, the four owner calls and the claim header, as `Door` does over `Transport`). |
 | `Door` | BucketDoor | `host`, `bucket`, `send(Call) -> Result<Response, NetError>`, `now_ms`, `adjust_clock`, `cancel`. Implemented by the engine's `bucket::gateway::Gateway` (shipped) and `testkit::MemDoor` (tests); a host never implements it. |
 | `Transport` | BucketTransport, JdkTransport | `send(HttpRequest)`, `cancel_all`. The only port that opens a socket: on Android the app's `net/` code. |
+| `Transports` | (CloudStores: a `JdkTransport` per gateway) | `open() -> Transport`, one per door, so `GatewayDoors` gives each client a transport of its own and a door's cancel ends only its calls (S1 added). |
 | `Consent` | BucketConsent | `allows(host, bucket)`, asked before every call. |
-| `ShareDoor` | ShareDoor | `host`, `send(method, path, body)`, `cancel`. |
+| `ShareDoor` | ShareDoor | `host`, `send(method, path, body)`, `cancel`. Implemented by the engine's `share::gateway::ShareGateway` (shipped) and fakes; a host never implements it. |
 | `Clock` | (System.currentTimeMillis, Thread.sleep) | `now_ms`, `sleep_ms(ms, Arc<Cancel>)`. Waiting is a port so a back-off costs a test nothing. |
 | `Rng` | SecureRandom | `bytes(len) -> Vec<u8>`. The engine's only source of randomness; tests use `SeqRng`. |
 | `Log` | CoreLog | `d`, `i`, `w` with a tag and a message: ids, counts and kinds, never a key, a path or a name. |
@@ -166,6 +167,12 @@ A stream that needs another variant adds it in its own commit with a line here. 
   `bucket::errors::is_transient` is Kotlin `CloudErrors.isTransient`; `BadAnswer(bucket::errors::CHECKSUM_MISMATCH)` is a write
   whose ETag never matched.
 
+- S5: `RestoreStatus` has all eleven Kotlin values (the queue file names them); `PortError::NoLocationAccess` (Kotlin
+  `NoLocationAccess`, from `PhoneSide::hash`); `PhoneRow` gains `generation`, `taken_ms`, `video`, `untyped` (no `uri`, as
+  Kotlin); `BackupSource` gains `media_id` and `untyped`; `PhoneSide` reads return `Result`, `hash` returns a `Fingerprint`, and
+  the pending file is `open_pending`, `pending_length`, `cut`, `read_at`, `write_at`, `sync`, `close_pending` (a resume cuts to
+  what was synced and hashes the kept part again from the phone). The writing half has default bodies.
+
 ## 5. Threading model
 
 No async runtime. Kotlin coroutines and executors map to std threads:
@@ -194,7 +201,10 @@ All plain objects handed out as `Arc`, `Send + Sync`, with interior mutability, 
   `BackupParts`.
 - `destination::Destination` (with `target_id`) and the typed-input checks (`endpoint_host`, `bucket_name`, `folder_prefix`,
   `region`).
-- `setup::bucket_setup::{BucketSetup, SetupAttempt, SetupKeys, Held, Found, Opened}`.
+- `setup::bucket_setup::{BucketSetup, SetupAttempt, SetupKeys, Held, Opened}` with Kotlin's steps (S2): `attempt(to, access) -> Option`,
+  `probe -> cloud_setup::Probe`, `new_keys`, `create(keys, live)`, `open(&CloudCode)` (the host parses the typed code first with
+  `setup::code::CloudCode::parse`, so a Vault code is told apart), `write_marker(keys, live)`, `held_before(keys)`, `keep(keys)`. The
+  skeleton's `look`/`make`/`save` are gone: `make` would have written before the code was confirmed (CLOUD_BACKUP.md section 6).
 - `library::visit::{LibraryVisit, LibraryHost}`, `library::rows::{LibraryState, LibraryRows, LibraryRow, PhonePlace,
   LibraryHealth}`, `ThumbResult`, `OpenResult`, `ChunkSource`.
 - `restore::job::{RestoreJob, RestoreState, RestoreRun}`.
@@ -251,9 +261,13 @@ tests, so a backup written by one is read by the other in both directions.
   per door). It checks the body against `payload_sha256` but not signatures (that is the gateway's own test).
 - More quirks of FakeS3Server already in: `range_shift`, `content_range_total_shift`, `random_etags`, `encryption_headers` (a
   non-MD5 ETag), `wrong_etags`, `flips_bit`, `stores_wrong`, `ignores_range`, `list_page_size`, `list_goes_round`, `refuses_key`,
-  `no_bucket`, `max_skew_ms`. **Not yet, S1's first fixture commit:** `listEmptyForever`, `listTokenPadding`, `listedSize`,
-  `contentRangeTotal` (a total no `u64` holds), `listPartsFromStart`, `onRequest` (a hook in the middle of a call) and presigned
-  URL expiry (that one belongs to the gateway's `Transport` fake). Other streams ask S1 rather than edit `testkit/`.
+  `no_bucket`, `max_skew_ms`, `list_empty_forever`, `list_token_padding`, `listed_sizes` and `content_range_totals` (per key,
+  a total no `u64` holds included), `list_parts_from_start`, and `MemBucket::on_request` (a hook in the middle of a call, run
+  with no lock held). `flips_bit` flips another bit on each write and ListParts names the ETag of what is held, as FakeS3Server
+  does; a 2xx fault carries its text as the body (a 200 with an `<Error>` in it). Other streams ask S1 rather than edit `testkit/`.
+- `SignedBucket`: a `Transport` in front of a `MemBucket` that checks SigV4 on its own (its own HMAC and canonical request, from
+  the raw path and query as sent) and presigned GETs with their expiry on `presign_clock_ms`, as FakeS3Server does; the
+  gateway's tests and any test that wants signed or presigned calls use it (`wire` holds what it received).
 - `MemStore`, `ManualClock`, `SeqRng`, `VecLog`, `Allow`.
 - `Rig` (CloudRig and CoreKit): `Rig::new(&bucket)` wires a `Host` of `MemStore`s, `MemWrap` (binds its data, can lose its key),
   `MemDoors` (one door per client, can refuse), `Allow`, `ManualClock`, `SeqRng` and `VecLog`, and a `Spot` (`Places`) pointed at

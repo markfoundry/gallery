@@ -173,21 +173,30 @@ pub trait Transport: Send + Sync {
     fn cancel_all(&self);
 }
 
+/// A new `Transport` for each door (Kotlin: each gateway gets a `JdkTransport` of its own), so a door's cancel closes only
+/// its own client's connections and never another run's.
+pub trait Transports: Send + Sync {
+    fn open(&self) -> Arc<dyn Transport>;
+}
+
 /// Whether the user allowed this host and bucket. Asked before every request, so withdrawing consent stops the next one.
 pub trait Consent: Send + Sync {
     fn allows(&self, host: String, bucket: String) -> bool;
 }
 
-/// The owner's share service (docs/WEB_SHARING.md section 6, Kotlin `ShareDoor`): JSON in, status and body out.
+/// The owner's share service (docs/WEB_SHARING.md section 6, Kotlin `ShareDoor`): JSON in, status and body out. Implemented by
+/// the engine's `share::gateway::ShareGateway` over a `ShareDoors` transport (and fakes in tests); a host never implements it.
 pub trait ShareDoor: Send + Sync {
     fn host(&self) -> String;
     fn send(&self, method: Method, path: String, body: Option<Vec<u8>>) -> Result<ShareAnswer, NetError>;
     fn cancel(&self);
 }
 
-/// One new share door per use (Kotlin `ShareDoors`); `None`: not a service the host may reach.
+/// One new connection to the share service per operation (Kotlin `ShareDoors`), the host's socket only: the engine's
+/// `share::gateway::ShareGateway` puts the consent, the owner calls and the owner claim in front of it, as `Door` over `Transport`.
+/// `None`: not a service the host may reach.
 pub trait ShareDoors: Send + Sync {
-    fn open(&self, host: String) -> Option<Arc<dyn ShareDoor>>;
+    fn open(&self, host: String) -> Option<Arc<dyn Transport>>;
 }
 
 /// Where the backup lives now, read each time it is needed (Kotlin `Repository(host, destination: () -> Destination?)`).
@@ -241,6 +250,8 @@ pub enum PortError {
     Gone,
     /// Anything else the host could not do; `what` is a fixed word of the host's, never a path.
     Failed { what: String },
+    /// Photo-location access was taken back (Kotlin `NoLocationAccess`): `PhoneSide::hash` of the original view only.
+    NoLocationAccess,
 }
 
 impl core::fmt::Display for PortError {
@@ -304,6 +315,10 @@ pub struct BackupSource {
     pub height: u32,
     /// The host's own address of it (a content URI), passed back to `SourceReader` as it is.
     pub uri: String,
+    /// The library row's id (Kotlin `mediaId`): a restore matches a row it read to the library file by it.
+    pub media_id: i64,
+    /// The row is in the Files table, not Images or Video (Kotlin `untyped`).
+    pub untyped: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -373,16 +388,21 @@ pub trait Ledger: Send + Sync {
 
 // ------------------------------------------------------------------------------------------------- the phone (restore)
 
-/// A row of the phone's media library (Kotlin `restore.PhoneRow`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A row of the phone's media library (Kotlin `restore.PhoneRow`). `generation` is GENERATION_MODIFIED (it moves on every
+/// write, so a row read twice the same was not written between); `video` and `untyped` say which collection it is in.
+/// Names and folders order candidates only, never prove a match.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PhoneRow {
     pub media_id: i64,
     pub relative_path: String,
     pub name: String,
     pub size_bytes: u64,
     pub modified_ms: i64,
-    pub uri: String,
+    pub generation: i64,
+    pub taken_ms: i64,
     pub trashed: bool,
+    pub video: bool,
+    pub untyped: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -409,25 +429,93 @@ pub struct PublishedRow {
     pub key: String,
 }
 
-/// The phone's media library for a library visit and a restore (Kotlin `restore.PhoneSide`). A pending file is written
-/// by `write_at` calls (Kotlin `PendingFile`), flattened so it crosses UniFFI.
+/// The phone's media library for a library visit and a restore (Kotlin `restore.PhoneSide`). Every query answers for the
+/// library as it is now; an `Err` is never taken for "not there". A hidden pending row's file (Kotlin `PendingFile`) is
+/// flattened to calls by its address between `open_pending` and `close_pending`, so it crosses UniFFI and the host keeps
+/// its own handle. The writing half has default bodies that refuse, so a fake for a library visit implements only the
+/// reads. `PortError::Full` is Kotlin's `PhoneFull`.
 pub trait PhoneSide: Send + Sync {
+    /// Every item is visible to the app (not Android 14's partial photo access).
     fn sees_everything(&self) -> bool;
+    /// ACCESS_MEDIA_LOCATION is granted, so `hash` with `View::Original` reads a photo as the camera saved it.
     fn reads_originals(&self) -> bool;
-    fn library(&self) -> Vec<BackupSource>;
-    fn same_size(&self, size_bytes: u64) -> Vec<PhoneRow>;
-    fn row(&self, row: PhoneRow) -> Option<PhoneRow>;
-    /// The SHA-256 (hex) of the row's bytes as `view` shows them; `None` when it cannot be read.
-    fn hash(&self, row: PhoneRow, view: View) -> Result<Option<String>, PortError>;
-    fn free_bytes(&self) -> u64;
-    /// A pending row for `entry`, its address returned.
-    fn create(&self, entry: crate::entry::CloudEntry) -> Result<String, PortError>;
-    fn look(&self, uri: String) -> RowState;
-    fn write_at(&self, uri: String, offset: u64, bytes: Vec<u8>) -> Result<(), PortError>;
-    fn keep_date(&self, uri: String, time_ms: i64) -> bool;
-    fn publish(&self, uri: String) -> Result<PublishedRow, PortError>;
-    fn delete(&self, uri: String);
-    fn sweep_untracked(&self, tracked: Vec<String>, waiting: Vec<crate::entry::CloudEntry>);
+    /// Every library item a backup could take, keyed exactly as a backup keys it.
+    fn library(&self) -> Result<Vec<BackupSource>, PortError>;
+    /// Every row of exactly `size_bytes`, in Trash or not.
+    fn same_size(&self, size_bytes: u64) -> Result<Vec<PhoneRow>, PortError>;
+    /// The row of `row`'s item now, `None` when it has none any more.
+    fn row(&self, row: PhoneRow) -> Result<Option<PhoneRow>, PortError>;
+    /// The size and SHA-256 (hex) of the row's bytes as `view` shows them. `PortError::NoLocationAccess` when the original
+    /// is refused; any other error: it could not be read.
+    fn hash(&self, row: PhoneRow, view: View) -> Result<crate::entry::Fingerprint, PortError>;
+
+    /// Free bytes where restored files go now.
+    fn free_bytes(&self) -> u64 {
+        0
+    }
+    /// A new hidden pending row for `entry`, its address returned (saved before a byte is written, never logged).
+    fn create(&self, entry: crate::entry::CloudEntry) -> Result<String, PortError> {
+        let _ = entry;
+        Err(PortError::Failed { what: "no restore".to_owned() })
+    }
+    /// What the row of `uri` is now; an `Err`: the phone did not answer.
+    fn look(&self, uri: String) -> Result<RowState, PortError> {
+        let _ = uri;
+        Err(PortError::Failed { what: "no restore".to_owned() })
+    }
+    /// Opens the pending row of `uri` to read and write; false when it is gone or no longer pending.
+    fn open_pending(&self, uri: String) -> Result<bool, PortError> {
+        let _ = uri;
+        Ok(false)
+    }
+    /// The open pending file's length.
+    fn pending_length(&self, uri: String) -> Result<u64, PortError> {
+        let _ = uri;
+        Err(PortError::Gone)
+    }
+    /// Cuts the open pending file to `length` bytes (what a kill left past the synced part goes).
+    fn cut(&self, uri: String, length: u64) -> Result<(), PortError> {
+        let _ = (uri, length);
+        Err(PortError::Gone)
+    }
+    /// At most `len` bytes of the open pending file from `offset` (fewer at its end): a kept part is hashed again from it.
+    fn read_at(&self, uri: String, offset: u64, len: u64) -> Result<Vec<u8>, PortError> {
+        let _ = (uri, offset, len);
+        Err(PortError::Gone)
+    }
+    fn write_at(&self, uri: String, offset: u64, bytes: Vec<u8>) -> Result<(), PortError> {
+        let _ = (uri, offset, bytes);
+        Err(PortError::Gone)
+    }
+    /// Makes what was written to the open pending file durable (fsync).
+    fn sync(&self, uri: String) -> Result<(), PortError> {
+        let _ = uri;
+        Err(PortError::Gone)
+    }
+    /// Closes the host's handle of `uri` (after `open_pending`, on every way out).
+    fn close_pending(&self, uri: String) {
+        let _ = uri;
+    }
+    /// The hidden file gets the time `time_ms` just before its publish; false when the phone refused. Never fails.
+    fn keep_date(&self, uri: String, time_ms: i64) -> bool {
+        let _ = (uri, time_ms);
+        false
+    }
+    /// IS_PENDING = 0 on exactly one row, then the row read back.
+    fn publish(&self, uri: String) -> Result<PublishedRow, PortError> {
+        let _ = uri;
+        Err(PortError::Failed { what: "no restore".to_owned() })
+    }
+    /// Removes the hidden row of `uri` (one of the restore's own); a row gone already is fine.
+    fn delete(&self, uri: String) -> Result<(), PortError> {
+        let _ = uri;
+        Ok(())
+    }
+    /// At the start of a run: hidden rows the restore made and never saved, provably such orphans only. Removes nothing by
+    /// default; an error decides nothing.
+    fn sweep_untracked(&self, tracked: Vec<String>, waiting: Vec<crate::entry::CloudEntry>) {
+        let _ = (tracked, waiting);
+    }
 }
 
 /// How the phone is connected now (Kotlin `library.Link`), read when asked.
