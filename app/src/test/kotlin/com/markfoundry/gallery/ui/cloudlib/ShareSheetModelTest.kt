@@ -59,11 +59,13 @@ class ShareSheetModelTest {
         val asked = CopyOnWriteArrayList<Asked>()
         var answer: (ShareRequest, () -> Boolean) -> MadeLink = { r, _ -> made(r) }
         var progress: List<Int> = emptyList()
+        var lastProgress: ((Int, Int) -> Unit)? = null
 
         override suspend fun entries(ids: List<String>): List<CloudEntry>? = found?.filter { it.id in ids }
 
         override fun make(request: ShareRequest, service: ShareRegistrar?, failed: ShareRegistrationFailed?, progress: (Int, Int) -> Unit, stop: () -> Boolean): MadeLink {
             asked += Asked(request, service, failed)
+            lastProgress = progress
             for (p in this.progress) progress(p, request.items.size)
             return answer(request, stop)
         }
@@ -79,7 +81,7 @@ class ShareSheetModelTest {
 
     private val registrars = CopyOnWriteArrayList<ServiceRegistrar>()
 
-    private fun model(maker: Maker, site: SiteNow? = SiteNow(viewer, serviceReady = false), private: Set<String> = emptySet(), ids: List<String> = maker.found.orEmpty().map { it.id }) =
+    private fun model(maker: Maker, site: SiteNow? = SiteNow(viewer, serviceReady = false), private: Set<String> = emptySet(), ids: List<String> = maker.found.orEmpty().map { it.id }, backoff: Long = 10) =
         ShareSheetModel(
             ShareSheetParts(
                 maker, { site },
@@ -89,7 +91,7 @@ class ShareSheetModelTest {
                 },
                 { it.id in private },
             ),
-            ids, scope, { now }, Dispatchers.Unconfined,
+            ids, scope, { now }, Dispatchers.Unconfined, backoff,
         ).also { it.start() }
 
     private fun entries(n: Int, videos: Int = 0) = (1..n).map { LibraryKit.entry(it, mime = if (it <= videos) "video/mp4" else "image/jpeg") }
@@ -262,5 +264,107 @@ class ShareSheetModelTest {
         m.fallBack()
         assertEquals(ShareTier.PRESIGNED, maker.asked.single().request.tier)
         assertNull(maker.asked.single().failed)
+    }
+
+    @Test
+    fun theSheetShowsHowManyItemsAreReadAndADoubleTapOrALateReadChangesNothing() {
+        val maker = Maker(entries(3)).apply { progress = listOf(1, 2, 3) }
+        lateinit var m: ShareSheetModel
+        val seen = mutableListOf<SheetStep>()
+        maker.answer = { r, _ ->
+            seen += m.step.value
+            // A second tap while it works makes nothing more.
+            m.create()
+            if (maker.asked.size == 1) throw ShareFailed(OpenWhy.UNREACHABLE) else made(r)
+        }
+        m = model(maker)
+        m.create()
+        assertEquals(listOf<SheetStep>(SheetStep.Working(3, 3)), seen)
+        assertEquals(1, maker.asked.size)
+        val failed = m.step.value as SheetStep.Failed
+        // A lane that finished its read after the run ended does not put the sheet back on "Reading the items".
+        maker.lastProgress!!.invoke(2, 3)
+        assertEquals(failed, m.step.value)
+    }
+
+    @Test
+    fun closingTheSheetStopsTheLinkThatIsBeingMade() {
+        val maker = Maker(entries(1))
+        lateinit var m: ShareSheetModel
+        var stoppedSeen = false
+        maker.answer = { r, stop ->
+            m.close()
+            stoppedSeen = stop()
+            made(r)
+        }
+        m = model(maker)
+        m.create()
+        assertTrue(stoppedSeen)
+    }
+
+    @Test
+    fun tryAgainLeavesOutTheItemsTheBucketNoLongerHasOrThatFailTheirCheck() {
+        val list = entries(4)
+        val maker = Maker(list)
+        maker.answer = { r, _ -> if (maker.asked.size == 1) throw ShareFailed(OpenWhy.MISSING, missing = listOf(list[0].id), damaged = listOf(list[2].id)) else made(r) }
+        val m = model(maker)
+        m.create()
+        assertTrue((m.step.value as SheetStep.Failed).message.endsWith("Try again to share the others without it."))
+        m.again()
+        assertEquals(SheetStep.Choose(ShareTier.PRESIGNED, 2, 0), m.step.value)
+        m.create()
+        assertEquals(listOf(list[1], list[3]), maker.asked[1].request.items)
+        // When nothing is left, it says the bucket has none of them.
+        val only = entries(1)
+        val gone = Maker(only).apply { answer = { _, _ -> throw ShareFailed(OpenWhy.MISSING, missing = listOf(only[0].id)) } }
+        val g = model(gone)
+        g.create()
+        g.again()
+        assertEquals(SheetStep.NoneInBucket, g.step.value)
+    }
+
+    /** The wait between retries resumes off the test thread: the step once it is no longer Working. */
+    private fun settled(m: ShareSheetModel): SheetStep {
+        val end = System.nanoTime() + 5_000_000_000L
+        while (m.step.value is SheetStep.Working && System.nanoTime() < end) Thread.sleep(10)
+        return m.step.value
+    }
+
+    /** A tier 2 make as the creator does it: a new id each run, registered through the run's own registrar, a failure wrapped as the creator wraps it. */
+    private fun registering(maker: Maker, seen: MutableList<ShareId>): (ShareRequest, () -> Boolean) -> MadeLink = { r, _ ->
+        val id = ShareId.random { ByteArray(it) { (seen.size + 40).toByte() } }
+        seen += id
+        try {
+            maker.asked.last().service!!.register(id, 0, listOf(id.objectName))
+        } catch (e: ServiceFailed) {
+            throw ShareRegistrationFailed(id, e)
+        }
+        made(r)
+    }
+
+    @Test
+    fun aRetryAnswerMakesTheLinkAgainWithANewIdACoupleOfTimesThenSaysSo() {
+        val maker = Maker(entries(1))
+        val ids = mutableListOf<ShareId>()
+        maker.answer = registering(maker, ids)
+        service.retries = 2
+        val m = model(maker, SiteNow(viewer, serviceReady = true))
+        m.create()
+        assertEquals(ShareTier.SERVICE, (settled(m) as SheetStep.Made).tier)
+        assertEquals("three makes, each with its own id", 3, ids.toSet().size)
+        assertEquals(listOf("PUT", "PUT", "PUT"), service.requests.map { it.method })
+        assertEquals("never the same id again", ids.map { "/api/owner/shares/${it.hex}" }, service.requests.map { it.path })
+        assertEquals(setOf(ids.last().hex), service.shares.keys)
+        // More than a couple: the sheet says so in plain words and offers a tier 1 link, never one made silently.
+        val again = Maker(entries(1))
+        val more = mutableListOf<ShareId>()
+        again.answer = registering(again, more)
+        service.retries = 5
+        val n = model(again, SiteNow(viewer, serviceReady = true))
+        n.create()
+        val offer = settled(n) as SheetStep.Offer
+        assertEquals(ServiceWhy.RETRY, offer.why)
+        assertEquals(1 + ShareSheetModel.MAX_RETRIES, more.size)
+        assertTrue(ShareWords.fallBackOffer(ServiceWhy.RETRY, offer.endMs, now).contains("asked to try again in a moment"))
     }
 }

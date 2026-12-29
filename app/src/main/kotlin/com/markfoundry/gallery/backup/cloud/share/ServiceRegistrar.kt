@@ -40,6 +40,12 @@ enum class ServiceWhy {
 
     /** Stop or Back ended the call. */
     STOPPED,
+
+    /**
+     * The service could not register this id now (`503 {"error":"retry"}`: its clock is at or behind the last Cancel all). The caller tries again with a
+     * **new** id and `S`, a couple of times, never the same id.
+     */
+    RETRY,
 }
 
 /** The share service did not take a call, for [why]. */
@@ -70,6 +76,7 @@ class ServiceRegistrar(private val gateway: ShareGateway, private val log: (Stri
         require(expMs >= 0 && keys.size in 1..ShareRegistrar.MAX_KEYS && keys.first() == id.objectName)
         val body = JSONObject().put("exp", expMs).put("keys", JSONArray(keys)).toString().toByteArray(Charsets.UTF_8)
         val a = call("register") { gateway.send("PUT", "/api/owner/shares/${id.hex}", body) }
+        if (a.code == 503 && isRetry(a.body)) throw ServiceFailed(ServiceWhy.RETRY)
         if (a.code != 201) throw ServiceFailed(failure(a.code))
     }
 
@@ -117,6 +124,18 @@ class ServiceRegistrar(private val gateway: ShareGateway, private val log: (Stri
             is NetError.BadRequestHeader -> ServiceWhy.NO_TOKEN
             is NetError.Unreachable, is NetError.CertificateDates -> ServiceWhy.UNREACHABLE
             else -> ServiceWhy.SERVICE_ERROR
+        }
+
+        /** Exactly `{"error":"retry"}` in strict JSON: the one 503 a new id can get past. */
+        internal fun isRetry(body: ByteArray): Boolean {
+            val text = Utf8.strict(body) ?: return false
+            if (!StrictJson.isValid(text)) return false
+            return try {
+                val o = JSONObject(text)
+                o.length() == 1 && o.opt("error") == "retry"
+            } catch (_: JSONException) {
+                false
+            }
         }
 
         /** Exactly `{"ok":true,"v":2}` in strict JSON (any order, no other key). */

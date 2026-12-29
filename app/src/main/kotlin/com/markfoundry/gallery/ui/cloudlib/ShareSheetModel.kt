@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -96,6 +97,7 @@ class ShareSheetModel(
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
     private val io: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+    private val retryBackoffMs: Long = RETRY_BACKOFF_MS,
 ) {
     private val _step = MutableStateFlow<SheetStep>(SheetStep.Reading)
     val step: StateFlow<SheetStep> = _step.asStateFlow()
@@ -105,7 +107,7 @@ class ShareSheetModel(
 
     private var site: SiteNow? = null
     private var entries: List<CloudEntry> = emptyList()
-    private var running: Run? = null
+    @Volatile private var running: Run? = null
     private var job: Job? = null
 
     /** One "Create link" (or its fallback): its Stop, and the registrar it holds so Stop also ends a request that is waiting. */
@@ -153,10 +155,16 @@ class ShareSheetModel(
 
     fun edit(change: (SheetForm) -> SheetForm) = _form.update(change)
 
-    /** Back to the choices from a failure (Try again). */
+    /** Back to the choices from a failure (Try again), without the items the bucket no longer has or that failed their check. */
     fun again() {
-        if (_step.value is SheetStep.Failed || _step.value is SheetStep.Offer) _step.value = choose()
+        if (_step.value !is SheetStep.Failed && _step.value !is SheetStep.Offer) return
+        if (leaveOut.isNotEmpty()) entries = entries.filterNot { it.id in leaveOut }
+        leaveOut = emptySet()
+        _step.value = if (entries.isEmpty()) SheetStep.NoneInBucket else choose()
     }
+
+    /** The ids the last failure named (missing or damaged in the bucket): Try again leaves them out. */
+    private var leaveOut: Set<String> = emptySet()
 
     /** The end of the chosen time if a link were made now (0: none), or null when the choice is not a time this tier allows. */
     fun endMsNow(): Long? = expiryOf(_form.value, tier).first?.endMs(now())
@@ -206,7 +214,9 @@ class ShareSheetModel(
                         val back = fallBackExpiry(request.expiry)
                         return@withContext SheetStep.Offer(ServiceWhy.NO_TOKEN, back, back.endMs(now()))
                     }
-                    val made = parts.maker.make(request, service, failed, { done, total -> if (!run.stopped.get()) _step.value = SheetStep.Working(done, total) }, run.stopped::get)
+                    // A lane that finishes its read after the run ended must not put the sheet back on "Reading the items".
+                    val progress = { done: Int, total: Int -> _step.update { if (running === run && !run.stopped.get() && it is SheetStep.Working) SheetStep.Working(done, total) else it } }
+                    val made = makeRetrying(request, service, failed, progress, run)
                     SheetStep.Made(made.created.link.text, made.created.endMs, made.created.link.tier, made.listed)
                 }
             } catch (e: CancellationException) {
@@ -224,6 +234,7 @@ class ShareSheetModel(
                     SheetStep.Offer(why, back, back.endMs(now()))
                 }
             } catch (e: ShareFailed) {
+                leaveOut = (e.missing + e.damaged).toSet()
                 SheetStep.Failed(ShareWords.failed(e), metered = e.why == OpenWhy.NEEDS_METERED)
             } catch (e: Exception) {
                 // Anything else (a list that could not be read, a bug): the sheet still ends in words, never on a spinner.
@@ -233,6 +244,25 @@ class ShareSheetModel(
                 if (running === run) running = null
             }
             Log.i(TAG, "run: ${_step.value.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * The link, made again with a **new** id and `S` (each make is a new run of the creator) when the service answers "retry" (its clock at or behind the
+     * last Cancel all), at most [MAX_RETRIES] times after a short wait that grows; never the same id. Any other failure, a stop, or the last retry is thrown.
+     */
+    private suspend fun makeRetrying(request: ShareRequest, service: ServiceRegistrar?, failed: ShareRegistrationFailed?, progress: (Int, Int) -> Unit, run: Run): MadeLink {
+        var retried = 0
+        while (true) {
+            try {
+                return parts.maker.make(request, service, failed, progress, run.stopped::get)
+            } catch (e: ShareRegistrationFailed) {
+                if ((e.cause as? ServiceFailed)?.why != ServiceWhy.RETRY || retried >= MAX_RETRIES || run.stopped.get()) throw e
+                retried++
+                Log.i(TAG, "makeRetrying: again, $retried")
+                delay(retryBackoffMs * retried)
+                if (run.stopped.get()) throw e
+            }
         }
     }
 
@@ -256,6 +286,10 @@ class ShareSheetModel(
     }
 
     companion object {
+        /** A "retry" answer is tried again this many times, with a new id each time. */
+        const val MAX_RETRIES = 2
+        const val RETRY_BACKOFF_MS = 700L
+
         private const val TAG = "ShareSheet"
 
         /** The choices of [tier], in the sheet's order: the fixed times, then Custom. */

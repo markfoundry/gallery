@@ -163,6 +163,8 @@ fun ShareSheet(parts: ShareSheetParts, ids: List<String>, onDismiss: () -> Unit,
                 }
                 is SheetStep.Offer -> {
                     Text(ShareWords.fallBackOffer(s.why, s.endMs, System.currentTimeMillis(), locale = locale), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    // What a tier 1 link shows whoever opens it is said before the tap that makes one (WEB_SHARING.md section 4).
+                    Text(ShareWords.TIER_ONE, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Buttons(ShareWords.CANCEL to close, ShareWords.FALL_BACK to { model.fallBack() })
                 }
             }

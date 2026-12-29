@@ -112,8 +112,8 @@ object ShareWords {
         OpenWhy.NEEDS_METERED -> "The phone is on mobile data. Making a link reads a little from the bucket for each item."
         OpenWhy.UNREACHABLE -> "The bucket could not be reached. Try again."
         OpenWhy.REFUSED -> (e.refused ?: CloudWhy.NO_SECRETS).let { "${CloudLibraryText.refusedTitle(it)}. ${CloudLibraryText.refusedBody(it)}" }
-        OpenWhy.MISSING -> e.missing.size.let { n -> if (n == 1) "1 of these items is not in the bucket any more. Leave it out and try again." else "$n of these items are not in the bucket any more. Leave them out and try again." }
-        OpenWhy.DAMAGED -> e.damaged.size.let { n -> if (n == 1) "1 of these items does not pass its check in the bucket. Leave it out and try again." else "$n of these items do not pass their check in the bucket. Leave them out and try again." }
+        OpenWhy.MISSING -> e.missing.size.let { n -> if (n == 1) "1 of these items is not in the bucket any more. Try again to share the others without it." else "$n of these items are not in the bucket any more. Try again to share the others without them." }
+        OpenWhy.DAMAGED -> e.damaged.size.let { n -> if (n == 1) "1 of these items does not pass its check in the bucket. Try again to share the others without it." else "$n of these items do not pass their check in the bucket. Try again to share the others without them." }
         OpenWhy.BAD_ANSWERS -> "This bucket's answers cannot be used to make a link. Try again later."
         OpenWhy.CLOSED -> "Stopped. No link was made."
         OpenWhy.NO_ROOM -> COULD_NOT
@@ -132,6 +132,7 @@ object ShareWords {
         ServiceWhy.INVALID -> "it did not accept the link"
         ServiceWhy.SERVICE_ERROR -> "it had a problem"
         ServiceWhy.STOPPED -> "it was stopped"
+        ServiceWhy.RETRY -> "it asked to try again in a moment, more than once"
     }
 
     /** A tier 2 registration that failed: a tier 1 link is offered, never made silently, and it says it cannot be cancelled early. */

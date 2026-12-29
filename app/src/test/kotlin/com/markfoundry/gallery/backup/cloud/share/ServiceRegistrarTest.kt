@@ -174,4 +174,21 @@ class ServiceRegistrarTest {
             rig.close()
         }
     }
+
+    @Test
+    fun aRetryAnswerToARegistrationIsItsOwnReasonAndOnlyThatExactAnswerIs() {
+        service.retries = 1
+        assertEquals(ServiceWhy.RETRY, why { registrar().register(id, 0, keys(1)) })
+        assertTrue("not registered", service.shares.isEmpty())
+        // Not the same id again: the caller makes a new link (ShareSheetModelTest); the next PUT goes through.
+        val other = ShareId.random { ByteArray(it) { 6 } }
+        registrar().register(other, 0, listOf(other.objectName))
+        assertEquals(setOf(other.hex), service.shares.keys)
+        for (body in listOf("", """{"error":"server"}""", """{"error":"retry","x":1}""", """{"error":"retry","error":"retry"}""")) {
+            service.fault = FakeShareService.Fault.Status(503, body)
+            assertEquals(body, ServiceWhy.SERVICE_ERROR, why { registrar().register(id, 0, keys(1)) })
+        }
+        service.fault = FakeShareService.Fault.Status(503, """{"error":"retry"}""")
+        assertEquals("a ping is not a registration", ServiceWhy.SERVICE_ERROR, why { registrar().ping() })
+    }
 }

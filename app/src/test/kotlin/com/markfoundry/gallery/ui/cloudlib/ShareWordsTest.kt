@@ -47,13 +47,15 @@ class ShareWordsTest {
         assertEquals(2, Regex("""Text\(ShareWords\.WHO_GETS""").findAll(sheet).count())
         assertEquals(2, Regex("""Text\(ShareWords\.FORWARD""").findAll(sheet).count())
         assertEquals(2, Regex("""if \(s\.tier == ShareTier\.PRESIGNED\) ShareWords\.TIER_ONE else ShareWords\.TIER_TWO""").findAll(sheet).count())
+        // The offer of a tier 1 link after a failed registration says what such a link shows, before the tap that makes it.
+        assertTrue(sheet.substring(sheet.indexOf("is SheetStep.Offer ->")).substringBefore("Buttons(").contains("Text(ShareWords.TIER_ONE"))
     }
 
     @Test
     fun failuresArePlainAndTheBucketThatCannotBeReachedIsSaidAsTheDesignSaysIt() {
         assertTrue(ShareWords.failed(ShareFailed(OpenWhy.UNREACHABLE)).startsWith("The bucket could not be reached."))
-        assertEquals("2 of these items are not in the bucket any more. Leave them out and try again.", ShareWords.failed(ShareFailed(OpenWhy.MISSING, missing = listOf("a", "b"))))
-        assertEquals("1 of these items does not pass its check in the bucket. Leave it out and try again.", ShareWords.failed(ShareFailed(OpenWhy.DAMAGED, damaged = listOf("a"))))
+        assertEquals("2 of these items are not in the bucket any more. Try again to share the others without them.", ShareWords.failed(ShareFailed(OpenWhy.MISSING, missing = listOf("a", "b"))))
+        assertEquals("1 of these items does not pass its check in the bucket. Try again to share the others without it.", ShareWords.failed(ShareFailed(OpenWhy.DAMAGED, damaged = listOf("a"))))
         assertEquals("Stopped. No link was made.", ShareWords.failed(ShareFailed(OpenWhy.CLOSED)))
         for (why in OpenWhy.entries) assertTrue(why.name, ShareWords.failed(ShareFailed(why)).endsWith("."))
         assertEquals("3 photos, 1 video", ShareWords.kinds(3, 1))
