@@ -24,4 +24,10 @@ object BackupStores {
     fun ledger(context: Context): BackupLedger = ledger ?: synchronized(this) {
         ledger ?: SqliteBackupLedger(context.applicationContext).also { ledger = it }
     }
+
+    /** [ledger], asked for at its first question and not now: for what is made on the main thread (a screen's visit of the cloud library). */
+    fun ledgerOnUse(context: Context): BackupLedger {
+        val app = context.applicationContext
+        return LedgerOnUse { ledger(app) }
+    }
 }

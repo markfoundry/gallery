@@ -33,8 +33,9 @@ fun workerRestoreList(context: Context, reader: CloudReader): RestoreList {
 }
 
 /**
- * What a visit of the cloud library needs of this phone: the network now, its media library, the backup ledger, a file's address, the private folders
- * (the one store of the process, so a mark made on one screen is the library's at once) and the saved copies' cap.
+ * What a visit of the cloud library needs of this phone: the network now, its media library, the backup ledger (asked for at its first question: a
+ * screen makes its visit on the main thread), a file's address, the private folders (the one store of the process, so a mark made on one screen is
+ * the library's at once) and the saved copies' cap.
  */
 fun phoneLibraryHost(context: Context): LibraryHost {
     val app = context.applicationContext
@@ -42,7 +43,7 @@ fun phoneLibraryHost(context: Context): LibraryHost {
     return LibraryHost(
         link = { DeviceLink.now(app) },
         phone = { AndroidRestorePhone(app) },
-        ledger = BackupStores.ledger(app),
+        ledger = BackupStores.ledgerOnUse(app),
         uriOf = { MediaStoreReader.uriOf(it).toString() },
         privateFolder = { folders.flow.value.isMarked(it) },
         savedCap = CloudCaches.cap(app),

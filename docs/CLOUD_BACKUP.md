@@ -589,7 +589,8 @@ own, for screens with no visit: `savedCopies(cap)` (the counts of the destinatio
 `sweepSaved(cap)` after a new cap, `sweepOpen(cap)` at start and when the host comes back to the front (the host runs it on a thread of its
 own, one at a time), and `clearSavedCopies()`. All of it blocks or suspends as `CloudLibrary` says; nothing is a platform type.
 `Repository.libraryParts(LibraryHost)` and `Repository.reader` are public only for the app's debug harness and the app's own delegation
-(internal in stage F). The app gives `phoneLibraryHost` (`ui/cloudlib/PhoneLibrary.kt`) and keeps the cap setting (`CloudCaches.setCapBytes`,
+(internal in stage F). The app gives `phoneLibraryHost` (`ui/cloudlib/PhoneLibrary.kt`; a screen makes its visit on the main thread, so the
+ledger it gives is asked for at its first question, `BackupStores.ledgerOnUse`) and keeps the cap setting (`CloudCaches.setCapBytes`,
 which writes `cloud.json`), the foreground sweep trigger and Stop using.
 
 ## 11. Limits of version 1, and what is phase 2
