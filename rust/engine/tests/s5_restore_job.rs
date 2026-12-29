@@ -10,7 +10,7 @@ use gcb_engine::error::{CloudWhy, RestoreRefusal, RestoreStatus, RestoreWhy};
 use gcb_engine::library::visit::LibraryHost;
 use gcb_engine::ports::{Link, LinkSource, PhoneSide};
 use gcb_engine::repository::Repository;
-use gcb_engine::restore::engine::{BucketReader, RestoreList, RunFlag, RESERVE_BYTES};
+use gcb_engine::restore::engine::{process_running, BucketReader, RestoreList, RunFlag, RESERVE_BYTES};
 use gcb_engine::restore::job::{Chosen, RestoreJob, RestoreRun, RestoreSession};
 use gcb_engine::restore::queue::{QueueData, QueuedItem, RestoreQueueFile, Step, FILE_NAME};
 use gcb_engine::testkit::s5::{FakePhone, MemLedger, StopSwitch};
@@ -267,6 +267,13 @@ fn the_workers_own_run_opens_the_destination_reads_its_list_and_restores_the_sea
     let items: Vec<(String, u64)> = files.iter().map(|(n, b)| (kit::orig_id(*n), b.len() as u64)).collect();
     w.job.begin_in(&session, &items, false).unwrap().expect("begun");
     reader.close();
+    // The process's backup flag is S3's BackupRunning: a backup inside it holds the worker's run back.
+    let flag = process_running();
+    flag.enter();
+    let held = w.job.run(Arc::new(StopSwitch::default()), None);
+    flag.exit();
+    assert!(matches!(held, RestoreRun::Ended(ref s) if s.status == RestoreStatus::PausedBackup), "{held:?}");
+    w.job.continue_now().unwrap();
     let run = w.job.run(Arc::new(StopSwitch::default()), None);
     let RestoreRun::Ended(end) = run else { panic!("a run: {run:?}") };
     assert_eq!((end.status, end.restored), (RestoreStatus::Done, 2), "every file found in the list and read whole");
