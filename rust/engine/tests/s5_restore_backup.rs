@@ -56,7 +56,11 @@ impl SourceReader for PhoneFiles {
 }
 
 /// One bucket with `repo.json` and `k` for a key and code made at run time.
+/// `Repository::back_up` and a restore run take the process's one run flag: the tests of this file go one at a time.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Bucket {
+    _one: std::sync::MutexGuard<'static, ()>,
     bucket: MemBucket,
     master: [u8; 32],
     raw: [u8; 16],
@@ -69,7 +73,7 @@ impl Bucket {
         let raw: [u8; 16] = std::array::from_fn(|i| (i as u8).wrapping_mul(17).wrapping_add(9));
         bucket.put("repo.json", &repo::repo_json(&raw));
         bucket.put("k", &repo::wrap_master(&raw, &master).unwrap());
-        Bucket { bucket, master, raw }
+        Bucket { _one: ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner), bucket, master, raw }
     }
 
     /// A phone of this destination: its own kept files (state, journal, queue), its key and code saved.

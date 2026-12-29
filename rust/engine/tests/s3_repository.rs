@@ -21,7 +21,11 @@ use gcb_engine::testkit::MemBucket;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+/// `Repository::back_up` takes the process's one run flag: the tests of this file go one at a time.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
 struct Kit {
+    _one: std::sync::MutexGuard<'static, ()>,
     rig: Rig,
     repo: Arc<Repository>,
     master: [u8; 32],
@@ -34,7 +38,8 @@ impl Kit {
     fn new() -> Kit {
         let rig = Rig::new(&MemBucket::new("s3.example", "photos"));
         let repo = Repository::new(rig.host.clone(), rig.spot.clone());
-        let kit = Kit { rig, repo, master: master_of(9), code: code_of(4), phone: Arc::new(MemoryPhone::new()), ledger: Arc::new(MemoryLedger::new()) };
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let kit = Kit { _one, rig, repo, master: master_of(9), code: code_of(4), phone: Arc::new(MemoryPhone::new()), ledger: Arc::new(MemoryLedger::new()) };
         kit.rig.bucket.put("repo.json", &repo::repo_json(&kit.code));
         kit.rig.bucket.put("k", &repo::wrap_master(&kit.code, &kit.master).unwrap());
         kit.save(&kit.target_id(), kit.master);
