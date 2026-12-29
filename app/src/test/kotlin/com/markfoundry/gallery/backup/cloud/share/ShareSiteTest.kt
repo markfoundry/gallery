@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.backup.cloud.share
 
+import com.markfoundry.gallery.backup.cloud.FakeDeviceWrap
 import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.vault.FakeDeviceKey
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,7 +17,7 @@ import org.junit.rules.TemporaryFolder
  */
 class ShareSiteTest {
     @get:Rule val tmp = TemporaryFolder()
-    private val device = FakeDeviceKey()
+    private val device = FakeDeviceWrap()
     private val owner = FakeShareService.claim(5)
     private val target = "cloud:s3.example.com/photos/phone/"
 
