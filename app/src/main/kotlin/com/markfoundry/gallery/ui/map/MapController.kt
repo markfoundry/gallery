@@ -72,6 +72,19 @@ internal class MapController(
         state.animateTo(scope, goal, spec, byHand = true)
     }
 
+    /**
+     * What the map does when its canvas has a size or its data changed: the first view (on [focus] when the map was opened
+     * on a photo's place, else fitted to every photo), later [Opening.SHOW_ALL] while the person has not moved it.
+     */
+    fun arrive(focus: MapFocus?, hasData: Boolean) {
+        when (opening(state.view != null, focus, hasData, state.touched)) {
+            Opening.FOCUS -> focus?.let(::focusNow)
+            Opening.FIT -> fitNow()
+            Opening.SHOW_ALL -> showAll()
+            Opening.STAY -> Unit
+        }
+    }
+
     /** Opens on [at]: no animation, and counted as the person's own move so that places read later do not pull the map away. */
     fun focusNow(at: MapFocus) {
         if (!state.ready) return
@@ -85,6 +98,17 @@ internal class MapController(
     }
 
     companion object {
+        /**
+         * The first view and what follows it: no view yet is [Opening.FOCUS] on the photo's place when there is one and
+         * [Opening.FIT] to the photos otherwise; a view the person has not moved follows the photos as places are read
+         * ([Opening.SHOW_ALL], once there is data); anything else stays where it is.
+         */
+        fun opening(hasView: Boolean, focus: MapFocus?, hasData: Boolean, touched: Boolean): Opening = when {
+            !hasView -> if (focus != null) Opening.FOCUS else Opening.FIT
+            hasData && !touched -> Opening.SHOW_ALL
+            else -> Opening.STAY
+        }
+
         /** The view centred on [at] at [scale], clamped like any view: next to a pole or the date line the place sits off centre rather than the canvas showing past the world. */
         fun focused(at: MapFocus, width: Float, height: Float, scale: Double, maxScale: Double): MapView =
             MapView(at.lat.toDouble(), at.lon.toDouble(), scale).clamped(width, height, maxScale)
@@ -120,6 +144,9 @@ internal class MapController(
         private const val NEAR_MAX = 0.98
     }
 }
+
+/** What [MapController.opening] chose. */
+internal enum class Opening { FOCUS, FIT, SHOW_ALL, STAY }
 
 @Composable
 internal fun rememberMapController(state: MapViewState, metrics: MapMetrics, bounds: GeoBounds?): MapController {

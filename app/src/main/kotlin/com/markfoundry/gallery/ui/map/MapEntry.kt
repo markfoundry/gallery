@@ -224,14 +224,7 @@ private fun MapScreen(
     // place instead, and counts as the person's own move so that places read later do not pull the map away from it.
     val bounds = data?.bounds
     LaunchedEffect(state.ready, data != null, bounds) {
-        if (!state.ready) return@LaunchedEffect
-        if (state.view != null) {
-            if (data != null && !state.touched) controller.showAll()
-        } else if (focus != null) {
-            controller.focusNow(focus)
-        } else {
-            controller.fitNow()
-        }
+        if (state.ready) controller.arrive(focus, hasData = data != null)
     }
 
     // The dot that was tapped: its photos, looked up off the main thread. A lookup belongs to the dot it was made for.
@@ -306,7 +299,7 @@ private fun MapScreen(
                 selected = selected,
                 onCluster = onSelect,
                 description = when {
-                    mapShown -> "Map of the world. ${MapText.photos(located)} have a place.${if (focus != null) " It opened on the place of the photo you came from." else ""} Use the zoom buttons or open a place from the list below."
+                    mapShown -> "Map of the world. ${MapText.photos(located)} have a place.${if (focus != null) " It opened on the place of the photo or video you came from." else ""} Use the zoom buttons or open a place from the list below."
                     else -> "Map of the world, with no photos on it yet"
                 },
                 backdrop = !mapShown,
