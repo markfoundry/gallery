@@ -138,6 +138,14 @@ pub fn derive_key(ikm: Vec<u8>, kind: u8, id: Vec<u8>, header: Vec<u8>) -> Resul
     Ok(gcb_core::keys::object_key_of(&ikm, kind, &id_of(&id)?, &header)?.to_vec())
 }
 
+/// The JSON of an original's metadata block under `ikm` (M), from the object's first 2,088 bytes. [`Keys::open_meta`]
+/// does the same with M kept in Rust.
+#[cfg_attr(feature = "uniffi", uniffi::export)]
+pub fn open_meta(ikm: Vec<u8>, id: Vec<u8>, head_and_meta: Vec<u8>) -> Result<Vec<u8>, FfiError> {
+    let ikm = Zeroizing::new(ikm);
+    Ok(container::open_meta(&ikm, &id_of(&id)?, &head_and_meta)?)
+}
+
 pub(crate) fn pairs(fields: &[Field]) -> Vec<(&str, &str)> {
     fields.iter().map(|x| (x.name.as_str(), x.value.as_str())).collect()
 }
