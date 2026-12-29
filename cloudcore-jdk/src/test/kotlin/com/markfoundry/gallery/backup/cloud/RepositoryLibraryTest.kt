@@ -191,6 +191,24 @@ class RepositoryLibraryTest {
     }
 
     @Test
+    fun clearWithNoVisitTakesTheSavedListTheThumbnailsAndTheKeptOriginalsAndNothingElse() {
+        // The Back up page's Clear: what a visit's own Clear takes (its saved list and thumbnails, then the kept originals), with no visit open.
+        save()
+        val mine = rig.reader().use { it.stamp }
+        val list = File(keep, "cloud-library/$mine/s.bin").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
+        val thumb = File(cache, "cloud-thumbs/$mine/" + id(1)).apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
+        saved(media, 2, mine)
+        val open = File(cache, "cloud-open/" + "c".repeat(32) + "/0").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(10)) }
+        assertEquals(1, repository().savedCopies(cap).items)
+        repository().clearSaved()
+        assertFalse("the saved list", list.exists())
+        assertFalse("the saved thumbnails", thumb.exists())
+        assertEquals("the kept originals", 0, repository().savedCopies(cap).items)
+        assertTrue("what is open now stays (it reads from the bucket)", open.isFile)
+        assertTrue("and the keys stay", File(keep, "cloud-secrets.bin").isFile)
+    }
+
+    @Test
     fun aVisitIsMadeOfTheRepositorysSessionsTheHostsPortsAndItsLog() {
         save()
         val lines = CopyOnWriteArrayList<String>()

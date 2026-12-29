@@ -36,6 +36,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** A read-only session of the destination for one visit, or why there is none (no key, connections off, a destination that is not valid). */
+@SealedBucketInternal
 sealed interface LibraryOpen {
     /** [share]: what links are made with over this session; null where links cannot be made (a test's parts). */
     class Ready(val reader: CloudReader, val share: ShareTools? = null) : LibraryOpen
@@ -55,6 +56,7 @@ class MarksPending(private val rows: LibraryRows) : LibraryRows by rows {
  * What a visit is made of: a read-only session of the bucket and the engine's pieces over it. The phone's are the package's own
  * (`Repository.libraryParts`); the tests and the debug harness give their own (a fake bucket, a bucket held in memory).
  */
+@SealedBucketInternal
 interface LibraryParts {
     /** A read-only session of the destination, closed when [scope] ends; or why there is none. Reads the saved files: off the main thread. */
     fun open(scope: CoroutineScope): LibraryOpen
@@ -96,7 +98,7 @@ interface LibraryParts {
  *
  * Network state is read only through the session's link (the app's `DeviceLink`). Nothing here writes to the bucket; logs say counts and states only.
  */
-class LibraryVisit(
+class LibraryVisit @SealedBucketInternal constructor(
     private val parts: LibraryParts,
     private val log: CoreLog = CoreLog.None,
     private val now: () -> Long = System::currentTimeMillis,

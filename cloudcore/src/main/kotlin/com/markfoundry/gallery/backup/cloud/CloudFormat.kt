@@ -12,6 +12,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /** A cloud object that cannot be opened: a wrong key, a changed byte, a cut or reordered stream, or a damaged header. */
+@SealedBucketInternal
 class CloudCryptoException(message: String, cause: Throwable? = null) : GeneralSecurityException(message, cause)
 
 /**
@@ -180,6 +181,7 @@ object CloudFormat {
  * then the chunks. One chunk is held back, so the last one can carry the "last" flag. [finishStream] ends it (it does
  * not close [out]); [plainBytes] counts the content written.
  */
+@SealedBucketInternal
 class SealingOutputStream(
     private val out: OutputStream,
     private val key: ByteArray,
@@ -266,6 +268,7 @@ class SealingOutputStream(
 }
 
 /** Decrypts an object's chunks from [input] (positioned at the first chunk). A cut, changed or reordered stream throws [CloudCryptoException]. */
+@SealedBucketInternal
 class OpeningInputStream(
     private val input: InputStream,
     private val key: ByteArray,
@@ -334,6 +337,7 @@ class OpeningInputStream(
 }
 
 /** The keys made from the master key: ids, tags, the object keys and the journal's. */
+@SealedBucketInternal
 class CloudKeys(master: ByteArray) {
     private val master = master.also { require(it.size == 32) }.copyOf()
     private var wiped = false
@@ -433,6 +437,7 @@ object CloudSeal {
 }
 
 /** What a ranged request came back with: the status, the `Content-Range` header and the bytes. */
+@SealedBucketInternal
 class RangedAnswer(val status: Int, val contentRange: String?, val bytes: ByteArray)
 
 /**

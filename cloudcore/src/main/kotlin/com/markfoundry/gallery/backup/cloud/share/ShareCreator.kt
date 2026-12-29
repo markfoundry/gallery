@@ -5,6 +5,7 @@ import com.markfoundry.gallery.backup.cloud.CloudErrors
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudWhy
 import com.markfoundry.gallery.backup.cloud.CoreLog
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.library.ChunkRefused
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
@@ -31,16 +32,19 @@ class ShareRequest(
  * What tier 1 presigns with: the destination's signing key, region and address as the gateway sends a request (`host` is
  * [com.markfoundry.gallery.net.BucketPolicy.hostHeader], [prefix] the folder prefix). [toString] says nothing.
  */
+@SealedBucketInternal
 class ShareSigning(val credentials: BucketCredentials, val region: String, val host: String, val bucket: String, val prefix: String) {
     override fun toString(): String = "ShareSigning(hidden)"
 }
 
 /** What a session of the destination makes links with besides its reader: the manifest's writer and the bucket's signing facts. [toString] says nothing. */
+@SealedBucketInternal
 class ShareTools(val writer: ShareWriter, val signing: ShareSigning) {
     override fun toString(): String = "ShareTools(hidden)"
 }
 
 /** The one write a link makes: the manifest's `PUT` (the app gives the destination's own client, `S3Client.put`). */
+@SealedBucketInternal
 fun interface ShareWriter {
     @Throws(IOException::class)
     fun put(name: String, bytes: ByteArray)
@@ -74,6 +78,7 @@ class ShareCreated(val link: ShareLink, val record: ShareRecord, val endMs: Long
  * step, as [ShareFailed] of [OpenWhy.CLOSED]: before the `PUT` nothing is written; after it, at worst a stray `s/` object that no link names; a stop after
  * the registration cancels it again (best effort). A tier 1 link makes no request to anyone but the bucket.
  */
+@SealedBucketInternal
 class ShareCreator(
     private val reader: CloudReader,
     private val writer: ShareWriter,

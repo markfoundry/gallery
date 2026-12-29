@@ -6,6 +6,7 @@ import java.io.IOException
 import java.security.GeneralSecurityException
 
 /** What reading the bucket's index found: the merged entries, and what is wrong with it (docs/CLOUD_BACKUP.md section 5). */
+@SealedBucketInternal
 class IndexRead(
     val entries: List<CloudEntry>,
     /** Segments listed in the bucket. */
@@ -33,6 +34,7 @@ class IndexRead(
  * [flush] is asked every [FLUSH_EVERY] files and at the end of a run. The journal holds nothing readable (each entry is sealed with a key
  * made from the master key). [journal] null: no file (a test that does not need one).
  */
+@SealedBucketInternal
 class CloudIndex(
     private val s3: S3Client,
     private val keys: CloudKeys,

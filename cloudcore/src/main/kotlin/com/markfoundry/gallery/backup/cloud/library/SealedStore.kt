@@ -2,6 +2,7 @@ package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CoreLog
+import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -27,6 +28,7 @@ import java.util.concurrent.atomic.AtomicLong
  * The root is under the app's cache: Android may take any of it back, and a missing file is a miss. No periodic work: [sweep] runs at app start
  * ([sweepAll]), after a write and when a library is opened. Stop using ([forgetAll]) and "Clear saved copies" ([clearAll]) take every stamp's copies.
  */
+@SealedBucketInternal
 class SealedStore(
     /** `cache/cloud-media`: one folder per stamp under it (another key or place: another folder, removed when a library visit claims its own, [dropOthers]). */
     private val root: File,

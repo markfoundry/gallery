@@ -16,8 +16,12 @@ class CloudSessionStartTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val ready = CloudConfig(provider = CloudProvider.B2, host = "s3.example.com", region = "us-west-004", bucket = "b", consentHost = "s3.example.com", consentBucket = "b")
-    private val file by lazy { File(tmp.newFolder(), "s.bin") }
+    private val keep by lazy { tmp.newFolder() }
+    private val file by lazy { File(keep, CloudStores.SECRETS_FILE) }
     private val phoneKey = FakeDeviceKey()
+
+    /** What a run, a screen's session and the caches are told: the app's repository over [config] and the secrets in [at], sealed by [key]. */
+    private fun cannotStart(config: CloudConfig, key: SecretWrap = phoneKey, at: File = keep) = CloudSession.repository({ config }, at, tmp.newFolder(), key).cannotStart()
 
     private val readyTarget = com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", "")
 
@@ -29,8 +33,8 @@ class CloudSessionStartTest {
         // The phone's key is another one now (a reset or restored phone): the file is there and does not open.
         val loaded = CloudSecrets(file, FakeDeviceKey()).load()
         assertNull(loaded)
-        assertEquals(CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, loaded))
-        assertEquals(CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, CloudSecrets(File(tmp.newFolder(), "none.bin"), phoneKey).load()))
+        assertEquals(CloudWhy.NO_SECRETS, cannotStart(ready, key = FakeDeviceKey()))
+        assertEquals(CloudWhy.NO_SECRETS, cannotStart(ready, at = tmp.newFolder()))
     }
 
     @Test
@@ -39,8 +43,9 @@ class CloudSessionStartTest {
         CloudSecrets(file, phoneKey).save("id", "secret", CoreKit.newCode(), ByteArray(32), readyTarget)
         val loaded = CloudSecrets(file, phoneKey).load()
         assertNotNull(loaded)
-        assertEquals(CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, loaded))
-        assertEquals("a short one is no key either", CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, CloudSecrets.Saved("id", "secret", loaded!!.code, ByteArray(16) { 1 }, readyTarget)))
+        assertEquals(CloudWhy.NO_SECRETS, cannotStart(ready))
+        CloudSecrets(file, phoneKey).save("id", "secret", loaded!!.code, ByteArray(16) { 1 }, readyTarget)
+        assertEquals("a short one is no key either", CloudWhy.NO_SECRETS, cannotStart(ready))
     }
 
     @Test
@@ -53,10 +58,10 @@ class CloudSessionStartTest {
             "",
         )) {
             save(other)
-            assertEquals("for [$other]", CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, CloudSecrets(file, phoneKey).load()))
+            assertEquals("for [$other]", CloudWhy.NO_SECRETS, cannotStart(ready))
         }
         save()
-        assertNull(CloudSession.cannotStart(ready, CloudSecrets(file, phoneKey).load()))
+        assertNull(cannotStart(ready))
     }
 
     @Test
@@ -64,10 +69,10 @@ class CloudSessionStartTest {
         for (prefix in listOf("o/", "phone/o/", "a/repo.json/", "k/x/", "s/", "phone/s/")) {
             val config = ready.copy(prefix = prefix)
             CloudSecrets(file, phoneKey).save("id", "secret", CoreKit.newCode(), ByteArray(32) { 1 }, com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", prefix))
-            assertEquals(prefix, CloudWhy.BAD_FOLDER, CloudSession.cannotStart(config, CloudSecrets(file, phoneKey).load()))
+            assertEquals(prefix, CloudWhy.BAD_FOLDER, cannotStart(config))
         }
         save()
-        assertNull(CloudSession.cannotStart(ready.copy(prefix = "phone/photos/").also { CloudSecrets(file, phoneKey).save("id", "secret", CoreKit.newCode(), ByteArray(32) { 1 }, com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", "phone/photos/")) }, CloudSecrets(file, phoneKey).load()))
+        assertNull(cannotStart(ready.copy(prefix = "phone/photos/").also { CloudSecrets(file, phoneKey).save("id", "secret", CoreKit.newCode(), ByteArray(32) { 1 }, com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", "phone/photos/")) }))
     }
 
     @Test
@@ -75,20 +80,19 @@ class CloudSessionStartTest {
         save()
         val loaded = CloudSecrets(file, phoneKey).load()
         assertNotNull(loaded)
-        assertNull(CloudSession.cannotStart(ready, loaded))
+        assertNull(cannotStart(ready))
     }
 
     @Test
     fun anUnsetOrUnallowedDestinationIsNamedBeforeTheSecretsAreLookedAt() {
         save()
-        val loaded = CloudSecrets(file, phoneKey).load()
-        assertEquals(CloudWhy.WRONG_ENDPOINT, CloudSession.cannotStart(CloudConfig(), loaded))
-        assertEquals(CloudWhy.NOT_ALLOWED, CloudSession.cannotStart(ready.copy(consentHost = "", consentBucket = ""), loaded))
+        assertEquals(CloudWhy.WRONG_ENDPOINT, cannotStart(CloudConfig()))
+        assertEquals(CloudWhy.NOT_ALLOWED, cannotStart(ready.copy(consentHost = "", consentBucket = "")))
     }
 
     @Test
-    fun aRunsRepositorySaysWhatTheSessionsCheckSaysForEverySavedState() {
-        // A run asks the package's Repository over the app's folders and choices; a screen's session still checks what it loaded itself.
+    fun theRepositorysAnswerForEverySavedStateIsTheFirstReasonInItsOrder() {
+        // A run, a screen's session and the caches all ask the package's Repository over the app's folders and choices: one answer, in this order.
         val keep = tmp.newFolder()
         val cache = tmp.newFolder()
         val saved = File(keep, CloudStores.SECRETS_FILE)
@@ -98,7 +102,13 @@ class CloudSessionStartTest {
         for (config in configs) for (place in places) for (master in listOf(ByteArray(32) { 1 }, ByteArray(32))) {
             saved.delete()
             if (place != null) CloudSecrets(saved, phoneKey).save("id", "k", CoreKit.newCode(), master, place)
-            val expected = CloudSession.cannotStart(config, CloudSecrets(saved, phoneKey).load())
+            val expected = when {
+                !config.configured -> CloudWhy.WRONG_ENDPOINT
+                !config.consents(config.host, config.bucket) -> CloudWhy.NOT_ALLOWED
+                config.prefix == "o/" -> CloudWhy.BAD_FOLDER
+                place != com.markfoundry.gallery.backup.BackupTargetIds.cloud(config.host, config.bucket, config.prefix) || master.all { it == 0.toByte() } -> CloudWhy.NO_SECRETS
+                else -> null
+            }
             assertEquals("$config, [$place]", expected, CloudSession.repository({ config }, keep, cache, phoneKey).cannotStart())
             said += expected
         }

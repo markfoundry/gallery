@@ -1,3 +1,5 @@
+@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.backup.cloud.CloudKeys

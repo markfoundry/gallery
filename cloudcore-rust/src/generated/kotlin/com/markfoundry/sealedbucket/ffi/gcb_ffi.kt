@@ -735,6 +735,8 @@ internal object IntegrityCheckingUniffiLib {
     internal fun ensureInitialized() = Unit
     external fun uniffi_gcb_ffi_checksum_func_derive_key(
     ): Int
+    external fun uniffi_gcb_ffi_checksum_func_open_meta(
+    ): Int
     external fun uniffi_gcb_ffi_checksum_func_open_object(
     ): Int
     external fun uniffi_gcb_ffi_checksum_func_seal_object(
@@ -869,6 +871,8 @@ internal object UniffiLib {
     external fun uniffi_gcb_ffi_fn_method_sealer_push(`ptr`: Long,`data`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_func_derive_key(`ikm`: RustBuffer.ByValue,`kind`: Byte,`id`: RustBuffer.ByValue,`header`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_gcb_ffi_fn_func_open_meta(`ikm`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`headAndMeta`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_gcb_ffi_fn_func_open_object(`ikm`: RustBuffer.ByValue,`kind`: Byte,`id`: RustBuffer.ByValue,`sealed`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1022,6 +1026,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_gcb_ffi_checksum_func_derive_key() and 0xFFFF) != 17152) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_gcb_ffi_checksum_func_open_meta() and 0xFFFF) != 60882) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_gcb_ffi_checksum_func_open_object() and 0xFFFF) != 61797) {
@@ -2990,6 +2997,24 @@ public object FfiConverterSequenceTypeField: FfiConverterRustBuffer<List<Field>>
         FfiConverterUByte.lower(`kind`),
         FfiConverterByteArray.lower(`id`),
         FfiConverterByteArray.lower(`header`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * The JSON of an original's metadata block under `ikm` (M), from the object's first 2,088 bytes. [`Keys::open_meta`]
+         * does the same with M kept in Rust.
+         */
+    @Throws(FfiException::class) fun `openMeta`(`ikm`: kotlin.ByteArray, `id`: kotlin.ByteArray, `headAndMeta`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(FfiException) { _status ->
+    UniffiLib.uniffi_gcb_ffi_fn_func_open_meta(
+    
+        
+        FfiConverterByteArray.lower(`ikm`),
+        FfiConverterByteArray.lower(`id`),
+        FfiConverterByteArray.lower(`headAndMeta`),_status)
 }
     )
     }

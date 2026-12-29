@@ -1,3 +1,5 @@
+@file:OptIn(com.markfoundry.gallery.backup.cloud.SealedBucketInternal::class)
+
 package com.markfoundry.gallery.ui.cloudlib
 
 import com.markfoundry.gallery.SourceScan
@@ -78,8 +80,11 @@ class SavedCopiesScreenTest {
         assertTrue("the cap is one of the choices", sheet.contains("val cap = CachePolicy.CAP_CHOICES[i]"))
         assertTrue("Clear is the caller's question, and off with its reason", sheet.contains("onClick = onClear,\n                enabled = clearOff == null,") && sheet.contains("if (clearOff != null) Text(clearOff,"))
         assertTrue("a full touch target", sheet.contains("Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget)"))
-        val clearAll = sheet.substring(sheet.indexOf("fun clearAll(context: Context)")).substringBefore("\n    }")
-        assertTrue("with no visit, Clear clears what the library's does: $clearAll", clearAll.contains("parts.forgetSaved()") && clearAll.contains("parts.clearSavedCopies()"))
+        // With no visit, Clear clears what the library's does: the package's Repository.clearSaved (RepositoryLibraryTest runs it) over the phone's repository.
+        assertEquals(1, Regex(Regex.escape("fun clearAll(context: Context) = CloudSession.phoneRepository(context).clearSaved()")).findAll(sheet).count())
+        val repository = source("backup/cloud/Repository.kt")
+        val clearSaved = repository.substring(repository.indexOf("    fun clearSaved() {")).substringBefore("\n    }")
+        assertTrue("the visit's Clear, then the kept originals: $clearSaved", clearSaved.indexOf("caches.forgetSaved()") in 0 until clearSaved.indexOf("caches.clearSaved()"))
     }
 
     @Test

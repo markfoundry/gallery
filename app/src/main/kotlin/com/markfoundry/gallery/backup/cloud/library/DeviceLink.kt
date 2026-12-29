@@ -6,7 +6,7 @@ import com.markfoundry.gallery.ui.models.DeviceConditions
 
 /**
  * The phone's network as the bucket's readers see it ([Link]), read through [DeviceConditions], the one place of the app that reads it
- * (`NetworkOnlyInNetTest`): when asked, no callback, no polling. A screen passes `{ DeviceLink.now(context) }` to `CloudSession.reader`;
+ * (`NetworkOnlyInNetTest`): when asked, no callback, no polling. A screen's visit passes `{ DeviceLink.now(context) }` as its `LibraryHost.link`;
  * the restore's worker does the same.
  */
 object DeviceLink {

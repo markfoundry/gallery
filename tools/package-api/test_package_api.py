@@ -97,8 +97,21 @@ class ParseTest(unittest.TestCase):
         self.assertEqual({"Fresh", "Fresh.header", "next", "O", "O.inO"}, set(got))
 
 
+class ChangedTest(unittest.TestCase):
+    def test_a_stale_page_names_the_rows_it_lacks_and_the_ones_it_has_wrongly(self):
+        old = "head\n| `a` |\n| `b` |\n"
+        new = "head\n| `a` |\n| `c` |\n"
+        self.assertEqual(["-| `b` |", "+| `c` |"], api.changed(old, new))
+        self.assertEqual([], api.changed(new, new))
+
+    def test_a_long_difference_is_cut_with_a_count(self):
+        rows = api.changed("", "".join(f"r{i}\n" for i in range(45)))
+        self.assertEqual(41, len(rows))
+        self.assertEqual("... and 5 more", rows[-1])
+
+
 class TreeTest(unittest.TestCase):
-    """Known answers on this tree (split step 7e, and 8a: a run's target comes from Repository): the marker pass and what the app still calls."""
+    """Known answers on this tree (split step 7e, 8a: a run's target comes from Repository, 8f: the narrowing): the marker pass and what the app still calls."""
 
     @classmethod
     def setUpClass(cls):
@@ -107,8 +120,20 @@ class TreeTest(unittest.TestCase):
         cls.held = {d.path for d in cls.decls if d.marked}
 
     def test_what_the_app_still_calls_is_on_the_host_list(self):
-        for path in ("CloudReader()", "CloudReader.withMaster", "Repository()", "HttpResponse.finalUrl", "UploadSlots.SMALL_BELOW", "BucketGateway()"):
+        for path in ("Repository()", "Repository.library", "Repository.clearSaved", "LibraryVisit", "RestoreSession.stamp", "ShareList.all", "ServiceRegistrar",
+                     "HttpResponse.finalUrl", "UploadSlots.SMALL_BELOW", "BucketGateway()"):
             self.assertIn(path, self.host)
+
+    def test_stage_f_holds_back_the_client_the_parts_and_the_making_and_hides_what_only_the_core_uses(self):
+        # Step 8 F: what only the package's modules and tests use is held back; what only cloudcore uses is internal (not listed at all).
+        for path in ("S3Client", "BucketBackupTarget", "CloudReader()", "CloudReader.withMaster", "LibraryVisit()", "LibraryParts", "LibraryOpen",
+                     "Repository.reader", "Repository.libraryParts", "RestoreList", "LibraryRestoreList", "LocalMatch", "ChunkBucket", "ShareCreator",
+                     "ShareList()", "ShareList.add", "ServiceRegistrar()"):
+            self.assertIn(path, self.held)
+            self.assertNotIn(path, self.host)
+        everything = self.host | self.held
+        for path in ("Repository.whyNot", "RestoreSession()", "RestoreSession.bucket", "RestoreOpen.Ready()", "PhoneCopies", "QueueGone", "HeadMayBeOld", "ShareListUnreadable"):
+            self.assertNotIn(path, everything)
 
     def test_the_marked_members_are_held_back_and_the_narrowed_ones_are_gone(self):
         for path in ("CloudFormat.sealMeta", "CloudKeys.journal", "CloudReader.withKeys", "CloudSeal.seal", "Gcm.seal", "hkdfSha256", "Utf8.strict", "contentRangeStarts"):
