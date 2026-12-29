@@ -1,7 +1,7 @@
 // Drives the generated Kotlin bindings through JNA, as main.swift does. Argument: the fixture folder. Run by checks/toolchain.sh.
 import java.io.File
 import java.security.MessageDigest
-import uniffi.gcb_ffi.*
+import com.markfoundry.sealedbucket.ffi.*
 
 fun main(args: Array<String>) {
     val dir = args[0]
