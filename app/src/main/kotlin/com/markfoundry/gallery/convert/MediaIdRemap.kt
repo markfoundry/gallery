@@ -5,7 +5,9 @@ import com.markfoundry.gallery.data.DateKey
 import com.markfoundry.gallery.data.DateOverrides
 import com.markfoundry.gallery.data.SameFile
 import com.markfoundry.gallery.domain.AlbumMember
+import com.markfoundry.gallery.domain.AlbumMerge
 import com.markfoundry.gallery.domain.MemoryPrefs
+import com.markfoundry.gallery.domain.VirtualAlbum
 import com.markfoundry.gallery.domain.VirtualAlbums
 
 /**
@@ -128,6 +130,22 @@ object AlbumRemap {
             album.copy(members = members, coverId = album.coverId?.let { id -> byOld[id]?.newId ?: id })
         }
         return if (changed) VirtualAlbums(albums) else a
+    }
+
+    /**
+     * One album an Undo holds (a deleted one), moved by each of [batches] in turn, as the store was
+     * ([AlbumIdJournal.since]): a conversion and its roll-back leave it as it was.
+     */
+    fun apply(album: VirtualAlbum, batches: List<List<IdChange>>): VirtualAlbum =
+        batches.fold(album) { a, batch -> apply(VirtualAlbums(listOf(a)), batch).albums.single() }
+
+    /** What a merge's Undo holds, moved the same way, so it matches the albums as they are now ([VirtualAlbums.unmerge]). */
+    fun apply(merge: AlbumMerge, batches: List<List<IdChange>>): AlbumMerge {
+        if (batches.isEmpty()) return merge
+        val before = apply(merge.before, batches)
+        val after = apply(merge.after, batches)
+        val had = before.members.mapTo(HashSet()) { it.id }
+        return merge.copy(source = apply(merge.source, batches), before = before, after = after, added = after.members.map { it.id }.filterNot { it in had })
     }
 }
 
