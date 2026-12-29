@@ -104,12 +104,12 @@ object CloudFormat {
         return header.copyOfRange(8, HEADER)
     }
 
-    internal fun nonce(counter: Long, last: Boolean): ByteArray = ByteArray(NONCE).also {
+    fun nonce(counter: Long, last: Boolean): ByteArray = ByteArray(NONCE).also {
         for (i in 0 until 8) it[10 - i] = (counter ushr (8 * i)).toByte()
         it[11] = if (last) 1 else 0
     }
 
-    internal fun aad(header: ByteArray, id: ByteArray): ByteArray = "gcb1".toByteArray() + header.copyOf(HEADER) + id
+    fun aad(header: ByteArray, id: ByteArray): ByteArray = "gcb1".toByteArray() + header.copyOf(HEADER) + id
 
     /** A header and the key that goes with it: made together, from a salt drawn here, so a header is never paired with a key of another salt. */
     class Fresh internal constructor(val header: ByteArray, val key: ByteArray)
@@ -129,14 +129,14 @@ object CloudFormat {
     internal fun metaKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray =
         hkdfSha256(ikm, salt, "gcb1/meta".toByteArray() + byteArrayOf(kind.toByte()) + id, 32)
 
-    internal fun gcm(mode: Int, key: ByteArray, nonce: ByteArray, aad: ByteArray): Cipher =
+    fun gcm(mode: Int, key: ByteArray, nonce: ByteArray, aad: ByteArray): Cipher =
         Cipher.getInstance("AES/GCM/NoPadding").also {
             it.init(mode, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG * 8, nonce))
             it.updateAAD(aad)
         }
 
     /** The object's one metadata block: [json] padded to [META_PLAIN] bytes, sealed under its own key. */
-    internal fun sealMeta(ikm: ByteArray, id: ByteArray, header: ByteArray, json: ByteArray): ByteArray {
+    fun sealMeta(ikm: ByteArray, id: ByteArray, header: ByteArray, json: ByteArray): ByteArray {
         require(json.size <= META_PLAIN - 2) { "metadata too long" }
         val plain = ByteArray(META_PLAIN)
         plain[0] = (json.size ushr 8).toByte()
@@ -150,7 +150,7 @@ object CloudFormat {
         }
     }
 
-    internal fun openMeta(ikm: ByteArray, id: ByteArray, headerAndMeta: ByteArray): ByteArray {
+    fun openMeta(ikm: ByteArray, id: ByteArray, headerAndMeta: ByteArray): ByteArray {
         if (headerAndMeta.size < dataStart(KIND_ORIGINAL)) throw CloudCryptoException("metadata block cut short")
         val header = headerAndMeta.copyOf(HEADER)
         val salt = parseHeader(header, KIND_ORIGINAL)
@@ -363,12 +363,12 @@ class CloudKeys(master: ByteArray) {
      */
     fun stamp(targetId: String): String = live().let { hex(hmac(stampKey, "gcb1/stamp".toByteArray(), targetId.toByteArray(Charsets.UTF_8)).copyOf(16)) }
 
-    internal fun objectKey(kind: Int, id: ByteArray, salt: ByteArray): ByteArray = live().let { CloudFormat.objectKey(master, kind, id, salt) }
+    fun objectKey(kind: Int, id: ByteArray, salt: ByteArray): ByteArray = live().let { CloudFormat.objectKey(master, kind, id, salt) }
 
     /** A copy of the master key; the caller wipes it. */
     fun master(): ByteArray = live().let { master.copyOf() }
 
-    internal fun journal(): ByteArray = live().let { journalKey.copyOf() }
+    fun journal(): ByteArray = live().let { journalKey.copyOf() }
 
     /** A wiped set of keys is all zeros: it must never be used (an id or a seal made with it would be wrong, and silently). */
     private fun live() = check(!wiped) { "the keys were wiped" }
@@ -394,7 +394,7 @@ class CloudKeys(master: ByteArray) {
 }
 
 /** Seals and opens whole small objects (index segments, thumbnails, the key object) held in memory. */
-internal object CloudSeal {
+object CloudSeal {
     /** A complete object of [kind]: header, then chunks. [ikm] is the master key (the recovery code's secret for the key object). */
     fun seal(ikm: ByteArray, kind: Int, id: ByteArray, plain: ByteArray): ByteArray {
         val fresh = CloudFormat.fresh(ikm, kind, id)
@@ -487,7 +487,7 @@ internal object CloudRanged {
  * Whether a `Content-Range` header says exactly bytes [from] to [to] of [total]. Equivalent spellings are accepted (the unit in any case,
  * more than one space, spaces around the header); the numbers must be exactly right, and an unknown total (`*`) is not accepted.
  */
-internal fun contentRangeIs(header: String?, from: Long, to: Long, total: Long): Boolean {
+fun contentRangeIs(header: String?, from: Long, to: Long, total: Long): Boolean {
     val m = CONTENT_RANGE.matchEntire(trimBlank(header ?: return false)) ?: return false
     return m.groupValues[1].toLongOrNull() == from && m.groupValues[2].toLongOrNull() == to && m.groupValues[3].toLongOrNull() == total
 }
@@ -496,7 +496,7 @@ internal fun contentRangeIs(header: String?, from: Long, to: Long, total: Long):
  * Whether a `Content-Range` header says bytes 0 to [count] - 1 of [total]: the spellings [contentRangeIs] accepts. A head read whose object length is known (an object the
  * listing named) must say that length as its total; [total] null is a read of an object whose length is not known, and any total is accepted.
  */
-internal fun contentRangeStarts(header: String?, count: Int, total: Long? = null): Boolean {
+fun contentRangeStarts(header: String?, count: Int, total: Long? = null): Boolean {
     val m = CONTENT_RANGE.matchEntire(trimBlank(header ?: return false)) ?: return false
     return m.groupValues[1].toLongOrNull() == 0L && m.groupValues[2].toLongOrNull() == count - 1L && (total == null || m.groupValues[3].toLongOrNull() == total)
 }

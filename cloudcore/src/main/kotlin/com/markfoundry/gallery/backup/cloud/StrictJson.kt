@@ -7,7 +7,7 @@ package com.markfoundry.gallery.backup.cloud
  * this first, so **both read exactly the same set of texts** (docs/CLOUD_BACKUP.md section 5): one that is not strict JSON is damaged, whatever `org.json` would have made of it.
  * Keys within one object must differ (a duplicate is damage, not "the last one wins"); **at most [MAX_DEPTH] levels of nesting** (the top-level object or array is level 1).
  */
-internal object StrictJson {
+object StrictJson {
     const val MAX_DEPTH = 16
 
     fun isValid(text: String): Boolean = try {

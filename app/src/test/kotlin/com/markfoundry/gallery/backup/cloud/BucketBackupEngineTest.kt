@@ -219,7 +219,7 @@ class BucketBackupEngineTest {
         val s3 = rig.s3()
         val head = s3.firstBytes("o/$id", CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL))!!
         val before = rig.server.requests("GET").size
-        val got = CloudRanged.read(rig.keys, CloudKeys.fromHex(id)!!, head, 5_000_000L, 5_000_099L) { a, b -> s3.getRanged("o/$id", a, b) }
+        val got = CoreKit.readRanged(rig.keys, CloudKeys.fromHex(id)!!, head, 5_000_000L, 5_000_099L) { a, b -> s3.getRanged("o/$id", a, b) }
         assertEquals("one ranged request for the read", 1, rig.server.requests("GET").size - before)
         assertArrayEquals(phone.content(7).copyOfRange(5_000_000, 5_000_100), got)
         assertEquals(CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, size.toLong()), bytes.size.toLong())
@@ -334,9 +334,9 @@ class BucketBackupEngineTest {
         val mine = rig.code.copy()
         val target = rig.target(code = mine)
         engine(target).run(listOf(phone.add(1)))
-        assertTrue("the code is in use during the run", mine.secret.any { it != 0.toByte() })
+        assertTrue("the code is in use during the run", CoreKit.codeBytes(mine).any { it != 0.toByte() })
         target.release()
-        assertTrue("and gone when the run is over", mine.secret.all { it == 0.toByte() })
+        assertTrue("and gone when the run is over", CoreKit.codeBytes(mine).all { it == 0.toByte() })
     }
 
     @Test

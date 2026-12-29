@@ -3,6 +3,7 @@ package com.markfoundry.gallery.backup.cloud.share
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CoreKit
 import com.markfoundry.gallery.backup.cloud.OpeningInputStream
 import com.markfoundry.gallery.backup.cloud.S3Error
 import com.markfoundry.gallery.backup.cloud.hkdfSha256
@@ -52,7 +53,7 @@ class ShareHeadersTest {
         val start = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)
         assertArrayEquals(item.plain, OpeningInputStream(ByteArrayInputStream(o, start, o.size - start), k.original.copyOf(), o.copyOf(24), id, 1 shl 20).readBytes())
         assertArrayEquals(item.thumb, OpeningInputStream(ByteArrayInputStream(t, 24, t.size - 24), k.thumb!!.copyOf(), t.copyOf(24), id, 1 shl 16).readBytes())
-        for (other in listOf(rig.master, CloudFormat.metaKey(rig.master, 1, id, salts.original), k.thumb)) assertFalse("K_o is no other key", other.contentEquals(k.original))
+        for (other in listOf(rig.master, CoreKit.metaKey(rig.master, 1, id, salts.original), k.thumb)) assertFalse("K_o is no other key", other.contentEquals(k.original))
         k.wipe()
         assertFalse(k.original.any { it != 0.toByte() } || k.thumb!!.any { it != 0.toByte() })
     }

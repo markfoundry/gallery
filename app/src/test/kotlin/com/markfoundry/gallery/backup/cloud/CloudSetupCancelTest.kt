@@ -139,7 +139,7 @@ class CloudSetupCancelTest {
         val saved = secrets.load()!!
         assertEquals("the code that is kept is the real one", text, saved.code.text)
         assertTrue(saved.master.any { it != 0.toByte() })
-        assertTrue("the pending code itself is zeroed", pending.code.secret.all { it == 0.toByte() })
+        assertTrue("the pending code itself is zeroed", CoreKit.codeBytes(pending.code).all { it == 0.toByte() })
         assertTrue("and what the bucket holds opens with the real code", CloudRepo.unwrapMaster(saved.code, rig.objectBytes("k")).contentEquals(saved.master))
     }
 

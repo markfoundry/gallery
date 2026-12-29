@@ -66,25 +66,25 @@ class CloudStrictnessTest {
         for (key in listOf("s", "mod", "t", "w", "h", "at", "v")) {
             for (value in notWhole) {
                 val o = base().put(key, value)
-                assertTrue("$key = $value (${value.javaClass.simpleName})", CloudEntry.entryOf(o) === malformed)
+                assertTrue("$key = $value (${value.javaClass.simpleName})", CoreKit.entryOf(o) === malformed)
             }
-            if (key != "v") for (value in listOf<Any>(5, 5L)) assertTrue("$key = $value", CloudEntry.entryOf(base().put(key, value)) is CloudEntry.Companion.Line.Entry)
+            if (key != "v") for (value in listOf<Any>(5, 5L)) assertTrue("$key = $value", CoreKit.entryOf(base().put(key, value)) is CloudEntry.Companion.Line.Entry)
         }
         for (key in listOf("p", "th", "rb")) {
-            for (value in listOf<Any>(1, 0L, 1.0, "true", java.math.BigDecimal.ONE)) assertTrue("$key = $value", CloudEntry.entryOf(base().put(key, value)) === malformed)
-            assertTrue(CloudEntry.entryOf(base().put(key, true)) is CloudEntry.Companion.Line.Entry)
+            for (value in listOf<Any>(1, 0L, 1.0, "true", java.math.BigDecimal.ONE)) assertTrue("$key = $value", CoreKit.entryOf(base().put(key, value)) === malformed)
+            assertTrue(CoreKit.entryOf(base().put(key, true)) is CloudEntry.Companion.Line.Entry)
         }
         // The fields that are text: a number, a null or a flag is damage.
-        for (key in listOf("id", "n", "d", "m")) for (value in listOf<Any>(5, 5.5, true, JSONObject.NULL)) assertTrue("$key = $value", CloudEntry.entryOf(base().put(key, value)) === malformed)
+        for (key in listOf("id", "n", "d", "m")) for (value in listOf<Any>(5, 5.5, true, JSONObject.NULL)) assertTrue("$key = $value", CoreKit.entryOf(base().put(key, value)) === malformed)
     }
 
     @Test
     fun aMarkerVersionPastIntIsANewerOneAndNeverDamage() {
         for (v in listOf<Any>(3_000_000_000L, Long.MAX_VALUE, java.math.BigInteger("99999999999999999999"))) {
-            assertEquals("$v", Int.MAX_VALUE, CloudRepo.repoOf(JSONObject().put("gcb", v))?.version)
+            assertEquals("$v", Int.MAX_VALUE, CoreKit.repoOf(JSONObject().put("gcb", v))?.version)
         }
-        assertNull(CloudRepo.repoOf(JSONObject().put("gcb", -3_000_000_000L)))
-        assertNull(CloudRepo.repoOf(JSONObject().put("gcb", java.math.BigInteger("-99999999999999999999"))))
+        assertNull(CoreKit.repoOf(JSONObject().put("gcb", -3_000_000_000L)))
+        assertNull(CoreKit.repoOf(JSONObject().put("gcb", java.math.BigInteger("-99999999999999999999"))))
         assertEquals(Int.MAX_VALUE, CloudRepo.markerVersion("""{"gcb":99999999999999999999}""".toByteArray()))
         assertEquals("a version the strict reader cannot parse is still read from the field", 2, CloudRepo.markerVersion("\uFEFF{\"gcb\":2}".toByteArray()))
         assertEquals(1, CloudRepo.markerVersion("""{"gcb":1,"gcb":1}""".toByteArray()))
@@ -94,15 +94,15 @@ class CloudStrictnessTest {
 
     @Test
     fun aSegmentHeaderAndAMarkerWithNumbersThatAreNotWholeAreNotRead() {
-        assertEquals(2 to emptyList<Int>(), CloudEntry.header(JSONObject().put("seg", 1).put("seq", 2)))
-        assertEquals(2 to listOf(1), CloudEntry.header(JSONObject().put("seg", 1L).put("seq", 2L).put("replaces", org.json.JSONArray(listOf(1)))))
-        for (bad in listOf<Any>(2.0, 2.5, java.math.BigDecimal("2"), "2", 0, -1, 2_147_483_648L)) assertNull("seq $bad", CloudEntry.header(JSONObject().put("seg", 1).put("seq", bad)))
-        for (bad in listOf<Any>(1.0, 2, "1", true)) assertNull("seg $bad", CloudEntry.header(JSONObject().put("seg", bad).put("seq", 2)))
-        for (bad in listOf<Any>(1.5, java.math.BigDecimal.ONE, "1", 0)) assertNull("replaces $bad", CloudEntry.header(JSONObject().put("seg", 1).put("seq", 2).put("replaces", org.json.JSONArray(listOf(bad)))))
-        assertNull(CloudEntry.header(JSONObject().put("seg", 1).put("seq", 2).put("replaces", 5)))
-        assertEquals(CloudRepo.Repo(1, "x"), CloudRepo.repoOf(JSONObject().put("gcb", 1).put("check", "x")))
-        for (bad in listOf<Any>(1.0, 1.5, java.math.BigDecimal.ONE, "1", true)) assertNull("gcb $bad", CloudRepo.repoOf(JSONObject().put("gcb", bad).put("check", "x")))
-        assertNull("a check that is not text is no check", CloudRepo.repoOf(JSONObject().put("gcb", 1).put("check", 5))?.check)
+        assertEquals(2 to emptyList<Int>(), CoreKit.segmentHeader(JSONObject().put("seg", 1).put("seq", 2)))
+        assertEquals(2 to listOf(1), CoreKit.segmentHeader(JSONObject().put("seg", 1L).put("seq", 2L).put("replaces", org.json.JSONArray(listOf(1)))))
+        for (bad in listOf<Any>(2.0, 2.5, java.math.BigDecimal("2"), "2", 0, -1, 2_147_483_648L)) assertNull("seq $bad", CoreKit.segmentHeader(JSONObject().put("seg", 1).put("seq", bad)))
+        for (bad in listOf<Any>(1.0, 2, "1", true)) assertNull("seg $bad", CoreKit.segmentHeader(JSONObject().put("seg", bad).put("seq", 2)))
+        for (bad in listOf<Any>(1.5, java.math.BigDecimal.ONE, "1", 0)) assertNull("replaces $bad", CoreKit.segmentHeader(JSONObject().put("seg", 1).put("seq", 2).put("replaces", org.json.JSONArray(listOf(bad)))))
+        assertNull(CoreKit.segmentHeader(JSONObject().put("seg", 1).put("seq", 2).put("replaces", 5)))
+        assertEquals(CloudRepo.Repo(1, "x"), CoreKit.repoOf(JSONObject().put("gcb", 1).put("check", "x")))
+        for (bad in listOf<Any>(1.0, 1.5, java.math.BigDecimal.ONE, "1", true)) assertNull("gcb $bad", CoreKit.repoOf(JSONObject().put("gcb", bad).put("check", "x")))
+        assertNull("a check that is not text is no check", CoreKit.repoOf(JSONObject().put("gcb", 1).put("check", 5))?.check)
     }
 
     /**
@@ -309,13 +309,13 @@ class CloudStrictnessTest {
         plain[0] = (json.size ushr 8).toByte()
         plain[1] = json.size.toByte()
         json.copyInto(plain, 2)
-        val key = CloudFormat.metaKey(master, CloudFormat.KIND_ORIGINAL, id, header.copyOfRange(8, CloudFormat.HEADER))
+        val key = CoreKit.metaKey(master, CloudFormat.KIND_ORIGINAL, id, header.copyOfRange(8, CloudFormat.HEADER))
         return CloudFormat.gcm(Cipher.ENCRYPT_MODE, key, ByteArray(12), "gcb1/meta".toByteArray() + CloudFormat.aad(header, id)).doFinal(plain)
     }
 
     @Test
     fun aMetadataBlockWhosePaddingIsNotAllZeroIsRefused() {
-        val fresh = CloudFormat.withSalt(master, CloudFormat.KIND_ORIGINAL, id, ByteArray(16) { 9 })
+        val fresh = CoreKit.withSalt(master, CloudFormat.KIND_ORIGINAL, id, ByteArray(16) { 9 })
         val json = entry().blockJson()
         val good = CloudFormat.sealMeta(master, id, fresh.header, json)
         assertArrayEquals(json, CloudFormat.openMeta(master, id, fresh.header + good))
@@ -336,7 +336,7 @@ class CloudStrictnessTest {
     @Test
     fun aFullChunkFollowedByAnEmptyLastChunkIsNotCanonicalAndIsRefused() {
         val chunk = CloudFormat.chunkSize(CloudFormat.KIND_THUMB)
-        val fresh = CloudFormat.withSalt(master, CloudFormat.KIND_THUMB, id, ByteArray(16) { 4 })
+        val fresh = CoreKit.withSalt(master, CloudFormat.KIND_THUMB, id, ByteArray(16) { 4 })
         val aad = CloudFormat.aad(fresh.header, id)
         val data = ByteArray(chunk) { (it % 251).toByte() }
         fun seal(content: ByteArray, counter: Long, last: Boolean) = CloudFormat.gcm(Cipher.ENCRYPT_MODE, fresh.key, CloudFormat.nonce(counter, last), aad).doFinal(content)
@@ -360,7 +360,7 @@ class CloudStrictnessTest {
     fun theWholeObjectRoundTripsAcrossTheChunkBoundariesAWriterMakes() {
         val chunk = CloudFormat.chunkSize(CloudFormat.KIND_THUMB)
         for (n in listOf(0, 1, chunk - 1, chunk, chunk + 1, 2 * chunk, 2 * chunk + 5)) {
-            val fresh = CloudFormat.withSalt(master, CloudFormat.KIND_THUMB, id, ByteArray(16) { 4 })
+            val fresh = CoreKit.withSalt(master, CloudFormat.KIND_THUMB, id, ByteArray(16) { 4 })
             val out = ByteArrayOutputStream()
             val stream = SealingOutputStream(out, fresh.key.copyOf(), fresh.header, id, null, chunk, n.toLong())
             val data = ByteArray(n) { (it % 253).toByte() }
@@ -401,10 +401,10 @@ class CloudStrictnessTest {
 
     @Test
     fun aMetadataBlockWhoseJsonIsNotValidUtf8IsRefusedByTheRangedRead() {
-        val fresh = CloudFormat.withSalt(master, CloudFormat.KIND_ORIGINAL, id, ByteArray(16) { 9 })
+        val fresh = CoreKit.withSalt(master, CloudFormat.KIND_ORIGINAL, id, ByteArray(16) { 9 })
         fun readWith(json: ByteArray): ByteArray {
             val block = blockWith(fresh.header, json) { 0 }
-            return CloudRanged.read(keys, id, fresh.header + block, 0, 0) { _, _ -> RangedAnswer(206, "bytes 0-0/1", ByteArray(1)) }
+            return CoreKit.readRanged(keys, id, fresh.header + block, 0, 0) { _, _ -> RangedAnswer(206, "bytes 0-0/1", ByteArray(1)) }
         }
         val json = entry().blockJson()
         // An invalid byte inside a string of the block (the name's first letter): with a lenient decode it would read as a good entry whose name has U+FFFD in it.

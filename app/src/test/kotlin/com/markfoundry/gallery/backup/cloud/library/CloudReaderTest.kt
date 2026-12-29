@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CloudUnavailable
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.CoreKit
 import com.markfoundry.gallery.backup.cloud.S3Client
 import com.markfoundry.gallery.backup.cloud.library.CloudReader.RepoCheck
 import com.markfoundry.gallery.net.FakeS3Server.Fault
@@ -117,9 +118,9 @@ class CloudReaderTest {
         rig.server.inject(times = 2, fault = Fault.Status(503, "SlowDown")) { it.key == "repo.json" }
         rig.reader(code = code).use { r ->
             assertEquals(RepoCheck.Unreachable, r.check())
-            assertTrue("kept for Try again", code.secret.any { it != 0.toByte() })
+            assertTrue("kept for Try again", CoreKit.codeBytes(code).any { it != 0.toByte() })
             assertEquals(RepoCheck.Ok(keyObjectMissing = false), r.check())
-            assertTrue("wiped after the key object was opened", code.secret.all { it == 0.toByte() })
+            assertTrue("wiped after the key object was opened", CoreKit.codeBytes(code).all { it == 0.toByte() })
             val asked = rig.server.requests.size
             assertEquals("once a visit", RepoCheck.Ok(keyObjectMissing = false), r.check())
             assertEquals(asked, rig.server.requests.size)

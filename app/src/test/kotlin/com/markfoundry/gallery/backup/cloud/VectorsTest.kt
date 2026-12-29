@@ -127,7 +127,7 @@ class VectorsTest {
 
     /** What the app's parser says of [text]: the verdict every port must give. */
     private fun verdict(text: String): Map<String, Any?> = when (val p = CloudCode.parse(text)) {
-        is CloudCode.Parsed.Ok -> linkedMapOf("text" to text, "raw" to CloudKeys.hex(p.code.secret))
+        is CloudCode.Parsed.Ok -> linkedMapOf("text" to text, "raw" to CloudKeys.hex(CoreKit.codeBytes(p.code)))
         is CloudCode.Parsed.WrongLength -> linkedMapOf("text" to text, "why" to "length", "count" to p.characters)
         is CloudCode.Parsed.BadCharacter -> linkedMapOf("text" to text, "why" to "character", "char" to p.char.toString())
         CloudCode.Parsed.BadChecksum -> linkedMapOf("text" to text, "why" to "checksum")

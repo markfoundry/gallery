@@ -28,6 +28,7 @@ import com.markfoundry.gallery.backup.TargetFile
 import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
+import com.markfoundry.gallery.backup.cloud.HarnessKit
 import com.markfoundry.gallery.backup.cloud.SealingOutputStream
 import com.markfoundry.gallery.backup.cloud.Utf8
 import com.markfoundry.gallery.backup.cloud.library.ChunkedObject
@@ -143,7 +144,7 @@ class RestoreHarnessActivity : ComponentActivity() {
             val kind = CloudFormat.KIND_ORIGINAL
             val last = minOf(obj.chunkCount - 1, first + count - 1)
             val m = master()
-            val key = CloudFormat.objectKey(m, kind, obj.id, obj.salt)
+            val key = HarnessKit.objectKey(m, kind, obj.id, obj.salt)
             m.fill(0)
             val aad = CloudFormat.aad(obj.header, obj.id)
             for (i in first..last) {

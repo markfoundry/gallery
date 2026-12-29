@@ -32,7 +32,7 @@ object CloudSetup {
             val parsed = repo?.let(CloudRepo::parseRepo)
             // A version above ours is a newer format whatever else the file holds.
             if (repo != null && CloudRepo.isNewer(repo)) return Probe.Failed(CloudWhy.NEWER_FORMAT, IOException("a newer format"))
-            if (parsed?.check != null) return Probe.Existing(parsed.check)
+            parsed?.check?.let { return Probe.Existing(it) }
             if (repo == null && first.isEmpty()) return Probe.New
             // No usable marker (it is missing, hidden or damaged) next to a key object: a repository whose marker is to be written again, once its code opens the key object.
             // Anything else is a folder that holds files of someone's, and nothing is made there.

@@ -24,7 +24,7 @@ class CloudFormatTest {
 
     /** A whole original: header, metadata block, chunks. */
     private fun sealOriginal(data: ByteArray, meta: CloudEntry = entry().copy(size = data.size.toLong()), salt: ByteArray = ByteArray(16) { 9 }): ByteArray {
-        val fresh = CloudFormat.withSalt(master, CloudFormat.KIND_ORIGINAL, id, salt)
+        val fresh = CoreKit.withSalt(master, CloudFormat.KIND_ORIGINAL, id, salt)
         val block = CloudFormat.sealMeta(master, id, fresh.header, meta.blockJson())
         val out = ByteArrayOutputStream()
         val stream = SealingOutputStream(out, fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), data.size.toLong())
@@ -39,7 +39,7 @@ class CloudFormatTest {
     }
 
     private fun read(sealed: ByteArray, a: Long, b: Long, fetch: (Long, Long) -> RangedAnswer = honest(sealed)) =
-        CloudRanged.read(keys, id, sealed.copyOf(CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)), a, b, fetch)
+        CoreKit.readRanged(keys, id, sealed.copyOf(CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)), a, b, fetch)
 
     private fun openOriginal(bytes: ByteArray, forId: ByteArray = id, withKeys: CloudKeys = keys): ByteArray {
         val header = bytes.copyOf(CloudFormat.HEADER)
@@ -180,8 +180,8 @@ class CloudFormatTest {
         assertFalse("no lone half of a pair became a question mark", back.name.contains('?'))
         assertEquals("what is left is a whole beginning of the name", long.substring(0, back.name.length), back.name)
         assertTrue(back.name.isNotEmpty())
-        assertEquals("a cut on code points", "\uD83D\uDE00\uD83D\uDE00", CloudEntry.dropCodePoints("\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00", 2))
-        assertEquals("", CloudEntry.dropCodePoints("ab", 8))
+        assertEquals("a cut on code points", "\uD83D\uDE00\uD83D\uDE00", CoreKit.dropCodePoints("\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00", 2))
+        assertEquals("", CoreKit.dropCodePoints("ab", 8))
     }
 
     @Test

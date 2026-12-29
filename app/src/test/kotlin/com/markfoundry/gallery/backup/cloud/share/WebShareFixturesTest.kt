@@ -5,6 +5,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CoreKit
 import com.markfoundry.gallery.backup.cloud.OpeningInputStream
 import com.markfoundry.gallery.backup.cloud.SealingOutputStream
 import com.markfoundry.gallery.backup.cloud.VectorJson
@@ -126,7 +127,7 @@ class WebShareFixturesTest {
                 files["link-tier$n.txt"] = (made.link.text + "\n").toByteArray()
                 tiers["tier$n"] = linkedMapOf(
                     "tier" to n, "shareId" to shareId.hex, "s" to b64(made.link.s()), "salt" to b64(manifestSalt),
-                    "ks" to b64(CloudFormat.objectKey(made.link.s(), CloudFormat.KIND_SHARE, shareId.id32(), manifestSalt)),
+                    "ks" to b64(CoreKit.objectKey(made.link.s(), CloudFormat.KIND_SHARE, shareId.id32(), manifestSalt)),
                     "endMs" to made.endMs, "link" to made.link.text, "manifest" to b64(plain), "manifestSha256" to sha(plain),
                     "registered" to registrar.made.lastOrNull()?.takeIf { tier == ShareTier.SERVICE }?.let { linkedMapOf("exp" to it.expMs, "keys" to it.keys) },
                 )
@@ -145,7 +146,7 @@ class WebShareFixturesTest {
             "item" to linkedMapOf(
                 "id" to idHex, "name" to entry.name, "mime" to entry.mime, "size" to entry.size, "width" to 28, "height" to 28, "dt" to entry.takenMs,
                 "sha256" to sha(png), "thumbSha256" to sha(thumbPng), "salt" to b64(salt(1)), "thumbSalt" to b64(salt(2)),
-                "ko" to b64(CloudFormat.objectKey(master, CloudFormat.KIND_ORIGINAL, id, salt(1))), "kt" to b64(CloudFormat.objectKey(master, CloudFormat.KIND_THUMB, id, salt(2))),
+                "ko" to b64(CoreKit.objectKey(master, CloudFormat.KIND_ORIGINAL, id, salt(1))), "kt" to b64(CoreKit.objectKey(master, CloudFormat.KIND_THUMB, id, salt(2))),
                 "objectLength" to original.size, "thumbLength" to thumb.size,
             ),
         ) + tiers
@@ -155,7 +156,7 @@ class WebShareFixturesTest {
 
     /** A whole object of [kind] sealed with a fixed [salt] (fixtures only: the app always draws one fresh). */
     private fun seal(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray, plain: ByteArray, meta: ByteArray?): ByteArray {
-        val fresh = CloudFormat.withSalt(ikm, kind, id, salt)
+        val fresh = CoreKit.withSalt(ikm, kind, id, salt)
         val out = ByteArrayOutputStream()
         SealingOutputStream(out, fresh.key, fresh.header, id, meta, CloudFormat.chunkSize(kind), plain.size.toLong()).apply {
             write(plain)

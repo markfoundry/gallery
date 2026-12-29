@@ -4,6 +4,7 @@ import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.CoreKit
 import com.markfoundry.gallery.backup.cloud.RangedAnswer
 import com.markfoundry.gallery.backup.cloud.S3Error
 import com.markfoundry.gallery.backup.cloud.SealingOutputStream
@@ -59,7 +60,7 @@ class CloudChunksTest {
         /** An original whose chunks are sealed with the counters and flags a test chooses (a writer that broke the rules, or an attacker who moved chunks). */
         fun craft(master: ByteArray, idHex: String, chunks: List<ByteArray>, size: Long, counter: (Int) -> Long, last: (Int) -> Boolean): ByteArray {
             val id = CloudKeys.fromHex(idHex)!!
-            val fresh = CloudFormat.withSalt(master, CloudFormat.KIND_ORIGINAL, id, ByteArray(CloudFormat.SALT) { 3 })
+            val fresh = CoreKit.withSalt(master, CloudFormat.KIND_ORIGINAL, id, ByteArray(CloudFormat.SALT) { 3 })
             val out = ByteArrayOutputStream()
             out.write(fresh.header)
             out.write(CloudFormat.sealMeta(master, id, fresh.header, entry(idHex, size).blockJson()))
@@ -294,7 +295,7 @@ class CloudChunksTest {
  */
 class SyntheticOriginal(master: ByteArray, idHex: String, val size: Long) : RangeFetch {
     private val id = CloudKeys.fromHex(idHex)!!
-    private val fresh = CloudFormat.withSalt(master, CloudFormat.KIND_ORIGINAL, id, ByteArray(CloudFormat.SALT) { 7 })
+    private val fresh = CoreKit.withSalt(master, CloudFormat.KIND_ORIGINAL, id, ByteArray(CloudFormat.SALT) { 7 })
     private val head = fresh.header + CloudFormat.sealMeta(master, id, fresh.header, CloudChunksTest.entry(idHex, size).blockJson())
     private val aad = CloudFormat.aad(fresh.header, id)
     private val c = CloudChunks.CHUNK
