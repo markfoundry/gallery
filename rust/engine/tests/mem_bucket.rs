@@ -5,7 +5,7 @@ mod common;
 use gcb_core::hash::sha256_hex;
 use gcb_engine::cancel::Cancel;
 use gcb_engine::md5;
-use gcb_engine::ports::{Call, Door, Method, NetError};
+use gcb_engine::ports::{Call, Door, Header, Method, NetError};
 use gcb_engine::testkit::{Fault, MemBucket, MIN_PART};
 use std::sync::Arc;
 
@@ -26,7 +26,7 @@ fn get(key: &str) -> Call {
 
 fn ranged(key: &str, range: &str) -> Call {
     let mut c = get(key);
-    c.headers.push(("Range".to_owned(), range.to_owned()));
+    c.headers.push(Header::new("Range", range));
     c
 }
 
@@ -326,4 +326,55 @@ fn a_bucket_goes_to_a_directory_and_back() {
     bad.put("o/../k", b"x");
     assert!(common::bucket_dir::dump(&bad, &root).is_err());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn metadata_comes_back_on_head_and_get() {
+    let b = bucket();
+    let d = b.door();
+    let mut c = put("o/m", b"x");
+    c.headers.push(Header::new("X-Amz-Meta-Size", "12"));
+    d.send(c).unwrap();
+    assert_eq!(d.send(Call::new(Method::Head, Some("o/m"))).unwrap().header("x-amz-meta-size"), Some("12"));
+    assert_eq!(d.send(get("o/m")).unwrap().header("x-amz-meta-size"), Some("12"));
+}
+
+#[test]
+fn an_encrypting_bucket_answers_its_headers_and_an_etag_that_is_not_the_md5() {
+    let b = bucket();
+    b.quirks(|q| q.encryption_headers = vec![("x-amz-server-side-encryption".to_owned(), "aws:kms".to_owned())]);
+    let r = b.door().send(put("k", b"abc")).unwrap();
+    assert_eq!(r.header("x-amz-server-side-encryption"), Some("aws:kms"));
+    let tag = r.header("etag").unwrap();
+    assert_eq!(tag.len(), 34);
+    assert_ne!(tag, md5::etag(b"abc"));
+}
+
+#[test]
+fn a_key_that_is_both_an_object_and_a_folder_cannot_go_to_a_directory() {
+    let b = bucket();
+    b.put("a", b"1");
+    b.put("a/b", b"2");
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("bucket-clash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(common::bucket_dir::dump(&b, &root).is_err());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_mem_store_appends_keeps_its_room_and_can_break() {
+    use gcb_engine::ports::{PortError, Store};
+    use gcb_engine::testkit::MemStore;
+    let s = MemStore::new();
+    s.append("j".into(), b"ab".to_vec()).unwrap();
+    s.append("j".into(), b"cd".to_vec()).unwrap();
+    assert_eq!(s.read("j".into()).unwrap().unwrap(), b"abcd");
+    assert_eq!(s.read_range("j".into(), 1, 2).unwrap().unwrap(), b"bc");
+    *s.room.lock().unwrap() = Some(6);
+    assert_eq!(s.replace("k".into(), b"xyz".to_vec()), Err(PortError::Full));
+    s.replace("k".into(), b"xy".to_vec()).unwrap();
+    assert_eq!(s.free_bytes(), 0);
+    s.broken.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(matches!(s.append("j".into(), b"e".to_vec()), Err(PortError::Failed { .. })));
+    assert_eq!(s.list("j".into()).unwrap().len(), 1);
 }

@@ -185,16 +185,16 @@ impl VecLog {
 }
 
 impl Log for VecLog {
-    fn d(&self, tag: &str, message: &str) {
-        self.push("D", tag, message);
+    fn d(&self, tag: String, message: String) {
+        self.push("D", &tag, &message);
     }
 
-    fn i(&self, tag: &str, message: &str) {
-        self.push("I", tag, message);
+    fn i(&self, tag: String, message: String) {
+        self.push("I", &tag, &message);
     }
 
-    fn w(&self, tag: &str, message: &str) {
-        self.push("W", tag, message);
+    fn w(&self, tag: String, message: String) {
+        self.push("W", &tag, &message);
     }
 }
 

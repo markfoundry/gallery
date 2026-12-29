@@ -6,7 +6,7 @@
 
 use crate::cancel::Cancel;
 use crate::md5;
-use crate::ports::{Call, Door, Method, NetError, Response};
+use crate::ports::{Call, Door, Header, Method, NetError, Response};
 use gcb_core::hash::sha256_hex;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -23,7 +23,7 @@ pub struct Seen {
     /// The object key, or "" for a bucket-level call.
     pub key: String,
     pub query: Vec<(String, String)>,
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<Header>,
     pub body_len: usize,
 }
 
@@ -37,7 +37,7 @@ impl Seen {
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        self.headers.iter().find(|h| h.name.eq_ignore_ascii_case(name)).map(|h| h.value.as_str())
     }
 }
 
@@ -370,7 +370,7 @@ impl MemDoor {
     /// The `Date` every answer carries, and no error text with the answer to a HEAD.
     fn finish(&self, method: Method, mut r: Response) -> Response {
         if r.header("Date").is_none() {
-            r.headers.push(("Date".to_owned(), http_date(self.shared.now_ms.load(Ordering::SeqCst))));
+            r.headers.push(Header::new("Date", &http_date(self.shared.now_ms.load(Ordering::SeqCst))));
         }
         if method == Method::Head {
             r.error_body.clear();
@@ -385,11 +385,15 @@ fn error(code: u16, error_code: Option<&str>, headers: Vec<(String, String)>) ->
         .unwrap_or_default();
     let mut error_body = error_body;
     error_body.truncate(4096);
-    Response { status: code, headers, body: Vec::new(), error_body }
+    Response { status: code, headers: pairs(headers), body: Vec::new(), error_body }
+}
+
+fn pairs(headers: Vec<(String, String)>) -> Vec<Header> {
+    headers.into_iter().map(|(name, value)| Header { name, value }).collect()
 }
 
 fn xml(body: String) -> Response {
-    Response { status: 200, headers: vec![("Content-Type".to_owned(), "application/xml".to_owned())], body: body.into_bytes(), error_body: Vec::new() }
+    Response { status: 200, headers: vec![Header::new("Content-Type", "application/xml")], body: body.into_bytes(), error_body: Vec::new() }
 }
 
 fn escape(s: &str) -> String {
@@ -443,7 +447,7 @@ impl MemBucket {
     fn object_call(&self, state: &mut State, call: &Call, key: &str) -> Response {
         let upload_id = call.param("uploadId").map(str::to_owned);
         let meta: Vec<(String, String)> =
-            call.headers.iter().filter(|(k, _)| k.to_ascii_lowercase().starts_with("x-amz-meta-")).map(|(k, v)| (k.to_ascii_lowercase(), v.clone())).collect();
+            call.headers.iter().filter(|h| h.name.to_ascii_lowercase().starts_with("x-amz-meta-")).map(|h| (h.name.to_ascii_lowercase(), h.value.clone())).collect();
         let body = call.body.clone().unwrap_or_default();
         match (call.method, upload_id) {
             (Method::Post, None) if call.has_param("uploads") => {
@@ -502,7 +506,7 @@ impl MemBucket {
 fn write_reply(q: &Quirks, tag: String) -> Response {
     let mut headers = vec![("ETag".to_owned(), tag)];
     headers.extend(q.encryption_headers.iter().cloned());
-    Response { status: 200, headers, ..Response::default() }
+    Response { status: 200, headers: pairs(headers), ..Response::default() }
 }
 
 fn stored_body(q: &mut Quirks, mut b: Vec<u8>) -> Vec<u8> {
@@ -520,6 +524,9 @@ fn stored_body(q: &mut Quirks, mut b: Vec<u8>) -> Vec<u8> {
 }
 
 fn answered_etag(q: &mut Quirks, stored: &[u8]) -> String {
+    if !q.encryption_headers.is_empty() {
+        return format!("\"{}\"", &sha256_hex(stored)[..32]);
+    }
     if q.wrong_etags > 0 {
         q.wrong_etags -= 1;
         let mut other = stored.to_vec();
@@ -540,14 +547,14 @@ fn read(state: &State, call: &Call, key: &str) -> Response {
     let range = if state.quirks.ignores_range { None } else { call.header("range").map(str::to_owned) };
     let Some(range) = range else {
         headers.push(("Content-Length".to_owned(), len.to_string()));
-        return Response { status: 200, headers, body: if head { Vec::new() } else { o.bytes.clone() }, error_body: Vec::new() };
+        return Response { status: 200, headers: pairs(headers), body: if head { Vec::new() } else { o.bytes.clone() }, error_body: Vec::new() };
     };
     let Some((from, to)) = parse_range(&range, len) else {
-        return Response { status: 416, headers: vec![("Content-Range".to_owned(), format!("bytes */{len}"))], body: Vec::new(), error_body: error(416, Some("InvalidRange"), Vec::new()).error_body };
+        return Response { status: 416, headers: vec![Header::new("Content-Range", &format!("bytes */{len}"))], body: Vec::new(), error_body: error(416, Some("InvalidRange"), Vec::new()).error_body };
     };
     headers.push(("Content-Range".to_owned(), format!("bytes {from}-{to}/{len}")));
     headers.push(("Content-Length".to_owned(), (to + 1 - from).to_string()));
-    Response { status: 206, headers, body: if head { Vec::new() } else { o.bytes[from..=to].to_vec() }, error_body: Vec::new() }
+    Response { status: 206, headers: pairs(headers), body: if head { Vec::new() } else { o.bytes[from..=to].to_vec() }, error_body: Vec::new() }
 }
 
 /// `bytes=a-b`, `bytes=a-` or `bytes=-n` against an object of `len` bytes: the inclusive range served, `None` for 416.

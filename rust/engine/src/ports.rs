@@ -7,14 +7,32 @@ use std::sync::Arc;
 
 // ------------------------------------------------------------------------------------------------------------ the bucket
 
+/// One HTTP header (UniFFI has no tuples). Names compare without case.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Header {
+    pub name: String,
+    pub value: String,
+}
+
+impl Header {
+    pub fn new(name: &str, value: &str) -> Header {
+        Header { name: name.to_owned(), value: value.to_owned() }
+    }
+}
+
+fn find<'a>(headers: &'a [Header], name: &str) -> Option<&'a str> {
+    headers.iter().find(|h| h.name.eq_ignore_ascii_case(name)).map(|h| h.value.as_str())
+}
+
 /// One call to a bucket: bucket level when `key` is `None`. Query values are plain (not percent-encoded): the signer
 /// encodes them. `payload_sha256` is the hex SHA-256 of `body` (of nothing when there is none).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     pub method: Method,
     pub key: Option<String>,
+    /// Engine-internal (a `Call` never crosses UniFFI), so plain pairs.
     pub query: Vec<(String, String)>,
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<Header>,
     /// Whole, so a retry can send it again (a part is at most a few MiB, `UploadSlots` budgets them).
     pub body: Option<Vec<u8>>,
     pub payload_sha256: String,
@@ -51,7 +69,7 @@ impl Call {
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        find(&self.headers, name)
     }
 
     pub fn param(&self, name: &str) -> Option<&str> {
@@ -67,19 +85,19 @@ impl Call {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Response {
     pub status: u16,
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<Header>,
     pub body: Vec<u8>,
     pub error_body: Vec<u8>,
 }
 
 impl Response {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+        find(&self.headers, name)
     }
 
     pub fn has_header_starting_with(&self, prefix: &str) -> bool {
         let p = prefix.to_ascii_lowercase();
-        self.headers.iter().any(|(k, _)| k.to_ascii_lowercase().starts_with(&p))
+        self.headers.iter().any(|h| h.name.to_ascii_lowercase().starts_with(&p))
     }
 }
 
@@ -144,7 +162,7 @@ pub trait Door: Send + Sync {
 pub struct HttpRequest {
     pub method: Method,
     pub url: String,
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<Header>,
     pub body: Option<Vec<u8>>,
 }
 
@@ -190,18 +208,18 @@ pub trait Rng: Send + Sync {
 
 /// Where log lines go (Kotlin `CoreLog`): ids, counts and kinds, never a key, a path, a name or where the bucket is.
 pub trait Log: Send + Sync {
-    fn d(&self, tag: &str, message: &str);
-    fn i(&self, tag: &str, message: &str);
-    fn w(&self, tag: &str, message: &str);
+    fn d(&self, tag: String, message: String);
+    fn i(&self, tag: String, message: String);
+    fn w(&self, tag: String, message: String);
 }
 
 /// A log that writes nothing.
 pub struct NoLog;
 
 impl Log for NoLog {
-    fn d(&self, _: &str, _: &str) {}
-    fn i(&self, _: &str, _: &str) {}
-    fn w(&self, _: &str, _: &str) {}
+    fn d(&self, _: String, _: String) {}
+    fn i(&self, _: String, _: String) {}
+    fn w(&self, _: String, _: String) {}
 }
 
 /// Why a host port failed, without a word of what it was working on.
