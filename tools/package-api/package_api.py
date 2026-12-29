@@ -9,9 +9,13 @@ Standard library only, no network, nothing written but the page.
     python3 -I -B tools/package-api/package_api.py            # print the page
     python3 -I -B tools/package-api/package_api.py --write    # write docs/PACKAGE_API.md
     python3 -I -B tools/package-api/package_api.py --check    # exit 1 when docs/PACKAGE_API.md is not what the sources say
+
+`--check` names the rows that differ. The package's own suite runs it (`PackageApiListTest` in `:cloudcore`), so a declaration a host
+may call cannot appear, go or change shape without the page changing in the same commit.
 """
 
 import argparse
+import difflib
 import re
 import sys
 from dataclasses import dataclass
@@ -344,6 +348,12 @@ def page(decls):
     return "\n".join(out) + "\n"
 
 
+def changed(old, new, limit=40):
+    """The rows [new] has and [old] lacks (`+`) and the other way round (`-`), at most [limit] of them: what a stale page says wrongly."""
+    rows = [r for r in difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0) if r[:1] in "+-" and not r.startswith(("+++", "---"))]
+    return rows[:limit] + ([f"... and {len(rows) - limit} more"] if len(rows) > limit else [])
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     mode = ap.add_mutually_exclusive_group()
@@ -356,8 +366,11 @@ def main(argv):
         target.write_text(text, encoding="utf-8")
         print(f"package_api: wrote {PAGE}")
     elif args.check:
-        if not target.is_file() or target.read_text(encoding="utf-8") != text:
+        old = target.read_text(encoding="utf-8") if target.is_file() else ""
+        if old != text:
             print(f"package_api: {PAGE} is out of date: run with --write", file=sys.stderr)
+            for row in changed(old, text):
+                print(row, file=sys.stderr)
             return 1
         print(f"package_api: {PAGE} is current")
     else:
