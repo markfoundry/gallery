@@ -56,13 +56,37 @@ list, delete first, commit; then multipart), `bucket/gateway.rs`, `bucket/repo_c
 | backup/cloud/CloudSetup.kt | 158 | `setup/cloud_setup.rs` | `container::seal_key_object` |
 | backup/cloud/CloudSecrets.kt, SecretWrap.kt | 106 | `setup/secrets.rs`, `ports.rs` (done) | |
 | backup/cloud/CloudCode.kt, CloudCrypto.kt, vault/RecoveryCode.kt | 307 | `setup/code.rs` | `code`, `keys` |
-| backup/cloud/CloudEntry.kt, Fingerprint.kt | 358 | `entry.rs` (struct done, codec todo) | `index::parse_line` |
+| backup/cloud/CloudEntry.kt, Fingerprint.kt | 358 | `entry.rs` | `index::parse_line` |
 | backup/cloud/Repository.kt, Host.kt, RepoFiles.kt, LibraryHost.kt | 439 | `repository.rs`, `library/visit.rs` (`LibraryHost`) | |
 | backup/cloud/LibraryCaches.kt, library/CachePolicy.kt, ChunkCache.kt, SealedStore.kt | 881 | `setup/caches.rs` | `container` |
 | backup/cloud/CoreLog.kt | 22 | `ports.rs` (done) | |
 
 Port order: `entry.rs` codec (S3 and S4 wait on it), `setup/code.rs`, `setup/secrets.rs`, `setup/cloud_setup.rs`,
 `setup/bucket_setup.rs`, `repository.rs` (destination, cannot_start, stamp, reader), `setup/caches.rs`.
+
+As landed (feat/rust-s2):
+
+- Entry lines, `repo.json` and the secrets plaintext are written as Android's org.json is taken to spell them (the iPhone port's
+  `JsonWriter` rule): keys in the order put, no spaces, `/` as `\/`, the short escapes, `\u00xx` (lower-case hex) for other
+  control characters and for U+2028/U+2029. That rule is not confirmed against a phone's bytes; readers take either spelling.
+  `repo.json` matches the Kotlin-written `vectors/repo` byte for byte.
+- `CloudEntry` carries `width`/`height` as `i32` (Kotlin `Int`) and `rebuilt`; `entry::merge` leaves rebuilt entries out unless
+  every entry of an id is rebuilt.
+- `entry::repo` is Kotlin's `CloudRepo`: `unwrap_master` opens a key of zeros, as Kotlin does; callers ask `usable`.
+- Setup follows Kotlin's steps: `probe`, `new_keys`, `create(keys, live)`, `open(&CloudCode)`, `write_marker`, `held_before`, `keep`.
+- `Repository::ready() -> Result<Ready { to, saved, stamp }, CloudWhy>` is the head of every keyed call (why_not, load, stamp).
+  `reader(link, cancel)` opens the session's first door at once; the caller's `cancel` ends every call of the session but holds
+  each door weakly, and does not close the reader (`close()` does; Kotlin closes with the scope's `Job`).
+- `forget_local` empties the restore queue through S5's `restore::job::forget_queue` before the library caches go.
+- `BackupParts` carries the worker's `Control` and `RunNotes` for S3's `back_up`.
+
+Not ported (S2):
+
+- `SealedStore`'s per-object reads, writes and leases (and `SealedStoreTest`, `SavedCopiesTest`): `Store` has no write at an offset.
+  `LibraryCaches` counts, sweeps and clears the saved copies at index level only.
+- `RepositoryLibraryTest`, and `RepositoryTest`'s run cases (S3's `back_up`).
+- `vault/RecoveryCode.kt` (Vault only); `CloudCrypto`'s GCM (S3, S5) and HKDF (inside `gcb_core`).
+- A Kotlin read of a Rust-written bucket: needs gradle.
 
 ### S3, the backup engine
 
@@ -98,6 +122,45 @@ Port order: `plan.rs`, `slots.rs`, `state.rs`, `journal.rs`, `content_ids.rs`, `
 
 Port order: `segments.rs`, `index.rs`, `merge.rs`, `rows.rs`, `thumbs.rs`, `chunks.rs`, `originals.rs`, `reader.rs`, `visit.rs`.
 
+As landed (feat/rust-s4):
+
+- `library::chunks::ChunkError` is a flat enum (`Damaged`, `Missing`, `NoRoom { need_bytes }`, `Offline`, `NeedsMetered`,
+  `Unreachable`, `BadAnswers`, `Refused(CloudWhy)`, `Closed`); `error.rs` is unchanged. A 416 from S1's client is `Damaged`, as
+  in Kotlin.
+- Every bucket read goes through `library::reader::ObjectReads` (`list_page`, `get_limited`, `get_ranged`: Kotlin's
+  `BucketReads`), implemented by S1's `S3Client`. `MakeReads` makes a client on a door of its own for each part that needs one (a
+  video, a thumbnail strip), cancelled with that client's `Cancel`.
+- `CloudReader::new(ReaderParts { make, master, code, stamp, target_id, link, lost_ids, log })`, built by S2's
+  `Repository::reader`. `check()` reads `repo.json` (4,096 bytes at most; a marker newer than format 1 is `NewerFormat`), then `k`;
+  a missing `k` is `Ok { key_object_missing: true }`. The code is wiped once the answer is final, and `close()` never waits for a
+  key in use.
+- `LibraryIndex::visit(allow_metered, progress, partial) -> Visit` keeps Kotlin's listing guards (1,000 a page, 10,000 segments,
+  20,000 listed, 1,000 pages, a 1,024-byte token, a token seen before ends the listing), 4 fetch lanes, and up to 64 MB of
+  segments in memory when the phone is too full to keep them.
+- `LibraryRows` is packed (Kotlin `PackedRows`): columns behind one `Arc` and a flags column, read by row number (`id(i)`,
+  `size_bytes(i)`, `is_video(i)`, `on_phone(i)`) and `index_of(id) -> i64` (-1 when absent). It holds no `Vec<LibraryRow>`.
+- The saved list keeps Kotlin's names and bytes under `Host.keep`: `cloud-library/x/<name>`, `cloud-library/list.json` (Android's
+  field order), and `cloud-library/stamp`. A phone that updates keeps its saved list.
+- `LibraryVisit::with_parts(parts, clock, log)` takes the `LibraryParts` trait (Kotlin's internal `libraryParts`), so its tests
+  run over fakes. `LibraryVisit::new(repo, host)` builds the package's parts over `Repository`, `ThumbStore` and `CloudOriginals`.
+- Test reads: `testkit::s4::mem_reads` is S1's client on a MemBucket door with `TRIES` (2) tries. A fault meant to fail one read
+  is injected `TRIES` times.
+
+Not ported (S4):
+
+- Phone marks: `PhoneMarks` (`is_here_cheaply`, `place`) waits for S5's `LocalMatch`. Until then, the package's parts return
+  none, so no row says it is on this phone.
+- `LazyVideo` (a video that outlives its session) and the share half of `LibraryVisit` (`ShareMaker`, which is S5's share).
+- Reads through S2's `SealedStore`: saved copies, kept heads, `headAgain` and `HeadMayBeOld`. Also `onPhone` for thumbnails
+  and originals.
+- Interrupting the player's thread: Rust threads cannot be interrupted, so the host closes the handle instead.
+- The 4 GiB synthetic-object tests: no out-of-order chunk sealer is in the test crate. Two swapped chunks and the window
+  arithmetic past 2^32 stand in.
+- The MemBucket quirks `listEmptyForever` and `onRequest`: the tests that used them use an injected 404 or an `ObjectReads`
+  wrapper instead.
+- The package's parts (`LibraryVisit::new`) have no test of their own: they need `PhoneSide` and `Ledger` fakes, and S5 is
+  changing `PhoneSide`.
+
 ### S5, restore and share
 
 | Kotlin | Lines | Rust |
@@ -115,6 +178,41 @@ Port order: `segments.rs`, `index.rs`, `merge.rs`, `rows.rs`, `thumbs.rs`, `chun
 
 Port order: `restore/queue.rs`, `restore/local_match.rs`, `restore/engine.rs`, `restore/job.rs`, then `share/list.rs`,
 `share/creator.rs`, `share/registrar.rs`, `share/links.rs`.
+
+As landed (feat/rust-s5):
+
+- Restore engine and its adapters:
+  - `RestoreEngine` takes S5's own traits (`BucketReader`, `RestoreList`, `LedgerSide`, `Running`), so it is tested over plain
+    fakes.
+  - `restore/bucket.rs` adapts S4's reader: `ChunkBucket` (over `chunks::head` and `chunks::window`), `RestoreList` for
+    `LibraryRestoreList`, and `session_of`.
+  - `RestoreJob::open` and `run` open their own session through `Repository::reader`.
+- The queue file:
+  - `cloud-restore.json` is written as Android's org.json writes it (`share/org_json.rs`: insertion order, `/` as `\/`, no
+    U+2028/U+2029 escape) and is read in any key order.
+  - One lock per file (`Store::locate`) is shared by every queue object.
+- The backup flag:
+  - `restore::engine::process_running()` is S3's `BackupRunning`, one per process.
+  - A backup run must enter it for its length.
+  - In the tests a kill is a caught panic, and the engine leaves the flag on drop.
+- Differences from Kotlin:
+  - A ledger write error other than `Full` ends the run as `PausedSystem`; Kotlin threw.
+  - `RestoreJob::check` takes plain bools.
+- Share:
+  - The creator reads through `share::creator::ShareBucket`.
+  - `ShareDoors::open(host)` gives the host's `Transport`, and `share::gateway::ShareGateway` adds the consent, the claim and
+    the policy.
+  - The owner token is named "claim" everywhere.
+
+Not ported (S5):
+
+- The `ShareBucket` adapter, and so link making end to end:
+  - Kotlin makes links in `LibraryVisit.make` with `ShareTools` from `Repository.reader`; neither exists in Rust yet (S4, S2).
+  - The creator's per-run `Cancel` must end a reads client of its own, and `Cancel::watch` takes only Doors.
+- `RestoreThenBackupTest` and `DuplicateOnThisPhoneTest`: they need S3's backup over the same fake phone.
+- `LibraryRestoreListTest`: S4's list.
+- The ledger-read failure cases of `PhoneCopiesTest`: `Ledger::records` cannot fail.
+- The gateway's 30 s deadline and the JDK socket tests: the socket is the host's.
 
 ## 3. Ports (`ports.rs`)
 
@@ -306,6 +404,8 @@ tests, so a backup written by one is read by the other in both directions.
 
 ## 10. Known rough edges for the streams
 
-- `library::chunks::ChunkError` is a struct; UniFFI errors are enums, so S4 turns it into one before the ffi step.
-- `Cancel` keeps the doors it watches until it is cancelled or dropped; a long library visit may want `Weak` doors (S4's call).
+- `library::chunks::ChunkError` is a flat enum (S4, section 2), ready for UniFFI.
+- `Cancel` keeps the doors it watches until it is cancelled or dropped. S4 kept strong doors: each client of a library session
+  has a `Cancel` of its own, and the session lets go of a cancelled one at its next `new_reads`. The caller's `Cancel` that
+  `Repository::reader` takes watches each door through a weak handle (S2), so a client let go of frees its door.
 - The UniFFI fit of the ports is checked by inspection, not yet compiled through `uniffi` (the ffi step).

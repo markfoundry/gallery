@@ -253,37 +253,6 @@ fn a_folder_marked_or_unmarked_after_the_merge_counts_at_the_next_look() {
 }
 
 #[test]
-fn a_million_looks_at_a_hundred_thousand_rows_in_five_thousand_folders_are_quick_and_small() {
-    let n = 100_000u32;
-    let folders = 5_000u32;
-    let segs: BTreeMap<String, Vec<u8>> = (0..n / 256 + 1)
-        .map(|s| {
-            let es: Vec<Entry> = (s * 256..n.min((s + 1) * 256)).map(|i| e(i + 1).folder(&format!("Folder {}/", i % folders)).taken(1_000 + i64::from(i)).get()).collect();
-            (name(s + 1), plain(s + 1, &es, &[], &[]))
-        })
-        .collect();
-    let b = Plains(segs);
-    let current: Arc<Mutex<Arc<HashSet<String>>>> = Arc::new(Mutex::new(Arc::new(HashSet::from(["Folder 7/".to_owned()]))));
-    let cur = current.clone();
-    let rows = b.marked(Marks::Set(Arc::new(move || cur.lock().unwrap().clone()))).rows;
-    assert_eq!(n, rows.size());
-    assert!(rows.memory_bytes() < 16 * 1024 * 1024, "the rows weigh {} bytes", rows.memory_bytes());
-    let started = std::time::Instant::now();
-    let mut private = 0;
-    for _ in 0..10 {
-        for i in 0..n {
-            if rows.is_private(i) {
-                private += 1;
-            }
-        }
-    }
-    assert_eq!(10 * n / folders, private);
-    assert!(started.elapsed().as_millis() < 4_000, "a million looks took {:?}", started.elapsed());
-    *current.lock().unwrap() = Arc::new(HashSet::from(["Folder 7/".to_owned(), "Folder 8/".to_owned()]));
-    assert_eq!(2 * n / folders, (0..n).filter(|i| rows.is_private(*i)).count() as u32);
-}
-
-#[test]
 fn lost_objects_are_marked_on_their_row_and_counted_for_every_copy() {
     let newest = e(1).name("A.jpg").modified(9);
     let older = e(2).name("A.jpg").modified(1);

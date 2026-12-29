@@ -1,6 +1,6 @@
 //! Stream S4's own fakes and helpers (only S4 edits this file): entries and segments made as a backup run makes them
-//! (Kotlin `LibraryKit`), sealed with `gcb_core` and put in a `MemBucket` (Kotlin `LibraryBucket`), and `MemReads`, the
-//! library's bucket reads over a `MemDoor` until S1's client lands.
+//! (Kotlin `LibraryKit`), sealed with `gcb_core` and put in a `MemBucket` (Kotlin `LibraryBucket`), and the library's
+//! bucket reads over S1's client on a `MemDoor`.
 
 use gcb_core::index::Entry;
 use std::fmt::Write as _;
@@ -82,120 +82,26 @@ pub fn plain(seq: u32, entries: &[Entry], replaces: &[u32], extra: &[&str]) -> V
 
 // ------------------------------------------------------------------------------------------------------------ the bucket
 
-use crate::bucket::client::Listed;
+use crate::bucket::client::S3Client;
 use crate::cancel::Cancel;
-use crate::error::{CloudError, CloudWhy};
-use crate::library::reader::{MakeReads, ObjectReads, Page, RangedAnswer};
-use crate::ports::{Call, Door, Header, Method, NetError, Response};
-use crate::testkit::{MemBucket, MemDoor};
+use crate::library::reader::{MakeReads, ObjectReads};
+use crate::ports::{Method, NoLog};
+use crate::testkit::{ManualClock, MemBucket};
 use std::sync::Arc;
 
-/// The library's reads over a `MemDoor`, one try each, with the error map a screen needs (S1's `S3Client` replaces it once it
-/// lands): so MemBucket's request counts, faults and quirks apply as they will to the real client.
-pub struct MemReads {
-    pub door: Arc<MemDoor>,
-    pub prefix: String,
-}
+/// How many times the test reads ask before giving up: a fault meant to fail one read is injected this many times.
+pub const TRIES: usize = 2;
 
-impl MemReads {
-    pub fn new(bucket: &MemBucket, prefix: &str, cancel: &Cancel) -> MemReads {
-        let door = bucket.door();
-        cancel.watch(door.clone());
-        MemReads { door, prefix: prefix.to_owned() }
-    }
-
-    fn send(&self, call: Call) -> Result<Response, CloudError> {
-        match self.door.send(call) {
-            Ok(r) => Ok(r),
-            Err(NetError::Stopped) => Err(CloudError::Stopped),
-            Err(NetError::ConsentRequired) => Err(CloudError::Unavailable(CloudWhy::NotAllowed)),
-            Err(e) => Err(CloudError::Transient(e)),
-        }
-    }
-
-    fn get(&self, key: &str, range: Option<(u64, u64)>) -> Result<Response, CloudError> {
-        let mut call = Call::new(Method::Get, Some(&format!("{}{key}", self.prefix)));
-        if let Some((a, b)) = range {
-            call.headers.push(Header::new("Range", &format!("bytes={a}-{b}")));
-        }
-        self.send(call)
-    }
-}
-
-/// What an error answer is (a small part of S1's error map).
-fn failure(r: &Response) -> CloudError {
-    let text = String::from_utf8_lossy(&r.error_body);
-    match r.status {
-        404 if text.contains("NoSuchBucket") => CloudError::Unavailable(CloudWhy::NoBucket),
-        404 => CloudError::Missing,
-        403 if text.contains("RequestTimeTooSkewed") => CloudError::Unavailable(CloudWhy::Clock),
-        401 | 403 => CloudError::Unavailable(CloudWhy::WrongKey),
-        code => CloudError::Transient(NetError::HttpStatus { code }),
-    }
-}
-
-fn tag<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
-    let open = format!("<{name}>");
-    let at = xml.find(&open)? + open.len();
-    xml[at..].find(&format!("</{name}>")).map(|end| &xml[at..at + end])
-}
-
-fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
-}
-
-impl ObjectReads for MemReads {
-    fn list_page(&self, prefix: &str, max_keys: u32, token: Option<&str>) -> Result<Page, CloudError> {
-        let mut call = Call::new(Method::Get, None);
-        call.query = vec![("list-type".to_owned(), "2".to_owned()), ("max-keys".to_owned(), max_keys.to_string()), ("prefix".to_owned(), format!("{}{prefix}", self.prefix))];
-        if let Some(t) = token {
-            call.query.push(("continuation-token".to_owned(), t.to_owned()));
-        }
-        let r = self.send(call)?;
-        if r.status != 200 {
-            return Err(failure(&r));
-        }
-        let xml = String::from_utf8_lossy(&r.body).into_owned();
-        let mut objects = Vec::new();
-        for part in xml.split("<Contents>").skip(1) {
-            let key = unescape(tag(part, "Key").unwrap_or_default());
-            let size = tag(part, "Size").and_then(|s| s.parse().ok()).ok_or(CloudError::BadAnswer("a listing without a size"))?;
-            objects.push(Listed { key: key.strip_prefix(&self.prefix).unwrap_or(&key).to_owned(), size });
-        }
-        let next = tag(&xml, "NextContinuationToken").map(unescape);
-        Ok(Page { objects, next })
-    }
-
-    fn get_limited(&self, key: &str, limit: u64) -> Result<Option<Vec<u8>>, CloudError> {
-        let r = self.get(key, None)?;
-        match r.status {
-            200 if r.body.len() as u64 > limit => Err(CloudError::TooLarge),
-            200 => Ok(Some(r.body)),
-            _ => match failure(&r) {
-                CloudError::Missing => Ok(None),
-                e => Err(e),
-            },
-        }
-    }
-
-    fn get_ranged(&self, key: &str, from: u64, to_inclusive: u64) -> Result<RangedAnswer, CloudError> {
-        let r = self.get(key, Some((from, to_inclusive)))?;
-        match r.status {
-            200 | 206 => Ok(RangedAnswer {
-                status: r.status,
-                content_range: r.header("Content-Range").map(str::to_owned),
-                bytes: if r.status == 206 { r.body } else { Vec::new() },
-            }),
-            416 => Ok(RangedAnswer { status: 416, content_range: r.header("Content-Range").map(str::to_owned), bytes: Vec::new() }),
-            _ => Err(failure(&r)),
-        }
-    }
-}
-
-/// A `MakeReads` over `bucket`: a new door per client, cancelled with the client's `Cancel`.
+/// A `MakeReads` over `bucket`: S1's client on a door of its own, with a screen's two tries and a clock that waits for
+/// nothing, its door cancelled with the client's `Cancel` (as `Repository::reader` makes them).
 pub fn mem_reads(bucket: &MemBucket, prefix: &str) -> MakeReads {
     let (bucket, prefix) = (bucket.clone(), prefix.to_owned());
-    Arc::new(move |cancel: Arc<Cancel>| Arc::new(MemReads::new(&bucket, &prefix, &cancel)) as Arc<dyn ObjectReads>)
+    let clock = Arc::new(ManualClock::new(bucket.now_ms()));
+    Arc::new(move |cancel: Arc<Cancel>| {
+        let door = bucket.door();
+        cancel.watch(door.clone());
+        Arc::new(S3Client::new(door, &prefix, clock.clone(), Arc::new(NoLog), cancel).with_tries(TRIES as u32)) as Arc<dyn ObjectReads>
+    })
 }
 
 // ------------------------------------------------------------------------------------------------------------ the rig
