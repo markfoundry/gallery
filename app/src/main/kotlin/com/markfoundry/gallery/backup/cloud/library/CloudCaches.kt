@@ -47,16 +47,17 @@ object CloudCaches {
     /**
      * What a killed process left open goes, and every saved copy past its time (the package's `Repository.sweepOpen`), on a thread of its own: at app
      * start, and when the app comes back to the front (a process that lives for days would otherwise keep a copy past its day until the next library
-     * visit). One at a time: a call while one runs does nothing more. Returns at once.
+     * visit). One at a time: a call while one runs does nothing more. Returns at once: the phone's repository is made on that thread too (its
+     * folders are looked up there, not on the main thread).
      */
     fun sweepNow(context: Context) {
-        val repository = CloudSession.phoneRepository(context)
-        val cap = cap(context)
+        val app = context.applicationContext
+        val cap = cap(app)
         if (!sweeping.compareAndSet(false, true)) return
         sweepsStarted.incrementAndGet()
         background("cloud-cache-sweep") {
             try {
-                repository.sweepOpen(cap)
+                CloudSession.phoneRepository(app).sweepOpen(cap)
             } finally {
                 sweeping.set(false)
             }

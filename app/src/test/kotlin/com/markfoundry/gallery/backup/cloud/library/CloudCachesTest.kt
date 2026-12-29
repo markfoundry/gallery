@@ -96,9 +96,11 @@ class CloudCachesTest {
         val sweep = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/library/CloudCaches.kt" }.second)
         assertTrue(sweep.contains("background(\"cloud-cache-sweep\") {"))
         assertTrue(sweep.contains("Thread(work, name)"))
-        // What it sweeps is the package's (RepositoryLibraryTest), over the phone's repository and its cache folder.
-        assertEquals(1, Regex(Regex.escape("repository.sweepOpen(cap)")).findAll(sweep).count())
-        assertEquals(1, Regex(Regex.escape("val repository = CloudSession.phoneRepository(context)")).findAll(sweep).count())
+        // What it sweeps is the package's (RepositoryLibraryTest), over the phone's repository and its cache folder, made on the sweep's thread.
+        val sweepNow = sweep.substring(sweep.indexOf("fun sweepNow("), sweep.indexOf("private val sweeping"))
+        val onItsThread = sweepNow.substring(sweepNow.indexOf("background(\"cloud-cache-sweep\") {"))
+        assertEquals(1, Regex(Regex.escape("CloudSession.phoneRepository(app).sweepOpen(cap)")).findAll(onItsThread).count())
+        assertEquals("the repository is made only there", 1, Regex(Regex.escape("phoneRepository(")).findAll(sweepNow).count())
     }
 
     @Test
@@ -176,6 +178,8 @@ class CloudCachesTest {
             // Every store reads the cap again at each write and sweep (a value taken once would keep the old one).
             val code = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/library/CloudCaches.kt" }.second)
             assertTrue(code.contains("return { capBytes(app) }"))
+            // The counts of the Back up page and Settings are the package's (RepositoryLibraryTest) under this cap, read again (it sees 1 match).
+            assertEquals(1, Regex(Regex.escape("CloudSession.phoneRepository(context).savedCopies(cap(context))")).findAll(code).count())
         } finally {
             config.update { it.copy(savedCapBytes = before) }
         }
