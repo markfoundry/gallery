@@ -13,6 +13,9 @@ Exit codes: 0 pass, 1 a gate failed, 2 refused or bad input, 3 a commit was reje
 `<tested>` is the trunk commit that passed the full suite. Scratch files go in the worktree's `tmp/split/`.
 
 1. Gate G again (plan v2 section 3.3). The tag `split-premove` exists and `tools/split/path-map.tsv` holds every move.
+   `tools/split/` is itself in `<tested>`, so either a manifest row covers `tools/split/**` (the manifest too, if it is
+   committed) or `<tested>` no longer holds the folder. Keep the manifest either committed in `<tested>` or never
+   committed, so coverage and the proof read the same tree.
 2. Export from the commit, never from the folder (the folder holds `local.properties`, `tmp/`, `build/`):
 
    ```sh
@@ -60,7 +63,7 @@ a folder that is not empty, so delete a half-built repo by its exact path before
 | `prescan` | Both gitleaks scans of the export (the hook's config, then the default rules) report zero findings, with the scanner run from inside the export so paths read as they will in the new repo. No `.gitleaksignore`, `.gitleaks.toml` or path containing `gitleaks.toml`, and no inline allow marker | A clean export cannot trip the hook later, and nothing is passed by an allow-list (plan v2 5.2) |
 | `dates` | Every row has a date: `git log -1 --format=%aI <ref> -- <old globs>`, or its fixed date. With `--export` and `--path-map`: each moved file's old path is inside its own row's old globs, and no row's old globs reach a file of another row | Dates come from the area's last real work before the moves (plan v2 8.1) |
 | `build` | Every row commits. It refuses to start on: unresolved or backwards dates, a folder that is not empty, an identity in the environment that is not the old repo's, a `git config user.email` in the new repo (or in the submodule checkout) that is not the old repo's, the hook not on. Before each commit it checks that the staged set is exactly the row's files and runs the hook's own scan on it; after each commit it checks the identity, the dates and a clean folder | The hook stays silent on every commit, and a commit says only what the row says (plan v2 5.2, 8.2) |
-| `prove` | The new `HEAD^{tree}` equals the tree hashed from the export (for the app: plus the gitlink at the package head and the expected `.gitmodules`), and with `--old-repo` the export equals the tested commit. One `%an %ae %cn %ce` line. Every subject keeps the message rules, and no message names a tool, a co-author or a generator, or holds a dash that is not a hyphen. Nothing on the untracked list is tracked. Both gitleaks scans over every commit report zero findings | The pushed history holds exactly the tested files and nothing else (plan v1 4.5, v2 6.3, 7) |
+| `prove` | The new `HEAD^{tree}` equals the tree hashed from the export (for the app: plus the gitlink at the package head and the expected `.gitmodules`), and the export equals the tested commit (`--old-repo` and `--ref` are required). One `%an %ae %cn %ce` line. Every subject keeps the message rules, and no message names a tool, a co-author or a generator, or holds a dash that is not a hyphen. Nothing on the untracked list is tracked. Both gitleaks scans over every commit report zero findings | The pushed history holds exactly the tested files and nothing else (plan v1 4.5, v2 6.3, 7) |
 
 The untracked list: anything under a `tmp`, `.build`, `.swiftpm`, `node_modules`, `dist` or `target` folder; any
 `local.properties`, `keystore.properties`, `*.jks`, `*.keystore`, `*.p12`, `*.pfx`, `*.env`; any `.work.*` path.

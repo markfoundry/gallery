@@ -734,7 +734,7 @@ def objects_dir(repo):
     return out(git(["rev-parse", "--path-format=absolute", "--git-path", "objects"], cwd=repo))
 
 
-def prove(m, export, repos, identity_repo, old_repo=None, ref=None):
+def prove(m, export, repos, identity_repo, old_repo, ref):
     name, email = identity(identity_repo)
     tree, problems = coverage(m, export)
     if problems:
@@ -748,9 +748,8 @@ def prove(m, export, repos, identity_repo, old_repo=None, ref=None):
     unknown = [r for r in dirs if r not in m.repos()]
     if unknown:
         raise Fail(2, "not in the manifest: " + ", ".join(unknown))
-    failures = []
-    if old_repo:
-        failures += prove_export(export, tree, old_repo, ref)
+    # The export must be the tested commit itself, so an edit after `git archive` cannot pass.
+    failures = prove_export(export, tree, old_repo, ref)
     for repo, where in dirs.items():
         say(f"prove: {repo} at {where}")
         failures += [f"{repo}: {p}" for p in prove_repo(m, export, tree, repo, where, dirs, name, email)]
@@ -854,8 +853,8 @@ def main(argv=None):
     p.add_argument("--manifest", required=True)
     p.add_argument("--repos", required=True, nargs="+", metavar="[NAME=]DIR")
     p.add_argument("--identity-repo", default=IDENTITY_REPO)
-    p.add_argument("--old-repo")
-    p.add_argument("--ref")
+    p.add_argument("--old-repo", required=True)
+    p.add_argument("--ref", required=True, help="the tested commit the export came from")
     a = ap.parse_args(argv)
     try:
         run(a)
@@ -894,8 +893,6 @@ def run(a):
     elif a.cmd == "build":
         build(m, a.export, a.repo, a.dest, a.identity_repo)
     elif a.cmd == "prove":
-        if (a.old_repo is None) != (a.ref is None):
-            raise Fail(2, "give --old-repo and --ref together")
         prove(m, a.export, a.repos, a.identity_repo, a.old_repo, a.ref)
 
 

@@ -499,7 +499,14 @@ class Built(unittest.TestCase):
 
     def prove(self, *extra, export=None, repos=None):
         return tool("prove", "--export", export or FX.export, "--manifest", self.resolved, "--repos",
-                    *(repos or (self.pkg, self.app)), "--identity-repo", FX.old, *extra)
+                    *(repos or (self.pkg, self.app)), "--identity-repo", FX.old, "--old-repo", FX.old,
+                    "--ref", "HEAD", *extra)
+
+    def test_prove_needs_the_tested_commit(self):
+        code, text = tool("prove", "--export", FX.export, "--manifest", self.resolved, "--repos", self.pkg,
+                          "--identity-repo", FX.old)
+        self.assertEqual(code, 2)
+        self.assertIn("--old-repo", text)
 
     def test_builds_pass_and_the_hook_stays_silent(self):
         for code, text in self.logs:
@@ -546,7 +553,7 @@ class Built(unittest.TestCase):
         self.assertEqual(email, EMAIL)
 
     def test_prove_passes(self):
-        code, text = self.prove("--old-repo", FX.old, "--ref", "HEAD")
+        code, text = self.prove()
         self.assertEqual(code, 0, text)
         self.assertIn("export equals HEAD: yes", text)
         self.assertIn("tree from the commit equals the export plus the gitlink: yes", text)
@@ -556,7 +563,7 @@ class Built(unittest.TestCase):
     def test_a_changed_file_fails_the_tree_proof(self):
         export = FX.copy_export("export-changed")
         write(export / "sealed-bucket" / "spec" / "FORMAT.md", "Changed text.\n")
-        code, text = self.prove("--old-repo", FX.old, "--ref", "HEAD", export=export)
+        code, text = self.prove(export=export)
         self.assertEqual(code, 1)
         self.assertIn("sealed-bucket: tree differs", text)
         self.assertIn("M\tspec/FORMAT.md", text)
