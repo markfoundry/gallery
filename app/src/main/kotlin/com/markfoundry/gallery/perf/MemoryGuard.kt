@@ -19,6 +19,11 @@ class MemoryGuard(context: Context) {
     private val judge = MemoryJudge()
     private val releasers = CopyOnWriteArrayList<() -> Unit>()
 
+    /** The last reading [pressure] took, for the log line of a pause for memory ([MemoryPolicy.describe]); null before the first. */
+    @Volatile
+    var lastSample: MemorySample? = null
+        private set
+
     /** [release] is called, on whatever thread Android trims on, when memory is short. It must be quick and thread-safe. */
     fun onShortage(release: () -> Unit) {
         releasers += release
@@ -56,6 +61,7 @@ class MemoryGuard(context: Context) {
             totalBytes = info.totalMem, availBytes = proc?.availBytes ?: info.availMem, thresholdBytes = info.threshold,
             lowMemory = info.lowMemory, swapTotalBytes = proc?.swapTotalBytes ?: 0L, swapFreeBytes = proc?.swapFreeBytes ?: 0L,
         )
+        lastSample = sample
         return judge.judge(sample, trims.level(SystemClock.elapsedRealtime()))
     }
 

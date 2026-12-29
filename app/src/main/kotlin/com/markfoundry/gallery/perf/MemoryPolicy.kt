@@ -44,6 +44,16 @@ object MemoryPolicy {
     /** The line below which Android starts killing: twice its own low-memory threshold, or a tenth of the RAM. */
     fun criticalLine(sample: MemorySample): Long = maxOf(sample.thresholdBytes * 2, (sample.totalBytes * CRITICAL_RAM_SHARE).toLong())
 
+    /**
+     * The numbers a memory pause was decided on, for the log: what is available, Android's own low-memory threshold, the line the policy
+     * measures against ([criticalLine]), swap in use as a percentage, and the system's flag. Counts only.
+     */
+    fun describe(sample: MemorySample): String =
+        "availMb=${mb(sample.availBytes)} thresholdMb=${mb(sample.thresholdBytes)} lineMb=${mb(criticalLine(sample))} " +
+            "swapUsedPct=${(swapUsed(sample) * 100).toInt()} systemLow=${if (sample.lowMemory) "yes" else "no"}"
+
+    private fun mb(bytes: Long): Long = bytes / (1024 * 1024)
+
     /** Share of swap in use (0 to 1), or 0 for a swap too small to mean anything. */
     fun swapUsed(sample: MemorySample): Double =
         if (sample.swapTotalBytes >= SWAP_MIN_BYTES) 1.0 - sample.swapFreeBytes.toDouble() / sample.swapTotalBytes else 0.0

@@ -137,6 +137,9 @@ object Perf {
         if (ready) memory.onTrim(level)
     }
 
+    /** The memory numbers of the last reading ([MemoryPolicy.describe]), or null when none was taken (nothing has asked for memory yet, or a plain unit test). */
+    fun memoryNumbers(): String? = if (ready && memoryLazy.isInitialized()) memory.lastSample?.let(MemoryPolicy::describe) else null
+
     /** The phone as the budget needs it. Battery and memory readings are cached for [SAMPLE_MS]; touch is always fresh. */
     @Synchronized
     fun deviceState(): DeviceState {
