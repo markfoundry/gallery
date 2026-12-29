@@ -366,7 +366,11 @@ impl KeyedUploads<'_> {
                     Outcome::Attempt(Attempt::TooBig) => {
                         noted(FILE_TOO_BIG);
                         too_big_from.fetch_min(s.size_bytes, Ordering::SeqCst);
-                        counted(run, tally, sink, current, &mut |_, k| k.leave_alone(s));
+                        counted(run, tally, sink, current, &mut |t, k| {
+                            k.leave_alone(s)?;
+                            t.skipped += 1;
+                            Ok(())
+                        });
                     }
                     Outcome::Attempt(Attempt::Stopped) => {
                         noted(FILE_STOPPED);
