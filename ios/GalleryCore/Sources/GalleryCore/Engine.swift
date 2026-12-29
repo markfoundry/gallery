@@ -131,10 +131,12 @@ public final class BackupEngine {
         let now = clock.nowMs()
         try state.sawFormat(marker)
         var view: IndexRead?
+        lastRead = nil
         if let repair {
             let fresh = try startOfRun { try index.read() }
             try repairMarker(repair, fresh)
             view = fresh
+            lastRead = fresh
         }
         try startOfRun {
             // Without flight records (W4) an upload a kill left cannot be finished: it is aborted, and the file starts again.
@@ -192,6 +194,7 @@ public final class BackupEngine {
         result.unchanged = plan.unchanged
         result.missing = plan.missing
         result.removed = plan.removed
+        lastRead = view ?? lastRead
         var done = 0
         files: for item in plan.queue {
             if stop.requested {
@@ -228,17 +231,24 @@ public final class BackupEngine {
         try ledger.compactIfLong()
     }
 
+    /// The latest view of the index this run read: a tombstone not in it is new.
+    private var lastRead: IndexRead?
+
     /**
-     * Uploads the journal after reading the segments new since the last read (docs/CLOUD_DELETE.md section 5.3): an entry whose id a tombstone now decides (deleted
-     * on another device during the run, or since a kill left it in the journal) is left out, unless "Back up again" sent it, and with [items] the ledger follows
-     * that view. Nothing to upload reads nothing. Answers the view read.
+     * Uploads the journal after reading the segments new since the last read (docs/CLOUD_DELETE.md section 5.3): an entry whose id has a new tombstone in them
+     * (deleted on another device during the run; with no read yet in this run, any tombstone, as for an entry a kill left in the journal) is left out, unless
+     * "Back up again" sent it, and with [items] the ledger follows that view. Nothing to upload reads nothing. Answers the view read.
      */
     @discardableResult
     private func flush(_ items: [PhotoItem]?) throws -> IndexRead? {
         guard index.pendingCount > 0 else { return nil }
         let fresh = try index.read()
+        let known = lastRead?.tombstones ?? [:]
         let again = Set(ledger.removed(target).values.filter(\.again).map(\.row.id))
-        try index.drop { fresh.deleted[$0.id] != nil && !again.contains($0.id) }
+        try index.drop { e in
+            !again.contains(e.id) && (fresh.tombstones[e.id] ?? []).contains { t in !(known[e.id] ?? []).contains { $0.atMs == t.atMs && $0.purgeAfterMs == t.purgeAfterMs } }
+        }
+        lastRead = fresh
         if let items { try settle(fresh, items) }
         try index.flush()
         return fresh
@@ -345,9 +355,12 @@ public final class BackupEngine {
         guard let part = partSize(length) else { return .tooBig }
         var master = keys.masterCopy()
         defer { Bytes.wipe(&master) }
+        // The thumbnail first; a file backed up again always writes one, empty when it has none, as a put back does, so the purge's checks of `t/` see it.
         if let thumb = source.thumbnail(item) {
             try bucket.put("t/" + hexId, try CloudSeal.seal(master, kind: CloudFormat.kindThumb, id: id, plain: thumb), tag: nil)
             entry.thumbnail = true
+        } else if againAt != nil {
+            try bucket.put("t/" + hexId, try CloudSeal.seal(master, kind: CloudFormat.kindThumb, id: id, plain: []), tag: nil)
         }
         entry.sha256 = try putObject(file, entry: entry, id: id, master: master, length: length, part: part)
         guard try bucket.head("o/" + hexId) == length else { throw CloudCryptoError("the stored object is not the length that was sent") }

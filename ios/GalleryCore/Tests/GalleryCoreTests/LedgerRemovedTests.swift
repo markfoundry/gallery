@@ -119,6 +119,7 @@ final class LedgerRemovedTests: XCTestCase {
         XCTAssertFalse(try l.markAgain("t1", key: "iPhone/none"))
         XCTAssertTrue(try l.markAgain("t1", key: a.key))
         XCTAssertFalse(try l.markAgain("t1", key: a.key), "marked once")
+        XCTAssertTrue(String(decoding: try XCTUnwrap(try store.read("ledger.jsonl")), as: UTF8.self).contains("\"ag\":1"), "an integer, as the table's column")
         XCTAssertEqual(try Ledger(store: store).removed("t1")[a.key], RemovedRow(row: a, atMs: 77, again: true))
         try l.compact()
         XCTAssertEqual(try Ledger(store: store).removed("t1")[a.key]?.again, true)

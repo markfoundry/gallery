@@ -31,7 +31,7 @@ public struct RemovedRow: Equatable, Sendable {
  * What was copied where (docs/IOS_APP.md section 4.7): one JSON line per row, appended and made durable; a later row of the same destination and key wins. A torn
  * last line (a kill mid-append) is ignored, and the next append starts on a line of its own. [compact] puts the current rows in place whole.
  *
- * **Removed rows** (docs/CLOUD_DELETE.md section 5.4, the `removed` table) are lines of their own, `{"t","k","rm":<id>,"s","v","at"}` (and `"ag":true` once
+ * **Removed rows** (docs/CLOUD_DELETE.md section 5.4, the `removed` table) are lines of their own, `{"t","k","rm":<id>,"s","v","at"}` (and `"ag":1` once
  * "Back up again" marks one), and an undo is
  * `{"t","un":<id>}`: neither has the `id` a copied row needs, so a version 1 reader passes over both and nothing already in the file is rewritten.
  * Moving a row is one line, so a kill leaves it copied or removed, never both or neither.
@@ -55,7 +55,7 @@ public final class Ledger {
             if case .string(let k)? = o["k"], case .string(let id)? = o["id"], case .integer(let s)? = o["s"], case .string(let v)? = o["v"] {
                 rows[t, default: [:]][k] = LedgerRow(key: k, id: id, size: s, version: v)
             } else if case .string(let k)? = o["k"], case .string(let id)? = o["rm"], case .integer(let s)? = o["s"], case .string(let v)? = o["v"], case .integer(let at)? = o["at"] {
-                move(t, RemovedRow(row: LedgerRow(key: k, id: id, size: s, version: v), atMs: at, again: o["ag"] == .bool(true)))
+                move(t, RemovedRow(row: LedgerRow(key: k, id: id, size: s, version: v), atMs: at, again: o["ag"] == .integer(1)))
             } else if case .string(let id)? = o["un"] {
                 _ = forgetRemoved(t, id)
             }
@@ -76,7 +76,7 @@ public final class Ledger {
         JsonWriter.object([
             ("t", JsonWriter.string(target)), ("k", JsonWriter.string(r.row.key)), ("rm", JsonWriter.string(r.row.id)), ("s", "\(r.row.size)"),
             ("v", JsonWriter.string(r.row.version)), ("at", "\(r.atMs)"),
-        ] + (r.again ? [("ag", "true")] : []))
+        ] + (r.again ? [("ag", "1")] : []))
     }
 
     private func append(_ text: [String]) throws {

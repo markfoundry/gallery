@@ -230,13 +230,17 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertEqual([none.uploaded, none.removed], [0, 1])
         XCTAssertTrue(sent().isEmpty, "no valid Date: nothing written")
         XCTAssertTrue(try ledger().removed(target)[a.key]!.again)
+        source.thumbs[a.key] = nil
         world.log.removeAll()
         let r = try engine(bucketNow: deletedAt - 50).run()
         XCTAssertEqual([r.uploaded, r.removed], [1, 0])
+        XCTAssertLessThan(try XCTUnwrap(at("PUT t/" + id(a))), try XCTUnwrap(at("PUT o/" + id(a))), "the thumbnail first, an empty one when the file has none")
         XCTAssertLessThan(try XCTUnwrap(at("PUT o/" + id(a))), try XCTUnwrap(world.log.firstIndex { $0.hasPrefix("PUT x/") }))
+        XCTAssertEqual(try CloudSeal.open(master, kind: CloudFormat.kindThumb, id: Bytes.fromHex(id(a))!, bytes: try XCTUnwrap(bucket.objects["t/" + id(a)])), [])
         let view = try read()
         XCTAssertEqual(view.live.map(\.id), [id(a)], "live again")
         XCTAssertEqual(view.shown(id(a))?.atMs, deletedAt + 1, "after the tombstone, though the bucket clock is earlier")
+        XCTAssertEqual(view.shown(id(a))?.thumbnail, false, "readers follow th: the empty thumbnail is never read")
         XCTAssertTrue(try ledger().removed(target).isEmpty)
         XCTAssertEqual(try ledger().rows(target)[a.key]?.id, id(a))
     }
@@ -296,6 +300,25 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertEqual(view.live.map(\.id), [id(b)])
         XCTAssertEqual(try ledger().removed(target)[a.key]?.row.id, id(a), "and its row follows")
         XCTAssertEqual(try ledger().rows(target)[b.key]?.id, id(b))
+    }
+
+    /// The rule is a new tombstone in the new segments, not a tombstone that decides: one that an older entry still beats drops the run's entry too.
+    func testANewTombstoneThatDecidesNothingStillDropsTheRunsEntry() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        _ = try engine().run()
+        let first = try XCTUnwrap(try read().shown(id(a))).atMs
+        bucket.objects["o/" + id(a)] = nil
+        clock.now += week
+        bucket.fail = { [unowned self] line in
+            if line == "PUT o/" + id(a), bucket.objects.keys.filter({ $0.hasPrefix("x/") }).count == 1 {
+                try? putSegment(seq: 2, [tombstone(id(a), at: first - 1, pa: first - 1)])
+            }
+            return nil
+        }
+        XCTAssertEqual(try engine().run().uploaded, 1)
+        let view = try read()
+        XCTAssertEqual(view.live.map(\.id), [id(a)], "the older entry still wins")
+        XCTAssertEqual(view.shown(id(a))?.atMs, first, "the run's own entry was left out")
     }
 
     /// The segment a Back up again sends at once carries the run's other entries too: they get the same read of the new segments first.
