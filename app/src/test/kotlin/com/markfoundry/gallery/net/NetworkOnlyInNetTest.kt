@@ -167,10 +167,10 @@ class NetworkOnlyInNetTest {
 
     @Test
     fun theTestOnlyHooksAreNotUsedByTheApp() {
-        // HostPolicy.forTests, BucketPolicy.forLocalTests and JdkTransport(allowCleartext) exist for the unit tests and the debug harness. They are found by
-        // their marker, not by name, so a rename cannot hide them; the app builds HostPolicy.production() and JdkTransport().
+        // HostPolicy.forTests, BucketPolicy.forLocalTests, SharePolicy.forLocalService and JdkTransport(allowCleartext) exist for the unit tests and the debug
+        // harness. They are found by their marker, not by name, so a rename cannot hide them; the app builds HostPolicy.production() and JdkTransport().
         val found = hooks()
-        assertEquals("the three hooks are marked: $found", setOf("net/BucketPolicy.kt", "net/HostPolicy.kt", "net/JdkTransport.kt"), found.map { it.file }.toSet())
+        assertEquals("the four hooks are marked: $found", setOf("net/BucketPolicy.kt", "net/HostPolicy.kt", "net/JdkTransport.kt", "net/SharePolicy.kt"), found.map { it.file }.toSet())
         val bad = found.flatMap { hook ->
             appSources().filterNot { it.first == hook.file }.filter { (_, f) ->
                 code(f.readText()).any { (_, l) -> hook.names.any { name -> usesHook(l, name) } }
@@ -209,6 +209,19 @@ class NetworkOnlyInNetTest {
         // A ModelGateway is not given the cloud's gateway, and the cloud gets no model policy.
         val cloud = appSources().filter { it.first.startsWith("backup/cloud/") }.joinToString("\n") { code(it.second.readText()).joinToString("\n") { l -> l.second } }
         assertFalse("ModelGateway" in cloud || "HostPolicy" in cloud)
+    }
+
+    @Test
+    fun theAppBuildsOneShareGatewayWithTheSiteRules() {
+        // The share service's gateway (docs/WEB_SHARING.md section 7) is made in one place: the policy of the saved site's host (https, port 443, exactly
+        // that host, owner paths only), the real transport, and the consent and the token read again for every request.
+        val made = appSources().filterNot { it.first.startsWith(net) }
+            .flatMap { (rel, f) -> code(f.readText()).filter { (_, l) -> "ShareGateway(" in l && "class ShareGateway" !in l }.map { (_, l) -> rel to l } }
+        assertEquals(listOf("backup/cloud/ShareStores.kt"), made.map { it.first })
+        assertTrue(made.single().second, "JdkTransport()" in made.single().second)
+        val file = code(appSources().first { it.first == made.single().first }.second.readText()).joinToString("\n") { it.second }
+        assertTrue("the policy must be SharePolicy.forSite, on the line that builds it", "SharePolicy::forSite" in made.single().second)
+        assertFalse("a share request may never take another gateway's policy or a test hook", "HostPolicy" in file || "BucketPolicy" in file || "forLocal" in file)
     }
 
     @Test

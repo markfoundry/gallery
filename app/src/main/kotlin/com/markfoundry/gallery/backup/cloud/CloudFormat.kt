@@ -26,6 +26,9 @@ object CloudFormat {
     const val KIND_INDEX = 3
     const val KIND_KEY = 4
 
+    /** A share manifest, `s/<32 hex>` (docs/WEB_SHARING.md section 3): sealed with a link's own secret, never with the master key. */
+    const val KIND_SHARE = 5
+
     const val HEADER = 24
     const val SALT = 16
     const val TAG = 16
@@ -38,8 +41,8 @@ object CloudFormat {
 
     val NO_ID = ByteArray(ID_BYTES)
 
-    /** What the repository puts first in its folder: `o/`, `t/`, `x/`, `k` and `repo.json`. A folder of the same name at the top of a bucket would be read as part of the backup that has no folder. */
-    val TOP_NAMES = listOf("o", "t", "x", "k", "repo.json")
+    /** What the repository puts first in its folder: `o/`, `t/`, `x/`, `k`, `s/` and `repo.json`. A folder of the same name at the top of a bucket would be read as part of the backup that has no folder. */
+    val TOP_NAMES = listOf("o", "t", "x", "k", "s", "repo.json")
 
     /**
      * A folder name ([prefix], as [com.markfoundry.gallery.net.BucketEndpoint.prefix] makes it) that has one of the repository's own names **as any of its parts**, at
@@ -47,7 +50,12 @@ object CloudFormat {
      */
     fun prefixClashes(prefix: String): Boolean = prefix.split('/').any { it in TOP_NAMES }
 
-    fun chunkLog2(kind: Int): Int = if (kind == KIND_ORIGINAL) LOG2_ORIGINAL else LOG2_SMALL
+    /** The one chunk exponent each kind has; a kind this version does not know has none. */
+    fun chunkLog2(kind: Int): Int = when (kind) {
+        KIND_ORIGINAL -> LOG2_ORIGINAL
+        KIND_THUMB, KIND_INDEX, KIND_KEY, KIND_SHARE -> LOG2_SMALL
+        else -> throw IllegalArgumentException("no such kind")
+    }
 
     fun chunkSize(kind: Int): Int = 1 shl chunkLog2(kind)
 

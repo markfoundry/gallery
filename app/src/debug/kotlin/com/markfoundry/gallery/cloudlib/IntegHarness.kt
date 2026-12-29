@@ -28,6 +28,8 @@ import com.markfoundry.gallery.backup.cloud.S3Client
 import com.markfoundry.gallery.backup.cloud.SealingOutputStream
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
+import com.markfoundry.gallery.backup.cloud.share.ShareSigning
+import com.markfoundry.gallery.backup.cloud.share.ShareTools
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
@@ -97,7 +99,7 @@ object IntegHarness {
         override fun open(scope: CoroutineScope): LibraryOpen {
             if (!on(app)) return phone.open(scope)
             return when (val made = reader(app, scope) { DeviceLink.now(app) }) {
-                is CloudSession.ReaderMade.Ready -> LibraryOpen.Ready(made.reader)
+                is CloudSession.ReaderMade.Ready -> LibraryOpen.Ready(made.reader, made.share)
                 is CloudSession.ReaderMade.Cannot -> LibraryOpen.Cannot(made.why)
             }
         }
@@ -122,14 +124,17 @@ object IntegHarness {
         secrets.master.fill(0)
         val id = BackupTargetIds.cloud(config.host, config.bucket, config.prefix)
         val stamp = keys.stamp(id)
+        val client = { stop: () -> Boolean, tries: Int ->
+            S3Client(BucketGateway(policy, MemBucket(bucketDir(app), config.bucket, slowFile(app), downFile(app)), consent, { credentials }, config.region), config.prefix, stop, maxTries = tries)
+        }
         val reader = CloudReader(
-            makeClient = { stop, tries ->
-                S3Client(BucketGateway(policy, MemBucket(bucketDir(app), config.bucket, slowFile(app), downFile(app)), consent, { credentials }, config.region), config.prefix, stop, maxTries = tries)
-            },
+            makeClient = client,
             keys = keys, code = secrets.code, stamp = stamp, targetId = id, link = link, lostIds = CloudStores.state(app, stamp).lostIds(),
         )
         reader.closeWith(job)
-        return CloudSession.ReaderMade.Ready(reader)
+        // A link's manifest is written to the harness bucket too; its addresses name the harness host, which no browser can reach.
+        val share = ShareTools({ name, bytes -> client({ reader.closed }, CloudReader.INTERACTIVE_TRIES).put(name, bytes) }, ShareSigning(credentials, config.region, policy.hostHeader, config.bucket, config.prefix))
+        return CloudSession.ReaderMade.Ready(reader, share)
     }
 
     /** `RestoreWiring.openBucket` over [reader]. */

@@ -15,6 +15,8 @@ import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.restore.AndroidRestorePhone
 import com.markfoundry.gallery.backup.cloud.restore.RestoreScheduler
+import com.markfoundry.gallery.backup.cloud.share.ShareSigning
+import com.markfoundry.gallery.backup.cloud.share.ShareTools
 import com.markfoundry.gallery.data.JsonFileState
 import com.markfoundry.gallery.data.PrivateFoldersStore
 import com.markfoundry.gallery.data.drive.DriveGrants
@@ -99,6 +101,8 @@ object CloudStores {
         }
         RestoreScheduler.refresh(app)
         CloudCaches.forget(app)
+        // The links this phone made and the share site are this destination's (docs/WEB_SHARING.md section 7): the links themselves keep working.
+        ShareStores.forget(app)
         journal(app).delete()
         File(journal(app).parentFile, STATE_FILE).delete()
         File(journal(app).parentFile, "$STATE_FILE.tmp").delete()
@@ -250,7 +254,8 @@ object CloudSession {
     }
 
     sealed interface ReaderMade {
-        class Ready(val reader: CloudReader) : ReaderMade
+        /** [share]: what links are made with over this session (docs/WEB_SHARING.md section 7), from the same saved secrets. */
+        class Ready(val reader: CloudReader, val share: ShareTools) : ReaderMade
         class Cannot(val why: CloudWhy) : ReaderMade
     }
 
@@ -284,6 +289,11 @@ object CloudSession {
             lostIds = CloudStores.state(app, stamp).lostIds(),
         )
         reader.closeWith(job)
-        return ReaderMade.Ready(reader)
+        // A link's one write (the manifest) goes through a client of its own that ends with the session; its addresses are signed as the gateway sends a request.
+        val share = ShareTools(
+            writer = { name, bytes -> checkNotNull(client(config, { credentials }, consent, { reader.closed }, maxTries = CloudReader.INTERACTIVE_TRIES)).put(name, bytes) },
+            signing = ShareSigning(credentials, config.region, checkNotNull(BucketPolicy.forDestination(config.host, config.bucket)).hostHeader, config.bucket, config.prefix),
+        )
+        return ReaderMade.Ready(reader, share)
     }
 }

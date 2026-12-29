@@ -96,7 +96,7 @@ fun readPackageFacts(context: Context): PackageFacts {
 /**
  * The statement card (design 5.44): what the installed app can do on the network, read from its own permissions. With the
  * internet permission (every build that downloads models) it says the honest sentence: connects to download model files
- * you choose and, only if set up and allowed, to back up to a bucket of the user's own, never sends an identifier. A build
+ * you choose and, only if set up and allowed, to back up to a bucket of the user's own, never sends an identifier, then the paragraph on share links. A build
  * without it says it cannot connect at all. Either way the button opens the system App info page so it can be checked.
  */
 @Composable
@@ -116,6 +116,7 @@ fun InternetCard(requested: List<String>, onAppInfo: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(statement.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
                 Text(statement.body, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Spacing.xs))
+                statement.shareLinks?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = Spacing.s)) }
                 OutlinedButton(onClick = onAppInfo, modifier = Modifier.padding(top = Spacing.s)) { Text(dotCase("App info > Permissions")) }
             }
         }
