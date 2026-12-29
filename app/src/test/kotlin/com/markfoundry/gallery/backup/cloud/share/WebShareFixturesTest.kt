@@ -7,6 +7,7 @@ import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.OpeningInputStream
 import com.markfoundry.gallery.backup.cloud.SealingOutputStream
+import com.markfoundry.gallery.backup.cloud.VectorJson
 import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Stored
@@ -136,7 +137,7 @@ class WebShareFixturesTest {
         files["bucket/${prefix}o/$idHex"] = original
         files["bucket/${prefix}t/$idHex"] = thumb
         val expected = linkedMapOf<String, Any?>(
-            "about" to "Made by WebShareFixturesTest (app/src/test, package backup.cloud.share) with the app's own code. To make them again, delete this folder and run that test.",
+            "about" to "Made by WebShareFixturesTest (app/src/test, package backup.cloud.share) with the app's own code. To make them again, run that test with WRITE_VECTORS=1.",
             "bucket" to linkedMapOf("host" to host, "bucket" to bucket, "prefix" to prefix, "region" to region),
             "signing" to linkedMapOf("id" to signing.keyId, "value" to signing.secret, "amzDate" to "20261229T103000Z", "atMs" to at),
             "viewer" to viewer,
@@ -148,7 +149,7 @@ class WebShareFixturesTest {
                 "objectLength" to original.size, "thumbLength" to thumb.size,
             ),
         ) + tiers
-        files["expected.json"] = (json(expected, "") + "\n").toByteArray()
+        files["expected.json"] = (VectorJson.write(expected) + "\n").toByteArray()
         return files
     }
 
@@ -201,22 +202,4 @@ class WebShareFixturesTest {
         chunk("IEND", ByteArray(0))
         return out.toByteArray()
     }
-
-    /** JSON with two spaces of indent, keys in the order given (one key and value a line, so the file is easy to read and to diff). */
-    private fun json(v: Any?, indent: String): String = when (v) {
-        null -> "null"
-        is String -> quote(v)
-        is Number, is Boolean -> v.toString()
-        is Map<*, *> -> v.entries.joinToString(",\n", "{\n", "\n$indent}") { "$indent  ${quote(it.key as String)}: ${json(it.value, "$indent  ")}" }
-        is List<*> -> v.joinToString(", ", "[", "]") { json(it, indent) }
-        else -> error("not JSON: $v")
-    }
-
-    private fun quote(text: String): String = text.fold(StringBuilder("\"")) { b, c ->
-        when {
-            c == '"' || c == '\\' -> b.append('\\').append(c)
-            c < ' ' -> b.append("\\u%04x".format(c.code))
-            else -> b.append(c)
-        }
-    }.append('"').toString()
 }

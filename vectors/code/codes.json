@@ -1,0 +1,134 @@
+{
+  "about": "Made by VectorsTest (app/src/test) with the app's CloudCode and the Vault's RecoveryCode. raw is the 16-byte secret in hex.",
+  "alphabet": "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
+  "codes": [
+    {
+      "raw": "00000000000000000000000000000000",
+      "text": "0000-0000-0000-0000-0000-0000-020J-SKJE",
+      "vault": "0000-0000-0000-0000-0000-0000-02CJ-8G1Z"
+    },
+    {
+      "raw": "ffffffffffffffffffffffffffffffff",
+      "text": "ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZYGT-1E14",
+      "vault": "ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZYKB-3M49"
+    },
+    {
+      "raw": "000102030405060708090a0b0c0d0e0f",
+      "text": "000G-40R4-0M30-E209-185G-R38E-1XNV-9E7A",
+      "vault": "000G-40R4-0M30-E209-185G-R38E-1WSQ-GE5J"
+    },
+    {
+      "raw": "b13b8e9aa0fe160e495f3518318c67c0",
+      "text": "P4XR-X6N0-ZRB0-WJAZ-6MC3-3337-R0W7-V45T",
+      "vault": "P4XR-X6N0-ZRB0-WJAZ-6MC3-3337-R330-D7NH"
+    }
+  ],
+  "typed": [
+    {
+      "text": "oooo-oooo-oooo-oooo-oooo-oooo-o2oj-skje",
+      "raw": "00000000000000000000000000000000"
+    },
+    {
+      "text": "zzzz-zzzz-zzzz-zzzz-zzzz-zzzz-zygt-lel4",
+      "raw": "ffffffffffffffffffffffffffffffff"
+    },
+    {
+      "text": "ooog-4or4-om3o-e2o9-l85g-r38e-lxnv-9e7a",
+      "raw": "000102030405060708090a0b0c0d0e0f"
+    },
+    {
+      "text": "p4xr-x6no-zrbo-wjaz-6mc3-3337-row7-v45t",
+      "raw": "b13b8e9aa0fe160e495f3518318c67c0"
+    },
+    {
+      "text": "ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZZZZ-ZYGT-IEI4",
+      "raw": "ffffffffffffffffffffffffffffffff"
+    },
+    {
+      "text": "000G-40R4-0M30-E209-I85G-R38E-IXNV-9E7A",
+      "raw": "000102030405060708090a0b0c0d0e0f"
+    },
+    {
+      "text": "p4xr-x6n0-zrb0-wjaz-6mc3-3337-r0w7-v45t",
+      "raw": "b13b8e9aa0fe160e495f3518318c67c0"
+    },
+    {
+      "text": "P4XR X6N0 ZRB0 WJAZ 6MC3 3337 R0W7 V45T",
+      "raw": "b13b8e9aa0fe160e495f3518318c67c0"
+    },
+    {
+      "text": "P4XRX6N0ZRB0WJAZ6MC33337R0W7V45T",
+      "raw": "b13b8e9aa0fe160e495f3518318c67c0"
+    },
+    {
+      "text": "P4XR-X6N0\u000d\u000aZRB0-WJAZ\u000d\u000a6MC3-3337\u000d\u000aR0W7-V45T",
+      "raw": "b13b8e9aa0fe160e495f3518318c67c0"
+    },
+    {
+      "text": " \u0009P4XR-X6N0-ZRB0-WJAZ-6MC3-3337-R0W7-V45T\u000d\u000a",
+      "raw": "b13b8e9aa0fe160e495f3518318c67c0"
+    },
+    {
+      "text": "\u000dP4XR-X6N0-ZRB0-WJAZ-6MC3-3337-R0W7-V45T\u000d",
+      "raw": "b13b8e9aa0fe160e495f3518318c67c0"
+    }
+  ],
+  "refused": [
+    {
+      "text": "P4XA-X6N0-ZRB0-WJAZ-6MC3-3337-R0W7-V45T",
+      "why": "checksum"
+    },
+    {
+      "text": "ABCDE",
+      "why": "length",
+      "count": 5
+    },
+    {
+      "text": "",
+      "why": "length",
+      "count": 0
+    },
+    {
+      "text": "!P4XR-X6N0-ZRB0-WJAZ-6MC3-3337-R0W7-V45T",
+      "why": "character",
+      "char": "!"
+    },
+    {
+      "text": "U4XR-X6N0-ZRB0-WJAZ-6MC3-3337-R0W7-V45T",
+      "why": "character",
+      "char": "U"
+    },
+    {
+      "text": "\u01314XR-X6N0-ZRB0-WJAZ-6MC3-3337-R0W7-V45T",
+      "why": "character",
+      "char": "\u0131"
+    },
+    {
+      "text": "\u017f4XR-X6N0-ZRB0-WJAZ-6MC3-3337-R0W7-V45T",
+      "why": "character",
+      "char": "\u017f"
+    },
+    {
+      "text": "\ufb014XR-X6N0-ZRB0-WJAZ-6MC3-3337-R0W7-V45T",
+      "why": "character",
+      "char": "\ufb01"
+    },
+    {
+      "text": "\u00e9_",
+      "why": "character",
+      "char": "\u00e9"
+    },
+    {
+      "text": "P4XR-X6N0-ZRB0-WJAZ-6MC3-3337-R330-D7NH",
+      "why": "vault"
+    },
+    {
+      "text": "p4xr-x6n0-zrb0-wjaz-6mc3-3337-r330-d7nh",
+      "why": "vault"
+    },
+    {
+      "text": "P4XR-X6N0-ZRB0-WJAZ-6MC3-3337-R330-D7NH\u000d\u000a",
+      "why": "checksum"
+    }
+  ]
+}
