@@ -33,6 +33,7 @@ test('without the origin secret nothing exists, not even for the owner, and noth
   const h = harness();
   const id = await h.create({ keys: [objKey(1)] });
   const before = h.db.calls.length;
+  const storeReads = h.ssm.calls.length; // the setup above used the owner function, so its secrets are already cached
   const unknownPath = await h.pub('GET', '/nowhere');
   const requests = [
     ['own', 'GET', '/api/owner/ping', {}], ['own', 'PUT', `/api/owner/shares/${shareId(8)}`, { body: JSON.stringify({ exp: 0, keys: [`s/${shareId(8)}`] }) }],
@@ -47,8 +48,9 @@ test('without the origin secret nothing exists, not even for the owner, and noth
     }
   }
   assert.equal(h.db.calls.length, before);
-  assert.equal(h.ssm.calls.length <= 2, true, 'not even the secret store is asked');
+  assert.equal(h.ssm.calls.length, storeReads, 'not even the secret store is asked before the origin secret has been checked');
   assert.equal((await h.pub('GET', `/api/shares/${id}`)).status, 200);
+  assert.ok(h.ssm.calls.length > storeReads, 'the counter works: a request that passed the origin check does read the store');
 });
 
 test('anything else is the same plain 404 that never echoes the input', async () => {
