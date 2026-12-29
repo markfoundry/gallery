@@ -1349,3 +1349,68 @@ counting the harness bucket's `send: request N` lines, which it writes for every
   metered network on the emulator), a tile made from the phone's own thumbnail at its moment of drawing (the on-phone tile had been fetched
   before), TalkBack speaking, dark theme, the labels in decimal GB. The review round of 29 Dec (the pending marks, the player's fallback, the
   phone copy's words, the foreground sweep) was not run on the emulator.
+
+### 13.11 Parallel uploads
+
+Until now a run uploaded **one file at a time**: one request in flight, and each small photo a chain of three requests (thumbnail `PUT`, object
+`PUT`, `HEAD`), each on a new TLS connection. A first backup of 50 to 100 GB took 8 to 24 hours, and Android 15 cuts a `dataSync` job after
+6 hours a day. A run to a bucket now uploads **up to N files at once**. Nothing of the format changes: the objects, the ids, the container, the
+index, the journal and the order of a commit are those of sections 4, 5 and 7. A drive is untouched (one file at a time, docs/BACKUP.md).
+
+**N.** 3 by default, never more than 4, and 1 runs the same code one file at a time. The choice is the cloud destination's (`files/cloud.json`)
+and is read when a run starts; a run keeps the N it started with.
+
+**What runs at once, and what does not**
+
+| At once, one thread per upload | One at a time, on the run's own thread |
+|---|---|
+| The look for a file already in the bucket (`alreadyHas`: `HEAD`, the ranged read of its block) | The plan, the preflight, the check of the index against the bucket, the listing of `o/` |
+| The thumbnail, the encryption and the hashes, the parts, Complete or the single `PUT`, the `HEAD` | Every ledger write (a row, a file left alone for its size) |
+| The journal entry and the segment every 200 files (both behind the index's own lock: one writer at a time) | The counts, the progress, the pacer between files, the words at the end |
+| | The segment at the end of the run (after every upload has ended) |
+
+**Which file goes next.** Files leave the plan in its order (newest first). A file under **32 MiB** is *small*: every photo a phone camera
+writes as JPEG or HEIC (a 200 MP JPEG is 20 to 30 MB) and clips of a few seconds, at most four parts, so it holds a slot for under half a
+minute at 10 Mbit/s up. With N of 2 or more and a small file waiting, **big files hold at most N - 1 slots**: the last slot is the small files'
+lane, so a long video (or three) never holds up the photos behind it. When no small file is left, big files take every slot. With N = 1
+there is no lane: one file at a time, in the plan's order, as before.
+
+**Memory.** An upload holds one part (section 7: **8 MiB for every file under about 75 GB**, `ceil(length / 9000)` above, up to 64 MiB),
+the sealing stream's two 1 MiB chunk buffers and a 256 KiB read buffer: about **10.3 MiB per upload**. The parts in flight stay within
+**N x 8 MiB**: a file whose part does not fit waits, except that a file always starts when nothing else runs and a small file always starts
+when no other small file runs. So the worst case is **N x 10.3 MiB** (31 MiB at 3, 41 MiB at 4; one upload at a time held about 10.3 MiB),
+and with a file over 75 GB, its part of up to 64 MiB beside one small file's 8 MiB, about **77 MiB**. Between files the target keeps at most
+N part buffers of 8 MiB for the next ones; a larger part is dropped with its file. A thumbnail is tens of kilobytes (its bitmap about 400 KB
+while it is made).
+
+**Invariants** (each has a test that fails when it is broken; `ParallelUploadsTest`, `UploadSlotsTest`, `S3ClientGateTest`)
+
+1. **The entry follows the object, per file.** One thread does a file's whole commit in the order of section 5 (thumbnail, object, `HEAD` of its
+   length, entry) and its ledger row is written by the run's thread only after that thread is done. Concurrency only interleaves files.
+2. **One writer at a time.** The journal is appended and rewritten under the index's lock (a record is written whole, then made durable); the
+   segment upload holds the same lock, so an entry that arrives meanwhile waits and is never lost by the journal being put in place. The ledger is
+   written by the run's thread alone. A segment may hold up to N - 1 entries more than 200 (the uploads that finished while it was asked for):
+   at most 203, under the 256 a segment holds.
+3. **A key and a counter never serve two uploads.** Each upload makes its own header and key (`CloudFormat.fresh`, a fresh 16-byte salt), its
+   own sealing stream and its own part buffer; nothing of them is shared.
+4. **A throttle slows every upload.** A `429` or a `503` that is to be tried again pushes one shared "not before" time (its `Retry-After`, else 1,
+   2, 4 ... 64 s by that request's tries) and **every request waits for it** (in slices that look for Stop) before it is sent, the told one
+   included; a request already on the wire finishes. An abort does not wait (as before). "Three requests in a row that kept failing" now counts
+   across the uploads: any answer resets it.
+5. **Every end ends every upload.** Stop, a lost network, the system's time limit (`onTimeout`) and a cancelled worker reach each upload
+   through the run's stop test, as before. An end the run decides itself (the pacer, the Vault hold, a run-ending answer to one upload, a ledger
+   that is full) **halts the client**: each request in flight ends at its next 64 KiB slice or wait, and each upload is discarded (its multipart
+   upload aborted, or left for the next run's preflight). `run` returns only after every upload thread has ended; the halt is then lifted, so
+   the segment at the end is still written. An upload that finished meanwhile is counted and recorded.
+6. **Counts are exact.** Files done, copied, failed, found and left alone are counted on the run's thread only; each upload keeps its bytes so
+   far in a counter of its own, which the run's thread adds in when it reports (after each file, and at least once a second while uploads run).
+   The notification stays counts only.
+7. **A file that fails fails alone.** Its two tries and its failure kinds are those of one file at a time; the others go on. The words at the end
+   are made from the same result.
+8. **One run per destination.** The single-run rule is untouched, and nothing of a run outlives `run`, so the rule covers every upload.
+9. **Segments.** A segment is still uploaded once the journal holds 200 entries and at the end of the run, and the journal is emptied only after
+   the upload (section 5).
+
+**What is not claimed.** No speed-up was measured: the fake bucket answers on the same machine. The gain on a phone depends on the uplink, the
+provider and the round-trip time, and only a run against a real bucket on the owner's connection can say it. A half-done file still restarts from
+zero after a cut (section 11).
