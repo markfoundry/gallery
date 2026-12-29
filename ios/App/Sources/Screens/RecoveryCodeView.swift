@@ -17,10 +17,7 @@ struct RecoveryCodeView: View {
             }
             Section {
                 if let code, phase == .active {
-                    Text(code)
-                        .font(.title3.monospaced())
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityLabel(code.map { $0 == "-" ? "," : String($0) }.joined(separator: " "))
+                    CodeGroups(code: code)
                 } else {
                     Button(Words.RecoveryCode.show) { Task { await reveal() } }
                         .buttonStyle(PrimaryButtonStyle())
@@ -49,6 +46,32 @@ struct RecoveryCodeView: View {
             code = model.recoveryCode()
         } catch {
             note = Words.RecoveryCode.failed
+        }
+    }
+}
+
+/// The code in its groups of four, on as few lines as fit: all on one, two groups to a line, or one, so a line never starts with a dash. Read aloud a
+/// character at a time, with a pause between groups.
+private struct CodeGroups: View {
+    let code: String
+
+    var body: some View {
+        let groups = code.split(separator: "-").map(String.init)
+        ViewThatFits(in: .horizontal) {
+            lines(groups, per: groups.count)
+            lines(groups, per: 2)
+            lines(groups, per: 1)
+        }
+        .font(.title3.monospaced())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(code.map { $0 == "-" ? "," : String($0) }.joined(separator: " "))
+    }
+
+    private func lines(_ groups: [String], per n: Int) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(Array(stride(from: 0, to: groups.count, by: n)), id: \.self) { i in
+                Text(groups[i..<min(i + n, groups.count)].joined(separator: "-")).fixedSize()
+            }
         }
     }
 }
