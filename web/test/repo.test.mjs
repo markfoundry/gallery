@@ -8,20 +8,21 @@ import { test } from 'node:test';
 import { utf8 } from '../viewer/lib/bytes.js';
 import { KIND, NO_ID } from '../viewer/lib/container.js';
 import { importIkm } from '../viewer/lib/hkdf.js';
-import { markerVersion, openKeyObject, parseRepo, readMarker } from '../viewer/lib/repo.js';
+import { openKeyObject, readMarker } from '../viewer/lib/repo.js';
 import { refusal } from './helpers.mjs';
 import { seal } from './seal.mjs';
 
 test('repo.json: a whole gcb, a check when it is a string, unknown fields ignored, types never coerced', () => {
-  assert.deepEqual(parseRepo(utf8('{"gcb":1,"check":"abc","other":[1]}')), { version: 1, check: 'abc' });
-  assert.deepEqual(parseRepo(utf8('{"gcb":1}')), { version: 1, check: null });
-  assert.deepEqual(parseRepo(utf8('{"gcb":2,"check":"abc"}')), { version: 2, check: 'abc' });
-  assert.deepEqual(parseRepo(utf8('{"gcb":1,"check":5}')), { version: 1, check: null });
-  assert.deepEqual(parseRepo(utf8('{"gcb":99999999999999999999}')), { version: 2147483647, check: null });
-  for (const bad of ['{"gcb":"1"}', '{"gcb":1.0}', '{"gcb":null}', '{}', '[1]', '{"gcb":1,"gcb":1}', '\ufeff{"gcb":1}', '{"gcb":-99999999999}', '']) {
-    assert.equal(parseRepo(utf8(bad)), null, bad);
+  const accepted = (version, check) => ({ verdict: 'accepted', version, check, r: null });
+  assert.deepEqual(readMarker(utf8('{"gcb":1,"check":"abc","other":[1]}')), accepted(1, 'abc'));
+  assert.deepEqual(readMarker(utf8('{"gcb":1}')), accepted(1, null));
+  assert.deepEqual(readMarker(utf8('{"gcb":2,"check":"abc"}')), accepted(2, 'abc'));
+  assert.deepEqual(readMarker(utf8('{"gcb":1,"check":5}')), accepted(1, null));
+  assert.deepEqual(readMarker(utf8('{"gcb":99999999999999999999}')), { verdict: 'newer' });
+  for (const [bad, says] of [['{"gcb":"1"}', 1], ['{"gcb":1.0}', 1], ['{"gcb":null}', null], ['{}', null], ['[1]', null], ['{"gcb":1,"gcb":1}', 1], ['\ufeff{"gcb":1}', 1], ['{"gcb":-99999999999}', null], ['', null]]) {
+    assert.deepEqual(readMarker(utf8(bad)), { verdict: 'damaged', says }, bad);
   }
-  assert.equal(parseRepo(new Uint8Array([0x7b, 0xff, 0x7d])), null);
+  assert.deepEqual(readMarker(new Uint8Array([0x7b, 0xff, 0x7d])), { verdict: 'damaged', says: null });
 });
 
 test('a marker that says a version above 2 is newer in any spelling; a strict 1 or 2 is accepted; anything else is damaged and says what it can', () => {
@@ -38,8 +39,7 @@ test('a marker that says a version above 2 is newer in any spelling; a strict 1 
   for (const [text, says] of [['{"gcb":01}', 1], ["{'gcb':1}", 1], ['{"gcb":1.5}', 1], ['{"gcb":0}', null], ['{"gcb":-1}', null], ['garbage', null], ['', null], ['{"check":"x"}', null]]) {
     assert.deepEqual(readMarker(utf8(text)), { verdict: 'damaged', says }, text);
   }
-  assert.equal(markerVersion(utf8('{"gcb": 7')), 7);
-  assert.equal(markerVersion(utf8('nothing')), null);
+  assert.deepEqual(readMarker(utf8('{"gcb": 7')), { verdict: 'newer' }, 'a marker cut short still says its version');
 });
 
 const code = randomBytes(16);

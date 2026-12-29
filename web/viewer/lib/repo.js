@@ -27,7 +27,10 @@ function strictObject(bytes) {
   return parsed && parsed.value instanceof Map ? parsed.value : null;
 }
 
-/** `{ version, check }` of a strict marker object, or null when its `gcb` is not a whole number (or is below the 32-bit range). */
+/**
+ * `{ version, check }` of a strict marker object (`check` null when it is not a string), or null when its `gcb` is not a whole number or
+ * is below the 32-bit range: damage, not a newer format. A version past the 32-bit range is a newer one, never damage.
+ */
 function repoOf(o) {
   const gcb = o?.get('gcb');
   if (typeof gcb !== 'bigint' || gcb < INT_MIN) return null;
@@ -35,24 +38,16 @@ function repoOf(o) {
   return { version: gcb > INT_MAX ? Number(INT_MAX) : Number(gcb), check: typeof check === 'string' ? check : null };
 }
 
-/**
- * What `repo.json` says when it is strict JSON: `{ version, check }` (`check` null when it is not a string). Null when it is not an
- * object with a whole `gcb`: damage, not a newer format. A version past the 32-bit range is a newer one, never damage.
- */
-export const parseRepo = (bytes) => repoOf(strictObject(bytes));
-
 // What a marker this reader cannot parse says of its version, in any spelling a lenient writer may have used (quotes, `=`, `=>`, `+`).
 const GCB_FIELD = /["']gcb["'][ \t\n\x0B\f\r]*[:=]>?[ \t\n\x0B\f\r]*["']?\+?([0-9]{1,64})/;
 
+/** The version a marker that is not strict says, by looking for the field itself; null when it says none. */
 function saidByText(bytes) {
   const m = GCB_FIELD.exec(new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes));
   if (!m) return null;
   const n = BigInt(m[1]);
   return n > INT_MAX ? Number(INT_MAX) : Number(n);
 }
-
-/** The version a marker's bytes say: strictly first, then by looking for the field itself; null when they say none. */
-export const markerVersion = (bytes) => parseRepo(bytes)?.version ?? saidByText(bytes);
 
 /** A strict marker's raise time `r`: a whole number of 0 to 2^63 - 1, else null ("just raised"). */
 function raisedAt(o) {

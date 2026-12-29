@@ -10,7 +10,7 @@ import { fromHex } from '../viewer/lib/hex.js';
 import { importIkm } from '../viewer/lib/hkdf.js';
 import { segmentId } from '../viewer/lib/segname.js';
 import { mergeSegments } from '../viewer/lib/merge.js';
-import { checkOf, openKeyObject, parseRepo } from '../viewer/lib/repo.js';
+import { checkOf, openKeyObject, readMarker } from '../viewer/lib/repo.js';
 import { expected, loadBucket, memoryReader, refusal, repoFormat2, sha256 } from './helpers.mjs';
 
 const bucket = loadBucket();
@@ -30,7 +30,7 @@ test('the code typed as the app shows it opens k, and the check is the one the a
   const master = await openKeyObject(ikm, bucket.get('k'));
   assert.equal(master.length, 32);
   assert.equal(await checkOf(ikm), expected.check);
-  assert.deepEqual(parseRepo(bucket.get('repo.json')), { version: 1, check: expected.check });
+  assert.deepEqual(readMarker(bucket.get('repo.json')), { verdict: 'accepted', version: 1, check: expected.check, r: null });
 });
 
 test('the Vault code of the app is told apart from a mistyped one', async () => {
