@@ -4,7 +4,10 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /**
  * The package's API cannot grow unseen (split step 8, F3). Every declaration a host may call (public all the way out and not marked
@@ -15,17 +18,23 @@ import org.junit.Test
  * repository root and commit the page with it. No python3 is a failure here, not a skip: a guard that is skipped guards nothing.
  */
 class PackageApiListTest {
+    @get:Rule val tmp = TemporaryFolder()
+
     private val repo = File("..").canonicalFile
     private val tool = File(repo, "tools/package-api/package_api.py")
 
     @Test
     fun thePageListsExactlyWhatTheSourcesLetAHostCall() {
         assertTrue("the API tool is missing: ${tool.path}", tool.isFile)
-        val run = ProcessBuilder("python3", "-I", "-B", tool.path, "--check").directory(repo).redirectErrorStream(true).start()
-        val said = run.inputStream.bufferedReader().readText()
-        assertTrue("the API tool did not finish", run.waitFor(2, TimeUnit.MINUTES))
+        // Its output goes to a file, so a tool that hangs is ended by the wait below instead of holding a read of its output for ever.
+        val said = tmp.newFile("check.txt")
+        val run = ProcessBuilder("python3", "-I", "-B", tool.path, "--check").directory(repo).redirectErrorStream(true).redirectOutput(said).start()
+        if (!run.waitFor(2, TimeUnit.MINUTES)) {
+            run.destroyForcibly()
+            fail("the API tool did not finish in 2 minutes")
+        }
         val fix = "run python3 -I -B tools/package-api/package_api.py --write and commit docs/PACKAGE_API.md with the change"
-        assertEquals("$said\nWhat a host may call is not what the page says: $fix", 0, run.exitValue())
+        assertEquals("${said.readText()}\nWhat a host may call is not what the page says: $fix", 0, run.exitValue())
     }
 
     @Test
