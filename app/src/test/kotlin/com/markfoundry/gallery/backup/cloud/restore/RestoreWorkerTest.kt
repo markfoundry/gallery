@@ -6,6 +6,7 @@ import com.markfoundry.gallery.AppLaunch
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.BackupRunning
 import com.markfoundry.gallery.backup.cloud.CloudEntry
+import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.library.LibraryRow
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.backup.cloud.library.ListRows
@@ -13,6 +14,8 @@ import com.markfoundry.gallery.backup.cloud.library.RestoreNetwork
 import com.markfoundry.gallery.backup.cloud.library.RestoreRefusal
 import com.markfoundry.gallery.backup.cloud.library.RestoreState
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
+import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.vault.FakeDeviceKey
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -450,7 +453,7 @@ class RestoreWorkerTest {
         val data = q.begin(listOf("%064x".format(1) to 10L, "%064x".format(2) to 10L), allowMetered = false)!!
         q.save(data.copy(items = listOf(data.items[0].copy(step = Step.WRITING, uri = hidden), data.items[1].copy(step = Step.PUBLISHED, uri = published)), orphans = listOf(others)))
         val before = store.rows.size
-        RestoreScheduler.forgetQueue(file, phone)
+        CloudSession.repository({ CloudConfig() }, file.parentFile!!, tmp.newFolder(), FakeDeviceKey()).forgetLocal(phone)
         assertFalse(file.exists())
         assertNull("the hidden row of this app went", store.rows[AndroidRestorePhone.idOf(hidden)])
         assertEquals("the published file and another app's row stay", before - 1, store.rows.size)

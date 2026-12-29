@@ -82,11 +82,4 @@ object CloudCaches {
             priority = Thread.MIN_PRIORITY
         }.start()
     }
-
-    /** Stop using, a new destination: every kept thumbnail, every saved copy and everything open goes. Blocking. */
-    fun forget(context: Context) {
-        ThumbStore.forget(thumbsRoot(context))
-        SealedStore.forgetAll(mediaRoot(context))
-        ChunkCache.sweep(openRoot(context))
-    }
 }

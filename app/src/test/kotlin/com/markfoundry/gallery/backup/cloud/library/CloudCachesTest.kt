@@ -4,7 +4,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.cloud.CloudFormat
+import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
+import com.markfoundry.gallery.backup.cloud.restore.FakeRestorePhone
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -60,7 +62,7 @@ class CloudCachesTest {
         val length = CloudFormat.objectLength(CloudFormat.KIND_ORIGINAL, 10)
         assertTrue(live.putHead(id(1), ByteArray(CloudChunks.HEAD), length, 0))
         val lease = live.open(id(1))
-        CloudCaches.forget(c)
+        CloudSession.phoneRepository(c).forgetLocal(FakeRestorePhone())
         assertFalse(CloudCaches.thumbsRoot(c).exists())
         assertFalse(CloudCaches.openRoot(c).exists())
         assertFalse(CloudCaches.mediaRoot(c).exists())

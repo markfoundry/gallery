@@ -81,7 +81,9 @@ class CloudSessionWiringTest {
     @Test
     fun forgettingABucketClearsTheLedgerFirstSoAFullPhoneLeavesTheKeyWhereItWasAndTheWordsSayWhy() {
         val forget = session.substringAfter("fun forgetNow(context: Context, targetId: String?): ForgetEnd {").substringBefore("\n    }\n")
-        assertTrue("the one step that can fail goes first", forget.indexOf("BackupStores.ledger(app).clear(it)") in 0 until forget.indexOf("secrets(app).clear()"))
+        // The keys go through the phone's repository (Repository.forgetKeys, the same secrets file).
+        assertEquals(1, Regex(Regex.escape("CloudSession.phoneRepository(app).forgetKeys()")).findAll(forget).count())
+        assertTrue("the one step that can fail goes first", forget.indexOf("BackupStores.ledger(app).clear(it)") in 0 until forget.indexOf("CloudSession.phoneRepository(app).forgetKeys()"))
         assertTrue(forget.contains("catch (e: LedgerFull)") && forget.contains("return ForgetEnd.NO_ROOM"))
         assertTrue(session.contains("fun forget(context: Context, targetId: String?): Boolean = forgetNow(context, targetId) == ForgetEnd.DONE"))
         val entry = SourceScan.code(SourceScan.files().first { it.first == "ui/backup/BackupEntry.kt" }.second)

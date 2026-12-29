@@ -497,24 +497,6 @@ object RestoreScheduler {
         }
     }
 
-    /**
-     * Removes the queue in [file]: first every hidden row it names (the phone deletes only a hidden row of this app, so a published file stays), then
-     * the file. A row that will not go is left to Android, which removes forgotten hidden rows after about a week. A file published just before a kill
-     * and not yet recorded is backed up again by the next backup (a second copy in the bucket, never a loss). Blocking; call with no run inside.
-     * Stop using's (`CloudStores.forgetLocal`) until it goes through the repository; Clear and a new queue here use [RestoreJob.clear], the same steps.
-     */
-    internal fun forgetQueue(file: File, phone: PhoneSide) {
-        val queue = RestoreQueueFile(file, null)
-        for (uri in queue.uris()) {
-            try {
-                phone.delete(uri)
-            } catch (e: IOException) {
-                // Not a hidden row of this app any more (published, gone, another app's): it is not touched.
-            }
-        }
-        queue.delete()
-    }
-
     // ------------------------------------------------------------------------------------------------------------- the worker's
 
     /** A run of [gen] that does not go on saves the queue as [status] (only a queue still going), unless a newer tap owns it. Blocking. */

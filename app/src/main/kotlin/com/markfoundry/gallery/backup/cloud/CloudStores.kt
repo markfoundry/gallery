@@ -11,7 +11,6 @@ import com.markfoundry.gallery.backup.BackupTargetIds
 import com.markfoundry.gallery.backup.KeyedTarget
 import com.markfoundry.gallery.backup.LedgerFull
 import com.markfoundry.gallery.backup.MediaStoreReader
-import com.markfoundry.gallery.backup.cloud.library.CloudCaches
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
 import com.markfoundry.gallery.backup.cloud.library.DeviceLink
 import com.markfoundry.gallery.backup.cloud.library.Link
@@ -80,8 +79,8 @@ object CloudStores {
     /**
      * What a destination leaves on the phone that belongs to its own keys (Stop using, a new destination), in this order (design 4): the restore is
      * stopped through its counted gate and waited for; then the cloud library's saved list, the restore's queue (first the hidden rows it names,
-     * which the phone port deletes only when they are this app's own and still hidden, then the file) and both cache folders; then the index journal
-     * and the state. A published file is never touched. A new destination calls this after its point of no return, so a restore that did not stop
+     * which the phone port deletes only when they are this app's own and still hidden, then the file), both cache folders and the links; then the
+     * index journal and the state. A published file is never touched. A new destination calls this after its point of no return, so a restore that did not stop
      * is not waited for again and the files go all the same: that run saves no queue that is gone and writes no ledger row once stopped
      * ([RestoreQueueFile.save], the engine's write). Blocking: off the main thread.
      */
@@ -91,22 +90,13 @@ object CloudStores {
         clearLocal(app)
     }
 
-    /** [forgetLocal] with the restore stopped already. */
+    /**
+     * [forgetLocal] with the restore stopped already: the package's ([Repository.forgetLocal], in the design's order) through the phone port, which
+     * deletes a hidden row only when it is this app's own and still hidden; then the restore's card shows the queue gone.
+     */
     private fun clearLocal(app: Context) {
-        File(app.noBackupFilesDir, LIBRARY_DIR).deleteRecursively()
-        try {
-            RestoreScheduler.forgetQueue(RestoreScheduler.queueFile(app), AndroidRestorePhone(app))
-        } catch (e: IOException) {
-            // Its hidden rows were asked to go; a file that stays is no queue for the next destination (it is bound to this one's stamp).
-            Log.w("CloudStores", "clearLocal: the restore queue could not be removed, ${e.javaClass.simpleName}")
-        }
+        CloudSession.phoneRepository(app).forgetLocal(AndroidRestorePhone(app))
         RestoreScheduler.refresh(app)
-        CloudCaches.forget(app)
-        // The links this phone made and the share site are this destination's (docs/WEB_SHARING.md section 7): the links themselves keep working.
-        ShareStores.links(app).forget()
-        journal(app).delete()
-        File(journal(app).parentFile, STATE_FILE).delete()
-        File(journal(app).parentFile, "$STATE_FILE.tmp").delete()
     }
 
     /** How Stop using ended: [DONE]; [NO_ROOM], the phone had no room to clear the ledger; [RESTORE_RUNNING], the restore did not stop. Nothing is forgotten but on [DONE]. */
@@ -132,7 +122,7 @@ object CloudStores {
         } catch (e: LedgerFull) {
             return ForgetEnd.NO_ROOM
         }
-        secrets(app).clear()
+        CloudSession.phoneRepository(app).forgetKeys()
         clearLocal(app)
         return ForgetEnd.DONE
     }
