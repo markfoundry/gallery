@@ -168,6 +168,13 @@ impl Repository {
         crate::backup::engine::back_up(self, parts, options, cancel)
     }
 
+    /// True once no backup or restore run is inside the process's flag, false when `timeout_ms` passes first (Kotlin
+    /// `BackupRunning.global.awaitIdle`, which Free up space, the albums and the worker's stop ask): the host asks this, as an
+    /// engine run enters only the engine's flag.
+    pub fn run_idle(&self, timeout_ms: u64) -> bool {
+        crate::restore::engine::process_running().await_idle(timeout_ms)
+    }
+
     /// A client of `to` over a new door of its own, so a cancel closes only its calls; `None` when the host may not reach
     /// `to`. The door is watched by `cancel`.
     pub fn client(&self, to: &Destination, access: &AccessKeys, cancel: Arc<Cancel>, tries: u32) -> Option<S3Client> {

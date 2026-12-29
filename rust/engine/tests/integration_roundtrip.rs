@@ -293,3 +293,15 @@ fn one_run_at_a_time_a_restore_waits_for_a_backup_and_a_backup_for_a_restore() {
     // With neither inside, the next backup runs.
     assert_eq!(d.back_up(&[c]).copied, 1);
 }
+
+#[test]
+fn the_host_asks_the_engine_whether_a_run_is_going() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let d = Device::over(&MemBucket::new("s3.example.test", "photos-test"));
+    assert!(d.repo.run_idle(0), "nothing runs");
+    let flag = gcb_engine::restore::engine::process_running();
+    flag.enter();
+    assert!(!d.repo.run_idle(20), "a run is inside: Free up space waits for it");
+    flag.exit();
+    assert!(d.repo.run_idle(0));
+}
