@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.backup.cloud.share.ShareList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -70,6 +71,10 @@ class CloudStoresForgetTest {
         // The app's links are the phone's repository's: its no-backup folder (BackupExclusionTest) and its device key.
         val share = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/ShareStores.kt" }.second)
         assertEquals(1, count(share, "fun links(context: Context): ShareLinks = CloudSession.phoneRepository(context).links(doors)"))
+        // The library's Create link still writes the list through the app's own file until its parts move into the package: the same folder
+        // (the repository's keep is the no-backup folder, CloudSessionWiringTest) and the same name as the links read, count and forget.
+        assertEquals(1, count(share, "File(context.applicationContext.noBackupFilesDir, ShareList.FILE)"))
+        assertEquals(ShareList.FILE, CoreKit.localNames.getValue("SHARES"))
         // What goes is the package's to say (ShareLinksTest reads the files gone): the site with its temp file, the list and the list's temp file.
         val links = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/ShareLinks.kt" }.second)
         val forget = links.substring(links.indexOf("fun forget()")).let { it.substring(0, SourceScan.close(it, it.indexOf('{')) + 1) }
