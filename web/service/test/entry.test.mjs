@@ -93,6 +93,23 @@ test('the commands each function sends are the ones its role grants, and no more
   assert.deepEqual(asked, [['owner-token-sha256'], ['b2-app-key', 'b2-key-id']]);
 });
 
+test('the public entry knows no owner route and the owner entry no public route, even with a good token', async () => {
+  const w = wire();
+  const id = shareId(0xc3);
+  const hdr = { 'X-Gallery-Owner': w.token };
+  await w.own(w.event('PUT', `/api/owner/shares/${id}`, { body: JSON.stringify({ exp: 0, keys: [`s/${id}`] }), headers: hdr }));
+  const writesBefore = w.db.calls.filter((c) => c.name !== 'GetItem').length;
+  for (const [method, path] of [['GET', '/api/owner/ping'], ['PUT', `/api/owner/shares/${shareId(1)}`], ['DELETE', `/api/owner/shares/${id}`], ['DELETE', '/api/owner/shares']]) {
+    const res = await w.pub(w.event(method, path, { headers: hdr, body: '{}' }));
+    assert.equal(res.statusCode, 404, `public ${method} ${path}`);
+  }
+  assert.equal(w.db.calls.filter((c) => c.name !== 'GetItem').length, writesBefore, 'nothing was written');
+  for (const [method, path] of [['GET', `/api/shares/${id}`], ['POST', `/api/shares/${id}/urls`]]) {
+    assert.equal((await w.own(w.event(method, path, { headers: hdr, body: '{"keys":["s/x"]}' }))).statusCode, 404, `owner ${method} ${path}`);
+  }
+  assert.equal((await w.pub(w.event('GET', `/api/shares/${id}`))).statusCode, 200);
+});
+
 test('a setup failure answers 500 with no detail, and the next request tries setup again', async () => {
   const logs = [];
   let loads = 0;
