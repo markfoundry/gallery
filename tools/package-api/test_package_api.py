@@ -1,0 +1,129 @@
+"""Checks for package_api.py: python3 -I -B tools/package-api/test_package_api.py (stdlib only, no files written)."""
+import importlib.util
+import os
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("package_api", os.path.join(HERE, "package_api.py"))
+api = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(api)
+
+
+def listed(src):
+    """path to (kind, marked) for one synthetic file."""
+    return {d.path: (d.kind, d.marked) for d in api.parse("m", "x.kt", src)}
+
+
+class ParseTest(unittest.TestCase):
+    def test_only_what_is_public_all_the_way_out_is_listed(self):
+        got = listed(
+            "package p\n"
+            "class Open(val a: Int, private val b: Int) {\n"
+            "    fun call(): Int = a\n"
+            "    internal fun hidden() = 1\n"
+            "    private val x = 2\n"
+            "    override fun toString() = \"\"\n"
+            "    companion object {\n"
+            "        const val LIMIT = 3\n"
+            "    }\n"
+            "}\n"
+            "internal class Shut {\n"
+            "    fun call() = 1\n"
+            "}\n"
+            "class Made internal constructor(val c: Int)\n"
+            "fun top(): Int {\n"
+            "    val local = 1\n"
+            "    fun inner() = 2\n"
+            "    return local\n"
+            "}\n"
+        )
+        self.assertEqual(
+            {"Open", "Open()", "Open.a", "Open.call", "Open.LIMIT", "Made", "Made.c", "top"},
+            set(got),
+        )
+        self.assertEqual(("const val", False), got["Open.LIMIT"])
+
+    def test_the_marker_holds_back_the_declaration_and_what_is_inside_it(self):
+        got = listed(
+            "@SealedBucketInternal\n"
+            "object Keys {\n"
+            "    fun raw() = 1\n"
+            "}\n"
+            "object Format {\n"
+            "    @SealedBucketInternal\n"
+            "    fun seal() = 1\n"
+            "    @Synchronized fun open() = 2\n"
+            "}\n"
+            "@SealedBucketInternal fun range() = true\n"
+        )
+        self.assertTrue(got["Keys"][1] and got["Keys.raw"][1] and got["Format.seal"][1] and got["range"][1])
+        self.assertFalse(got["Format"][1] or got["Format.open"][1])
+
+    def test_braces_in_strings_chars_comments_and_templates_do_not_move_the_depth(self):
+        got = listed(
+            "object A {\n"
+            "    val s = \"{ not a block\"\n"
+            "    val t = \"x ${ if (true) { \"}\" } else \"{\" } y\"\n"
+            "    val c = '{'\n"
+            "    // {\n"
+            "    /* { /* } */ { */\n"
+            "    val r = \"\"\"{ ${ \"}\" } \"\"\"\n"
+            "    fun after() = 1\n"
+            "}\n"
+            "fun outside() = 2\n"
+        )
+        self.assertIn("A.after", got)
+        self.assertIn("outside", got)
+
+    def test_a_constructor_over_several_lines_lists_its_public_properties(self):
+        got = listed(
+            "class Reader(\n"
+            "    private val make: (stop: () -> Boolean) -> Int,\n"
+            "    /** kept */\n"
+            "    val stamp: String,\n"
+            "    internal val id: String,\n"
+            "    val lost: Set<String> = emptySet(),\n"
+            ") : AutoCloseable {\n"
+            "    fun check(): Int = 1\n"
+            "}\n"
+        )
+        self.assertEqual({"Reader", "Reader()", "Reader.stamp", "Reader.lost", "Reader.check"}, set(got))
+        sig = {d.path: d.signature for d in api.parse("m", "x.kt", "class R(val lost: Set<String> = emptySet())\n")}
+        self.assertEqual("Set<String>", sig["R.lost"])
+
+    def test_a_class_without_a_body_ends_before_the_next_declaration(self):
+        got = listed("class Fresh internal constructor(val header: ByteArray)\n\nfun next() = 1\nobject O {\n    fun inO() = 1\n}\n")
+        self.assertEqual({"Fresh", "Fresh.header", "next", "O", "O.inO"}, set(got))
+
+
+class TreeTest(unittest.TestCase):
+    """Known answers on this tree (split step 7e): the marker pass and what the app still calls."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.decls = api.collect()
+        cls.host = {d.path for d in cls.decls if not d.marked}
+        cls.held = {d.path for d in cls.decls if d.marked}
+
+    def test_what_the_app_still_calls_is_on_the_host_list(self):
+        for path in ("CloudReader()", "CloudReader.withMaster", "CloudKeys.master", "HttpResponse.finalUrl", "UploadSlots.SMALL_BELOW", "BucketGateway()"):
+            self.assertIn(path, self.host)
+
+    def test_the_marked_members_are_held_back_and_the_narrowed_ones_are_gone(self):
+        for path in ("CloudFormat.sealMeta", "CloudKeys.journal", "CloudReader.withKeys", "CloudSeal.seal", "Gcm.seal", "hkdfSha256", "Utf8.strict", "contentRangeStarts"):
+            self.assertIn(path, self.held)
+            self.assertNotIn(path, self.host)
+        everything = self.host | self.held
+        for path in ("CloudReader.checkRefusal", "CloudReader.reasonOf", "CloudOriginals.reasonOf", "CloudChunks.ask", "CloudChunks.check", "Rng", "Rng.bytes"):
+            self.assertNotIn(path, everything)
+
+    def test_both_modules_are_read(self):
+        self.assertEqual({"cloudcore", "cloudcore-jdk"}, {d.module for d in self.decls})
+
+    def test_the_page_is_current(self):
+        page = (api.ROOT / api.PAGE).read_text(encoding="utf-8")
+        self.assertEqual(api.page(self.decls), page, "run: python3 -I -B tools/package-api/package_api.py --write")
+
+
+if __name__ == "__main__":
+    unittest.main()
