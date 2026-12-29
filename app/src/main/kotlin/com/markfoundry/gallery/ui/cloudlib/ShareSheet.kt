@@ -186,6 +186,7 @@ private fun Choose(model: ShareSheetModel, s: SheetStep.Choose, form: SheetForm,
             value = form.number,
             onValueChange = { v -> model.edit { it.copy(number = v.filter(Char::isDigit).take(6)) } },
             label = { Text(ShareWords.HOW_MANY) },
+            supportingText = { Text(ShareWords.customBounds(s.tier)) },
             singleLine = true,
             isError = problem != null,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
@@ -210,18 +211,15 @@ private fun Choose(model: ShareSheetModel, s: SheetStep.Choose, form: SheetForm,
     Text(if (s.tier == ShareTier.PRESIGNED) ShareWords.TIER_ONE else ShareWords.TIER_TWO, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     OutlinedTextField(
         value = form.title,
-        onValueChange = { v -> model.edit { it.copy(title = v.take(TITLE_MAX)) } },
+        onValueChange = { v -> model.edit { it.copy(title = ShareSheetModel.fitTitle(v)) } },
         label = { Text(ShareWords.TITLE_FIELD) },
-        supportingText = { Text(ShareWords.TITLE_HINT) },
+        supportingText = { Text(ShareWords.titleHint(form.title.length)) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         modifier = Modifier.fillMaxWidth(),
     )
     Button(onClick = { model.create() }, enabled = expiry != null, modifier = Modifier.fillMaxWidth().heightIn(min = Spacing.touchTarget)) { Text(dotCase(ShareWords.CREATE)) }
 }
-
-/** The longest title a link carries (the viewer shows it as a heading). */
-private const val TITLE_MAX = 120
 
 /** One plain sentence and Close. */
 @Composable

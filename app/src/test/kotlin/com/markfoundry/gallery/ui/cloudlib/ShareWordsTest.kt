@@ -3,7 +3,10 @@ package com.markfoundry.gallery.ui.cloudlib
 import android.content.ClipDescription
 import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.backup.cloud.library.OpenWhy
+import com.markfoundry.gallery.backup.cloud.share.ShareExpiry
 import com.markfoundry.gallery.backup.cloud.share.ShareFailed
+import com.markfoundry.gallery.backup.cloud.share.ShareManifest
+import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -61,6 +64,25 @@ class ShareWordsTest {
         assertEquals("3 photos, 1 video", ShareWords.kinds(3, 1))
         assertEquals("1 photo", ShareWords.kinds(1, 0))
         assertEquals("2 videos", ShareWords.kinds(0, 2))
+    }
+
+    @Test
+    fun theSheetsInputsShowTheBoundsTheCreatorChecks() {
+        // The title holds at most the manifest's longest, counted as the creator counts it, and never ends in half a character.
+        assertEquals(200, ShareManifest.MAX_TITLE)
+        assertEquals(ShareManifest.MAX_TITLE, ShareSheetModel.fitTitle("a".repeat(300)).length)
+        val smile = "\uD83D\uDE00"
+        assertEquals("a".repeat(199), ShareSheetModel.fitTitle("a".repeat(199) + smile))
+        assertEquals("a".repeat(198) + smile, ShareSheetModel.fitTitle("a".repeat(198) + smile + "b"))
+        assertEquals("Shown at the top of the page the link opens. 12 of 200 characters.", ShareWords.titleHint(12))
+        // The custom time's shortest (a whole hour) is one both tiers allow; its longest is the tier's.
+        for (tier in ShareTier.entries) assertTrue(tier.name, CustomUnit.entries.minOf { it.minutes } >= ShareExpiry.minMinutes(tier))
+        assertEquals("From 1 hour to 7 days.", ShareWords.customBounds(ShareTier.PRESIGNED))
+        assertEquals("From 1 hour to 365 days.", ShareWords.customBounds(ShareTier.SERVICE))
+        val sheet = source("ui/cloudlib/ShareSheet.kt")
+        assertTrue(sheet.contains("onValueChange = { v -> model.edit { it.copy(title = ShareSheetModel.fitTitle(v)) } }"))
+        assertTrue(sheet.contains("supportingText = { Text(ShareWords.titleHint(form.title.length)) }"))
+        assertTrue(sheet.contains("supportingText = { Text(ShareWords.customBounds(s.tier)) }"))
     }
 
     @Test

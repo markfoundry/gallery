@@ -5,6 +5,7 @@ import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
 import com.markfoundry.gallery.backup.cloud.share.ShareExpiry
 import com.markfoundry.gallery.backup.cloud.share.ShareFailed
+import com.markfoundry.gallery.backup.cloud.share.ShareManifest
 import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import java.time.Instant
 import java.time.ZoneId
@@ -66,6 +67,12 @@ object ShareWords {
         ShareExpiry.Fixed.YEAR_1 -> "1 year"
         ShareExpiry.Fixed.NEVER -> "No expiry"
     }
+
+    /** The title field's line: what it is for, and how much of the longest title the creator takes is used. */
+    fun titleHint(length: Int): String = "$TITLE_HINT $length of ${ShareManifest.MAX_TITLE} characters."
+
+    /** The custom field's bounds for [tier]: a whole hour (the smallest unit, past every tier's shortest) to the tier's longest. */
+    fun customBounds(tier: ShareTier): String = "From 1 hour to ${ShareExpiry.maxMinutes(tier) / (24 * 60)} days."
 
     /** A custom time longer than the tier allows. */
     fun tooLong(tier: ShareTier): String =

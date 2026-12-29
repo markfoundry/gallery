@@ -293,6 +293,9 @@ class ShareSheetModel(
 
         private const val TAG = "ShareSheet"
 
+        /** What the title field keeps of [typed]: at most [ShareManifest.MAX_TITLE] (the creator refuses more), never ending in half a character. */
+        fun fitTitle(typed: String): String = typed.take(ShareManifest.MAX_TITLE).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
+
         /** The choices of [tier], in the sheet's order: the fixed times, then Custom. */
         fun choices(tier: ShareTier): List<ExpiryChoice> = ShareExpiry.choices(tier).map { ExpiryChoice.Fixed(it) } + ExpiryChoice.Custom
 
