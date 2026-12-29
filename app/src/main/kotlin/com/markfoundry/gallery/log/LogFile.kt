@@ -37,6 +37,7 @@ object LogFile {
             enabled = { pushed ?: choice.value },
             onFailure = Log::fileOff,
             pid = Process.myPid(),
+            existing = { candidates(app) },
         )
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             // The app leaves the screen: what is written so far reaches the disk before Android may end the process.
@@ -48,6 +49,11 @@ object LogFile {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
+        hookCrashes()
+    }
+
+    /** Puts the log in front of the process's uncaught-exception handler: whichever handler was there goes on being the one that ends the process. */
+    internal fun hookCrashes() {
         Thread.setDefaultUncaughtExceptionHandler(CrashHook(Thread.getDefaultUncaughtExceptionHandler(), ::noteCrash, { flush(CRASH_FLUSH_MS) }))
     }
 
@@ -85,11 +91,16 @@ object LogFile {
         return File(context.filesDir, DIRECTORY)
     }
 
+    /** Both places the log can be in, made or not: Clear empties both, since the other may hold files from a run that could not use this one. */
+    private fun candidates(context: Context): List<File> =
+        listOfNotNull(context.getExternalFilesDir(null)?.let { File(it, DIRECTORY) }, File(context.filesDir, DIRECTORY))
+
     private fun noteCrash(error: Throwable) {
         Log.e(TAG, "uncaught: the app is about to stop", error)
     }
 
-    private const val CRASH_FLUSH_MS = 500L
+    /** The most a crash waits for the log to reach the disk. */
+    internal const val CRASH_FLUSH_MS = 500L
     private const val WAIT_MS = 3_000L
 }
 

@@ -4,6 +4,7 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -25,7 +26,9 @@ import java.util.concurrent.atomic.AtomicLong
  * - **Ordered.** [flush], [clear] and [exportTo] are commands in the same queue as the lines, so each sees exactly the lines
  *   that were appended before it. [enabled] is asked at write time: a line queued before the switch went off is not written, and
  *   nothing that exists is removed.
- * - **Flushed** after [flushEveryMs] of writing or of quiet, and on request ([flushAsync], [flush]).
+ * - **Flushed** after [flushEveryMs] of writing or of quiet, and on request ([flushAsync], [flush]). With nothing waiting to be flushed the
+ *   thread sleeps until the next line: it never wakes on a timer for nothing.
+ * - **Survives its files going.** A file or folder removed from outside (`adb shell rm`) is made again at the next flush or roll.
  */
 class LogFileWriter(
     /** The folder of the files, asked on the writer thread the first time it is needed (it can create the folder). Null: there is none. */
@@ -35,7 +38,9 @@ class LogFileWriter(
     /** Told once, on the writer thread, when the file was turned off after a failure. */
     private val onFailure: () -> Unit,
     private val pid: Int,
-    private val zone: ZoneId = ZoneId.systemDefault(),
+    /** Every folder the log may be in, made or not (no folder is made by asking): [clear] empties them all, and [exportTo] reads the first with a file when this process has written nothing yet. */
+    private val existing: () -> List<File> = { emptyList() },
+    private val zone: ZoneId? = null,
     private val maxBytes: Long = MAX_FILE_BYTES,
     capacity: Int = QUEUE_CAPACITY,
     private val flushEveryMs: Long = FLUSH_EVERY_MS,
@@ -47,11 +52,16 @@ class LogFileWriter(
 
     private class Command(val kind: Kind, val target: File?, val done: CountDownLatch?) {
         @Volatile var ok = false
+
+        /** The caller gave up waiting: the command is skipped if it has not started (a Clear that said "could not" must not clear later). */
+        @Volatile var cancelled = false
     }
 
     private val queue = ArrayBlockingQueue<Any>(capacity)
     private val dropped = AtomicLong()
-    private val stamp = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss.SSS").withZone(zone)
+
+    // Made on the writer thread, on the first line: the app's start does none of this.
+    private val stamp by lazy(LazyThreadSafetyMode.NONE) { DateTimeFormatter.ofPattern("MM-dd HH:mm:ss.SSS").withZone(zone ?: ZoneId.systemDefault()) }
 
     /** True once a failure turned the file off: no more lines are taken and no command waits. */
     @Volatile private var off = false
@@ -61,6 +71,9 @@ class LogFileWriter(
     private var out: BufferedOutputStream? = null
     private var size = 0L
     private var lastFlush = clock()
+
+    /** Bytes are in the buffer that no flush has reached yet. */
+    private var dirty = false
     private val thread = Thread({ loop() }, THREAD_NAME).apply {
         isDaemon = true
         priority = Thread.MIN_PRIORITY
@@ -108,25 +121,25 @@ class LogFileWriter(
         // Waiting for itself would never end: a caller on the writer thread (a crash on it) gets no answer.
         if (off || Thread.currentThread() === thread) return false
         val command = Command(kind, target, CountDownLatch(1))
-        return try {
-            queue.offer(command, timeoutMs, TimeUnit.MILLISECONDS) && command.done!!.await(timeoutMs, TimeUnit.MILLISECONDS) && command.ok
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        var answered = false
+        try {
+            // One deadline for both the room in the queue and the answer, so the wait is at most [timeoutMs] and not twice that.
+            answered = queue.offer(command, timeoutMs, TimeUnit.MILLISECONDS) && command.done!!.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
-            false
+        } finally {
+            if (!answered) command.cancelled = true
         }
+        return answered && command.ok
     }
 
     private fun loop() {
         try {
             while (!off) {
-                val item = queue.poll(flushEveryMs, TimeUnit.MILLISECONDS)
-                try {
-                    handle(item)
-                } catch (_: IOException) {
-                    fail()
-                } catch (_: RuntimeException) {
-                    fail()
-                }
+                // Something to flush (or a drop to tell): wake in time for it. Nothing: sleep until the next line.
+                val item = if (dirty || dropped.get() > 0) queue.poll(flushEveryMs, TimeUnit.MILLISECONDS) else queue.take()
+                guarded { handle(item) }
             }
         } catch (_: InterruptedException) {
             // Asked to end ([stop]): what is already queued is dealt with first.
@@ -152,13 +165,20 @@ class LogFileWriter(
     }
 
     private fun finish() {
-        try {
+        guarded {
             while (!off) handle(queue.poll() ?: break)
             writeDropped()
             flushOut()
-        } catch (_: IOException) {
-            fail()
-        } catch (_: RuntimeException) {
+        }
+    }
+
+    /** Whatever goes wrong here (a full disk, a memory error while a line is made) turns the file off; it never reaches the app's crash handler. */
+    private inline fun guarded(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (_: Throwable) {
             fail()
         }
     }
@@ -188,6 +208,7 @@ class LogFileWriter(
         }
         out!!.write(bytes)
         size += bytes.size
+        dirty = true
     }
 
     private fun writeDropped() {
@@ -201,7 +222,7 @@ class LogFileWriter(
     }
 
     private fun folder(): File {
-        folder?.let { return it }
+        folder?.takeIf { it.isDirectory }?.let { return it }
         val dir = directory() ?: throw IOException("no folder for the log")
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("the log folder cannot be made")
         folder = dir
@@ -211,27 +232,50 @@ class LogFileWriter(
     private fun open() {
         if (out != null) return
         val file = File(folder(), CURRENT)
-        out = BufferedOutputStream(FileOutputStream(file, true), BUFFER)
         size = file.length()
+        val stream = BufferedOutputStream(FileOutputStream(file, true), BUFFER)
+        out = stream
+        // A process that was killed in the middle of a line left it without its end: the next line must not join it.
+        if (size > 0 && !endsWithBreak(file)) {
+            stream.write('\n'.code)
+            size++
+        }
+    }
+
+    private fun endsWithBreak(file: File): Boolean = RandomAccessFile(file, "r").use {
+        it.seek(it.length() - 1)
+        it.read() == '\n'.code
     }
 
     /** The current file becomes the previous one (the one before that goes). */
     private fun roll() {
         closeOut()
-        val previous = File(folder(), PREVIOUS)
+        val dir = folder()
+        val current = File(dir, CURRENT)
+        // Removed from outside while it was open: there is nothing to keep, and the next line starts a new one.
+        if (!current.exists()) {
+            size = 0
+            return
+        }
+        val previous = File(dir, PREVIOUS)
         if (previous.exists() && !previous.delete()) throw IOException("the old log file cannot be removed")
-        if (!File(folder(), CURRENT).renameTo(previous)) throw IOException("the log file cannot be rolled")
+        if (!current.renameTo(previous)) throw IOException("the log file cannot be rolled")
         size = 0
     }
 
     private fun flushOut() {
         out?.flush()
         lastFlush = clock()
+        dirty = false
+        // The file was removed from outside (an `adb shell rm` after a pull): let go of it, so the next line makes a new one and no
+        // line goes into a file nobody can see until the next roll.
+        if (out != null && folder?.let { File(it, CURRENT).isFile } != true) closeOut()
     }
 
     private fun closeOut() {
         val stream = out ?: return
         out = null
+        dirty = false
         try {
             stream.close()
         } catch (_: IOException) {
@@ -240,6 +284,7 @@ class LogFileWriter(
 
     private fun execute(c: Command) {
         try {
+            if (c.cancelled) return
             when (c.kind) {
                 Kind.FLUSH -> {
                     writeDropped()
@@ -250,8 +295,10 @@ class LogFileWriter(
                     closeOut()
                     size = 0
                     dropped.set(0)
-                    val dir = folder()
-                    c.ok = listOf(PREVIOUS, CURRENT).map { File(dir, it) }.all { !it.exists() || it.delete() }
+                    // Every folder the log may be in: files left in the one this process did not use would stay, and still be counted.
+                    c.ok = (listOfNotNull(folder) + existing()).distinct().all { dir ->
+                        listOf(PREVIOUS, CURRENT).map { File(dir, it) }.all { !it.exists() || it.delete() }
+                    }
                 }
                 Kind.EXPORT -> {
                     writeDropped()
@@ -271,8 +318,9 @@ class LogFileWriter(
     }
 
     private fun export(target: File) {
+        // Nothing was written by this process and no folder has a file: there is nothing to copy (and no folder is made to say so).
+        val dir = folder ?: existing().firstOrNull { d -> listOf(PREVIOUS, CURRENT).any { File(d, it).isFile } } ?: return
         target.parentFile?.mkdirs()
-        val dir = folder()
         target.outputStream().use { all ->
             for (name in listOf(PREVIOUS, CURRENT)) {
                 val file = File(dir, name)

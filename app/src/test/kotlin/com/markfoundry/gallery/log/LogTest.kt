@@ -156,4 +156,44 @@ class LogTest {
         assertTrue(written, written.contains("E/Crash(7): uncaught: the app is about to stop [java.lang.IllegalStateException at "))
         assertFalse(written, written.contains("private text"))
     }
+
+    @Test
+    fun theInstalledHookHandsEveryCrashOnToTheHandlerThatWasThereExactlyOnce() {
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        val handedOn = ArrayList<Throwable>()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> handedOn += e }
+        try {
+            fileOn()
+            LogFile.hookCrashes()
+            val error = IllegalStateException("boom")
+            Thread.getDefaultUncaughtExceptionHandler().uncaughtException(Thread.currentThread(), error)
+            assertEquals(listOf<Throwable>(error), handedOn)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+    }
+
+    @Test
+    fun aCrashWaitsForTheLogOnlyBrieflyEvenWhenTheWriterIsStuck() {
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val w = LogFileWriter({ release.await(30, java.util.concurrent.TimeUnit.SECONDS); File(tmp.root, "logs") }, { true }, {}, pid = 7, zone = ZoneOffset.UTC)
+        writer = w
+        LogFile.attach(w)
+        var ended = false
+        Thread.setDefaultUncaughtExceptionHandler { _, _ -> ended = true }
+        try {
+            LogFile.hookCrashes()
+            Log.i("T", "held by a folder that is slow to open")
+            Thread.sleep(100)
+            val started = System.nanoTime()
+            Thread.getDefaultUncaughtExceptionHandler().uncaughtException(Thread.currentThread(), IllegalStateException("boom"))
+            val ms = (System.nanoTime() - started) / 1_000_000
+            assertTrue("the crash waited $ms ms", ms < LogFile.CRASH_FLUSH_MS * 3)
+            assertTrue("and still ended the app's way", ended)
+        } finally {
+            release.countDown()
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+    }
 }

@@ -31,8 +31,18 @@ class LogFileWriterTest {
         onFailure: () -> Unit = {},
         maxBytes: Long = LogFileWriter.MAX_FILE_BYTES,
         capacity: Int = LogFileWriter.QUEUE_CAPACITY,
-    ) = LogFileWriter(directory, enabled, onFailure, pid = 4242, zone = ZoneOffset.UTC, maxBytes = maxBytes, capacity = capacity, flushEveryMs = 50)
+        flushEveryMs: Long = 50,
+        clock: () -> Long = System::currentTimeMillis,
+        existing: () -> List<File> = { listOf(dir()) },
+    ) = LogFileWriter(directory, enabled, onFailure, pid = 4242, existing = existing, zone = ZoneOffset.UTC, maxBytes = maxBytes, capacity = capacity, flushEveryMs = flushEveryMs, clock = clock)
         .also { writers += it }
+
+    /** Waits (up to 5 s) for [what] to be true: the writer's own timers are what is being waited for, so no command may be sent. */
+    private fun eventually(what: String, check: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!check() && System.currentTimeMillis() < deadline) Thread.sleep(10)
+        assertTrue(what, check())
+    }
 
     private fun current() = File(dir(), LogFileWriter.CURRENT)
     private fun previous() = File(dir(), LogFileWriter.PREVIOUS)
@@ -178,6 +188,11 @@ class LogFileWriterTest {
         w.append('I', "T", "x")
         flushed(w)
         assertFalse(dir().exists())
+        // Clear and Share ask for the folder too: with nothing there they have nothing to do, and make none.
+        assertTrue(w.clear(5_000))
+        assertTrue(w.exportTo(File(tmp.root, "share/out.txt"), 5_000))
+        assertFalse(dir().exists())
+        assertFalse(File(tmp.root, "share/out.txt").exists())
     }
 
     @Test
@@ -269,5 +284,185 @@ class LogFileWriterTest {
         })
         self.append('I', "T", "x")
         assertEquals(false, answer.get(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun aLoneLineIsFlushedByTheWritersOwnTimerAfterAQuietSpell() {
+        // The clock never moves, so the line itself does not flush; only the wait for the next line running out can.
+        val w = writer(flushEveryMs = 200, clock = { 0L })
+        w.append('I', "T", "the last line before the phone is killed")
+        eventually("the line reached the disk by itself") { lines().size == 1 }
+    }
+
+    @Test
+    fun aSteadyStreamIsFlushedEveryFlushIntervalWithoutAnyoneAsking() {
+        // A line every 60 ms never leaves the thread waiting for 250 ms, so the timer for quiet cannot fire: only the line that finds
+        // the interval over can flush. (A pause longer than that makes the test pass without proving the line does it, never fail.)
+        val w = writer(flushEveryMs = 250)
+        repeat(10) {
+            w.append('I', "T", "line $it")
+            Thread.sleep(60)
+        }
+        assertTrue("some of the ten lines were on the disk while the stream was still going", lines().isNotEmpty())
+    }
+
+    @Test
+    fun withNothingToFlushTheThreadSleepsUntilTheNextLineInsteadOfWakingOnATimer() {
+        val w = writer()
+        w.append('I', "T", "one")
+        flushed(w)
+        // Let the thread finish with the line and go back to waiting, then look at what it waits with.
+        Thread.sleep(300)
+        val states = Thread.getAllStackTraces().keys.filter { it.name == "gallery-log" && it.isAlive }.map { it.state }
+        assertEquals(listOf(Thread.State.WAITING), states)
+    }
+
+    @Test
+    fun anErrorOnTheWriterThreadTurnsTheFileOffAndNeverReachesTheAppsCrashHandler() {
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        val uncaught = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> uncaught += e }
+        try {
+            val failures = AtomicInteger()
+            val w = writer(directory = { throw OutOfMemoryError("while a line was being made") }, onFailure = { failures.incrementAndGet() })
+            w.append('I', "T", "one")
+            eventually("the file is off") { w.isOff }
+            w.append('I', "T", "two")
+            assertFalse(w.flush(200))
+            assertEquals(1, failures.get())
+            assertEquals(emptyList<Throwable>(), uncaught)
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+    }
+
+    @Test
+    fun aCallerWaitingOnACommandIsReleasedWhenTheFileFails() {
+        val release = CountDownLatch(1)
+        val w = writer(directory = {
+            release.await(10, TimeUnit.SECONDS)
+            null // no folder: the line in the writer's hands is the failure
+        })
+        w.append('I', "T", "first")
+        val started = System.nanoTime()
+        val answer = CompletableFuture.supplyAsync { w.flush(10_000) }
+        Thread.sleep(100) // the flush is queued behind the line that is about to fail
+        release.countDown()
+        assertFalse(answer.get(8, TimeUnit.SECONDS))
+        val seconds = (System.nanoTime() - started) / 1_000_000_000.0
+        assertTrue("the waiter was let go at once, not after its 10 s: $seconds", seconds < 5)
+    }
+
+    @Test
+    fun aCommandNobodyWaitsForAnyMoreIsSkippedNotRunLater() {
+        val release = CountDownLatch(1)
+        val w = writer(directory = {
+            release.await(10, TimeUnit.SECONDS)
+            dir()
+        })
+        w.append('I', "T", "first")
+        // The writer is held with the first line: the clear is queued, nobody gets an answer in time, and the caller is told it failed.
+        assertFalse(w.clear(100))
+        release.countDown()
+        flushed(w)
+        assertEquals("the clear that was reported as failed did not run afterwards", listOf("first"), lines().map { it.substringAfter("): ") })
+    }
+
+    @Test
+    fun aCommandWaitsAtMostItsTimeoutInAllNotOnceForRoomAndAgainForTheAnswer() {
+        val gate = CountDownLatch(1)
+        val stuck = CountDownLatch(1)
+        val asked = AtomicInteger()
+        val w = writer(
+            capacity = 1,
+            directory = {
+                gate.await(10, TimeUnit.SECONDS)
+                dir()
+            },
+            // The second line never finishes, so the flush asked behind it is never answered.
+            enabled = {
+                if (asked.incrementAndGet() == 2) stuck.await(10, TimeUnit.SECONDS)
+                true
+            },
+        )
+        w.append('I', "T", "first")
+        Thread.sleep(100) // the writer has it and waits for the folder
+        w.append('I', "T", "second") // fills the queue: the flush has to wait for room
+        // Room appears when the writer takes the second line, at about 600 ms; its answer never comes.
+        Thread {
+            Thread.sleep(600)
+            gate.countDown()
+        }.start()
+        val started = System.nanoTime()
+        assertFalse(w.flush(1_000))
+        val ms = (System.nanoTime() - started) / 1_000_000
+        stuck.countDown()
+        assertTrue("waited $ms ms for a 1 s timeout", ms < 1_400)
+    }
+
+    @Test
+    fun aLineKilledHalfWayIsNotJoinedByTheNextOne() {
+        dir().mkdirs()
+        current().writeText("12-29 10:00:00.000 I/T(1): half a li")
+        val w = writer()
+        w.append('I', "T", "new")
+        flushed(w)
+        val all = lines()
+        assertEquals(2, all.size)
+        assertEquals("12-29 10:00:00.000 I/T(1): half a li", all[0])
+        assertTrue(all[1], all[1].endsWith("I/T(4242): new"))
+    }
+
+    @Test
+    fun aFileRemovedFromOutsideIsStartedAgainAtTheNextFlush() {
+        val w = writer()
+        w.append('I', "T", "before")
+        flushed(w)
+        // adb pull, then adb shell rm: the file and then the whole folder.
+        dir().deleteRecursively()
+        w.append('I', "T", "lost with the removed file")
+        flushed(w)
+        w.append('I', "T", "after")
+        flushed(w)
+        assertFalse(w.isOff)
+        assertEquals(listOf("after"), lines().map { it.substringAfter("): ") })
+    }
+
+    @Test
+    fun aFileRemovedFromOutsideDoesNotTurnTheLogOffAtTheNextRoll() {
+        // No timer or flush in between: only the roll can notice the file is gone.
+        val w = writer(maxBytes = 300, flushEveryMs = 60_000, clock = { 0L })
+        w.append('I', "T", "start")
+        flushed(w)
+        current().delete()
+        repeat(12) { w.append('I', "T", "after the removal $it") }
+        flushed(w)
+        assertFalse("the log stayed on", w.isOff)
+        val kept = lines().map { it.substringAfter("): ") }
+        assertTrue(kept.toString(), kept.isNotEmpty() && kept.last() == "after the removal 11")
+    }
+
+    @Test
+    fun clearAlsoEmptiesTheOtherFolderTheLogMayBeIn() {
+        val other = File(tmp.root, "other-logs")
+        other.mkdirs()
+        File(other, LogFileWriter.CURRENT).writeText("from a run that used the other folder\n")
+        File(other, LogFileWriter.PREVIOUS).writeText("older\n")
+        val w = writer(existing = { listOf(other, dir()) })
+        w.append('I', "T", "now")
+        flushed(w)
+        assertTrue(w.clear(5_000))
+        assertEquals(emptyList<String>(), other.list()!!.toList())
+        assertFalse(current().exists())
+    }
+
+    @Test
+    fun aShareBeforeAnyLineOfThisRunCopiesWhatAnEarlierRunLeft() {
+        val w = writer(enabled = { false })
+        dir().mkdirs()
+        current().writeText("from the last run\n")
+        val out = File(tmp.root, "share/out.txt")
+        assertTrue(w.exportTo(out, 5_000))
+        assertEquals("from the last run\n", out.readText())
     }
 }
