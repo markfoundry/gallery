@@ -10,10 +10,19 @@ use gcb_engine::entry::CloudEntry;
 use gcb_engine::error::{RestoreStatus, RestoreWhy};
 use gcb_engine::library::chunks::HEAD;
 use gcb_engine::restore::bucket::session_of;
-use gcb_engine::restore::engine::RestoreEngine;
+use gcb_engine::library::index::LibraryIndex;
+use gcb_engine::library::rows::{LibraryRestoreList, Marks};
+use gcb_engine::library::segments::SegmentCache;
+use gcb_engine::ports::{NoLog, PhoneSide};
+use gcb_engine::restore::engine::{ListError, RestoreEngine, RestoreStop, RestoreStops, Running};
+use gcb_engine::restore::queue::{QueueData, QueuedItem, Step};
+use gcb_engine::testkit::s5::Add;
+use gcb_engine::testkit::{ManualClock, MemStore};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use gcb_engine::restore::job::{RestoreSession, RestoreState};
 use gcb_engine::testkit::Fault;
-use gcb_engine::testkit::s4::{LibRig, TRIES};
+use gcb_engine::testkit::s4::{self as kit, LibRig, TRIES};
 use std::collections::HashMap;
 
 const TAG: u64 = 16;
@@ -201,4 +210,101 @@ fn a_bucket_made_under_another_code_is_refused_before_anything_is_made_on_the_ph
     assert!(end.refused.is_some(), "with its words");
     assert!(t.env.phone.with(|p| p.events.is_empty()), "no hidden row, no write");
     assert!(t.starts_of(&a).is_empty(), "no object was read");
+}
+
+/// The user's Stop, once pressed.
+struct Pressed(Arc<AtomicBool>);
+
+impl RestoreStops for Pressed {
+    fn stop(&self) -> Option<RestoreStop> {
+        self.0.load(Ordering::SeqCst).then_some(RestoreStop::User)
+    }
+}
+
+#[test]
+fn a_session_closed_or_a_list_that_fails_during_a_look_up_ends_the_run_saved_never_going() {
+    let mut t = Interop::new();
+    let a = t.put(1, plain(500, 1));
+    t.env.phone.add(Add::new("other.jpg", &plain(300, 2)));
+    t.env.begin(&[&a], false);
+    // The user's Stop closes the worker's session while the restore works out the ids of the library's files.
+    let own = t.rig.reader();
+    let session = session_of(own.clone(), t.env.list.clone());
+    let pressed = Arc::new(AtomicBool::new(false));
+    let (p, ids) = (pressed.clone(), session.id_of.clone());
+    let mut closing = t.env.engine();
+    closing.bucket = session.bucket.clone();
+    closing.id_of = Arc::new(move |s| {
+        p.store(true, Ordering::SeqCst);
+        own.close();
+        ids(s)
+    });
+    closing.stop = Arc::new(Pressed(pressed));
+    assert_eq!(closing.run().status, RestoreStatus::Stopped);
+    assert_eq!(t.env.queue().load().unwrap().status, RestoreStatus::Stopped, "saved, never going");
+    assert!(t.env.running.try_enter(), "and it let go");
+    t.env.running.exit();
+    t.env.queue().continue_now().unwrap();
+    *t.env.list.fails.lock().unwrap() = Some(ListError::NotWhole);
+    assert_eq!(t.engine().run().status, RestoreStatus::PausedSystem);
+    assert_eq!(t.env.queue().load().unwrap().status, RestoreStatus::PausedSystem);
+    assert!(t.env.phone.with(|p| p.events.is_empty()), "nothing was made on the phone");
+}
+
+#[test]
+fn the_saved_list_cleared_while_a_restore_runs_pauses_it_and_keeps_the_hidden_row_never_missing() {
+    let mut t = Interop::new();
+    let a = t.put(1, plain(500, 1));
+    let b = t.put(2, plain(2 * C, 2));
+    // The bucket's own list: a segment for each.
+    for (n, e) in [(1u32, &a), (2, &b)] {
+        let mut x = kit::entry(n);
+        x.id = e.id.clone();
+        x.name = e.name.clone();
+        x.folder = e.folder.clone();
+        x.size = e.size;
+        x.taken_ms = e.taken_ms;
+        x.sha256 = e.sha256.clone();
+        t.rig.put_segment(&kit::name(n), &kit::plain(n, &[x], &[], &[]));
+    }
+    let reader = t.rig.reader();
+    let saved = Arc::new(MemStore::new());
+    let list = || {
+        let cache = Arc::new(SegmentCache::new(saved.clone(), &reader.stamp, Arc::new(NoLog)));
+        let index = LibraryIndex::new(reader.clone(), cache, Marks::None, Arc::new(ManualClock::new(1)), Arc::new(NoLog));
+        Arc::new(LibraryRestoreList::new(index, false))
+    };
+    // b is part way: its hidden row is made, nothing synced yet.
+    let uri = t.env.phone.create(b.clone()).unwrap();
+    t.env.begin(&[&a, &b], false);
+    let q = t.env.queue();
+    let d = q.load().unwrap();
+    let items = vec![d.items[0].clone(), QueuedItem { step: Step::Writing, uri: Some(uri.clone()), done: 0, ..d.items[1].clone() }];
+    q.save(&QueueData { items, ..d }).unwrap();
+    // "Clear saved copies" on the library screen while a is shown: the list this run read is gone from the disk.
+    let s = saved.clone();
+    t.env.phone.with(|p| {
+        p.on_event = Some(Box::new(move |what| {
+            if what == "publish" {
+                SegmentCache::forget(&*s);
+            }
+            false
+        }))
+    });
+    let mut paused = t.engine();
+    paused.list = list();
+    let end = paused.run();
+    assert!(end.status != RestoreStatus::Done && end.status != RestoreStatus::Going, "paused, not done: {:?}", end.status);
+    assert!(end.failed.is_empty(), "b is not failed, never Missing");
+    assert_eq!(end.restored, 1);
+    assert_eq!(t.env.phone.with(|p| p.pending.keys().cloned().collect::<Vec<_>>()), vec![uri], "b's hidden row is kept");
+    // Continue: the next run reads the list again and b is restored into the same row.
+    t.env.phone.with(|p| p.on_event = None);
+    t.env.queue().continue_now().unwrap();
+    let mut again = t.engine();
+    again.list = list();
+    let end = again.run();
+    assert_eq!((end.status, end.restored), (RestoreStatus::Done, 2));
+    assert_eq!(t.env.phone.with(|p| p.copies_of(&t.env.plains[&b.id])).len(), 1);
+    assert!(t.env.shown_only(&[&a, &b]));
 }
