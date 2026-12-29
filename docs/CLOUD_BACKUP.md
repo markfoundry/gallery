@@ -339,7 +339,7 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
 
 ## 7. Uploading
 
-The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/kotlin/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt)).
+The target sits behind `BackupTarget` ([`BucketBackupTarget`](../cloudcore/src/main/kotlin/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt)).
 
 - **Up to three files at once** (13.11; a drive copies one at a time). The engine hands the target the source (a small `KeyedTarget` seam),
   streams the plaintext into it, and the target encrypts it chunk by chunk and uploads it. Before the plan is made the
@@ -525,7 +525,11 @@ The pure part of `net/` (`SigV4` with `BucketCredentials`, `NetError`, `BucketEn
 interfaces) is built in the package module `cloudcore/` (same Kotlin package, `cloudcore/src/main/kotlin/com/markfoundry/gallery/net/`),
 with its tests. So is the format layer (`CloudFormat`, `CloudEntry`, `CloudCode`, `ContentIds`, `StrictJson`, `Utf8`, the cloud copy
 of AES-GCM, HKDF and random bytes, `Fingerprint`, `SecretWrap`, `CoreLog`, in `backup/cloud/`) and the Vault's `RecoveryCode` (`vault/`).
-Its test fixtures (`CoreKit`, `HarnessKit`, `RecordingLog`) reach debug builds and tests only, never a release: `CoreFixturesGuardTest`
+So are the upload engine and what it runs against (`BackupEngine`, `BackupTarget` with the ledger and source contracts, `KeyedUploads`,
+`UploadSlots`, `BackupOutcome`, in `backup/`; `BackupLayout`, `BackupPlan`, in `domain/`) and the bucket client with the state around it
+(`S3Client`, `BucketBackupTarget`, `CloudIndex`, `CloudState`, `CloudSecrets`, `CloudSetup`, `CloudFailures`, in `backup/cloud/`); the
+workers, the stores and the setup flow stay in the app. Its test fixtures (`CoreKit`, `HarnessKit`, `RecordingLog`, the plain backup
+fakes of `BackupFixtures`, `FakeDeviceWrap`) reach debug builds and tests only, never a release: `CoreFixturesGuardTest`
 keeps them out of the app's main code. That module opens no socket: `NoNetworkInCoreTest` fails if its sources or fixtures name a class
 `NetworkOnlyInNetTest` forbids, and the app's guards that read every source (network, brand, privacy claims, log, spelling) read it too.
 Only the transport opens a connection: `JdkTransport`, `BucketPolicy`, `BucketGateway`, `SharePolicy`, `ShareGateway` and the
