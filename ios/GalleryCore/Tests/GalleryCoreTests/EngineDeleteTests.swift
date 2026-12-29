@@ -73,6 +73,23 @@ final class EngineDeleteTests: XCTestCase {
         XCTAssertTrue(sent().isEmpty)
     }
 
+    /// The ledger follows the bucket for files no longer on this phone and files the date rule skips too.
+    func testEveryRowWhoseObjectATombstoneDecidesMovesThoughItsFileIsNotPlanned() throws {
+        let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
+        let b = source.add("iPhone/IMG_2.jpg#bb", size: 6000, added: 1_600_000_000_000)
+        _ = try engine().run()
+        let at = clock.now + 1000
+        try putSegment(seq: 2, [tombstone(id(a), at: at, pa: at + 30 * day), tombstone(id(b), at: at, pa: at)])
+        source.list.removeAll { $0 == a }
+        clock.now += week
+        let e = try BackupEngine(keys: CloudKeys(master: master), bucket: bucket, source: source, store: store, clock: clock, stop: StopSignal(), host: "s3.example.invalid",
+                                 bucketName: "b", prefix: "phone/", dateRuleMs: 1_650_000_000_000)
+        let r = try e.run()
+        XCTAssertEqual([r.skippedByDate, r.removed, r.uploaded], [1, 0, 0], "neither is planned, so neither is counted as left out")
+        XCTAssertTrue(try ledger().rows(target).isEmpty)
+        XCTAssertEqual(Set(try ledger().removed(target).keys), [a.key, b.key])
+    }
+
     func testAnErasedObjectOfADueIdIsNoLossAndIsNotSentAgain() throws {
         let a = source.add("iPhone/IMG_1.jpg#aa", size: 5000)
         _ = try engine().run()

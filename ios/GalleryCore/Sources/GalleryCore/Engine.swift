@@ -172,12 +172,13 @@ public final class BackupEngine {
         if let view {
             lost.subtract(view.deleted.keys)
             if view.version2Lines > 0 { try state.sawFormat(2) }
+            // Every copied row whose object a tombstone decides moves, with the tombstone's time, whether its file is still on this phone or not.
+            try ledger.markRemoved(target, deletedAt: rows.values.reduce(into: [:]) { m, r in if let t = view.deleted[r.id] { m[r.id] = t.atMs } })
         }
         result.skippedByDate = plan.skippedByDate
         result.unchanged = plan.unchanged
         result.missing = plan.missing
         result.removed = plan.removed
-        try ledger.markRemoved(target, deletedAt: plan.settle)
         var done = 0
         files: for item in plan.queue {
             if stop.requested {
@@ -220,8 +221,6 @@ public final class BackupEngine {
         var unchanged = 0
         var missing = 0
         var removed = 0
-        /// Copied rows whose object a tombstone decides, by id, with the tombstone's time: moved to the removed rows.
-        var settle: [String: Int64] = [:]
     }
 
     /**
@@ -242,9 +241,8 @@ public final class BackupEngine {
                 continue
             }
             if let row = rows[item.key], row.version == item.version {
-                if let t = view?.deleted[row.id] {
+                if view?.deleted[row.id] != nil {
                     p.removed += 1
-                    p.settle[row.id] = t.atMs
                     continue
                 }
                 if lost.contains(row.id) || (listing.map { $0[row.id] != CloudFormat.objectLength(CloudFormat.kindOriginal, row.size) } ?? false) {
