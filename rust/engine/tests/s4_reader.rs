@@ -4,7 +4,7 @@
 use gcb_engine::error::{CloudError, CloudWhy, OpenWhy};
 use gcb_engine::library::reader::{marker_is_newer, CloudReader, OpenFail, RepoCheck};
 use gcb_engine::ports::{Link, Method};
-use gcb_engine::testkit::s4::LibRig;
+use gcb_engine::testkit::s4::{LibRig, TRIES};
 use gcb_engine::testkit::Fault;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -88,7 +88,7 @@ fn a_key_object_that_does_not_open_to_this_phones_key_is_a_different_backup() {
 #[test]
 fn the_answer_is_kept_once_final_and_an_unreachable_bucket_is_asked_again() {
     let rig = LibRig::new();
-    rig.bucket.inject(1, Fault::status(503, "SlowDown"), |s| s.key == "repo.json");
+    rig.bucket.inject(TRIES, Fault::status(503, "SlowDown"), |s| s.key == "repo.json");
     let r = rig.reader();
     assert_eq!(RepoCheck::Unreachable, r.check());
     assert_eq!(RepoCheck::Ok { key_object_missing: false }, r.check(), "the code was kept for Try again");
@@ -140,6 +140,9 @@ fn a_videos_own_client_ends_alone_or_with_the_session() {
     assert_eq!(Err(CloudError::Stopped), video.list_page("x/", 1000, None));
     assert!(r.reads().list_page("x/", 1000, None).is_ok(), "the session's own client goes on");
     let (third, _) = r.new_reads().unwrap();
+    let gone = Arc::downgrade(&cancel);
+    drop((video, cancel));
+    assert!(gone.upgrade().is_none(), "a client cancelled alone is not kept by the session");
     let slow = format!("t/{}", "c".repeat(64));
     let key = slow.clone();
     rig.bucket.inject(1, Fault::Slow { ms: 20_000 }, move |s| s.key == key);

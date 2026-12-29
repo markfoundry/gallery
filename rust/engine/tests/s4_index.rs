@@ -8,7 +8,7 @@ use gcb_engine::library::reader::{CloudReader, MakeReads, ObjectReads, Page, Ran
 use gcb_engine::library::rows::{LibraryHealth, LibraryRows, Marks};
 use gcb_engine::library::segments::{SegmentCache, MAX_SEGMENT, MIN_FREE_BYTES};
 use gcb_engine::ports::{Link, Method, NoLog, Store};
-use gcb_engine::testkit::s4::{entry, id, mem_reads, name, plain, LibRig};
+use gcb_engine::testkit::s4::{entry, id, mem_reads, name, plain, LibRig, TRIES};
 use gcb_engine::testkit::{Fault, ManualClock, MemStore};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -412,7 +412,7 @@ fn a_visit_that_fails_part_way_leaves_the_last_whole_list_so_an_offline_visit_sh
     t.fill(3, 4);
     t.rig.remove(&format!("x/{}", name(2)));
     let key = format!("x/{}", name(5));
-    t.rig.bucket.inject(1, Fault::status(503, "SlowDown"), move |s| s.method == Method::Get && s.key == key);
+    t.rig.bucket.inject(TRIES, Fault::status(503, "SlowDown"), move |s| s.method == Method::Get && s.key == key);
     let Visit::Unreachable(Some(saved)) = visit(&t.index()) else { panic!("not unreachable with a saved list") };
     assert_eq!(9, saved.rows.size(), "the last whole list");
     assert_eq!(LibraryHealth::default(), saved.health);
@@ -606,7 +606,7 @@ fn a_list_that_cannot_be_read_keeps_everything_saved_and_a_failed_segment_is_the
     let (_, _, at, _) = done(visit(&t.index()));
     let before = t.on_disk();
     t.fill(2, 7);
-    t.rig.bucket.inject(1, Fault::status(503, "SlowDown"), |s| s.method == Method::Get && s.key.is_empty() && s.has("list-type"));
+    t.rig.bucket.inject(TRIES, Fault::status(503, "SlowDown"), |s| s.method == Method::Get && s.key.is_empty() && s.has("list-type"));
     let Visit::Unreachable(Some(saved)) = visit(&t.index()) else { panic!("not unreachable") };
     assert_eq!(18, saved.rows.size());
     assert_eq!(LibraryHealth::default(), saved.health, "a list that is whole as it was, with the age it had");
@@ -614,7 +614,7 @@ fn a_list_that_cannot_be_read_keeps_everything_saved_and_a_failed_segment_is_the
     assert_eq!(before, t.on_disk());
     let flaky = format!("x/{}", name(8));
     let key = flaky.clone();
-    t.rig.bucket.inject(1, Fault::Drop, move |s| s.method == Method::Get && s.key == key);
+    t.rig.bucket.inject(TRIES, Fault::Drop, move |s| s.method == Method::Get && s.key == key);
     let Visit::Unreachable(Some(second)) = visit(&t.index()) else { panic!("not unreachable") };
     assert_eq!(18, second.rows.size());
     assert_eq!(LibraryHealth::default(), second.health);
@@ -633,7 +633,7 @@ fn no_saved_list_until_a_visit_has_been_complete_and_the_listed_segments_that_ca
     let idx = t.index();
     assert!(idx.saved().is_none());
     let key = format!("x/{}", name(8));
-    t.rig.bucket.inject(1, Fault::Drop, move |s| s.method == Method::Get && s.key == key);
+    t.rig.bucket.inject(TRIES, Fault::Drop, move |s| s.method == Method::Get && s.key == key);
     assert!(matches!(visit(&idx), Visit::Unreachable(None)), "it never completed: no list to show");
     assert!(idx.saved().is_none());
     assert!(t.on_disk().len() >= 7);
