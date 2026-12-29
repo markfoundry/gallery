@@ -1,8 +1,8 @@
 package com.markfoundry.gallery.backup.cloud.share
 
 import com.markfoundry.gallery.backup.cloud.CloudKeys
-import com.markfoundry.gallery.vault.Gcm
-import com.markfoundry.gallery.vault.hkdfSha256
+import com.markfoundry.gallery.backup.cloud.Gcm
+import com.markfoundry.gallery.backup.cloud.hkdfSha256
 import java.io.File
 import java.io.IOException
 import java.util.Base64

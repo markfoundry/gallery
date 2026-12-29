@@ -3,6 +3,7 @@ package com.markfoundry.gallery.vault
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.security.GeneralSecurityException
+import java.security.SecureRandom
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -62,6 +63,18 @@ class CryptoTest {
             "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
             hkdfSha256(ikm, salt, info, 42).toHex(),
         )
+    }
+
+    /** The vault's copy agrees with WebCrypto, as the cloud's copy does (CloudCryptoTest): neither copy may drift. */
+    @Test
+    fun gcmMatchesAFixedVectorFromWebCrypto() {
+        val k = ByteArray(32) { it.toByte() }
+        val nonces = object : SecureRandom() {
+            override fun nextBytes(bytes: ByteArray) = bytes.indices.forEach { bytes[it] = (0xa0 + it).toByte() }
+        }
+        val expected = "a0a1a2a3a4a5a6a7a8a9aaab957d1d4120af22dd1706ecb673d64fc43df573b7cf4741dc06b9c17c72"
+        assertEquals(expected, Gcm.seal(k, "sealed bucket".toByteArray(), "gcb1/test".toByteArray(), nonces).toHex())
+        assertEquals("sealed bucket", String(Gcm.open(k, expected.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), "gcb1/test".toByteArray())))
     }
 
     @Test

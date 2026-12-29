@@ -140,7 +140,7 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
             val n = java.nio.ByteBuffer.wrap(bytes, at, 4).int
             val plain = if (n in 1..64 * 1024 && at + 4 + n <= bytes.size) {
                 try {
-                    com.markfoundry.gallery.vault.Gcm.open(key, bytes.copyOfRange(at + 4, at + 4 + n), ad)
+                    Gcm.open(key, bytes.copyOfRange(at + 4, at + 4 + n), ad)
                 } catch (_: java.security.GeneralSecurityException) {
                     null
                 }

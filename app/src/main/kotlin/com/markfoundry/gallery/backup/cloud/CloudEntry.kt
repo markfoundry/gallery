@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.vault.hkdfSha256
 import java.util.Base64
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -239,7 +238,7 @@ data class CloudEntry(
 object CloudRepo {
     private val b64 = Base64.getUrlEncoder().withoutPadding()
 
-    fun newMaster(): ByteArray = com.markfoundry.gallery.vault.Rng.bytes(32)
+    fun newMaster(): ByteArray = Rng.bytes(32)
 
     /**
      * Whether [master] can be a master key at all. 32 zero bytes are what a wiped key looks like (a Back press during setup, an older build's

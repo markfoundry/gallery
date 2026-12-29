@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.vault.hkdfSha256
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -119,7 +118,7 @@ object CloudFormat {
      * The only way an object gets its header and key: a **fresh random salt** every time (even for the same id, so a file uploaded
      * again never reuses a key with a counter nonce). Tests that need a fixed salt use [withSalt].
      */
-    fun fresh(ikm: ByteArray, kind: Int, id: ByteArray): Fresh = withSalt(ikm, kind, id, com.markfoundry.gallery.vault.Rng.bytes(SALT))
+    fun fresh(ikm: ByteArray, kind: Int, id: ByteArray): Fresh = withSalt(ikm, kind, id, Rng.bytes(SALT))
 
     internal fun withSalt(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): Fresh = Fresh(header(kind, salt), objectKey(ikm, kind, id, salt))
 

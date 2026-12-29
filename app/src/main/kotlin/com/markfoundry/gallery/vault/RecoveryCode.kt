@@ -1,5 +1,7 @@
 package com.markfoundry.gallery.vault
 
+import com.markfoundry.gallery.backup.cloud.Rng
+import com.markfoundry.gallery.backup.cloud.hkdfSha256
 import java.security.SecureRandom
 
 /**
@@ -21,6 +23,9 @@ class RecoveryCode private constructor(internal val secret: ByteArray) {
 
     /** Each group spelled out for TalkBack: "K, 7, Q, M". */
     fun forSpeech(): List<String> = groups.map { it.toList().joinToString(", ") }
+
+    /** A key of [length] bytes from the code's 128 bits: HKDF-SHA256 with [salt] and the label [info]. The bits themselves never leave this class. */
+    fun deriveKey(salt: ByteArray, info: ByteArray, length: Int): ByteArray = hkdfSha256(secret, salt, info, length)
 
     /** Never print the code by accident. */
     override fun toString(): String = "RecoveryCode(hidden)"

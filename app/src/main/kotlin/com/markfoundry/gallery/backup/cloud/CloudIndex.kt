@@ -1,7 +1,5 @@
 package com.markfoundry.gallery.backup.cloud
 
-import com.markfoundry.gallery.vault.Gcm
-import com.markfoundry.gallery.vault.Rng
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException

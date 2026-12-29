@@ -135,7 +135,7 @@ class CloudOriginals(
 
     private inner class CloudVideo(id: String, allowMetered: Boolean) : VideoHandle {
         // A session of its own and no object id: the player may put its source's address in its own error lines.
-        override val uri: String = "$SCHEME://" + CloudKeys.hex(com.markfoundry.gallery.vault.Rng.bytes(8))
+        override val uri: String = "$SCHEME://" + CloudKeys.hex(com.markfoundry.gallery.backup.cloud.Rng.bytes(8))
         override val source = VideoSource(id, allowMetered)
 
         override fun close() = source.end()

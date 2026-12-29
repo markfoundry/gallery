@@ -1,4 +1,4 @@
-package com.markfoundry.gallery.vault
+package com.markfoundry.gallery.backup.cloud
 
 import java.security.GeneralSecurityException
 import java.security.SecureRandom
@@ -7,7 +7,8 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-// Plain javax.crypto, shared by the vault and the cloud format; the Tink parts of the vault are in Crypto.kt.
+// The cloud format's AES-GCM, HKDF and random bytes, plain javax.crypto. The vault keeps its own copy (vault/Crypto.kt): neither reaches
+// into the other, and both are held to the same known answers (CloudCryptoTest, CryptoTest).
 
 /** AES-256-GCM with a random 96-bit nonce for the key wrappers: `nonce || ciphertext || tag`. */
 internal object Gcm {

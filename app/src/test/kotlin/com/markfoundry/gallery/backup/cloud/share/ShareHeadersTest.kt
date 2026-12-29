@@ -5,9 +5,9 @@ import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.OpeningInputStream
 import com.markfoundry.gallery.backup.cloud.S3Error
+import com.markfoundry.gallery.backup.cloud.hkdfSha256
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.FakeS3Server.Stored
-import com.markfoundry.gallery.vault.hkdfSha256
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InterruptedIOException

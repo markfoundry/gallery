@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.vault
 
+import java.security.SecureRandom
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -15,6 +16,18 @@ class RecoveryCodeTest {
         assertTrue(code.text.replace("-", "").all { it in RecoveryCode.ALPHABET })
         for (c in "ILOU") assertFalse(RecoveryCode.ALPHABET.contains(c))
         assertEquals(128, RecoveryCode.SECRET_BYTES * 8)
+    }
+
+    /** The vault's recovery wrapper is keyed from the code: HKDF-SHA256 as WebCrypto computes it, so a code made before the split still opens it. */
+    @Test
+    fun aKeyFromTheCodeIsHkdfOfItsBits() {
+        val counting = object : SecureRandom() {
+            override fun nextBytes(bytes: ByteArray) = bytes.indices.forEach { bytes[it] = it.toByte() }
+        }
+        val code = RecoveryCode.generate(counting)
+        val salt = ByteArray(16) { (0x10 + it).toByte() }
+        val derived = code.deriveKey(salt, "pv1/kek/recovery".toByteArray(), 32)
+        assertEquals("79db58e9feaf1e915a2112fe96f16dc5b817087458ce85c27d026731a7390b22", derived.joinToString("") { "%02x".format(it) })
     }
 
     @Test
