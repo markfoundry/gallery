@@ -3,9 +3,9 @@
 mod common;
 
 use common::{int, s, vectors};
-use gcb_core::index::{self, Line, Line2, Segment2};
+use gcb_core::index::{self, Entry, Line, Line2, Segment2};
 use gcb_core::json::{self, Value};
-use gcb_core::view::{self, View};
+use gcb_core::view::{self, Deleted, View};
 
 fn cases(file: &str) -> Vec<Value> {
     let path = vectors().join("lines2").join(file);
@@ -22,7 +22,8 @@ fn line_verdict(l: &Line2) -> Vec<String> {
         Line2::Tombstone(t) => vec!["tombstone".into(), t.id.clone(), t.at_ms.to_string(), t.purge_after_ms.to_string()],
         Line2::Entry(e) => vec!["entry".into(), e.id.clone()],
         Line2::Newer => vec!["newer".into()],
-        Line2::Damaged => vec!["damage".into()],
+        Line2::Damaged { tombstone: false, .. } => vec!["damage".into()],
+        Line2::Damaged { tombstone: true, .. } => vec!["damage".into(), "tombstone".into()],
     }
 }
 
@@ -34,13 +35,19 @@ fn expected_verdict(c: &Value) -> Vec<String> {
         "newer" | "damage" => &[],
         other => panic!("unknown verdict {other}"),
     };
-    std::iter::once(verdict).chain(fields.iter().map(|f| s(c, &[f]))).map(String::from).collect()
+    let mut out: Vec<String> = std::iter::once(verdict).chain(fields.iter().map(|f| s(c, &[f]))).map(String::from).collect();
+    match c.get("tombstone") {
+        None => {}
+        Some(Value::Bool(true)) if verdict == "damage" => out.push("tombstone".into()),
+        Some(other) => panic!("tombstone is true on a damage case or absent, not {other:?}"),
+    }
+    out
 }
 
 #[test]
 fn every_line_case_has_its_verdict() {
     let cases = cases("lines.json");
-    assert_eq!(cases.len(), 73, "a short file proves nothing");
+    assert_eq!(cases.len(), 81, "a short file proves nothing");
     let mut failed = Vec::new();
     for c in &cases {
         let (want, got) = (expected_verdict(c), line_verdict(&index::parse_line2(s(c, &["line"]))));
@@ -64,8 +71,8 @@ fn the_version_1_reader_is_unchanged_and_skips_every_tombstone() {
             _ => {}
         }
     }
-    // A `v` 2 line with no kind: skipped by version 1, damage by format 2.
-    assert_eq!((index::parse_line("{\"v\":2,\"id\":5}"), index::parse_line2("{\"v\":2,\"id\":5}")), (Line::Newer, Line2::Damaged));
+    // A `v` 2 line with no kind: skipped by version 1, damage by format 2 (not a damaged tombstone), and it raises the marker.
+    assert_eq!((index::parse_line("{\"v\":2,\"id\":5}"), index::parse_line2("{\"v\":2,\"id\":5}")), (Line::Newer, Line2::Damaged { tombstone: false, v2: true }));
     assert_eq!((index::parse_line("{\"v\":3,\"id\":5}"), index::parse_line2("{\"v\":3,\"id\":5}")), (Line::Newer, Line2::Newer));
 }
 
@@ -89,17 +96,27 @@ fn segments_of(c: &Value) -> Vec<Option<Segment2>> {
         .collect()
 }
 
+/// An entry shown as the vectors write it: `{at, n, h256}`, the hash null when there is none.
+fn entry_text(at: &str, n: &str, h256: Option<&str>) -> String {
+    format!("at={at} n={n:?} h256={}", h256.unwrap_or("null"))
+}
+
 /// A view as the vectors write it, field by field, integers as decimal text.
 fn shown(v: &View, c: &Value) -> Vec<(&'static str, String)> {
-    let live = v.live.iter().map(|e| format!("{} at={} n={:?} h256={}", e.id, e.at_ms, e.name, e.sha256.as_deref().unwrap_or("null")));
-    let tomb = |ts: &[index::Tombstone]| ts.iter().map(|t| format!("{} at={} pa={}", t.id, t.at_ms, t.purge_after_ms)).collect::<Vec<_>>().join(", ");
+    let live = v.live.iter().map(|e| format!("{} {}", e.id, entry_text(&e.at_ms.to_string(), &e.name, e.sha256.as_deref())));
+    let deleted = |ds: &[Deleted]| {
+        let entry = |e: &Option<Entry>| e.as_ref().map_or("null".into(), |e| entry_text(&e.at_ms.to_string(), &e.name, e.sha256.as_deref()));
+        let one = |d: &Deleted| format!("{} at={} pa={} entry={}", d.tombstone.id, d.tombstone.at_ms, d.tombstone.purge_after_ms, entry(&d.entry));
+        ds.iter().map(one).collect::<Vec<_>>().join(", ")
+    };
     let d = v.damage;
     let mut out = vec![
         ("live", live.collect::<Vec<_>>().join(", ")),
-        ("held", tomb(&v.held)),
-        ("due", tomb(&v.due)),
-        ("damage", format!("unreadable={} gaps={} badLines={}", d.unreadable, d.gaps, d.bad_lines)),
+        ("held", deleted(&v.held)),
+        ("due", deleted(&v.due)),
+        ("damage", format!("unreadable={} gaps={} badLines={} damagedTombstones={} newer={}", d.unreadable, d.gaps, d.bad_lines, d.damaged_tombstones, d.newer)),
         ("purgeable", v.purgeable().join(", ")),
+        ("raisesMarker", v.raises_marker.to_string()),
     ];
     if let Some(Value::Obj(h)) = c.get("holders") {
         out.push(("holders", h.iter().map(|(hash, _)| format!("{hash}: {}", v.holders(hash).join(" "))).collect::<Vec<_>>().join(", ")));
@@ -107,22 +124,46 @@ fn shown(v: &View, c: &Value) -> Vec<(&'static str, String)> {
     out
 }
 
+fn expected_entry(e: &Value) -> String {
+    let h256 = match e.get("h256") {
+        Some(Value::Null) => None,
+        _ => Some(s(e, &["h256"])),
+    };
+    entry_text(s(e, &["at"]), s(e, &["n"]), h256)
+}
+
 fn expected_view(c: &Value) -> Vec<(&'static str, String)> {
-    let live = list(c, "live").iter().map(|e| {
-        let h256 = match e.get("h256") {
-            Some(Value::Null) => "null",
-            _ => s(e, &["h256"]),
+    let live = list(c, "live").iter().map(|e| format!("{} {}", s(e, &["id"]), expected_entry(e)));
+    let deleted = |key| {
+        let entry = |t: &Value| match t.get("entry") {
+            Some(Value::Null) => "null".to_string(),
+            Some(e) => expected_entry(e),
+            None => panic!("a held or due item has an entry or null"),
         };
-        format!("{} at={} n={:?} h256={h256}", s(e, &["id"]), s(e, &["at"]), s(e, &["n"]))
-    });
-    let tomb = |key| list(c, key).iter().map(|t| format!("{} at={} pa={}", s(t, &["id"]), s(t, &["at"]), s(t, &["pa"]))).collect::<Vec<_>>().join(", ");
+        list(c, key).iter().map(|t| format!("{} at={} pa={} entry={}", s(t, &["id"]), s(t, &["at"]), s(t, &["pa"]), entry(t))).collect::<Vec<_>>().join(", ")
+    };
     let damage = |k| int(c, &["damage", k]);
+    let raises = match c.get("raisesMarker") {
+        Some(Value::Bool(b)) => b.to_string(),
+        _ => panic!("raisesMarker is a boolean"),
+    };
     let mut out = vec![
         ("live", live.collect::<Vec<_>>().join(", ")),
-        ("held", tomb("held")),
-        ("due", tomb("due")),
-        ("damage", format!("unreadable={} gaps={} badLines={}", damage("unreadable"), damage("gaps"), damage("badLines"))),
+        ("held", deleted("held")),
+        ("due", deleted("due")),
+        (
+            "damage",
+            format!(
+                "unreadable={} gaps={} badLines={} damagedTombstones={} newer={}",
+                damage("unreadable"),
+                damage("gaps"),
+                damage("badLines"),
+                damage("damagedTombstones"),
+                damage("newer")
+            ),
+        ),
         ("purgeable", ids(list(c, "purgeable")).join(", ")),
+        ("raisesMarker", raises),
     ];
     if let Some(Value::Obj(h)) = c.get("holders") {
         let holders = h.iter().map(|(hash, xs)| match xs {
@@ -141,12 +182,13 @@ fn ids(xs: &[Value]) -> Vec<&str> {
 #[test]
 fn every_merge_case_gives_its_view_at_its_clock() {
     let cases = cases("merge.json");
-    assert_eq!(cases.len(), 41, "a short file proves nothing");
+    assert_eq!(cases.len(), 50, "a short file proves nothing");
     let mut failed = Vec::new();
     for c in &cases {
         let now: i64 = s(c, &["now"]).parse().expect("now is a decimal string");
-        let got = shown(&view::view(&segments_of(c), now), c);
-        for ((field, want), (_, have)) in expected_view(c).iter().zip(&got) {
+        let (want, got) = (expected_view(c), shown(&view::view(&segments_of(c), now), c));
+        assert_eq!(want.len(), got.len());
+        for ((field, want), (_, have)) in want.iter().zip(&got) {
             if want != have {
                 failed.push(format!("{}: {field}: expected [{want}], got [{have}]", s(c, &["name"])));
             }
@@ -162,8 +204,10 @@ fn a_segment_never_replaces_itself_and_a_replaced_number_past_the_highest_is_no_
     let seg = |head: &str, line: &str| index::parse_segment2(format!("{head}\n{line}").as_bytes()).ok();
     let tomb = format!("{{\"v\":2,\"k\":\"del\",\"id\":\"{id}\",\"at\":200,\"pa\":300}}");
     let entry = format!("{{\"id\":\"{id}\",\"n\":\"a.jpg\",\"s\":10,\"at\":100}}");
-    let v = view::view(&[seg("{\"seg\":1,\"seq\":1}", &entry), seg("{\"seg\":1,\"seq\":2,\"replaces\":[2]}", &tomb)], 1000);
-    assert_eq!((v.live.len(), v.due.len(), v.damage), (0, 1, view::Damage::default()), "its own number: still read");
-    let v = view::view(&[seg("{\"seg\":1,\"seq\":1}", &entry), seg("{\"seg\":1,\"seq\":3,\"replaces\":[5]}", &tomb)], 1000);
-    assert_eq!((v.damage.gaps, v.purgeable().len()), (1, 0), "2 is a gap; 5 is past the highest and says nothing");
+    // Due for a whole day, so only damage keeps an id from `purgeable`.
+    let now = 300 + view::DAY_MS;
+    let v = view::view(&[seg("{\"seg\":1,\"seq\":1}", &entry), seg("{\"seg\":1,\"seq\":2,\"replaces\":[2]}", &tomb)], now);
+    assert_eq!((v.live.len(), v.purgeable(), v.damage), (0, vec![id.as_str()], view::Damage::default()), "its own number: still read");
+    let v = view::view(&[seg("{\"seg\":1,\"seq\":1}", &entry), seg("{\"seg\":1,\"seq\":3,\"replaces\":[5]}", &tomb)], now);
+    assert_eq!((v.damage.gaps, v.due.len(), v.purgeable().len()), (1, 1, 0), "2 is a gap; 5 is past the highest and says nothing");
 }

@@ -120,17 +120,31 @@ pub struct Tombstone {
 pub enum Line2 {
     Entry(Box<Entry>),
     Tombstone(Tombstone),
-    /// A `v` above 2, or a `v` 2 line of a kind this reader does not know: skipped, never guessed at, not damage.
+    /// A `v` above 2, or a `v` 2 line of a kind this reader does not know: skipped, never guessed at, not damage, but counted.
     Newer,
-    /// Damage, a damaged tombstone included: it deletes nothing.
-    Damaged,
+    /// Damage. `tombstone`: a `v` 2 `del` line that rule 7 refuses, which deletes nothing and is counted on its own as well.
+    /// `v2`: its `v` is the integer 2 (it raises the marker all the same).
+    Damaged { tombstone: bool, v2: bool },
+}
+
+impl Line2 {
+    const DAMAGED: Line2 = Line2::Damaged { tombstone: false, v2: false };
+
+    /// Whether the line's `v` is an integer of 2 or more: a repair then writes a marker of 2 (CLOUD_DELETE.md section 4).
+    pub fn raises_marker(&self) -> bool {
+        match self {
+            Line2::Entry(_) => false,
+            Line2::Tombstone(_) | Line2::Newer => true,
+            Line2::Damaged { v2, .. } => *v2,
+        }
+    }
 }
 
 /// One content line by the format 2 rules (CLOUD_DELETE.md section 3.2), the first rule that fits deciding.
 pub fn parse_line2(line: &str) -> Line2 {
     match json::parse(line) {
-        Ok(o @ Value::Obj(_)) => line2_of(&o).unwrap_or(Line2::Damaged),
-        _ => Line2::Damaged,
+        Ok(o @ Value::Obj(_)) => line2_of(&o).unwrap_or(Line2::DAMAGED),
+        _ => Line2::DAMAGED,
     }
 }
 
@@ -139,18 +153,23 @@ fn line2_of(o: &Value) -> core::result::Result<Line2, Damage> {
     if v > LINE_MAX {
         return Ok(Line2::Newer);
     }
-    // A line without `v`, or with `v` 1, is never a tombstone: the version 1 rules decide, `k` ignored.
+    // A line without `v`, or with a `v` of 1 or less, is never a tombstone: the version 1 rules decide, `k` ignored.
     if v <= 1 {
         return entry_fields(o).map(|e| Line2::Entry(Box::new(e)));
     }
-    let Some(Value::Str(kind)) = o.get("k") else { return Err(Damage) };
+    let Some(Value::Str(kind)) = o.get("k") else { return Ok(Line2::Damaged { tombstone: false, v2: true }) };
     if kind != "del" {
         return Ok(Line2::Newer);
     }
+    Ok(tombstone_of(o).map_or(Line2::Damaged { tombstone: true, v2: true }, Line2::Tombstone))
+}
+
+/// Rule 7: the fields of a `del` line.
+fn tombstone_of(o: &Value) -> core::result::Result<Tombstone, Damage> {
     let id = text(o, "id")?.filter(|s| is_id(s)).ok_or(Damage)?;
     let at_ms = int(o, "at")?.filter(|n| *n >= 0).ok_or(Damage)?;
     let purge_after_ms = int(o, "pa")?.filter(|n| *n >= at_ms).ok_or(Damage)?;
-    Ok(Line2::Tombstone(Tombstone { id, at_ms, purge_after_ms }))
+    Ok(Tombstone { id, at_ms, purge_after_ms })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -213,20 +232,31 @@ pub struct Segment2 {
     /// In the order written: a tie between two entries goes to the one listed first.
     pub entries: Vec<Entry>,
     pub tombstones: Vec<Tombstone>,
-    /// Damaged lines, a damaged tombstone included (CLOUD_DELETE.md section 3.5).
+    /// Damaged lines, damaged tombstones included (CLOUD_DELETE.md section 3.5).
     pub damaged: usize,
+    /// The damaged tombstones among them.
+    pub damaged_tombstones: usize,
+    /// Lines this reader skips: not damage, but they pause a purge.
+    pub newer: usize,
+    /// A line whose `v` is an integer of 2 or more was read.
+    pub raises_marker: bool,
 }
 
 /// A segment's plaintext by the format 2 rules, unreadable as [`parse_segment`] says.
 pub fn parse_segment2(bytes: &[u8]) -> Result<Segment2> {
     let (seq, replaces, lines) = open_segment(bytes)?;
-    let mut s = Segment2 { seq, replaces, entries: Vec::new(), tombstones: Vec::new(), damaged: 0 };
+    let mut s = Segment2 { seq, replaces, entries: Vec::new(), tombstones: Vec::new(), damaged: 0, damaged_tombstones: 0, newer: 0, raises_marker: false };
     for l in lines {
-        match parse_line2(l) {
+        let line = parse_line2(l);
+        s.raises_marker |= line.raises_marker();
+        match line {
             Line2::Entry(e) => s.entries.push(*e),
             Line2::Tombstone(t) => s.tombstones.push(t),
-            Line2::Damaged => s.damaged += 1,
-            Line2::Newer => {}
+            Line2::Damaged { tombstone, .. } => {
+                s.damaged += 1;
+                s.damaged_tombstones += usize::from(tombstone);
+            }
+            Line2::Newer => s.newer += 1,
         }
     }
     Ok(s)

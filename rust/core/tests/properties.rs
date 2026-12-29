@@ -129,7 +129,8 @@ proptest! {
     #[test]
     fn the_states_do_not_depend_on_the_listing_order(texts in proptest::collection::vec(segment2(), 0..5), now in prop_oneof![0i64..6, Just(i64::MAX), Just(i64::MIN)]) {
         let mut segs: Vec<_> = texts.iter().map(|t| index::parse_segment2(t.as_bytes()).ok()).collect();
-        let states = |v: view::View| (v.live.into_iter().map(|e| e.id).collect::<Vec<_>>(), v.held, v.due, v.damage);
+        let tombstones = |ds: Vec<view::Deleted>| ds.into_iter().map(|d| d.tombstone).collect::<Vec<_>>();
+        let states = |v: view::View| (v.live.into_iter().map(|e| e.id).collect::<Vec<_>>(), tombstones(v.held), tombstones(v.due), v.damage, v.raises_marker);
         let before = states(view::view(&segs, now));
         segs.reverse();
         prop_assert_eq!(before, states(view::view(&segs, now)));
