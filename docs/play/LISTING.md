@@ -92,7 +92,7 @@ Tidy up
 - Convert JPEG photos to smaller HEIC files. Originals go to Trash with Undo.
 
 Make it yours
-- Five looks, including an optional dot-matrix look. Seven accent colours. Light, dark and pure black.
+- Four looks, including an optional dot-matrix look. Seven accent colours. Light, dark and pure black.
 - Large text, TalkBack support and reduced motion.
 
 About the internet
@@ -106,7 +106,7 @@ Add these lines only after the branch is merged and checked in the build you sub
 - Live Text (only once its feature code is merged; its model is downloaded on request, about 15 MB), under Find: `- Live Text reads the words in a photo on the phone, so you can copy them and search them.`
 - Drives and Back up (merged from `feat/usbbackup`), under Tidy up: `- Browse a USB drive or card and copy photos from it. Back up new photos to a folder or drive you choose, or, only if you set it up, to a bucket of your own, encrypted on your phone first. It is always a copy, and the backup never deletes anything from the phone. Taking backed-up photos off the phone is a separate step, Free up space in Cleanup, that you start yourself.`
 
-Claims in the text, and what backs each (code read on main b309490, 25 Dec 2026): no account, ads or analytics (shipped-artifacts list, no such library); timeline, fast scroller, albums, memories, Map (README and code); Trash 30 days (`PRIVACY.md`); editor, Replace original with backup and one hour Undo (README); Cut out (`ml/cutout`); Vault with PIN and biometric; blur (`PRIVATE-BLUR.md`); sharing removes location by default (`PRIVACY.md`); Cleanup and JPG to HEIC with Undo (`HEIC-CONVERT.md`); five looks, seven accents (README); Android 11 minimum (`minSdk = 30`). "Smart search ... uses a model that runs on your phone" is true; its results are not tuned on real photos yet (docs/SMART-SEARCH.md), so the text makes no claim about accuracy. Same for People.
+Claims in the text, and what backs each (code read on main b309490, 25 Dec 2026): no account, ads or analytics (shipped-artifacts list, no such library); timeline, fast scroller, albums, memories, Map (README and code); Trash 30 days (`PRIVACY.md`); editor, Replace original with backup and one hour Undo (README); Cut out (`ml/cutout`); Vault with PIN and biometric; blur (`PRIVATE-BLUR.md`); sharing removes location by default (`PRIVACY.md`); Cleanup and JPG to HEIC with Undo (`HEIC-CONVERT.md`); four looks, seven accents (README); Android 11 minimum (`minSdk = 30`). "Smart search ... uses a model that runs on your phone" is true; its results are not tuned on real photos yet (docs/SMART-SEARCH.md), so the text makes no claim about accuracy. Same for People.
 
 ## 5. Other listing fields
 
@@ -148,7 +148,7 @@ Why not the Vault: Vault screens come out black in screenshots by design (`PRIVA
 | 3 | Cut out subject: subject lifted from a synthetic scene, white sticker border, preview on a see-through background | Classic, light | The "sticker" feature with an ordinary object (a teapot, a houseplant), not a character |
 | 4 | Library: Map open, dot-matrix world, a few bright clusters | Dot, dark | The most distinctive screen and the Dot look |
 | 5 | Search with a word typed ("beach") and results from tags and Smart search | Classic, light | A grid of synthetic beach and coast pictures |
-| 6 | Editor: crop with the ratio chips, or Adjust with sliders | Magazine, light | A synthetic photo being edited, with the toolbar |
+| 6 | Editor: crop with the ratio chips, or Adjust with sliders | Minimal, light | A synthetic photo being edited, with the toolbar |
 | 7 | Cleanup overview: Duplicates, Similar shots, Large files, Save space JPG to HEIC with the estimate | Compact, light | Counts and sizes; all synthetic |
 | 8 | Settings > Privacy: the permission list read from Android, the file list with sizes, Internet row "Downloads off" | Classic, dark | The trust screen: what the app can and cannot do |
 
@@ -156,7 +156,7 @@ Why not the Vault: Vault screens come out black in screenshots by design (`PRIVA
 
 CONFIRMED (https://developer.android.com/blog/posts/google-play-adaptive-quality-standards, 18 Nov 2026): from April 2027 new apps and updates must include 3 foldable screenshots as well as the 2 phone screenshots. Take them in the foldable Android emulators (1:1 inner display, 4:3 inner display) after playtech checks the layout on them. Use shots 1, 4 and 5 above. They are not needed for a first release before April 2027, but add them early: Play Console accepts them now. Whether the app's layout is acceptable on a foldable is UNVERIFIED.
 
-Extras if a ninth is wanted for the promo set (Play allows 8 per device type, so only if one above is dropped): Stats (a calendar of dots); a collage of the five looks.
+Extras if a ninth is wanted for the promo set (Play allows 8 per device type, so only if one above is dropped): Stats (a calendar of dots); a collage of the four looks.
 
 Font scale and accessibility: take shot 1 once at 1.0 scale. Do not publish screenshots at 1.5 scale.
 
