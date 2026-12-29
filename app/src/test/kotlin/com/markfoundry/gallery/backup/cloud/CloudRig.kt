@@ -74,8 +74,8 @@ class CloudRig(val dir: File, val server: FakeS3Server = FakeS3Server(), val pre
         adoptAtMost: Int = 500,
         /** Files uploaded at once: as many as the app uploads, unless a test pins one for what it counts. */
         uploads: Int = BucketBackupTarget.DEFAULT_UPLOADS,
-        /** What the run reads to skip files the bucket holds (13.14); null: "Skip files already backed up" off. */
-        contents: ContentSource? = null,
+        /** What the run reads to skip files the bucket holds (13.14), on as a phone has it; null: "Skip files already backed up" off. */
+        contents: ContentSource? = contents(),
     ): BucketBackupTarget {
         val state = state()
         return BucketBackupTarget(s3, keys, code, index(s3, state), state, thumbnails, isPrivate, CloudDestination("127.0.0.1", server.bucket, prefix), { nowMs }, flushEvery, adoptAtMost, uploads, contents)
