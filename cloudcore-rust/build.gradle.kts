@@ -37,8 +37,8 @@ val jnaFromStudio = tasks.register<Sync>("jnaFromStudio") {
 }
 
 /**
- * Builds one native library with cloudcore-rust/build-libs.sh and copies it to [library] (build/jniLibs for Android, build/host for the
- * JVM tests). The inputs are everything cargo compiles; cargo itself (offline, locked) decides what is stale inside rust/target.
+ * Builds one native library with rust/build-libs.sh into [outDir] (build/jniLibs for Android, build/host for the JVM tests). The inputs
+ * are everything cargo compiles; cargo itself (offline, locked) decides what is stale inside rust/target.
  */
 abstract class BuildRustLib : DefaultTask() {
     @get:Inject
@@ -56,19 +56,12 @@ abstract class BuildRustLib : DefaultTask() {
     @get:Input
     abstract val flavour: Property<String>
 
-    /** Where cargo leaves the library. */
-    @get:Internal
-    abstract val built: RegularFileProperty
-
-    @get:OutputFile
-    abstract val library: RegularFileProperty
+    @get:OutputDirectory
+    abstract val outDir: DirectoryProperty
 
     @TaskAction
     fun build() {
-        exec.exec { commandLine(script.get().asFile.absolutePath, flavour.get()) }
-        val target = library.get().asFile
-        target.parentFile.mkdirs()
-        built.get().asFile.copyTo(target, overwrite = true)
+        exec.exec { commandLine(script.get().asFile.absolutePath, flavour.get(), "--out", outDir.get().asFile.absolutePath) }
     }
 }
 
@@ -83,22 +76,20 @@ val rustSources = files(
 
 val hostLib = tasks.register<BuildRustLib>("hostLib") {
     group = "rust"
-    description = "libgcb_ffi.dylib for the JVM tests on this Mac."
-    script.set(layout.projectDirectory.file("build-libs.sh"))
+    description = "libgcb_ffi.dylib for the JVM tests on this Mac: build/host."
+    script.set(rust.file("build-libs.sh"))
     sources.from(rustSources)
     flavour.set("host")
-    built.set(rust.file("target/release/libgcb_ffi.dylib"))
-    library.set(layout.buildDirectory.file("host/libgcb_ffi.dylib"))
+    outDir.set(layout.buildDirectory.dir("host"))
 }
 
 val androidLib = tasks.register<BuildRustLib>("androidLib") {
     group = "rust"
     description = "libgcb_ffi.so for arm64-v8a: the app packs build/jniLibs."
-    script.set(layout.projectDirectory.file("build-libs.sh"))
+    script.set(rust.file("build-libs.sh"))
     sources.from(rustSources)
     flavour.set("android")
-    built.set(rust.file("target/aarch64-linux-android/release/libgcb_ffi.so"))
-    library.set(layout.buildDirectory.file("jniLibs/arm64-v8a/libgcb_ffi.so"))
+    outDir.set(layout.buildDirectory.dir("jniLibs"))
 }
 
 dependencies {
@@ -111,9 +102,11 @@ dependencies {
 
 apply(from = rootProject.file("gradle/rust-tests.gradle.kts"))
 
-// The smoke test opens objects committed under vectors/: a changed vector must run it again.
+// The smoke test opens objects committed under vectors/: a changed vector must run it again. The guard reads this module's own files as
+// text (a dash in a comment changes no class): so must a change to any of them.
 tasks.test {
     inputs.files("../vectors").withPropertyName("vectors")
+    inputs.files("src", "build.gradle.kts", "../rust/build-libs.sh", "../gradle/rust-tests.gradle.kts").withPropertyName("scannedFiles")
 }
 
 // The Kotlin JVM plugin puts its scripting compiler plugin (for .kts script sources) on every compilation's plugin classpath. This module
