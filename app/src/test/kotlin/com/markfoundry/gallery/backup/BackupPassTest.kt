@@ -33,7 +33,7 @@ import org.junit.rules.TemporaryFolder
 class BackupPassTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private val phone = Phone()
+    private val phone = MemoryPhone()
     private val ledger = MemoryLedger()
     private var clock = 1_800_000_000_000L
     private val hub = ScanStatusHub(null as SavedPause?, { }, { 0L })
@@ -319,7 +319,8 @@ class BackupPassTest {
     @Test
     fun aBackupIsNeverBehindTheGate() {
         for (f in listOf("BackupWorker.kt", "BackupPass.kt", "BackupEngine.kt")) {
-            val src = code(File("src/main/kotlin/com/markfoundry/gallery/backup/$f").readText())
+            // The engine is in the package: read by its path under the package, wherever it is built.
+            val src = code(SourceScan.files().first { it.first == "backup/$f" }.second.readText())
             assertFalse("$f takes the gate", Regex("""\bgated\(|gate\.|tryAcquire|acquireWithin""").containsMatchIn(src))
         }
     }

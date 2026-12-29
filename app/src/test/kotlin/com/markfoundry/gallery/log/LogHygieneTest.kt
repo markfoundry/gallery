@@ -8,7 +8,9 @@ import org.junit.Test
 
 /**
  * What a release build writes to logcat (Play pre-launch reports and bug reports carry it): ids, counts, class names and
- * timings, never a file name, a path, a content address, a tag, a person's name or text read from a photo.
+ * timings, never a file name, a path, a content address, a tag, a person's name or text read from a photo. The rules over every
+ * line of code read the cloud package's modules too ([SourceScan.files]); the one about what the app makes reads the app
+ * ([SourceScan.appFiles]).
  * - Every log call goes through `log/Log.kt` (which drops debug lines and throwable messages in release); nothing else may import
  *   `android.util.Log`, print to the console or print a stack trace.
  * - The message of a log call (also the `log(...)` callbacks of the engines and the `log.d/i/w(...)` of the cloud code's `CoreLog`, which
@@ -40,6 +42,7 @@ class LogHygieneTest {
         "convert/ConvertEngine.kt" to mapOf(".name" to "reason.name is the enum of why a photo stays (a fixed list)"),
         "ml/smart/SmartRuntime.kt" to mapOf(".name" to "pin.name is the model file's own fixed name from the catalogue"),
         "convert/MediaIdRemap.kt" to mapOf(".name" to "store.name is the name of one of the app's own stores (tags, albums, ...)"),
+        "settings/SettingsStore.kt" to mapOf(".name" to "movedAside.name is the settings file kept aside, always settings.json.bak (DurableJson.backupOf)"),
     )
 
     private fun lines(file: File): String = SourceScan.code(file)
@@ -63,16 +66,28 @@ class LogHygieneTest {
         for (level in listOf("V", "D", "I", "W", "E")) assertTrue(level, inLog.contains("LogFile.append('$level'"))
     }
 
-    private fun messages(): List<Triple<String, Int, String>> = SourceScan.files().filter { it.first != "log/Log.kt" }.flatMap { (rel, f) ->
-        val text = lines(f)
-        loggers.flatMap { name ->
-            SourceScan.calls(text, name).filter { (line, _) ->
-                // `log(` must be a call of a logger callback, not the tail of another name (catalog(, dialog(): checked by the char before it.
-                val at = text.lines()[line - 1]
-                Regex("""(?<![\w.])${Regex.escape(name)}\(""").containsMatchIn(at) || name.startsWith("Log.")
-            }.map { (line, args) -> Triple(rel, line, args.filterIndexed { i, _ -> if (name.contains('.')) i == 1 else i == 0 }.joinToString(" ")) }
+    private fun messages(): List<Triple<String, Int, String>> =
+        SourceScan.files().filter { it.first != "log/Log.kt" }.flatMap { (rel, f) -> messagesOf(rel, lines(f)) }
+
+    /** (file, line, message) of every log call in [text]. */
+    private fun messagesOf(rel: String, text: String): List<Triple<String, Int, String>> = loggers.flatMap { name ->
+        SourceScan.calls(text, name).filter { (line, _) ->
+            // `log(` must be a call of a logger callback, not the tail of another name (catalog(, dialog(): checked by the char before it.
+            val at = text.lines()[line - 1]
+            Regex("""(?<![\w.])${Regex.escape(name)}\(""").containsMatchIn(at) || name.startsWith("Log.")
+        }.map { (line, args) ->
+            // The split is by brackets only, so a comma inside the message string splits it too: everything after the tag is read,
+            // not only the text before the message's first comma.
+            Triple(rel, line, args.drop(if (name.contains('.')) 1 else 0).joinToString(", "))
         }
     }.filter { it.third.isNotBlank() }
+
+    @Test
+    fun aMessageIsReadPastItsFirstComma() {
+        // Only "read: failed" was read of this line before, so the exception's text after the comma passed.
+        val message = messagesOf("x.kt", "Log.w(TAG, \"read: failed, \${e.message}\")").single().third
+        assertTrue(message, risky.findAll(message).any { it.value == ".message" })
+    }
 
     @Test
     fun noLogMessageNamesAFileAnAddressATagOrAnExceptionText() {
@@ -141,16 +156,20 @@ class LogHygieneTest {
         }
     }
 
-    /** The classes of the cloud code that log, as the app makes them (the saved copies through their one-per-process factory). */
+    /**
+     * The classes of the cloud code that log, as the app makes them (the saved copies through their one-per-process factory). A run's target and its
+     * list are made by the package's `Repository` from the [Host] the app gives it, which passes its log on (`RepositoryTest`); so is the share
+     * service's registrar, by its links (`ShareLinksTest`).
+     */
     private val coreLoggers = listOf(
-        "S3Client", "BucketBackupTarget", "CloudReader", "LibraryContents", "LibraryIndex", "SegmentCache", "SealedStore.of", "ThumbStore", "SessionPhone",
-        "RestoreEngine", "ShareCreator", "ServiceRegistrar",
+        "S3Client", "Host", "CloudReader", "LibraryIndex", "SegmentCache", "SealedStore.of", "ThumbStore", "SessionPhone",
+        "RestoreEngine", "ShareCreator",
     )
 
     @Test
     fun theAppGivesTheCloudCodeItsOwnLog() {
         val debug = File("src/debug/kotlin/com/markfoundry/gallery")
-        val sources = SourceScan.files() + debug.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { "debug/" + it.relativeTo(debug).invariantSeparatorsPath to it }
+        val sources = SourceScan.appFiles() + debug.walkTopDown().filter { it.isFile && it.extension == "kt" }.map { "debug/" + it.relativeTo(debug).invariantSeparatorsPath to it }
         val found = HashSet<String>()
         val bad = sources.flatMap { (rel, f) ->
             val text = lines(f)
@@ -177,6 +196,6 @@ class LogHygieneTest {
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue(!manifest.contains("android:debuggable"))
         assertTrue(!manifest.contains("android:testOnly"))
-        assertTrue(!File("src/main/kotlin").walkTopDown().any { it.isFile && it.name.contains("Harness") })
+        assertTrue(SourceScan.sourceSets("main").none { set -> File(set, "kotlin").walkTopDown().any { it.isFile && it.name.contains("Harness") } })
     }
 }

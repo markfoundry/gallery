@@ -7,6 +7,7 @@ import com.markfoundry.gallery.net.ConsentCheck
 import com.markfoundry.gallery.net.DownloadResult
 import com.markfoundry.gallery.net.HostPolicy
 import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.ModelDownloader
 import com.markfoundry.gallery.net.ModelGateway
 import com.markfoundry.gallery.net.NetError
@@ -46,12 +47,12 @@ class ModelDownloadHarnessActivity : Activity() {
         val sha = hex(MessageDigest.getInstance("SHA-256").digest(data))
         val dir = File(noBackupFilesDir, "harness-dl").apply { deleteRecursively(); mkdirs() }
         val policy = HostPolicy.forTests(setOf("http"), setOf(HOST), setOf(PORT))
-        val gateway = ModelGateway(policy, JdkTransport(allowCleartext = true), ConsentCheck { true })
+        val gateway = ModelGateway(policy, LoopbackNet.transport(), ConsentCheck { true })
         val downloader = ModelDownloader(gateway)
         val viaRedirect = RemoteFile("blob.bin", size.toLong(), sha, "$BASE/redirect")
 
         // A. Consent off: refused before any socket (the server log must show no request for this).
-        val off = runCatching { ModelGateway(policy, JdkTransport(allowCleartext = true), ConsentCheck { false }).get("harness", "$BASE/blob.bin") }
+        val off = runCatching { ModelGateway(policy, LoopbackNet.transport(), ConsentCheck { false }).get("harness", "$BASE/blob.bin") }
         off.onSuccess { it.close() }
         Log.i(TAG, "A consent off: ${off.exceptionOrNull()?.javaClass?.simpleName}")
 

@@ -339,7 +339,7 @@ if a very long path needs it) and in an **index segment**, so that listing a lib
 
 ## 7. Uploading
 
-The target sits behind `BackupTarget` ([`BucketBackupTarget`](../app/src/main/kotlin/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt)).
+The target sits behind `BackupTarget` ([`BucketBackupTarget`](../cloudcore/src/main/kotlin/com/markfoundry/gallery/backup/cloud/BucketBackupTarget.kt)).
 
 - **Up to three files at once** (13.11; a drive copies one at a time). The engine hands the target the source (a small `KeyedTarget` seam),
   streams the plaintext into it, and the target encrypts it chunk by chunk and uploads it. Before the plan is made the
@@ -521,6 +521,111 @@ the consent stops the very next request. It signs with AWS Signature Version 4 (
 (`host/bucket/key`, which works with dotted bucket names), with the real payload hash. Share links' service has its own
 `ShareGateway`, with the same rules for the share site's host (13.13).
 
+The pure part of `net/` (`SigV4` with `BucketCredentials`, `NetError`, `BucketEndpoint`, `ShareAddress`, the transport and door
+interfaces) is built in the package module `cloudcore/` (same Kotlin package, `cloudcore/src/main/kotlin/com/markfoundry/gallery/net/`),
+with its tests. So is the format layer (`CloudFormat`, `CloudEntry`, `CloudCode`, `ContentIds`, `StrictJson`, `Utf8`, the cloud copy
+of AES-GCM, HKDF and random bytes, `Fingerprint`, `SecretWrap`, `CoreLog`, in `backup/cloud/`) and the Vault's `RecoveryCode` (`vault/`).
+So are the upload engine and what it runs against (`BackupEngine`, `BackupTarget` with the ledger and source contracts, `KeyedUploads`,
+`UploadSlots`, `BackupOutcome`, in `backup/`; `BackupLayout`, `BackupPlan`, in `domain/`) and the bucket client with the state around it
+(`S3Client`, `BucketBackupTarget`, `CloudIndex`, `CloudState`, `CloudSecrets`, `CloudSetup`, `CloudFailures`, in `backup/cloud/`), and the
+cloud library (every file of `backup/cloud/library/` but `CloudCaches` and `DeviceLink`, which need a `Context`) with the three restore
+contracts it reads (`RestoreList`, `PhoneSide`, `LocalMatch`, in `backup/cloud/restore/`), and the restore engine with its queue file
+(`RestoreEngine`, `RestoreQueue`, same folder; the restore's worker, phone port and notices stay); the workers, the stores, the caches and the
+setup flow stay in the app. Its test fixtures (`CoreKit`, `HarnessKit`, `RecordingLog`, the plain backup fakes of `BackupFixtures`,
+`FakeDeviceWrap`, the library's `LibraryKit` and `OriginalKit`, the restore's `FakeRestorePhone`) reach debug builds and tests only, never
+a release: `CoreFixturesGuardTest` keeps them out of the app's main code. That module opens no socket: `NoNetworkInCoreTest` fails if its sources or fixtures name a class
+`NetworkOnlyInNetTest` forbids, and the app's guards that read every source (network, brand, privacy claims, log, spelling) read it too.
+Only the transport opens a connection: `JdkTransport`, `BucketPolicy`, `BucketGateway`, `SharePolicy`, `ShareGateway` and the
+`@TestOnlyNetworkHook` marker are built in the second package module `cloudcore-jdk/` (same Kotlin package,
+`cloudcore-jdk/src/main/kotlin/com/markfoundry/gallery/net/`), with their tests; `NetworkOnlyInNetTest` fails if anything but its
+`JdkTransport` opens a connection. The plain-http hooks for a local test server stay `internal` to that module: tests and the model download
+harness reach them only through `LoopbackNet` in its test fixtures (with the fake bucket and share service, and `CloudRig`, `NoBucket` and
+`LibraryBucket`, which wire the core to them), and `NetworkOnlyInNetTest` keeps
+those fixtures out of the app's main code and allows `LoopbackNet` in debug code only in `ml/ModelDownloadHarnessActivity.kt`.
+
+The share links' code (every file of `backup/cloud/share/`: the creator and its header reads, the manifest and its seal, the link, the
+list, the site and the share service's registrar) is built in `cloudcore/` too, with `ShareLinks` over them; the app's `ShareStores` (a
+`Context` and the gateway) is its doors and its links over the phone's repository. The share code's tests run in `cloudcore/`, and in
+`cloudcore-jdk/` where they need the fake bucket or the fake share service. What they read of
+its internals goes through `ShareCoreKit` (core fixtures); `ShareKit` (jdk fixtures) puts sealed items in the fake bucket and opens a
+share as the viewer does. The same two guards keep both out of the app's main code.
+
+What a host app may call is what the two modules make public without `@SealedBucketInternal`: [PACKAGE_API.md](PACKAGE_API.md) lists it,
+made from the sources by `tools/package-api/package_api.py`. The marker holds back what only the package uses across its own modules
+(the cloud copy of AES-GCM and HKDF, `CloudSeal`, the metadata block's seal, the chunk primitives, a reader's keys, the strict UTF-8 and
+JSON readers, the `Content-Range` checks): using it is a compile error unless a source set opts in, and only the package's own do
+(`OptInGuardTest` keeps the app from naming it; the debug harnesses reach these through `HarnessKit`). The package keeps its rules in its
+own tests too, with no app file read: `PackageLogTest` (a `CoreLog` line carries counts, ids and reasons, read whole, past any comma),
+`PackageTextTest` (no em or en dash, UK spelling, no part of the phone maker's brand, no person's name) and, in `cloudcore-jdk/`,
+`JdkNetworkGuardTest` (only `JdkTransport` opens a connection, the plain-http hooks stay `internal` and only `LoopbackNet` reaches them).
+
+**A second host** (a desktop tool, a test) makes a run's target the way the app does, through three types in `backup/cloud/Host.kt` and
+`Repository.kt`. `Host` is what the device gives: `keep`, a folder outside every device backup (the secrets, the index journal, the state,
+the saved list, the restore queue, the share files); `cache`, a folder the system may clear (thumbnails, open originals, saved copies);
+`wrap`, the `SecretWrap` that seals the secrets file; `doors`, a `BucketDoors` that makes a new `BucketDoor` for each client, so that a
+cancel closes only that client's connections; `consent`, read when a run is made, which a host's door must ask again before every
+request (the app's `BucketGateway` does; the package cannot make a second host's door do it); and
+`log`. `Destination` is the place (host, bucket, folder, region); its `targetId`, `cloud:host/bucket/folder`, is the ledger's id and the
+input of the stamp, and never changes. `Repository(host) { destination }` holds no key: `cannotStart()` says why nothing can start from
+what is saved (no destination, no consent, a folder with one of the backup's own names, then secrets that are missing, kept for another
+place or a master key of zeros, in that order), `stamp()` is what the device's records of this key and place are stamped with, and
+`backupTarget(parts, options, stop)` makes a run's target or says why there is none; each loads the secrets, copies what it needs and
+wipes the rest. The host runs the engine itself (`BackupEngine(target, ledger, reader, arrangement).run(sources, control)`, then
+`noteEnd` and `release`), as the app's worker does for a drive too. The names under `keep` and `cache` are fixed (`RepoFiles`, each
+pinned by `RepoFilesTest`): a renamed one would leave a phone's key, journal or queue behind without a word. The app's doors are
+`CloudSession.doors` (the policy of the saved host and bucket, a `BucketGateway`, a `JdkTransport`); a host without `cloudcore-jdk`
+implements `BucketDoor.send` itself and signs with `SigV4.sign`.
+
+**Setting up a bucket** (section 6) goes through `BucketSetup(host)` in `backup/cloud/BucketSetup.kt`; the words, the order of the steps
+and the commit (`CloudSetupFlow` and its `Cancel` in the app) stay the host's. A setup has no saved destination yet, so its `Host`
+carries the consent the user gave for exactly the place on the form: the app makes one per Test connection (`CloudSession.setup(context,
+consent)`, over `CloudSession.doors(consent)`). `attempt(to, credentials, stop)` gives a `SetupAttempt` over a new door of its own, so
+`cancel()` closes only that attempt's connections; it gives null when the host may not reach `to` or its door is for another host or
+bucket, and every request of an attempt asks `Host.consent` for its place first, whatever the door does. The attempt keeps no key:
+`probe()`, `create(keys)`, `open(code)` and `writeMarker(keys)` are `CloudSetup`'s steps with the same results, `newKeys()` makes a new
+recovery code and master key, and the keys are a `SetupKeys`, whose master key a host cannot read:
+`copy()` gives a step keys of its own (null once discarded), `discard()` zeroes the code and the key. `heldBefore(keys)` says what the
+device holds before a keep (`NONE`, `OTHER_KEY`, `SAME_KEY_OTHER_PLACE`, `SAME_KEY_SAME_PLACE`; a saved file that names no place counts
+as this place): the ledger's rows go for the first two, the local records for all but the last. It wipes what it loaded. `keep(keys)`
+writes the key id, the application key, the code, the master key and the place to the secrets file, over what was there, and throws an
+`IOException` when it cannot. The attempt's client tries each request up to 5 times and writes to `Host.log`, as a run's does.
+
+**Share links for a second host.** `Repository.links(doors)` gives a `ShareLinks` (`backup/cloud/ShareLinks.kt`): the list of links this
+device made and the share site, both in `keep` under fixed names (`cloud-shares.json`, sealed with a key made from the master key and
+stamped for the destination; `share-site.bin`, sealed by `wrap`). It holds no key. `list(block)` makes the list's keys from the saved
+secrets for one call and wipes them after the block, a throw from it too (what it loaded is wiped before the block runs); it is null when there is no destination or
+its key cannot be opened here (none, another place's, a master key of zeros). The bucket's consent is not asked: the list is on the
+device, and cancelling a link needs only the share service. `liveCount(nowMs)` is Stop using's count (0 without a list, null when it is
+there and cannot be read); `site()` and `saveSite(site)` read and write the site of the destination now; `forget()` removes both files and
+their temp files and needs no key. `service()` makes a new `ServiceRegistrar` for one operation over a new door from the host's
+`ShareDoors` (`open(host, consent, token)`, null for an address the host may not use), or is null without a site or a token; the consent
+and the token it hands the door read the sealed site again each time they are asked. **Asking that consent before every request and
+reading the token for each one is the door's duty**: the package cannot see what a second host's door sends, so a door that asked once
+would let a withdrawn consent through. The app's doors are `ShareStores.doors` (`SharePolicy.forSite`, a `ShareGateway`, a `JdkTransport`
+and the app's user agent), which ask both on every request. The package does not check that a door goes to the host it was opened for (a
+test's door to the fake service on 127.0.0.1 is opened for the site's host): that is the door's duty too. `ShareLinksTest` (7, in
+`cloudcore-jdk/`) holds all of this against the fake share service.
+
+**A second host's restore** goes through `Repository.restore(parts)` (`backup/cloud/restore/RestoreJob.kt`), where `parts` is a
+`LibraryHost` (the network now, the phone's media library as a `PhoneSide`, the backup ledger). The job is the queue file
+(`cloud-restore.json` in `keep`, its format and stored names unchanged) and one engine run; scheduling, notices and any gate of the host's
+own stay the host's. Its queue operations need no key and no network (`state`, `stop`, `continueNow`, `retryFailed`, `pause`, and `clear`,
+which deletes the hidden rows the queue names before the file). A host with no gates of its own calls `begin(items, allowMetered, phone)`
+(false: the destination cannot be read now, or a queue of it has not ended; a queue another destination left is forgotten first; an
+`IOException` when a file cannot be written or removed) and `run(scope, stop, onState)`, which opens a read-only session in a child of
+`scope`, runs the engine over it and ends it before it returns, whichever way it ends (`Run.Ended`, `Run.Cannot(why)`, `Run.NoQueue`); its
+keys are wiped a moment after, on the session's close thread. On `Run.Cannot` a queue still going is saved as the app's run saves it:
+refused with the reason, or paused by the system when there is none, so it waits for Continue. One run at a time is the host's to keep: a
+second run while one goes finds the flag taken and saves the queue as paused for a backup. The app has gates between opening and running (a
+run of an older tap never enters; a run still ending is waited for), so it uses the steps those two are made of: `open(scope)` (through
+`RestoreWiring.open`, which the debug harnesses replace), `queueOf(session)` (its `allowMetered` goes into the stop), `runIn(session, stop,
+onState)` and `beginIn(session, items, allowMetered, phone)` inside the scheduler's restart. A run never goes while a backup does: the job
+gives the engine `BackupRunning.global` itself and takes no other flag (owner decision 8: the queue is paused for the backup). On mobile data
+a run reads the list only when its queue allowed mobile data, as it reads the files. The sheet's `check(chosen, backupActive,
+restoreWorkActive)` reads the phone's access and free space, then the two lambdas, on an IO thread; `RestoreFacts.chosen` makes `chosen`
+from the rows the screen shows. The list a run names files from is the library's index over the run's session, with the saved list in
+`keep/cloud-library` (`RestoreJobRunTest`).
+
 ## 11. Limits of version 1, and what is phase 2
 
 - No delete from the bucket. The browser and restore are phase 2 (section 13).
@@ -636,8 +741,8 @@ confirm.
 
 ### 13.1 What was built
 
-- **A read-only session** (`library/CloudReader.kt`, made by `CloudSession.reader` for the screens and by `CloudSession`'s `contentsFor` for a backup
-  run's list of what the bucket holds (13.14), both through `CloudSession.client`, the one place that builds a `BucketGateway`): the saved choices,
+- **A read-only session** (`library/CloudReader.kt`, made by `CloudSession.reader` for the screens and by `Repository`'s `contentsFor` for a backup
+  run's list of what the bucket holds (13.14), both through the app's `CloudSession.doors`, the one place that builds a `BucketGateway`): the saved choices,
   secrets and the v1 reasons not to start, the consent read again before every request, **two tries per request** (`INTERACTIVE_TRIES`: one wait of
   a second or the bucket's `Retry-After`), the repository check once a session (`repo.json` newer than 1 refuses; `k` must open to this phone's
   master key; a missing `k` is a note, never a write), and a close that ends every request and wipes the keys when the screen's (or the run's)
@@ -693,8 +798,8 @@ confirm.
 - **Clear and Stop using read the queue without a key** (the keyless view keeps the file's own stamp and never begins a queue). They delete only
   hidden rows; a file published just before a kill whose ledger row was not written yet is backed up again by the next backup (a second copy in the
   bucket, never a loss). A queue another destination left is removed at the next Restore.
-- **Names come only from the list.** A run reads entries through `RestoreWiring.list`; until the cloud library's index is wired there, a run pauses
-  having changed nothing (wired at app start since the integration, 13.6). The list must answer null only when a complete list lacks the id (the item then fails as missing) and throw when it cannot
+- **Names come only from the list.** A run reads entries through the session's list: the library's index, made by `Repository.restore` with the
+  session (a session the debug harness makes itself takes `RestoreWiring.list`, wired at app start). The list must answer null only when a complete list lacks the id (the item then fails as missing) and throw when it cannot
   be read whole.
 
 ### 13.3 What the JVM tests check
@@ -777,7 +882,7 @@ What wave 4 added on top of 13.1 to 13.5, and what it checked.
   original asks for its own tap every time. A new visit asks again.
 - **"On this phone" marks**: `PackedRows.withOnPhone` from `LocalMatch` tiers A and B, one match a visit off the main thread, with the phone's
   library read once (a phone that cannot be asked marks nothing, and Info asks it again later).
-- **The restore's list** (`backup/cloud/library/LibraryRestoreList.kt`, set as `RestoreWiring.list` in `GalleryApp.onCreate`): one visit a run
+- **The restore's list** (`backup/cloud/library/LibraryRestoreList.kt`, made with each run's session by `Repository.restore`): one visit a run
   over the run's own session, mobile data only when that restore allowed it; null only from a whole list, a part that cannot be read or a bucket
   that does not answer pauses the run (never "missing").
 - **One seam in an engine file** (`LibraryIndex.kt`, additive): the last 4 parsed segments are kept for name look-ups, so a selection of
@@ -1373,7 +1478,7 @@ index, the journal and the order of a commit are those of sections 4, 5 and 7. A
 Vault import cut short is not made again (5).
 
 **N.** 3 (`BucketBackupTarget.DEFAULT_UPLOADS`), never more than 4 (`UploadSlots.MAX`, whatever a target asks), and 1 runs the same code one
-file at a time. It is given to the target when a run starts (`CloudSession.target`), and a run keeps the N it started with. **No "Upload speed"
+file at a time. It is given to the target when a run starts (`CloudSession.target`, through `Repository.backupTarget`), and a run keeps the N it started with. **No "Upload speed"
 row is built** (Gentle 1, Balanced 3, Fast 4 were asked for only if small): such a choice belongs with "Only while charging" among the rules a
 new setup keeps, and the line that keeps them is pinned word for word by `CloudSessionWiringTest`, which this change leaves as it was; and a new
 row on the page could not be seen on a phone or an emulator in this round. Either is a small change once the owner wants the row.
@@ -1610,8 +1715,8 @@ section records what was built, what the JVM tests check and what was not seen.
   stops the next one. The token goes only in `X-Gallery-Owner` and must have the service's shape (`[A-Za-z0-9_-]{43}`). Fixed headers (a user
   agent of its own, `Accept: application/json`, a type only with a body), no redirect followed (a 3xx is a failure), answers capped at 4 KiB,
   bodies at 256 KiB, the transport's timeouts and a 30 s deadline for the whole request (an answer that comes after it is refused: the JDK may
-  send a GET again on a new connection). `backup/cloud/ShareStores` is the one place that builds a `ShareGateway` (`NetworkOnlyInNetTest`),
-  and it gives the gateway its user agent (`ShareStores.USER_AGENT`, the app's name plus `-share-links`). The core sees the gateway only as a
+  send a GET again on a new connection). `backup/cloud/ShareStores` is the one place that builds a `ShareGateway` (`NetworkOnlyInNetTest`), a
+  new one for each operation (`ShareStores.doors`, the app's `ShareDoors`), and it gives the gateway its user agent (`ShareStores.USER_AGENT`, the app's name plus `-share-links`). The core sees the gateway only as a
   `ShareDoor` (`ServiceRegistrar`), and a bucket's as a `BucketDoor` (`S3Client`): the doors are the interfaces the cloud package asks the host for.
 - **`ServiceRegistrar`** (the `ShareRegistrar` of the core): exact statuses (ping 200 with exactly `{"ok":true,"v":2}`, register 201, cancel
   204), every other answer a plain `ServiceWhy` (not allowed, no token, unreachable, not a share service, token refused, id exists, invalid,
@@ -1665,8 +1770,8 @@ followed, the answer cap and an endless answer, only the four calls, the policy'
 `ServiceRegistrarTest` (6: the exact body and a 409 not retried, the exact retry answer,
 every status, a dropped connection and a `PUT` not sent twice, logs with the call and the status only, tier 2 end to end with the creator and the
 fallback's cancel), `ShareSiteTest` (5), `ShareSheetModelTest` (17), `ShareWordsTest` (7), `ShareMakerTest` (1), `ShareLinksTextTest` (12),
-`ShareLinksModelTest` (10), `ShareSiteModelTest` (8), `ShareStoresTest` (3: the list with the switch off, Stop using's count, consent and token
-read per request by the very lambdas the registrar is built with), the forget test in `CloudStoresForgetTest`, the one-place test in `NetworkOnlyInNetTest`, the
+`ShareLinksModelTest` (10), `ShareSiteModelTest` (9, the phone's parts give the site and the service of the destination asked only), `ShareStoresTest` (5: the list with the switch off, Stop using's count, consent and token
+read per request by the very lambdas the door is opened with, the user agent, the app's doors), `ShareLinksTest` (7: the package's links), the forget test in `CloudStoresForgetTest`, the one-place test in `NetworkOnlyInNetTest`, the
 progress test in `ShareCreatorTest`, and the words in `PrivacyClaimsTest` (the clause on every line that makes the promise, the paragraph on
 every statement, the files, the delete row, the stale wordings of 29 Dec), `PrivacyReportTest`, `CloudTextTest`, `PrivacyLinksTest` and
 `ModelsTextTest`. The fake service (`FakeShareService`) is a `ServerSocket` on the loopback that checks every header of every request. Mutation-

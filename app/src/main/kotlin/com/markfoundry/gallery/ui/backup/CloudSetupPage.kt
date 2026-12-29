@@ -109,8 +109,7 @@ internal fun CloudSetupPage(initial: CloudConfig, onClose: () -> Unit, onDone: (
     val scope = rememberCoroutineScope()
     val flow = remember(context) {
         CloudSetupFlow(
-            newClient = { config, creds, consent, stop -> CloudSession.client(config, { creds }, consent, stop) },
-            secrets = CloudStores.secrets(context),
+            setupFor = { consent -> CloudSession.setup(context, consent) },
             forgetLocal = { CloudStores.forgetLocal(context) },
             forgetLedger = { id -> CloudStores.forgetLedger(context, id) },
             // A restore from the bucket stops first: it holds the flag the backup's stop waits for (30 s for nothing otherwise). One that did not

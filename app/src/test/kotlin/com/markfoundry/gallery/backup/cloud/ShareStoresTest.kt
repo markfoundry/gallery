@@ -8,27 +8,31 @@ import com.markfoundry.gallery.backup.cloud.share.ShareSite
 import com.markfoundry.gallery.backup.cloud.share.ShareSiteStore
 import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.domain.CloudConfig
+import com.markfoundry.gallery.log.AppLog
+import com.markfoundry.gallery.net.BucketConsent
 import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
+import com.markfoundry.gallery.net.NetError
 import com.markfoundry.gallery.net.ShareConsent
 import com.markfoundry.gallery.net.ShareGateway
-import com.markfoundry.gallery.net.ShareGatewayTest
 import com.markfoundry.gallery.net.SharePolicy
 import com.markfoundry.gallery.vault.FakeDeviceKey
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 /**
- * The phone's share stores (docs/WEB_SHARING.md section 7) as the app runs them: the list opens from what is on the phone alone (the bucket's switch
- * off too, so the owner can still copy and cancel), its live count for Stop using, and the registrar's consent and token, read from the sealed site
- * again for every request.
+ * The phone's share stores (docs/WEB_SHARING.md section 7) as the app runs them, through the package's links over the app's repository: the list
+ * opens from what is on the phone alone (the bucket's switch off too, so the owner can still copy and cancel), its live count for Stop using, the
+ * registrar's consent and token, read from the sealed site again for every request, and the app's own doors to the service.
  */
 class ShareStoresTest {
     @get:Rule val tmp = TemporaryFolder()
@@ -37,10 +41,29 @@ class ShareStoresTest {
     private val off = on.copy(consentHost = "", consentBucket = "")
     private val target = BackupTargetIds.cloud(on.host, on.bucket, on.prefix)
     private val master = ByteArray(32) { (it + 3).toByte() }
-    private val file by lazy { File(tmp.root, ShareList.FILE) }
+    private val keep by lazy { tmp.newFolder() }
+    private val file by lazy { File(keep, ShareList.FILE) }
+    private val phoneKey = FakeDeviceKey()
     private var seed = 1
 
-    private fun secrets(m: ByteArray = master, t: String = target) = CloudSecrets.Saved("id", "secret", CloudCode.generate(), m.copyOf(), t)
+    /** The secrets the phone keeps: written where the app's repository reads them by [kept]. */
+    private class Secrets(val m: ByteArray, val t: String)
+
+    private fun secrets(m: ByteArray = master, t: String = target) = Secrets(m, t)
+
+    private fun kept(s: Secrets?) {
+        val at = File(keep, CloudStores.SECRETS_FILE)
+        at.delete()
+        if (s != null) CloudSecrets(at, phoneKey).save("id", "k", CloudCode.generate(), s.m.copyOf(), s.t)
+    }
+
+    /** The app's links of [config] over the test's folders, with the app's doors. */
+    private fun links(config: CloudConfig, s: Secrets?): ShareLinks {
+        kept(s)
+        return CloudSession.repository({ config }, keep, tmp.newFolder(), phoneKey).links(ShareStores.doors)
+    }
+
+    private fun listable(config: CloudConfig, s: Secrets?) = links(config, s).list { true } == true
 
     private fun add(end: Long, cancelled: Boolean = false) {
         val keys = CloudKeys(master.copyOf())
@@ -56,32 +79,36 @@ class ShareStoresTest {
         add(0)
         assertFalse(off.allowed)
         for (config in listOf(on, off)) {
-            assertTrue(ShareStores.listable(config, secrets()))
-            assertEquals(1, ShareStores.withList(config, secrets(), file) { list, id -> list.all().size.also { assertEquals(target, id) } })
+            assertTrue(listable(config, secrets()))
+            assertEquals(1, links(config, secrets()).list { list -> list.all().size })
         }
-        assertFalse("no destination", ShareStores.listable(CloudConfig(), secrets()))
-        assertFalse("no key", ShareStores.listable(off, null))
-        assertFalse("another destination's key", ShareStores.listable(off, secrets(t = "cloud:other/x/")))
-        assertFalse("a key of zeros", ShareStores.listable(off, secrets(m = ByteArray(32))))
-        assertNull(ShareStores.withList(off, secrets(t = "cloud:other/x/"), file) { _, _ -> 1 })
-        // The secrets are wiped, used or not.
-        val s = secrets()
-        ShareStores.withList(off, s, file) { _, _ -> Unit }
-        assertTrue(s.master.all { it == 0.toByte() })
+        assertFalse("no destination", listable(CloudConfig(), secrets()))
+        assertFalse("no key", listable(off, null))
+        assertFalse("another destination's key", listable(off, secrets(t = "cloud:other/x/")))
+        assertFalse("a key of zeros", listable(off, secrets(m = ByteArray(32))))
+        assertNull(links(off, secrets(t = "cloud:other/x/")).list { 1 })
+        // The secrets are wiped, used or not (what the repository loaded, read through the package's fixture).
+        kept(secrets())
+        val loads = ArrayList<Pair<ByteArray, CloudCode>>()
+        val consent = BucketConsent { host, bucket -> off.consents(host, bucket) }
+        CoreKit.watchedRepository(Host(keep, tmp.newFolder(), phoneKey, CloudSession.doors(consent), consent, AppLog), { CloudSession.destinationOf(off) }, loads)
+            .links(ShareStores.doors).list { Unit }
+        assertTrue(loads.single().first.all { it == 0.toByte() })
+        assertTrue("and the code", CoreKit.codeBytes(loads.single().second).all { it == 0.toByte() })
     }
 
     @Test
     fun stopUsingCountsTheLiveLinksWithTheSwitchOffZeroWithoutAListAndUnknownWhenItCannotBeRead() {
-        assertEquals("no list", 0, ShareStores.liveLinks(off, secrets(), file, now))
+        assertEquals("no list", 0, links(off, secrets()).liveCount(now))
         add(0)
         add(now + 60_000)
         add(now - 1)
         add(0, cancelled = true)
-        assertEquals(2, ShareStores.liveLinks(off, secrets(), file, now))
-        assertEquals(2, ShareStores.liveLinks(on, secrets(), file, now))
-        assertNull("its key is not here", ShareStores.liveLinks(off, null, file, now))
+        assertEquals(2, links(off, secrets()).liveCount(now))
+        assertEquals(2, links(on, secrets()).liveCount(now))
+        assertNull("its key is not here", links(off, null).liveCount(now))
         file.writeBytes(ByteArray(64) { 9 })
-        assertNull("damaged", ShareStores.liveLinks(off, secrets(), file, now))
+        assertNull("damaged", links(off, secrets()).liveCount(now))
     }
 
     @Test
@@ -93,14 +120,16 @@ class ShareStoresTest {
 
     @Test
     fun theRegistrarReadsTheConsentAndTheTokenFromTheSealedSiteForEveryRequest() {
-        val store = ShareSiteStore(File(tmp.root, ShareSiteStore.FILE), FakeDeviceKey())
-        val owner = ShareGatewayTest.token(4)
+        val store = ShareSiteStore(File(keep, ShareSiteStore.FILE), phoneKey)
+        val owner = FakeShareService.claim(4)
         var built: Built? = null
-        fun registrar(policy: (String) -> SharePolicy? = { SharePolicy.forLocalService("127.0.0.1", 9) }) =
-            ShareStores.registrarOf(store, target, policy) { p, c, t ->
-                built = Built(c, t)
-                ShareGateway(p, JdkTransport(allowCleartext = true), c, t, FakeShareService.AGENT)
-            }
+        fun registrar(policy: (String) -> SharePolicy? = { LoopbackNet.sharePolicy("127.0.0.1", 9) }) =
+            CloudSession.repository({ on }, keep, tmp.newFolder(), phoneKey).links { h, c, t ->
+                policy(h)?.let { p ->
+                    built = Built(c, t)
+                    ShareGateway(p, LoopbackNet.transport(), c, t, FakeShareService.AGENT)
+                }
+            }.service()
         assertNull("no site", registrar())
         store.save(ShareSite("https://viewer.example", null, "viewer.example", target))
         assertNull("no token", registrar())
@@ -108,7 +137,7 @@ class ShareStoresTest {
         store.save(site)
         assertNull("an address the app may not use", registrar { null })
         val asked = mutableListOf<String>()
-        assertNotNull(registrar { h -> asked += h; SharePolicy.forLocalService("127.0.0.1", 9) })
+        assertNotNull(registrar { h -> asked += h; LoopbackNet.sharePolicy("127.0.0.1", 9) })
         assertEquals("the policy is the saved host's", listOf("viewer.example"), asked)
         val b = checkNotNull(built)
         assertTrue(b.consent.allows("viewer.example"))
@@ -117,14 +146,26 @@ class ShareStoresTest {
         // Withdrawn, a new token, another host: the same registrar's next request sees each at once.
         store.save(site.withConsent(false))
         assertFalse(b.consent.allows("viewer.example"))
-        store.save(site.withToken(ShareGatewayTest.token(8)))
+        store.save(site.withToken(FakeShareService.claim(8)))
         assertTrue(b.consent.allows("viewer.example"))
-        assertEquals(ShareGatewayTest.token(8), b.token())
+        assertEquals(FakeShareService.claim(8), b.token())
         store.save(site.withViewer("https://other.example"))
         assertFalse(b.consent.allows("viewer.example"))
         assertFalse(b.consent.allows("other.example"))
         store.clear()
         assertFalse(b.consent.allows("viewer.example"))
         assertNull(b.token())
+    }
+
+    @Test
+    fun theAppsDoorsAreANewGatewayForEachOperationOnlyForASiteHostAndAskTheConsentTheyAreGiven() {
+        val owner = FakeShareService.claim(4)
+        val one = checkNotNull(ShareStores.doors.open("viewer.example", { true }, { owner }))
+        assertEquals("viewer.example", one.host)
+        assertNotSame(one, ShareStores.doors.open("viewer.example", { true }, { owner }))
+        for (refused in listOf("127.0.0.1", "viewer", "", "Viewer.Example")) assertNull(refused, ShareStores.doors.open(refused, { true }, { owner }))
+        // The consent given is the one asked. With no token as well, a door that ignored it would stop at the token, still before any
+        // socket: this case never reaches the network, even when it fails. That the token given is the one sent is NetworkOnlyInNetTest's count.
+        assertThrows(NetError.ConsentRequired::class.java) { ShareStores.doors.open("viewer.example", { false }, { null })!!.send("GET", "/api/owner/ping") }
     }
 }

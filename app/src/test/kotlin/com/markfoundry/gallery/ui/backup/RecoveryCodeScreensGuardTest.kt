@@ -1,6 +1,8 @@
 package com.markfoundry.gallery.ui.backup
 
 import com.markfoundry.gallery.SourceScan
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,8 +43,22 @@ class RecoveryCodeScreensGuardTest {
         val flow = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudSetupFlow.kt" }.second)
         val existing = flow.substringAfter("fun finishExisting(").substringBefore("\n    fun ").substringBefore("private fun keepOpened")
         assertTrue("a typed code is wiped after its one try: $existing", Regex("""finally\s*\{\s*code\.wipe\(\)""").containsMatchIn(existing))
-        assertTrue("the secrets read to compare keys give up their code", flow.contains("stored?.code?.wipe()"))
-        val stores = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudStores.kt" }.second)
-        assertTrue("a run that cannot start gives up the code it loaded", stores.contains("secrets?.code?.wipe()"))
+        assertTrue("and also when the check of the destination throws: $existing", existing.indexOf("try {") in 0 until existing.indexOf("refusedFor(a.config)"))
+        // The secrets read to compare keys are loaded by the package's setup attempt (step 8), not by the flow.
+        val setup = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/BucketSetup.kt" }.second)
+        val held = setup.substringAfter("fun heldBefore(", "").substringBefore("\n    }\n")
+        assertEquals("the secrets read to compare keys give up their code", 1, Regex(Regex.escape("stored.code.wipe()")).findAll(held).count())
+        assertEquals("and their master key", 1, Regex(Regex.escape("stored.master.fill(0)")).findAll(held).count())
+        assertFalse("the flow loads no secrets itself", flow.contains("secrets.load()"))
+        // A run's secrets are loaded by the package's Repository (step 8); the screens' session still loads its own in CloudStores.kt.
+        val repository = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/Repository.kt" }.second)
+        val run = repository.substringAfter("fun backupTarget(", "").substringBefore("\n    }\n")
+        assertEquals("a run that cannot start, or throws on the way, gives up what it loaded", 2, Regex(Regex.escape("saved?.wipe()")).findAll(run).count())
+        val wipe = repository.substringAfter("private fun CloudSecrets.Saved.wipe() {", "").substringBefore("}")
+        assertTrue("the code with the key: $wipe", wipe.contains("master.fill(0)") && wipe.contains("code.wipe()"))
+        // The screens' session is the package's too (stage C): a reason, no door or a throw gives up what it loaded.
+        val session = repository.substringAfter("fun reader(", "").substringBefore("\n    }\n")
+        assertEquals("a session that cannot open, or that throws, gives up what it loaded", 2, Regex(Regex.escape("saved?.wipe()")).findAll(session).count())
+        assertEquals("and so does one with no door to that place", 1, Regex(Regex.escape("saved.wipe()")).findAll(session).count())
     }
 }

@@ -36,7 +36,7 @@ class ModelDownloaderTest {
     private fun dir() = File(tmp.root, "models").also { it.mkdirs() }
 
     private fun downloader(consent: Boolean = true, free: Long = Long.MAX_VALUE / 4) = ModelDownloader(
-        ModelGateway(local, JdkTransport(allowCleartext = true), ConsentCheck { consent }),
+        ModelGateway(local, LoopbackNet.transport(), ConsentCheck { consent }),
         freeSpace = { free },
         chunk = 16 * 1024,
     )

@@ -20,10 +20,10 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudIndex
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
-import com.markfoundry.gallery.backup.cloud.CloudSeal
 import com.markfoundry.gallery.backup.cloud.CloudSession
 import com.markfoundry.gallery.backup.cloud.CloudStores
 import com.markfoundry.gallery.backup.cloud.CloudWhy
+import com.markfoundry.gallery.backup.cloud.HarnessKit
 import com.markfoundry.gallery.backup.cloud.S3Client
 import com.markfoundry.gallery.backup.cloud.SealingOutputStream
 import com.markfoundry.gallery.backup.cloud.library.CloudCaches
@@ -160,7 +160,7 @@ object IntegHarness {
     fun seed(c: Context, photos: Int) {
         clean(c)
         val app = c.applicationContext
-        val code = CloudCode.generate()
+        val code: CloudCode = HarnessKit.newCode()
         val master = CloudRepo.newMaster()
         val keys = CloudKeys(master)
         val root = bucketDir(app).also { it.mkdirs() }
@@ -174,7 +174,7 @@ object IntegHarness {
             val id = CloudKeys.hex(keys.id(sourceKey, size, modified))
             val e = CloudEntry(id, name, folder, mime, size, modified, taken, w, h, isPrivate, plain?.let(::sha), thumb != null, taken + DAY)
             if (plain != null) sealOriginal(File(root, "o/$id").also { it.parentFile?.mkdirs() }, master, e, plain)
-            if (thumb != null) put("t/$id", CloudSeal.seal(master, CloudFormat.KIND_THUMB, CloudKeys.fromHex(id)!!, thumb))
+            if (thumb != null) put("t/$id", HarnessKit.seal(master, CloudFormat.KIND_THUMB, CloudKeys.fromHex(id)!!, thumb))
             entries += e
         }
         for (i in 1..photos) {
@@ -212,7 +212,7 @@ object IntegHarness {
         for ((i, part) in entries.chunked(PER_SEGMENT).withIndex()) {
             val seq = i + 1
             val name = "%032x".format(seq)
-            put("x/$name", CloudSeal.seal(master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, CloudEntry.segment(seq, part)))
+            put("x/$name", HarnessKit.seal(master, CloudFormat.KIND_INDEX, CloudIndex.segmentId(name)!!, CloudEntry.segment(seq, part)))
         }
 
         // The destination, as setup keeps it: the secrets (a key made now, never a real one), the choices with the consent given.
@@ -301,7 +301,7 @@ object IntegHarness {
     private fun sealOriginal(to: File, master: ByteArray, e: CloudEntry, plain: ByteArray) {
         val id = CloudKeys.fromHex(e.id)!!
         val fresh = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
-        val block = CloudFormat.sealMeta(master, id, fresh.header, e.blockJson())
+        val block = HarnessKit.sealMeta(master, id, fresh.header, e.blockJson())
         to.outputStream().buffered().use { out ->
             SealingOutputStream(out, fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), plain.size.toLong()).apply {
                 write(plain)

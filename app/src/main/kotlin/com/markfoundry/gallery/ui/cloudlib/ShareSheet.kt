@@ -64,10 +64,10 @@ fun phoneShareParts(context: Context, maker: ShareMaker): ShareSheetParts {
         maker,
         site = {
             withContext(Dispatchers.IO) {
-                ShareStores.targetId(app)?.let { t -> ShareStores.site(app).load(t) }?.let { s -> SiteNow(s.viewer, s.serviceReady).also { s.wipe() } }
+                ShareStores.links(app).site()?.let { s -> SiteNow(s.viewer, s.serviceReady).also { s.wipe() } }
             }
         },
-        registrar = { ShareStores.targetId(app)?.let { ShareStores.registrar(app, it) } },
+        registrar = { ShareStores.links(app).service() },
         isPrivate = { e: CloudEntry -> e.privateFolder || folders.flow.value.isMarked(e.folder) },
     )
 }

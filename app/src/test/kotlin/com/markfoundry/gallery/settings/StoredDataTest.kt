@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.settings
 
+import com.markfoundry.gallery.SourceScan
 import com.markfoundry.gallery.settings.PrivacyReport.Folder
 import com.markfoundry.gallery.settings.PrivacyReport.StoreGroup
 import java.io.File
@@ -10,7 +11,7 @@ import org.junit.Test
 /**
  * Design 5.44: "On this phone only" must name everything the app keeps. This reads the app's source for every file
  * or folder it makes in its own storage (`File(<context>.filesDir | noBackupFilesDir | cacheDir, name)` and
- * `SQLiteOpenHelper(context, name, ...)`, with `const val` names resolved) and fails when one is not in
+ * `SQLiteOpenHelper(context, name, ...)`, with `const val` names resolved, the cloud package's too) and fails when one is not in
  * [PrivacyReport.stored], so a new store cannot be added without the Privacy page saying so.
  */
 class StoredDataTest {
@@ -25,8 +26,11 @@ class StoredDataTest {
     private fun made(): Set<Pair<Folder, String>> {
         val files = sources()
         val texts = files.associateWith { it.readText() }
-        val constants = texts.mapValues { (_, t) -> constant.findAll(t).associate { it.groupValues[1] to it.groupValues[2] } }
-        val declaredIn = texts.flatMap { (f, t) -> Regex("""(?:class|object) (\w+)""").findAll(t).map { it.groupValues[1] to f } }.toMap()
+        // Only the app has a Context, so only its code makes a store; a name may still be a constant of the cloud package's
+        // (`SegmentCache.ROOT`). The app's own declarations come last, so they win a name both have.
+        val known = SourceScan.files().map { it.second }.filterNot { it in texts }.associateWith { it.readText() } + texts
+        val constants = known.mapValues { (_, t) -> constant.findAll(t).associate { it.groupValues[1] to it.groupValues[2] } }
+        val declaredIn = known.flatMap { (f, t) -> Regex("""(?:class|object) (\w+)""").findAll(t).map { it.groupValues[1] to f } }.toMap()
 
         /** A literal, or an UPPER_CASE constant (`Owner.NAME` from Owner's file, `NAME` from this file first). */
         fun names(arg: String, file: File): List<String>? {

@@ -4,6 +4,7 @@ import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.library.CloudOriginals
 import com.markfoundry.gallery.backup.cloud.library.CloudReader
+import com.markfoundry.gallery.backup.cloud.library.LibraryBucket
 import com.markfoundry.gallery.backup.cloud.library.LibraryIndex
 import com.markfoundry.gallery.backup.cloud.library.LibraryKit
 import com.markfoundry.gallery.backup.cloud.library.LibraryState
@@ -82,7 +83,7 @@ class ShareMakerTest {
     @Test
     fun aLinkIsMadeOverTheVisitsSessionAndKeptInTheListOfItsDestination() {
         val items = listOf(ShareKit.put(rig, 1), ShareKit.put(rig, 2, thumb = false))
-        LibraryKit.put(rig, LibraryKit.name(1), 1, items.map { it.entry })
+        LibraryBucket.put(rig, LibraryKit.name(1), 1, items.map { it.entry })
         val library = BucketLibrary(Parts())
         library.screenStarted()
         library.read(scope, allowMetered = false)

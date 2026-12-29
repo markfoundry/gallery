@@ -6,8 +6,8 @@ import com.markfoundry.gallery.backup.cloud.CloudEntry
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.library.CloudChunks
-import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.id
-import com.markfoundry.gallery.backup.cloud.library.CloudChunksTest.Companion.seal
+import com.markfoundry.gallery.backup.cloud.library.OriginalKit.id
+import com.markfoundry.gallery.backup.cloud.library.OriginalKit.seal
 import com.markfoundry.gallery.backup.cloud.library.RestoreStatus
 import com.markfoundry.gallery.backup.cloud.library.RestoreWhy
 import com.markfoundry.gallery.net.FakeS3Server.Stored

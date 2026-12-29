@@ -18,7 +18,7 @@ class SafBackupTargetTest {
     private val provider = FakeDocumentProvider()
     private val tree = "content://com.android.externalstorage.documents/tree/1234-ABCD%3A"
     private val ledger = MemoryLedger()
-    private val phone = Phone()
+    private val phone = MemoryPhone()
     private val utc = ZoneId.of("UTC")
 
     private fun target(free: Long? = null, treeUri: String = tree) = SafBackupTarget(provider, treeUri, "root") { free }

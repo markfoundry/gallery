@@ -1,5 +1,5 @@
 {
-  "about": "Made by VectorsTest (app/src/test) with the app's SigV4. A signer's id and value are lists of parts: join them. url is the presigned address in base64url.",
+  "about": "Made by VectorsTest (cloudcore/src/test) with the app's SigV4. A signer's id and value are lists of parts: join them. url is the presigned address in base64url.",
   "signers": {
     "aws-example": {
       "id": ["AKIA", "IOSFODNN7EXAMPLE"],

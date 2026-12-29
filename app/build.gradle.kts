@@ -123,6 +123,8 @@ android {
             it.inputs.files("../README.md", "../PRIVACY.md", "../NOTICE", "../site", "../docs").withPropertyName("claims")
             // The vector tests compare the committed vectors with what the format code makes: a changed vector must run them again.
             it.inputs.files("../vectors").withPropertyName("vectors")
+            // The guards over every line of code read the cloud package's sources as text (SourceScan.packageModules).
+            it.inputs.files("../cloudcore/src", "../cloudcore/build.gradle.kts", "../cloudcore-jdk/src", "../cloudcore-jdk/build.gradle.kts").withPropertyName("packageSources")
         }
     }
 }
@@ -298,6 +300,9 @@ dependencies {
     // Never in a release build.
     testImplementation(testFixtures(project(":cloudcore-jdk")))
     debugImplementation(testFixtures(project(":cloudcore-jdk")))
+    // The core's own test helpers (the recording log, accessors for what the tests and debug harnesses check). Never in a release build.
+    testImplementation(testFixtures(project(":cloudcore")))
+    debugImplementation(testFixtures(project(":cloudcore")))
     // org.json is a stub on the JVM; this real implementation is for tests only and is not shipped.
     testImplementation("org.json:json:20240303")
 }

@@ -1,5 +1,5 @@
 {
-  "about": "Made by VectorsTest (app/src/test) with the app's CloudCode and the Vault's RecoveryCode. raw is the 16-byte secret in hex.",
+  "about": "Made by VectorsTest (cloudcore/src/test) with the app's CloudCode and the Vault's RecoveryCode. raw is the 16-byte secret in hex.",
   "alphabet": "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
   "codes": [
     {

@@ -1,0 +1,48 @@
+package com.markfoundry.gallery.backup.cloud.library
+
+import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.backup.cloud.CloudRig
+import com.markfoundry.gallery.backup.cloud.S3Client
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+/** How the session wires the reader's tries (the package's Repository.reader, which the app's CloudSession.reader calls with a Context, so both are read). */
+class CloudReaderWiringTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
+
+    @After
+    fun stop() = rig.close()
+
+    private fun code(file: String) = SourceScan.code(SourceScan.files().first { it.first == file }.second)
+
+    /** The body of `fun [name](` in [text], which must be there: a missing one would leave a check reading the whole file. */
+    private fun body(text: String, name: String): String {
+        val at = text.indexOf("fun $name(")
+        assertTrue("fun $name( is there", at >= 0)
+        val open = text.indexOf('{', SourceScan.close(text, text.indexOf('(', at)))
+        return text.substring(at, SourceScan.close(text, open) + 1)
+    }
+
+    /** How often [what] is in [text]: a scan that names the number cannot pass on a file that no longer holds the code. */
+    private fun count(text: String, what: String) = Regex(Regex.escape(what)).findAll(text).count()
+
+    @Test
+    fun theSessionAsksForTheInteractiveTriesAndThePhonesSessionPassesThemOn() {
+        val asked = ArrayList<Int>()
+        val keys = com.markfoundry.gallery.backup.cloud.CloudKeys(rig.master)
+        CloudReader({ stop, tries -> asked += tries; rig.s3() }, keys, rig.code.copy(), "s", "t", { Link.UNMETERED }).use { it.newReads() }
+        assertEquals(listOf(2, 2), asked)
+        // The session is the package's Repository.reader (RepositoryReaderTest runs it); the app's half needs a Context, so both are read here.
+        val made = body(code("backup/cloud/Repository.kt"), "reader")
+        assertEquals("the tries the reader asks for reach each client's S3Client", 1, count(made, "to.prefix, stop, maxTries = tries, log = host.log)"))
+        assertEquals("the reader is closed with the screen's scope", 1, count(made, "reader.closeWith(job)"))
+        val reader = body(code("backup/cloud/CloudStores.kt"), "reader")
+        assertEquals("the phone's session is the package's, over the run's repository (folders, key, consent)", 1, count(reader, "phoneRepository(context).reader(scope, link)"))
+    }
+}

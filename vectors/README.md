@@ -1,6 +1,6 @@
 # Vectors
 
-Known answers for the bucket format (docs/CLOUD_BACKUP.md), web sharing (docs/WEB_SHARING.md section 9) and SigV4. The app's Kotlin
+Known answers for the bucket format (docs/CLOUD_BACKUP.md), web sharing (docs/WEB_SHARING.md section 9) and SigV4. The cloud package's Kotlin
 tests make every file, so Kotlin is the source of truth; every port reads the same bytes. All keys here are test-only.
 
 - `repo/`: a small repository as the bucket holds it (`bucket/`: `repo.json`, `k`, an original `o/<id>` of three chunks with its
@@ -15,10 +15,10 @@ tests make every file, so Kotlin is the source of truth; every port reads the sa
 - `code/codes.json`: recovery codes (`raw` hex secret, its `text` and its Vault code `vault`), forgiving `typed` texts with the secret they
   read to, and `refused` texts with the verdict: `checksum`, `length` (`count`), `character` (`char`) or `vault`. Made by `VectorsTest`.
 
-Readers: Kotlin (`app/src/test`), the viewer (`web/test`), the share service (`web/service/test`), `tools/b2-check/test`, the iPhone
+Readers: Kotlin (`cloudcore/src/test`, `cloudcore-jdk/src/test`), the viewer (`web/test`), the share service (`web/service/test`), `tools/b2-check/test`, the iPhone
 core (`ios/GalleryCore`, which also keeps a byte copy of `repo/` and `share/`) and the Rust crate (`rust/`, when present).
 
 To make them again after a deliberate format change, run the three Kotlin classes with `WRITE_VECTORS=1`, then every reader:
-`WRITE_VECTORS=1 ./gradlew :app:testDebugUnitTest --tests '*WebFixturesTest*' --tests '*WebShareFixturesTest*' --tests '*cloud.VectorsTest' --rerun`.
+`WRITE_VECTORS=1 ./gradlew :cloudcore-jdk:test --tests '*WebShareFixturesTest*' --rerun :cloudcore:test --tests '*cloud.VectorsTest' --tests '*WebFixturesTest*' --rerun`.
 Presigned addresses are stored in base64url because a plain one reads as a credential to the secret scanner.
 `tools/vectors/check.sh` is the live half: every port seals 7 objects with fresh salts and opens every other port's, then signs `sigv4/`.

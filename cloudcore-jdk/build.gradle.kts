@@ -18,6 +18,10 @@ kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_17
     }
+    // What the core marks @SealedBucketInternal: the tests and fixtures here use it (a host app never opts in). Main does not need it.
+    sourceSets.matching { it.name in setOf("test", "testFixtures") }.configureEach {
+        languageSettings.optIn("com.markfoundry.gallery.backup.cloud.SealedBucketInternal")
+    }
 }
 
 dependencies {
@@ -27,9 +31,16 @@ dependencies {
 
     // Compile only, like the main code: a debug build that takes the fixtures uses the platform's org.json, and tests add the jar.
     testFixturesCompileOnly("org.json:json:20240303")
+    // The core's helpers (the recording log, accessors): these fixtures and the tests here build on them, and so does whoever takes these fixtures.
+    testFixturesApi(testFixtures(project(":cloudcore")))
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+}
+
+// The share vector test compares the committed share vectors with what the creator makes: a changed vector must run it again.
+tasks.test {
+    inputs.files("../vectors").withPropertyName("vectors")
 }
 
 // The Kotlin JVM plugin puts its scripting compiler plugin (for .kts script sources) on every compilation's plugin classpath. This module

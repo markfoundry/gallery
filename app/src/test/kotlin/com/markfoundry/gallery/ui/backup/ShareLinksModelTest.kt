@@ -9,10 +9,8 @@ import com.markfoundry.gallery.backup.cloud.share.ShareRecord
 import com.markfoundry.gallery.backup.cloud.share.ShareState
 import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.ShareGateway
-import com.markfoundry.gallery.net.ShareGatewayTest
-import com.markfoundry.gallery.net.SharePolicy
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +30,7 @@ import org.junit.rules.TemporaryFolder
  */
 class ShareLinksModelTest {
     @get:Rule val tmp = TemporaryFolder()
-    private val owner = ShareGatewayTest.token(5)
+    private val owner = FakeShareService.claim(5)
     private val service = FakeShareService(owner)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val now = 1_767_004_200_000L
@@ -63,7 +61,7 @@ class ShareLinksModelTest {
             return if (!keysThere) null else block(list())
         }
         override fun registrar(): ServiceRegistrar =
-            ServiceRegistrar(ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { true }, { owner }, FakeShareService.AGENT))
+            ServiceRegistrar(ShareGateway(LoopbackNet.sharePolicy("127.0.0.1", service.port), LoopbackNet.transport(), { true }, { owner }, FakeShareService.AGENT))
     }
 
     private fun model(parts: Parts = Parts()) = ShareLinksModel(parts, scope, { now }, Dispatchers.Unconfined).also { it.reload() }

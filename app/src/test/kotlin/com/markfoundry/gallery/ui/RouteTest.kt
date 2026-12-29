@@ -44,12 +44,10 @@ class RouteTest {
 
     @Test
     fun noScreenSaysItIsNotBuilt() {
-        // The owner's standing order: nothing half-built or "coming soon" is visible.
-        val main = java.io.File("src/main/kotlin/com/markfoundry/gallery")
+        // The owner's standing order: nothing half-built or "coming soon" is visible (the cloud package's text included).
         val words = Regex(""""[^"]*(Not built yet|[Cc]oming soon|[Nn]ot available yet|in a later (build|step|version))[^"]*"""")
-        val found = main.walkTopDown().filter { it.isFile && it.extension == "kt" }
-            .flatMap { f -> f.readLines().withIndex().filter { words.containsMatchIn(it.value.substringBefore("//")) }.map { "${f.name}:${it.index + 1}" } }
-            .toList()
+        val found = com.markfoundry.gallery.SourceScan.files()
+            .flatMap { (_, f) -> f.readLines().withIndex().filter { words.containsMatchIn(it.value.substringBefore("//")) }.map { "${f.name}:${it.index + 1}" } }
         assertTrue(found.toString(), found.isEmpty())
     }
 

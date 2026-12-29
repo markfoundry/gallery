@@ -6,6 +6,7 @@ import com.markfoundry.gallery.backup.cloud.library.OpenWhy
 import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
 import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
 import com.markfoundry.gallery.backup.cloud.share.ServiceWhy
+import com.markfoundry.gallery.backup.cloud.share.ShareCoreKit
 import com.markfoundry.gallery.backup.cloud.share.ShareCreated
 import com.markfoundry.gallery.backup.cloud.share.ShareExpiry
 import com.markfoundry.gallery.backup.cloud.share.ShareExpiry.Fixed
@@ -18,10 +19,8 @@ import com.markfoundry.gallery.backup.cloud.share.ShareRegistrationFailed
 import com.markfoundry.gallery.backup.cloud.share.ShareRequest
 import com.markfoundry.gallery.backup.cloud.share.ShareTier
 import com.markfoundry.gallery.net.FakeShareService
-import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.ShareGateway
-import com.markfoundry.gallery.net.ShareGatewayTest
-import com.markfoundry.gallery.net.SharePolicy
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
@@ -41,7 +40,7 @@ import org.junit.Test
  * tier 1 link with a new id, a stop, and mobile data. Everything runs on the caller's thread ([Dispatchers.Unconfined]).
  */
 class ShareSheetModelTest {
-    private val owner = ShareGatewayTest.token(7)
+    private val owner = FakeShareService.claim(7)
     private val service = FakeShareService(owner)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val viewer = "https://viewer.example"
@@ -86,7 +85,7 @@ class ShareSheetModelTest {
             ShareSheetParts(
                 maker, { site },
                 {
-                    ServiceRegistrar(ShareGateway(SharePolicy.forLocalService("127.0.0.1", service.port), JdkTransport(allowCleartext = true), { true }, { owner }, FakeShareService.AGENT))
+                    ServiceRegistrar(ShareGateway(LoopbackNet.sharePolicy("127.0.0.1", service.port), LoopbackNet.transport(), { true }, { owner }, FakeShareService.AGENT))
                         .also { registrars += it }
                 },
                 { it.id in private },
@@ -185,7 +184,7 @@ class ShareSheetModelTest {
     fun aFailedRegistrationOffersATierOneLinkAndMakesItOnlyWhenTapped() {
         val maker = Maker(entries(2))
         val failedId = ShareId.random { ByteArray(it) { 9 } }
-        maker.answer = { r, _ -> if (r.tier == ShareTier.SERVICE) throw ShareRegistrationFailed(failedId, ServiceFailed(ServiceWhy.TOKEN_REFUSED)) else made(r) }
+        maker.answer = { r, _ -> if (r.tier == ShareTier.SERVICE) throw ShareCoreKit.registrationFailed(failedId, ServiceFailed(ServiceWhy.TOKEN_REFUSED)) else made(r) }
         val m = model(maker, SiteNow(viewer, serviceReady = true))
         m.edit { it.copy(choice = ExpiryChoice.Fixed(Fixed.DAYS_90)) }
         m.create()
@@ -218,7 +217,7 @@ class ShareSheetModelTest {
         maker.answer = { _, stop ->
             m.stop()
             assertTrue("the creator sees the stop", stop())
-            throw ShareRegistrationFailed(cut, ServiceFailed(ServiceWhy.STOPPED))
+            throw ShareCoreKit.registrationFailed(cut, ServiceFailed(ServiceWhy.STOPPED))
         }
         m = model(maker, SiteNow(viewer, serviceReady = true))
         m.create()
@@ -234,7 +233,7 @@ class ShareSheetModelTest {
         lateinit var m: ShareSheetModel
         maker.answer = { _, _ ->
             m.close()
-            throw ShareRegistrationFailed(cut, ServiceFailed(ServiceWhy.STOPPED))
+            throw ShareCoreKit.registrationFailed(cut, ServiceFailed(ServiceWhy.STOPPED))
         }
         // On a real IO thread, as on the phone: the cancelled job's withContext would drop the failure on its way back.
         m = model(maker, SiteNow(viewer, serviceReady = true), io = Dispatchers.IO)
@@ -252,7 +251,7 @@ class ShareSheetModelTest {
         val failedId = ShareId.random { ByteArray(it) { 9 } }
         lateinit var m: ShareSheetModel
         maker.answer = { r, _ ->
-            if (r.tier == ShareTier.SERVICE) throw ShareRegistrationFailed(failedId, ServiceFailed(ServiceWhy.UNREACHABLE))
+            if (r.tier == ShareTier.SERVICE) throw ShareCoreKit.registrationFailed(failedId, ServiceFailed(ServiceWhy.UNREACHABLE))
             m.stop()
             made(r)
         }
@@ -375,7 +374,7 @@ class ShareSheetModelTest {
         try {
             maker.asked.last().service!!.register(id, 0, listOf(id.objectName))
         } catch (e: ServiceFailed) {
-            throw ShareRegistrationFailed(id, e)
+            throw ShareCoreKit.registrationFailed(id, e)
         }
         made(r)
     }

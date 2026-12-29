@@ -1,9 +1,11 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// The cloud backup core: format, keys, ids, the bucket client and the engines. Plain JVM: no Android, no socket. It builds calls; the
-// host sends them (cloudcore-jdk on the phone).
+// The cloud backup core: format, keys, ids, the bucket client, the engines and the cloud library. Plain JVM: no Android, no socket. It
+// builds calls; the host sends them (cloudcore-jdk on the phone).
 plugins {
     `java-library`
+    // Helpers the tests of this module, of cloudcore-jdk and of a host app share (a recording log, accessors). Never in a release build.
+    `java-test-fixtures`
     // No version: the root build has the Kotlin Gradle plugin on its classpath already, and builds run offline.
     id("org.jetbrains.kotlin.jvm")
 }
@@ -17,14 +19,31 @@ kotlin {
     compilerOptions {
         jvmTarget = JvmTarget.JVM_17
     }
+    // What is marked @SealedBucketInternal is the package's own: a compile error for a host app, which never opts in. This module's code
+    // uses it too (the marker also binds the module that declares it), so its main, tests and fixtures opt in; no other source set does.
+    sourceSets.matching { it.name in setOf("main", "test", "testFixtures") }.configureEach {
+        languageSettings.optIn("com.markfoundry.gallery.backup.cloud.SealedBucketInternal")
+    }
 }
 
 dependencies {
+    // The library's reads are suspending and its state is a StateFlow (CloudLibraryApi), so a host builds on the same coroutines. The
+    // -jvm coordinate: the plain one is not in the offline cache; the app resolves the same version.
+    api("org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2")
     // Android has org.json built in; a plain JVM host adds the jar itself. Not shipped by this module.
     compileOnly("org.json:json:20240303")
+    // Compile only, like the main code: a debug build that takes the fixtures uses the platform's org.json, and tests add the jar.
+    testFixturesCompileOnly("org.json:json:20240303")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+}
+
+// The signer, code and vector tests compare the committed vectors with what the code makes: a changed vector must run them again.
+// The package's own guards (PackageLogTest, PackageTextTest) read the JDK module's files and the API page too: a change there runs them again.
+tasks.test {
+    inputs.files("../vectors").withPropertyName("vectors")
+    inputs.files("../cloudcore-jdk/src", "../cloudcore-jdk/build.gradle.kts", "../docs/PACKAGE_API.md").withPropertyName("packageFiles")
 }
 
 // The Kotlin JVM plugin puts its scripting compiler plugin (for .kts script sources) on every compilation's plugin classpath. This module

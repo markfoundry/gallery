@@ -1,26 +1,73 @@
 package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.SourceScan
+import com.markfoundry.gallery.net.BucketCredentials
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The one place that builds a run's pieces (it needs a Context, so it is read, not run) wires what the unit tests of the pieces rely on. */
+/**
+ * The places that build a run's pieces (the app's half needs a Context, so it is read, not run) wire what the unit tests of the pieces rely on. The run's
+ * own wiring is the package's `Repository` now (its behaviour is `RepositoryTest`'s); the app gives it its folders, its key, its doors and its consent.
+ */
 class CloudSessionWiringTest {
     private val session = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/CloudStores.kt" }.second)
+    private val repository = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/Repository.kt" }.second)
+
+    /** The body of `fun [name](` in [text], which must be there: a missing one would leave a check reading the whole file. */
+    private fun body(text: String, name: String): String {
+        val at = text.indexOf("fun $name(")
+        assertTrue("fun $name( is there", at >= 0)
+        val open = text.indexOf('{', SourceScan.close(text, text.indexOf('(', at)))
+        return text.substring(at, SourceScan.close(text, open) + 1)
+    }
+
+    /** How often [what] is in [text]: a scan that names the number cannot pass on a file that no longer holds the code. */
+    private fun count(text: String, what: String) = Regex(Regex.escape(what)).findAll(text).count()
 
     @Test
     fun theStateAndTheJournalOfARunAreStampedForItsKeyAndPlace() {
-        assertTrue("the stamp is made from the destination's ledger id", session.contains("keys.stamp(BackupTargetIds.cloud(config.host, config.bucket, config.prefix))"))
-        assertTrue("the state file is read and written for it", session.contains("CloudStores.state(app, stamp)"))
-        assertTrue("and so is the journal", session.contains("stamp = stamp"))
+        val run = body(repository, "backupTarget")
+        assertEquals("the stamp is made from the destination's ledger id", 1, count(run, "keys.stamp(to.targetId)"))
+        assertEquals("the state file is read and written for it", 1, count(run, "CloudState(File(host.keep, RepoFiles.STATE), stamp)"))
+        assertEquals("and so is the journal", 1, count(run, "CloudIndex(s3, keys, File(host.keep, RepoFiles.JOURNAL), state, stamp = stamp)"))
     }
 
     @Test
     fun theSavedMasterKeyIsZeroedOnceTheRunHoldsItsOwnCopy() {
-        assertTrue(session.contains("CloudKeys(secrets.master)\n        secrets.master.fill(0)"))
+        assertEquals(1, count(body(repository, "backupTarget"), "keys = CloudKeys(saved.master)\n            saved.master.fill(0)"))
+    }
+
+    @Test
+    fun theAppGivesTheRunItsNoBackupFolderTheSecretsKeyAndOneConsentForTheCheckAndTheDoors() {
+        assertEquals(1, count(body(session, "target"), "phoneRepository(app).backupTarget(parts, options, stop)"))
+        assertEquals(1, count(body(session, "phoneRepository"), "repository({ CloudStores.config(app).flow.value }, app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS))"))
+        assertEquals("the key the secrets are sealed with", 1, count(session, "CloudSecrets(File(context.applicationContext.noBackupFilesDir, SECRETS_FILE), KeystoreDeviceKey(KEY_ALIAS))"))
+        val made = body(session, "repository")
+        assertEquals("the consent the doors ask before every request is the one a run is checked against", 1, count(made, "Host(keep, cache, wrap, doors(consent), consent, AppLog)"))
+        assertEquals("read from the saved choices at each ask", 1, count(made, "BucketConsent { host, bucket -> config().consents(host, bucket) }"))
+    }
+
+    @Test
+    fun aSetupKeepsTheSecretsInTheFolderARunReadsSealedWithTheSameKey() {
+        // A setup that wrote the secrets in one folder or under one key and a run that read another would be a key that is gone, with no word of why.
+        val setup = body(session, "setup")
+        assertEquals(1, count(setup, "BucketSetup(Host(app.noBackupFilesDir, app.cacheDir, KeystoreDeviceKey(CloudStores.KEY_ALIAS), doors(consent), consent, AppLog))"))
+    }
+
+    @Test
+    fun theAppsNamesForTheDestinationsFilesAreThePackages() {
+        // A setup that wrote one name and a run that read another would be a key that is gone, with no word of why.
+        val names = CoreKit.localNames
+        assertEquals(names.getValue("SECRETS"), CloudStores.SECRETS_FILE)
+        assertEquals(names.getValue("JOURNAL"), CloudStores.JOURNAL_FILE)
+        assertEquals(names.getValue("STATE"), CloudStores.STATE_FILE)
+        assertEquals(names.getValue("LIBRARY"), CloudStores.LIBRARY_DIR)
+        assertEquals(names.getValue("DEVICE_KEY"), CloudStores.KEY_ALIAS)
     }
 
     @Test
@@ -58,30 +105,26 @@ class CloudSessionWiringTest {
 
     @Test
     fun aRunReadsWhatTheBucketHoldsOnlyWithTheSwitchOnOverASessionOfItsOwnThatStopsWithTheRun() {
-        assertTrue("off: no list is read and nothing is hashed", session.contains("contents = if (config.skipDuplicates) contentsFor(app, config, secrets, keys, stamp, consent, stop) else null"))
-        val made = session.substringAfter("private fun contentsFor(").substringBefore("\n    }\n")
-        assertTrue("its requests stop with the run's", made.contains("{ s() || stop() }"))
-        assertTrue("its own copies of the key and the code, which it wipes", made.contains("CloudKeys(master)") && made.contains("master.fill(0)") && made.contains("code = secrets.code.copy()"))
-        assertTrue("the library's saved list, so only new parts of the list are fetched", made.contains("SegmentCache(File(app.noBackupFilesDir, SegmentCache.ROOT), stamp, AppLog)"))
+        assertEquals("off: no list is read and nothing is hashed", 1, count(body(repository, "backupTarget"), "contents = if (options.skipDuplicates) contentsFor(to, saved, keys, stamp, parts.link, stop) else null"))
+        assertEquals("the switch is the one the user saved", 1, count(body(session, "target"), "BackupOptions(skipDuplicates = CloudStores.config(app).flow.value.skipDuplicates)"))
+        val made = body(repository, "contentsFor")
+        assertEquals("its requests stop with the run's", 1, count(made, "{ s() || stop() }"))
+        assertTrue("its own copies of the key and the code, which it wipes", count(made, "CloudKeys(master)") == 1 && count(made, "master.fill(0)") == 1 && count(made, "code = saved.code.copy()") == 1)
+        assertEquals("the library's saved list, so only new parts of the list are fetched", 1, count(made, "SegmentCache(File(host.keep, RepoFiles.LIBRARY), stamp, host.log)"))
         val target = SourceScan.code(SourceScan.files().first { it.first == "backup/cloud/BucketBackupTarget.kt" }.second)
         assertTrue("released with the target however the run ends", target.substringAfter("override fun release() {").substringBefore("}").contains("contents?.close()"))
     }
 
     @Test
-    fun aRunThatCannotMakeAClientWipesTheKeyAndTheCodeItLoaded() {
-        val master = ByteArray(32) { (it + 1).toByte() }
-        val code = CloudCode.generate()
-        val saved = CloudSecrets.Saved("id", "secret", code, master, "cloud:x/y/")
-        val bad = com.markfoundry.gallery.domain.CloudConfig(com.markfoundry.gallery.domain.CloudProvider.CUSTOM, "not a host", "us-east-1", "bkt", "")
-        assertNull("no policy for that host", CloudSession.clientFor(bad, saved, { _, _ -> true }, { false }))
-        assertTrue("the key is zeroed", master.all { it == 0.toByte() })
-        assertTrue("and so is the code", code.secret.all { it == 0.toByte() })
-        // One that can be made leaves them alone: the caller still needs them.
-        val master2 = ByteArray(32) { (it + 1).toByte() }
-        val code2 = CloudCode.generate()
-        val good = com.markfoundry.gallery.domain.CloudConfig(com.markfoundry.gallery.domain.CloudProvider.B2, "s3.us-west-004.backblazeb2.com", "us-west-004", "bkt", "")
-        assertNotNull(CloudSession.clientFor(good, CloudSecrets.Saved("id", "secret", code2, master2, "cloud:x/y/"), { _, _ -> true }, { false }))
-        assertTrue(master2.any { it != 0.toByte() } && code2.secret.any { it != 0.toByte() })
+    fun theAppsDoorsOpenOnlyForAValidDestinationAndANewOneForEachClient() {
+        // What a run's loaded key and code become when there is no door is RepositoryTest's ("no door to that place"): wiped.
+        val doors = CloudSession.doors { _, _ -> true }
+        val access = { BucketCredentials("id", "k") }
+        assertNull("no policy for that host", doors.open(Destination("not a host", "bkt", "", "us-east-1"), access))
+        val place = Destination("s3.us-west-004.backblazeb2.com", "bkt", "", "us-west-004")
+        val one = doors.open(place, access)
+        assertNotNull(one)
+        assertNotSame("a cancel closes only its own client's connections", one, doors.open(place, access))
     }
 
     @Test

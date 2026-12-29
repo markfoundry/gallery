@@ -3,12 +3,12 @@ package com.markfoundry.gallery.backup.cloud
 import com.markfoundry.gallery.domain.CloudConfig
 import com.markfoundry.gallery.domain.CloudProvider
 import com.markfoundry.gallery.net.BucketGateway
-import com.markfoundry.gallery.net.BucketPolicy
 import com.markfoundry.gallery.net.BucketRequest
 import com.markfoundry.gallery.net.BucketTransport
 import com.markfoundry.gallery.net.FakeS3Server
 import com.markfoundry.gallery.net.HttpResponse
 import com.markfoundry.gallery.net.JdkTransport
+import com.markfoundry.gallery.net.LoopbackNet
 import com.markfoundry.gallery.net.NetError
 import com.markfoundry.gallery.vault.FakeDeviceKey
 import java.io.File
@@ -32,7 +32,8 @@ class CloudSetupCancelTest {
     @get:Rule val tmp = TemporaryFolder()
     private val rig by lazy { CloudRig(tmp.newFolder()) }
     private val secretsFile by lazy { File(tmp.newFolder(), "cloud-secrets.bin") }
-    private val secrets by lazy { CloudSecrets(secretsFile, FakeDeviceKey()) }
+    private val device = FakeDeviceKey()
+    private val secrets by lazy { CloudSecrets(secretsFile, device) }
     private var forgotten = 0
     private var inCommit: (() -> Unit)? = null
 
@@ -41,14 +42,11 @@ class CloudSetupCancelTest {
 
     private val flow by lazy {
         CloudSetupFlow(
-            newClient = { config, creds, consent, stop ->
-                S3Client(
-                    BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), JdkTransport(allowCleartext = true), consent, { creds }, config.region),
-                    config.prefix,
-                    stop,
+            setupFor = { consent ->
+                BucketSetup(
+                    Host(secretsFile.parentFile, tmp.root, device, { to, access -> BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), LoopbackNet.transport(), consent, access, to.region) }, consent),
                 )
             },
-            secrets = secrets,
             forgetLocal = { forgotten++ },
             forgetLedger = { inCommit?.invoke() },
         )
@@ -139,7 +137,7 @@ class CloudSetupCancelTest {
         val saved = secrets.load()!!
         assertEquals("the code that is kept is the real one", text, saved.code.text)
         assertTrue(saved.master.any { it != 0.toByte() })
-        assertTrue("the pending code itself is zeroed", pending.code.secret.all { it == 0.toByte() })
+        assertTrue("the pending code itself is zeroed", CoreKit.codeBytes(pending.code).all { it == 0.toByte() })
         assertTrue("and what the bucket holds opens with the real code", CloudRepo.unwrapMaster(saved.code, rig.objectBytes("k")).contentEquals(saved.master))
     }
 
@@ -157,7 +155,7 @@ class CloudSetupCancelTest {
     @Test
     fun cancellingTheTransportEndsARequestThatWaitsAndRefusesTheNextOne() {
         rig.server.inject(times = 100, fault = FakeS3Server.Fault.Slow(20_000)) { true }
-        val transport = JdkTransport(allowCleartext = true)
+        val transport = LoopbackNet.transport()
         val request = BucketRequest("GET", "http://127.0.0.1:${rig.server.port}/${rig.server.bucket}/x", mapOf("Host" to "127.0.0.1:${rig.server.port}"))
         val waiting = Running { runCatching { transport.send(request) }.exceptionOrNull() }
         waitUntil("the request was made") { rig.server.requests.isNotEmpty() }
@@ -176,7 +174,7 @@ class CloudSetupCancelTest {
         rig.server.inject(times = 2, fault = FakeS3Server.Fault.Status(200, "Body", "x", declaredLength = 5_000)) { true }
         val url = "http://127.0.0.1:${rig.server.port}/${rig.server.bucket}/x"
         fun readsToTheEnd(cancel: Boolean): Throwable? {
-            val transport = JdkTransport(allowCleartext = true)
+            val transport = LoopbackNet.transport()
             val body = transport.send(BucketRequest("GET", url, mapOf("Host" to "127.0.0.1:${rig.server.port}"))).body!!
             if (cancel) transport.cancelAll()
             return runCatching { while (body.read(ByteArray(256)) >= 0) Unit }.exceptionOrNull()
@@ -189,7 +187,7 @@ class CloudSetupCancelTest {
 
     @Test
     fun aStopInTheMiddleOfABodyIsAStopAndAWriteThatTimesOutIsABrokenConnection() {
-        val transport = JdkTransport(allowCleartext = true)
+        val transport = LoopbackNet.transport()
         val url = "http://127.0.0.1:${rig.server.port}/${rig.server.bucket}/x"
         fun send(writer: () -> Unit) = runCatching { transport.send(BucketRequest("PUT", url, mapOf("Host" to "127.0.0.1:${rig.server.port}"), com.markfoundry.gallery.net.BucketBody(4) { writer() })) }.exceptionOrNull()
         val stopped = send { throw com.markfoundry.gallery.net.RequestStopped() }
@@ -214,8 +212,8 @@ class CloudSetupCancelTest {
         // The first four tries are dropped by the bucket; the Stop lands in the body of the fifth, where a try that fails is the last.
         rig.server.inject(times = 4, fault = FakeS3Server.Fault.Drop) { it.method == "PUT" && it.key == "o/x" }
         var stopped = false
-        val transport = StopsDuringSend(JdkTransport(allowCleartext = true), at = 5) { stopped = true }
-        val gateway = BucketGateway(BucketPolicy.forLocalTests("127.0.0.1", rig.server.bucket, rig.server.port), transport, { _, _ -> true }, { rig.server.credentials }, rig.server.region)
+        val transport = StopsDuringSend(LoopbackNet.transport(), at = 5) { stopped = true }
+        val gateway = BucketGateway(LoopbackNet.bucketPolicy("127.0.0.1", rig.server.bucket, rig.server.port), transport, { _, _ -> true }, { rig.server.credentials }, rig.server.region)
         val s3 = S3Client(gateway, "", stop = { stopped && transport.sends >= 5 }, sleep = {})
         val e = runCatching { s3.put("o/x", ByteArray(200_000)) }.exceptionOrNull()
         assertEquals(5, transport.sends)

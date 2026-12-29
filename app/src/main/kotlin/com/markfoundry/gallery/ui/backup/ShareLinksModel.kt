@@ -1,6 +1,7 @@
 package com.markfoundry.gallery.ui.backup
 
 import android.content.Context
+import com.markfoundry.gallery.backup.cloud.ShareLinks
 import com.markfoundry.gallery.backup.cloud.ShareStores
 import com.markfoundry.gallery.backup.cloud.share.ServiceFailed
 import com.markfoundry.gallery.backup.cloud.share.ServiceRegistrar
@@ -46,18 +47,20 @@ sealed interface LinksState {
 /** The facts of a site for the screens: never its token. */
 fun ShareSite.facts(): SiteFacts = SiteFacts(viewer, host, hasToken, serviceReady)
 
-/** The phone's links: the sealed list of the destination set up now ([ShareStores.withList]) and its sealed share site. */
+/** The phone's links: the sealed list of the destination set up now ([ShareLinks.list]) and its sealed share site. */
 fun phoneLinksParts(context: Context): LinksParts {
     val app = context.applicationContext
+    // Made at the first call, off the main thread: the page builds its parts while composing.
+    val links by lazy { ShareStores.links(app) }
     return object : LinksParts {
-        override fun load(): LinksNow? = ShareStores.withList(app) { list, targetId ->
-            val site = ShareStores.site(app).load(targetId)
+        override fun load(): LinksNow? = links.list { list ->
+            val site = links.site()
             LinksNow(list.all(), list.unreadable(), site?.facts()).also { site?.wipe() }
         }
 
-        override fun <T> edit(block: (ShareList) -> T): T? = ShareStores.withList(app) { list, _ -> block(list) }
+        override fun <T> edit(block: (ShareList) -> T): T? = links.list(block)
 
-        override fun registrar(): ServiceRegistrar? = ShareStores.targetId(app)?.let { ShareStores.registrar(app, it) }
+        override fun registrar(): ServiceRegistrar? = links.service()
     }
 }
 
