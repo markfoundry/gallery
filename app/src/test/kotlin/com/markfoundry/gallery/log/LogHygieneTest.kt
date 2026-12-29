@@ -44,6 +44,17 @@ class LogHygieneTest {
         assertEquals("Import com.markfoundry.gallery.log.Log instead of android.util.Log, and never print to the console:", emptyList<String>(), bad)
     }
 
+    @Test
+    fun theLogFileIsWrittenOnlyThroughTheAppsOwnLog() {
+        // Log.kt decides what a line says (no debug lines or throwable messages in release); a second door would bypass it.
+        val bad = SourceScan.files().filter { (rel, f) ->
+            !rel.startsWith("log/") && Regex("""\bLogFile\.append\(|\bLogFileWriter\(""").containsMatchIn(lines(f))
+        }.map { it.first }
+        assertEquals("Write to the log with com.markfoundry.gallery.log.Log, never to the log file itself:", emptyList<String>(), bad)
+        val inLog = lines(File("src/main/kotlin/com/markfoundry/gallery/log/Log.kt"))
+        for (level in listOf("V", "D", "I", "W", "E")) assertTrue(level, inLog.contains("LogFile.append('$level'"))
+    }
+
     private fun messages(): List<Triple<String, Int, String>> = SourceScan.files().filter { it.first != "log/Log.kt" }.flatMap { (rel, f) ->
         val text = lines(f)
         loggers.flatMap { name ->
