@@ -98,10 +98,11 @@ private const val SHEET_FOCUS = 0.26f
  * taken in one place, pinch and drag to move it, a tap on a dot for its photos. Everything is on this phone: the land
  * is a 129 KB asset, the places are the ones the place index read out of the photos' own files, and nothing is fetched.
  * Pages inside the entry (the photos of one dot, the photos with no place) keep their own back stack; system back pops
- * them, then calls [onBack]. [onOpen] is the shell's viewer opener.
+ * them, then calls [onBack]. [onOpen] is the shell's viewer opener. With [focus] (a photo's "Show on map") the map opens
+ * on that place at [MapMetrics.focusScale] with its dot ringed, instead of fitted to every photo.
  */
 @Composable
-@Suppress("ModifierParameter") // style rule only: its one call (AppRoot.kt) already names the optional parameters
+@Suppress("ModifierParameter") // style rule only: its calls (AppRoot.kt) already name the optional parameters
 fun MapEntry(
     vm: LibraryViewModel,
     settings: AppSettings,
@@ -110,6 +111,7 @@ fun MapEntry(
     onBack: () -> Unit,
     onOpenRoute: (String) -> Unit = {},
     modifier: Modifier = Modifier,
+    focus: MapFocus? = null,
 ) {
     val data = rememberMapData(vm, read = true)
     val mask = rememberLandMask()
@@ -188,7 +190,7 @@ fun MapEntry(
                 onSelect = { selected = it?.let(::encodeRef) },
                 onOpenCluster = { push(PAGE_CLUSTER + encodeRef(it)) },
                 onOpenNoPlace = { push(PAGE_NONE) },
-                onOpen = onOpen, onBack = ::pop, onOpenRoute = onOpenRoute,
+                onOpen = onOpen, onBack = ::pop, onOpenRoute = onOpenRoute, focus = focus,
             )
         }
     }
@@ -209,6 +211,7 @@ private fun MapScreen(
     onOpen: (List<MediaItem>, Int) -> Unit,
     onBack: () -> Unit,
     onOpenRoute: (String) -> Unit,
+    focus: MapFocus?,
 ) {
     val context = LocalContext.current
     val metrics = rememberMapMetrics()
@@ -217,11 +220,11 @@ private fun MapScreen(
     val scroll = TopAppBarDefaults.pinnedScrollBehavior()
 
     // The first fit shows the photos (or the world when there are none); while places are still being read and the person
-    // has not touched the map, it follows the photos as they turn up.
+    // has not touched the map, it follows the photos as they turn up. Opened on a photo's place, the first view is that
+    // place instead, and counts as the person's own move so that places read later do not pull the map away from it.
     val bounds = data?.bounds
     LaunchedEffect(state.ready, data != null, bounds) {
-        if (!state.ready) return@LaunchedEffect
-        if (state.view == null) controller.fitNow() else if (data != null && !state.touched) controller.showAll()
+        if (state.ready) controller.arrive(focus, hasData = data != null)
     }
 
     // The dot that was tapped: its photos, looked up off the main thread. A lookup belongs to the dot it was made for.
@@ -296,10 +299,11 @@ private fun MapScreen(
                 selected = selected,
                 onCluster = onSelect,
                 description = when {
-                    mapShown -> "Map of the world. ${MapText.photos(located)} have a place. Use the zoom buttons or open a place from the list below."
+                    mapShown -> "Map of the world. ${MapText.photos(located)} have a place.${if (focus != null) " It opened on the place of the photo or video you came from." else ""} Use the zoom buttons or open a place from the list below."
                     else -> "Map of the world, with no photos on it yet"
                 },
                 backdrop = !mapShown,
+                mark = focus,
             )
             // Nothing to put on the map yet: say why, and what to do, over the dim land.
             AnimatedVisibility(

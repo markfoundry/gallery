@@ -271,7 +271,7 @@ Process-wide: `ml/PeopleRuntime.get(context)`
 
 Used by other areas (all empty while People is off or its models are missing, and re-read on every change):
 `rememberVisiblePeople()`, `PeopleSearchRow(...)` and `PeopleInSearch.run(...)` (Search start row and
-results by name), `PeopleInPhotoRow(photoId)` (info sheet, display only), `rememberPeopleToolStatus()`
+results by name), `PeopleInPhotoRow(photoId, onOpenPerson)` (info sheet: with `onOpenPerson` each chip opens that person's page; without it, as for a photo in Trash, the row is display only), `rememberPeopleToolStatus()`
 (Library card line: "8 people", "Scanning 26%", "Models not installed"; wire it as
 `AlbumsTab(..., toolStatus = LibraryToolStatus(people = rememberPeopleToolStatus()))`).
 

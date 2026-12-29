@@ -287,10 +287,10 @@ fun AlbumsTab(
                                 is RowCard.PinnedAlbum -> onOpenAlbum(card.album.key)
                             }
                         },
-                        onUnpin = { album ->
-                            val before = prefs
-                            store.update { it.removeFromRow(album.key) }
-                            notify("${prefs.nameOf(album)} removed from Collections", undo = { store.update { it.restore(album.key, before) } })
+                        // U04: the same options sheet as the grid copy of the album, with the same tick.
+                        onOptions = { album ->
+                            haptics.perform(HapticFeedbackType.LongPress)
+                            sheetKey = album.key
                         },
                     )
                 }
@@ -416,7 +416,7 @@ private fun LazyGridScope.fullSpan(key: String, content: @Composable () -> Unit)
 private fun Modifier.hiddenHeading(name: String) = semantics { heading(); contentDescription = name }
 
 @Composable
-private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (RowCard) -> Unit, onUnpin: (Album) -> Unit) {
+private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (RowCard) -> Unit, onOptions: (Album) -> Unit) {
     // The card grows with the text size, so "Memories" and "Screenshots" are not cut to "Memori..." at 1.3x or more.
     val cardSize = OrganizeSizes.collectionCard * LocalDensity.current.fontScale.coerceIn(1f, 2f)
     val px = thumbPx(cardSize)
@@ -446,34 +446,24 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
                         }
                     }
                     is RowCard.PinnedAlbum -> {
-                        var menu by remember { mutableStateOf(false) }
-                        Box {
-                            val cover = card.album.cover
-                            if (cover != null) {
-                                CoverCard(
-                                    names.nameOf(card.album),
-                                    MediaThumb.of(cover, px),
-                                    onClick = { onOpen(card) },
-                                    subtitle = SizeFormat.count(card.album.count),
-                                    onLongClick = { menu = true },
-                                    modifier = size,
-                                )
-                            } else if (dot) {
-                                CoverCard(names.nameOf(card.album), null, onClick = { onOpen(card) }, subtitle = SizeFormat.count(card.album.count), onLongClick = { menu = true }, modifier = size) {
-                                    Icon(Icons.Outlined.PhotoAlbum, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
-                                }
-                            } else {
-                                EmptyCollectionCard(names.nameOf(card.album), Icons.Outlined.PhotoAlbum, onClick = { onOpen(card) }, onLongClick = { menu = true }, modifier = size)
+                        val cover = card.album.cover
+                        val options = { onOptions(card.album) }
+                        if (cover != null) {
+                            CoverCard(
+                                names.nameOf(card.album),
+                                MediaThumb.of(cover, px),
+                                onClick = { onOpen(card) },
+                                subtitle = SizeFormat.count(card.album.count),
+                                onLongClick = options,
+                                onLongClickLabel = ALBUM_OPTIONS,
+                                modifier = size,
+                            )
+                        } else if (dot) {
+                            CoverCard(names.nameOf(card.album), null, onClick = { onOpen(card) }, subtitle = SizeFormat.count(card.album.count), onLongClick = options, onLongClickLabel = ALBUM_OPTIONS, modifier = size) {
+                                Icon(Icons.Outlined.PhotoAlbum, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.align(Alignment.Center))
                             }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Unpin from Library") },
-                                    onClick = {
-                                        menu = false
-                                        onUnpin(card.album)
-                                    },
-                                )
-                            }
+                        } else {
+                            EmptyCollectionCard(names.nameOf(card.album), Icons.Outlined.PhotoAlbum, onClick = { onOpen(card) }, onLongClick = options, modifier = size)
                         }
                     }
                 }
@@ -481,6 +471,9 @@ private fun CollectionsRow(cards: List<RowCard>, names: AlbumPrefs, onOpen: (Row
         }
     }
 }
+
+/** TalkBack's name for a long press on an album card (the Library grid and the Collections row). */
+private const val ALBUM_OPTIONS = "Album options"
 
 /**
  * Favorites with nothing in it yet: an outlined heart on the tonal container and "0" (design 5.16). An album of the
@@ -494,7 +487,7 @@ private fun EmptyCollectionCard(title: String, icon: ImageVector, onClick: () ->
             .pressScale(interaction)
             .clip(GalleryShape.l)
             .background(MaterialTheme.colorScheme.surfaceContainer)
-            .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(interaction, ripple(), role = Role.Button, onClick = onClick, onLongClick = onLongClick, onLongClickLabel = if (onLongClick != null) ALBUM_OPTIONS else null, hapticFeedbackEnabled = false)
             .semantics(mergeDescendants = true) { contentDescription = "$title, 0" },
     ) {
         // The icon takes what the label leaves; at very large font sizes the label needs the card, so the icon goes
@@ -622,7 +615,7 @@ private fun AlbumCover(album: Album, name: String, pinned: Boolean, onClick: () 
             .pressScale(interaction)
             // The cover's corner on top only: a large album corner would clip the count under the name.
             .clip(if (dot) RectangleShape else RoundedCornerShape(topStart = corner, topEnd = corner, bottomStart = Corners.s, bottomEnd = Corners.s))
-            .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Album options")
+            .combinedClickable(interaction, ripple(), onClick = onClick, onLongClick = onLongClick, onLongClickLabel = ALBUM_OPTIONS, hapticFeedbackEnabled = false)
             .semantics(mergeDescendants = true) { contentDescription = Albums.describe(name, album.count, pinned, virtual = album.virtual) },
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(corner)).background(MaterialTheme.colorScheme.surfaceContainer)) {

@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui.albums
 
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,12 +31,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +46,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -65,6 +70,7 @@ import com.markfoundry.gallery.ui.components.dot.RadioButton
 import com.markfoundry.gallery.ui.components.dot.dotCase
 import com.markfoundry.gallery.ui.components.dot.monoIfDot
 import com.markfoundry.gallery.ui.components.segmentShape
+import com.markfoundry.gallery.ui.map.rememberTouchExploration
 import com.markfoundry.gallery.ui.privacy.PrivateBlur
 import com.markfoundry.gallery.ui.privacy.PrivateText
 import com.markfoundry.gallery.ui.privacy.RevealGate
@@ -76,6 +82,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -92,8 +99,8 @@ internal class OwnAlbumOptions(
 )
 
 /**
- * Album options (design 5.18): a sheet with the cover, name, count and size, then Pin to top, Show in Collections
- * row, Hide album, Rename (a name inside the app only; the folder keeps its own), App look for this album (Advanced
+ * Album options (design 5.18): a sheet that opens half way up ([OPTIONS_SHEET_STOPS]) and pulls up to full height,
+ * with the cover, name, count and size, then Pin to top, Show in Collections row, Hide album, Rename (a name inside the app only; the folder keeps its own), App look for this album (Advanced
  * settings only), Move to Vault ([onMoveToVault], after a confirm with the counts; the Vault opens to finish it),
  * Folder details, and Move album to Trash (every item goes to Trash, with Undo; nothing is deleted for good from here).
  * [onHidden] gets the prefs from before the hide so the caller can offer Undo; [onTrashAll] null leaves that action out.
@@ -117,8 +124,11 @@ internal fun AlbumOptionsSheet(
     own: OwnAlbumOptions? = null,
     onMerge: (() -> Unit)? = null,
 ) {
-    val state = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded))
+    // TalkBack and other touch exploration reach only the rows on screen, so there the sheet opens at full height.
+    val state = rememberBottomSheetState(SheetValue.Hidden, optionsSheetStops(rememberTouchExploration()))
     val scope = rememberCoroutineScope()
+    // How far a back gesture has shrunk the sheet (0 to 1), like Material's own back preview.
+    var backProgress by remember { mutableFloatStateOf(0f) }
     var dialog by remember { mutableStateOf<OptionsDialog?>(null) }
     val name = prefs.nameOf(album)
     val pinned = prefs.isPinned(album.key)
@@ -131,7 +141,26 @@ internal fun AlbumOptionsSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        modifier = Modifier.graphicsLayer {
+            scaleX = 1f - BACK_SHRINK_X * backProgress
+            scaleY = 1f - BACK_SHRINK_Y * backProgress
+            transformOrigin = TransformOrigin(0.5f, 1f)
+        },
+        properties = OPTIONS_SHEET_PROPERTIES,
+    ) {
+        // Back closes the sheet from any height: Material's own handler steps full height down to half first.
+        PredictiveBackHandler { progress ->
+            try {
+                progress.collect { backProgress = it.progress }
+                close()
+            } catch (e: CancellationException) {
+                backProgress = 0f
+                throw e
+            }
+        }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Spacing.l)) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = Spacing.l, vertical = Spacing.s),
@@ -260,6 +289,23 @@ internal fun AlbumOptionsSheet(
         null -> Unit
     }
 }
+
+/**
+ * Where the options sheet can rest: closed, half the screen and full height, which a drag up or a scroll of the rows
+ * reaches. In Material 3 1.5 the half stop is always there, at half the window or at the sheet's own height when the rows
+ * are shorter than that (a short sheet then opens at its own height). With [touchExploration] it is left out: a screen
+ * reader cannot reach rows below the window edge, so the sheet opens at full height.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun optionsSheetStops(touchExploration: Boolean): Set<SheetValue> =
+    if (touchExploration) setOf(SheetValue.Hidden, SheetValue.Expanded) else setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded)
+
+/** Back is handled inside the sheet ([PredictiveBackHandler]), so Material's own step-down from full height to half is off. */
+@OptIn(ExperimentalMaterial3Api::class)
+private val OPTIONS_SHEET_PROPERTIES = ModalBottomSheetProperties(shouldDismissOnBackPress = false)
+
+private const val BACK_SHRINK_X = 0.08f
+private const val BACK_SHRINK_Y = 0.04f
 
 private enum class OptionsDialog { DETAILS, RENAME, LOOK, TRASH, DELETE }
 

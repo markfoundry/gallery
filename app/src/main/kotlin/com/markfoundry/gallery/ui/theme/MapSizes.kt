@@ -23,6 +23,8 @@ object MapSizes {
     /** The selected dot's outline: its distance from the dot and its stroke. */
     val selectOffset: Dp = 5.dp
     val selectStroke: Dp = 2.dp
+    /** The dashed ring of the place a photo's "Show on map" opened on: one dash and one gap are this long. */
+    val markDash: Dp = 5.dp
     /** A tap this far outside a dot still hits it. */
     val tapSlop: Dp = 10.dp
 
@@ -32,6 +34,11 @@ object MapSizes {
     val fitPadding: Dp = 56.dp
     /** One photo alone (or a few in one place) fits at this scale at most: a region, not a street. */
     val fitMaxScalePerDegree: Dp = 48.dp
+    /**
+     * "Show on map" from a photo's details looks at its place at this scale: a city and what is round it, a few hundred km
+     * across a phone. Land dots (0.25 degree apart, 25 dp here) are still at full strength, they fade from 28 dp.
+     */
+    val focusScalePerDegree: Dp = 100.dp
 
     /** The cluster sheet's thumbnails. */
     val sheetThumb: Dp = 72.dp

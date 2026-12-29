@@ -60,12 +60,15 @@ fun CoverCard(
     badge: String? = null,
     corner: Dp = Corners.l,
     aspectRatio: Float = 1f,
+    /** The caller ticks through LocalHaptics (the Haptics setting rules); the card's own long press stays silent. */
     onLongClick: (() -> Unit)? = null,
+    /** What TalkBack calls the long press ("Album options"); null leaves it unnamed. */
+    onLongClickLabel: String? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val interaction = remember { MutableInteractionSource() }
     if (LocalUiStyle.current.isDot) {
-        DotCoverCard(title, image, onClick, modifier, subtitle, badge, aspectRatio, onLongClick, interaction, overlay)
+        DotCoverCard(title, image, onClick, modifier, subtitle, badge, aspectRatio, onLongClick, onLongClickLabel, interaction, overlay)
         return
     }
     val shape = RoundedCornerShape(corner)
@@ -77,7 +80,7 @@ fun CoverCard(
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .then(
                 if (onLongClick != null) {
-                    Modifier.combinedClickable(interaction, ripple(), role = Role.Button, onLongClick = onLongClick, onClick = onClick)
+                    Modifier.combinedClickable(interaction, ripple(), role = Role.Button, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, hapticFeedbackEnabled = false, onClick = onClick)
                 } else {
                     Modifier.clickable(interaction, ripple(), role = Role.Button, onClick = onClick)
                 },
@@ -135,6 +138,7 @@ private fun DotCoverCard(
     badge: String?,
     aspectRatio: Float,
     onLongClick: (() -> Unit)?,
+    onLongClickLabel: String?,
     interaction: MutableInteractionSource,
     overlay: @Composable BoxScope.() -> Unit,
 ) {
@@ -143,7 +147,7 @@ private fun DotCoverCard(
             .pressScale(interaction)
             .then(
                 if (onLongClick != null) {
-                    Modifier.combinedClickable(interaction, ripple(), role = Role.Button, onLongClick = onLongClick, onClick = onClick)
+                    Modifier.combinedClickable(interaction, ripple(), role = Role.Button, onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, hapticFeedbackEnabled = false, onClick = onClick)
                 } else {
                     Modifier.clickable(interaction, ripple(), role = Role.Button, onClick = onClick)
                 },

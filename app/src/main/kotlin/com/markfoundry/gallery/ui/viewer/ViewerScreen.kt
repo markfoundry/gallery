@@ -73,6 +73,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -138,6 +139,7 @@ import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.data.MediaManage
 import com.markfoundry.gallery.data.MotionPhotoReader
+import com.markfoundry.gallery.data.OrganizeStores
 import com.markfoundry.gallery.data.ViewerSession
 import com.markfoundry.gallery.domain.Album
 import com.markfoundry.gallery.domain.Albums
@@ -148,6 +150,7 @@ import com.markfoundry.gallery.domain.ViewerPaging
 import com.markfoundry.gallery.ml.cutout.CutoutSupport
 import com.markfoundry.gallery.settings.AppSettings
 import com.markfoundry.gallery.ui.albums.LocalAlbumHub
+import com.markfoundry.gallery.ui.map.MapFocus
 import com.markfoundry.gallery.ui.privacy.BlurredViewerPage
 import com.markfoundry.gallery.ui.privacy.CoveredPage
 import com.markfoundry.gallery.ui.privacy.PageAction
@@ -187,9 +190,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * opened, so every item is looked up again in the live library (or trash) by id: favourites and deletes made here or
  * elsewhere show at once, and pages that disappear are skipped.
  *
- * The viewer never navigates itself (design 10.2): [onEdit] opens the editor with the item and [onShowInFolder] the
- * item's folder (an album key, `Albums.keyOf`). Without [onEdit] the system editor is offered; without
- * [onShowInFolder] the folder row only shows the path.
+ * The viewer never navigates itself (design 10.2): [onEdit] opens the editor with the item, [onShowInFolder] the
+ * item's folder (an album key, `Albums.keyOf`) and [onShowOnMap] the Map on the place of the photo's details (on top of
+ * the viewer: Back returns to the photo). Without [onEdit] the system editor is offered; without [onShowInFolder] the
+ * folder row only shows the path; without [onShowOnMap] the location row only copies.
  */
 @Composable
 fun ViewerScreen(
@@ -199,7 +203,9 @@ fun ViewerScreen(
     actions: MediaActions,
     onClose: () -> Unit,
     onEdit: ((MediaItem) -> Unit)? = null,
+    onOpenPerson: ((Long) -> Unit)? = null,
     onShowInFolder: ((String) -> Unit)? = null,
+    onShowOnMap: ((MapFocus) -> Unit)? = null,
     onOpenVault: (() -> Unit)? = null, // blurfix2: the lock a covered page asks before it shows
     onShown: (Long) -> Unit = {}, // core-29: the id of the item on screen, for the route to remember across a killed process
 ) {
@@ -236,7 +242,10 @@ fun ViewerScreen(
         return
     }
 
-    ViewerContent(vm, s.items, s.items.getOrNull(s.index)?.id, s.restored, items, liveById, settings, colors, actions, onClose, onEdit, onShowInFolder, onOpenVault, onShown)
+    ViewerContent(
+        vm, s.items, s.items.getOrNull(s.index)?.id, s.restored, items, liveById, settings, colors, actions, onClose, onEdit,
+        onOpenPerson = onOpenPerson, onShowInFolder = onShowInFolder, onShowOnMap = onShowOnMap, onOpenVault = onOpenVault, onShown = onShown,
+    )
 }
 
 /** What the user did that only shows its result after the library reloads (or a system dialog is confirmed). */
@@ -264,7 +273,9 @@ private fun ViewerContent(
     actions: MediaActions,
     onClose: () -> Unit,
     onEdit: ((MediaItem) -> Unit)?,
+    onOpenPerson: ((Long) -> Unit)?,
     onShowInFolder: ((String) -> Unit)?,
+    onShowOnMap: ((MapFocus) -> Unit)?,
     onOpenVault: (() -> Unit)?,
     onShown: (Long) -> Unit,
 ) {
@@ -285,6 +296,10 @@ private fun ViewerContent(
     val albumHub = LocalAlbumHub.current // albums3: Add to album
     fun say(message: String) {
         scope.launch { snackbars.showSnackbar(message, duration = SnackbarDuration.Short) }
+    }
+    // Details' "Copied": behind a 10 s Undo it would arrive when it no longer helps, so it is left out then.
+    fun sayIfFree(message: String) {
+        if (snackbars.currentSnackbarData == null) say(message)
     }
 
     val startPage = remember { items.indexOfFirst { it.id == startId }.coerceAtLeast(0) }
@@ -330,6 +345,14 @@ private fun ViewerContent(
 
     var chrome by rememberSaveable { mutableStateOf(true) }
     val sheet = remember { InfoSheetState() }
+    // A page opened from Details (a person) leaves the viewer under it; Back brings Details back at the height it had.
+    var detailsBack by rememberSaveable { mutableIntStateOf(SheetMath.Detent.CLOSED.ordinal) }
+    LaunchedEffect(Unit) {
+        SheetMath.comeBackTo(detailsBack)?.let { at ->
+            detailsBack = SheetMath.Detent.CLOSED.ordinal
+            sheet.open(at)
+        }
+    }
     var confirmDelete by remember { mutableStateOf<MediaItem?>(null) }
     // An item Free up space moved to Trash always gets the confirm, with when its copy was checked (design 4.4).
     var confirmNote by remember { mutableStateOf<DeleteNote?>(null) }
@@ -778,6 +801,8 @@ private fun ViewerContent(
                         itemId = current.id,
                         colors = colors,
                         favorite = null, // the heart lives in the floating toolbar pill
+                        // U02: the date at the top opens Details, where the photo's own details are (not for Trash, not while it is open).
+                        onTitle = if (DetailsGates.titleOpensDetails(offers(PageAction.DETAILS), trashItem, sheet.isOpen)) ({ sheet.open() }) else null,
                         menu = moreMenu(
                             item = current,
                             motionClip = motionPhotos.clipOf(current.id)?.takeIf { offers(PageAction.MOTION_COPY) },
@@ -879,10 +904,31 @@ private fun ViewerContent(
                 onMoveToVault = { lift.photoChanging(current); actions.moveToVault(listOf(current)) }, // vault3
                 onAddToAlbum = albumHub?.let { hub -> { hub.addToAlbum(listOf(current)) } }, // albums3
                 onShowInFolder = onShowInFolder?.let { open -> { open(Albums.keyOf(current)) } },
-                onMessage = ::say,
+                // Like Remove, not for an item in the trash (the map has none); offer() still refuses it.
+                onShowOnMap = onShowOnMap?.takeIf { current.expiresSec <= 0 }?.let { open ->
+                    { lat, lon ->
+                        // The map leaves hidden albums, blurred folders and Trash off: the row says so instead of going there.
+                        val hidden = OrganizeStores.albumPrefs(context).flow.value.hidden
+                        when (val offer = MapFocus.offer(current, lat, lon, hidden, PrivateBlur.current)) {
+                            is MapFocus.Offer.Open -> {
+                                sheet.close()
+                                open(offer.at)
+                            }
+                            is MapFocus.Offer.Refused -> say(offer.say)
+                        }
+                    }
+                },
+                onMessage = ::sayIfFree,
                 modifier = Modifier.align(Alignment.BottomCenter),
+                // U07: not for an item in the trash.
+                onOpenPerson = if (!DetailsGates.personPageOpens(current.expiresSec > 0)) null else onOpenPerson?.let { open ->
+                    { id ->
+                        detailsBack = sheet.detent.ordinal
+                        open(id)
+                    }
+                },
                 // dates4: not for an item in the trash.
-                onEditDate = if (current.expiresSec > 0) null else ({ dateEditId = current.id }),
+                onEditDate = if (!DetailsGates.dateEditable(current.expiresSec > 0)) null else ({ dateEditId = current.id }),
                 onRemoveLocation = if (current.expiresSec > 0) null else ({ locationEditId = current.id }),
             )
         }

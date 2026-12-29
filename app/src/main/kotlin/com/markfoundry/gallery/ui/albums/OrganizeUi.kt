@@ -13,6 +13,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +62,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -195,6 +197,8 @@ fun rememberSubtitleFade(state: LazyGridState): () -> Float {
  * A pushed screen's bar (design 6.1 `PushedTopBar`): back arrow, titleLarge, an optional bodySmall subtitle that fades
  * out over the first 32 dp of scroll, then the actions, and an optional row [below] it (filter chips). Bar and row sit
  * on the canvas colour together and take `surfaceContainer` together, in 150 ms, when content scrolls under them.
+ * With [onSubtitle] the title block is a button (named [onSubtitleLabel]) while the subtitle is still showing, for the
+ * figures the subtitle sums up; once it has faded the block is plain text again.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -205,6 +209,8 @@ fun PushedTopBar(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     subtitleFade: () -> Float = { 0f },
+    onSubtitle: (() -> Unit)? = null,
+    onSubtitleLabel: String = "Details",
     actions: @Composable RowScope.() -> Unit = {},
     below: (@Composable () -> Unit)? = null,
 ) {
@@ -212,7 +218,13 @@ fun PushedTopBar(
         TopAppBar(
             windowInsets = topBarInsets(),
             title = {
-                Column {
+                val tappable by remember(subtitleFade) { derivedStateOf { subtitleFade() < SUBTITLE_TAP_UNTIL } }
+                val tap = if (onSubtitle != null && subtitle != null && tappable) {
+                    Modifier.clickable(role = Role.Button, onClickLabel = onSubtitleLabel, onClick = onSubtitle)
+                } else {
+                    Modifier
+                }
+                Column(tap) {
                     PushedTitle(title)
                     if (subtitle != null) {
                         Text(
@@ -235,6 +247,9 @@ fun PushedTopBar(
         below?.invoke()
     }
 }
+
+/** Past this much fade the subtitle is nearly gone, so tapping it no longer does anything. */
+private const val SUBTITLE_TAP_UNTIL = 0.5f
 
 /**
  * The canvas colour, or `surfaceContainer` once content scrolls under it (design 2.7), for a bar and what hangs under

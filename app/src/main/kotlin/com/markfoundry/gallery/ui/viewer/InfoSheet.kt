@@ -1,7 +1,7 @@
 package com.markfoundry.gallery.ui.viewer
 
 import android.Manifest
-import android.content.ClipData
+import android.os.Build
 import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -65,6 +66,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -89,6 +91,7 @@ import com.markfoundry.gallery.data.Exif
 import com.markfoundry.gallery.data.MediaDetails
 import com.markfoundry.gallery.data.MediaItem
 import com.markfoundry.gallery.ui.components.IconWell
+import com.markfoundry.gallery.ui.components.LocalHaptics
 import com.markfoundry.gallery.ui.components.dot.AssistChip
 import com.markfoundry.gallery.ui.components.dot.DotSheetHandle
 import com.markfoundry.gallery.ui.components.dot.DotText
@@ -136,9 +139,9 @@ internal class InfoSheetState {
 
     val isOpen: Boolean get() = detent != SheetMath.Detent.CLOSED || visible.value > 0.5f
 
-    fun open() {
+    fun open(at: SheetMath.Detent = SheetMath.Detent.HALF) {
         releaseVelocity = 0f
-        detent = SheetMath.Detent.HALF
+        detent = at
     }
 
     fun close() {
@@ -163,7 +166,7 @@ internal class InfoSheetState {
 
 /**
  * The details sheet (design 5.10): when, what file, which camera, where, which folder. Not modal: the pager stays live
- * behind it and every row follows the page. Long press a value to copy it.
+ * behind it and every row follows the page. Tap or long press a value to copy it (a row with its own tap, the folder, opens it).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -178,16 +181,19 @@ internal fun InfoSheet(
     onShowInFolder: (() -> Unit)?,
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenPerson: ((Long) -> Unit)? = null, // U07: a face chip opens that person's page
     onMoveToVault: (() -> Unit)? = null, // vault3
     onAddToAlbum: (() -> Unit)? = null, // albums3
     onEditDate: (() -> Unit)? = null, // dates4: "Edit" beside the time opens "Change date and time"
     onRemoveLocation: (() -> Unit)? = null, // "Remove" on the location row (owner request 12-25)
+    onShowOnMap: ((lat: Double, lon: Double) -> Unit)? = null, // a tap on the location row opens the Map on that place (owner request 29 Dec)
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val motion = LocalMotion.current
     val clipboard = LocalClipboard.current
+    val haptics = LocalHaptics.current
     val locale = LocalConfiguration.current.locales[0]
     val is24h = DateFormat.is24HourFormat(context)
     val zone = ZoneId.systemDefault()
@@ -207,9 +213,10 @@ internal fun InfoSheet(
     }
 
     fun copy(label: String, value: String) {
+        haptics.perform(HapticFeedbackType.Confirm)
         scope.launch {
-            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, value)))
-            onMessage("Copied")
+            clipboard.setClipEntry(ClipEntry(detailsClip(label, value)))
+            if (copyNeedsOwnMessage(Build.VERSION.SDK_INT)) onMessage("Copied")
         }
     }
 
@@ -270,16 +277,18 @@ internal fun InfoSheet(
             if (dot) DotSheetHandle(edge = false) else Handle()
             val dateLine = ViewerText.longDate(item.takenMs, zone, locale)
             Column(Modifier.padding(horizontal = Spacing.l - Spacing.xs)) {
-                if (dot) {
-                    DotDateLines(item, dateLine, zone, locale, is24h, onEditDate)
-                } else {
-                    Text(dateLine ?: "Date unknown", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
-                    val time = ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)
-                    if (time != null || onEditDate != null) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (time != null) Text(time, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            // Design 5.10: a separate button; the dialog asks where the date goes (Photos only, the file, a copy).
-                            if (onEditDate != null) EditDateButton(onEditDate)
+                Column(Modifier.dateTap(onEditDate)) {
+                    if (dot) {
+                        DotDateLines(item, dateLine, zone, locale, is24h, onEditDate)
+                    } else {
+                        Text(dateLine ?: "Date unknown", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.semantics { heading() })
+                        val time = ViewerText.timeAndZone(item.takenMs, zone, locale, is24h)
+                        if (time != null || onEditDate != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (time != null) Text(time, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                // Design 5.10: a separate button; the dialog asks where the date goes (Photos only, the file, a copy).
+                                if (onEditDate != null) EditDateButton(onEditDate)
+                            }
                         }
                     }
                 }
@@ -340,6 +349,8 @@ internal fun InfoSheet(
                                     Icons.Outlined.Place,
                                     text,
                                     null,
+                                    onClick = onShowOnMap?.let { show -> { show(lat, lon) } },
+                                    onClickLabel = SHOW_ON_MAP,
                                     onCopy = { copy("Location", text) },
                                     trailing = onRemoveLocation?.let { remove ->
                                         {
@@ -371,12 +382,16 @@ internal fun InfoSheet(
             }
             InfoRows(rows, dot)
             // People (people3): who is in this photo, while People is on (design 5.10).
-            if (!item.isVideo) PeopleInPhotoRow(item.id)
+            if (!item.isVideo) PeopleInPhotoRow(item.id, onOpenPerson = onOpenPerson)
             // Tags (12-25): the photo's tags, suggestions, rating and colour label.
             TagsInfoRow(item)
         }
     }
 }
+
+/** The date and the time line open the same dialog as Edit (U01); nothing without one (an item in Trash). No rounded clip: it would cut the first and last letters. */
+private fun Modifier.dateTap(onEditDate: (() -> Unit)?): Modifier =
+    if (onEditDate == null) this else clickable(role = Role.Button, onClickLabel = DateEditText.TITLE, onClick = onEditDate)
 
 /** "Edit" beside the time: opens "Change date and time" (dates4). */
 @Composable
@@ -468,6 +483,7 @@ private class InfoRowData(
     val title: String,
     val subtitle: String?,
     val onClick: (() -> Unit)? = null,
+    val onClickLabel: String = SHOW_IN_FOLDER,
     val onCopy: (() -> Unit)? = null,
     val trailing: (@Composable () -> Unit)? = null,
     val modifier: Modifier = Modifier,
@@ -481,7 +497,7 @@ private class InfoRowData(
 @Composable
 private fun InfoRows(rows: List<InfoRowData>, dot: Boolean) {
     if (!dot) {
-        rows.forEach { InfoRow(it.icon, it.title, it.subtitle, it.onClick, it.onCopy, it.trailing, it.modifier) }
+        rows.forEach { InfoRow(it.icon, it.title, it.subtitle, it.onClick, it.onClickLabel, it.onCopy, it.trailing, it.modifier) }
         return
     }
     Column(
@@ -503,6 +519,7 @@ private fun InfoRow(
     title: String,
     subtitle: String?,
     onClick: (() -> Unit)? = null,
+    onClickLabel: String = SHOW_IN_FOLDER,
     onCopy: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -511,7 +528,7 @@ private fun InfoRow(
         modifier
             .fillMaxWidth()
             .heightIn(min = Spacing.touchTarget)
-            .then(rowActions(onClick, onCopy))
+            .then(rowActions(onClick, onClickLabel, onCopy))
             .semantics(mergeDescendants = true) {}
             .padding(horizontal = Spacing.l - Spacing.xs, vertical = Spacing.sm - 1.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -538,7 +555,7 @@ private fun DotInfoRow(r: InfoRowData, shape: Shape) {
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = LocalLookTokens.current.listItemMinHeight)
-                .then(rowActions(r.onClick, r.onCopy))
+                .then(rowActions(r.onClick, r.onClickLabel, r.onCopy))
                 .semantics(mergeDescendants = true) {}
                 .padding(horizontal = Spacing.listItemHorizontal, vertical = Spacing.listItemVertical),
             verticalAlignment = Alignment.CenterVertically,
@@ -563,20 +580,24 @@ internal const val STACK_TRAILING_FROM_SCALE = 1.5f
 
 internal fun stacksTrailing(fontScale: Float): Boolean = fontScale >= STACK_TRAILING_FROM_SCALE
 
-/** Tap (show in folder) and long press (copy) on a details row, or nothing. */
+/** What a tap on the folder row and on the location row says it does (TalkBack: "double tap to ..."). */
+internal const val SHOW_IN_FOLDER = "Show in folder"
+internal const val SHOW_ON_MAP = "Show on map"
+
+/** Tap ([clickLabel]: show in folder, show on map; else copy) and long press (copy, when the tap does something else) on a details row, or nothing. */
 @OptIn(ExperimentalFoundationApi::class)
-private fun rowActions(onClick: (() -> Unit)?, onCopy: (() -> Unit)?): Modifier =
-    if (onClick != null || onCopy != null) {
-        Modifier.combinedClickable(
-            role = if (onClick != null) Role.Button else null,
-            onClickLabel = if (onClick != null) "Show in folder" else null,
-            onLongClickLabel = if (onCopy != null) "Copy" else null,
-            onClick = { onClick?.invoke() },
-            onLongClick = onCopy,
-        )
-    } else {
-        Modifier
-    }
+private fun rowActions(onClick: (() -> Unit)?, clickLabel: String, onCopy: (() -> Unit)?): Modifier {
+    val tap = rowTap(onClick, clickLabel, onCopy) ?: return Modifier
+    return Modifier.combinedClickable(
+        role = Role.Button,
+        onClickLabel = tap.label,
+        onLongClickLabel = tap.longLabel,
+        onClick = tap.run,
+        onLongClick = tap.long,
+        // copy() ticks through LocalHaptics, so the Haptics setting rules.
+        hapticFeedbackEnabled = false,
+    )
+}
 
 private val HANDLE_W: Dp = ViewerSizes.handleWidth
 private val HANDLE_H: Dp = ViewerSizes.handleHeight

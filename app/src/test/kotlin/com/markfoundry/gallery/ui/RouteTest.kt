@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui
 
+import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.settings.StartTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,7 +17,7 @@ class RouteTest {
                 "photos", "albums", "search", "settings", "settings/{page}", "album/{key}", "collection/{kind}", "viewer",
                 "editor/{id}", "memories", "memory/{id}", "people", "people/consent", "person/{id}", "person/{id}/review",
                 "vault", "vault/setup", "cleanup", "cleanup/{kind}", "albums/hidden",
-                "map", // worldmap
+                "map", "map/at/{lat}/{lon}", // worldmap
                 "audio", // formats
                 "tags", // tags
                 "stats", // statsblur
@@ -33,7 +34,7 @@ class RouteTest {
     fun everyRouteIsABuiltScreen() {
         val built = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.SETTINGS, Route.ALBUM, Route.COLLECTION, Route.VIEWER, Route.HIDDEN_ALBUMS, Route.SETTINGS_PAGE,
             Route.EDITOR, Route.CLEANUP, Route.CLEANUP_KIND, Route.PEOPLE, Route.PEOPLE_CONSENT, Route.PERSON, Route.PERSON_REVIEW, Route.MEMORIES, Route.MEMORY, Route.VAULT, Route.VAULT_SETUP,
-            Route.MAP, // worldmap
+            Route.MAP, Route.MAP_AT, // worldmap
             Route.AUDIO, // formats
             Route.TAGS, Route.STATS, // tags, statsblur
             Route.DRIVES, Route.BACKUP, // usbbackup
@@ -62,6 +63,17 @@ class RouteTest {
         assertTrue(Route.isTab("albums"))
         assertFalse(Route.isTab("settings"))
         assertFalse(Route.isTab(null))
+    }
+
+    @Test
+    fun aCleanupRouteResolvesBackToItsCategory() {
+        // Stats > Size opens Large files (U06): the path the shell navigates to must be the one the Cleanup route reads back.
+        assertEquals("cleanup/large", Route.cleanup(CleanupKind.LARGE))
+        for (kind in CleanupKind.entries) {
+            val path = Route.cleanup(kind)
+            assertEquals(Route.CLEANUP_KIND.replace("{kind}", kind.route), path)
+            assertEquals(kind, CleanupKind.fromRoute(path.substringAfter("cleanup/")))
+        }
     }
 
     @Test
