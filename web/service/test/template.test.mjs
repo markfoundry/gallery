@@ -17,24 +17,28 @@ function walk(node, visit) {
   else if (node && typeof node === 'object') Object.values(node).forEach((n) => walk(n, visit));
 }
 const ofType = (type) => Object.entries(R).filter(([, r]) => r.Type === type);
+const props = (name) => R[name].Properties;
 const one = (type) => { const l = ofType(type); assert.equal(l.length, 1, type); return l[0][1].Properties; };
 /** A Fn::Sub string with parameters at their defaults and everything else left as ${Name}. */
 const resolve = (node) => node['Fn::Sub'].replace(/\$\{([^}]+)\}/g, (m, name) => DEFAULTS[name] ?? m);
 
-test('the parameters are the promised ones, and none holds a secret', () => {
-  assert.deepEqual(Object.keys(tpl.Parameters), ['BucketHost', 'B2Endpoint', 'B2Region', 'B2Bucket', 'KeyPrefix', 'AlarmEmail', 'OriginSecretVersion']);
+test('the parameters are the promised ones, and the only secret is the NoEcho origin secret', () => {
+  assert.deepEqual(Object.keys(tpl.Parameters), ['BucketHost', 'B2Endpoint', 'B2Region', 'B2Bucket', 'KeyPrefix', 'AlarmEmail', 'ReservedConcurrency', 'OriginSecret']);
   assert.equal(DEFAULTS.BucketHost, '*.backblazeb2.com');
-  for (const [name, p] of Object.entries(tpl.Parameters)) {
-    assert.notEqual(p.NoEcho, true, name);
-    if (/secret|token|password|appkey/i.test(name)) assert.equal(p.Type, 'Number', `${name} may only be a version number`);
-  }
+  assert.equal(DEFAULTS.ReservedConcurrency, '', 'no reservation unless asked: a new account may be unable to make one');
+  assert.equal(DEFAULTS.KeyPrefix, '');
+  assert.equal('Default' in tpl.Parameters.OriginSecret, false, 'no default for the secret');
+  for (const [name, p] of Object.entries(tpl.Parameters)) assert.equal(p.NoEcho === true, name === 'OriginSecret', name);
   assert.deepEqual(Object.keys(tpl.Outputs), ['ViewerUrl', 'StackName']);
   assert.ok(!JSON.stringify(tpl.Outputs).match(/ssm|secret|token|Environment/i));
-  assert.ok(!/SecretString|NoEcho|AKIA/.test(JSON.stringify(tpl)));
+  assert.ok(!/SecretString|AKIA/.test(JSON.stringify(tpl)));
+  const secretEverywhere = [];
+  walk(tpl, (n) => { if (n && n.Ref === 'OriginSecret') secretEverywhere.push(1); });
+  assert.equal(secretEverywhere.length, 4, 'the two origin headers and the two function environments, nowhere else');
 });
 
 test('every Ref, GetAtt, Sub variable, DependsOn and condition points at something that exists, and nothing is circular', () => {
-  const pseudo = new Set(['AWS::StackName', 'AWS::Region', 'AWS::AccountId']);
+  const pseudo = new Set(['AWS::StackName', 'AWS::Region', 'AWS::AccountId', 'AWS::NoValue']);
   const refsOf = (name) => {
     const found = new Set();
     walk(R[name], (n) => {
@@ -74,38 +78,75 @@ test('the share table: on demand, id as the key, TTL on `ttl`', () => {
   assert.deepEqual(t.TimeToLiveSpecification, { AttributeName: 'ttl', Enabled: true });
 });
 
-test('the Lambda: Node 22, 128 MB, 10 s, reserved concurrency 5, 14 days of logs, one URL with auth type NONE', () => {
-  const f = one('AWS::Lambda::Function');
-  assert.equal(f.Runtime, 'nodejs22.x');
-  assert.equal(f.Handler, 'index.handler');
-  assert.equal(f.MemorySize, 128);
-  assert.equal(f.Timeout, 10);
-  assert.equal(f.ReservedConcurrentExecutions, 5);
-  assert.equal(f.Code, 'src', 'a local folder that `aws cloudformation package` zips and uploads');
-  assert.deepEqual(Object.keys(f.Environment.Variables).sort(), ['B2_BUCKET', 'B2_ENDPOINT', 'B2_REGION', 'KEY_PREFIX', 'STACK_NAME', 'TABLE_NAME']);
-  assert.equal(one('AWS::Logs::LogGroup').RetentionInDays, 14);
-  assert.equal(resolve(one('AWS::Logs::LogGroup').LogGroupName), `/aws/lambda/\${AWS::StackName}-api`);
-  assert.equal(resolve(f.FunctionName), `\${AWS::StackName}-api`);
-  assert.equal(one('AWS::Lambda::Url').AuthType, 'NONE');
+const ENV_KEYS = {
+  PublicFunction: ['B2_BUCKET', 'B2_ENDPOINT', 'B2_REGION', 'KEY_PREFIX', 'ORIGIN_SECRET', 'STACK_NAME', 'TABLE_NAME'],
+  OwnerFunction: ['ORIGIN_SECRET', 'STACK_NAME', 'TABLE_NAME'],
+};
+
+test('two Lambdas, each with its own URL, role and log group: Node 24, 128 MB, 10 s, 14 days of logs', () => {
+  for (const [name, handler] of [['PublicFunction', 'public.handler'], ['OwnerFunction', 'owner.handler']]) {
+    const f = props(name);
+    assert.equal(f.Runtime, 'nodejs24.x', name);
+    assert.equal(f.Handler, handler);
+    assert.equal(f.MemorySize, 128);
+    assert.equal(f.Timeout, 10);
+    assert.equal(f.Code, 'src', 'a local folder that `aws cloudformation package` zips and uploads');
+    assert.deepEqual(Object.keys(f.Environment.Variables).sort(), ENV_KEYS[name], name);
+    assert.deepEqual(f.Environment.Variables.ORIGIN_SECRET, { Ref: 'OriginSecret' });
+  }
+  assert.equal(ofType('AWS::Lambda::Function').length, 2);
+  assert.notDeepEqual(props('PublicFunction').Role, props('OwnerFunction').Role);
+  assert.equal(resolve(props('PublicFunction').FunctionName), '${AWS::StackName}-public');
+  assert.equal(resolve(props('OwnerFunction').FunctionName), '${AWS::StackName}-owner');
+  assert.deepEqual(ofType('AWS::Logs::LogGroup').map(([, r]) => r.Properties.RetentionInDays), [14, 14]);
+  assert.deepEqual(ofType('AWS::Logs::LogGroup').map(([, r]) => resolve(r.Properties.LogGroupName)).sort(), ['/aws/lambda/${AWS::StackName}-owner', '/aws/lambda/${AWS::StackName}-public']);
+  const urls = ofType('AWS::Lambda::Url');
+  assert.equal(urls.length, 2);
+  for (const [, u] of urls) assert.equal(u.Properties.AuthType, 'NONE');
+  assert.deepEqual(urls.map(([, u]) => u.Properties.TargetFunctionArn['Fn::GetAtt'][0]).sort(), ['OwnerFunction', 'PublicFunction']);
 });
 
-test('the role: only what the code uses, on named resources, no wildcard action or resource', () => {
-  const role = one('AWS::IAM::Role');
-  const statements = role.Policies.flatMap((p) => p.PolicyDocument.Statement);
-  assert.ok(statements.every((s) => s.Effect === 'Allow'));
-  const actions = statements.flatMap((s) => [].concat(s.Action)).sort();
-  assert.deepEqual(actions, ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem', 'logs:CreateLogStream', 'logs:PutLogEvents', 'ssm:GetParameter', 'ssm:GetParameters']);
-  assert.ok(!actions.some((a) => a.includes('*')));
-  const resources = statements.flatMap((s) => [].concat(s.Resource));
-  assert.ok(!JSON.stringify(resources).includes('*'), 'a literal * in a resource');
-  const ssm = resources.filter((r) => r['Fn::Sub']).map((r) => r['Fn::Sub'].split(':parameter/')[1]);
-  assert.deepEqual(ssm.sort(), ['${AWS::StackName}/b2-app-key', '${AWS::StackName}/b2-key-id', '${AWS::StackName}/origin-secret', '${AWS::StackName}/owner-token-sha256']);
-  assert.equal(role.AssumeRolePolicyDocument.Statement[0].Principal.Service, 'lambda.amazonaws.com');
-  assert.equal(role.ManagedPolicyArns, undefined);
-  const wildPrincipals = ofType('AWS::Lambda::Permission').map(([, r]) => r.Properties);
-  assert.deepEqual(wildPrincipals.map((p) => p.Action).sort(), ['lambda:InvokeFunction', 'lambda:InvokeFunctionUrl']);
-  assert.ok(wildPrincipals.every((p) => p.Principal === '*'), 'the only wildcard: the Function URL is public, guarded by the origin secret');
-  assert.ok(wildPrincipals.find((p) => p.Action === 'lambda:InvokeFunction').InvokedViaFunctionUrl === true, 'InvokeFunction only through the URL');
+test('reserved concurrency is a parameter of the public function only, and empty means none', () => {
+  assert.deepEqual(props('PublicFunction').ReservedConcurrentExecutions, { 'Fn::If': ['HasReservedConcurrency', { Ref: 'ReservedConcurrency' }, { Ref: 'AWS::NoValue' }] });
+  assert.deepEqual(tpl.Conditions.HasReservedConcurrency, { 'Fn::Not': [{ 'Fn::Equals': [{ Ref: 'ReservedConcurrency' }, ''] }] });
+  assert.equal('ReservedConcurrentExecutions' in props('OwnerFunction'), false);
+  assert.match('', new RegExp(tpl.Parameters.ReservedConcurrency.AllowedPattern));
+  assert.match('5', new RegExp(tpl.Parameters.ReservedConcurrency.AllowedPattern));
+  assert.doesNotMatch('0', new RegExp(tpl.Parameters.ReservedConcurrency.AllowedPattern));
+});
+
+/** The statements of a role's policy, by Sid. */
+const statements = (roleName) => Object.fromEntries(props(roleName).Policies.flatMap((p) => p.PolicyDocument.Statement).map((st) => [st.Sid, st]));
+const ssmNames = (st) => [].concat(st.Resource).map((r) => r['Fn::Sub'].split(':parameter/')[1]).sort();
+const EXPECTED = {
+  PublicRole: { table: ['dynamodb:GetItem'], params: ['${AWS::StackName}/b2-app-key', '${AWS::StackName}/b2-key-id'] },
+  OwnerRole: { table: ['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem'], params: ['${AWS::StackName}/owner-token-sha256'] },
+};
+
+test('the roles: exactly these actions on exactly these resources, no wildcard, the public one cannot write', () => {
+  assert.equal(ofType('AWS::IAM::Role').length, 2);
+  for (const [roleName, want] of Object.entries(EXPECTED)) {
+    const role = props(roleName);
+    const sts = statements(roleName);
+    assert.deepEqual(Object.keys(sts).sort(), ['OwnLogs', 'Secrets', 'ShareTable'], roleName);
+    assert.ok(Object.values(sts).every((st) => st.Effect === 'Allow'));
+    assert.deepEqual([].concat(sts.ShareTable.Action).sort(), want.table, roleName);
+    assert.deepEqual(sts.ShareTable.Resource, { 'Fn::GetAtt': ['ShareTable', 'Arn'] });
+    assert.deepEqual(sts.Secrets.Action, ['ssm:GetParameters'], roleName);
+    assert.deepEqual(ssmNames(sts.Secrets), want.params, roleName);
+    assert.deepEqual([].concat(sts.OwnLogs.Action).sort(), ['logs:CreateLogStream', 'logs:PutLogEvents']);
+    assert.ok(!JSON.stringify(role.Policies).includes('*'), `a wildcard in ${roleName}`);
+    assert.equal(role.AssumeRolePolicyDocument.Statement[0].Principal.Service, 'lambda.amazonaws.com');
+    assert.equal(role.ManagedPolicyArns, undefined);
+  }
+  assert.equal(statements('PublicRole').OwnLogs.Resource['Fn::GetAtt'][0], 'PublicLogGroup');
+  assert.equal(statements('OwnerRole').OwnLogs.Resource['Fn::GetAtt'][0], 'OwnerLogGroup');
+  assert.equal(props('PublicFunction').Role['Fn::GetAtt'][0], 'PublicRole');
+  assert.equal(props('OwnerFunction').Role['Fn::GetAtt'][0], 'OwnerRole');
+  const permissions = ofType('AWS::Lambda::Permission').map(([, r]) => r.Properties);
+  assert.deepEqual(permissions.map((p) => p.Action).sort(), ['lambda:InvokeFunction', 'lambda:InvokeFunction', 'lambda:InvokeFunctionUrl', 'lambda:InvokeFunctionUrl']);
+  assert.ok(permissions.every((p) => p.Principal === '*'), 'the only wildcard: a Function URL is public, guarded by the origin secret');
+  assert.ok(permissions.filter((p) => p.Action === 'lambda:InvokeFunction').every((p) => p.InvokedViaFunctionUrl === true), 'InvokeFunction only through the URL');
 });
 
 test('the viewer bucket is private, encrypted and readable only by this CloudFront distribution', () => {
@@ -135,7 +176,7 @@ test('the security headers: the exact CSP and the rest', () => {
   assert.deepEqual(custom, { 'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'X-Robots-Tag': 'noindex', 'Cross-Origin-Opener-Policy': 'same-origin' });
 });
 
-test('the distribution: price class, HTTP versions, no logs, the viewer by default and the API behind /api/*', () => {
+test('the distribution: price class, HTTP versions, no logs, the viewer by default, the two functions behind /api/', () => {
   const d = one('AWS::CloudFront::Distribution').DistributionConfig;
   assert.equal(d.PriceClass, 'PriceClass_200');
   assert.equal(d.HttpVersion, 'http2and3');
@@ -148,25 +189,27 @@ test('the distribution: price class, HTTP versions, no logs, the viewer by defau
   assert.equal(def.ViewerProtocolPolicy, 'redirect-to-https');
   assert.deepEqual(def.AllowedMethods, ['GET', 'HEAD']);
   assert.equal(def.CachePolicyId, CACHING_OPTIMIZED, 'managed CachingOptimized (honours the Cache-Control set at upload)');
-  const [behind] = d.CacheBehaviors;
-  assert.equal(d.CacheBehaviors.length, 1);
-  assert.equal(behind.PathPattern, '/api/*');
-  assert.equal(behind.TargetOriginId, 'api');
-  assert.deepEqual([...behind.AllowedMethods].sort(), ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT']);
-  assert.equal(behind.CachePolicyId, CACHING_DISABLED, 'managed CachingDisabled');
-  assert.equal(behind.OriginRequestPolicyId, ALL_VIEWER_EXCEPT_HOST, 'managed AllViewerExceptHostHeader: Authorization and the query string go through');
-  assert.equal(behind.ViewerProtocolPolicy, 'https-only');
+  // The more specific path first: CloudFront takes the first match.
+  assert.deepEqual(d.CacheBehaviors.map((b) => [b.PathPattern, b.TargetOriginId]), [['/api/owner/*', 'owner'], ['/api/*', 'public']]);
+  for (const behind of d.CacheBehaviors) {
+    assert.deepEqual([...behind.AllowedMethods].sort(), ['DELETE', 'GET', 'HEAD', 'OPTIONS', 'PATCH', 'POST', 'PUT']);
+    assert.equal(behind.CachePolicyId, CACHING_DISABLED, 'managed CachingDisabled');
+    assert.equal(behind.OriginRequestPolicyId, ALL_VIEWER_EXCEPT_HOST, 'managed AllViewerExceptHostHeader: the owner header and the query string go through');
+    assert.equal(behind.ViewerProtocolPolicy, 'https-only');
+    assert.equal(behind.ResponseHeadersPolicyId.Ref, 'ViewerHeadersPolicy');
+  }
   const origins = Object.fromEntries(d.Origins.map((o) => [o.Id, o]));
+  assert.deepEqual(Object.keys(origins).sort(), ['owner', 'public', 'viewer']);
   assert.equal(origins.viewer.S3OriginConfig.OriginAccessIdentity, '');
   assert.ok(origins.viewer.OriginAccessControlId);
-  assert.equal(origins.api.CustomOriginConfig.OriginProtocolPolicy, 'https-only');
-  assert.deepEqual(origins.api.DomainName['Fn::Select'][1]['Fn::Split'][0], '/');
-  assert.equal(origins.api.DomainName['Fn::Select'][0], 2, 'the host of the Function URL');
-  const header = origins.api.OriginCustomHeaders;
-  assert.equal(header.length, 1);
-  assert.equal(header[0].HeaderName, 'X-Origin-Secret');
-  assert.match(header[0].HeaderValue['Fn::Sub'], /^\{\{resolve:ssm:\/\$\{AWS::StackName\}\/origin-secret:\$\{OriginSecretVersion\}\}\}$/);
-  assert.equal(behind.ResponseHeadersPolicyId.Ref, 'ViewerHeadersPolicy');
+  const urlOf = { public: 'PublicUrl', owner: 'OwnerUrl' };
+  for (const id of ['public', 'owner']) {
+    const o = origins[id];
+    assert.equal(o.CustomOriginConfig.OriginProtocolPolicy, 'https-only');
+    assert.equal(o.DomainName['Fn::Select'][0], 2, 'the host of the Function URL');
+    assert.deepEqual(o.DomainName['Fn::Select'][1]['Fn::Split'], ['/', { 'Fn::GetAtt': [urlOf[id], 'FunctionUrl'] }]);
+    assert.deepEqual(o.OriginCustomHeaders, [{ HeaderName: 'X-Origin-Secret', HeaderValue: { Ref: 'OriginSecret' } }]);
+  }
 });
 
 test('the budget exists only with an email: USD 5 a month, mail at 80 percent', () => {
@@ -186,5 +229,5 @@ test('the Lambda source folder holds only runtime files (no tests, no docs)', as
   const { readdirSync } = await import('node:fs');
   const files = readdirSync(new URL('../src/', import.meta.url)).sort();
   assert.ok(files.every((f) => f.endsWith('.mjs')), files.join());
-  assert.ok(files.includes('index.mjs'));
+  assert.ok(files.includes('public.mjs') && files.includes('owner.mjs'), 'the two entry points the handlers name');
 });
