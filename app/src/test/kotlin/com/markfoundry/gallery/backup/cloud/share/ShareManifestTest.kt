@@ -4,6 +4,7 @@ import com.markfoundry.gallery.backup.cloud.share.ShareManifest.Read
 import java.util.Base64
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -34,11 +35,31 @@ class ShareManifestTest {
     fun theTextIsWrittenInOneFixedOrder() {
         val m = ShareManifest(1_700_000_000_000, 1_700_086_400_000, "Trip", items(ShareTier.PRESIGNED).take(1))
         assertEquals(
-            "{\"sv\":1,\"c\":1700000000000,\"e\":1700086400000,\"t\":\"Trip\",\"i\":[{\"id\":\"$idA\",\"n\":\"IMG_1.jpg\",\"m\":\"image/jpeg\",\"s\":1234,\"w\":4000,\"h\":3000," +
-                "\"d\":1700000000000,\"k\":\"${b64(key(1))}\",\"tk\":\"${b64(key(2))}\",\"u\":{\"o\":\"${url("o/$idA")}\",\"t\":\"${url("t/$idA")}\"}}]}",
+            "{\"sv\":1,\"c\":1700000000000,\"e\":1700086400000,\"title\":\"Trip\",\"i\":[{\"id\":\"$idA\",\"n\":\"IMG_1.jpg\",\"m\":\"image/jpeg\",\"s\":1234,\"w\":4000,\"h\":3000," +
+                "\"dt\":1700000000000,\"k\":\"${b64(key(1))}\",\"tk\":\"${b64(key(2))}\",\"u\":{\"o\":\"${url("o/$idA")}\",\"th\":\"${url("t/$idA")}\"}}]}",
             String(m.toBytes(), Charsets.UTF_8),
         )
-        assertEquals("no title, no thumbnail, no addresses: the fields are left out", "{\"sv\":1,\"c\":5,\"e\":0,\"i\":[{\"id\":\"$idB\",\"n\":\"clip.mp4\",\"m\":\"video/mp4\",\"s\":99,\"w\":0,\"h\":0,\"d\":0,\"k\":\"${b64(key(3))}\"}]}", String(ShareManifest(5, 0, null, items(ShareTier.SERVICE).drop(1)).toBytes()))
+        assertEquals("no title, no thumbnail, no addresses: the fields are left out", "{\"sv\":1,\"c\":5,\"e\":0,\"i\":[{\"id\":\"$idB\",\"n\":\"clip.mp4\",\"m\":\"video/mp4\",\"s\":99,\"w\":0,\"h\":0,\"dt\":0,\"k\":\"${b64(key(3))}\"}]}", String(ShareManifest(5, 0, null, items(ShareTier.SERVICE).drop(1)).toBytes()))
+    }
+
+    @Test
+    fun aManifestHoldsExactlyTheDocumentedKeysAndNothingOfTheIndex() {
+        // The keys of every object of the JSON, gathered by walking it: the top, each item and its addresses.
+        fun keys(o: org.json.JSONObject): Set<String> = o.keys().asSequence().toSet()
+        for (tier in ShareTier.entries) {
+            val text = String(ShareManifest(1, 2, "A title", items(tier)).toBytes(), Charsets.UTF_8)
+            val top = org.json.JSONObject(text)
+            assertEquals(ShareManifest.TOP_KEYS, keys(top))
+            val list = top.getJSONArray("i")
+            val itemKeys = (0 until list.length()).flatMap { keys(list.getJSONObject(it)) }.toSet()
+            assertEquals(if (tier == ShareTier.PRESIGNED) ShareManifest.ITEM_KEYS else ShareManifest.ITEM_KEYS - "u", itemKeys)
+            if (tier == ShareTier.PRESIGNED) assertEquals(ShareManifest.URL_KEYS, (0 until list.length()).flatMap { keys(list.getJSONObject(it).getJSONObject("u")) }.toSet())
+            // None of the index's letters: no "d" (a folder there), no "t" (a date there), no "p", "mod", "at", "h256" or "v".
+            for (k in listOf("\"d\":", "\"t\":", "\"p\":", "\"mod\":", "\"at\":", "\"h256\":", "\"v\":")) assertFalse("$k in $text", k in text)
+        }
+        assertEquals(setOf("sv", "c", "e", "title", "i"), ShareManifest.TOP_KEYS)
+        assertEquals(setOf("id", "n", "m", "s", "w", "h", "dt", "k", "tk", "u"), ShareManifest.ITEM_KEYS)
+        assertEquals(setOf("o", "th"), ShareManifest.URL_KEYS)
     }
 
     @Test
@@ -122,7 +143,7 @@ class ShareManifestTest {
             "no size" to base.replace("\"s\":1,", ""),
             "no key" to base.replace(",$k", ""),
             "a width past an Int" to "$base,\"w\":2147483648",
-            "a date that is text" to "$base,\"d\":\"0\"",
+            "a date that is text" to "$base,\"dt\":\"0\"",
             "a type that is a number" to "$base,\"m\":1",
             "an upper-case id" to base.replace(idA, idA.uppercase()),
             "a short id" to base.replace(idA, idA.drop(1)),
@@ -138,7 +159,7 @@ class ShareManifestTest {
         damaged("items that are not a list", "{\"sv\":1,\"c\":5,\"e\":0,\"i\":{}}")
         damaged("an item that is not an object", "{\"sv\":1,\"c\":5,\"e\":0,\"i\":[1]}")
         damaged("no items", "{\"sv\":1,\"c\":5,\"e\":0,\"i\":[]}")
-        damaged("a title that is a number", one(top = "\"sv\":1,\"c\":5,\"e\":0,\"t\":1"))
+        damaged("a title that is a number", one(top = "\"sv\":1,\"c\":5,\"e\":0,\"title\":1"))
     }
 
     @Test
@@ -151,13 +172,13 @@ class ShareManifestTest {
     fun theAddressesAreThoseOfTheTierAndNameTheItemsOwnObjects() {
         val keys = "\"k\":\"${b64(key(1))}\",\"tk\":\"${b64(key(2))}\""
         fun item(u: String?) = "\"id\":\"$idA\",\"n\":\"a.jpg\",\"s\":1,$keys" + (u?.let { ",\"u\":$it" } ?: "")
-        val good = "{\"o\":\"${url("o/$idA")}\",\"t\":\"${url("t/$idA")}\"}"
+        val good = "{\"o\":\"${url("o/$idA")}\",\"th\":\"${url("t/$idA")}\"}"
         assertTrue(read(one(item = item(good)), ShareTier.PRESIGNED) is Read.Ok)
         damaged("tier 1 without addresses", one(item = item(null)), ShareTier.PRESIGNED)
         damaged("tier 2 with addresses", one(item = item(good)), ShareTier.SERVICE)
         for ((what, u) in mapOf(
             "addresses that are not an object" to "\"${url("o/$idA")}\"",
-            "no original's address" to "{\"t\":\"${url("t/$idA")}\"}",
+            "no original's address" to "{\"th\":\"${url("t/$idA")}\"}",
             "no thumbnail's address with a thumbnail key" to "{\"o\":\"${url("o/$idA")}\"}",
             "plain http" to good.replace("https://", "http://"),
             "another item's object" to good.replace("o/$idA", "o/$idB"),
@@ -165,7 +186,7 @@ class ShareManifestTest {
             "a name that only ends the same" to good.replace("phone/o/$idA", "phone/xo/$idA"),
             "an address with a user" to good.replace("https://h.example", "https://u@h.example"),
             "an address with a fragment" to good.replace("o/$idA\"", "o/$idA#x\""),
-            "an address that is a number" to "{\"o\":1,\"t\":\"${url("t/$idA")}\"}",
+            "an address that is a number" to "{\"o\":1,\"th\":\"${url("t/$idA")}\"}",
         )) damaged(what, one(item = item(u)), ShareTier.PRESIGNED)
         val noThumb = "\"id\":\"$idA\",\"n\":\"a.jpg\",\"s\":1,\"k\":\"${b64(key(1))}\",\"u\":$good"
         damaged("a thumbnail's address without its key", one(item = noThumb), ShareTier.PRESIGNED)

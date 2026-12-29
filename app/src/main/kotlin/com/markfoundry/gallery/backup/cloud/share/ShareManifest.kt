@@ -9,7 +9,8 @@ import org.json.JSONObject
 
 /**
  * The plaintext of a share manifest (docs/WEB_SHARING.md section 3): one strict JSON object, at most [MAX_ITEMS] items and [ShareSeal.MAX_PLAIN] bytes.
- * [endMs] 0 is "no end". Written by hand in one fixed order of fields, so the bytes are the same on every platform (the viewer's fixtures compare them).
+ * [endMs] 0 is "no end". Written by hand in one fixed order of fields, so the bytes are the same on every platform (the viewer's fixtures compare them), and
+ * with exactly the documented keys ([TOP_KEYS], [ITEM_KEYS], [URL_KEYS]): the letters are not the index's (`d` is a folder there), and no folder or `p` is ever written.
  * Read with the rules of `CLOUD_BACKUP.md` section 5: strict JSON and UTF-8, types checked and never coerced, unknown fields ignored, `sv` above 1 is a newer link.
  */
 class ShareManifest(val createdMs: Long, val endMs: Long, val title: String?, val items: List<Item>) {
@@ -48,17 +49,17 @@ class ShareManifest(val createdMs: Long, val endMs: Long, val title: String?, va
         require(items.size in 1..MAX_ITEMS && endMs >= 0)
         val out = StringBuilder()
         out.append("{\"sv\":").append(VERSION).append(",\"c\":").append(createdMs).append(",\"e\":").append(endMs)
-        title?.let { out.append(",\"t\":").string(it) }
+        title?.let { out.append(",\"title\":").string(it) }
         out.append(",\"i\":[")
         for ((n, i) in items.withIndex()) {
             if (n > 0) out.append(',')
             out.append("{\"id\":").string(i.id).append(",\"n\":").string(i.name).append(",\"m\":").string(i.mime)
-            out.append(",\"s\":").append(i.size).append(",\"w\":").append(i.width).append(",\"h\":").append(i.height).append(",\"d\":").append(i.takenMs)
+            out.append(",\"s\":").append(i.size).append(",\"w\":").append(i.width).append(",\"h\":").append(i.height).append(",\"dt\":").append(i.takenMs)
             out.append(",\"k\":").string(ShareText.b64(i.original))
             i.thumb?.let { out.append(",\"tk\":").string(ShareText.b64(it)) }
             i.urls?.let { u ->
                 out.append(",\"u\":{\"o\":").string(u.original)
-                u.thumb?.let { out.append(",\"t\":").string(it) }
+                u.thumb?.let { out.append(",\"th\":").string(it) }
                 out.append('}')
             }
             out.append('}')
@@ -81,6 +82,11 @@ class ShareManifest(val createdMs: Long, val endMs: Long, val title: String?, va
     companion object {
         const val VERSION = 1
         const val MAX_ITEMS = 500
+
+        /** Every key a manifest is written with, at the top, in an item and in its addresses. */
+        val TOP_KEYS = setOf("sv", "c", "e", "title", "i")
+        val ITEM_KEYS = setOf("id", "n", "m", "s", "w", "h", "dt", "k", "tk", "u")
+        val URL_KEYS = setOf("o", "th")
 
         private class Bad : Exception()
 
@@ -110,7 +116,7 @@ class ShareManifest(val createdMs: Long, val endMs: Long, val title: String?, va
             if (list.length() !in 1..MAX_ITEMS) throw Bad()
             val items = (0 until list.length()).map { itemOf(list.opt(it) as? JSONObject ?: throw Bad(), tier) }
             if (items.map { it.id }.toSet().size != items.size) throw Bad()
-            return ShareManifest(o.whole("c") ?: throw Bad(), o.whole("e")?.takeIf { it >= 0 } ?: throw Bad(), o.text("t"), items)
+            return ShareManifest(o.whole("c") ?: throw Bad(), o.whole("e")?.takeIf { it >= 0 } ?: throw Bad(), o.text("title"), items)
         }
 
         private fun itemOf(o: JSONObject, tier: ShareTier): Item {
@@ -120,7 +126,7 @@ class ShareManifest(val createdMs: Long, val endMs: Long, val title: String?, va
                 null -> null
                 is JSONObject -> Urls(
                     u.text("o")?.takeIf { ShareAddress.isObjectUrl(it, "o/$id") } ?: throw Bad(),
-                    u.text("t")?.also { if (!ShareAddress.isObjectUrl(it, "t/$id")) throw Bad() },
+                    u.text("th")?.also { if (!ShareAddress.isObjectUrl(it, "t/$id")) throw Bad() },
                 )
                 else -> throw Bad()
             }
@@ -132,7 +138,7 @@ class ShareManifest(val createdMs: Long, val endMs: Long, val title: String?, va
                 size = o.whole("s")?.takeIf { it >= 0 } ?: throw Bad(),
                 width = o.small("w") ?: 0,
                 height = o.small("h") ?: 0,
-                takenMs = o.whole("d") ?: 0L,
+                takenMs = o.whole("dt") ?: 0L,
                 original = o.text("k")?.let(ShareText::key) ?: throw Bad(),
                 thumb = thumb,
                 urls = urls,
