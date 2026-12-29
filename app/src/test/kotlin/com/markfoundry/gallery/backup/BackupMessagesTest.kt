@@ -164,6 +164,14 @@ class BackupMessagesTest {
     }
 
     @Test
+    fun theWordsForAFolderThatCannotBeUsedNameEveryOneOfTheBackupsOwnNames() {
+        val why = com.markfoundry.gallery.backup.cloud.CloudWhy.BAD_FOLDER
+        val body = BackupMessages.cloud(why, BackupResult(BackupEnd.Cloud(why), 0, 0, 0, 0, 0)).body
+        val names = com.markfoundry.gallery.backup.cloud.CloudFormat.TOP_NAMES
+        assertTrue(body, "(${names.dropLast(1).joinToString()} or ${names.last()})" in body)
+    }
+
+    @Test
     fun aFullPhoneAWriteProtectedDriveAndNoPhotoAccessAreNotCalledADisconnectedDrive() {
         assertEquals("Not enough room on this phone", say(BackupEnd.PhoneFull)!!.title)
         assertEquals("Backup drive is write-protected", say(BackupEnd.ReadOnly)!!.title)
