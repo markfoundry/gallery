@@ -606,6 +606,26 @@ and the app's user agent), which ask both on every request. The package does not
 test's door to the fake service on 127.0.0.1 is opened for the site's host): that is the door's duty too. `ShareLinksTest` (7, in
 `cloudcore-jdk/`) holds all of this against the fake share service.
 
+**A second host's restore** goes through `Repository.restore(parts)` (`backup/cloud/restore/RestoreJob.kt`), where `parts` is a
+`LibraryHost` (the network now, the phone's media library as a `PhoneSide`, the backup ledger). The job is the queue file
+(`cloud-restore.json` in `keep`, its format and stored names unchanged) and one engine run; scheduling, notices and any gate of the host's
+own stay the host's. Its queue operations need no key and no network (`state`, `stop`, `continueNow`, `retryFailed`, `pause`, and `clear`,
+which deletes the hidden rows the queue names before the file). A host with no gates of its own calls `begin(items, allowMetered, phone)`
+(false: the destination cannot be read now, or a queue of it has not ended; a queue another destination left is forgotten first; an
+`IOException` when a file cannot be written or removed) and `run(scope, stop, onState)`, which opens a read-only session in a child of
+`scope`, runs the engine over it and ends it before it returns, whichever way it ends (`Run.Ended`, `Run.Cannot(why)`, `Run.NoQueue`); its
+keys are wiped a moment after, on the session's close thread. On `Run.Cannot` a queue still going is saved as the app's run saves it:
+refused with the reason, or paused by the system when there is none, so it waits for Continue. One run at a time is the host's to keep: a
+second run while one goes finds the flag taken and saves the queue as paused for a backup. The app has gates between opening and running (a
+run of an older tap never enters; a run still ending is waited for), so it uses the steps those two are made of: `open(scope)` (through
+`RestoreWiring.open`, which the debug harnesses replace), `queueOf(session)` (its `allowMetered` goes into the stop), `runIn(session, stop,
+onState)` and `beginIn(session, items, allowMetered, phone)` inside the scheduler's restart. A run never goes while a backup does: the job
+gives the engine `BackupRunning.global` itself and takes no other flag (owner decision 8: the queue is paused for the backup). On mobile data
+a run reads the list only when its queue allowed mobile data, as it reads the files. The sheet's `check(chosen, backupActive,
+restoreWorkActive)` reads the phone's access and free space, then the two lambdas, on an IO thread; `RestoreFacts.chosen` makes `chosen`
+from the rows the screen shows. The list a run names files from is the library's index over the run's session, with the saved list in
+`keep/cloud-library` (`RestoreJobRunTest`).
+
 ## 11. Limits of version 1, and what is phase 2
 
 - No delete from the bucket. The browser and restore are phase 2 (section 13).
@@ -778,8 +798,8 @@ confirm.
 - **Clear and Stop using read the queue without a key** (the keyless view keeps the file's own stamp and never begins a queue). They delete only
   hidden rows; a file published just before a kill whose ledger row was not written yet is backed up again by the next backup (a second copy in the
   bucket, never a loss). A queue another destination left is removed at the next Restore.
-- **Names come only from the list.** A run reads entries through `RestoreWiring.list`; until the cloud library's index is wired there, a run pauses
-  having changed nothing (wired at app start since the integration, 13.6). The list must answer null only when a complete list lacks the id (the item then fails as missing) and throw when it cannot
+- **Names come only from the list.** A run reads entries through the session's list: the library's index, made by `Repository.restore` with the
+  session (a session the debug harness makes itself takes `RestoreWiring.list`, wired at app start). The list must answer null only when a complete list lacks the id (the item then fails as missing) and throw when it cannot
   be read whole.
 
 ### 13.3 What the JVM tests check
@@ -862,7 +882,7 @@ What wave 4 added on top of 13.1 to 13.5, and what it checked.
   original asks for its own tap every time. A new visit asks again.
 - **"On this phone" marks**: `PackedRows.withOnPhone` from `LocalMatch` tiers A and B, one match a visit off the main thread, with the phone's
   library read once (a phone that cannot be asked marks nothing, and Info asks it again later).
-- **The restore's list** (`backup/cloud/library/LibraryRestoreList.kt`, set as `RestoreWiring.list` in `GalleryApp.onCreate`): one visit a run
+- **The restore's list** (`backup/cloud/library/LibraryRestoreList.kt`, made with each run's session by `Repository.restore`): one visit a run
   over the run's own session, mobile data only when that restore allowed it; null only from a whole list, a part that cannot be read or a bucket
   that does not answer pauses the run (never "missing").
 - **One seam in an engine file** (`LibraryIndex.kt`, additive): the last 4 parsed segments are kept for name look-ups, so a selection of

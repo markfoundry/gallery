@@ -8,7 +8,7 @@ import java.io.InterruptedIOException
 import kotlinx.coroutines.runBlocking
 
 /**
- * The restore's list (`RestoreWiring.list`): the bucket's index read once per run over the run's own read-only session (the cloud library's
+ * The restore's list (made with each run's session by `Repository.restore`): the bucket's index read once per run over the run's own read-only session (the cloud library's
  * [LibraryIndex], its saved sealed copies shared with the screen), so a run names files only from the bucket's own list, never from the queue.
  *
  * [entry] answers null **only when a list read whole now does not name the id** (the item then fails as missing). When the list cannot be read
