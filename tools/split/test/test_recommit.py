@@ -1,0 +1,720 @@
+"""Tests for recommit.py on a synthetic project made in the worktree's tmp folder.
+
+Run: python3 -I -m unittest discover -s tools/split/test -v
+
+Every file in the synthetic project is harmless text. The commit hook stays on for every
+commit made here and is expected to stay silent. A rejected commit is simulated with a stub
+git on PATH, and a scanner finding with a stub gitleaks, so nothing real is ever found.
+"""
+
+import importlib.util
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+TOOL = HERE.parent / "recommit.py"
+WORKTREE = HERE.parents[2]
+
+spec = importlib.util.spec_from_file_location("recommit", TOOL)
+rc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rc)
+
+NAME = "Synthetic Builder"
+EMAIL = "builder@example.invalid"
+REAL_GIT = shutil.which("git")
+SPLIT = "2026-12-29T10:00:00+05:30"
+
+# Old layout: (date, files). A file's text is its number, so every file differs.
+HISTORY = [
+    ("2026-12-24T10:00:00+05:30", ["docs/FORMAT.md", "docs/SHARING.md"]),
+    ("2026-12-24T15:00:00+05:30", ["app/src/cloud/Crypto.kt", "app/src/cloud/Index.kt", "app/src/cloud/Ids.kt"]),
+    ("2026-12-25T11:00:00+05:30", ["app/src/cloud/Engine.kt", "app/src/cloud/Queue.kt", "app/src/cloud/Pacer.kt"]),
+    ("2026-12-25T18:00:00+05:30", ["web/lib/reader.js", "web/lib/stream.js", "web/test/reader.test.js"]),
+    ("2026-12-26T09:00:00+05:30", ["app/src/ui/Grid.kt", "app/src/ui/Viewer.kt", "app/src/ui/Theme.kt"]),
+    ("2026-12-26T14:00:00+05:30", ["app/src/vault/Vault.kt", "app/src/vault/VaultCrypto.kt"]),
+    ("2026-12-27T10:00:00+05:30", ["web/viewer/index.html", "web/viewer/app/main.js"]),
+    ("2026-12-27T16:00:00+05:30", ["tools/b2-check/check.mjs", "tools/play/notes.md"]),
+    ("2026-12-28T09:00:00+05:30", ["README.md", ".gitignore", "build.sh", "app/build.gradle.kts",
+                                   "docs/PRIVACY.md", "site/index.html"]),
+    ("2026-12-28T20:00:00+05:30", ["docs/FORMAT.md"]),
+]
+MOVES = [
+    ("docs/FORMAT.md", "sealed-bucket/spec/FORMAT.md"),
+    ("docs/SHARING.md", "sealed-bucket/spec/SHARING.md"),
+    ("app/src/cloud/Crypto.kt", "sealed-bucket/kotlin/core/Crypto.kt"),
+    ("app/src/cloud/Index.kt", "sealed-bucket/kotlin/core/Index.kt"),
+    ("app/src/cloud/Ids.kt", "sealed-bucket/kotlin/core/Ids.kt"),
+    ("app/src/cloud/Engine.kt", "sealed-bucket/kotlin/engine/Engine.kt"),
+    ("app/src/cloud/Queue.kt", "sealed-bucket/kotlin/engine/Queue.kt"),
+    ("app/src/cloud/Pacer.kt", "sealed-bucket/kotlin/engine/Pacer.kt"),
+    ("web/lib/reader.js", "sealed-bucket/js/lib/reader.js"),
+    ("web/lib/stream.js", "sealed-bucket/js/lib/stream.js"),
+    ("web/test/reader.test.js", "sealed-bucket/js/test/reader.test.js"),
+    ("tools/b2-check/check.mjs", "sealed-bucket/tools/b2-check/check.mjs"),
+]
+NEW_AT_SPLIT = ["sealed-bucket/README.md", "sealed-bucket/.gitignore", "sealed-bucket/check.sh"]
+EXECUTABLE = {"build.sh", "sealed-bucket/check.sh"}
+LINK = ("web/viewer/lib", "../../sealed-bucket/js/lib")
+
+PKG_ROWS = [
+    ("Add format spec", "spec/**", "docs/FORMAT.md docs/SHARING.md", ""),
+    ("Add core format", "kotlin/core/**", "app/src/cloud/Crypto.kt app/src/cloud/Index.kt app/src/cloud/Ids.kt", ""),
+    ("Add upload engine", "kotlin/engine/**",
+     "app/src/cloud/** !app/src/cloud/Crypto.kt !app/src/cloud/Index.kt !app/src/cloud/Ids.kt", ""),
+    ("Add JavaScript reader library", "js/**", "web/lib/** web/test/**", ""),
+    ("Add b2-check tool", "tools/**", "tools/b2-check/**", ""),
+    ("Add check script and README", "README.md .gitignore check.sh", "", "2026-12-29T11:00:00+05:30"),
+]
+APP_ROWS = [
+    ("Add project files", "README.md .gitignore build.sh app/build.gradle.kts",
+     "README.md .gitignore build.sh app/build.gradle.kts", ""),
+    ("Add library grid and viewer", "app/src/ui/**", "app/src/ui/**", ""),
+    ("Add vault", "app/src/vault/**", "app/src/vault/**", ""),
+    ("Add web viewer screens", "web/**", "web/viewer/**", ""),
+    ("Add site, docs and play notes", "site/** docs/** tools/**", "site/** docs/PRIVACY.md tools/play/**", ""),
+    ("Use sealed-bucket as a submodule", "submodule:sealed-bucket", "", "2026-12-29T12:00:00+05:30"),
+]
+PKG_ORDER = ["Add core format", "Add upload engine", "Add JavaScript reader library", "Add b2-check tool",
+             "Add format spec", "Add check script and README"]
+APP_ORDER = ["Add library grid and viewer", "Add vault", "Add web viewer screens", "Add project files",
+             "Add site, docs and play notes", "Use sealed-bucket as a submodule"]
+
+
+def sh(args, cwd=None, env=None, data=None, check=True):
+    p = subprocess.run(args, cwd=cwd, env=env, input=data, capture_output=True, text=True)
+    if check and p.returncode != 0:
+        raise AssertionError(f"{args[:3]} failed: {p.stderr[-400:]}")
+    return p
+
+
+def commit_env(when, email=EMAIL):
+    env = os.environ.copy()
+    env.update({"GIT_AUTHOR_NAME": NAME, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": NAME,
+                "GIT_COMMITTER_EMAIL": email, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
+    return env
+
+
+def commit(repo, paths, subject, when=SPLIT, email=EMAIL, force=False):
+    """Every fixture commit runs the hook's scan on the staged set first and commits only on exit 0."""
+    sh(["git", "add", *(["-f"] if force else []), "--", *paths], cwd=repo)
+    scan = sh(["gitleaks", "protect", "--staged", "--config", rc.HOOK_CONFIG, "--no-banner", "--redact"],
+              cwd=repo, check=False)
+    if scan.returncode != 0:
+        raise AssertionError(f"staged scan exit {scan.returncode} in a fixture repo; nothing committed")
+    sh(["git", "commit", "-q", "-m", subject], cwd=repo, env=commit_env(when, email))
+
+
+def tool(*args, env=None):
+    p = subprocess.run([sys.executable, "-I", str(TOOL), *map(str, args)], capture_output=True, text=True,
+                       env=env or os.environ.copy())
+    return p.returncode, p.stdout + p.stderr
+
+
+def manifest_text(pkg=PKG_ROWS, app=APP_ROWS):
+    lines = ["# synthetic manifest", "@root\tsealed-bucket\tsealed-bucket"]
+    lines += ["\t".join(("sealed-bucket", *r)) for r in pkg]
+    lines += ["\t".join(("gallery-app", *r)) for r in app]
+    return "\n".join(lines) + "\n"
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+class Fixture:
+    """The synthetic old repo, its export at the moved commit, a path map and a manifest."""
+
+    def __init__(self):
+        (WORKTREE / "tmp").mkdir(exist_ok=True)
+        self.root = Path(tempfile.mkdtemp(prefix="recommit-test-", dir=WORKTREE / "tmp"))
+        self.old = self.root / "old"
+        sh(["git", "init", "-q", "-b", "main", str(self.old)])
+        sh(["git", "config", "user.name", NAME], cwd=self.old)
+        sh(["git", "config", "user.email", EMAIL], cwd=self.old)
+        number = 0
+        for when, paths in HISTORY:
+            for p in paths:
+                number += 1
+                text = "#!/bin/sh\necho synthetic\n" if p in EXECUTABLE else f"Synthetic text {number}.\n"
+                f = write(self.old / p, text)
+                if p in EXECUTABLE:
+                    f.chmod(0o755)
+            commit(self.old, paths, f"Add step {number}", when)
+        sh(["git", "tag", "split-premove"], cwd=self.old)
+        for old, new in MOVES:
+            (self.old / new).parent.mkdir(parents=True, exist_ok=True)
+            sh(["git", "mv", old, new], cwd=self.old)
+        for p in NEW_AT_SPLIT:
+            number += 1
+            f = write(self.old / p, "#!/bin/sh\necho checks\n" if p in EXECUTABLE else f"Synthetic text {number}.\n")
+            if p in EXECUTABLE:
+                f.chmod(0o755)
+        os.symlink(LINK[1], self.old / LINK[0])
+        commit(self.old, NEW_AT_SPLIT + [LINK[0]], "Move the package into its folder", SPLIT)
+        diff = sh(["git", "diff", "--name-status", "-M", "split-premove", "HEAD"], cwd=self.old).stdout
+        moves = [line.split("\t")[1:] for line in diff.splitlines() if line.startswith("R")]
+        self.path_map = write(self.root / "path-map.tsv",
+                              "# old\tnew\n" + "".join(f"{a}\t{b}\n" for a, b in moves))
+        self.export = self.make_export("export")
+        self.manifest = write(self.root / "manifest.tsv", manifest_text())
+
+    def make_export(self, name):
+        dest = self.root / name
+        dest.mkdir()
+        sh(["sh", "-c", f'git -C "{self.old}" archive HEAD | tar -x -C "{dest}"'])
+        return dest
+
+    def copy_export(self, name):
+        dest = self.root / name
+        shutil.copytree(self.export, dest, symlinks=True)
+        return dest
+
+    def resolved(self, name="resolved.tsv", manifest=None):
+        out = self.root / name
+        code, text = tool("dates", "--old-repo", self.old, "--ref", "split-premove", "--manifest",
+                          manifest or self.manifest, "--export", self.export, "--path-map", self.path_map,
+                          "--out", out)
+        assert code == 0, text
+        return out
+
+    def stub_dir(self, name, script):
+        d = self.root / name
+        d.mkdir()
+        f = write(d / Path(name).name.split("-")[0], script)
+        f.chmod(0o755)
+        return d
+
+    def stub_env(self, stub, **extra):
+        env = os.environ.copy()
+        env["PATH"] = f"{stub}{os.pathsep}{env['PATH']}"
+        env.update(extra)
+        return env
+
+
+FX = None
+
+
+def setUpModule():
+    global FX
+    FX = Fixture()
+
+
+def tearDownModule():
+    if FX is not None:
+        shutil.rmtree(FX.root)
+
+
+def head_count(repo):
+    p = sh(["git", "rev-list", "--count", "HEAD"], cwd=repo, check=False)
+    return int(p.stdout) if p.returncode == 0 else 0
+
+
+class SubjectRules(unittest.TestCase):
+    def test_good_subjects_pass(self):
+        for s in ("Add format spec", "Fix pacing after a pause", "Move engine to the package",
+                  "Remove the old check", "Rename the core module", "Use sealed-bucket as a submodule",
+                  "Add " + "x" * 56):
+            self.assertEqual(rc.subject_problems(s), [], s)
+
+    def test_each_rule_bites(self):
+        cases = {
+            "Add " + "x" * 57: "longer than",
+            "Add format spec.": "full stop",
+            "Add spec — and vectors": "dash",
+            "Add spec – and vectors": "dash",
+            "Added format spec": "does not start",
+            "Update format spec": "does not start",
+            "add format spec": "does not start",
+            "Add": "does not start",
+            "Add  format spec": "extra spaces",
+            "Add " + "gener" + "ated notes": "names a tool",
+            "Add notes from " + "Cla" + "ude": "names a tool",
+        }
+        for subject, why in cases.items():
+            problems = rc.subject_problems(subject)
+            self.assertTrue(any(why in p for p in problems), f"{subject!r}: {problems}")
+
+    def test_manifest_rejects_a_bad_subject(self):
+        bad = [("Added format spec",) + PKG_ROWS[0][1:]] + PKG_ROWS[1:]
+        path = write(FX.root / "bad-subject.tsv", manifest_text(pkg=bad))
+        code, text = tool("coverage", "--export", FX.export, "--manifest", path)
+        self.assertEqual(code, 2)
+        self.assertIn("does not start", text)
+
+
+class ManifestRules(unittest.TestCase):
+    def check(self, rows_pkg, needle, code=2):
+        path = write(FX.root / "m-rule.tsv", manifest_text(pkg=rows_pkg))
+        got, text = tool("coverage", "--export", FX.export, "--manifest", path)
+        self.assertEqual(got, code, text)
+        self.assertIn(needle, text)
+
+    def test_a_row_without_a_date_source_fails(self):
+        self.check([PKG_ROWS[0][:2] + ("", "")] + PKG_ROWS[1:], "has no date")
+
+    def test_a_bad_fixed_date_fails(self):
+        self.check([PKG_ROWS[0][:3] + ("2026-12-29",)] + PKG_ROWS[1:], "not ISO 8601 with an offset")
+
+    def test_a_folder_glob_needs_stars(self):
+        self.check([("Add format spec", "spec/", "docs/FORMAT.md docs/SHARING.md", "")] + PKG_ROWS[1:],
+                   "ends with a slash")
+
+    def test_path_map_composes_moves(self):
+        f = write(FX.root / "chain.tsv", "# moves\na/x.txt\tb/x.txt\nb/x.txt\tc/x.txt\nd.txt\te.txt\n")
+        self.assertEqual(rc.load_path_map(f), {"c/x.txt": "a/x.txt", "e.txt": "d.txt"})
+
+
+class Coverage(unittest.TestCase):
+    def test_every_file_in_exactly_one_row(self):
+        code, text = tool("coverage", "--export", FX.export, "--manifest", FX.manifest)
+        self.assertEqual(code, 0, text)
+        self.assertIn("sealed-bucket: 15 files in 6 rows", text)
+        self.assertIn("gallery-app: 15 files in 6 rows", text)
+        self.assertIn("every one of 30 files", text)
+
+    def test_an_unmatched_file_fails(self):
+        pkg = PKG_ROWS[:5] + [("Add check script and README", "README.md .gitignore", "", PKG_ROWS[5][3])]
+        path = write(FX.root / "unmatched.tsv", manifest_text(pkg=pkg))
+        code, text = tool("coverage", "--export", FX.export, "--manifest", path)
+        self.assertEqual(code, 1)
+        self.assertIn("sealed-bucket: check.sh: matched by no row", text)
+
+    def test_a_double_matched_file_fails(self):
+        app = APP_ROWS[:3] + [("Add web viewer screens", "web/** site/**", "web/viewer/**", "")] + APP_ROWS[4:]
+        path = write(FX.root / "double.tsv", manifest_text(app=app))
+        code, text = tool("coverage", "--export", FX.export, "--manifest", path)
+        self.assertEqual(code, 1)
+        self.assertIn("gallery-app: site/index.html: matched by more than one row", text)
+
+    def test_a_row_that_matches_nothing_fails(self):
+        pkg = PKG_ROWS + [("Add nothing at all", "nothing/**", "", "2026-12-29T11:30:00+05:30")]
+        path = write(FX.root / "empty.tsv", manifest_text(pkg=pkg))
+        code, text = tool("coverage", "--export", FX.export, "--manifest", path)
+        self.assertEqual(code, 1)
+        self.assertIn("matches no file", text)
+
+    def test_a_bare_folder_name_fails(self):
+        app = [APP_ROWS[0], ("Add library grid and viewer", "app/src/ui", "app/src/ui/**", "")] + APP_ROWS[2:]
+        path = write(FX.root / "bare.tsv", manifest_text(app=app))
+        code, text = tool("coverage", "--export", FX.export, "--manifest", path)
+        self.assertEqual(code, 1)
+        self.assertIn("names a folder", text)
+
+    def test_exclusions_split_a_folder(self):
+        f = rc.Row(1, "r", "Add x", ["a/**", "!a/b/**"], [], "")
+        self.assertTrue(rc.matches("a/c.txt", f))
+        self.assertTrue(rc.matches("a/.hidden", f))
+        self.assertFalse(rc.matches("a/b/c.txt", f))
+        self.assertFalse(rc.matches("ab/c.txt", f))
+
+    def test_a_planted_untracked_file_fails(self):
+        export = FX.copy_export("export-planted-props")
+        write(export / "local.properties", "sdk.dir=/nowhere\n")
+        code, text = tool("coverage", "--export", export, "--manifest", FX.manifest)
+        self.assertEqual(code, 1)
+        self.assertIn("local.properties: a file that must stay untracked", text)
+
+    def test_an_export_with_gitmodules_fails(self):
+        export = FX.copy_export("export-gitmodules")
+        write(export / ".gitmodules", "synthetic\n")
+        code, text = tool("coverage", "--export", export, "--manifest", FX.manifest)
+        self.assertEqual(code, 1)
+        self.assertIn("holds a .gitmodules", text)
+
+    def test_the_link_is_one_entry(self):
+        tree = rc.list_tree(FX.export)
+        self.assertEqual(tree["web/viewer/lib"], "link")
+        self.assertEqual(tree["build.sh"], "exec")
+        self.assertFalse(any(p.startswith("web/viewer/lib/") for p in tree))
+
+
+class Dates(unittest.TestCase):
+    def table(self, manifest, extra=()):
+        code, text = tool("dates", "--old-repo", FX.old, "--ref", "split-premove", "--manifest", manifest, *extra)
+        return code, text
+
+    def rows(self, text):
+        out = []
+        for line in text.splitlines():
+            cells = line.split("\t")
+            if len(cells) in (3, 4):
+                out.append((cells[0], cells[1], cells[2]))
+        return out
+
+    def test_dates_come_from_old_paths_and_ascend(self):
+        code, text = self.table(FX.manifest)
+        self.assertEqual(code, 0, text)
+        rows = self.rows(text)
+        pkg = [r for r in rows if r[0] == "sealed-bucket"]
+        app = [r for r in rows if r[0] == "gallery-app"]
+        self.assertEqual([r[2] for r in pkg], PKG_ORDER)
+        self.assertEqual([r[2] for r in app], APP_ORDER)
+        dates = {r[2]: r[1] for r in rows}
+        self.assertEqual(dates["Add format spec"], "2026-12-28T20:00:00+05:30")
+        self.assertEqual(dates["Add core format"], "2026-12-24T15:00:00+05:30")
+        self.assertEqual(dates["Add upload engine"], "2026-12-25T11:00:00+05:30")
+        self.assertEqual(dates["Add site, docs and play notes"], "2026-12-28T09:00:00+05:30")
+        self.assertEqual(dates["Add check script and README"], "2026-12-29T11:00:00+05:30")
+        for group in (pkg, app):
+            parsed = [rc.parse_date(r[1]) for r in group]
+            self.assertEqual(parsed, sorted(parsed))
+        self.assertNotIn("clamped", text)
+
+    def test_equal_dates_keep_manifest_order(self):
+        code, text = self.table(FX.manifest)
+        app = [r[2] for r in self.rows(text) if r[0] == "gallery-app"]
+        self.assertLess(app.index("Add project files"), app.index("Add site, docs and play notes"))
+
+    def test_an_early_row_moves_up_and_later_rows_are_clamped(self):
+        pkg = [PKG_ROWS[0][:3] + ("early",)] + PKG_ROWS[1:]
+        path = write(FX.root / "early.tsv", manifest_text(pkg=pkg))
+        code, text = self.table(path)
+        self.assertEqual(code, 0, text)
+        got = [(r[2], r[1]) for r in self.rows(text) if r[0] == "sealed-bucket"]
+        self.assertEqual(got[0], ("Add format spec", "2026-12-28T20:00:00+05:30"))
+        self.assertEqual(got[1][0], "Add core format")
+        for subject, when in got[1:5]:
+            self.assertEqual(when, "2026-12-28T20:00:00+05:30", subject)
+        self.assertEqual(got[5], ("Add check script and README", "2026-12-29T11:00:00+05:30"))
+        self.assertIn("Add core format\tclamped up from 2026-12-24T15:00:00+05:30", text)
+        self.assertNotIn("Add check script and README\tclamped", text)
+
+    def test_no_row_is_dated_before_its_own_work(self):
+        pkg = [PKG_ROWS[0], PKG_ROWS[1][:3] + ("2026-12-24T09:00:00+05:30",)] + PKG_ROWS[2:]
+        path = write(FX.root / "too-early.tsv", manifest_text(pkg=pkg))
+        code, text = self.table(path)
+        self.assertEqual(code, 1)
+        self.assertIn("is before its last real work", text)
+
+    def test_a_later_fixed_date_is_kept(self):
+        pkg = [PKG_ROWS[0], PKG_ROWS[1][:3] + ("2026-12-24T16:00:00+05:30",)] + PKG_ROWS[2:]
+        path = write(FX.root / "later.tsv", manifest_text(pkg=pkg))
+        code, text = self.table(path)
+        self.assertEqual(code, 0, text)
+        self.assertIn(("sealed-bucket", "2026-12-24T16:00:00+05:30", "Add core format"), self.rows(text))
+
+    def test_old_globs_that_match_nothing_fail(self):
+        pkg = [PKG_ROWS[0][:2] + ("docs/NOPE.md", "")] + PKG_ROWS[1:]
+        path = write(FX.root / "nope.tsv", manifest_text(pkg=pkg))
+        code, text = self.table(path)
+        self.assertEqual(code, 1)
+        self.assertIn("old globs match no file", text)
+
+    def test_path_map_check_passes(self):
+        code, text = self.table(FX.manifest, ("--export", FX.export, "--path-map", FX.path_map))
+        self.assertEqual(code, 0, text)
+
+    def test_a_moved_file_outside_its_old_globs_fails(self):
+        pkg = PKG_ROWS[:2] + [("Add upload engine", "kotlin/engine/**",
+                               "app/src/cloud/Engine.kt app/src/cloud/Queue.kt", "")] + PKG_ROWS[3:]
+        path = write(FX.root / "missing-old.tsv", manifest_text(pkg=pkg))
+        code, text = self.table(path, ("--export", FX.export, "--path-map", FX.path_map))
+        self.assertEqual(code, 1)
+        self.assertIn("kotlin/engine/Pacer.kt was app/src/cloud/Pacer.kt", text)
+
+    def test_old_globs_that_reach_another_row_fail(self):
+        pkg = [("Add format spec", "spec/**", "docs/**", "")] + PKG_ROWS[1:]
+        path = write(FX.root / "leak.tsv", manifest_text(pkg=pkg))
+        code, text = self.table(path, ("--export", FX.export, "--path-map", FX.path_map))
+        self.assertEqual(code, 1)
+        self.assertIn("old globs reach docs/PRIVACY.md", text)
+
+    def test_resolved_manifest_has_final_order_and_dates(self):
+        out = FX.resolved("resolved-check.tsv")
+        m = rc.load_manifest(out)
+        self.assertEqual([r.subject for r in m.rows if r.repo == "sealed-bucket"], PKG_ORDER)
+        self.assertTrue(all(rc.parse_date(r.when) for r in m.rows))
+        self.assertEqual(m.roots, {"sealed-bucket": "sealed-bucket"})
+
+
+def gitleaks_stub(code, report):
+    body = json.dumps(report)
+    return ("#!/bin/sh\n[ \"$1\" = version ] && { echo stub; exit 0; }\n"
+            "while [ $# -gt 0 ]; do [ \"$1\" = --report-path ] && R=\"$2\"; shift; done\n"
+            + (f"printf '%s' '{body}' > \"$R\"\n" if report is not None else "")
+            + f"exit {code}\n")
+
+
+class Prescan(unittest.TestCase):
+    def test_the_synthetic_export_is_clean(self):
+        code, text = tool("prescan", "--export", FX.export)
+        self.assertEqual(code, 0, text)
+        self.assertIn("gitleaks hook config: 0 finding(s)", text)
+        self.assertIn("gitleaks default rules: 0 finding(s)", text)
+
+    def test_a_finding_fails_and_prints_only_where(self):
+        finding = [{"RuleID": "synthetic-rule", "File": "spec/FORMAT.md", "StartLine": 3,
+                    "Secret": "REDACTED", "Match": "REDACTED"}]
+        stub = FX.stub_dir("gitleaks-finding", gitleaks_stub(1, finding))
+        code, text = tool("prescan", "--export", FX.export, env=FX.stub_env(stub))
+        self.assertEqual(code, 1, text)
+        self.assertIn("rule synthetic-rule, file spec/FORMAT.md, line 3", text)
+        self.assertNotIn("REDACTED", text)
+
+    def test_an_unusable_scan_fails_closed(self):
+        cases = {"gitleaks-crash": (2, None), "gitleaks-liar": (0, [{"RuleID": "x", "File": "y"}]),
+                 "gitleaks-empty": (1, [])}
+        for name, (code, report) in cases.items():
+            stub = FX.stub_dir(name, gitleaks_stub(code, report))
+            got, text = tool("prescan", "--export", FX.export, env=FX.stub_env(stub))
+            self.assertEqual(got, 1, f"{name}: {text}")
+            self.assertIn("no usable result", text, name)
+
+    def test_scanner_control_files_and_allow_markers_fail(self):
+        export = FX.copy_export("export-scanner")
+        write(export / ".gitleaksignore", "synthetic\n")
+        write(export / "kotlin" / "gitleaks.toml", "synthetic\n")
+        write(export / "notes.md", "a line # " + "gitleaks" + ":allow\n")
+        code, text = tool("prescan", "--export", export)
+        self.assertEqual(code, 1)
+        self.assertIn(".gitleaksignore: changes what the secret scanner reports", text)
+        self.assertIn("kotlin/gitleaks.toml: changes what the secret scanner reports", text)
+        self.assertIn("notes.md: holds an inline scanner allow marker", text)
+
+
+class Built(unittest.TestCase):
+    """Both repos built once with the hook on, then proved."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.resolved = FX.resolved()
+        cls.out = FX.root / "out"
+        cls.pkg = cls.out / "sealed-bucket"
+        cls.app = cls.out / "gallery-app"
+        cls.logs = []
+        for repo, dest in (("sealed-bucket", cls.pkg), ("gallery-app", cls.app)):
+            code, text = tool("build", "--export", FX.export, "--manifest", cls.resolved, "--repo", repo,
+                              "--dest", dest, "--identity-repo", FX.old)
+            cls.logs.append((code, text))
+
+    def prove(self, *extra, export=None, repos=None):
+        return tool("prove", "--export", export or FX.export, "--manifest", self.resolved, "--repos",
+                    *(repos or (self.pkg, self.app)), "--identity-repo", FX.old, *extra)
+
+    def test_builds_pass_and_the_hook_stays_silent(self):
+        for code, text in self.logs:
+            self.assertEqual(code, 0, text)
+            self.assertNotIn("rejected", text)
+            self.assertNotIn("ecret", text)
+            self.assertNotIn("BLOCKED", text.upper())
+        self.assertIn("sealed-bucket: 6 commits", self.logs[0][1])
+        self.assertIn("gallery-app: 6 commits", self.logs[1][1])
+
+    def test_the_hook_was_on(self):
+        for repo in (self.pkg, self.app):
+            hooks = sh(["git", "rev-parse", "--git-path", "hooks"], cwd=repo).stdout.strip()
+            self.assertEqual(os.path.realpath(hooks), os.path.realpath(rc.HOOKS_DIR))
+
+    def test_commits_follow_the_resolved_order_dates_and_identity(self):
+        m = rc.load_manifest(self.resolved)
+        for repo, dest in (("sealed-bucket", self.pkg), ("gallery-app", self.app)):
+            log = sh(["git", "log", "--reverse", "--format=%s%x09%aI%x09%cI%x09%an %ae %cn %ce"], cwd=dest)
+            got = [line.split("\t") for line in log.stdout.strip().splitlines()]
+            want = [r for r in m.rows if r.repo == repo]
+            self.assertEqual([g[0] for g in got], [r.subject for r in want])
+            for g, r in zip(got, want):
+                self.assertEqual(rc.parse_date(g[1]), rc.parse_date(r.when))
+                self.assertEqual(rc.parse_date(g[2]), rc.parse_date(r.when))
+                self.assertEqual(g[3], f"{NAME} {EMAIL} {NAME} {EMAIL}")
+
+    def test_modes_and_links_survive(self):
+        tree = sh(["git", "ls-tree", "-r", "HEAD"], cwd=self.app).stdout
+        modes = {line.split("\t")[1]: line.split()[0] for line in tree.splitlines()}
+        self.assertEqual(modes["web/viewer/lib"], "120000")
+        self.assertEqual(modes["build.sh"], "100755")
+        self.assertEqual(modes["README.md"], "100644")
+        self.assertEqual(modes["sealed-bucket"], "160000")
+        pkg_tree = sh(["git", "ls-tree", "-r", "HEAD"], cwd=self.pkg).stdout
+        self.assertIn("100755 blob", next(line for line in pkg_tree.splitlines() if line.endswith("\tcheck.sh")))
+
+    def test_the_submodule_is_pinned_relative_and_has_the_identity(self):
+        self.assertEqual((self.app / ".gitmodules").read_text(),
+                         '[submodule "sealed-bucket"]\n\tpath = sealed-bucket\n\turl = ../sealed-bucket\n')
+        pinned = sh(["git", "ls-tree", "HEAD", "sealed-bucket"], cwd=self.app).stdout.split()[2]
+        self.assertEqual(pinned, sh(["git", "rev-parse", "HEAD"], cwd=self.pkg).stdout.strip())
+        email = sh(["git", "config", "--get", "user.email"], cwd=self.app / "sealed-bucket").stdout.strip()
+        self.assertEqual(email, EMAIL)
+
+    def test_prove_passes(self):
+        code, text = self.prove("--old-repo", FX.old, "--ref", "HEAD")
+        self.assertEqual(code, 0, text)
+        self.assertIn("export equals HEAD: yes", text)
+        self.assertIn("tree from the commit equals the export plus the gitlink: yes", text)
+        self.assertEqual(text.count("one identity on every commit: yes"), 2)
+        self.assertIn("all checks passed", text)
+
+    def test_a_changed_file_fails_the_tree_proof(self):
+        export = FX.copy_export("export-changed")
+        write(export / "sealed-bucket" / "spec" / "FORMAT.md", "Changed text.\n")
+        code, text = self.prove("--old-repo", FX.old, "--ref", "HEAD", export=export)
+        self.assertEqual(code, 1)
+        self.assertIn("sealed-bucket: tree differs", text)
+        self.assertIn("M\tspec/FORMAT.md", text)
+        self.assertIn("the export is not the tree of HEAD", text)
+
+    def test_a_lost_exec_bit_fails_the_tree_proof(self):
+        export = FX.copy_export("export-mode")
+        (export / "build.sh").chmod(0o644)
+        code, text = self.prove(export=export)
+        self.assertEqual(code, 1)
+        self.assertIn("gallery-app: tree differs", text)
+        self.assertIn("M\tbuild.sh", text)
+
+    def test_a_lost_link_fails_the_tree_proof(self):
+        export = FX.copy_export("export-link")
+        (export / LINK[0]).unlink()
+        write(export / LINK[0], LINK[1])
+        code, text = self.prove(export=export)
+        self.assertEqual(code, 1)
+        self.assertIn("gallery-app: tree differs", text)
+        self.assertIn("web/viewer/lib", text)
+
+    def copies(self, name):
+        dest = FX.root / name
+        shutil.copytree(self.out, dest, symlinks=True)
+        return dest / "sealed-bucket", dest / "gallery-app"
+
+    def test_a_moved_package_head_fails_the_gitlink(self):
+        pkg, app = self.copies("moved-head")
+        write(pkg / "spec" / "FORMAT.md", "Later text.\n")
+        commit(pkg, ["spec/FORMAT.md"], "Fix the spec wording")
+        code, text = self.prove(repos=(pkg, app))
+        self.assertEqual(code, 1)
+        self.assertIn("gallery-app: tree differs", text)
+        self.assertIn("M\tsealed-bucket", text)
+
+    def test_a_planted_local_properties_fails_the_ignore_check(self):
+        pkg, app = self.copies("planted")
+        write(pkg / "local.properties", "sdk.dir=/nowhere\n")
+        commit(pkg, ["local.properties"], "Add local settings", force=True)
+        code, text = self.prove(repos=(pkg, app))
+        self.assertEqual(code, 1)
+        self.assertIn("sealed-bucket: ignore: local.properties: a file that must stay untracked", text)
+
+    def test_banned_words_and_a_second_identity_fail(self):
+        pkg, app = self.copies("words")
+        write(pkg / "spec" / "NOTES.md", "Notes.\n")
+        commit(pkg, ["spec/NOTES.md"], "Add " + "gener" + "ated notes", email="other@example.invalid")
+        code, text = self.prove(repos=(pkg, app))
+        self.assertEqual(code, 1)
+        self.assertIn("names a tool or a co-author", text)
+        self.assertIn("sealed-bucket: identity: 2 distinct", text)
+
+
+class BuildRefusals(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.resolved = FX.resolved("resolved-refusals.tsv")
+
+    def build(self, dest, env=None, manifest=None, repo="sealed-bucket"):
+        return tool("build", "--export", FX.export, "--manifest", manifest or self.resolved, "--repo", repo,
+                    "--dest", dest, "--identity-repo", FX.old, env=env)
+
+    def test_a_wrong_email_from_env_config_is_refused(self):
+        dest = FX.root / "refused-config" / "sealed-bucket"
+        env = os.environ.copy()
+        env.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.email",
+                    "GIT_CONFIG_VALUE_0": "wrong@example.invalid"})
+        code, text = self.build(dest, env=env)
+        self.assertEqual(code, 2, text)
+        self.assertIn("refused: git config", text)
+        self.assertEqual(head_count(dest), 0)
+
+    def test_a_wrong_author_in_env_is_refused(self):
+        dest = FX.root / "refused-author" / "sealed-bucket"
+        env = os.environ.copy()
+        env["GIT_AUTHOR_EMAIL"] = "wrong@example.invalid"
+        code, text = self.build(dest, env=env)
+        self.assertEqual(code, 2, text)
+        self.assertIn("refused: GIT_AUTHOR_EMAIL", text)
+        self.assertFalse(dest.exists())
+
+    def test_a_non_empty_dest_is_refused(self):
+        dest = FX.root / "busy"
+        write(dest / "file.txt", "here\n")
+        code, text = self.build(dest)
+        self.assertEqual(code, 2)
+        self.assertIn("exists and is not empty", text)
+
+    def test_unresolved_dates_are_refused(self):
+        code, text = self.build(FX.root / "unresolved" / "sealed-bucket", manifest=FX.manifest)
+        self.assertEqual(code, 2)
+        self.assertIn("without a resolved date", text)
+
+    def test_backwards_dates_are_refused(self):
+        rows = [r[:3] + ("2026-12-29T11:00:00+05:30",) for r in PKG_ROWS]
+        rows[1] = rows[1][:3] + ("2026-12-24T11:00:00+05:30",)
+        path = write(FX.root / "backwards.tsv", manifest_text(pkg=rows))
+        code, text = self.build(FX.root / "backwards" / "sealed-bucket", manifest=path)
+        self.assertEqual(code, 2)
+        self.assertIn("dates go backwards", text)
+
+    def test_the_app_needs_the_package_first(self):
+        code, text = self.build(FX.root / "lonely" / "gallery-app", repo="gallery-app")
+        self.assertEqual(code, 2)
+        self.assertIn("build sealed-bucket first", text)
+
+    def test_a_hook_that_is_off_is_refused(self):
+        stub = FX.stub_dir("git-hooks-off", (
+            "#!/bin/sh\n"
+            "if [ \"$1\" = config ] && [ \"$2\" = --get ] && [ \"$3\" = core.hooksPath ]; then\n"
+            "  echo /elsewhere; exit 0\nfi\n"
+            f"exec \"{REAL_GIT}\" \"$@\"\n"))
+        dest = FX.root / "hooks-off" / "sealed-bucket"
+        code, text = self.build(dest, env=FX.stub_env(stub))
+        self.assertEqual(code, 2, text)
+        self.assertIn("the commit hook is not on", text)
+        self.assertEqual(head_count(dest), 0)
+
+    def test_a_staged_finding_stops_before_the_commit(self):
+        finding = json.dumps([{"RuleID": "synthetic-rule", "File": "kotlin/core/Crypto.kt", "StartLine": 2}])
+        stub = FX.stub_dir("gitleaks-staged", (
+            "#!/bin/sh\n[ \"$1\" = version ] && { echo stub; exit 0; }\nMODE=\"$1\"\n"
+            "while [ $# -gt 0 ]; do [ \"$1\" = --report-path ] && R=\"$2\"; shift; done\n"
+            f"if [ \"$MODE\" = protect ]; then printf '%s' '{finding}' > \"$R\"; exit 1; fi\n"
+            "printf '[]' > \"$R\"; exit 0\n"))
+        dest = FX.root / "staged-finding" / "sealed-bucket"
+        code, text = self.build(dest, env=FX.stub_env(stub))
+        self.assertEqual(code, 1, text)
+        self.assertIn("the staged scan found 1 finding(s). Nothing committed.", text)
+        self.assertIn("rule synthetic-rule, file kotlin/core/Crypto.kt, line 2", text)
+        self.assertEqual(head_count(dest), 0)
+
+    def test_a_rejected_commit_stops_at_once(self):
+        counter = FX.root / "commit-calls.txt"
+        masked = "S" + "ecret      : " + "ab" + "cd" + "*" * 8
+        stub = FX.stub_dir("git-rejects", (
+            "#!/bin/sh\n"
+            "for a in \"$@\"; do\n"
+            "  if [ \"$a\" = commit ]; then\n"
+            f"    echo call >> \"{counter}\"\n"
+            "    echo '  Secrets found:'\n"
+            f"    echo '  {masked}'\n"
+            "    echo '  File        : kotlin/core/Crypto.kt  |  Line: 2'\n"
+            "    echo '  File        : somewhere/else.txt  |  Line: 9'\n"
+            "    exit 1\n"
+            "  fi\n"
+            "done\n"
+            f"exec \"{REAL_GIT}\" \"$@\"\n"))
+        dest = FX.root / "rejected" / "sealed-bucket"
+        code, text = self.build(dest, env=FX.stub_env(stub))
+        self.assertEqual(code, 3, text)
+        self.assertIn("the commit was rejected (exit 1). Stopped. Nothing was retried.", text)
+        self.assertIn("files named by the hook: kotlin/core/Crypto.kt, (a name not in this row)", text)
+        self.assertNotIn("abcd", text)
+        self.assertNotIn("somewhere", text)
+        self.assertEqual(counter.read_text().count("call"), 1)
+        self.assertEqual(head_count(dest), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
