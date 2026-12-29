@@ -13,14 +13,30 @@ public struct LedgerRow: Equatable, Sendable {
     }
 }
 
+/// A row moved out of the copied rows because its object was deleted from the backup (docs/CLOUD_DELETE.md section 5.4), and when.
+public struct RemovedRow: Equatable, Sendable {
+    public let row: LedgerRow
+    public let atMs: Int64
+
+    public init(row: LedgerRow, atMs: Int64) {
+        self.row = row
+        self.atMs = atMs
+    }
+}
+
 /**
  * What was copied where (docs/IOS_APP.md section 4.7): one JSON line per row, appended and made durable; a later row of the same destination and key wins. A torn
  * last line (a kill mid-append) is ignored, and the next append starts on a line of its own. [compact] puts the current rows in place whole.
+ *
+ * **Removed rows** (docs/CLOUD_DELETE.md section 5.4, the `removed` table) are lines of their own, `{"t","k","rm":<id>,"s","v","at"}`, and an undo is
+ * `{"t","un":<id>}`: neither has the `k` and `id` a copied row needs, so a version 1 reader passes over both and nothing already in the file is rewritten.
+ * Moving a row is one line, so a kill leaves it copied or removed, never both or neither.
  */
 public final class Ledger {
     private let store: FileStore
     private let name: String
     private var rows: [String: [String: LedgerRow]] = [:]
+    private var gone: [String: [String: RemovedRow]] = [:]
     private var lines = 0
     private var torn = false
 
@@ -31,42 +47,94 @@ public final class Ledger {
         torn = !bytes.isEmpty && bytes.last != 0x0A
         for line in bytes.split(separator: 0x0A) {
             lines += 1
-            guard let text = Utf8.strict(Array(line)), let o = StrictJson.object(text), case .string(let t)? = o["t"], case .string(let k)? = o["k"],
-                case .string(let id)? = o["id"], case .integer(let s)? = o["s"], case .string(let v)? = o["v"]
-            else { continue }
-            rows[t, default: [:]][k] = LedgerRow(key: k, id: id, size: s, version: v)
+            guard let text = Utf8.strict(Array(line)), let o = StrictJson.object(text), case .string(let t)? = o["t"] else { continue }
+            if case .string(let k)? = o["k"], case .string(let id)? = o["id"], case .integer(let s)? = o["s"], case .string(let v)? = o["v"] {
+                rows[t, default: [:]][k] = LedgerRow(key: k, id: id, size: s, version: v)
+            } else if case .string(let k)? = o["k"], case .string(let id)? = o["rm"], case .integer(let s)? = o["s"], case .string(let v)? = o["v"], case .integer(let at)? = o["at"] {
+                move(t, RemovedRow(row: LedgerRow(key: k, id: id, size: s, version: v), atMs: at))
+            } else if case .string(let id)? = o["un"] {
+                _ = forgetRemoved(t, id)
+            }
         }
     }
 
+    /// The copied rows of [target]: never a removed one.
     public func rows(_ target: String) -> [String: LedgerRow] { rows[target] ?? [:] }
+
+    /// The removed rows of [target], by source key.
+    public func removed(_ target: String) -> [String: RemovedRow] { gone[target] ?? [:] }
 
     private static func line(_ target: String, _ r: LedgerRow) -> String {
         JsonWriter.object([("t", JsonWriter.string(target)), ("k", JsonWriter.string(r.key)), ("id", JsonWriter.string(r.id)), ("s", "\(r.size)"), ("v", JsonWriter.string(r.version))])
     }
 
-    public func record(_ target: String, _ r: LedgerRow) throws {
-        try store.append(name, (torn ? [0x0A] : []) + Bytes.utf8(Self.line(target, r) + "\n"))
+    private static func line(_ target: String, _ r: RemovedRow) -> String {
+        JsonWriter.object([
+            ("t", JsonWriter.string(target)), ("k", JsonWriter.string(r.row.key)), ("rm", JsonWriter.string(r.row.id)), ("s", "\(r.row.size)"),
+            ("v", JsonWriter.string(r.row.version)), ("at", "\(r.atMs)"),
+        ])
+    }
+
+    private func append(_ text: [String]) throws {
+        try store.append(name, (torn ? [0x0A] : []) + Bytes.utf8(text.map { $0 + "\n" }.joined()))
         torn = false
-        lines += 1
+        lines += text.count
+    }
+
+    public func record(_ target: String, _ r: LedgerRow) throws {
+        try append([Self.line(target, r)])
         rows[target, default: [:]][r.key] = r
     }
 
-    /// Forgets every row of [target] (a new repository, another master key, Stop using).
+    /// The removed row takes the copied row's place only when it is that row (the same id): a later copy of an edited file under the key stays.
+    private func move(_ target: String, _ r: RemovedRow) {
+        if rows[target]?[r.row.key]?.id == r.row.id { rows[target]![r.row.key] = nil }
+        gone[target, default: [:]][r.row.key] = r
+    }
+
+    private func forgetRemoved(_ target: String, _ id: String) -> Int {
+        let keys = (gone[target] ?? [:]).filter { $0.value.row.id == id }.keys
+        for k in keys { gone[target]![k] = nil }
+        return keys.count
+    }
+
+    /// Moves every copied row of [target] whose object is one of [ids] into the removed rows, in one append. Answers how many moved.
+    @discardableResult
+    public func markRemoved(_ target: String, ids: Set<String>, atMs: Int64) throws -> Int {
+        let moved = (rows[target] ?? [:]).values.filter { ids.contains($0.id) }.sorted { $0.key < $1.key }.map { RemovedRow(row: $0, atMs: atMs) }
+        guard !moved.isEmpty else { return 0 }
+        try append(moved.map { Self.line(target, $0) })
+        for r in moved { move(target, r) }
+        return moved.count
+    }
+
+    /// "Back up again" and a put back: the removed rows of [target] whose object is [id] are forgotten, so the file is planned as usual. Answers how many.
+    @discardableResult
+    public func unremove(_ target: String, id: String) throws -> Int {
+        guard (gone[target] ?? [:]).values.contains(where: { $0.row.id == id }) else { return 0 }
+        try append([JsonWriter.object([("t", JsonWriter.string(target)), ("un", JsonWriter.string(id))])])
+        return forgetRemoved(target, id)
+    }
+
+    /// Forgets every row of [target], removed ones too (a new repository, another master key, Stop using).
     public func clear(_ target: String) throws {
         rows[target] = nil
+        gone[target] = nil
         try compact()
     }
 
     /// Writes the rows whole when the file holds many more lines than rows.
     public func compactIfLong() throws {
-        let kept = rows.values.reduce(0) { $0 + $1.count }
+        let kept = rows.values.reduce(0) { $0 + $1.count } + gone.values.reduce(0) { $0 + $1.count }
         if lines > 2 * kept + 100 { try compact() }
     }
 
+    /// Removed rows first, so a copied row of the same key and id read after one stays, as it is in memory.
     func compact() throws {
-        let all = rows.keys.sorted().flatMap { t in rows[t]!.keys.sorted().map { Self.line(t, rows[t]![$0]!) + "\n" } }
-        try store.replace(name, Bytes.utf8(all.joined()))
-        lines = all.count
+        let removedLines = gone.keys.sorted().flatMap { t in gone[t]!.keys.sorted().map { Self.line(t, gone[t]![$0]!) + "\n" } }
+        let copiedLines = rows.keys.sorted().flatMap { t in rows[t]!.keys.sorted().map { Self.line(t, rows[t]![$0]!) + "\n" } }
+        try store.replace(name, Bytes.utf8((removedLines + copiedLines).joined()))
+        lines = removedLines.count + copiedLines.count
         torn = false
     }
 }
