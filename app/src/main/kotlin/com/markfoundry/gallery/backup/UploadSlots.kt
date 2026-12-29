@@ -1,0 +1,65 @@
+package com.markfoundry.gallery.backup
+
+/**
+ * Which waiting file may start uploading now (docs/CLOUD_BACKUP.md 13.11). Pure: [KeyedUploads] adds every file in the plan's order, asks
+ * [take] whenever a slot may be free, and says when a file [ended].
+ *
+ * - At most [slots] files at once.
+ * - A file under [smallBelow] is small. With two slots or more and a small file waiting, big files hold at most `slots - 1`: the last slot
+ *   is the small files' lane, so long videos never hold up the photos behind them. Each kind keeps the plan's order, and of the two the
+ *   earlier goes first.
+ * - What the files in flight hold in memory stays within [memoryBudget]: a file that does not fit waits, except that a file always starts
+ *   when nothing runs, and a small one when no other small one runs.
+ */
+internal class UploadSlots(private val slots: Int, private val memoryBudget: Long, private val smallBelow: Long = SMALL_BELOW) {
+    private class Waiting(val index: Int, val small: Boolean, val memory: Long)
+
+    private val small = ArrayDeque<Waiting>()
+    private val big = ArrayDeque<Waiting>()
+    private val running = HashMap<Int, Waiting>()
+    private var held = 0L
+    private var smallRunning = 0
+
+    /** Adds the file at plan position [index], of [size] bytes, that holds [memory] while it uploads. In the plan's order. */
+    fun add(index: Int, size: Long, memory: Long) {
+        val w = Waiting(index, size < smallBelow, memory)
+        (if (w.small) small else big).addLast(w)
+    }
+
+    /** The plan position of the file to start now (counted as running from now), or null when none may start. */
+    fun take(): Int? {
+        if (running.size >= slots) return null
+        val s = small.firstOrNull()
+        val b = big.firstOrNull()
+        val order = if (s != null && b != null && b.index < s.index) listOf(b, s) else listOfNotNull(s, b)
+        val w = order.firstOrNull(::fits) ?: return null
+        (if (w.small) small else big).removeFirst()
+        running[w.index] = w
+        held += w.memory
+        if (w.small) smallRunning++
+        return w.index
+    }
+
+    private fun fits(w: Waiting): Boolean {
+        if (running.isEmpty()) return true
+        val withinBudget = held + w.memory <= memoryBudget
+        if (w.small) return withinBudget || smallRunning == 0
+        val bigSlots = if (slots >= 2 && small.isNotEmpty()) slots - 1 else slots
+        return running.size - smallRunning < bigSlots && withinBudget
+    }
+
+    /** The file at plan position [index] is done with its slot (copied, failed or stopped). */
+    fun ended(index: Int) {
+        val w = running.remove(index) ?: return
+        held -= w.memory
+        if (w.small) smallRunning--
+    }
+
+    companion object {
+        /** Never more uploads at once than this, whatever is asked. */
+        const val MAX = 4
+
+        /** Every photo a phone camera writes as JPEG or HEIC, and clips of a few seconds: at most four parts, under half a minute at 10 Mbit/s up. */
+        const val SMALL_BELOW = 32L * 1024 * 1024
+    }
+}
