@@ -21,7 +21,7 @@ class CloudSessionStartTest {
 
     private val readyTarget = com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", "")
 
-    private fun save(target: String = readyTarget) = CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32) { 1 }, target)
+    private fun save(target: String = readyTarget) = CloudSecrets(file, phoneKey).save("id", "secret", CoreKit.newCode(), ByteArray(32) { 1 }, target)
 
     @Test
     fun secretsThatCannotBeOpenedAreTheirOwnReasonAndNotARefusedKey() {
@@ -36,7 +36,7 @@ class CloudSessionStartTest {
     @Test
     fun aSavedMasterKeyOfZerosIsAsGoodAsNoKeyAndTheRunDoesNotStart() {
         // What a phone that ran the first build holds when Back was pressed during Create: a master of 32 zero bytes, sealed like any other.
-        CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32), readyTarget)
+        CloudSecrets(file, phoneKey).save("id", "secret", CoreKit.newCode(), ByteArray(32), readyTarget)
         val loaded = CloudSecrets(file, phoneKey).load()
         assertNotNull(loaded)
         assertEquals(CloudWhy.NO_SECRETS, CloudSession.cannotStart(ready, loaded))
@@ -63,11 +63,11 @@ class CloudSessionStartTest {
     fun aSavedFolderNameWithTheBackupsOwnNameAsAPartIsRefusedWhenItIsLoaded() {
         for (prefix in listOf("o/", "phone/o/", "a/repo.json/", "k/x/", "s/", "phone/s/")) {
             val config = ready.copy(prefix = prefix)
-            CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32) { 1 }, com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", prefix))
+            CloudSecrets(file, phoneKey).save("id", "secret", CoreKit.newCode(), ByteArray(32) { 1 }, com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", prefix))
             assertEquals(prefix, CloudWhy.BAD_FOLDER, CloudSession.cannotStart(config, CloudSecrets(file, phoneKey).load()))
         }
         save()
-        assertNull(CloudSession.cannotStart(ready.copy(prefix = "phone/photos/").also { CloudSecrets(file, phoneKey).save("id", "secret", CloudCode.generate(), ByteArray(32) { 1 }, com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", "phone/photos/")) }, CloudSecrets(file, phoneKey).load()))
+        assertNull(CloudSession.cannotStart(ready.copy(prefix = "phone/photos/").also { CloudSecrets(file, phoneKey).save("id", "secret", CoreKit.newCode(), ByteArray(32) { 1 }, com.markfoundry.gallery.backup.BackupTargetIds.cloud("s3.example.com", "b", "phone/photos/")) }, CloudSecrets(file, phoneKey).load()))
     }
 
     @Test
@@ -97,7 +97,7 @@ class CloudSessionStartTest {
         val said = HashSet<CloudWhy?>()
         for (config in configs) for (place in places) for (master in listOf(ByteArray(32) { 1 }, ByteArray(32))) {
             saved.delete()
-            if (place != null) CloudSecrets(saved, phoneKey).save("id", "k", CloudCode.generate(), master, place)
+            if (place != null) CloudSecrets(saved, phoneKey).save("id", "k", CoreKit.newCode(), master, place)
             val expected = CloudSession.cannotStart(config, CloudSecrets(saved, phoneKey).load())
             assertEquals("$config, [$place]", expected, CloudSession.repository({ config }, keep, cache, phoneKey).cannotStart())
             said += expected

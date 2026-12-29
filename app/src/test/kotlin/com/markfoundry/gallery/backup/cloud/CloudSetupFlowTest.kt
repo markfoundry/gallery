@@ -258,7 +258,7 @@ class CloudSetupFlowTest {
 
     @Test
     fun aLedgerThatCannotBeClearedEndsInWordsAndLosesNothing() {
-        secrets.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/")
+        secrets.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
@@ -276,7 +276,7 @@ class CloudSetupFlowTest {
     /** Review of 28 Dec: the page's stopRun refuses first (the restore stops before the backup), so the words claim no backup was stopped. */
     @Test
     fun aRestoreThatDidNotStopAtTheRunsStopSaysSoStopsNothingAndLosesNothing() {
-        secrets.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/")
+        secrets.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
@@ -297,7 +297,7 @@ class CloudSetupFlowTest {
     /** The ledger's own stop refusing after the run's stop: the backup was stopped by then, and the words say so. */
     @Test
     fun aRestoreThatDidNotStopAtTheLedgerSaysTheBackupWasStopped() {
-        secrets.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/")
+        secrets.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
@@ -387,7 +387,7 @@ class CloudSetupFlowTest {
 
     @Test
     fun aDestinationThatBecameAnotherBucketAfterTheTestIsRefusedBeforeAnythingIsWrittenOrKept() {
-        val old = secrets.also { it.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/") }
+        val old = secrets.also { it.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/") }
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
@@ -418,7 +418,7 @@ class CloudSetupFlowTest {
 
     @Test
     fun aDestinationThatBecameAnotherBucketWhileTheRepositoryWasBeingMadeIsRefusedAtTheCommitAndKeepsNothing() {
-        secrets.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/")
+        secrets.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
@@ -483,7 +483,7 @@ class CloudSetupFlowTest {
 
     @Test
     fun aKeystoreThatFailsEndsInWordsAndTheOldSecretsJournalAndStateStay() {
-        secrets.save("old-id", "old-secret", CloudCode.generate(), CloudRepo.newMaster(), "cloud:old/place/")
+        secrets.save("old-id", "old-secret", CoreKit.newCode(), CloudRepo.newMaster(), "cloud:old/place/")
         val before = secretsFile.readBytes()
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.NewRepository
         val pending = flow.newCode(look)
@@ -605,7 +605,7 @@ class CloudSetupFlowTest {
         assertEquals(CloudRepo.check(rig.code), look.check)
         val vault = flow.finishExisting(look, RecoveryCode.generate().text) as CloudSetupFlow.Finished.WrongCode
         assertTrue(vault.message, "Vault" in vault.message)
-        val other = flow.finishExisting(look, CloudCode.generate().text) as CloudSetupFlow.Finished.WrongCode
+        val other = flow.finishExisting(look, CoreKit.newCode().text) as CloudSetupFlow.Finished.WrongCode
         assertTrue(other.message, "not the recovery code" in other.message)
         assertTrue((flow.finishExisting(look, "ABC") as CloudSetupFlow.Finished.WrongCode).message.contains("32"))
         assertTrue((flow.finishExisting(look, rig.code.text.dropLast(1) + (if (rig.code.text.last() == 'A') "B" else "A")) as CloudSetupFlow.Finished.WrongCode).message.contains("wrong"))
@@ -621,7 +621,7 @@ class CloudSetupFlowTest {
         rig.server.objects["k"] = FakeS3Server.Stored(CloudRepo.wrapMaster(rig.code, rig.master), emptyMap())
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
         assertNull(look.check)
-        assertTrue(flow.finishExisting(look, CloudCode.generate().text) is CloudSetupFlow.Finished.WrongCode)
+        assertTrue(flow.finishExisting(look, CoreKit.newCode().text) is CloudSetupFlow.Finished.WrongCode)
         assertTrue(writes().isEmpty())
         assertTrue(flow.finishExisting(look, rig.code.text) is CloudSetupFlow.Finished.Done)
         assertEquals(listOf("repo.json"), writes().map { it.key })
@@ -635,7 +635,7 @@ class CloudSetupFlowTest {
         rig.server.objects["x/" + "b".repeat(32)] = FakeS3Server.Stored(ByteArray(10), emptyMap())
         val look = flow.look(form(), consent = true) as CloudSetupFlow.Look.ExistingRepository
         assertNull(look.check)
-        assertTrue(flow.finishExisting(look, CloudCode.generate().text) is CloudSetupFlow.Finished.WrongCode)
+        assertTrue(flow.finishExisting(look, CoreKit.newCode().text) is CloudSetupFlow.Finished.WrongCode)
         assertTrue(writes().isEmpty())
         assertTrue(flow.finishExisting(look, rig.code.text) is CloudSetupFlow.Finished.Done)
         assertEquals(listOf("repo.json"), writes().map { it.key })
