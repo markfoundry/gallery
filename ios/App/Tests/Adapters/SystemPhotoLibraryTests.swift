@@ -57,7 +57,11 @@ final class SystemPhotoLibraryTests: XCTestCase {
         XCTAssertEqual(max(image.width, image.height), 320)
     }
 
+    /// Adds a photo to the library and leaves it there (deleting it needs a tap): run only on the simulator, never on the iPhone, where it would be backed up.
     func testAChangeWakesTheWatcher() throws {
+        #if !targetEnvironment(simulator)
+            throw XCTSkip("adds a photo to the library: simulator only")
+        #endif
         let woke = expectation(description: "the library changed")
         woke.assertForOverFulfill = false
         let watcher = PhotoLibraryWatcher { woke.fulfill() }

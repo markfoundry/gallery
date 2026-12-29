@@ -8,6 +8,8 @@ final class FakeKeychain: KeychainItems {
     var items: [String: [String: Any]] = [:]
     var adds = 0
     var updates = 0
+    /// The attributes each update was given, so a test sees that the accessibility is set again on an update too.
+    var updated: [[String: Any]] = []
 
     private func key(_ q: [String: Any]) -> String { "\(q[kSecAttrService as String] ?? "")/\(q[kSecAttrAccount as String] ?? "")" }
 
@@ -25,6 +27,7 @@ final class FakeKeychain: KeychainItems {
 
     func update(_ query: [String: Any], _ attributes: [String: Any]) -> OSStatus {
         updates += 1
+        updated.append(attributes)
         guard let item = items[key(query)] else { return errSecItemNotFound }
         items[key(query)] = item.merging(attributes) { _, new in new }
         return errSecSuccess
@@ -68,7 +71,17 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertEqual(fake.items.count, 1)
         XCTAssertEqual(fake.updates, 1)
         XCTAssertEqual(try store.load(), Self.sample(5))
-        XCTAssertEqual(fake.items.values.first?[kSecAttrAccessible as String] as? String, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
+        XCTAssertEqual(fake.updated.first?[kSecAttrAccessible as String] as? String, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String,
+                       "an update sets the accessibility again: an item first made by another build keeps no weaker one")
+    }
+
+    func testAStoreOfAnotherServiceNeverTouchesTheSavedItem() throws {
+        let fake = FakeKeychain()
+        try KeychainStore(items: fake).save(Self.sample(1))
+        let other = KeychainStore(items: fake, service: KeychainStore.service + ".test")
+        try other.save(Self.sample(2))
+        try other.delete()
+        XCTAssertEqual(try KeychainStore(items: fake).load(), Self.sample(1))
     }
 
     func testDeleteRemovesAndNothingSavedIsFine() throws {
@@ -101,9 +114,10 @@ final class KeychainStoreTests: XCTestCase {
         XCTAssertEqual(String(reflecting: s), "CloudSecrets(hidden)")
     }
 
-    /// The real Keychain: an unsigned build on the simulator has no Keychain entitlement (-34018), so the round trip is seen only on a signed build.
+    /// The real Keychain, under a throwaway service of its own (run on the iPhone it never touches the saved key and code). An unsigned build on the simulator
+    /// has no Keychain entitlement (-34018), so the round trip is seen only on a signed build.
     func testTheRealKeychainRoundTripWhenTheBuildIsSigned() throws {
-        let store = KeychainStore()
+        let store = KeychainStore(service: KeychainStore.service + ".test")
         do {
             try store.save(Self.sample(3))
         } catch KeychainError.status(errSecMissingEntitlement) {

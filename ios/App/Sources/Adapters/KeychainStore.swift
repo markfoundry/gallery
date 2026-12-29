@@ -71,15 +71,18 @@ final class KeychainStore {
     static let service = "com.markfoundry.gallery.cloud"
     static let account = "destination"
     private let items: KeychainItems
+    private let service: String
 
-    init(items: KeychainItems = SystemKeychain()) {
+    /// [service]: the app's own, or a throwaway one for a test, which can then never touch the saved key and code.
+    init(items: KeychainItems = SystemKeychain(), service: String = KeychainStore.service) {
         self.items = items
+        self.service = service
     }
 
     private var query: [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
+            kSecAttrService as String: service,
             kSecAttrAccount as String: Self.account,
             kSecAttrSynchronizable as String: false,
         ]
@@ -93,12 +96,14 @@ final class KeychainStore {
         let (status, data) = items.copy(q)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else { throw KeychainError.status(status) }
-        guard let data, let secrets = CloudSecrets.decoded(data) else { throw KeychainError.unreadable }
+        guard var data, let secrets = CloudSecrets.decoded(data) else { throw KeychainError.unreadable }
+        data.resetBytes(in: 0..<data.count)
         return secrets
     }
 
     func save(_ secrets: CloudSecrets) throws {
-        let data = try secrets.encoded()
+        var data = try secrets.encoded()
+        defer { data.resetBytes(in: 0..<data.count) }
         let attributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
