@@ -14,6 +14,7 @@ pub mod keys;
 pub mod repo;
 pub mod share;
 pub mod sigv4;
+pub mod view;
 
 #[cfg(feature = "os-random")]
 pub use crypto::random;

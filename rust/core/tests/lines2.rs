@@ -2,9 +2,10 @@
 
 mod common;
 
-use common::{s, vectors};
-use gcb_core::index::{self, Line, Line2};
+use common::{int, s, vectors};
+use gcb_core::index::{self, Line, Line2, Segment2};
 use gcb_core::json::{self, Value};
+use gcb_core::view::{self, View};
 
 fn cases(file: &str) -> Vec<Value> {
     let path = vectors().join("lines2").join(file);
@@ -66,4 +67,90 @@ fn the_version_1_reader_is_unchanged_and_skips_every_tombstone() {
     // A `v` 2 line with no kind: skipped by version 1, damage by format 2.
     assert_eq!((index::parse_line("{\"v\":2,\"id\":5}"), index::parse_line2("{\"v\":2,\"id\":5}")), (Line::Newer, Line2::Damaged));
     assert_eq!((index::parse_line("{\"v\":3,\"id\":5}"), index::parse_line2("{\"v\":3,\"id\":5}")), (Line::Newer, Line2::Newer));
+}
+
+fn list<'a>(v: &'a Value, key: &str) -> &'a [Value] {
+    match v.get(key) {
+        Some(Value::Arr(a)) => a,
+        _ => panic!("no list {key}"),
+    }
+}
+
+/// Each segment's lines joined with one `\n`, read by format 2; `null` (it did not open) and an unreadable one are `None`.
+fn segments_of(c: &Value) -> Vec<Option<Segment2>> {
+    let text = |lines: &[Value]| lines.iter().map(|l| if let Value::Str(t) = l { t.as_str() } else { panic!("a line is a string") }).collect::<Vec<_>>().join("\n");
+    list(c, "segments")
+        .iter()
+        .map(|sg| match sg {
+            Value::Null => None,
+            Value::Arr(lines) => index::parse_segment2(text(lines).as_bytes()).ok(),
+            _ => panic!("a segment is a list of lines or null"),
+        })
+        .collect()
+}
+
+/// A view as the vectors write it, field by field, integers as decimal text.
+fn shown(v: &View, c: &Value) -> Vec<(&'static str, String)> {
+    let live = v.live.iter().map(|e| format!("{} at={} n={:?} h256={}", e.id, e.at_ms, e.name, e.sha256.as_deref().unwrap_or("null")));
+    let tomb = |ts: &[index::Tombstone]| ts.iter().map(|t| format!("{} at={} pa={}", t.id, t.at_ms, t.purge_after_ms)).collect::<Vec<_>>().join(", ");
+    let d = v.damage;
+    let mut out = vec![
+        ("live", live.collect::<Vec<_>>().join(", ")),
+        ("held", tomb(&v.held)),
+        ("due", tomb(&v.due)),
+        ("damage", format!("unreadable={} gaps={} badLines={}", d.unreadable, d.gaps, d.bad_lines)),
+        ("purgeable", v.purgeable().join(", ")),
+    ];
+    if let Some(Value::Obj(h)) = c.get("holders") {
+        out.push(("holders", h.iter().map(|(hash, _)| format!("{hash}: {}", v.holders(hash).join(" "))).collect::<Vec<_>>().join(", ")));
+    }
+    out
+}
+
+fn expected_view(c: &Value) -> Vec<(&'static str, String)> {
+    let live = list(c, "live").iter().map(|e| {
+        let h256 = match e.get("h256") {
+            Some(Value::Null) => "null",
+            _ => s(e, &["h256"]),
+        };
+        format!("{} at={} n={:?} h256={h256}", s(e, &["id"]), s(e, &["at"]), s(e, &["n"]))
+    });
+    let tomb = |key| list(c, key).iter().map(|t| format!("{} at={} pa={}", s(t, &["id"]), s(t, &["at"]), s(t, &["pa"]))).collect::<Vec<_>>().join(", ");
+    let damage = |k| int(c, &["damage", k]);
+    let mut out = vec![
+        ("live", live.collect::<Vec<_>>().join(", ")),
+        ("held", tomb("held")),
+        ("due", tomb("due")),
+        ("damage", format!("unreadable={} gaps={} badLines={}", damage("unreadable"), damage("gaps"), damage("badLines"))),
+        ("purgeable", ids(list(c, "purgeable")).join(", ")),
+    ];
+    if let Some(Value::Obj(h)) = c.get("holders") {
+        let holders = h.iter().map(|(hash, xs)| match xs {
+            Value::Arr(a) => format!("{hash}: {}", ids(a).join(" ")),
+            _ => panic!("holders are lists of ids"),
+        });
+        out.push(("holders", holders.collect::<Vec<_>>().join(", ")));
+    }
+    out
+}
+
+fn ids(xs: &[Value]) -> Vec<&str> {
+    xs.iter().map(|x| if let Value::Str(t) = x { t.as_str() } else { panic!("an id is a string") }).collect()
+}
+
+#[test]
+fn every_merge_case_gives_its_view_at_its_clock() {
+    let cases = cases("merge.json");
+    assert_eq!(cases.len(), 41, "a short file proves nothing");
+    let mut failed = Vec::new();
+    for c in &cases {
+        let now: i64 = s(c, &["now"]).parse().expect("now is a decimal string");
+        let got = shown(&view::view(&segments_of(c), now), c);
+        for ((field, want), (_, have)) in expected_view(c).iter().zip(&got) {
+            if want != have {
+                failed.push(format!("{}: {field}: expected [{want}], got [{have}]", s(c, &["name"])));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{} differences in {} merge cases:\n{}", failed.len(), cases.len(), failed.join("\n"));
 }
