@@ -63,6 +63,7 @@ export class Element extends Node_ {
     this.attrs = new Map();
     this.style = { setProperty(name, value) { this[name] = value; } };
     this.className = '';
+    if (this.tagName === 'INPUT') this.value = '';
     this.disabled = false;
     this.inert = false;
     const el = this;

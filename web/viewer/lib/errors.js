@@ -7,7 +7,7 @@
  * not set up), pin (an address that is not this viewer's bucket), gone (ended, cancelled or never there), newer-link.
  */
 export class ViewerError extends Error {
-  /** `detail` carries a fact for the screens (a refusal code, a typing problem), never a secret. */
+  /** `detail` carries a fact for the screens (a refusal code, a typing problem, which field of an endpoint), never a secret. */
   constructor(why, message, detail) {
     super(message);
     this.name = 'ViewerError';

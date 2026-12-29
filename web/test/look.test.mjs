@@ -72,3 +72,14 @@ test('a tile\'s caption never squeezes its Download, its row is made by the styl
   assert.doesNotMatch(css, /\.lb-skeleton \{[^}]*opacity/, 'the loading box is dark, not a faded light one');
   assert.match(css, /\.lb-detail \{(?![^}]*white-space: pre)/, 'the caption is not set in pre');
 });
+
+test('the library form: an error is its own line with no top margin that is gone when empty, a field it is about is marked, the bar stays at the top', () => {
+  assert.match(css, /\.form-error \{[^}]*margin: 0; text-align: left;/);
+  assert.match(css, /\.form-error:empty, \.form-note:empty \{ display: none; \}/);
+  assert.doesNotMatch(css, /\.form-error \{[^}]*22vh/, 'not the full-page sentence, whose margin pushed the button off screen');
+  assert.match(css, /\.field\[aria-invalid="true"\] \{[^}]*border-color: var\(--accent-ink\)/);
+  assert.match(css, /\.pw \{ display: flex;/);
+  assert.match(css, /\.bar \{ position: sticky; top: 0;[^}]*background: var\(--bg\)/);
+  assert.match(css, /\.form \{ display: grid; gap: (1[8-9]|2\d)px/, 'room between the fields');
+  assert.match(css, /\.sq-video \.sq::after/, 'a video tile has the play mark');
+});

@@ -72,7 +72,7 @@ origin (`docs/CLOUD_BACKUP.md`, the top of the file).
 | File | What it does |
 |---|---|
 | `index.html`, `app/boot-share.js`, `app/share.js` | share mode: reads the fragment once and takes it out of the address bar, opens the link, shows the grid |
-| `library.html`, `app/boot-library.js`, `app/library.js` | library mode: the sign-in form, then the library; Lock forgets everything |
+| `library.html`, `app/boot-library.js`, `app/library.js` | library mode: the sign-in (no `<form>`; the keys are password fields that are emptied when the button is pressed), then the library with a bar that stays; Lock forgets everything |
 | `app/shape.js` | the shape of a file's picture and the word for its kind, shared by the grid, the list and the lightbox |
 | `app/grid.js` | share mode's grid: rows that fill the width, room kept from `w` and `h`, thumbnails as tiles come near |
 | `app/items.js` | the library's list from its entries: dates that cannot be shown sit with the undated, at the end |

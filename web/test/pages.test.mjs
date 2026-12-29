@@ -220,39 +220,128 @@ function libraryWorld() {
   return s3;
 }
 
-test('library mode: sign in, newest first under month headers, secrets emptied and never stored, private tiles blurred until tapped, Lock forgets', async () => {
-  const s3 = libraryWorld();
-  globalThis.fetch = s3.fetch;
+const libWin = () => {
   const win = new Element('window');
-  win.innerHeight = 800;
-  win.innerWidth = 390;
-  win.requestAnimationFrame = (fn) => queueMicrotask(fn);
+  Object.assign(win, { innerHeight: 800, innerWidth: 390, requestAnimationFrame: (fn) => queueMicrotask(fn) });
+  return win;
+};
+const SET_UP = { host: 'bucket.example.org', bucket: 'photos', prefix: 'phone/' };
+function libraryPage(s3, { config = SET_UP, win = libWin() } = {}) {
+  globalThis.fetch = s3.fetch;
   const root = fresh();
-  const config = { host: 'bucket.example.org', bucket: 'photos', prefix: 'phone/' };
   startLibrary(root, { hostname: 'viewer.invalid', origin: 'https://viewer.invalid' }, config, win);
   const field = (name) => all(root, `library-${name}-input`)[0];
-  assert.deepEqual([field('endpoint').value, field('bucket').value, field('prefix').value], ['bucket.example.org', 'photos', 'phone/'], 'what is not secret is filled in from the set-up');
-  assert.equal(field('secret').getAttribute('type'), 'password');
-  assert.equal(root.find((e) => e.tagName === 'FORM')[0].getAttribute('autocomplete'), 'off');
-  Object.assign(field('endpoint'), { value: s3.host });
-  Object.assign(field('region'), { value: s3.region });
-  Object.assign(field('bucket'), { value: s3.bucket });
-  Object.assign(field('prefix'), { value: 'phone/' });
-  Object.assign(field('keyId'), { value: keyId });
-  Object.assign(field('secret'), { value: appKey });
-  Object.assign(field('code'), { value: 'wrong' });
-  const form = root.find((e) => e.tagName === 'FORM')[0];
-  form.dispatch('submit');
-  await settle();
-  assert.match(all(root, 'library-message')[0].textContent, /recovery code/, 'a wrong code is said in words');
-  Object.assign(all(root, 'library-code-input')[0], { value: expected.code });
-  all(root, 'library-form')[0].dispatch('submit');
+  const type = (values) => { for (const [name, value] of Object.entries(values)) Object.assign(field(name), { value }); };
+  const typeAll = (over = {}) => type({ endpoint: s3.host, region: s3.region, bucket: s3.bucket, prefix: 'phone/', keyId, secret: appKey, code: expected.code, ...over });
+  return { root, field, type, typeAll, press: () => all(root, 'library-open-btn')[0].click(), message: () => all(root, 'library-message')[0].textContent };
+}
+
+test('library mode: the form is not a form, the keys are password fields that do not invite a save, and what is not secret is filled in from the set-up', () => {
+  const p = libraryPage(libraryWorld(), { config: { host: 's3.us-west-004.backblazeb2.com', bucket: 'photos', prefix: 'phone/' } });
+  assert.equal(p.root.find((e) => e.tagName === 'FORM').length, 0, 'no <form> at all: nothing is submitted, so no browser sees a sign-in');
+  const types = Object.fromEntries(['endpoint', 'region', 'bucket', 'prefix', 'keyId', 'secret', 'code'].map((n) => [n, [p.field(n).getAttribute('type'), p.field(n).getAttribute('autocomplete')]]));
+  assert.deepEqual(types.secret, ['password', 'new-password']);
+  assert.deepEqual(types.code, ['password', 'new-password']);
+  for (const n of ['endpoint', 'region', 'bucket', 'prefix', 'keyId']) assert.deepEqual(types[n], ['text', 'off'], n);
+  assert.deepEqual(all(p.root, 'library-open-btn').map((b) => b.getAttribute('type')), ['button'], 'a button that does not submit');
+  assert.deepEqual([p.field('endpoint').value, p.field('region').value, p.field('bucket').value, p.field('prefix').value], ['s3.us-west-004.backblazeb2.com', 'us-west-004', 'photos', 'phone/'], 'the region is the one the address names');
+  assert.deepEqual([p.field('keyId').value, p.field('secret').value, p.field('code').value], ['', '', '']);
+  assert.equal(all(p.root, 'form-error').length, 1);
+  assert.match(p.root.textContent, /What you type is not saved anywhere/);
+  assert.match(p.root.textContent, /add a new application key/, 'how to make a key that only reads');
+  assert.equal(all(p.root, 'library-endpoint-input')[0].getAttribute('placeholder'), null, 'no example that looks as if it were filled in');
+  const odd = libraryPage(libraryWorld(), { config: { host: 'bucket.example.org', bucket: 'photos', prefix: '' } });
+  assert.equal(odd.field('region').value, '', 'a region is not guessed from a name that does not carry one');
+  const loopback = libraryPage(libraryWorld(), { config: { host: '127.0.0.1:8788', bucket: 'photos', prefix: '' } });
+  assert.equal(loopback.field('endpoint').value, '', 'a test address is not an address a visitor types');
+});
+
+test('library mode: Show and Hide turn a key into text and back, say which they are, and the fields are hidden again once emptied', async () => {
+  const s3 = libraryWorld();
+  const p = libraryPage(s3);
+  const toggle = all(p.root, 'library-secret-show-btn')[0];
+  assert.deepEqual([toggle.textContent, toggle.getAttribute('aria-pressed'), toggle.getAttribute('aria-label'), toggle.getAttribute('type')], ['Show', 'false', 'Show application key', 'button']);
+  toggle.click();
+  assert.deepEqual([p.field('secret').getAttribute('type'), toggle.textContent, toggle.getAttribute('aria-pressed'), toggle.getAttribute('aria-label')], ['text', 'Hide', 'true', 'Hide application key']);
+  assert.equal(p.field('code').getAttribute('type'), 'password', 'the other key is not shown');
+  all(p.root, 'library-code-show-btn')[0].click();
+  toggle.click();
+  assert.deepEqual([p.field('secret').getAttribute('type'), p.field('code').getAttribute('type')], ['password', 'text']);
+  p.typeAll();
+  p.press();
+  await settle(60);
+  all(p.root, 'library-lock-btn')[0].click();
+  assert.deepEqual([p.field('code').getAttribute('type'), all(p.root, 'library-code-show-btn')[0].textContent], ['password', 'Show'], 'after Lock a key is hidden again');
+});
+
+test('library mode: the keys leave their fields when the button is pressed, and come back only if the sign-in fails; Enter does what the button does', async () => {
+  const s3 = libraryWorld();
+  const p = libraryPage(s3);
+  p.typeAll({ keyId: 'another' });
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const real = s3.fetch;
+  globalThis.fetch = async (url, init) => (await held, real(url, init));
+  all(p.root, 'library-secret-input')[0].dispatch('keydown', { key: 'Enter' });
+  await settle(3);
+  assert.deepEqual([p.field('keyId').value, p.field('secret').value, p.field('code').value], ['', '', ''], 'emptied while the request is out');
+  assert.equal(p.field('bucket').value, s3.bucket, 'what is not secret stays');
+  const button = all(p.root, 'library-open-btn')[0];
+  assert.deepEqual([button.disabled, button.textContent], [true, 'Opening your library']);
+  button.click();
+  all(p.root, 'library-code-input')[0].dispatch('keydown', { key: 'Enter' });
+  all(p.root, 'library-code-input')[0].dispatch('keydown', { key: 'a' });
+  release();
+  await settle(60);
+  assert.match(p.message(), /did not accept those details/);
+  assert.deepEqual([p.field('keyId').value, p.field('secret').value, p.field('code').value], ['another', appKey, expected.code], 'the form does not empty itself on a failure');
+  assert.deepEqual([button.disabled, button.textContent], [false, 'Open library']);
+  assert.equal(s3.requests.filter((r) => r.key.endsWith('repo.json')).length, 1, 'one sign-in, not three');
+  assert.equal(p.root.find((e) => e.tagName === 'INPUT').length, 7, 'the form stayed in the page while it was working');
+});
+
+test('library mode: a failure marks the field it is about and gives it the keyboard; typing in it takes the mark off', async () => {
+  const cases = [
+    [{ code: 'wrong' }, 'code', /recovery code/], [{ code: 'abc' }, 'code', /recovery code/], [{ endpoint: 'not an address' }, 'endpoint', /address, bucket or region/],
+    [{ bucket: 'A' }, 'bucket', /address, bucket or region/], [{ region: '!' }, 'region', /address, bucket or region/], [{ prefix: '../x' }, 'prefix', /folder name/],
+    [{ keyId: 'another' }, 'keyId', /did not accept those details/], [{ bucket: 'nobucket' }, 'bucket', /no bucket with that name/], [{ prefix: 'elsewhere/' }, 'prefix', /no backup in it/],
+  ];
+  for (const [over, name, words] of cases) {
+    const s3 = libraryWorld();
+    const p = libraryPage(s3);
+    p.typeAll(over);
+    p.press();
+    await settle(60);
+    assert.match(p.message(), words, JSON.stringify(over));
+    assert.equal(p.field(name).getAttribute('aria-invalid'), 'true', `${name} is marked for ${JSON.stringify(over)}`);
+    assert.equal(p.field(name).getAttribute('aria-describedby'), 'library-error');
+    assert.equal(document.activeElement, p.field(name), `${name} has the keyboard`);
+    const marked = ['endpoint', 'region', 'bucket', 'prefix', 'keyId', 'secret', 'code'].filter((n) => p.field(n).getAttribute('aria-invalid') === 'true');
+    assert.deepEqual(marked, [name], 'only that one');
+    p.field(name).dispatch('input');
+    assert.equal(p.field(name).getAttribute('aria-invalid'), null, 'typing in it takes the mark off');
+  }
+});
+
+test('library mode: sign in, newest first under month headers with a bar that stays, secrets emptied and never stored, private tiles blurred until tapped, Lock forgets', async () => {
+  const s3 = libraryWorld();
+  const win = libWin();
+  const p = libraryPage(s3, { win });
+  const { root, field } = p;
+  p.typeAll({ code: 'wrong' });
+  p.press();
+  await settle(60);
+  assert.match(p.message(), /recovery code/);
+  p.type({ code: expected.code });
+  p.press();
   await settle(60);
   const inputs = ['endpoint', 'region', 'bucket', 'prefix', 'keyId', 'secret', 'code'].map((n) => field(n)?.value);
   assert.equal(root.find((e) => e.classList.contains('vl')).length, 1, 'the library is shown');
   assert.equal(all(root, 'library-lock-btn').length, 1);
+  assert.ok(root.find((e) => e.classList.contains('bar')).length === 1, 'the bar that stays holds Lock');
   assert.equal(all(root, 'vl-month').length >= 1, true);
   assert.match(all(root, 'vl-month')[0].textContent, /\d{4}$/);
+  assert.equal(all(root, 'library-month')[0].textContent, all(root, 'vl-month')[0].textContent, 'the bar says the month at the top');
   const tiles = all(root, 'library-tile-open-btn');
   assert.equal(tiles.length, expected.entries.length);
   assert.deepEqual([s3.badSignatures, s3.problems], [0, []]);
@@ -260,9 +349,28 @@ test('library mode: sign in, newest first under month headers, secrets emptied a
   assert.equal(all(root, 'library-open-btn').length, 1, 'back to the form');
   for (const n of ['secret', 'code', 'keyId']) assert.equal(all(root, `library-${n}-input`)[0].value, '', `${n} is empty after the library opened and was locked`);
   assert.equal(inputs.length, 7);
+  assert.equal(all(root, 'library-notice')[0].textContent, 'Locked. The details you typed were forgotten.');
+  assert.equal(document.activeElement.tagName, 'H1', 'the keyboard goes to the heading, not nowhere');
+  assert.deepEqual([field('endpoint').value, field('bucket').value, field('prefix').value], ['bucket.example.org', 'photos', 'phone/'], 'the set-up is back, what was typed is not');
   const asked = s3.requests.length;
   await settle();
   assert.equal(s3.requests.length, asked, 'locked: nothing more is asked of the bucket');
+});
+
+test('library mode: a library that cannot be drawn is closed and the form keeps what was typed, so nothing is lost for a screen that failed', async () => {
+  const s3 = libraryWorld();
+  const win = libWin();
+  win.addEventListener = () => { throw new Error('a window that cannot scroll'); };
+  const p = libraryPage(s3, { win });
+  p.typeAll();
+  p.press();
+  await settle(60);
+  assert.equal(p.message(), 'Something went wrong. Try again.');
+  assert.deepEqual([p.field('keyId').value, p.field('secret').value, p.field('code').value], [keyId, appKey, expected.code]);
+  assert.equal(all(p.root, 'library-open-btn').length, 1, 'the form is still there');
+  const asked = s3.requests.length;
+  await settle(10);
+  assert.equal(s3.requests.length, asked, 'and the library that was opened is closed, so it asks for nothing');
 });
 
 const { buildLibraryList } = await import('../viewer/app/libview.js');

@@ -9,14 +9,15 @@ import { layout, visible } from './vlist.js';
 /**
  * The list of `items` (newest first; each `{ id, name, kind, takenMs, hasThumb, private }`): `{ element, relayout(), reveal(id), stop() }`. `open(index)`
  * runs when a tile is chosen; `revealed` is the set of private ids shown so far (a tap, or `reveal(id)` from the lightbox); `thumbs` is from
- * `makeThumbs`. `win` is the window (scrolling and size). A file with no picture of its own shows its kind, and a video has the play mark.
+ * `makeThumbs`. `win` is the window (scrolling and size). `onMonth(label)` is told which month is at the top, under a bar `barHeight` tall. A file with no picture of its own shows its kind, and a video has the play mark.
  */
-export function buildLibraryList({ items, thumbs, open, revealed, win = globalThis }) {
+export function buildLibraryList({ items, thumbs, open, revealed, win = globalThis, onMonth = () => {}, barHeight = 64 }) {
   const element = h('div', { class: 'vl', 'data-testid': 'library-list' });
   const shown = new Map();
   const drawn = new Map();
   let plan = null;
   let queued = false;
+  let month = null;
 
   const unveil = (button, item) => {
     button.classList.remove('is-private');
@@ -76,6 +77,8 @@ export function buildLibraryList({ items, thumbs, open, revealed, win = globalTh
     if (!plan) return;
     const top = -element.getBoundingClientRect().top;
     const [a, b] = visible(plan.rows, top, win.innerHeight);
+    const label = plan.rows[visible(plan.rows, top + barHeight, 0, 0)[0]]?.label ?? '';
+    if (label !== month) onMonth((month = label));
     for (const [n, r] of shown) {
       if (n < a || n >= b) {
         letGo(r);

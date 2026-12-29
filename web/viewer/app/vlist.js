@@ -11,7 +11,7 @@ export function tiles(width, min = 112, gap = 4) {
 
 /**
  * The rows of `items` (each with `takenMs`, already newest first) for a list `width` wide: `{ rows, height }`. A row is
- * `{ kind: 'header', label, top, height }` or `{ kind: 'tiles', from, to, top, height }` (items `from` up to `to`, exclusive). A header
+ * `{ kind: 'header', label, top, height }` or `{ kind: 'tiles', label, from, to, top, height }` (items `from` up to `to`, exclusive). A header
  * starts every month (in `zone`, the visitor's by default), and a month's tiles wrap at the column count.
  */
 export function layout(items, width, { locale, zone, headerHeight = 44, ...options } = {}) {
@@ -27,7 +27,7 @@ export function layout(items, width, { locale, zone, headerHeight = 44, ...optio
     rows.push({ kind: 'header', label, top, height: headerHeight });
     top += headerHeight;
     for (let from = i; from < end; from += columns) {
-      rows.push({ kind: 'tiles', from, to: Math.min(end, from + columns), top, height: size + gap });
+      rows.push({ kind: 'tiles', label, from, to: Math.min(end, from + columns), top, height: size + gap });
       top += size + gap;
     }
     i = end;

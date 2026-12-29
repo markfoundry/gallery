@@ -76,13 +76,24 @@ button { font: inherit; color: inherit; }
 .is-private .sq img { filter: blur(22px) saturate(0.5); transform: scale(1.15); }
 .is-private::after { content: "Private"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink); font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; }
 
-/* Library form */
-.form { display: grid; gap: 14px; max-width: 460px; }
-.row { display: grid; gap: 4px; }
+/* Library: a bar that stays at the top with the month in view and Lock */
+.bar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 6px 0; background: var(--bg); border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+.bar-month { font: 400 1.2rem/1.2 var(--serif); }
+
+/* Library form: not a <form>, so nothing is submitted and no browser offers to keep it */
+.form { display: grid; gap: 20px; max-width: 460px; }
+.row { display: grid; gap: 6px; }
 .row label { font-weight: 600; font-size: 0.9rem; }
 .field { font: inherit; font-size: 1rem; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.field[aria-invalid="true"] { border-color: var(--accent-ink); box-shadow: 0 0 0 1px var(--accent-ink); }
+.pw { display: flex; align-items: center; gap: 6px; }
+.pw .field { flex: 1; min-width: 0; }
 .help { color: var(--muted); font-size: 0.82rem; }
+.form-error { margin: 0; text-align: left; color: var(--accent-ink); font-weight: 600; }
+.form-error:empty, .form-note:empty { display: none; }
+.form-note { margin: 0; color: var(--muted); }
 .hints { max-width: 460px; margin-top: 28px; display: grid; gap: 10px; color: var(--muted); font-size: 0.9rem; }
+.hints ol { margin: 0; padding-left: 1.3em; display: grid; gap: 4px; }
 
 /* Lightbox */
 .lb { position: fixed; inset: 0; z-index: 10; display: grid; grid-template-rows: 1fr auto; background: var(--shade); color: #F2ECE5; }

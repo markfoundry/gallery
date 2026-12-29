@@ -19,9 +19,9 @@ const MAX_XML = 8 * 2 ** 20;
  */
 export function bucketClient({ endpoint, region, bucket, prefix, keyId, secret, fetch = globalThis.fetch.bind(globalThis), now = Date.now }) {
   const host = endpointHost(endpoint);
-  if (!host) throw new ViewerError('endpoint', 'The endpoint must be an https host name.');
-  if (!bucketName(bucket)) throw new ViewerError('endpoint', 'The bucket name cannot be used.');
-  if (!regionName(region)) throw new ViewerError('endpoint', 'The region cannot be used.');
+  if (!host) throw new ViewerError('endpoint', 'The endpoint must be an https host name.', 'host');
+  if (!bucketName(bucket)) throw new ViewerError('endpoint', 'The bucket name cannot be used.', 'bucket');
+  if (!regionName(region)) throw new ViewerError('endpoint', 'The region cannot be used.', 'region');
   let credentials = { keyId: String(keyId), secret: String(secret) };
 
   async function send(method, key, query, extra, signal) {

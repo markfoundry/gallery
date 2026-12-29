@@ -46,6 +46,12 @@ test('a request that was being signed when the client was closed is never sent',
   assert.equal(s3.requests.length, 0);
 });
 
+test('a client that cannot be made says which of the address, the bucket and the region is wrong, so the page can mark that field', () => {
+  const s3 = new FakeS3({ keyId, secret: appKey });
+  const make = (over) => () => bucketClient({ endpoint: s3.host, region: s3.region, bucket: s3.bucket, prefix: '', keyId, secret: appKey, fetch: s3.fetch, ...over });
+  for (const [over, detail] of [[{ endpoint: 'nope' }, 'host'], [{ bucket: 'A' }, 'bucket'], [{ region: '!' }, 'region']]) assert.throws(make(over), (e) => e.why === 'endpoint' && e.detail === detail, detail);
+});
+
 test('an endpoint is an https host name with a dot, and nothing else', () => {
   assert.equal(endpointHost(' HTTPS://S3.us-west-004.BackblazeB2.com/ '), 's3.us-west-004.backblazeb2.com');
   for (const bad of ['http://a.b', 'ftp://a.b', 'a.b:443', 'a.b/p', 'user@a.b', 'a', 'a..b', '-a.b', 'a-.b', '1.2.3.4', 'x.localhost', '[::1]', '', 'a b.c']) assert.equal(endpointHost(bad), null, bad);
