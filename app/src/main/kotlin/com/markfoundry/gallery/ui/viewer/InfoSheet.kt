@@ -182,6 +182,8 @@ internal fun InfoSheet(
     onMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
     onOpenPerson: ((Long) -> Unit)? = null, // U07: a face chip opens that person's page
+    onOpenTag: ((Long) -> Unit)? = null, // U08: a tag chip opens that tag's photos
+    onTagRemoved: ((message: String, undo: suspend () -> Unit) -> Unit)? = null, // U08: the x on a tag chip offers Undo
     onMoveToVault: (() -> Unit)? = null, // vault3
     onAddToAlbum: (() -> Unit)? = null, // albums3
     onEditDate: (() -> Unit)? = null, // dates4: "Edit" beside the time opens "Change date and time"
@@ -384,7 +386,7 @@ internal fun InfoSheet(
             // People (people3): who is in this photo, while People is on (design 5.10).
             if (!item.isVideo) PeopleInPhotoRow(item.id, onOpenPerson = onOpenPerson)
             // Tags (12-25): the photo's tags, suggestions, rating and colour label.
-            TagsInfoRow(item)
+            TagsInfoRow(item, onOpenTag = onOpenTag, onRemoved = onTagRemoved)
         }
     }
 }

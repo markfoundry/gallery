@@ -20,7 +20,7 @@ class RouteTest {
                 "albums/all", // tabs-a
                 "map", "map/at/{lat}/{lon}", // worldmap
                 "audio", // formats
-                "tags", // tags
+                "tags", "tag/{id}", // tags
                 "stats", // statsblur
                 "drives", "backup", // usbbackup
                 "freeup", "freed", // freeup
@@ -37,7 +37,7 @@ class RouteTest {
             Route.EDITOR, Route.CLEANUP, Route.CLEANUP_KIND, Route.PEOPLE, Route.PEOPLE_CONSENT, Route.PERSON, Route.PERSON_REVIEW, Route.MEMORIES, Route.MEMORY, Route.VAULT, Route.VAULT_SETUP,
             Route.MAP, Route.MAP_AT, // worldmap
             Route.AUDIO, // formats
-            Route.TAGS, Route.STATS, // tags, statsblur
+            Route.TAGS, Route.TAG, Route.STATS, // tags, statsblur
             Route.DRIVES, Route.BACKUP, // usbbackup
             Route.FREEUP, Route.FREED, // freeup
             Route.CLOUD_LIBRARY, Route.CLOUD_VIEWER) // cloudlib
@@ -82,6 +82,15 @@ class RouteTest {
             assertEquals(Route.CLEANUP_KIND.replace("{kind}", kind.route), path)
             assertEquals(kind, CleanupKind.fromRoute(path.substringAfter("cleanup/")))
         }
+    }
+
+    @Test
+    fun aTagRouteCarriesTheTagIdAndDoesNotShadowTheTagList() {
+        // U08: a tag chip in Details opens `tag/{id}`; Library > Tags stays `tags`.
+        assertEquals("tag/12", Route.tag(12))
+        assertEquals(Route.TAG.replace("{id}", "12"), Route.tag(12))
+        assertEquals("tags", Route.TAGS)
+        assertTrue(Route.TAG in Route.all && Route.TAGS in Route.all)
     }
 
     @Test

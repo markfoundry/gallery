@@ -19,6 +19,18 @@ object TagText {
     const val KEPT_COPY_BODY = "The damaged file was not deleted: a copy was kept on this phone. Your tags start again from none."
     const val KEPT_COPY_OK = "OK"
 
+    /** The Undo snackbar after the x on a tag chip in Details. */
+    fun removedFromPhoto(name: String): String = "Tag “$name” removed"
+
+    /** TalkBack for the two targets of a tag chip in Details: what each is, and what a double tap on it does. */
+    fun tagLabel(name: String): String = "Tag $name"
+
+    const val OPEN_PHOTOS = "Open photos"
+
+    fun removeLabel(name: String): String = "Remove tag $name"
+
+    const val REMOVE = "Remove"
+
     fun photos(count: Int, locale: Locale = Locale.getDefault()): String = when (count) {
         0 -> "No photos"
         1 -> "1 photo"

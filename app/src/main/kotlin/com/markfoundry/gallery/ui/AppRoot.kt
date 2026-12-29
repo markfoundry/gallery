@@ -211,6 +211,7 @@ object Route {
     const val MAP_AT = "map/at/{lat}/{lon}" // worldmap: a photo's details > the place, on the Map
     const val AUDIO = "audio" // formats: Utilities > Audio
     const val TAGS = "tags" // tags: Utilities > Tags
+    const val TAG = "tag/{id}" // tags: one tag's photos, from a tag chip in a photo's details
     const val STATS = "stats" // statsblur: Utilities > Stats
     const val DRIVES = "drives" // usbbackup: Utilities > Drives and folders
     const val BACKUP = "backup" // usbbackup: Settings > Back up photos
@@ -232,7 +233,7 @@ object Route {
         ALL_ALBUMS, // tabs-a
         MAP, MAP_AT, // worldmap
         AUDIO, // formats
-        TAGS, // tags
+        TAGS, TAG, // tags
         STATS, // statsblur
         DRIVES, BACKUP, // usbbackup
         FREEUP, FREED, // freeup
@@ -246,6 +247,9 @@ object Route {
     }
 
     fun isTab(route: String?): Boolean = route in tabs
+
+    /** One tag's photos (`tag/12`). */
+    fun tag(id: Long): String = "tag/$id"
 
     /** The Cleanup review for one category (`cleanup/large`): [CleanupKind.fromRoute] reads the segment back. */
     fun cleanup(kind: CleanupKind): String = "cleanup/${kind.route}"
@@ -282,7 +286,7 @@ internal val navItems = listOf(
  * floating bar. Every other non-full-screen route is padded by the shell. A builder adds its route here when its
  * screen applies the clearance.
  */
-private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.ALL_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY, Route.TAGS, Route.STATS, Route.CLOUD_LIBRARY)
+private val padsItsOwnBottom = setOf(Route.PHOTOS, Route.ALBUMS, Route.SEARCH, Route.ALBUM, Route.COLLECTION, Route.HIDDEN_ALBUMS, Route.ALL_ALBUMS, Route.CLEANUP, Route.CLEANUP_KIND, Route.MEMORIES, Route.MEMORY, Route.TAGS, Route.TAG, Route.STATS, Route.CLOUD_LIBRARY)
 
 /**
  * The shell (design 4): three tabs in the floating bar (or a rail on wide windows), Settings behind the gear, the
@@ -684,6 +688,9 @@ private fun Routes(
                 } // worldmap
                 screen(Route.AUDIO) { AudioEntry(onBack = { nav.popBackStack() }) } // formats
                 screen(Route.TAGS) { TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // tags
+                screen(Route.TAG, listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+                    TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, startTagId = entry.arguments?.getLong("id"))
+                }
                 screen(Route.STATS) { StatsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // statsblur
                 // usbbackup
                 screen(Route.DRIVES) { entry ->
@@ -761,6 +768,7 @@ private fun Routes(
                         },
                         onEdit = { item -> nav.navigate("editor/${item.id}") },
                         onOpenPerson = { id -> nav.navigate(personRoute(id)) { launchSingleTop = true } }, // U07: the viewer stays under the page, so Back returns to the photo (to the grid once a photo opened there took the session)
+                        onOpenTag = { id -> nav.navigate(Route.tag(id)) { launchSingleTop = true } }, // U08: the same for a tag chip
                         onOpenVault = { nav.navigate(Route.VAULT) { launchSingleTop = true } }, // blurfix2: the lock for a covered page
                         onShowInFolder = { key ->
                             vm.closeViewer()

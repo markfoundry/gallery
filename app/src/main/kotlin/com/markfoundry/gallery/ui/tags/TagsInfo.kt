@@ -6,7 +6,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
@@ -36,9 +39,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,13 +65,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The tags part of the Info sheet: the photo's tags as chips (tap one to take it off), "Add tag" (the tag sheet),
- * suggested tags when Smart search is ready (one tap puts one on; never applied by themselves), and the rating and
- * colour label. Everything applies at once and is kept in the app's own database, not in the file.
+ * The tags part of the Info sheet: the photo's tags as chips (tap one to open its photos, its x takes it off and
+ * [onRemoved] offers Undo), "Add tag" (the tag sheet), suggested tags when Smart search is ready (one tap puts one on;
+ * never applied by themselves), and the rating and colour label. Everything applies at once and is kept in the app's own
+ * database, not in the file. Without [onOpenTag] (a photo in the trash) a tag chip is as it was: tap it to take it off.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun TagsInfoRow(item: MediaItem, modifier: Modifier = Modifier) {
+fun TagsInfoRow(
+    item: MediaItem,
+    modifier: Modifier = Modifier,
+    onOpenTag: ((Long) -> Unit)? = null,
+    onRemoved: ((message: String, undo: suspend () -> Unit) -> Unit)? = null,
+) {
     val store = rememberTagStore() ?: return
     val context = LocalContext.current
     val unreadable by store.unreadable.collectAsStateWithLifecycle()
@@ -91,9 +103,21 @@ fun TagsInfoRow(item: MediaItem, modifier: Modifier = Modifier) {
         if (library.keptCopy) InfoLine(Icons.Outlined.Sell) { TagsKeptCopyNotice(store) }
         InfoLine(Icons.Outlined.Sell) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-                for (t in tags) TagChip(t) {
-                    haptics.perform(HapticFeedbackType.ToggleOff)
-                    scope.launch { store.edit { it.removeTags(listOf(item), listOf(t.id)) } }
+                for (t in tags) {
+                    if (onOpenTag == null) {
+                        TapToRemoveChip(t) {
+                            haptics.perform(HapticFeedbackType.ToggleOff)
+                            scope.launch { store.edit { it.removeTags(listOf(item), listOf(t.id)) } }
+                        }
+                    } else {
+                        TagChip(t, onOpen = { onOpenTag(t.id) }, onRemove = {
+                            haptics.perform(HapticFeedbackType.ToggleOff)
+                            scope.launch {
+                                val undo = store.removeWithUndo(item, t.id) ?: return@launch
+                                onRemoved?.invoke(TagText.removedFromPhoto(t.name), undo)
+                            }
+                        })
+                    }
                 }
                 AssistChip(
                     onClick = { sheet = true },
@@ -162,9 +186,41 @@ private fun InfoLine(icon: androidx.compose.ui.graphics.vector.ImageVector?, con
     }
 }
 
-/** A tag on the photo: its colour and name; tapping it takes it off (the close mark says so, and so does TalkBack). */
+/** A tag on the photo: its colour and name; tap opens the tag's photos, the x (a 48 dp target over the chip's end) takes it off. */
 @Composable
-private fun TagChip(tag: Tag, onRemove: () -> Unit) {
+private fun TagChip(tag: Tag, onOpen: () -> Unit, onRemove: () -> Unit) {
+    Box {
+        // An assist chip, not an input chip: Material announces a selectable chip as a checkbox, and this one opens something.
+        AssistChip(
+            onClick = onOpen,
+            label = { Text(dotCase(tag.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = if (tag.colour > 0) ({ ColourDot(tag.colour, AssistChipDefaults.IconSize) }) else null,
+            // Room for the remove target, which is laid over the end of the chip.
+            trailingIcon = { Spacer(Modifier.width(Spacing.touchTarget - Spacing.m)) },
+            shape = GalleryShape.m,
+            colors = AssistChipDefaults.assistChipColors(labelColor = MaterialTheme.colorScheme.onSurfaceVariant),
+            modifier = Modifier.semantics {
+                contentDescription = TagText.tagLabel(tag.name)
+                onClick(label = TagText.OPEN_PHOTOS) { onOpen(); true }
+            },
+        )
+        Box(
+            Modifier
+                .align(Alignment.CenterEnd)
+                .size(Spacing.touchTarget)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClickLabel = TagText.REMOVE, onClick = onRemove)
+                .semantics { contentDescription = TagText.removeLabel(tag.name) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Outlined.Close, contentDescription = null, modifier = Modifier.size(AssistChipDefaults.IconSize))
+        }
+    }
+}
+
+/** A tag on a photo in the trash, as it always was: tapping it takes it off (the close mark says so, and so does TalkBack). */
+@Composable
+private fun TapToRemoveChip(tag: Tag, onRemove: () -> Unit) {
     InputChip(
         selected = false,
         onClick = onRemove,

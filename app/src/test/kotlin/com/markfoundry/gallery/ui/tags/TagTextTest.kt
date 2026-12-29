@@ -18,6 +18,14 @@ class TagTextTest {
     }
 
     @Test
+    fun theTwoTargetsOfATagChipAreNamedForTalkBack() {
+        assertEquals("Tag Goa", TagText.tagLabel("Goa"))
+        assertEquals("Remove tag Goa", TagText.removeLabel("Goa"))
+        assertEquals("Open photos", TagText.OPEN_PHOTOS)
+        assertEquals("Tag “Goa” removed", TagText.removedFromPhoto("Goa"))
+    }
+
+    @Test
     fun theLibraryCardSaysHowManyTags() {
         assertEquals("No tags yet", TagText.libraryStatus(0, uk))
         assertEquals("1 tag", TagText.libraryStatus(1, uk))

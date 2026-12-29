@@ -206,6 +206,7 @@ fun ViewerScreen(
     onClose: () -> Unit,
     onEdit: ((MediaItem) -> Unit)? = null,
     onOpenPerson: ((Long) -> Unit)? = null,
+    onOpenTag: ((Long) -> Unit)? = null,
     onShowInFolder: ((String) -> Unit)? = null,
     onShowOnMap: ((MapFocus) -> Unit)? = null,
     onOpenVault: (() -> Unit)? = null, // blurfix2: the lock a covered page asks before it shows
@@ -245,7 +246,7 @@ fun ViewerScreen(
 
     ViewerContent(
         vm, s.items, s.items.getOrNull(s.index)?.id, s.restored, items, liveById, settings, colors, actions, onClose, onEdit,
-        onOpenPerson = onOpenPerson, onShowInFolder = onShowInFolder, onShowOnMap = onShowOnMap, onOpenVault = onOpenVault, onShown = onShown,
+        onOpenPerson = onOpenPerson, onOpenTag = onOpenTag, onShowInFolder = onShowInFolder, onShowOnMap = onShowOnMap, onOpenVault = onOpenVault, onShown = onShown,
     )
 }
 
@@ -275,6 +276,7 @@ private fun ViewerContent(
     onClose: () -> Unit,
     onEdit: ((MediaItem) -> Unit)?,
     onOpenPerson: ((Long) -> Unit)?,
+    onOpenTag: ((Long) -> Unit)?,
     onShowInFolder: ((String) -> Unit)?,
     onShowOnMap: ((MapFocus) -> Unit)?,
     onOpenVault: (() -> Unit)?,
@@ -921,11 +923,24 @@ private fun ViewerContent(
                 },
                 onMessage = ::sayIfFree,
                 modifier = Modifier.align(Alignment.BottomCenter),
-                // U07: not for an item in the trash.
+                // U07, U08: a person or a tag opens a page over the viewer (not for an item in the trash, where tags keep their old tap).
                 onOpenPerson = if (!DetailsGates.personPageOpens(current.expiresSec > 0)) null else onOpenPerson?.let { open ->
                     { id ->
                         detailsBack = sheet.detent.ordinal
                         open(id)
+                    }
+                },
+                onOpenTag = if (current.expiresSec > 0) null else onOpenTag?.let { open ->
+                    { id ->
+                        detailsBack = sheet.detent.ordinal
+                        open(id)
+                    }
+                },
+                onTagRemoved = { message, undo ->
+                    scope.launch {
+                        snackbars.currentSnackbarData?.dismiss()
+                        val r = snackbars.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Long)
+                        if (r == SnackbarResult.ActionPerformed) undo()
                     }
                 },
                 // dates4: not for an item in the trash.

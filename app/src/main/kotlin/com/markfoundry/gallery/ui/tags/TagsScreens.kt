@@ -128,14 +128,16 @@ fun TagsEntry(
     val scope = rememberCoroutineScope()
     var openId by rememberSaveable { mutableStateOf(startTagId) }
     val motion = LocalMotion.current
-    BackHandler(enabled = openId != null) { openId = null }
+    // Opened on one tag (from a tag chip in a photo's details): Back leaves, to the photo, instead of showing the list.
+    val closeTag = { if (startTagId != null) onBack() else openId = null }
+    BackHandler(enabled = openId != null) { closeTag() }
     // The database opens in a moment; nothing to show before it does.
     if (store == null) return
     AnimatedContent(openId, transitionSpec = { motion.fadeThrough() }, label = "tagsEntry") { id ->
         if (id == null) {
             TagList(vm, store, snackbar, scope, onOpenTag = { openId = it }, onBack = onBack)
         } else {
-            TagGrid(vm, settings, actions, store, id, snackbar, scope, onOpen, onBack = { openId = null })
+            TagGrid(vm, settings, actions, store, id, snackbar, scope, onOpen, onBack = closeTag)
         }
     }
 }
