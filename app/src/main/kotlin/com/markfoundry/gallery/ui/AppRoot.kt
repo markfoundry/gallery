@@ -231,6 +231,9 @@ object Route {
 
     fun isTab(route: String?): Boolean = route in tabs
 
+    /** The Cleanup review for one category (`cleanup/large`): [CleanupKind.fromRoute] reads the segment back. */
+    fun cleanup(kind: CleanupKind): String = "cleanup/${kind.route}"
+
     /** The tab a screen belongs to, given the tab it was reached from: a tab root is its own; anything else keeps [previous]. */
     fun ownerTab(previous: String, route: String?): String = if (route != null && isTab(route)) route else previous
 
@@ -635,7 +638,7 @@ private fun Routes(
                 screen(Route.MAP) { MapEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // worldmap
                 screen(Route.AUDIO) { AudioEntry(onBack = { nav.popBackStack() }) } // formats
                 screen(Route.TAGS) { TagsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // tags
-                screen(Route.STATS) { StatsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }) } // statsblur
+                screen(Route.STATS) { StatsEntry(vm, settings, actions, open, onBack = { nav.popBackStack() }, onOpenRoute = { nav.navigate(it) }) } // statsblur
                 // usbbackup
                 screen(Route.DRIVES) { entry ->
                     // Freed up opens a drive at the folder of a copy: the place travels in the entry's own state and is used once.

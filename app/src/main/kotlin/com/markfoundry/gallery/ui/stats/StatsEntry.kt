@@ -25,15 +25,18 @@ import androidx.compose.ui.Modifier
 import com.markfoundry.gallery.actions.MediaActions
 import com.markfoundry.gallery.data.LibraryViewModel
 import com.markfoundry.gallery.data.MediaItem
+import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.domain.StatsSlice
 import com.markfoundry.gallery.settings.AppSettings
+import com.markfoundry.gallery.ui.Route
 import com.markfoundry.gallery.ui.theme.LocalMotion
 import com.markfoundry.gallery.ui.theme.MotionTokens
 
 /**
  * Stats, start to finish, behind one composable: the numbers and, for a tapped figure, the photos behind it, with their
  * own back stack (saved across rotation; system back pops it, then calls [onBack]). [onOpen] is the shell's viewer
- * opener; [actions] is the shell's `MediaActions` for the selection bar of the photos screen.
+ * opener; [actions] is the shell's `MediaActions` for the selection bar of the photos screen. [onOpenRoute] opens another
+ * area by its route (Library size: Cleanup's large files).
  */
 @Composable
 fun StatsEntry(
@@ -43,6 +46,7 @@ fun StatsEntry(
     onOpen: (List<MediaItem>, Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenRoute: (String) -> Unit = {},
 ) {
     // The stack holds the encoded slices ("" is the numbers), so it survives the process being recreated.
     var stack by rememberSaveable { mutableStateOf(listOf(OVERVIEW)) }
@@ -84,6 +88,7 @@ fun StatsEntry(
                     calendarYear = calendarYear,
                     onCalendarYear = { calendarYear = it },
                     onSlice = ::push,
+                    onLargeFiles = { onOpenRoute(Route.cleanup(CleanupKind.LARGE)) },
                     onRetry = { retry++ },
                     onBack = ::pop,
                 )

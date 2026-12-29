@@ -1,5 +1,6 @@
 package com.markfoundry.gallery.ui
 
+import com.markfoundry.gallery.domain.CleanupKind
 import com.markfoundry.gallery.settings.StartTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -62,6 +63,17 @@ class RouteTest {
         assertTrue(Route.isTab("albums"))
         assertFalse(Route.isTab("settings"))
         assertFalse(Route.isTab(null))
+    }
+
+    @Test
+    fun aCleanupRouteResolvesBackToItsCategory() {
+        // Stats > Size opens Large files (U06): the path the shell navigates to must be the one the Cleanup route reads back.
+        assertEquals("cleanup/large", Route.cleanup(CleanupKind.LARGE))
+        for (kind in CleanupKind.entries) {
+            val path = Route.cleanup(kind)
+            assertEquals(Route.CLEANUP_KIND.replace("{kind}", kind.route), path)
+            assertEquals(kind, CleanupKind.fromRoute(path.substringAfter("cleanup/")))
+        }
     }
 
     @Test
