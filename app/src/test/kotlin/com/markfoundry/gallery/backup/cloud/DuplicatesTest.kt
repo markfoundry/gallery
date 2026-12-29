@@ -277,6 +277,77 @@ class DuplicatesTest {
     }
 
     @Test
+    fun aLookAtTheHoldingObjectThatFailsIsNoMatch() {
+        val a = phone.add(1, size = 2100)
+        engine(skipping(), MemoryLedger()).run(listOf(a))
+        val idA = rig.idOf(a)
+        // A phone with rows already, so no listing answers for the object: only its HEAD can, and every try of it fails.
+        engine(rig.target(contents = null)).run(listOf(phone.add(9, size = 60)))
+        rig.server.inject(times = 1000, fault = Fault.Status(500, "InternalError")) { it.method == "HEAD" && it.key == "o/$idA" }
+        val b = twin(2, a)
+        val r = engine(skipping()).run(listOf(b))
+        assertEquals(BackupEnd.Complete, r.end)
+        assertTrue("its object was asked for", rig.server.requests("HEAD", "o/$idA").isNotEmpty())
+        assertEquals(0, r.duplicates)
+        assertEquals(1, r.copied)
+        assertEquals("o/" + rig.idOf(b), pathOf(b))
+    }
+
+    @Test
+    fun aListingThatHasTheObjectShortIsNoMatch() {
+        val a = phone.add(1, size = 2500)
+        engine(skipping(), MemoryLedger()).run(listOf(a))
+        val idA = rig.idOf(a)
+        // Cut after the last check, which is not due again. A phone with no rows lists the objects: the listing has it, short.
+        val st = rig.server.objects.getValue("o/$idA")
+        rig.server.objects["o/$idA"] = FakeS3Server.Stored(st.bytes.copyOf(st.bytes.size - 16), st.meta)
+        val b = twin(2, a)
+        val heads = rig.server.requests("HEAD", "o/$idA").size
+        val r = engine(skipping()).run(listOf(b))
+        assertEquals(0, r.duplicates)
+        assertEquals(1, r.copied)
+        assertEquals("the listing answered for it: no HEAD", heads, rig.server.requests("HEAD", "o/$idA").size)
+    }
+
+    @Test
+    fun aTwinIsVouchedForOnlyByAnObjectWhoseLengthItsCommitChecked() {
+        val a = phone.add(1, size = 2700)
+        val b = twin(2, a)
+        val twinObjects = setOf("o/" + rig.idOf(a), "o/" + rig.idOf(b))
+        val first = AtomicReference<String>()
+        // The first twin's PUT is taken, but every look at it after gives a cut object (a provider that lost its tail): it fails, and the other
+        // goes itself.
+        rig.server.onRequest = { s ->
+            if (s.method == "PUT" && s.key in twinObjects) first.compareAndSet(null, s.key)
+            if (s.method == "HEAD" && s.key == first.get()) {
+                rig.server.objects[s.key]?.let { st -> rig.server.objects[s.key] = FakeS3Server.Stored(st.bytes.copyOf(st.bytes.size - 16), st.meta) }
+            }
+        }
+        val r = engine(skipping(uploads = 2)).run(listOf(a, b))
+        assertEquals(1, r.failed)
+        assertEquals(1, r.copied)
+        assertEquals("not held by the object that failed its check", 0, r.duplicates)
+        val done = listOf(a, b).single { it.key in rows() }
+        assertEquals("o/" + rig.idOf(done), pathOf(done))
+        assertTrue("o/" + rig.idOf(done) != first.get())
+    }
+
+    @Test
+    fun theVaultHoldDuringAHashEndsItAtTheNextReadAndRecordsNothing() {
+        val big = phone.add(1, size = 3 * 1024 * 1024)
+        engine(skipping(), MemoryLedger()).run(listOf(big))
+        // The bucket holds its bytes, so a whole hash would find them; the Vault import opens at the first read.
+        val copy = twin(2, big)
+        val held = AtomicBoolean(false)
+        val reader = Watched(phone) { held.set(true) }
+        val r = engine(skipping(), reader = reader).run(listOf(copy), BackupControl(hold = { held.get() }))
+        assertEquals(BackupEnd.VaultImportOpen, r.end)
+        assertEquals("stopped after its first 1 MiB", 1, reader.reads.get())
+        assertEquals(1, reader.closed.get())
+        assertTrue("no row written during the hold", rows().isEmpty())
+    }
+
+    @Test
     fun aFileEditedWhileItWaitsForItsTwinIsNeverRecordedOnTheOldHashAndIsHashedAgainNextRun() {
         val a = phone.add(1, size = 4000)
         val b = twin(2, a)
