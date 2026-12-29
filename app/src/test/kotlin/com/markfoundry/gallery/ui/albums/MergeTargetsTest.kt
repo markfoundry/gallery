@@ -65,6 +65,14 @@ class MergeTargetsTest {
     }
 
     @Test
+    fun thePickerRowsGiveTheCountTheFoldersPathAndSayWhenAnAlbumIsHidden() {
+        assertEquals("2 items", AlbumText.mergeRow(mine("goa"), hidden = false))
+        assertEquals("Hidden, 1 item", AlbumText.mergeRow(mine("family"), hidden = true))
+        assertEquals("Pictures/Trips, 1", AlbumText.mergeRow(folder("Pictures/Trips/"), hidden = false))
+        assertEquals("Hidden, Pictures/Trips, 1", AlbumText.mergeRow(folder("Pictures/Trips/"), hidden = true))
+    }
+
+    @Test
     fun theConfirmCountsPhotosAndVideosAndSaysWhatHappens() {
         assertEquals("Merge 1 photo and 1 video from Goa into Family?", AlbumText.mergeTitle(listOf(camera, trip), "Goa", "Family"))
         assertEquals("Merge 2 photos from Camera into Trips?", AlbumText.mergeTitle(listOf(camera, shot), "Camera", "Trips"))

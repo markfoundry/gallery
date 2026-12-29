@@ -162,6 +162,12 @@ object AlbumText {
     /** The options sheet's entry and the picker's title (b46). */
     const val MERGE = "Merge into another album"
 
+    /** A row of the merge picker under the name: "Hidden, " when it is, then the count; a folder also gives its path first. */
+    fun mergeRow(album: Album, hidden: Boolean): String {
+        val what = if (album.virtual) items(album.count) else "${album.path.trimEnd('/')}, ${SizeFormat.count(album.count)}"
+        return if (hidden) "Hidden, $what" else what
+    }
+
     /** "24 photos and 3 videos", "1 photo", "3 videos": the merge confirm's counts. */
     fun photosAndVideos(photos: Int, videos: Int): String {
         fun n(count: Int, one: String) = "${SizeFormat.count(count)} $one${if (count == 1) "" else "s"}"
