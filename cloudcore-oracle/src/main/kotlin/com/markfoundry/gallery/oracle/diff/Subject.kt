@@ -16,7 +16,7 @@ class Unsupported(why: String) : Exception(why)
 class Opened(val meta: ByteArray?, val plain: ByteArray)
 
 /** One object to seal. [ikm] is M, the code's 16 bytes for the key object, or a link's S for a manifest; [writes] how the content is pushed. */
-class SealCase(val kind: Int, val ikm: ByteArray, val id: ByteArray, val plain: ByteArray, val meta: ByteArray?, val salt: ByteArray, val writes: IntArray, val label: String)
+class SealCase(val kind: Int, val ikm: ByteArray, val id: ByteArray, val plain: ByteArray, val meta: ByteArray?, val salt: ByteArray, val writes: IntArray, val label: String, val promised: Long = plain.size.toLong())
 
 interface Containers : Subject {
     /** [salt] null: a fresh salt (the shipped library has no other way). A subject that cannot take a given salt throws [Unsupported]. */
@@ -52,6 +52,9 @@ interface KeyMaker : Subject {
 
     /** An object's key from its header: a share item's K_o or K_t. */
     fun objectKey(ikm: ByteArray, kind: Int, id: ByteArray, header: ByteArray): ByteArray
+
+    /** A share item's K_o and K_t (null without a thumbnail) from the headers of `o/<id>` and `t/<id>`. */
+    fun itemKeys(master: ByteArray, id: ByteArray, original: ByteArray, thumb: ByteArray?): List<ByteArray?>
     fun repoCheck(code: ByteArray): String
 
     /** M from the key object; the oracle and the core refuse 33 bytes that do not start 0x01. */

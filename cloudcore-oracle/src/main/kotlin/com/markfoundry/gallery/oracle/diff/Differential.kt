@@ -13,6 +13,10 @@ class Report(val subject: String, val seeds: List<Long>) {
     val skipped = LinkedHashMap<String, Int>()
     val differences = ArrayList<Difference>()
 
+    /** Differences of a class already reported and waiting for a decision ([Known]), by class, with the first of each: counted, never agreement. */
+    val known = LinkedHashMap<String, Int>()
+    val knownFirst = LinkedHashMap<String, Difference>()
+
     fun count(function: String) = cases.merge(function, 1, Int::plus)
     fun skip(function: String) = skipped.merge(function, 1, Int::plus)
     val total get() = cases.values.sum()
@@ -21,6 +25,7 @@ class Report(val subject: String, val seeds: List<Long>) {
         append("$subject against the oracle, seeds ${seeds.joinToString(",")}: $total cases, ${differences.size} differences\n")
         for ((f, n) in cases) append("  $f: $n${skipped[f]?.let { ", skipped $it" } ?: ""}\n")
         for ((f, n) in skipped) if (f !in cases) append("  $f: skipped $n\n")
+        for ((k, n) in known) append("  KNOWN $k: $n, first ${knownFirst.getValue(k)}\n")
         for (d in differences.take(60)) append("  DIFF $d\n")
         if (differences.size > 60) append("  ... ${differences.size - 60} more\n")
     }
@@ -64,7 +69,7 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
         return report
     }
 
-    private fun compare(report: Report, function: String, seed: Long, case: Int, input: () -> String, oracle: Outcome, got: Outcome) {
+    private fun compare(report: Report, function: String, seed: Long, case: Int, input: () -> String, oracle: Outcome, got: Outcome, known: (String, String) -> String? = { _, _ -> null }) {
         if (got is Outcome.Skipped || oracle is Outcome.Skipped) {
             report.skip(function)
             return
@@ -74,7 +79,15 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
             oracle is Outcome.Refused && got is Outcome.Refused -> true
             else -> oracle == got
         }
-        if (!same) report.differences.add(Difference(function, seed, case, input(), show(oracle), show(got)))
+        if (same) return
+        val d = Difference(function, seed, case, input(), show(oracle), show(got))
+        val k = known(show(oracle), show(got))
+        if (k == null) {
+            report.differences.add(d)
+        } else {
+            report.known.merge(k, 1, Int::plus)
+            report.knownFirst.putIfAbsent(k, d)
+        }
     }
 
     private fun show(o: Outcome) = when (o) {
@@ -85,6 +98,8 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
 
     private fun digest(b: ByteArray) = java.security.MessageDigest.getInstance("SHA-256").digest(b).let(::hex)
     private fun openedText(o: Opened) = (o.meta?.let { "meta ${hex(it)} " } ?: "") + "plain ${digest(o.plain)} (${o.plain.size} bytes)"
+
+    private val drawn = HashSet<String>()
 
     private fun containers(s: Containers, g: Gen, report: Report) {
         val cases = ArrayList<SealCase>()
@@ -116,8 +131,10 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
                 subjectSealed = b
                 hex(b)
             }
-            val oracleAgain = subjectSealed?.takeIf { it.size >= CloudFormat.HEADER && !it.copyOfRange(8, 24).contentEquals(c.salt) }
-                ?.let { b -> outcome { hex(Oracle.seal(c, b.copyOfRange(8, 24))) } } ?: expected
+            val drew = subjectSealed?.takeIf { it.size >= CloudFormat.HEADER && !it.copyOfRange(8, 24).contentEquals(c.salt) }?.copyOfRange(8, 24)
+            val oracleAgain = drew?.let { salt -> outcome { hex(Oracle.seal(c, salt)) } } ?: expected
+            // A subject that draws its own salt is held to drawing a new one every time: the same salt twice reuses a key with the same counters.
+            if (drew != null) compare(report, "fresh salt never repeats", g.seed, i, input, Outcome.Value("new"), Outcome.Value(if (drawn.add(hex(drew))) "new" else "repeated ${hex(drew)}"))
             compare(report, "seal", g.seed, i, input, oracleAgain, got)
             val mine = (expected as? Outcome.Value)?.let { Oracle.seal(c, c.salt) } ?: return@forEachIndexed
             compare(report, "open what the oracle sealed", g.seed, i, input, outcome { openedText(Oracle.open(c.kind, c.ikm, c.id, mine)) }, outcome { openedText(s.open(c.kind, c.ikm, c.id, mine)) })
@@ -212,6 +229,9 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
             val oid = g.idFor(kind)
             val header = CloudFormat.header(kind, g.salt()).also { if (g.chance(0.1)) it[g.int(8)] = (it[g.int(8)].toInt() xor 4).toByte() }
             compare(report, "object key", g.seed, i, { "kind $kind header ${hex(header.copyOf(8))}" }, outcome { hex(Oracle.objectKey(m, kind, oid, header)) }, outcome { hex(s.objectKey(m, kind, oid, header)) })
+            val thumb = if (g.chance(0.3)) null else CloudFormat.header(CloudFormat.KIND_THUMB, g.salt())
+            val original = CloudFormat.header(CloudFormat.KIND_ORIGINAL, g.salt())
+            compare(report, "item keys", g.seed, i, { "thumb ${thumb != null}" }, outcome { Oracle.itemKeys(m, id, original, thumb).joinToString { it?.let(::hex) ?: "none" } }, outcome { s.itemKeys(m, id, original, thumb).joinToString { it?.let(::hex) ?: "none" } })
             val code = g.bytes(16)
             compare(report, "repo check", g.seed, i, { "code" }, outcome { Oracle.repoCheck(code) }, outcome { s.repoCheck(code) })
             if (i % 4 == 0) {
@@ -223,7 +243,8 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
                     else -> byteArrayOf(1) + g.bytes(32)
                 }
                 val k = Oracle.seal(SealCase(4, code, ByteArray(32), plain, null, g.salt(), intArrayOf(plain.size), ""), null)
-                compare(report, "key object", g.seed, i, { "key object of ${plain.size} bytes, version ${plain[0]}, zero M ${plain.drop(1).all { it == 0.toByte() }}" }, outcome { hex(Oracle.openKeyObject(code, k)) }, outcome { hex(s.openKeyObject(code, k)) })
+                val zeroM = plain.size == 33 && plain.drop(1).all { it == 0.toByte() }
+                compare(report, "key object", g.seed, i, { "key object of ${plain.size} bytes, version ${plain[0]}, zero M $zeroM" }, outcome { hex(Oracle.openKeyObject(code, k)) }, outcome { hex(s.openKeyObject(code, k)) }) { o, t -> Known.keyObject(zeroM, o, t) }
             }
         }
     }
@@ -236,7 +257,7 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
             val text = Oracle.format(code)
             compare(report, "code format", g.seed, i, { "code" }, Outcome.Value(text), outcome { s.format(code) })
             val typed = g.typedCode(text, recovery(g.bytes(16)).text)
-            compare(report, "code parse", g.seed, i, { "typed ${escape(typed)}" }, outcome { Oracle.parse(typed) }, outcome { s.parse(typed) })
+            compare(report, "code parse", g.seed, i, { "typed ${escape(typed)}" }, outcome { Oracle.parse(typed) }, outcome { s.parse(typed) }) { o, t -> Known.code(typed, o, t) }
         }
     }
 
@@ -245,13 +266,13 @@ class Differential(private val subject: Subject, private val seeds: List<Long>, 
         val got = s.signAll(cases)
         cases.forEachIndexed { i, c ->
             val input = { "${c.label}: ${c.method} path ${escape(c.path)} query ${c.query.joinToString { escape(it.first) + "=" + escape(it.second) }} headers ${c.headers.joinToString { escape(it.first) + ": " + escape(it.second) }} region ${escape(c.region)} date ${c.date} payload ${c.payload.take(8)}" }
-            compare(report, "sign", g.seed, i, input, outcome { Oracle.sign(c).toString() }, outcome { got[i].getOrThrow().toString() })
+            compare(report, "sign", g.seed, i, input, outcome { Oracle.sign(c).toString() }, outcome { got[i].getOrThrow().toString() }) { _, _ -> Known.sign(c) }
         }
         val pre = g.fixedPresignCases() + (0 until perFunction / 4).map { g.presignCase(it) }
         val gotPre = s.presignAll(pre)
         pre.forEachIndexed { i, c ->
             val input = { "${c.label}: host ${escape(c.host)} path ${escape(c.path)} region ${escape(c.region)} date ${c.date} expires ${c.expires}" }
-            compare(report, "presign", g.seed, i, input, outcome { Oracle.presign(c).toString() }, outcome { gotPre[i].getOrThrow().toString() })
+            compare(report, "presign", g.seed, i, input, outcome { Oracle.presign(c).toString() }, outcome { gotPre[i].getOrThrow().toString() }) { o, t -> Known.presign(c, o, t) }
         }
     }
 }

@@ -41,6 +41,7 @@ class GcbHost(private val gcb: File, private val work: File, private val text: (
     }
 
     override fun seal(c: SealCase, salt: ByteArray?): ByteArray {
+        if (c.promised != c.plain.size.toLong()) throw Unsupported("the host promises the length of its input")
         val (input, output) = files()
         try {
             input.writeBytes(c.plain)

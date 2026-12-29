@@ -135,7 +135,9 @@ class Gen(val seed: Long) {
         val id = idFor(kind)
         val plain = if (kind == CloudFormat.KIND_KEY && size == 33) byteArrayOf(1) + bytes(32) else bytes(size)
         val meta = if (kind != CloudFormat.KIND_ORIGINAL) null else if (chance(0.7)) entryBlock(id, size) else freeMeta()
-        return SealCase(kind, ikmFor(kind), id, plain, meta, salt(), writes(size, chunk), "kind $kind size $size meta ${meta?.size}")
+        // Now and then a promised length one off: every sealer must refuse to finish it.
+        val promised = size.toLong() + if (chance(0.05)) (if (size > 0 && chance(0.5)) -1 else 1) else 0
+        return SealCase(kind, ikmFor(kind), id, plain, meta, salt(), writes(size, chunk), "kind $kind size $size meta ${meta?.size} promised $promised", promised)
     }
 
     // ---- SigV4 ----

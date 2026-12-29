@@ -32,7 +32,7 @@ object Oracle : Containers, MetaBlocks, Ranges, KeyMaker, Codes, Signer {
         val block = if (c.kind == CloudFormat.KIND_ORIGINAL) CloudFormat.sealMeta(c.ikm, c.id, fresh.header, c.meta ?: throw IllegalArgumentException("an original has a block")) else null
         if (c.kind != CloudFormat.KIND_ORIGINAL && c.meta != null) throw IllegalArgumentException("only an original has a block")
         val out = ByteArrayOutputStream()
-        val s = SealingOutputStream(out, fresh.key, fresh.header, c.id, block, CloudFormat.chunkSize(c.kind), c.plain.size.toLong())
+        val s = SealingOutputStream(out, fresh.key, fresh.header, c.id, block, CloudFormat.chunkSize(c.kind), c.promised)
         var at = 0
         for (w in c.writes) {
             s.write(c.plain, at, w)
@@ -126,6 +126,9 @@ object Oracle : Containers, MetaBlocks, Ranges, KeyMaker, Codes, Signer {
     /** ShareHeaders.keys: CloudKeys.objectKey with the salt the item's header holds (after the header is checked, as CloudChunks.parse does). */
     override fun objectKey(ikm: ByteArray, kind: Int, id: ByteArray, header: ByteArray): ByteArray =
         CloudFormat.objectKey(ikm, kind, id, CloudFormat.parseHeader(header, kind))
+
+    override fun itemKeys(master: ByteArray, id: ByteArray, original: ByteArray, thumb: ByteArray?): List<ByteArray?> =
+        listOf(objectKey(master, CloudFormat.KIND_ORIGINAL, id, original), thumb?.let { objectKey(master, CloudFormat.KIND_THUMB, id, it) })
 
     override fun repoCheck(code: ByteArray) = CloudRepo.check(codeOf(code))
 
