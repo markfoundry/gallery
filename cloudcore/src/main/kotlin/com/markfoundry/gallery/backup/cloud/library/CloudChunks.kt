@@ -11,8 +11,6 @@ import com.markfoundry.gallery.backup.cloud.SealedBucketInternal
 import com.markfoundry.gallery.backup.cloud.Utf8
 import com.markfoundry.gallery.backup.cloud.contentRangeIs
 import java.io.IOException
-import java.security.GeneralSecurityException
-import javax.crypto.Cipher
 
 /** Bytes `[from, toInclusive]` of one object, as one ranged GET answered them ([BucketReads.getRanged], or a test's own maker). */
 @SealedBucketInternal
@@ -151,14 +149,12 @@ object CloudChunks {
         require(first in 0 until obj.chunkCount && count >= 1) { "no such chunks" }
         val kind = CloudFormat.KIND_ORIGINAL
         val last = minOf(obj.chunkCount - 1, first + count - 1)
-        val key = reader.withKeys { it.objectKey(kind, obj.id, obj.salt) }
-        val aad = CloudFormat.aad(obj.header, obj.id)
         val plain = ByteArray(CHUNK)
         try {
             var i = first
             while (i <= last) {
                 if (store != null) {
-                    val n = kept(key, aad, obj, i, store, plain)
+                    val n = kept(reader, obj, i, store, plain)
                     if (n >= 0) {
                         sink(i, plain, n)
                         i++
@@ -176,7 +172,7 @@ object CloudChunks {
                     val start = CloudFormat.chunkStart(kind, j)
                     val at = (start - from).toInt()
                     val size = (minOf(obj.objectLength, start + CHUNK + CloudFormat.TAG) - start).toInt()
-                    val n = open(key, aad, obj, j, answer.bytes, at, size, plain)
+                    val n = open(reader, obj, j, answer.bytes, at, size, plain)
                     if (n < 0) throw if (store != null && obj.keptHead) HeadMayBeOld("a fetched chunk does not open under the kept head") else ChunkRefused(OpenWhy.DAMAGED, "a chunk does not open")
                     store?.putChunk(obj.idHex, j, answer.bytes, at, size)
                     sink(j, plain, n)
@@ -184,7 +180,6 @@ object CloudChunks {
                 i = end + 1
             }
         } finally {
-            key.fill(0)
             plain.fill(0)
         }
     }
@@ -196,15 +191,13 @@ object CloudChunks {
     fun fromStore(reader: CloudReader, obj: ChunkedObject, index: Long, store: SealedStore, sink: (index: Long, plain: ByteArray, length: Int) -> Unit): Boolean {
         require(index in 0 until obj.chunkCount) { "no such chunk" }
         if (!store.has(obj.idHex, index)) return false
-        val key = reader.withKeys { it.objectKey(CloudFormat.KIND_ORIGINAL, obj.id, obj.salt) }
         val plain = ByteArray(CHUNK)
         try {
-            val n = kept(key, CloudFormat.aad(obj.header, obj.id), obj, index, store, plain)
+            val n = kept(reader, obj, index, store, plain)
             if (n < 0) return false
             sink(index, plain, n)
             return true
         } finally {
-            key.fill(0)
             plain.fill(0)
         }
     }
@@ -213,20 +206,23 @@ object CloudChunks {
      * Chunk [i] of [obj] as [store] keeps it, opened into [plain]: its length, or -1 when it is not kept or does not open (it is forgotten then, unless
      * the store keeps the object under another head by now: then it is that head's, and good).
      */
-    private fun kept(key: ByteArray, aad: ByteArray, obj: ChunkedObject, i: Long, store: SealedStore, plain: ByteArray): Int {
+    private fun kept(reader: CloudReader, obj: ChunkedObject, i: Long, store: SealedStore, plain: ByteArray): Int {
         val sealed = store.chunk(obj.idHex, i) ?: return -1
-        val n = open(key, aad, obj, i, sealed, 0, sealed.size, plain)
+        val n = open(reader, obj, i, sealed, 0, sealed.size, plain)
         if (n < 0) store.dropChunk(obj.idHex, i, obj.header)
         return n
     }
 
     /**
-     * The one way a chunk is opened, from the bucket or from the phone: its own counter [i], the last flag only on the object's last chunk, the head's
-     * header and id as associated data. The plain length, or -1 when the tag does not pass.
+     * The one way a chunk is opened, from the bucket or from the phone, by the Rust format layer with the key kept there: its own counter [i], the last
+     * flag only on the object's last chunk, the head's header and id as associated data. The plain length, or -1 when the tag does not pass.
      */
-    private fun open(key: ByteArray, aad: ByteArray, obj: ChunkedObject, i: Long, src: ByteArray, at: Int, size: Int, plain: ByteArray): Int = try {
-        CloudFormat.gcm(Cipher.DECRYPT_MODE, key, CloudFormat.nonce(i, i == obj.chunkCount - 1), aad).doFinal(src, at, size, plain, 0)
-    } catch (e: GeneralSecurityException) {
+    private fun open(reader: CloudReader, obj: ChunkedObject, i: Long, src: ByteArray, at: Int, size: Int, plain: ByteArray): Int = try {
+        val body = reader.withKeys { it.openChunk(CloudFormat.KIND_ORIGINAL, obj.id, obj.header, obj.size, i, src.copyOfRange(at, at + size)) }
+        body.copyInto(plain)
+        body.fill(0)
+        body.size
+    } catch (e: CloudCryptoException) {
         -1
     }
 

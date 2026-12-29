@@ -131,7 +131,7 @@ class CloudReaderChecksTest {
         val at = String(json, Charsets.UTF_8).indexOf("\"n\":\"") + 5
         val broken = json.copyOf().also { it[at] = 0xFF.toByte() }
         val header = whole.copyOf(CloudFormat.HEADER)
-        val block = CloudFormat.sealMeta(rig.master, CloudKeys.fromHex(id)!!, header, broken)
+        val block = JcaKit.sealMeta(rig.master, CloudKeys.fromHex(id)!!, header, broken)
         assertEquals(CloudFormat.META_BLOCK, block.size)
         val crafted = whole.copyOf().also { block.copyInto(it, CloudFormat.HEADER) }
         rig.server.objects[key] = Stored(crafted, emptyMap())

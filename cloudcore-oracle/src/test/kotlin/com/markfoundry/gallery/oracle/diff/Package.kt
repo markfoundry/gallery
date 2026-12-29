@@ -5,6 +5,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRepo
 import com.markfoundry.gallery.backup.cloud.CloudSeal
+import com.markfoundry.gallery.backup.cloud.SealingOutputStream
 import com.markfoundry.gallery.backup.cloud.hkdfSha256
 import com.markfoundry.gallery.net.BucketCredentials
 import com.markfoundry.gallery.net.SigV4
@@ -12,10 +13,8 @@ import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 
 /**
- * The package's own classes (:cloudcore) as the subject: today the JCA code itself (so this run proves the harness against a second copy),
- * after the swap the Kotlin wrappers over Rust, which is the bridge the plan worries about. Only what a host or the engines call is used. The
- * streamed seal of an original is found by reflection, so this file survives the swap: `SealingOutputStream.fresh(out, master, kind, id,
- * metaJson, expected)` when K1 has made it, else today's `CloudFormat.fresh` + `sealMeta` + the constructor.
+ * The package's own classes (:cloudcore) as the subject: the Kotlin wrappers over Rust, which is the bridge the plan worries about. Only what a
+ * host or the engines call is used. The streamed seal is `SealingOutputStream.fresh(out, master, kind, id, metaJson, expected)`, the one way the package seals a stream.
  */
 object Package : Containers, MetaBlocks, KeyMaker, Codes, Signer {
     override val name = "package (:cloudcore)"
@@ -34,27 +33,14 @@ object Package : Containers, MetaBlocks, KeyMaker, Codes, Signer {
                 stream.write(c.plain, at, w)
                 at += w
             }
-            stream.javaClass.getMethod("finishStream").invoke(stream)
-        } catch (e: java.lang.reflect.InvocationTargetException) {
-            throw e.cause ?: e
+            stream.finishStream()
         } finally {
             stream.close()
         }
         return out.toByteArray()
     }
 
-    private fun streamFor(out: OutputStream, c: SealCase): OutputStream {
-        val type = Class.forName("com.markfoundry.gallery.backup.cloud.SealingOutputStream")
-        val companion = type.declaredFields.firstOrNull { it.name == "Companion" }?.let { it.isAccessible = true; it.get(null) }
-        val fresh = companion?.javaClass?.methods?.firstOrNull { it.name == "fresh" && it.parameterCount == 6 }
-        if (fresh != null) return fresh.invoke(companion, out, c.ikm, c.kind, c.id, c.meta, c.promised) as OutputStream
-        val made = CloudFormat::class.java.getMethod("fresh", ByteArray::class.java, Int::class.java, ByteArray::class.java).invoke(CloudFormat, c.ikm, c.kind, c.id)
-        val header = made.javaClass.getMethod("getHeader").invoke(made) as ByteArray
-        val key = made.javaClass.getMethod("getKey").invoke(made) as ByteArray
-        val block = CloudFormat.sealMeta(c.ikm, c.id, header, c.meta ?: throw IllegalArgumentException("an original has a block"))
-        return type.getConstructor(OutputStream::class.java, ByteArray::class.java, ByteArray::class.java, ByteArray::class.java, ByteArray::class.java, Int::class.java, java.lang.Long::class.java)
-            .newInstance(out, key, header, c.id, block, CloudFormat.chunkSize(c.kind), c.promised) as OutputStream
-    }
+    private fun streamFor(out: OutputStream, c: SealCase): SealingOutputStream = SealingOutputStream.fresh(out, c.ikm, c.kind, c.id, c.meta, c.promised)
 
     /** An original as the oracle reads it (block, entry, length) but through the package; small kinds through CloudSeal. */
     override fun open(kind: Int, ikm: ByteArray, id: ByteArray, sealed: ByteArray): Opened {

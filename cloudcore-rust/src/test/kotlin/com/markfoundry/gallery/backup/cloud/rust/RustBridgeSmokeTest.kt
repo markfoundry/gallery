@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup.cloud.rust
 
-import com.markfoundry.sealedbucket.ffi.FfiException
 import java.io.File
 import java.security.MessageDigest
 import org.json.JSONObject
@@ -67,7 +66,8 @@ class RustBridgeSmokeTest {
         try {
             RustFormat.openObject(m, KIND_THUMB, thumbId, changed)
             fail("a changed byte opened")
-        } catch (_: FfiException.Tag) {
+        } catch (e: FormatRefusal) {
+            assertEquals(FormatRefusal.Why.TAG, e.why)
         }
     }
 
@@ -80,7 +80,7 @@ class RustBridgeSmokeTest {
             try {
                 RustFormat.openObject(m, kind, id, sealed)
                 fail("opened as kind $kind of another id")
-            } catch (_: FfiException) {
+            } catch (_: FormatRefusal) {
             }
         }
     }
@@ -98,7 +98,8 @@ class RustBridgeSmokeTest {
         try {
             RustFormat.deriveKey(m, KIND_SEGMENT, thumbId, header)
             fail("a key of the wrong kind was derived")
-        } catch (_: FfiException.Damaged) {
+        } catch (e: FormatRefusal) {
+            assertEquals(FormatRefusal.Why.DAMAGED, e.why)
         }
     }
 

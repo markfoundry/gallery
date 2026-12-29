@@ -4,7 +4,7 @@ import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudKeys
 import com.markfoundry.gallery.backup.cloud.CloudRig
 import com.markfoundry.gallery.backup.cloud.CoreKit
-import com.markfoundry.gallery.backup.cloud.OpeningInputStream
+import com.markfoundry.gallery.backup.cloud.JcaKit
 import com.markfoundry.gallery.backup.cloud.S3Error
 import com.markfoundry.gallery.backup.cloud.hkdfSha256
 import com.markfoundry.gallery.net.FakeS3Server
@@ -51,8 +51,8 @@ class ShareHeadersTest {
         assertArrayEquals(hkdfSha256(rig.master, salts.original, "gcb1/obj".toByteArray() + byteArrayOf(1) + id, 32), k.original)
         assertArrayEquals(hkdfSha256(rig.master, salts.thumb!!, "gcb1/obj".toByteArray() + byteArrayOf(2) + id, 32), k.thumb)
         val start = CloudFormat.dataStart(CloudFormat.KIND_ORIGINAL)
-        assertArrayEquals(item.plain, OpeningInputStream(ByteArrayInputStream(o, start, o.size - start), k.original.copyOf(), o.copyOf(24), id, 1 shl 20).readBytes())
-        assertArrayEquals(item.thumb, OpeningInputStream(ByteArrayInputStream(t, 24, t.size - 24), k.thumb!!.copyOf(), t.copyOf(24), id, 1 shl 16).readBytes())
+        assertArrayEquals(item.plain, JcaKit.Opening(ByteArrayInputStream(o, start, o.size - start), k.original.copyOf(), o.copyOf(24), id, 1 shl 20).readBytes())
+        assertArrayEquals(item.thumb, JcaKit.Opening(ByteArrayInputStream(t, 24, t.size - 24), k.thumb!!.copyOf(), t.copyOf(24), id, 1 shl 16).readBytes())
         for (other in listOf(rig.master, CoreKit.metaKey(rig.master, 1, id, salts.original), k.thumb)) assertFalse("K_o is no other key", other.contentEquals(k.original))
         k.wipe()
         assertFalse(k.original.any { it != 0.toByte() } || k.thumb!!.any { it != 0.toByte() })

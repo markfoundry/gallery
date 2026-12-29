@@ -45,12 +45,10 @@ object HarnessKit {
         return { sourceKey, size, modifiedMs -> CloudKeys.hex(keys.id(sourceKey, size, modifiedMs)) }
     }
 
-    /** The original of [entry] sealed as a run seals it ([CloudFormat.fresh], its metadata block, [SealingOutputStream]), written to [out]. */
+    /** The original of [entry] sealed as a run seals it ([SealingOutputStream.fresh] with its metadata line), written to [out]. */
     fun sealOriginal(out: OutputStream, master: ByteArray, entry: CloudEntry, plain: ByteArray) {
         val id = checkNotNull(CloudKeys.fromHex(entry.id)) { "an entry's id is hex" }
-        val fresh = CloudFormat.fresh(master, CloudFormat.KIND_ORIGINAL, id)
-        val block = CloudFormat.sealMeta(master, id, fresh.header, entry.blockJson())
-        SealingOutputStream(out, fresh.key, fresh.header, id, block, CloudFormat.chunkSize(CloudFormat.KIND_ORIGINAL), plain.size.toLong()).apply {
+        SealingOutputStream.fresh(out, master, CloudFormat.KIND_ORIGINAL, id, entry.blockJson(), plain.size.toLong()).apply {
             write(plain)
             finishStream()
         }
@@ -59,8 +57,8 @@ object HarnessKit {
     /** The id an index segment named [nameHex] is sealed under, or null for a name that is not one ([CloudIndex.segmentId]). */
     fun segmentId(nameHex: String): ByteArray? = CloudIndex.segmentId(nameHex)
 
-    /** The key of one object from the master key and the salt of its header ([CloudFormat.objectKey]). The caller wipes it. */
-    fun objectKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray = CloudFormat.objectKey(ikm, kind, id, salt)
+    /** The key of one object from the master key and the salt of its header ([JcaKit.objectKey]: the harness reads with a second implementation). The caller wipes it. */
+    fun objectKey(ikm: ByteArray, kind: Int, id: ByteArray, salt: ByteArray): ByteArray = JcaKit.objectKey(ikm, kind, id, salt)
 
     /** An original as its block describes it, for a harness that reads its own copy of a bucket ([ChunkedObject] is made by the library only). */
     fun chunkedObject(idHex: String, id: ByteArray, header: ByteArray, salt: ByteArray, size: Long, block: CloudEntry): ChunkedObject =
@@ -76,8 +74,8 @@ object HarnessKit {
     /** A whole small object (a thumbnail, a segment) sealed as the writer seals it ([CloudSeal.seal]). */
     fun seal(ikm: ByteArray, kind: Int, id: ByteArray, plain: ByteArray): ByteArray = CloudSeal.seal(ikm, kind, id, plain)
 
-    /** An original's metadata block for [json] ([CloudFormat.sealMeta]). */
-    fun sealMeta(ikm: ByteArray, id: ByteArray, header: ByteArray, json: ByteArray): ByteArray = CloudFormat.sealMeta(ikm, id, header, json)
+    /** An original's metadata block for [json] ([JcaKit.sealMeta]). */
+    fun sealMeta(ikm: ByteArray, id: ByteArray, header: ByteArray, json: ByteArray): ByteArray = JcaKit.sealMeta(ikm, id, header, json)
 
     /** The JSON of an original's metadata block, from its header and block ([CloudFormat.openMeta]). */
     fun openMeta(ikm: ByteArray, id: ByteArray, headerAndMeta: ByteArray): ByteArray = CloudFormat.openMeta(ikm, id, headerAndMeta)
@@ -85,10 +83,10 @@ object HarnessKit {
     /** [bytes] as text when they are valid UTF-8, else null ([Utf8.strict]): what the library reads a block with. */
     fun strictText(bytes: ByteArray): String? = Utf8.strict(bytes)
 
-    /** The associated data of an object's chunks ([CloudFormat.aad]). */
-    fun aad(header: ByteArray, id: ByteArray): ByteArray = CloudFormat.aad(header, id)
+    /** The associated data of an object's chunks ([JcaKit.aad]). */
+    fun aad(header: ByteArray, id: ByteArray): ByteArray = JcaKit.aad(header, id)
 
     /** Chunk [index] of an object opened with its [key] and [aad]: [size] sealed bytes of [src] from [at]; [last] for the object's last chunk. */
     fun openChunk(key: ByteArray, aad: ByteArray, index: Long, last: Boolean, src: ByteArray, at: Int, size: Int): ByteArray =
-        CloudFormat.gcm(Cipher.DECRYPT_MODE, key, CloudFormat.nonce(index, last), aad).doFinal(src, at, size)
+        JcaKit.gcm(Cipher.DECRYPT_MODE, key, JcaKit.nonce(index, last), aad).doFinal(src, at, size)
 }
