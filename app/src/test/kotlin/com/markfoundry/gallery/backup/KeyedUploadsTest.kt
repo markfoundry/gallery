@@ -19,7 +19,7 @@ import org.junit.Test
 
 /** How the run's thread decides the end of a run whose uploads run at once (docs/CLOUD_BACKUP.md 13.11), with a scripted destination and copy. */
 class KeyedUploadsTest {
-    private val phone = Phone()
+    private val phone = MemoryPhone()
 
     /** A destination that only answers what the coordinator asks of it; each test scripts [there] and the copy. */
     private class Scripted(override val uploadsAtOnce: Int, var there: (BackupSource) -> Boolean = { false }) : KeyedTarget {

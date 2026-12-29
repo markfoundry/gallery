@@ -2,7 +2,7 @@ package com.markfoundry.gallery.backup.cloud
 
 import com.markfoundry.gallery.backup.BackupEngine
 import com.markfoundry.gallery.backup.MemoryLedger
-import com.markfoundry.gallery.backup.Phone
+import com.markfoundry.gallery.backup.MemoryPhone
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.net.FakeS3Server.Stored
 import java.time.ZoneId
@@ -21,7 +21,7 @@ class CloudReaderChecksTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
-    private val phone = Phone()
+    private val phone = MemoryPhone()
     private val ledger = MemoryLedger()
     private var clock = 1_800_000_000_000L
     private val day = 24L * 3_600_000

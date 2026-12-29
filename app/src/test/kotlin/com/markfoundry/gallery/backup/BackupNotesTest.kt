@@ -47,7 +47,7 @@ class BackupNotesTest {
         }
     }
 
-    private val phone = Phone()
+    private val phone = MemoryPhone()
     private val notes = Recorder()
 
     // ---- a drive: one file at a time

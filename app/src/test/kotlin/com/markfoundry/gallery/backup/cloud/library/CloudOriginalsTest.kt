@@ -2,7 +2,7 @@ package com.markfoundry.gallery.backup.cloud.library
 
 import com.markfoundry.gallery.backup.BackupEngine
 import com.markfoundry.gallery.backup.MemoryLedger
-import com.markfoundry.gallery.backup.Phone
+import com.markfoundry.gallery.backup.MemoryPhone
 import com.markfoundry.gallery.backup.cloud.CloudCode
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudRig
@@ -110,7 +110,7 @@ class CloudOriginalsTest {
 
     @Test
     fun aFileABackupRunUploadedOpensWholeWithItsProgress() {
-        val phone = Phone()
+        val phone = MemoryPhone()
         val a = phone.add(1, size = 9 * c + 3)
         BackupEngine(rig.target(), MemoryLedger(), phone, BackupArrangement.BY_DATE, ZoneId.of("UTC")) { 1_800_000_000_000L }.run(listOf(a))
         val id = rig.idOf(a)

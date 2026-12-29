@@ -3,7 +3,7 @@ package com.markfoundry.gallery.data.drive
 import com.markfoundry.gallery.backup.BackupEngine
 import com.markfoundry.gallery.backup.FileBackupTarget
 import com.markfoundry.gallery.backup.MemoryLedger
-import com.markfoundry.gallery.backup.Phone
+import com.markfoundry.gallery.backup.MemoryPhone
 import com.markfoundry.gallery.domain.BackupArrangement
 import com.markfoundry.gallery.domain.PrivateFolders
 import java.io.File
@@ -27,7 +27,7 @@ class BackupCopiesTest {
     private val tree = "$ext/tree/1234-ABCD%3A"
     private val private = "Pictures/Private/"
     private val blurred = PrivateFolders(keys = setOf(private))
-    private val phone = Phone()
+    private val phone = MemoryPhone()
     private val utc = ZoneId.of("UTC")
 
     private class Backup(val ledger: MemoryLedger, val target: FileBackupTarget, val root: File)

@@ -240,7 +240,7 @@ class MemoryLedger : BackupLedger {
  * on by every write, as MediaStore's `GENERATION_MODIFIED`). With [locationAllowed] false it gives what Android gives without photo-location access:
  * a view of the same size with the location blanked.
  */
-class Phone : SourceReader {
+class MemoryPhone : SourceReader {
     private val bytes = java.util.concurrent.ConcurrentHashMap<Long, ByteArray>()
     private val modified = java.util.concurrent.ConcurrentHashMap<Long, Long>()
     private val generations = java.util.concurrent.ConcurrentHashMap<Long, Long>()

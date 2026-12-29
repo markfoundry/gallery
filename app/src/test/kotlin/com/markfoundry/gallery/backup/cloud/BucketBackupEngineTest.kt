@@ -4,7 +4,7 @@ import com.markfoundry.gallery.backup.BackupControl
 import com.markfoundry.gallery.backup.BackupEnd
 import com.markfoundry.gallery.backup.BackupEngine
 import com.markfoundry.gallery.backup.MemoryLedger
-import com.markfoundry.gallery.backup.Phone
+import com.markfoundry.gallery.backup.MemoryPhone
 import com.markfoundry.gallery.backup.SimulatedKill
 import com.markfoundry.gallery.backup.SourceReader
 import com.markfoundry.gallery.domain.BackupArrangement
@@ -31,7 +31,7 @@ class BucketBackupEngineTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
-    private val phone = Phone()
+    private val phone = MemoryPhone()
     private val ledger = MemoryLedger()
     private var clock = 1_800_000_000_000L
     private val utc = ZoneId.of("UTC")

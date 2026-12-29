@@ -10,8 +10,8 @@ import com.markfoundry.gallery.backup.BackupProgress
 import com.markfoundry.gallery.backup.BackupResult
 import com.markfoundry.gallery.backup.KeyedTarget
 import com.markfoundry.gallery.backup.MemoryLedger
+import com.markfoundry.gallery.backup.MemoryPhone
 import com.markfoundry.gallery.backup.PauseKind
-import com.markfoundry.gallery.backup.Phone
 import com.markfoundry.gallery.backup.SimulatedKill
 import com.markfoundry.gallery.backup.SourceReader
 import com.markfoundry.gallery.backup.UploadSlots
@@ -57,9 +57,9 @@ class ParallelUploadsTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
-    private val phone = Phone()
+    private val phone = MemoryPhone()
 
-    /** The phone's files, opened from the uploads' threads ([Phone] counts its opens in a plain list). */
+    /** The phone's files, opened from the uploads' threads ([MemoryPhone] counts its opens in a plain list). */
     private val reader = SourceReader { s -> synchronized(phone) { phone.open(s) } }
     private val ledger = MemoryLedger()
     private var clock = 1_800_000_000_000L
@@ -693,7 +693,7 @@ class ParallelUploadsTest {
     fun aFileThatFailsFailsAloneAndTheRunEndsInTheWordsOfOneAtATime() {
         fun scenario(n: Int): Pair<BackupResult, Any?> = CloudRig(tmp.newFolder()).use { rig ->
             rig.writeRepo()
-            val phone = Phone()
+            val phone = MemoryPhone()
             val sources = (1L..9L).map { phone.add(it, size = 600 + it.toInt()) } + phone.add(10, size = 100).copy(sizeBytes = 600L * 1024 * 1024 * 1024)
             // The library cannot open one file now, and the bucket stores another at a length it was not sent: its HEAD says so every time.
             phone.unreadable = setOf(4L)

@@ -8,7 +8,7 @@ import com.markfoundry.gallery.backup.FileStat
 import com.markfoundry.gallery.backup.BackupMessages
 import com.markfoundry.gallery.backup.KeyedTarget
 import com.markfoundry.gallery.backup.MemoryLedger
-import com.markfoundry.gallery.backup.Phone
+import com.markfoundry.gallery.backup.MemoryPhone
 import com.markfoundry.gallery.backup.SourceReader
 import com.markfoundry.gallery.backup.cloud.library.Link
 import com.markfoundry.gallery.domain.BackupArrangement
@@ -42,7 +42,7 @@ class DuplicatesTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val rig by lazy { CloudRig(tmp.newFolder()).also { it.writeRepo() } }
-    private val phone = Phone()
+    private val phone = MemoryPhone()
     private val ledger = MemoryLedger()
     private var clock = 1_800_000_000_000L
     private val day = 24L * 3_600_000
@@ -671,7 +671,7 @@ class DuplicatesTest {
     }
 
     /** Reads [phone], counting opens, reads and closes, and calling [onRead] at each read. */
-    private class Watched(private val phone: Phone, private val onRead: () -> Unit) : SourceReader {
+    private class Watched(private val phone: MemoryPhone, private val onRead: () -> Unit) : SourceReader {
         val opened = AtomicInteger()
         val closed = AtomicInteger()
         val reads = AtomicInteger()

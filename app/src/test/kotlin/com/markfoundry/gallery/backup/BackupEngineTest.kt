@@ -22,7 +22,7 @@ import org.junit.rules.TemporaryFolder
 class BackupEngineTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private val phone = Phone()
+    private val phone = MemoryPhone()
     private val ledger = MemoryLedger()
     private val utc = ZoneId.of("UTC")
     private var clock = 1_800_000_000_000L

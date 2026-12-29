@@ -33,7 +33,7 @@ import org.junit.rules.TemporaryFolder
 class BackupPassTest {
     @get:Rule val tmp = TemporaryFolder()
 
-    private val phone = Phone()
+    private val phone = MemoryPhone()
     private val ledger = MemoryLedger()
     private var clock = 1_800_000_000_000L
     private val hub = ScanStatusHub(null as SavedPause?, { }, { 0L })
