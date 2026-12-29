@@ -4,6 +4,8 @@ import com.markfoundry.gallery.backup.cloud.CloudCryptoException
 import com.markfoundry.gallery.backup.cloud.CloudFormat
 import com.markfoundry.gallery.backup.cloud.CloudSeal
 import com.markfoundry.gallery.backup.cloud.hkdfSha256
+import com.markfoundry.gallery.oracle.backup.cloud.CloudFormat as OracleFormat
+import com.markfoundry.gallery.oracle.backup.cloud.SealedBucketInternal as OracleInternal
 import java.io.ByteArrayOutputStream
 import java.util.Random
 import javax.crypto.Cipher
@@ -33,8 +35,10 @@ class ShareSealTest {
 
     /**
      * An object sealed by hand: [header] as given (any kind, exponent or reserved bytes), the key of **kind 5** for [id] (what a reader that skipped the header
-     * check would derive), and the chunks of [plain] in 64 KiB with the flags [lastFlags] says (by default only the last one is the last).
+     * check would derive), and the chunks of [plain] in 64 KiB with the flags [lastFlags] says (by default only the last one is the last). The cipher is
+     * the oracle's (the old JCA code), so the Rust-backed [ShareSeal] opens what another implementation wrote.
      */
+    @OptIn(OracleInternal::class)
     private fun handMade(header: ByteArray, plain: ByteArray, lastFlags: (Int, Int) -> Boolean = { i, n -> i == n - 1 }): ByteArray {
         val salt = header.copyOfRange(8, 24)
         val id32 = id.id32()
@@ -44,7 +48,7 @@ class ShareSealTest {
         val out = ByteArrayOutputStream().also { it.write(header) }
         for (i in 0 until n) {
             val part = plain.copyOfRange(i * chunk, minOf(plain.size, (i + 1) * chunk))
-            out.write(CloudFormat.gcm(Cipher.ENCRYPT_MODE, key, CloudFormat.nonce(i.toLong(), lastFlags(i, n)), aad).doFinal(part))
+            out.write(OracleFormat.gcm(Cipher.ENCRYPT_MODE, key, OracleFormat.nonce(i.toLong(), lastFlags(i, n)), aad).doFinal(part))
         }
         return out.toByteArray()
     }
