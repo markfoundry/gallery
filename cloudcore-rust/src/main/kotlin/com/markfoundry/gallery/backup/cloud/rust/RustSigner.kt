@@ -1,6 +1,5 @@
 package com.markfoundry.gallery.backup.cloud.rust
 
-import com.markfoundry.sealedbucket.ffi.FfiException
 import com.markfoundry.sealedbucket.ffi.Field
 import com.markfoundry.sealedbucket.ffi.HttpRequest
 import com.markfoundry.sealedbucket.ffi.presignUrl
@@ -9,7 +8,8 @@ import com.markfoundry.sealedbucket.ffi.signRequestAt
 /**
  * SigV4 for S3 through the Rust core, in plain Kotlin types: the header form and the presigned address, at a date the caller gives as
  * `yyyyMMddTHHmmssZ`. Every text crosses as the UTF-8 Kotlin makes of it ([utf8]): UniFFI refuses a lone surrogate, which Kotlin signs as
- * `?`, so the signature is made over the same bytes as before. A request the core refuses is an [IllegalArgumentException].
+ * `?`, so the signature is made over the same bytes as before. A request the core refuses is an [IllegalArgumentException]; every call passes
+ * [RustFormat]'s gate (self-test, [FormatUnavailable]).
  */
 object RustSigner {
     /** The fields to add, in the order `x-amz-date`, `x-amz-content-sha256`, `Authorization`; the signed header names; the signature. */
@@ -45,9 +45,9 @@ object RustSigner {
     /** [s] as `toByteArray(UTF_8)` reads it: the same text, unless it holds a lone surrogate, which becomes `?`. */
     private fun utf8(s: String): String = String(s.toByteArray(Charsets.UTF_8), Charsets.UTF_8)
 
-    private inline fun <T> refusedAsArgument(f: () -> T): T = try {
-        f()
-    } catch (e: FfiException.Refused) {
-        throw IllegalArgumentException(e.message, e)
+    private fun <T> refusedAsArgument(f: () -> T): T = try {
+        RustFormat.call(f)
+    } catch (e: FormatRefusal) {
+        throw if (e.why == FormatRefusal.Why.REFUSED) IllegalArgumentException(e.message, e) else e
     }
 }
