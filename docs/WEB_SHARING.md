@@ -92,7 +92,7 @@ A share therefore reveals exactly the keys of the items chosen, with no re-encry
 - tier 1: `https://<viewer>/#1.<base64url S>.<shareId>.<base64url of the presigned URL of s/<shareId>>`
 - tier 2: `https://<viewer>/#2.<base64url S>.<shareId>`
 
-The viewer checks that a tier 1 URL is https, that its **host, bucket and folder are the ones in the viewer's own `viewer-config.json`** (written by the deploy; a link for any other bucket is refused, because anyone can seal a manifest in their own bucket and send a link to this viewer), that its path ends with `s/<shareId>`, and that every item URL is `<prefix>o/<id>` or `<prefix>t/<id>` of that item's own id. Item types (`m`) are limited to the image and video types the app writes (JPEG, PNG, WebP, HEIC, HEIF, AVIF, GIF, MP4, QuickTime, WebM, Matroska, 3GPP); anything else is offered as a download only. **Anyone with the whole link can open the shared items** (and forward it): the
+The viewer checks that a tier 1 URL is https, that its **host, bucket and folder prefix are the ones in the viewer's own `viewer-config.json`** (the keys `host`, `bucket` and `prefix`) (written by the deploy; a link for any other bucket is refused, because anyone can seal a manifest in their own bucket and send a link to this viewer), that its path ends with `s/<shareId>`, and that every item URL is `<prefix>o/<id>` or `<prefix>t/<id>` of that item's own id. Item types (`m`) are limited to the image and video types the app writes (JPEG, PNG, WebP, HEIC, HEIF, AVIF, GIF, MP4, QuickTime, WebM, Matroska, 3GPP); anything else is offered as a download only. **Anyone with the whole link can open the shared items** (and forward it): the
 sheet and the links page say so. A link in a browser's history or sync carries its keys, as with every system of this kind; a viewer page sets `Referrer-Policy: no-referrer`.
 
 ## 4. Presigned URLs, expiry and the bucket's limits
@@ -112,7 +112,7 @@ sheet and the links page say so. A link in a browser's history or sync carries i
 
 ## 5. The viewer
 
-**Files** (`web/viewer/`): `index.html` (share), `library.html`, `viewer-config.json` (host, bucket and folder of the owner's bucket, written by the deploy), `sw.js`, `app/` (screens), `lib/` (the reader, no DOM, runs in Node tests and in the page), `assets/` (one stylesheet,
+**Files** (`web/viewer/`): `index.html` (share), `library.html`, `viewer-config.json` (`host`, `bucket` and `prefix` of the owner's bucket, written by the deploy), `sw.js`, `app/` (screens), `lib/` (the reader, no DOM, runs in Node tests and in the page), `assets/` (one stylesheet,
 icons, the Persimmon `#CC4A1E` accent, light and dark by `prefers-color-scheme`). No third-party script, font, stylesheet or image, no analytics, no `eval`, no `innerHTML`.
 
 **Share mode** (`/`): read the fragment; tier 1: fetch the manifest URL; tier 2: `GET /api/shares/<id>` then the manifest URL it returns. Open kind 5 with `S`. Show a grid of the thumbnails
