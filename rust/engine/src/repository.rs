@@ -240,9 +240,8 @@ impl Repository {
     pub fn forget_local(&self, phone: Arc<dyn PhoneSide>) {
         let keep = &*self.host.keep;
         delete_tree(keep, files::LIBRARY);
-        // The queue's hidden rows go first through `phone` once S5's forget_queue lands; until then only the file goes.
-        let _ = &phone;
-        if keep.delete(files::RESTORE_QUEUE.to_owned()).is_err() {
+        // The queue's hidden rows go first (through `phone`, which deletes only a hidden row of the host's own), then the file.
+        if crate::restore::job::forget_queue(self.host.keep.clone(), &*phone).is_err() {
             self.host.log.w(TAG.to_owned(), "forgetLocal: the restore queue could not be removed".to_owned());
         }
         crate::setup::caches::LibraryCaches::new(self.host.clone()).forget();

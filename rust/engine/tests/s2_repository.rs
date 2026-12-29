@@ -6,9 +6,10 @@ mod common;
 use gcb_engine::bucket::gateway::AccessKeys;
 use gcb_engine::destination::Destination;
 use gcb_engine::error::CloudWhy;
-use gcb_engine::entry::CloudEntry;
-use gcb_engine::ports::{BackupSource, PhoneRow, PhoneSide, Places, PortError, PublishedRow, RowState, SecretWrap, Store, View};
+use gcb_engine::entry::Fingerprint;
+use gcb_engine::ports::{BackupSource, PhoneRow, PhoneSide, Places, PortError, SecretWrap, Store, View};
 use gcb_engine::repository::{Repository, files, prefix_clashes};
+use gcb_engine::restore::queue::{RestoreQueueFile, Step};
 use gcb_engine::setup::code::CloudCode;
 use gcb_engine::setup::secrets::CloudSecrets;
 use gcb_engine::testkit::{MemBucket, Rig, Spot};
@@ -80,7 +81,21 @@ fn every_local_name_is_the_string_a_phone_already_holds() {
     seen.sort();
     seen.dedup();
     assert_eq!(seen.len(), names.len(), "no two share a name");
-    assert_eq!(gcb_engine::setup::secrets::FILE, files::SECRETS);
+    // The streams that write these files name them the same, or Stop using leaves a stale one behind.
+    let written_by_streams = [
+        (gcb_engine::setup::secrets::FILE, files::SECRETS),
+        (gcb_engine::backup::journal::FILE, files::JOURNAL),
+        (gcb_engine::backup::state::FILE, files::STATE),
+        (gcb_engine::library::segments::ROOT, files::LIBRARY),
+        (gcb_engine::restore::queue::FILE_NAME, files::RESTORE_QUEUE),
+        (gcb_engine::share::list::FILE, files::SHARES),
+        (gcb_engine::share::site::FILE, files::SHARE_SITE),
+        (gcb_engine::library::thumbs::DIR, files::THUMBS),
+        (gcb_engine::library::originals::OPEN_DIR, files::OPEN),
+    ];
+    for (theirs, ours) in written_by_streams {
+        assert_eq!(theirs, ours);
+    }
 }
 
 #[test]
@@ -128,10 +143,13 @@ fn a_folder_clashes_when_any_part_is_one_of_the_repositorys_names() {
     }
 }
 
-/// A phone port that only records which rows were deleted.
+/// A phone port that records which rows were deleted and, at each, whether the queue, the saved list and the journal
+/// were still there.
 #[derive(Default)]
 struct Phone {
     deleted: std::sync::Mutex<Vec<String>>,
+    keep: Option<Arc<gcb_engine::testkit::MemStore>>,
+    seen: std::sync::Mutex<Vec<[bool; 3]>>,
 }
 
 impl PhoneSide for Phone {
@@ -141,40 +159,26 @@ impl PhoneSide for Phone {
     fn reads_originals(&self) -> bool {
         true
     }
-    fn library(&self) -> Vec<BackupSource> {
-        Vec::new()
+    fn library(&self) -> Result<Vec<BackupSource>, PortError> {
+        Ok(Vec::new())
     }
-    fn same_size(&self, _size_bytes: u64) -> Vec<PhoneRow> {
-        Vec::new()
+    fn same_size(&self, _size_bytes: u64) -> Result<Vec<PhoneRow>, PortError> {
+        Ok(Vec::new())
     }
-    fn row(&self, _row: PhoneRow) -> Option<PhoneRow> {
-        None
-    }
-    fn hash(&self, _row: PhoneRow, _view: View) -> Result<Option<String>, PortError> {
+    fn row(&self, _row: PhoneRow) -> Result<Option<PhoneRow>, PortError> {
         Ok(None)
     }
-    fn free_bytes(&self) -> u64 {
-        0
-    }
-    fn create(&self, _entry: CloudEntry) -> Result<String, PortError> {
-        Err(PortError::Full)
-    }
-    fn look(&self, _uri: String) -> RowState {
-        RowState::Gone
-    }
-    fn write_at(&self, _uri: String, _offset: u64, _bytes: Vec<u8>) -> Result<(), PortError> {
-        Err(PortError::Full)
-    }
-    fn keep_date(&self, _uri: String, _time_ms: i64) -> bool {
-        false
-    }
-    fn publish(&self, _uri: String) -> Result<PublishedRow, PortError> {
+    fn hash(&self, _row: PhoneRow, _view: View) -> Result<Fingerprint, PortError> {
         Err(PortError::Gone)
     }
-    fn delete(&self, uri: String) {
+    fn delete(&self, uri: String) -> Result<(), PortError> {
         self.deleted.lock().unwrap().push(uri);
+        if let Some(k) = &self.keep {
+            let has = |name: &str| k.names().iter().any(|n| n == name || n.starts_with(&format!("{name}/")));
+            self.seen.lock().unwrap().push([has(files::RESTORE_QUEUE), has(files::LIBRARY), has(files::JOURNAL)]);
+        }
+        Ok(())
     }
-    fn sweep_untracked(&self, _tracked: Vec<String>, _waiting: Vec<CloudEntry>) {}
 }
 
 const KEEP_NAMES: [&str; 9] = [
@@ -193,16 +197,28 @@ const KEEP_NAMES: [&str; 9] = [
 fn forget_local_takes_what_the_device_keeps_for_the_destination_and_leaves_the_keys_and_the_hosts_own() {
     let (rig, repo) = kit();
     save(&rig, bytes_1_to_32(), &place().target_id());
-    for n in KEEP_NAMES {
-        rig.keep.replace(n.to_owned(), vec![7; 3]).unwrap();
+    for n in KEEP_NAMES.iter().filter(|n| **n != files::RESTORE_QUEUE) {
+        rig.keep.replace((*n).to_owned(), vec![7; 3]).unwrap();
     }
+    // A queue whose items name the hidden rows a restore made and has not published yet.
+    let q = RestoreQueueFile::new(rig.keep.clone(), Some("s".repeat(32)));
+    let ids = [(format!("{:064x}", 1), 10u64), (format!("{:064x}", 2), 10u64)];
+    let mut data = q.begin(&ids, false).unwrap().unwrap();
+    for (i, item) in data.items.iter_mut().enumerate() {
+        item.step = Step::Writing;
+        item.uri = Some(format!("content://media/{}", i + 1));
+    }
+    q.save(&data).unwrap();
+    let phone = Arc::new(Phone { keep: Some(rig.keep.clone()), ..Phone::default() });
     let cache_names = [format!("cloud-thumbs/s/{}", "a".repeat(64)), format!("cloud-open/{}/0", "b".repeat(32)), "cloud-media/s/x".to_owned()];
     for n in &cache_names {
         rig.cache.replace(n.clone(), vec![7; 3]).unwrap();
     }
     rig.keep.replace("vault/keys.json".to_owned(), vec![1]).unwrap();
     rig.cache.replace("share/x.jpg".to_owned(), vec![1]).unwrap();
-    repo.forget_local(Arc::new(Phone::default()));
+    repo.forget_local(phone.clone());
+    assert_eq!(*phone.deleted.lock().unwrap(), vec!["content://media/1", "content://media/2"], "the queue's hidden rows go first");
+    assert_eq!(*phone.seen.lock().unwrap(), vec![[true, false, true]; 2], "each with the queue still there, after the saved list, before the journal");
     let left_keep: Vec<&str> = KEEP_NAMES.iter().copied().filter(|n| rig.keep.get(n).is_some()).collect();
     assert!(left_keep.is_empty(), "{left_keep:?}");
     assert!(cache_names.iter().all(|n| rig.cache.get(n).is_none()));
