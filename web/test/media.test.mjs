@@ -31,10 +31,10 @@ const ask = (w, message) => new Promise((resolve) => {
   w.listeners.message[0]({ data: message, ports: [port2] });
 });
 
-test('a browser with no worker, one that cannot register, or one that never takes control is told so, and the page goes on without it', async () => {
+test('a browser with no worker, one that cannot register, or one that never takes control is told so, and the page goes on without it', { timeout: 15_000 }, async () => {
   Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true });
   assert.equal(await (await fresh('none')).workerReady(), false);
-  fakeWorker({ registers: false });
+  fakeWorker({ registers: false, controlled: false });
   assert.equal(await (await fresh('refused')).workerReady(), false);
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
@@ -48,7 +48,7 @@ test('a browser with no worker, one that cannot register, or one that never take
   }
 });
 
-test('a page a worker is already active for but does not control (a hard reload) asks it to claim, waits half a second, then uses the Blob way, not four seconds', async () => {
+test('a page a worker is already active for but does not control (a hard reload) asks it to claim, waits half a second, then uses the Blob way, not four seconds', { timeout: 15_000 }, async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     let w = fakeWorker({ controlled: false, active: true });
@@ -62,6 +62,14 @@ test('a page a worker is already active for but does not control (a hard reload)
     assert.equal(done, false);
     mock.timers.tick(1);
     assert.equal(await waiting, false, 'it did not claim: the Blob way at once');
+    w = fakeWorker({ controlled: false, active: true });
+    const late = await fresh('reload-late');
+    waiting = late.workerReady();
+    await settle(3);
+    mock.timers.tick(500);
+    assert.equal(await waiting, false, 'the claim did not come in time');
+    w.sw.controller = {};
+    assert.equal(await late.workerReady(), true, 'but when it comes later the next file streams');
     w = fakeWorker({ controlled: false, active: true });
     waiting = (await fresh('reload-claimed')).workerReady();
     await settle(3);
@@ -87,7 +95,7 @@ test('a page a worker is already active for but does not control (a hard reload)
   }
 });
 
-test('the worker is registered as a module, and a first visit waits until it controls the page before any media address is set', async () => {
+test('the worker is registered as a module, and a first visit waits until it controls the page before any media address is set', { timeout: 15_000 }, async () => {
   const w = fakeWorker({ controlled: false });
   const media = await fresh('first');
   const ready = media.workerReady();
@@ -98,7 +106,7 @@ test('the worker is registered as a module, and a first visit waits until it con
   assert.equal(await ready, true);
 });
 
-test('a video streams through the worker: the page answers its asks, nothing is read until asked, and a keep-alive goes every 20 seconds until it is let go', async () => {
+test('a video streams through the worker: the page answers its asks, nothing is read until asked, and a keep-alive goes every 20 seconds until it is let go', { timeout: 15_000 }, async () => {
   const w = fakeWorker();
   const media = await fresh('stream');
   assert.equal(await media.workerReady(), true);
@@ -129,7 +137,7 @@ test('a video streams through the worker: the page answers its asks, nothing is 
   }
 });
 
-test('without a worker a photo, and a video or download up to 200 MB, is a Blob; over that it says it needs a browser that can; a type not shown is download only', async () => {
+test('without a worker a photo, and a video or download up to 200 MB, is a Blob; over that it says it needs a browser that can; a type not shown is download only', { timeout: 15_000 }, async () => {
   fakeWorker({ registers: false });
   const media = await fresh('blob');
   const photo = await media.show(item({ kind: 'image', mime: 'image/jpeg', size: 4 }), content(Buffer.from('abcd')), false);
@@ -143,7 +151,7 @@ test('without a worker a photo, and a video or download up to 200 MB, is a Blob;
   assert.equal((await refusal(() => media.showAgain(item({ size: 900 * MB }), content(Buffer.from('x'))))).why, 'needs-stream');
 });
 
-test('saving: through the worker as a file named as it was (streamed, never held), else from a Blob, else a refusal', async () => {
+test('saving: through the worker as a file named as it was (streamed, never held), else from a Blob, else a refusal', { timeout: 15_000 }, async () => {
   doc.downloads.length = 0;
   const w = fakeWorker();
   const media = await fresh('save');
@@ -164,7 +172,7 @@ test('saving: through the worker as a file named as it was (streamed, never held
   }
 });
 
-test('a saved file by Blob has a type the page may hold: one outside the allow-list is opaque, whatever the manifest said', async () => {
+test('a saved file by Blob has a type the page may hold: one outside the allow-list is opaque, whatever the manifest said', { timeout: 15_000 }, async () => {
   fakeWorker({ registers: false });
   const media = await fresh('blobtype');
   const made = [];
@@ -180,7 +188,7 @@ test('a saved file by Blob has a type the page may hold: one outside the allow-l
   assert.deepEqual(made, ['application/octet-stream', 'application/octet-stream', 'application/octet-stream', 'application/octet-stream', 'application/octet-stream', 'application/octet-stream', 'image/png', 'video/mp4']);
 });
 
-test('Lock forgets every address the worker could be asked for, stops the keep-alive, and an old address fails at once; a download that ends frees its address and its keep-alive', async () => {
+test('Lock forgets every address the worker could be asked for, stops the keep-alive, and an old address fails at once; a download that ends frees its address and its keep-alive', { timeout: 15_000 }, async () => {
   const w = fakeWorker();
   const media = await fresh('reset');
   await media.workerReady();
@@ -224,7 +232,7 @@ test('Lock forgets every address the worker could be asked for, stops the keep-a
   }
 });
 
-test('controlled says whether the worker is in charge of this page right now', async () => {
+test('controlled says whether the worker is in charge of this page right now', { timeout: 15_000 }, async () => {
   const media = await fresh('controlled');
   Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true });
   assert.equal(media.controlled(), false);

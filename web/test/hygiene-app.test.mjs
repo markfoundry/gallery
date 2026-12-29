@@ -83,6 +83,12 @@ test('each page preloads exactly the modules its script loads (one round trip, n
   assert.deepEqual([...closure('sw.js')].sort(), ['lib/stream.js', 'lib/types.js', 'sw.js'], 'the worker loads its response builder and the type list, and nothing that decrypts');
 });
 
+test('the share page reads a new link by reloading: the page listens for the fragment to change and reloads itself', () => {
+  assert.match(code('app/boot-share.js'), /reload: \(\) => here\.reload\(\),/);
+  assert.match(code('app/boot-share.js'), /onNewLink: \(fn\) => addEventListener\('hashchange', fn\),/);
+  assert.match(code('app/share.js'), /page\.onNewLink\(page\.reload\);/);
+});
+
 test('both pages forget the files the worker could ask for when they are left', () => {
   for (const f of ['app/boot-share.js', 'app/boot-library.js']) {
     assert.match(code(f), /import \{ reset \} from '\.\/media\.js';/, f);

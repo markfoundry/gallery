@@ -47,10 +47,10 @@ async function start() {
   }
 }
 
-/** Starts the worker once and says whether it now controls this page (false: use the Blob way). */
+/** Starts the worker once and says whether it controls this page (false: use the Blob way). A claim that came after the short wait still counts later. */
 export function workerReady() {
   starting ??= start();
-  return starting;
+  return starting.then((ready) => ready || controlled());
 }
 
 /**

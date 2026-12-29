@@ -94,12 +94,16 @@ test('an original that fails leaves the thumbnail or a plain tile, never the loa
   assert.deepEqual([all(root, 'lb-skeleton').length, all(root, 'lb-kind').length], [0, 1], 'no thumbnail: a plain tile stands in');
   assert.equal(text(root, 'lb-note'), 'This link has ended or was cancelled.');
   assert.equal(all(root, 'lightbox-download-btn')[0].hidden, true, 'nothing to download from a link that is gone');
-  w = world([photo], { saveFails: new ViewerError('gone', 'x') });
+  w = world([photo, other], { saveFails: new ViewerError('gone', 'x') });
   root = w.root();
   await settle();
   all(root, 'lightbox-download-btn')[0].click();
   await settle();
   assert.equal(all(root, 'lightbox-download-btn')[0].hidden, true, 'a Download that finds the link gone hides itself');
+  key('ArrowRight', { target: doc });
+  await settle();
+  assert.equal(all(root, 'lb-title')[0].textContent, 'notes.pdf');
+  assert.equal(all(root, 'lightbox-download-btn')[0].hidden, true, 'and it does not come back with the next file: the link is gone for all of them');
   w = world([clip], { show: () => { throw new ViewerError('needs-stream', 'x'); } });
   root = w.root();
   await settle();

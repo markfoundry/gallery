@@ -23,6 +23,7 @@ export function openLightbox({ items, index, source, thumbs, media, behind, show
   let turn = 0;
   let current = null;
   let video = null;
+  let ended = false;
   const opener = document.activeElement;
   const frame = h('div', { class: 'lb-frame' });
   const stage = h('div', { class: 'lb-stage' }, frame);
@@ -44,8 +45,14 @@ export function openLightbox({ items, index, source, thumbs, media, behind, show
       await task();
     } catch (e) {
       say_(say(e));
-      if (e?.why === 'gone') save.hidden = true;
+      if (e?.why === 'gone') gone();
     }
+  }
+
+  // A link that is gone is gone for every file in it: no Download is offered again, whichever file is opened next.
+  function gone() {
+    ended = true;
+    save.hidden = true;
   }
 
   async function download() {
@@ -71,7 +78,7 @@ export function openLightbox({ items, index, source, thumbs, media, behind, show
   function failed(still, e) {
     fill(frame, still ?? NO_PREVIEW());
     say_(say(e));
-    if (e?.why === 'gone') save.hidden = true;
+    if (e?.why === 'gone') gone();
   }
 
   async function view() {
@@ -84,7 +91,7 @@ export function openLightbox({ items, index, source, thumbs, media, behind, show
     detail.textContent = [`${at + 1} of ${items.length}`, ...(visible ? [formatSize(item.size), knownDate(item.takenMs) ? monthLabel(item.takenMs) : ''] : [])].filter(Boolean).join(SEP);
     prev.disabled = at === 0;
     next.disabled = at === items.length - 1;
-    save.hidden = !visible;
+    save.hidden = !visible || ended;
     show.hidden = visible;
     frame.style.setProperty('--ar', String(ratioOf(item)));
     frame.style.setProperty('--w', String(item.width > 0 ? item.width : 100_000));
