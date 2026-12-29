@@ -45,7 +45,16 @@ class AlbumHubMergeTest {
     @get:Rule val tmp = TemporaryFolder()
 
     private val t0 = OrganizeFixtures.now
-    private val direct = Executor { it.run() }
+    private var onWrite: (() -> Unit)? = null
+
+    /** Writes at once; [onWrite] runs once right after the next one (a conversion landing just after a write). */
+    private val direct = Executor {
+        it.run()
+        onWrite?.let { hook ->
+            onWrite = null
+            hook()
+        }
+    }
     private val thrown = mutableListOf<Throwable>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined + CoroutineExceptionHandler { _, e -> synchronized(thrown) { thrown += e } })
     private val lock = BackupRunning()
@@ -142,6 +151,20 @@ class AlbumHubMergeTest {
         ownAlbums(hub)
         hub.confirmMerge(shown(goa), shown(trips), folders = emptyList())
         journal.recording(listOf(heic)) { store.update { AlbumRemap.apply(it, listOf(heic)) } }
+        messages.currentSnackbarData!!.performAction()
+        await("the Undo") { store.flow.value.byKey(goa) != null }
+        assertEquals(listOf(99L, 2L), store.flow.value.byKey(goa)!!.members.map { it.id })
+        assertEquals(listOf(3L), store.flow.value.byKey(trips)!!.members.map { it.id })
+    }
+
+    @Test
+    fun aConversionRecordedRightAfterTheMergesWriteIsFollowedByItsUndo() {
+        // Review 2, P3 4: the mark is taken before the write; taken after it, this conversion would be missed.
+        val hub = hub()
+        ownAlbums(hub)
+        onWrite = { journal.recording(listOf(heic)) { store.update { AlbumRemap.apply(it, listOf(heic)) } } }
+        hub.confirmMerge(shown(goa), shown(trips), folders = emptyList())
+        assertTrue("the conversion landed", 99L in store.flow.value.byKey(trips)!!.members.map { it.id })
         messages.currentSnackbarData!!.performAction()
         await("the Undo") { store.flow.value.byKey(goa) != null }
         assertEquals(listOf(99L, 2L), store.flow.value.byKey(goa)!!.members.map { it.id })
